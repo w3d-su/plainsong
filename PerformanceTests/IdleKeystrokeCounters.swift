@@ -171,7 +171,8 @@ enum VMRegionCensus {
         VM_MEMORY_MALLOC_LARGE: "malloc-large", VM_MEMORY_MALLOC_HUGE: "malloc-huge",
         VM_MEMORY_MALLOC_TINY: "malloc-tiny", VM_MEMORY_MALLOC_LARGE_REUSABLE: "malloc-large-reusable",
         VM_MEMORY_MALLOC_LARGE_REUSED: "malloc-large-reused", VM_MEMORY_MALLOC_NANO: "malloc-nano",
-        VM_MEMORY_MALLOC_MEDIUM: "malloc-medium", VM_MEMORY_VM_RECLAIM: "vm-reclaim",
+        // 22 is `VM_MEMORY_VM_RECLAIM`, which older SDKs (CI's) do not declare.
+        VM_MEMORY_MALLOC_MEDIUM: "malloc-medium", 22: "vm-reclaim",
         VM_MEMORY_STACK: "stack", VM_MEMORY_APPKIT: "appkit", VM_MEMORY_FOUNDATION: "foundation",
         VM_MEMORY_COREGRAPHICS: "coregraphics", VM_MEMORY_CORESERVICES: "coreservices",
         VM_MEMORY_LAYERKIT: "coreanimation", VM_MEMORY_IOKIT: "iokit", VM_MEMORY_IOSURFACE: "iosurface",
