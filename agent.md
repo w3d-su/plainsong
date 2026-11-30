@@ -1067,14 +1067,19 @@ make format           # swiftformat . && swiftlint --fix
   When running a single package manually, run `make package-build-<name>` before
   `make package-test-<name>` so the test binary includes the current sources.
   `TEST_PACKAGES_JOBS` is how many test lanes run at once. The default is 1: in
-  order, with live output, stopping at the first failure. CI's `packages` job passes 3,
-  one per runner core. Above 1 each lane's log is printed whole when the lane ends, a
-  failure lets the other lanes finish, the failed lanes' logs come last, and a stop
-  signal ends every lane's session and prints already-failed and running lanes' logs.
+  order, with live output, stopping at the first failure. With any job count, cancellation
+  or a runner error signals each active lane's session and reaps its `make` process.
+  The runner sends `SIGTERM` once to each process group it discovers, including groups
+  first seen during the grace period. All groups share the original deadline, even if
+  `make` exits first. If `ps` cannot enumerate the session at the deadline, the runner
+  signals the known groups and reports incomplete cleanup on stderr with the session ID.
+  CI's `packages` job passes 3, one per runner core. Above 1 each lane's log is printed
+  whole when the lane ends, a failure lets the other lanes finish, and failed lanes'
+  logs come last. On cancellation the runner prints already-failed and running lanes' logs.
   Wall-clock budgets that fail a test off CI are then measured while other lanes run, which
   is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
-  (and `test-packages-tooling` must appear in one lane), or the Makefile stops with an
-  error.
+  (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
+  requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
 - Code signing: "Sign to Run Locally" for dev; hardened runtime + notarization scripted

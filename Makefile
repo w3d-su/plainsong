@@ -73,7 +73,7 @@ test: test-packages test-hosted test-preview
 # (`swift build`/`swiftc`).
 # generate: the sandbox probes sign with the XcodeGen-generated
 # App/Plainsong.entitlements.
-test-packages: generate
+test-packages: check-test-package-lanes generate
 	python3 Scripts/run-test-lanes.py --jobs 1 $(addprefix package-build-,$(TEST_PACKAGES))
 	python3 Scripts/run-test-lanes.py --jobs $(TEST_PACKAGES_JOBS) $(addprefix test-packages-lane-,$(TEST_LANES))
 	$(MAKE) test-packages-sandbox
@@ -98,15 +98,17 @@ test-packages-lane-%:
 
 # A package that no lane tests would be built and never run.
 laned_packages := $(patsubst package-test-%,%,$(filter package-test-%,$(foreach lane,$(TEST_LANES),$(TEST_LANE_$(lane)))))
+laned_tooling := $(filter test-packages-tooling,$(foreach lane,$(TEST_LANES),$(TEST_LANE_$(lane))))
+.PHONY: check-test-package-lanes
+check-test-package-lanes:
 ifneq ($(sort $(laned_packages)),$(sort $(TEST_PACKAGES)))
-$(error TEST_LANE_* must name package-test-<package> for each of: $(TEST_PACKAGES). Found: $(laned_packages))
+	$(error TEST_LANE_* must name package-test-<package> for each of: $(TEST_PACKAGES). Found: $(laned_packages))
 endif
 ifneq ($(words $(laned_packages)),$(words $(TEST_PACKAGES)))
-$(error A package is in two test lanes: $(laned_packages))
+	$(error A package is in two test lanes: $(laned_packages))
 endif
-laned_tooling := $(filter test-packages-tooling,$(foreach lane,$(TEST_LANES),$(TEST_LANE_$(lane))))
 ifneq ($(words $(laned_tooling)),1)
-$(error TEST_LANE_* must include test-packages-tooling exactly once. Found: $(laned_tooling))
+	$(error TEST_LANE_* must include test-packages-tooling exactly once. Found: $(laned_tooling))
 endif
 
 test-packages-tooling:

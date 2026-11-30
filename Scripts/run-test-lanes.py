@@ -17,9 +17,10 @@ failure does not stop the other lanes. The logs of failed lanes are printed last
 every lane has ended, followed by one line per lane. On GitHub Actions a passed lane's
 log is folded into a group and a failed lane adds an error annotation.
 
-The exit status is 0 only when every lane passed. SIGINT, SIGTERM and SIGHUP stop the
-lanes before this script exits: with --jobs 1 the signal is passed on to the running
-make; with --jobs N each lane is its own session, and the whole session is stopped.
+The exit status is 0 only when every lane passed. Each lane runs in its own session.
+On SIGINT, SIGTERM, SIGHUP or an unexpected exit, the runner stops the active sessions
+and waits for their make processes. If ps cannot enumerate a session at the end of
+its grace period, stderr identifies the session whose cleanup could be incomplete.
 """
 
 import argparse
@@ -42,9 +43,8 @@ POLL_SECONDS = 0.1
 class StopSignals:
     """Records the first stop signal instead of dying, so the lanes can be stopped first."""
 
-    def __init__(self, on_signal=None):
+    def __init__(self):
         self.received = None
-        self.on_signal = on_signal
         self.previous = {}
 
     def __enter__(self):
@@ -58,8 +58,6 @@ class StopSignals:
     def handle(self, number, _frame):
         if self.received is None:
             self.received = number
-        if self.on_signal:
-            self.on_signal(number)
 
 
 class Lane:
@@ -106,23 +104,25 @@ def on_github():
 
 
 def run_in_order(targets, directory):
-    current = []
-
-    def pass_on(number):
-        for process in current:
-            process.send_signal(number)
-
-    with StopSignals(pass_on) as stop_signals:
+    with StopSignals() as stop_signals:
         for number, target in enumerate(targets, 1):
-            say(f"==> lane {number} of {len(targets)}: {target}")
-            process = subprocess.Popen(make_command(target), cwd=directory)
-            current.append(process)
-            if stop_signals.received is not None:
-                process.send_signal(stop_signals.received)
-            status = process.wait()
-            current.clear()
             if stop_signals.received is not None:
                 return 128 + stop_signals.received
+            say(f"==> lane {number} of {len(targets)}: {target}")
+            lane = Lane(number, target)
+            lane.process = subprocess.Popen(make_command(target), cwd=directory, start_new_session=True)
+            try:
+                while lane.process.returncode is None and stop_signals.received is None:
+                    try:
+                        lane.process.wait(timeout=POLL_SECONDS)
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if stop_signals.received is not None or lane.process.returncode is None:
+                    stop([lane])
+            if stop_signals.received is not None:
+                return 128 + stop_signals.received
+            status = lane.process.returncode
             if status != 0:
                 skipped = len(targets) - number
                 after = f"; the {skipped} after it did not run" if skipped else ""
@@ -176,35 +176,41 @@ def stop_grace_seconds():
     return STOP_GRACE_SECONDS if value is None else max(0.0, float(value))
 
 
-def session_members(session_id):
-    result = subprocess.run(["ps", "-x", "-o", "pid="], capture_output=True, text=True)
-    if result.returncode != 0:
-        return []
-    members = []
-    for line in result.stdout.splitlines():
-        text = line.strip()
-        if not text:
-            continue
+def session_members(previous):
+    problem = None
+    try:
+        result = subprocess.run(["ps", "-x", "-o", "pid="], check=True, capture_output=True, text=True)
+        pids = [int(text) for text in result.stdout.split()]
+        if os.getpid() not in pids:
+            raise ValueError("ps omitted the runner from its process listing")
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        problem = str(error)
+        pids = [pid for members in previous.values() for pid, _pgid in members]
+    members = {session_id: [] for session_id in previous}
+    for pid in pids:
         try:
-            pid = int(text)
-            if os.getsid(pid) == session_id:
-                members.append((pid, os.getpgid(pid)))
-        except (ValueError, OSError):
-            continue
-    return members
+            session_id = os.getsid(pid)
+            if session_id in members:
+                members[session_id].append((pid, os.getpgid(pid)))
+        except ProcessLookupError:
+            pass
+        except PermissionError as error:
+            problem = str(error)
+    return members, problem
 
 
-def signal_lane(lane, number):
+def signal_lane(lane, number, members, signaled_groups=None):
     session_id = lane.process.pid
-    members = session_members(session_id)
     groups = {session_id}
     for _pid, pgid in members:
         groups.add(pgid)
-    for pgid in sorted(groups):
+    if signaled_groups is None:
+        signaled_groups = set()
+    for pgid in sorted(groups - signaled_groups):
         try:
             os.killpg(pgid, number)
         except ProcessLookupError:
-            pass
+            continue
         except PermissionError:
             # macOS answers EPERM, not ESRCH, for a group whose only member has exited
             # and is not reaped yet. Popen.send_signal ignores a process that has ended.
@@ -217,23 +223,48 @@ def signal_lane(lane, number):
                             os.kill(pid, number)
                         except ProcessLookupError:
                             pass
+        signaled_groups.add(pgid)
 
 
 def stop(running):
-    for lane in running:
-        signal_lane(lane, signal.SIGINT)
-    for lane in running:
-        signal_lane(lane, signal.SIGTERM)
+    if not running:
+        return
+    members = {lane.process.pid: [] for lane in running}
+    term_groups = {lane: set() for lane in running}
+    for number in (signal.SIGINT, signal.SIGTERM):
+        members, _problem = session_members(members)
+        for lane in running:
+            signaled = term_groups[lane] if number == signal.SIGTERM else None
+            signal_lane(lane, number, members[lane.process.pid], signaled)
+
     deadline = time.monotonic() + stop_grace_seconds()
+    while running:
+        for lane in running:
+            lane.process.poll()
+        members, problem = session_members(members)
+        if problem is None:
+            running = [lane for lane in running if lane.process.returncode is None or members[lane.process.pid]]
+        if not running:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        for lane in running:
+            signal_lane(lane, signal.SIGTERM, members[lane.process.pid], term_groups[lane])
+        time.sleep(min(POLL_SECONDS, remaining))
+
     for lane in running:
-        try:
-            lane.process.wait(timeout=max(0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            pass
-    # A lane's make can exit before something it started does; the session is what ends.
+        signal_lane(lane, signal.SIGKILL, members[lane.process.pid])
     for lane in running:
-        signal_lane(lane, signal.SIGKILL)
         lane.process.wait()
+    if problem is not None:
+        sessions = ", ".join(f"{lane.target} (session {lane.process.pid})" for lane in running)
+        print(
+            f"warning: cleanup incomplete for {sessions}: could not enumerate all processes with ps: "
+            f"{problem}. Processes in unobserved groups may still be running.",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def run_side_by_side(targets, directory, jobs):
@@ -241,23 +272,28 @@ def run_side_by_side(targets, directory, jobs):
     waiting = list(lanes)
     running = []
     began = time.monotonic()
-    work = tempfile.mkdtemp(prefix="plainsong-test-lanes.")
-    try:
+    with tempfile.TemporaryDirectory(prefix="plainsong-test-lanes.") as work:
         with StopSignals() as stop_signals:
-            while (waiting or running) and stop_signals.received is None:
-                while waiting and len(running) < jobs:
-                    lane = waiting.pop(0)
-                    running.append(lane)
-                    start(lane, work, directory)
-                time.sleep(POLL_SECONDS)
-                for lane in list(running):
-                    status = lane.process.poll()
-                    if status is not None:
-                        running.remove(lane)
-                        finish(lane, status)
+            try:
+                while (waiting or running) and stop_signals.received is None:
+                    while waiting and len(running) < jobs and stop_signals.received is None:
+                        lane = waiting.pop(0)
+                        running.append(lane)
+                        start(lane, work, directory)
+                    time.sleep(POLL_SECONDS)
+                    if stop_signals.received is not None:
+                        break
+                    for lane in list(running):
+                        status = lane.process.poll()
+                        if status is not None:
+                            running.remove(lane)
+                            finish(lane, status)
+                if stop_signals.received is not None:
+                    say(f"==> {signal.Signals(stop_signals.received).name}: stopping the running lanes")
+            finally:
+                if running:
+                    stop([lane for lane in running if lane.process is not None])
             if stop_signals.received is not None:
-                say(f"==> {signal.Signals(stop_signals.received).name}: stopping the running lanes")
-                stop(running)
                 for lane in running:
                     lane.seconds = round(time.monotonic() - lane.started)
                 for lane in lanes:
@@ -275,8 +311,6 @@ def run_side_by_side(targets, directory, jobs):
         for lane in lanes:
             say(f"    {lane.target}: {lane.outcome}")
         return 1 if failed else 0
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
 
 
 def positive(text):
