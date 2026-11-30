@@ -549,6 +549,19 @@ in the chosen folder, other than publishing the leaf itself:
      - the destination volume does not advertise both exclusive and swap renaming
        (`volumeSupportsExclusiveRenaming` / `volumeSupportsSwapRenaming`).
    - There is no cross-device copy fallback.
+   - **Owner decision 2026-11-29: volume roots.** For any volume except the one holding
+     the app-private root, Foundation's item-replacement directory is
+     `<volume root>/.TemporaryItems/folders.<uid>/TemporaryItems/…`. When the chosen
+     folder is that volume's root, merely asking Foundation creates those two shared
+     folders in the chosen folder. Such an export could never succeed: in the 2026-11-28
+     real-panel smoke (an APFS disk image) the first attempt ended `indeterminate` and
+     left the folders behind, and every later attempt was refused. So the writer refuses a
+     chosen folder that is a volume root (`URLResourceKey.isVolumeKey`) as
+     `volumeRootDestination` before Foundation is asked, and the user is told to choose a
+     folder on the drive. A volume root on the private root's device still stages under
+     the private root. When the volume-root answer cannot be read, the checks after
+     Foundation's answer decide, as before. Folders below a volume root are unaffected.
+     Record: `docs/decisions/2026-11-29-export-refuses-volume-roots.md`.
    - **Owner decision 2026-09-30 (E2 review): containment.** In the sandbox, the
      item-replacement directory lives under `~/Library/Containers/<id>/Data`, so the rule
      above refused exports to the home-folder root (`~/x.html`). It is replaced by this rule.

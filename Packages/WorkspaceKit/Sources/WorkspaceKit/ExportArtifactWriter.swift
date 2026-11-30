@@ -122,6 +122,11 @@ public enum ExportArtifactFailure: Error, Sendable, Equatable {
     /// The item-replacement directory is the chosen folder, its direct child, or lies inside it
     /// outside the app-private root (owner decision 2026-09-30).
     case stagingDirectoryInsideDestinationFolder
+    /// The chosen folder is the root of a volume whose item-replacement directories Foundation
+    /// keeps in `<root>/.TemporaryItems/folders.<uid>/`, so asking for one would create shared
+    /// folders inside the chosen folder. Refused before Foundation is asked (owner decision
+    /// 2026-11-29).
+    case volumeRootDestination
     /// The exclusive staged-file create was denied (`EPERM`/`EACCES`).
     case stagingNotPermitted(code: Int32)
     case stagingUnavailable(code: Int32)

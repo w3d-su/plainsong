@@ -130,6 +130,8 @@ struct ExportArtifactWriterHooks: Sendable {
     /// Returns the item-replacement directory for the exact panel URL.
     let itemReplacementDirectory: (@Sendable (URL) throws -> URL)?
     let volumeCapabilities: (@Sendable (URL) -> ExportArtifactVolumeCapabilities?)?
+    /// Answers whether a directory URL is a volume's root; `nil` when it cannot be read.
+    let volumeRoot: (@Sendable (URL) -> Bool?)?
     let isUbiquitous: (@Sendable (URL) -> Bool)?
     /// Supplies the coordinator for a ubiquitous destination, so a test can cancel a real one.
     let fileCoordinator: (@Sendable () -> NSFileCoordinator)?
@@ -146,6 +148,7 @@ struct ExportArtifactWriterHooks: Sendable {
     init(
         itemReplacementDirectory: (@Sendable (URL) throws -> URL)? = nil,
         volumeCapabilities: (@Sendable (URL) -> ExportArtifactVolumeCapabilities?)? = nil,
+        volumeRoot: (@Sendable (URL) -> Bool?)? = nil,
         isUbiquitous: (@Sendable (URL) -> Bool)? = nil,
         fileCoordinator: (@Sendable () -> NSFileCoordinator)? = nil,
         observer: (@Sendable (ExportArtifactWriterCall) -> Void)? = nil,
@@ -158,6 +161,7 @@ struct ExportArtifactWriterHooks: Sendable {
     ) {
         self.itemReplacementDirectory = itemReplacementDirectory
         self.volumeCapabilities = volumeCapabilities
+        self.volumeRoot = volumeRoot
         self.isUbiquitous = isUbiquitous
         self.fileCoordinator = fileCoordinator
         self.observer = observer
@@ -257,6 +261,15 @@ struct ExportArtifactWriterHooks: Sendable {
             exclusiveRename: values.volumeSupportsExclusiveRenaming == true,
             exchangeRename: values.volumeSupportsSwapRenaming == true
         )
+    }
+
+    /// `URLResourceKey.isVolumeKey` from a fresh literal URL: a metadata read of the directory
+    /// itself, never an open or an enumeration. `nil` when the value cannot be read.
+    func isVolumeRoot(_ url: URL) -> Bool? {
+        if let volumeRoot {
+            return volumeRoot(url)
+        }
+        return (try? url.resourceValues(forKeys: [.isVolumeKey]))?.isVolume
     }
 
     func makeFileCoordinator() -> NSFileCoordinator {
