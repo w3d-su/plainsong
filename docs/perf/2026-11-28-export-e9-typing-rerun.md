@@ -17,10 +17,9 @@
   (run `Release-typing-20261128-022550-34587`, 16 rounds per product), then
   `python3 -I docs/evidence/export-e9-typing-analysis.py <run.log>`.
 - Result: the 2026-11-18 verdicts again. HTML passes G0, G1 and G2. PDF passes G0 and G1
-  and fails G2's first-keystroke clause (max 30.9 ms). The burst with no export, after
-  the same idle time, fails that measure the same way. The owner accepted both open
-  decisions on 2026-11-28 (`docs/decisions/2026-11-28-export-e9-typing-owner-acceptance.md`),
-  and E9's typing bullet is checked.
+  and fails G2's first-keystroke clause (p95 30.87 ms). The Release test failed and
+  `xcodebuild` exited with code 65. The owner closed E9 with a PDF first-keystroke
+  exception on 2026-11-28 (`docs/decisions/2026-11-28-export-e9-typing-owner-acceptance.md`).
 
 Method and criteria are those of `docs/perf/2026-11-18-export-e9-typing-isolation.md`,
 unchanged. Handler times are in ms; "share" is the share of keystrokes at or over 16 ms;
@@ -43,15 +42,21 @@ minus without.
 | Same round, same position pairs: median [interval] (pairs) | −3.82 [−4.79, −2.19] (128) | −2.43 [−4.62, −0.95] (318) |
 | G0 / G1 / G2 | PASS / PASS / PASS | PASS / PASS / FAIL |
 
-PDF's `T` is 70% longer than on 2026-11-18 (19,396 ms) because load reached 46.7 while it
-was measured. Two PDF rounds at the last offset (`0.8 T`, 26.4 s) started their burst
-after that round's export had already finished (22.1 and 24.4 s), so 14 of 16 rounds
-have keystrokes during the export; G0 needs 12. In PDF round 1 the first keystroke fenced
-the export 9.9 s in, but the export ran until 70.0 s: a fenced export finishes its
-current step, here the capture, before it stops (E1). It wrote nothing.
+PDF's two warm exports took 24.2 s and 41.8 s. Their mean `T` was 70% longer than on
+2026-11-18 (19,396 ms). The probe sampled round loads after the warm exports.
+The peak of 46.7 was recorded at the end of PDF typing round 1. The cause of the longer
+warm-export mean is unknown.
 
-Typing during an export is again not slower. The burst-start PDF interval reaches
-+0.15 ms, inside G1's +1.0 ms limit.
+Two PDF rounds at the last offset (`0.8 T`, 26.4 s) started their burst
+after that round's export had already finished (22.1 and 24.4 s), so 14 of 16 rounds
+have keystrokes during the export. G0 needs 12. In PDF round 1 the first keystroke fenced
+the export 9.9 s in. The operation stopped at 70.0 s with `.documentChanged` and wrote nothing.
+
+The upper end of the PDF burst-start interval was +0.15 ms, inside G1's +1.0 ms limit.
+Among the 14 rounds with a first keystroke during PDF export, that keystroke reached
+16 ms in 10 export bursts and 11 matched no-export bursts. In round 14 it took
+30.87 ms during export (the maximum) and 13.92 ms without export. Both arms show
+after-idle overruns, and the pairs vary by round.
 
 ## The first keystroke after an idle pause (no export)
 
@@ -71,8 +76,9 @@ follow each run's `T`.
 | PDF | 18.65 s: 21.4 / 11.4 | 11.17 s: 27.7 / 13.7 |
 | PDF | 26.91 s: 26.1 / 16.2 | 16.02 s: 24.8 / 13.7 |
 
-Up to 1.6 s of idle, the first keystroke is now within 3 ms of the next ones; on
-2026-11-18, after 1.05 and 1.51 s, it was about 10 ms slower. That fits #279, which
+Up to 1.6 s of idle, the first-keystroke median is now within 3 ms of the median
+for keystrokes 1–9. On 2026-11-18, after 1.05 and 1.51 s, it was about 10 ms slower.
+That fits #279, which
 removed one of the two passes over the document per keystroke, the work in which the
 first keystroke after a pause lost its extra cycles to cold caches. From about 2 s
 on it is still 5–15 ms slower than keystrokes 1–9 and over 16 ms in every row. PDF's
@@ -92,33 +98,28 @@ two idle windows of each product, as wall/CPU ms at ms after the export command:
 | PDF | 222.4; 21 / 5 / 3 | 222.4/73.4 @0, 216.5/4.9 @532, 112.5/33.9 @0, 62.6/29.6 @9964, 52.4/46.8 @1154 | 3.7 |
 
 The three PDF slices over 100 ms of wall time had 73.4, 4.9 and 33.9 ms of main-thread
-CPU; load stretched them. The most CPU in one slice is 73.4 ms, at the command (67.4 ms
+CPU. The most CPU in one slice is 73.4 ms, at the command (67.4 ms
 on 2026-11-18, about 1 s in). HTML's slice about 1 s in, 55.5 ms CPU, matches the
 render request that carries the 1 MiB source to WebKit, as before; step names are still
 inferred from timing.
 
-A keystroke due during one of these waits for it. The largest start delays of a
-keystroke during an export were 62.1 ms (HTML, 1.4 s after the command) and 182.7 ms
-(PDF round 1, due 69.8 s after the command, just before the fenced export ended at
-70.0 s, with load rising to 46.7). That PDF keystroke was due while the export was active
-and began after it had ended, so the export's last synchronous step held it; its CPU time
-is not recorded. Without an export the largest start delays were 18.6 ms (HTML) and
+The largest start delays for keystrokes due during an export were 62.1 ms (HTML) and
+182.7 ms (PDF). In PDF round 1 the keystroke was due at 69,845.9 ms after the command,
+the export finished at 69,974.1 ms and the handler started at 70,028.6 ms. Of the wait,
+128.2 ms elapsed before export completion and 54.5 ms after. The probe timed the
+operation as a whole in the typing rounds. The contribution of its last synchronous
+step is unknown. Without an export the largest start delays were 18.6 ms (HTML) and
 30.5 ms (PDF). Event-to-update during export reached 67.3 ms (HTML) and 188.0 ms (PDF).
 
 ## Verdict
 
-By the criteria fixed on 2026-11-18, PDF's G2 fails again, for the same reason. The owner
-decided on 2026-11-28:
+On 2026-11-28 the owner accepted the failed PDF G2 first-keystroke clause as an E9
+exception and accepted the measured main-thread work during a user-initiated export.
+The 64 MiB synchronous artifact writer has its own decision trigger. E9's typing
+item is closed with the exception. First-keystroke latency after an idle pause of
+about 2 s or more stays open under §12.
 
-1. The no-export control answers PDF's first-keystroke clause: after the same idle time
-   the first keystroke costs the same with no export.
-2. The export's main-thread chunks are acceptable as they are: up to 73 ms of CPU in one
-   Release slice, below the E9 rule's owner trigger of hundreds of milliseconds, and only
-   while a user-started export runs.
-
-E9's typing bullet is checked on G0, G1, HTML's G2 and these two decisions. The first
-keystroke after an idle pause of about 2 s or more stays open as a §12 item of its own.
-
-The raw run log is not committed. Every number above comes from its `E9 TYPING`
-summary lines and `E9 TYPING JSON` lines, through the probe's printed summary and
-`docs/evidence/export-e9-typing-analysis.py`.
+The local run directory contains `end.json` with the exit code and `run.log` with the
+`E9 TYPING` summaries and `E9 TYPING JSON` samples. For the round 14 comparison, read
+`exportArm[0].handlerMilliseconds` and `withoutExport[0].handlerMilliseconds` from
+the PDF round with `index == 14`.
