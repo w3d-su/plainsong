@@ -295,6 +295,9 @@ enum ExportHTMLNoticeMapper {
              .stagingDirectoryInsideDestinationFolder:
             (.unsupportedLocation, "Plainsong can’t export safely to this location or volume. Choose a " +
                 "folder on your Mac or in iCloud Drive.")
+        case .volumeRootDestination:
+            (.unsupportedLocation, "Plainsong can’t export to the top level of a drive. Choose a folder " +
+                "on the drive instead.")
         case .stagingNotPermitted, .publicationNotPermitted, .parentAuthorityUnavailable:
             (.permissionMissing, "Plainsong wasn’t given permission to write there. Choose the location " +
                 "again in the Export panel.")

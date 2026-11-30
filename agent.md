@@ -55,7 +55,7 @@ projects such as Astro/Next.js content directories).
 
 | Layer | Technology | Notes |
 |---|---|---|
-| Language | Swift 5.10+ (enable strict concurrency; migrate to Swift 6 language mode when all deps allow) | |
+| Language | Swift 6 | Swift 6 language mode is the default for the app project and first-party Swift packages; dependencies select their own language modes. |
 | UI shell | SwiftUI (windows, sidebar, settings, toolbars) | |
 | Text editor | [STTextView](https://github.com/krzyzanowskim/STTextView) (TextKit 2, AppKit) wrapped in `NSViewRepresentable` | Actively maintained; provides plugins and the completion window (line numbers are EditorKit's own, §6.1). Keep it behind our own `MarkdownEditorView` abstraction so it can be swapped for raw `NSTextView`+TextKit 2 if needed. |
 | Syntax highlighting | [SwiftTreeSitter](https://github.com/tree-sitter/swift-tree-sitter) behind the EditorKit `MarkdownSyntaxHighlighter` façade | Async, visible-range highlighting; Neon adoption is deferred until its dependency graph is deterministic (§18). |
@@ -600,6 +600,11 @@ re-renders only changed segments, returning the exact whole-render string. A cut
 open construct retries past where it closes. Definitions, footnotes and documents that do
 not parse render whole, with no segment pass while that holds; ESM after an import merges
 segments (`docs/decisions/2026-10-24-preview-segmented-render.md`).
+
+Each segment or whole render typesets equal plain-text formulas once per display mode.
+The bridge carries the serialized KaTeX fragments separately and keeps a live formula's
+children when its complete markup matches. Source positions belong to each occurrence.
+See `docs/decisions/2026-11-28-preview-math-fragments.md`.
 
 Post-render in browser: `highlight.js` handles non-Mermaid code fences. A fence with no
 info string auto-detects its language only up to 4,000 UTF-16 units

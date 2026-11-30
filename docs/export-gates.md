@@ -38,10 +38,11 @@
 > page (scaled to fit at print) instead of erroring. Real panel/Powerbox,
 > keyboard/VoiceOver, and idle PDF timing stay open. On 2026-11-17 hosted tests on
 > the written output check E3's kitchen-sink bullet and E5's shared-snapshot bullet,
-> and `main`'s full CI run checks E9's regression bullet. On 2026-11-28 the real-panel
-> smoke closed E6's fresh-panel-URL bullet and E7's panel-defaults bullet. The E6
-> leaf-grant decision for external volume roots and the E7 keyboard/VoiceOver checks
-> remain open.**
+> and `main`'s full CI run checks E9's regression bullet. On 2026-11-28 the owner
+> closed E9's typing item with an exception for PDF's failed G2 first-keystroke clause.
+> That day's real-panel smoke closed E6's fresh-panel-URL bullet and E7's panel-defaults
+> bullet. The E6 leaf-grant decision for external volume roots and the E7 keyboard/VoiceOver
+> checks remain open.**
 > Precedent:
 > PR #45 and PR #95. Every E0–E9 checkbox may be checked only with named test evidence
 > or an owner-recorded result in the same commit.
@@ -552,6 +553,19 @@ in the chosen folder, other than publishing the leaf itself:
      - the destination volume does not advertise both exclusive and swap renaming
        (`volumeSupportsExclusiveRenaming` / `volumeSupportsSwapRenaming`).
    - There is no cross-device copy fallback.
+   - **Owner decision 2026-11-29: volume roots.** For any volume except the one holding
+     the app-private root, Foundation's item-replacement directory is
+     `<volume root>/.TemporaryItems/folders.<uid>/TemporaryItems/…`. When the chosen
+     folder is that volume's root, merely asking Foundation creates those two shared
+     folders in the chosen folder. Such an export could never succeed: in the 2026-11-28
+     real-panel smoke (an APFS disk image) the first attempt ended `indeterminate` and
+     left the folders behind, and every later attempt was refused. So the writer refuses a
+     chosen folder that is a volume root (`URLResourceKey.isVolumeKey`) as
+     `volumeRootDestination` before Foundation is asked, and the user is told to choose a
+     folder on the drive. A volume root on the private root's device still stages under
+     the private root. When the volume-root answer cannot be read, the checks after
+     Foundation's answer decide, as before. Folders below a volume root are unaffected.
+     Record: `docs/decisions/2026-11-29-export-refuses-volume-roots.md`.
    - **Owner decision 2026-09-30 (E2 review): containment.** In the sandbox, the
      item-replacement directory lives under `~/Library/Containers/<id>/Data`, so the rule
      above refused exports to the home-folder root (`~/x.html`). It is replaced by this rule.
@@ -1711,8 +1725,13 @@ carries new content.
 - [x] Measure the production offscreen path with a large document, code-heavy/KaTeX/
   Mermaid fixture, and many bounded raster assets in Debug and Release before freezing
   any export-specific wall-clock or memory budget.
-- [ ] Export work never enters the editor keystroke path; the existing < 16 ms typing
-  budget remains green while export is active.
+- [x] Export typing isolation and the existing < 16 ms typing budget during export
+  **(owner-accepted exception for PDF's failed G2 first-keystroke clause, 2026-11-28).**
+  `AppBackedEditorPerformanceTests/testTypingStaysIsolatedFromActiveHTMLAndPDFExport`
+  (testable Release, `main` at `15ec386f`) passed G0 and G1 for both products and
+  G2 for HTML. PDF's first-keystroke p95 was 30.87 ms. The owner accepted that
+  exception and the measured main-thread work during export. See “E9 typing
+  isolation owner acceptance — 2026-11-28”.
 - [x] Existing preview protocol, asset containment, MDX sanitizer, theme, render,
   scroll-sync, Save/Save Copy, and workspace mutation/recovery suites remain green.
 - [x] Dependency manifests are unchanged.
@@ -2208,4 +2227,19 @@ run, superseded runs, and results: `docs/perf/2026-11-18-export-e9-typing-isolat
 
 Open for the owner: whether the no-export control answers the PDF first-keystroke
 criterion or the after-idle cost must be fixed first, and whether those main-thread
-chunks are acceptable.
+chunks are acceptable. Both were decided on 2026-11-28 (next section).
+
+### E9 typing isolation owner acceptance — 2026-11-28
+
+A testable Release re-run of the probe on `main` at `15ec386f`, which includes #279,
+reproduced the 2026-11-18 verdicts. HTML passed G0, G1 and G2. PDF passed G0 and G1
+and failed G2's first-keystroke clause. Its worst first keystroke took 30.87 ms during
+export and 13.92 ms in the same round without export. First-keystroke medians without
+export were 13–14 ms after 1.1–1.6 s of idle and 17–28 ms after about 2–27 s. See
+`docs/perf/2026-11-28-export-e9-typing-rerun.md`.
+
+The owner closed E9 with the PDF G2 exception and accepted the main-thread work
+during export. The longest PDF warm-export slice took 222.4 ms elapsed and 73.4 ms
+of main-thread CPU. The longest scheduled keystroke wait in the PDF typing rounds
+was 182.7 ms. First-keystroke latency after idle remains open under §12. See
+`docs/decisions/2026-11-28-export-e9-typing-owner-acceptance.md`.
