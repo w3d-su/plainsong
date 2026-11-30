@@ -12,15 +12,14 @@ extension NSRange {
     }
 }
 
-/// The slice of a document that one visible-range parse reads.
+/// Document text prepared for a full or visible-range block parse.
 struct MarkdownParseFragment {
     let text: String
-    /// Added to a fragment offset to get the document offset.
+    /// Added to a parser offset to get the document offset, accounting for any prefixed newline.
     let base: Int
 
-    /// A slice that starts after the first character cannot hold frontmatter, but
-    /// tree-sitter-markdown reads a leading `---` or `+++` line as its opening fence.
-    /// A blank line in front keeps that line a thematic break.
+    /// A blank line prevents tree-sitter-markdown from treating a mid-document fence or
+    /// a fence indented by up to three spaces at the start of the document as metadata.
     init?(source: String, range: NSRange) {
         guard let stringRange = Range(range, in: source) else {
             return nil
@@ -31,13 +30,23 @@ struct MarkdownParseFragment {
         let body = slice.utf16.count == range.length
             ? String(slice)
             : String(decoding: source.utf16[stringRange], as: UTF16.self)
-        if range.location > 0 {
+        self.init(body, location: range.location)
+    }
+
+    init(_ body: String, location: Int = 0) {
+        if location > 0 || Self.hasIndentedFrontmatterMarker(body) {
             text = "\n" + body
-            base = range.location - 1
+            base = location - 1
         } else {
             text = body
-            base = range.location
+            base = location
         }
+    }
+
+    private static func hasIndentedFrontmatterMarker(_ source: String) -> Bool {
+        guard source.utf8.first == 0x20 else { return false }
+        let marker = source.utf8.prefix(6).drop(while: { $0 == 0x20 })
+        return marker.starts(with: "---".utf8) || marker.starts(with: "+++".utf8)
     }
 }
 

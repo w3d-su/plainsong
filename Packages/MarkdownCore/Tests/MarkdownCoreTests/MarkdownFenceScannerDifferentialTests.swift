@@ -282,8 +282,12 @@ struct ReferenceFenceModel {
     }
 
     static func frontmatterMarker(_ scalars: [Unicode.Scalar]) -> String? {
-        let trimmed = String(String.UnicodeScalarView(scalars))
-            .trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
-        return trimmed == "---" || trimmed == "+++" ? trimmed : nil
+        guard scalars.count >= 3, scalars[0] == scalars[1], scalars[1] == scalars[2],
+              scalars[0] == "-" || scalars[0] == "+",
+              scalars.dropFirst(3).allSatisfy({ $0 == " " || $0 == "\t" })
+        else {
+            return nil
+        }
+        return String(String.UnicodeScalarView(Array(scalars.prefix(3))))
     }
 }

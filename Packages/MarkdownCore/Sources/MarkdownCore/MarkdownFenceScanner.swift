@@ -33,9 +33,9 @@ public struct MarkdownFence: Equatable, Sendable {
 ///   followed by nothing but spaces and tabs, closes the block. A tilde line never
 ///   closes a backtick block, nor the reverse, and a line with an info string never
 ///   closes one.
-/// - A leading `---` or `+++` frontmatter block closed by the same marker (each line
-///   trimmed of spaces and tabs) is skipped, matching the highlighter's frontmatter
-///   context.
+/// - A leading `---` or `+++` frontmatter block closed by the same marker is skipped.
+///   Either fence may have trailing spaces or tabs, but the marker itself must start
+///   the line, matching the preview and inspector gate.
 ///
 /// Scans walk the string's contiguous UTF-8 storage with `memchr` and touch only the
 /// first characters of each line; offsets in and out are UTF-16, converted through the

@@ -263,13 +263,11 @@ struct MarkdownFenceLineScan {
         return 0
     }
 
-    /// `-` or `+` when the line `[start, end)` is exactly three of them, ignoring
-    /// surrounding spaces and tabs.
+    /// `-` or `+` when the line `[start, end)` begins with exactly three of them,
+    /// followed only by spaces and tabs. Leading whitespace is significant: the preview
+    /// and inspector recognize a frontmatter fence only at the start of its line.
     private func frontmatterMarker(from start: Int, to end: Int) -> UInt16? {
         var index = start
-        while index < end, units[index] == 0x20 || units[index] == 0x09 {
-            index += 1
-        }
         guard index + 3 <= end else {
             return nil
         }

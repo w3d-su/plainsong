@@ -41,7 +41,7 @@ public final class MarkdownSyntaxParser {
 
     public func tokens(in source: String, fileKind: FileKind) -> [MarkdownSyntaxToken] {
         tokens(
-            in: source,
+            in: MarkdownParseFragment(source),
             fileKind: fileKind,
             parsesInlineMarkup: source.utf8.count <= Self.inlineParsingLimit
         )
@@ -64,20 +64,15 @@ public final class MarkdownSyntaxParser {
             return []
         }
 
-        return tokens(in: fragment.text, fileKind: fileKind, parsesInlineMarkup: true)
-            .map { token in
-                MarkdownSyntaxToken(
-                    kind: token.kind,
-                    range: NSRange(location: token.range.location + fragment.base, length: token.range.length)
-                )
-            }
+        return tokens(in: fragment, fileKind: fileKind, parsesInlineMarkup: true)
     }
 
     private func tokens(
-        in source: String,
+        in fragment: MarkdownParseFragment,
         fileKind: FileKind,
         parsesInlineMarkup: Bool
     ) -> [MarkdownSyntaxToken] {
+        let source = fragment.text
         guard
             !source.isEmpty,
             let tree = markdownParser.parse(source),
@@ -98,7 +93,7 @@ public final class MarkdownSyntaxParser {
             )
         }
 
-        return tokens
+        let sorted = tokens
             .filter { $0.range.location != NSNotFound && $0.range.length > 0 }
             .sorted { lhs, rhs in
                 if lhs.range.location != rhs.range.location {
@@ -106,6 +101,13 @@ public final class MarkdownSyntaxParser {
                 }
                 return lhs.range.length > rhs.range.length
             }
+        guard fragment.base != 0 else { return sorted }
+        return sorted.map { token in
+            MarkdownSyntaxToken(
+                kind: token.kind,
+                range: NSRange(location: token.range.location + fragment.base, length: token.range.length)
+            )
+        }
     }
 
     func tsxResources() -> (parser: Parser, query: Query)? {

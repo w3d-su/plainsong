@@ -51,7 +51,10 @@ final class MarkdownFenceScannerTests: XCTestCase {
         let cases: [String: (text: String, length: Int?)] = [
             "YAML": ("---\ntitle: A\n---\nbody", 17),
             "TOML": ("+++\ntitle = 1\n+++\r\nbody", 19),
+            "trailing padding": ("--- \na: 1\n---\t\nbody", 15),
             "last line without terminator": ("---\na: 1\n---", 12),
+            "indented opening marker": ("  ---\na: 1\n---\nbody", nil),
+            "indented closing marker": ("---\na: 1\n  ---\nbody", nil),
             "unclosed": ("---\ntitle: A\nbody", nil),
             "mismatched marker": ("---\na\n+++\nbody", nil),
             "not on the first line": ("\n---\na\n---\n", nil),
@@ -183,7 +186,17 @@ extension MarkdownFenceScannerTests {
         ),
         OpenFenceCase("fence inside YAML frontmatter", "---\nnote: |\n  ```\n---\nbody‸", nil),
         OpenFenceCase("fence inside TOML frontmatter", "+++\n```\n+++\nbody‸", nil),
-        OpenFenceCase("padded frontmatter markers", "--- \n```\n\t---\nbody‸", nil),
+        OpenFenceCase(
+            "indented frontmatter opener is not frontmatter",
+            "  ---\n```\n  ---\nbody‸",
+            ExpectedFence(.backtick, 3, "```")
+        ),
+        OpenFenceCase(
+            "indented frontmatter closer is not a closer",
+            "--- \n```\n\t---\nbody‸",
+            ExpectedFence(.backtick, 3, "```")
+        ),
+        OpenFenceCase("padded frontmatter markers", "--- \n```\n---\t\nbody‸", nil),
         OpenFenceCase("unclosed frontmatter is not frontmatter", "---\n```\ncode‸", ExpectedFence(.backtick, 3, "```")),
         OpenFenceCase(
             "frontmatter closes only with the same marker",

@@ -72,4 +72,62 @@ final class MidDocumentThematicBreakTests: XCTestCase {
         XCTAssertEqual(tokens.first { $0.kind == .frontmatter }?.range, NSRange(location: 0, length: 17))
         XCTAssertTrue(tokens.contains { $0.kind == .frontmatterKey })
     }
+
+    func testIndentedOpeningFenceKeepsMarkdownTokensAtTheirDocumentOffsets() throws {
+        let parser = try MarkdownSyntaxParser()
+        for marker in ["---", "+++"] {
+            let source = "  \(marker)\r\n\r\n# 標題 😀 **bold**\r\n\r\n\(marker)\r\n"
+            let heading = (source as NSString).range(of: "標題")
+            let start = NSRange(location: 0, length: 1)
+            XCTAssertNil(MarkdownFenceScanner.frontmatterRange(in: source))
+            for kind in [FileKind.markdown, .mdx] {
+                let full = parser.tokens(in: source, fileKind: kind)
+                XCTAssertFalse(full.contains { $0.kind == .frontmatter })
+                XCTAssertEqual(full.first { $0.kind == .headingText(level: 1) }?.range.location, heading.location)
+                for viewport in [start, heading] {
+                    let range = MarkdownSyntaxParser.visibleHighlightRange(in: source, requestedRange: viewport)
+                    let expected = full.filter { $0.range.location >= range.location }
+                    XCTAssertEqual(parser.tokens(in: source, fileKind: kind, visibleRange: viewport), expected)
+                    let result = parser.visibleTokensAndFoldPlan(
+                        in: source, fileKind: kind, visibleRange: viewport, selection: start
+                    )
+                    XCTAssertEqual(result.tokens, expected)
+                    XCTAssertEqual(
+                        result.foldPlan.regions.first { $0.kind == .strong }?.sourceRange,
+                        (source as NSString).range(of: "**bold**")
+                    )
+                }
+            }
+        }
+    }
+
+    func testIndentedThematicBreakBeforeSetextHeading() throws {
+        let parser = try MarkdownSyntaxParser()
+        for indentation in 1 ... 3 {
+            let source = String(repeating: " ", count: indentation) + "---\ntitle: x\n---\nbody\n"
+            let title = (source as NSString).range(of: "title: x")
+            let tokens = parser.tokens(in: source, fileKind: .markdown)
+            XCTAssertEqual(tokens.first { $0.kind == .headingText(level: 2) }?.range.location, title.location)
+            XCTAssertEqual(tokens, parser.tokens(in: source, fileKind: .markdown, visibleRange: title))
+        }
+    }
+
+    func testIndentedClosingFenceWaitsForAColumnZeroFence() throws {
+        let parser = try MarkdownSyntaxParser()
+        for marker in ["---", "+++"] {
+            let unclosed = "\(marker)\nvalue\n\t\(marker)\n"
+            let closed = unclosed + "\(marker) \t\n"
+            for (prefix, expected) in [(unclosed, nil), (closed, NSRange(location: 0, length: closed.utf16.count))] {
+                let source = prefix + "\n# Heading\n"
+                let start = NSRange(location: 0, length: 1)
+                XCTAssertEqual(MarkdownFenceScanner.frontmatterRange(in: source), expected)
+                for kind in [FileKind.markdown, .mdx] {
+                    let full = parser.tokens(in: source, fileKind: kind)
+                    let visible = parser.tokens(in: source, fileKind: kind, visibleRange: start)
+                    XCTAssertEqual(full.first { $0.kind == .frontmatter }?.range, expected)
+                    XCTAssertEqual(visible.first { $0.kind == .frontmatter }?.range, expected)
+                }
+            }
+        }
+    }
 }
