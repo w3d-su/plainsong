@@ -49,3 +49,16 @@ After the full hosted run exited, the same binaries and launch schedule produced
 | Deterministic permutation | 84.13 → 20.81 ms | 128.18 → 34.43 ms | 262.02 → 36.38 ms | 30/30 → 0/30 |
 
 The original budget test retains its 50 ms threshold. `testReconcileOrdersEveryPermutedPost` checks all 2,000 IDs in final order. `testPreparedPathOrderMatchesFoundationAndByteTies` compares ordered pairs against Foundation, covering all ASCII byte values, leading zeros, embedded digit runs, Unicode and long numbers. The timings above apply to the supplied ASCII fixture.
+
+## Default filter with many hidden directories
+
+On 2026-11-30, `testDefaultFilterKeepsOnlyDirectoriesWithVisibleDescendants` exercised 2,000 `src/library/component-N` directories, each containing `main.swift`, plus a root `README.md`. The second case added `guide.md` to one component. The default filter now prepares directory names and sort keys only for ancestors of visible files.
+
+A `swiftc -Onone` probe timed `WorkspacePureTree.reconcile` with the same entries, empty expansion and no selection. Each cell contains 30 fresh processes with the three versions launched in rotating order. Fixture setup and tree assertions were outside the timer.
+
+| Visible Markdown files | Main (`15ec386f`) median / P95 | Before fix (`62ef5bb1`) median / P95 | After fix median / P95 |
+| --- | ---: | ---: | ---: |
+| Root README | 2.06 / 4.58 ms | 9.67 / 19.97 ms | 1.02 / 2.59 ms |
+| Root README and nested guide | 3.90 / 7.16 ms | 12.95 / 24.51 ms | 3.98 / 8.25 ms |
+
+The separate public `WorkspaceFileTree.reconcile` budget test with 2,000 visible Markdown files passed in 29 of 30 fresh processes after the fix. One run took 109.72 ms against the 50 ms limit.

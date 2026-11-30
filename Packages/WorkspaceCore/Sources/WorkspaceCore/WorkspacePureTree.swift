@@ -190,12 +190,13 @@ private struct WorkspacePureTreeBuilder {
 
     private func visibleEntries() -> [Child] {
         var directoryPaths: Set<WorkspacePathByteKey> = []
-        let candidates = entries.compactMap { entry -> Child? in
-            guard options.showAllFiles || entry.kind.isVisibleByDefault else { return nil }
+        var visible = entries.compactMap { entry -> Child? in
+            guard options.showAllFiles || (entry.kind != .directory && entry.kind.isVisibleByDefault)
+            else { return nil }
             let parts = PathParts(entry.relativePath)
-            let parentPath = WorkspacePathByteKey(parts.parent)
-            if !options.showAllFiles, entry.kind != .directory, !parts.parent.isEmpty,
-               directoryPaths.insert(parentPath).inserted
+            let child = makeChild(entry, parts: parts)
+            if !options.showAllFiles, !parts.parent.isEmpty,
+               directoryPaths.insert(child.parentPath).inserted
             {
                 var ancestor = parts.parent[...]
                 while let separator = ancestor.lastPathSeparatorIndex {
@@ -204,18 +205,24 @@ private struct WorkspacePureTreeBuilder {
                     guard directoryPaths.insert(ancestorPath).inserted else { break }
                 }
             }
-            return Child(
-                entry: entry,
-                parentPath: parentPath,
-                name: parts.name,
-                sortKey: WorkspacePathOrder.Key(entry.relativePath),
-                sortPriority: options.showAllFiles ? 0 : defaultFilterSortPriority(entry.kind)
-            )
+            return child
         }
-        guard !options.showAllFiles else { return candidates }
-        return candidates.filter { child in
-            child.entry.kind != .directory || directoryPaths.contains(WorkspacePathByteKey(child.entry.relativePath))
+        guard !directoryPaths.isEmpty else { return visible }
+        for entry in entries where entry.kind == .directory {
+            guard directoryPaths.contains(WorkspacePathByteKey(entry.relativePath)) else { continue }
+            visible.append(makeChild(entry, parts: PathParts(entry.relativePath)))
         }
+        return visible
+    }
+
+    private func makeChild(_ entry: WorkspacePureEntry, parts: PathParts) -> Child {
+        Child(
+            entry: entry,
+            parentPath: WorkspacePathByteKey(parts.parent),
+            name: parts.name,
+            sortKey: WorkspacePathOrder.Key(entry.relativePath),
+            sortPriority: options.showAllFiles ? 0 : defaultFilterSortPriority(entry.kind)
+        )
     }
 
     private func buildChildren(
