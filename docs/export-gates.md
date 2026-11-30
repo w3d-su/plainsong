@@ -38,7 +38,10 @@
 > page (scaled to fit at print) instead of erroring. Real panel/Powerbox,
 > keyboard/VoiceOver, and idle PDF timing stay open. On 2026-11-17 hosted tests on
 > the written output check E3's kitchen-sink bullet and E5's shared-snapshot bullet,
-> and `main`'s full CI run checks E9's regression bullet.**
+> and `main`'s full CI run checks E9's regression bullet. On 2026-11-28 the real-panel
+> smoke closed E6's fresh-panel-URL bullet and E7's panel-defaults bullet. The E6
+> leaf-grant decision for external volume roots and the E7 keyboard/VoiceOver checks
+> remain open.**
 > Precedent:
 > PR #45 and PR #95. Every E0–E9 checkbox may be checked only with named test evidence
 > or an owner-recorded result in the same commit.
@@ -1184,17 +1187,23 @@ Checkboxes start unchecked. Evidence lines are filled only when the gate closes.
 
 - [x] HTML/PDF writes use only the exact URL freshly returned by that operation's
   `NSSavePanel`; cancel, denied scope, and stale URL write nothing.
-  Checked 2026-11-28 on the owner's decision after the real-panel smoke below. All 17
-  exports, one of them sent to the wrong folder by a misclick, wrote exactly at the URL
-  that their own fresh panel returned, and panel Cancel wrote nothing. A real panel
-  cannot produce a denied scope or a stale URL; those rest on the PR F automation listed
-  next.
+  Checked 2026-11-28 on the owner's decision. In the first real-panel run, all 17 exports
+  wrote to the URL returned by that operation's panel, including the PDF whose folder was
+  selected by mistake. Cancelling either save panel left the destination unchanged.
+  `Scripts/check-export-sandbox-root.sh` covers denied publication. Its signed sandbox
+  helper invokes the shared writer for a new HTML file in the home folder without a
+  Powerbox grant. It checks for `.notCommitted(.publicationNotPermitted(code: EPERM))`
+  and verifies that the destination, staged file and operation-private directory are absent.
+  On 2026-11-30, running the script after `make generate` passed all 69 writer tests
+  and the helper observed one denied publication attempt.
 
-PR F supporting automation (not Powerbox evidence):
-`testEveryInvocationRequiresAFreshPanelResultAndNeverReusesACancelledDestination`,
-`testPanelCancelAndProgressCancelAreSilentAndReleaseTheController`,
-`testDestinationIdentityCapturedAtPanelReturnCannotReplaceARacedLeaf`, and the E1
-stale-operation tests. The leaf-grant box below stays open. Of the eight real-panel
+`testEveryInvocationRequiresAFreshPanelResultAndNeverReusesACancelledDestination`
+and `testPanelCancelAndProgressCancelAreSilentAndReleaseTheController` cover fresh requests
+and cancellation. `testDestinationIdentityCapturedAtPanelReturnCannotReplaceARacedLeaf`
+checks that a file replaced after panel return keeps the other writer's content. The E1
+stale-operation tests cover changes to the originating document.
+
+The leaf-grant box below stays open. Of the eight real-panel
 cases in `docs/export-html-phase-b-checklist.md`, four were checked on 2026-11-28
 (Desktop and Documents, home-folder root, `café`, modes).
 PDF seam (not Powerbox evidence): `testPDFExtensionRefusalAndFreshURLWriteNothingElse`
@@ -1550,7 +1559,8 @@ carries new content.
   save-panel leaf grant does **not** authorize parent-anchored sibling staging:
   `~/Desktop` and `~/Documents` were refused with `parentAuthorityUnavailable` and nothing
   was written. D5 is amended to item-replacement staging plus exact-leaf publication (see
-  the D5 amendment evidence). The fresh-panel-URL/cancel/stale bullet remains PR F work.
+  the D5 amendment evidence). The 2026-11-28 entry at the start of E6 records the
+  subsequent closure of the fresh-panel-URL bullet.
 
 ### E7 — App / File-menu UX and side-effect isolation
 
@@ -1606,8 +1616,8 @@ carries new content.
   `testPDFCancelAndPrintCancelWriteNothing`,
   `testPrintFocusDoesNotFlushTheDirtyBaseline`, and
   `testPDFAndPrintLeaveEditorPreviewAndDocumentStateUnchanged`.
-  The PDF panel-defaults bullet stays open because it also requires the real HTML panel.
-  Keyboard and VoiceOver acceptance stay on the owner checklist.
+  The 2026-11-28 E6 smoke verified the defaults in both real save panels. Keyboard
+  and VoiceOver acceptance stay on the owner checklist.
 
 ### E8 — Format, content, theme, and layout matrix
 
