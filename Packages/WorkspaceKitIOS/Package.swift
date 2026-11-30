@@ -19,10 +19,12 @@ let package = Package(
                 .product(name: "MarkdownCore", package: "MarkdownCore"),
                 .product(name: "WorkspaceCore", package: "WorkspaceCore"),
                 .product(name: "PreviewKitContracts", package: "PreviewKit"),
-            ],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            ]
         ),
-        .testTarget(name: "WorkspaceKitIOSTests", dependencies: ["WorkspaceKitIOS"]),
+        .testTarget(
+            name: "WorkspaceKitIOSTests",
+            dependencies: ["WorkspaceKitIOS"]
+        ),
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )

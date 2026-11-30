@@ -19,10 +19,12 @@ let package = Package(
                 .product(name: "MarkdownCore", package: "MarkdownCore"),
                 .product(name: "SyntaxKit", package: "SyntaxKit"),
                 .product(name: "STTextView", package: "STTextView"),
-            ],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            ]
         ),
-        .testTarget(name: "EditorKitTests", dependencies: ["EditorKit"]),
+        .testTarget(
+            name: "EditorKitTests",
+            dependencies: ["EditorKit"]
+        ),
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )

@@ -121,8 +121,9 @@ On warm-cache runs (`20261104.0514.1`, plus run 44056852361 attempts 1 and 2 at 
 
 - Runner speed varies about twofold between runs, so compare medians.
 - A handful of green runs cannot show a failure that happens once in fifty runs. If a
-  package test starts failing only on CI, set `TEST_PACKAGES_JOBS=1` in `ci.yml` first:
-  that is the previous behavior and a one-line change.
+  package test starts failing only on CI, set `TEST_PACKAGES_JOBS=1` in `ci.yml` to
+  isolate the effect of running test lanes concurrently. Packages still build first,
+  tests use `--skip-build`, and the sandbox probes run last.
 - A cache miss (a changed `Package.swift` or `Package.resolved` with no fallback cache,
   or a runner-image bump that invalidates incremental artifacts) builds one package at a
   time (`--jobs 1`) across the three cores rather than three at once on a 7 GB runner.

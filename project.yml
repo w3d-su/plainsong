@@ -40,8 +40,7 @@ packages:
 
 settings:
   base:
-    SWIFT_VERSION: "5.10"
-    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_VERSION: "6.0"
     MARKETING_VERSION: 0.1.0
     CURRENT_PROJECT_VERSION: 1
 
@@ -242,6 +241,11 @@ targets:
       - path: App/Resources/preview
         type: folder
         buildPhase: resources
+      # GPL-3.0-or-later: the iOS app carries the license text too
+      # (docs/decisions/2026-11-06-gpl-3.0-or-later-license.md);
+      # Scripts/ios/required-app-resources.txt refuses an archive without it.
+      - path: LICENSE
+        buildPhase: resources
     dependencies:
       - package: MarkdownCore
       - package: SyntaxKit
@@ -296,6 +300,7 @@ targets:
               public.filename-extension:
                 - mdx
         CFBundleDisplayName: Plainsong
+        NSHumanReadableCopyright: "© 2026 w3d-su. Free software under the GNU GPL v3 or later, with ABSOLUTELY NO WARRANTY. License and source: https://github.com/w3d-su/plainsong"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -378,7 +383,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.plainsong.editor.ios.acceptance-ui
-        SWIFT_VERSION: "6"
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: PlainsongIOS
 

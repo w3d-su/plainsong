@@ -15,10 +15,12 @@ let package = Package(
             name: "WorkspaceCore",
             dependencies: [
                 .product(name: "MarkdownCore", package: "MarkdownCore"),
-            ],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            ]
         ),
-        .testTarget(name: "WorkspaceCoreTests", dependencies: ["WorkspaceCore"]),
+        .testTarget(
+            name: "WorkspaceCoreTests",
+            dependencies: ["WorkspaceCore"]
+        ),
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )

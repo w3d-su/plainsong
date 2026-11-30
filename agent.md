@@ -55,7 +55,7 @@ projects such as Astro/Next.js content directories).
 
 | Layer | Technology | Notes |
 |---|---|---|
-| Language | Swift 5.10+ (enable strict concurrency; migrate to Swift 6 language mode when all deps allow) | |
+| Language | Swift 6 | Swift 6 language mode is the default for the app project and first-party Swift packages; dependencies select their own language modes. |
 | UI shell | SwiftUI (windows, sidebar, settings, toolbars) | |
 | Text editor | [STTextView](https://github.com/krzyzanowskim/STTextView) (TextKit 2, AppKit) wrapped in `NSViewRepresentable` | Actively maintained; provides plugins and the completion window (line numbers are EditorKit's own, §6.1). Keep it behind our own `MarkdownEditorView` abstraction so it can be swapped for raw `NSTextView`+TextKit 2 if needed. |
 | Syntax highlighting | [SwiftTreeSitter](https://github.com/tree-sitter/swift-tree-sitter) behind the EditorKit `MarkdownSyntaxHighlighter` façade | Async, visible-range highlighting; Neon adoption is deferred until its dependency graph is deterministic (§18). |
@@ -280,6 +280,8 @@ revision.
   (`node_modules`, `dist`, `build`, `.next`, `.astro`, `.build`, `deriveddata`, `.git`;
   the list Search ignores) without enumerating them; only the chain down to an open
   session's file in that root is scanned inside them. "Show all files" rescans everything.
+  The iOS scan has no "Show all files" toggle, so it lists those visible folders; it only
+  skips descending into hidden directories while hidden entries are off.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
   trash not hard delete). Watch root recursively via `FSEventStream`; debounce 300 ms,
   never more than 2 s after the first unhandled batch, so a tool that keeps writing cannot
@@ -316,7 +318,9 @@ revision.
   LRU is one global cache: 8 warm sessions plus every installed document. An installed
   document is an editor-binding installation or any connected window's shown session;
   it does not count toward the 8 and cannot be evicted. Other protected sessions still
-  count toward the 8 and cannot be evicted. Recovery Show/Keep Editor Copy reconciles
+  count toward the 8 and cannot be evicted; a session with an unresolved external
+  conflict is one of them even when it is clean, because evicting it would orphan the
+  URL-keyed conflict. Recovery Show/Keep Editor Copy reconciles
   the LRU immediately when the previous shown session becomes countable. One preview is
   created per visible document pane. A scene gets the app-owned façade whenever no open
   scene shows it, so closing the only window and reopening it works. A scene opened while
@@ -572,7 +576,11 @@ republishes only when its value changes literally.
 - Link clicks: intercepted in Swift. `http(s)` → `NSWorkspace.open` (external browser).
   Relative `.md`/`.mdx` → open that file in the editor. The `href` arrives percent-encoded
   (remark encodes non-ASCII and spaces), so the App cuts the query and fragment, decodes the
-  path and opens it only when it is a scheme-less relative path. `#anchor` stays in JavaScript
+  path and opens it only when it is a scheme-less relative path. A workspace target is
+  selected in the sidebar with its folders expanded; an outside target follows the Open rule
+  and is loaded before the workspace closes, so a file that cannot be read (the sandbox
+  grants none the user did not pick) or does not exist shows an error and leaves the
+  workspace open. `#anchor` stays in JavaScript
   and scrolls the preview to a generated heading ID (Unicode and duplicate headings supported).
   On iOS, PreviewKit also owns external browser opening; production scene observation
   must not open its informational external-link event a second time.
@@ -631,8 +639,9 @@ a thematic break; the inspector still reports the missing closing delimiter (§1
 
 `window.webkit.messageHandlers.bridge.postMessage(...)` (JS→Swift, read field by field from
 the Foundation body, never through `JSONSerialization`) and
-`window.PlainsongBridge.receive(message)` (Swift→JS). `render` goes through
-`callAsyncJavaScript` with the message as a Foundation argument, so the document text is
+`window.PlainsongBridge.receive(message)` (Swift→JS). `render` and `exportHTML` go through
+`callAsyncJavaScript` with the message as a Foundation argument, so the document text and
+the export's embedded image data URIs are
 never JSON-encoded, interpolated into a script, or parsed as source; the other messages are
 JSON-encoded into an `evaluateJavaScript` script. Both carry the same message shape. Keep the protocol in
 `BridgeMessage.swift` + `ExportBridgeMessages.swift` (Codable) and `bridge.ts` —
@@ -1017,7 +1026,7 @@ scaffold does not install providers or authorize production composition before M
 
 ```sh
 make bootstrap        # brew install xcodegen swiftformat swiftlint node; npm ci (preview-src)
-make generate         # xcodegen generate  (run after editing project.yml)
+make generate         # Scripts/generate-project.sh: xcodegen generate, then installs the committed Package.resolved (run after editing project.yml)
 make preview-bundle   # build preview-src → App/Resources/preview/ (commit the output)
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
@@ -1055,6 +1064,8 @@ make format           # swiftformat . && swiftlint --fix
   which is why builds run one at a time). Running `test-packages-sandbox` after the
   lanes finish keeps its `swift build`/`swift test`/`swiftc` invocations from compiling
   alongside timed package tests in other lanes while reusing `WorkspaceKit`'s `.build`.
+  When running a single package manually, run `make package-build-<name>` before
+  `make package-test-<name>` so the test binary includes the current sources.
   `TEST_PACKAGES_JOBS` is how many test lanes run at once. The default is 1: in
   order, with live output, stopping at the first failure. CI's `packages` job passes 3,
   one per runner core. Above 1 each lane's log is printed whole when the lane ends, a
@@ -1134,6 +1145,11 @@ make format           # swiftformat . && swiftlint --fix
 3. **Layering is law:** App → {EditorKit, PreviewKit, WorkspaceKit} → MarkdownCore.
    Lower layers never import higher ones; MarkdownCore imports no UI frameworks.
 4. **Edit `project.yml`, never `.xcodeproj`.** Run `make generate` after.
+   After a dependency change also resolve
+   (`xcodebuild -resolvePackageDependencies -project Plainsong.xcodeproj -scheme Plainsong`)
+   and copy the generated project's `Package.resolved` back to the repository root in the
+   same commit; builds pass `-onlyUsePackageVersionsFromResolvedFile`
+   (`docs/decisions/2026-11-21-pinned-build-inputs.md`).
 5. **Bridge changes:** any change to `BridgeMessage.swift` requires the mirrored change in
    `bridge.ts`, a `PROTOCOL_VERSION` bump, and `make preview-bundle` in the same commit.
 6. **Tests accompany logic.** New MarkdownCore/pipeline logic without tests is incomplete.
