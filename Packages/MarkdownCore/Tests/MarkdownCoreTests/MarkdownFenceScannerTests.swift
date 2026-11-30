@@ -199,6 +199,11 @@ extension MarkdownFenceScannerTests {
         OpenFenceCase("padded frontmatter markers", "--- \n```\n---\t\nbody‸", nil),
         OpenFenceCase("unclosed frontmatter is not frontmatter", "---\n```\ncode‸", ExpectedFence(.backtick, 3, "```")),
         OpenFenceCase(
+            "unclosed CR frontmatter rewinds past a later LF",
+            "---\rintro\n```\r上😀‸\r\nlast",
+            ExpectedFence(.backtick, 3, "```")
+        ),
+        OpenFenceCase(
             "frontmatter closes only with the same marker",
             "---\n```\n+++\ncode‸",
             ExpectedFence(.backtick, 3, "```")

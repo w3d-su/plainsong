@@ -12,10 +12,13 @@ allow trailing spaces or tabs. A marker indented inside a valid block belongs to
 contents. When the only candidate closer is indented, the scanner treats the document
 as Markdown and can still find code fences for highlighting, Enter and completion.
 
-Tree-sitter also accepts opening fences with one to three leading spaces. SyntaxKit
-prefixes that input with a blank line before parsing and maps tokens and folds back to
-their original UTF-16 offsets. Full-document and viewport parses therefore give those
-lines the same Markdown interpretation.
+Tree-sitter can also accept indented opening fences, including deep runs of spaces or
+tabs. SyntaxKit prefixes that input with a blank line and maps tokens and folds back to
+their original UTF-16 offsets. When the source retains a leading U+FEFF before the
+indentation, that character supplies the space for the synthetic newline in the parser
+input. Tree-sitter requires a line ending after the closing marker. At EOF, SyntaxKit
+checks the final line for the opening marker before asking the scanner whether it closes
+the block. For a match, SyntaxKit supplies a newline and emits the original highlight range.
 
 Allowing indented YAML fences in the inspector would let it rewrite text that the
 preview renders as document content.

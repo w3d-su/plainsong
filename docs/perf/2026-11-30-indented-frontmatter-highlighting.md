@@ -43,3 +43,42 @@ xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug \
   -only-testing:PerformanceTests/PerformanceBudgetTests/testVisibleRangeHighlightUpdateAfterEditStaysUnderBudgetForLargeMarkdownAndMDX \
   test
 ```
+
+### EOF and deep-indentation review fixes
+
+On the local changes over `694f6210`, both new regressions failed before the
+fix. The 58 SyntaxKit tests passed with the fix, including a viewport cut
+mid-line. On `large-1mb.md`, EditorKit's 30 native Replace typing samples
+peaked at 3.447 ms (16 ms budget). Visible-range fold highlighting and
+application took 28.630 ms. Image-thumbnail highlighting and application
+peaked at 60.403 ms in the suite (50 ms budget) and 23.016 ms in the isolated
+`WYSIWYGImageThumbnailI8PerformanceGateTests` retry.
+
+`make test-hosted` passed on the same changes. Ordinary input took 5.329 ms,
+paired input 6.217 ms, and marked-text updates and commit peaked at 6.262 ms.
+The three visible-highlight samples after an edit peaked at 16.729 ms for
+Markdown and 22.867 ms for MDX. The separate end-of-document Markdown samples
+peaked at 34.691 ms in prose and 29.270 ms inside fenced code.
+
+### CR-only frontmatter at EOF
+
+`FrontmatterEOFScalingTests` times preparation of the parser input in Debug. The file
+opens with `---`, repeats a 16-byte line ending in CR, and ends with `---` followed by
+a space and a tab. Each timing is the fastest of three runs. Fixture construction,
+tree-sitter parsing and drawing are outside the timed interval.
+
+| Body lines | Before caching the next LF | After caching the next LF |
+| ---: | ---: | ---: |
+| 16,384 | 53.667 ms | 1.836 ms |
+| 65,536 | 838.342 ms | 7.084 ms |
+
+With four times as many lines, preparation took 15.6 times as long before the fix and
+3.9 times as long after it. The scanner now remembers the next LF and CR independently,
+so a missing LF requires one search per forward pass. Run the same benchmark with
+`swift test --package-path Packages/SyntaxKit --filter FrontmatterEOFScalingTests`.
+
+On the same revision, the hosted 1 MiB editor measured 7.508 ms for ordinary input,
+6.168 ms for paired input, and a maximum of 7.687 ms for marked text. The first
+Markdown visible-highlight sample in the full suite exceeded the 50 ms budget
+(341.562, 41.734, 17.973 ms). An isolated rerun of that test recorded 16.995,
+16.843 and 16.957 ms for Markdown and 22.497, 24.463 and 23.151 ms for MDX.

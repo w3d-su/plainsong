@@ -112,6 +112,93 @@ final class MidDocumentThematicBreakTests: XCTestCase {
         }
     }
 
+    func testDeeplyIndentedOpeningFenceKeepsFollowingHeading() throws {
+        let parser = try MarkdownSyntaxParser()
+        for indentation in ["    ", "\t", String(repeating: " ", count: 256), String(repeating: "\t", count: 64)] {
+            for marker in ["---", "+++"] {
+                let source = "\(indentation)\(marker)\n\n# Heading\n\n\(marker)\n"
+                let heading = (source as NSString).range(of: "Heading")
+                let start = NSRange(location: 0, length: 1)
+                for kind in [FileKind.markdown, .mdx] {
+                    for tokens in [
+                        parser.tokens(in: source, fileKind: kind),
+                        parser.tokens(in: source, fileKind: kind, visibleRange: start),
+                        parser.visibleTokensAndFoldPlan(
+                            in: source, fileKind: kind, visibleRange: start, selection: start
+                        ).tokens,
+                    ] {
+                        XCTAssertFalse(tokens.contains { $0.kind == .frontmatter })
+                        XCTAssertEqual(tokens.first { $0.kind == .headingText(level: 1) }?.range, heading)
+                    }
+                }
+            }
+        }
+    }
+
+    func testRetainedBOMBeforeIndentedOpeningFenceKeepsHeadingAndFoldOffsets() throws {
+        let parser = try MarkdownSyntaxParser()
+        for marker in ["---", "+++"] {
+            for indentation in ["  ", "\t", String(repeating: " ", count: 256)] {
+                let source = "\u{FEFF}\(indentation)\(marker)\r\n\r\n# 標題😀 **bold**\r\n\r\n\(marker)\r\n"
+                let heading = (source as NSString).range(of: "標題😀 **bold**")
+                let strong = (source as NSString).range(of: "**bold**")
+                let start = NSRange(location: 0, length: 1)
+                for kind in [FileKind.markdown, .mdx] {
+                    let full = parser.tokens(in: source, fileKind: kind)
+                    XCTAssertFalse(full.contains { $0.kind == .frontmatter })
+                    XCTAssertEqual(full.first { $0.kind == .headingText(level: 1) }?.range, heading)
+                    XCTAssertEqual(parser.tokens(in: source, fileKind: kind, visibleRange: start), full)
+                    let result = parser.visibleTokensAndFoldPlan(
+                        in: source, fileKind: kind, visibleRange: start, selection: start
+                    )
+                    XCTAssertEqual(result.tokens, full)
+                    XCTAssertEqual(result.foldPlan.regions.first { $0.kind == .strong }?.sourceRange, strong)
+                }
+            }
+        }
+    }
+
+    func testFrontmatterClosingFenceAtEOF() throws {
+        let parser = try MarkdownSyntaxParser()
+        for marker in ["---", "+++"] {
+            for ending in ["\n", "\r\n", "\r"] {
+                for trailing in ["", " \t"] {
+                    let source = [marker, "title: 😀", "text: |", "  \(marker)", "  **bold**", marker + trailing]
+                        .joined(separator: ending)
+                    let block = NSRange(location: 0, length: source.utf16.count)
+                    let key = (source as NSString).range(of: "title")
+                    for kind in [FileKind.markdown, .mdx] {
+                        let full = parser.tokens(in: source, fileKind: kind)
+                        XCTAssertEqual(full.first { $0.kind == .frontmatter }?.range, block)
+                        if marker == "---" {
+                            XCTAssertEqual(full.first { $0.kind == .frontmatterKey }?.range, key)
+                        }
+                        XCTAssertEqual(parser.tokens(in: source, fileKind: kind, visibleRange: key), full)
+                        let combined = parser.visibleTokensAndFoldPlan(
+                            in: source, fileKind: kind, visibleRange: key, selection: key
+                        )
+                        XCTAssertEqual(combined.tokens, full)
+                        XCTAssertTrue(combined.foldPlan.regions.isEmpty)
+                    }
+                }
+            }
+        }
+    }
+
+    func testPartialClosingFenceAtViewportEndIsNotEOF() throws {
+        let parser = try MarkdownSyntaxParser()
+        for marker in ["---", "+++"] {
+            let prefix = "\(marker)\ntitle: x\n\(marker)"
+            let source = prefix + "x"
+            for kind in [FileKind.markdown, .mdx] {
+                let tokens = parser.tokens(
+                    in: source, fileKind: kind, expandedVisibleRange: NSRange(location: 0, length: prefix.utf16.count)
+                )
+                XCTAssertFalse(tokens.contains { $0.kind == .frontmatter })
+            }
+        }
+    }
+
     func testIndentedClosingFenceWaitsForAColumnZeroFence() throws {
         let parser = try MarkdownSyntaxParser()
         for marker in ["---", "+++"] {

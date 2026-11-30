@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 
 extension NSRange {
     func clamped(toLength length: Int) -> NSRange {
@@ -15,11 +16,12 @@ extension NSRange {
 /// Document text prepared for a full or visible-range block parse.
 struct MarkdownParseFragment {
     let text: String
+    let frontmatterRangeAtEOF: NSRange?
     /// Added to a parser offset to get the document offset, accounting for any prefixed newline.
     let base: Int
 
     /// A blank line prevents tree-sitter-markdown from treating a mid-document fence or
-    /// a fence indented by up to three spaces at the start of the document as metadata.
+    /// an indented fence at the start of the document as metadata.
     init?(source: String, range: NSRange) {
         guard let stringRange = Range(range, in: source) else {
             return nil
@@ -30,23 +32,41 @@ struct MarkdownParseFragment {
         let body = slice.utf16.count == range.length
             ? String(slice)
             : String(decoding: source.utf16[stringRange], as: UTF16.self)
-        self.init(body, location: range.location)
+        self.init(body, location: range.location, reachesEOF: stringRange.upperBound == source.endIndex)
     }
 
-    init(_ body: String, location: Int = 0) {
-        if location > 0 || Self.hasIndentedFrontmatterMarker(body) {
-            text = "\n" + body
-            base = location - 1
+    init(_ body: String, location: Int = 0, reachesEOF: Bool = true) {
+        let hasLeadingBOM = location == 0 && body.hasPrefix("\u{FEFF}")
+        let content = hasLeadingBOM ? body.dropFirst() : body[...]
+        if location > 0 || Self.hasIndentedFrontmatterMarker(content) {
+            text = "\n" + content
+            base = hasLeadingBOM ? 0 : location - 1
+            frontmatterRangeAtEOF = nil
+        } else if reachesEOF, Self.hasMatchingFenceAtEOF(body),
+                  let range = MarkdownFenceScanner.frontmatterRange(in: body), range.length == body.utf16.count
+        {
+            text = body + "\n"
+            base = 0
+            frontmatterRangeAtEOF = range
         } else {
             text = body
             base = location
+            frontmatterRangeAtEOF = nil
         }
     }
 
-    private static func hasIndentedFrontmatterMarker(_ source: String) -> Bool {
-        guard source.utf8.first == 0x20 else { return false }
-        let marker = source.utf8.prefix(6).drop(while: { $0 == 0x20 })
+    private static func hasIndentedFrontmatterMarker(_ source: Substring) -> Bool {
+        guard source.utf8.first == 0x20 || source.utf8.first == 0x09 else { return false }
+        let marker = source.utf8.drop(while: { $0 == 0x20 || $0 == 0x09 })
         return marker.starts(with: "---".utf8) || marker.starts(with: "+++".utf8)
+    }
+
+    private static func hasMatchingFenceAtEOF(_ source: String) -> Bool {
+        guard source.hasPrefix("---") || source.hasPrefix("+++") else { return false }
+        let tail = source.utf8.reversed().drop(while: { $0 == 0x20 || $0 == 0x09 })
+        guard tail.starts(with: source.utf8.prefix(3)) else { return false }
+        let preceding = tail.dropFirst(3).first
+        return preceding == 0x0A || preceding == 0x0D
     }
 }
 

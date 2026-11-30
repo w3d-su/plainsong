@@ -408,8 +408,9 @@ replacement local to EditorKit.
   every visible paragraph. The stored result is identical either way.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
-- Frontmatter: the markdown grammar exposes the YAML frontmatter block → inject
-  `tree-sitter-yaml`.
+- Frontmatter fences (`---` or `+++`) start at column zero. A matching closing fence
+  may end at EOF after optional spaces or tabs. Full and visible-range highlighting
+  cover the block through its last source character and use `tree-sitter-yaml` for YAML keys.
 - `.mdx` files: tree-sitter has no mature MDX grammar. Strategy: parse with the markdown
   grammar; add custom injection queries that route `html_block` / `html_inline` nodes and
   top-level `import`/`export` lines to the `tsx` grammar. This yields good-enough JSX

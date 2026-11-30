@@ -124,7 +124,8 @@ struct MarkdownFenceLineScan {
     private(set) var openFence: OpenFence?
     /// Unit index just past the leading frontmatter block, or 0 when there is none.
     private(set) var frontmatterEnd = 0
-    /// Cached next `\r`; documents without one search for it once.
+    /// Each search advances independently, including when one terminator is absent.
+    private var nextLineFeed = -1
     private var nextCarriageReturn = -1
 
     init(units: MarkdownFenceScanUnits, indentation: MarkdownFenceScanner.Indentation) {
@@ -132,8 +133,6 @@ struct MarkdownFenceLineScan {
         isCommonMark = indentation == .commonMark
         frontmatterEnd = scanFrontmatter()
         position = frontmatterEnd
-        // An unclosed frontmatter search may have cached a `\r` past an earlier one.
-        nextCarriageReturn = -1
     }
 
     /// Consumes the line at `position`. Returns `true` when it closed the open fence.
@@ -227,11 +226,13 @@ struct MarkdownFenceLineScan {
     }
 
     private mutating func nextTerminator(from start: Int) -> Int {
-        let lineFeed = units.firstIndex(of: 0x0A, from: start)
+        if nextLineFeed < start {
+            nextLineFeed = units.firstIndex(of: 0x0A, from: start)
+        }
         if nextCarriageReturn < start {
             nextCarriageReturn = units.firstIndex(of: 0x0D, from: start)
         }
-        return min(lineFeed, nextCarriageReturn)
+        return min(nextLineFeed, nextCarriageReturn)
     }
 
     private func fullLineEnd(terminatorAt terminator: Int) -> Int {
@@ -260,6 +261,9 @@ struct MarkdownFenceLineScan {
             }
             lineStart = fullLineEnd(terminatorAt: terminator)
         }
+        // An unclosed frontmatter search restarts at the first line.
+        nextLineFeed = -1
+        nextCarriageReturn = -1
         return 0
     }
 

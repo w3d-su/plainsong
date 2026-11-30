@@ -82,7 +82,9 @@ public extension MarkdownSyntaxParser {
 
         let fragment = parsed.text
         var tokens: [MarkdownSyntaxToken] = []
-        appendBlockTokens(from: root, parsesInlineMarkup: true, to: &tokens)
+        appendBlockTokens(
+            from: root, parsesInlineMarkup: true, frontmatterRangeAtEOF: parsed.frontmatterRangeAtEOF, to: &tokens
+        )
 
         if fileKind == .mdx {
             appendMDXTokens(
