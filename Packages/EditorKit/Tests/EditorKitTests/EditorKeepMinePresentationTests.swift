@@ -44,7 +44,7 @@ final class EditorKeepMinePresentationTests: XCTestCase {
 
         // No release of any scheduler wait, edit, selection change or representable update.
         XCTAssertEqual(driver.requestCount, 0)
-        XCTAssertNil(fixture.coordinator.minimumHighlightRevisionAfterReconciliation)
+        XCTAssertNil(fixture.coordinator.minimumReconciledHighlightRevision)
         XCTAssertEqual(fixture.coordinator.lastAppliedHighlightRevision, appliedRevision)
         XCTAssertEqual(fixture.coordinator.lastAppliedHighlightFoldPlan, foldPlanBefore)
         XCTAssertNotNil(fixture.coordinator.lastAppliedHighlightFoldPlan)

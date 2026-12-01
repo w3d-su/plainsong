@@ -1,0 +1,213 @@
+import SwiftUI
+
+@MainActor
+struct EditorInstalledDocumentState {
+    private var textBinding: Binding<String>
+    private var selectionBinding: Binding<NSRange?>
+    private var documentBinding: EditorDocumentBindingRegistration?
+    private var sourceSnapshot: EditorDocumentSourceSnapshot?
+    private(set) var identity: EditorDocumentIdentity?
+    private(set) var isInstalled = false
+    private var nextCandidateGeneration: UInt64 = 0
+    private(set) var preparedCandidateGeneration: UInt64?
+    private(set) var installedCandidateGeneration: UInt64?
+
+    init(text: Binding<String>, selection: Binding<NSRange?>) {
+        textBinding = text
+        selectionBinding = selection
+    }
+
+    var text: String {
+        get { textBinding.wrappedValue }
+        set { textBinding.wrappedValue = newValue }
+    }
+
+    var selection: NSRange? {
+        get { selectionBinding.wrappedValue }
+        set { selectionBinding.wrappedValue = newValue }
+    }
+
+    var isPreparedCandidateInstalled: Bool {
+        isInstalled && preparedCandidateGeneration == installedCandidateGeneration
+    }
+
+    var installedSourceSnapshot: EditorDocumentSourceSnapshot? {
+        sourceSnapshot
+    }
+
+    var hasSourceContract: Bool {
+        documentBinding?.sourceContract != nil
+    }
+
+    /// App model binding the installed candidate carries (Replace installation proof).
+    var installedBindingID: EditorDocumentBindingID? {
+        documentBinding?.id
+    }
+
+    mutating func prepare(
+        text: Binding<String>,
+        selection: Binding<NSRange?>,
+        documentIdentity: EditorDocumentIdentity?,
+        documentBinding: EditorDocumentBindingRegistration?,
+        navigationCommand: EditorNavigationCommand?
+    ) -> EditorDocumentTransitionCandidate {
+        nextCandidateGeneration += 1
+        preparedCandidateGeneration = nextCandidateGeneration
+
+        // Before the first installation there is no live document to protect. Once
+        // installed, bindings change only in `install`, after exact text validation.
+        if !isInstalled {
+            textBinding = text
+            selectionBinding = selection
+        }
+
+        let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
+        let preparedSource = preparedSourceSnapshot?.source ?? text.wrappedValue
+
+        return EditorDocumentTransitionCandidate(
+            generation: nextCandidateGeneration,
+            sourceText: preparedSource,
+            sourceSnapshot: preparedSourceSnapshot,
+            requestedSelection: selection.wrappedValue,
+            navigationCommand: navigationCommand,
+            text: text,
+            selection: selection,
+            documentIdentity: documentIdentity,
+            documentBinding: documentBinding
+        )
+    }
+
+    mutating func install(
+        _ candidate: EditorDocumentTransitionCandidate
+    ) -> (EditorDocumentInstallation, EditorDocumentBindingTransition) {
+        let previousBinding = documentBinding
+        textBinding = candidate.text
+        selectionBinding = candidate.selection
+        identity = candidate.documentIdentity
+        documentBinding = candidate.documentBinding
+        sourceSnapshot = candidate.sourceSnapshot
+        isInstalled = true
+        installedCandidateGeneration = candidate.generation
+        let bindingChanged = previousBinding?.id != candidate.documentBinding?.id
+        return (
+            EditorDocumentInstallation(generation: candidate.generation),
+            EditorDocumentBindingTransition(
+                revoked: bindingChanged ? previousBinding : nil,
+                installed: bindingChanged ? candidate.documentBinding : nil
+            )
+        )
+    }
+
+    mutating func revokeDocumentBinding() -> EditorDocumentBindingRegistration? {
+        defer {
+            documentBinding = nil
+            sourceSnapshot = nil
+        }
+        return documentBinding
+    }
+
+    func requestWriterActivation(
+        installationID: EditorDocumentBindingInstallationID
+    ) -> EditorDocumentWriterEventResult? {
+        guard let documentBinding,
+              let sourceContract = documentBinding.sourceContract,
+              let sourceSnapshot
+        else {
+            return nil
+        }
+        return sourceContract.writer(.activate(
+            EditorDocumentBindingInstallation(
+                bindingID: documentBinding.id,
+                installationID: installationID
+            ),
+            from: sourceSnapshot
+        ))
+    }
+
+    func publishSource(
+        _ source: String,
+        installationID: EditorDocumentBindingInstallationID
+    ) -> EditorDocumentSourcePublicationResult? {
+        guard let documentBinding,
+              let sourceContract = documentBinding.sourceContract,
+              let sourceSnapshot
+        else {
+            return nil
+        }
+        return sourceContract.publish(EditorDocumentSourcePublication(
+            installation: EditorDocumentBindingInstallation(
+                bindingID: documentBinding.id,
+                installationID: installationID
+            ),
+            base: sourceSnapshot,
+            source: source
+        ))
+    }
+
+    mutating func acceptSourceSnapshot(_ snapshot: EditorDocumentSourceSnapshot) {
+        sourceSnapshot = snapshot
+        textBinding.wrappedValue = snapshot.source
+    }
+
+    mutating func synchronizeSourceSnapshot(_ snapshot: EditorDocumentSourceSnapshot) {
+        sourceSnapshot = snapshot
+    }
+
+    mutating func refreshSourceSnapshot() {
+        guard let snapshot = documentBinding?.sourceContract?.snapshot() else { return }
+        sourceSnapshot = snapshot
+    }
+
+    func isSourceRevisionCurrent() -> Bool {
+        guard let sourceSnapshot,
+              let currentSnapshot = documentBinding?.sourceContract?.snapshot()
+        else {
+            return true
+        }
+        return sourceSnapshot.revision == currentSnapshot.revision
+    }
+
+    func canProveCurrentSource(
+        for candidate: EditorDocumentTransitionCandidate
+    ) -> Bool {
+        guard isInstalled,
+              documentBinding?.id == candidate.documentBinding?.id,
+              let sourceSnapshot,
+              let candidateSnapshot = candidate.sourceSnapshot
+        else {
+            return false
+        }
+        return sourceSnapshot.revision == candidateSnapshot.revision
+    }
+
+    func reportPendingSource(
+        _ event: (EditorDocumentBindingInstallation) -> EditorDocumentPendingSourceEvent,
+        installationID: EditorDocumentBindingInstallationID
+    ) {
+        guard let documentBinding,
+              let sourceContract = documentBinding.sourceContract
+        else {
+            return
+        }
+        sourceContract.pendingSource(event(EditorDocumentBindingInstallation(
+            bindingID: documentBinding.id,
+            installationID: installationID
+        )))
+    }
+
+    func releaseWriter(installationID: EditorDocumentBindingInstallationID) {
+        guard let documentBinding,
+              let sourceContract = documentBinding.sourceContract
+        else {
+            return
+        }
+        _ = sourceContract.writer(.release(EditorDocumentBindingInstallation(
+            bindingID: documentBinding.id,
+            installationID: installationID
+        )))
+    }
+
+    func recordFullSourceComparison(_ kind: EditorDocumentSourceFullComparisonKind) {
+        documentBinding?.sourceContract?.recordFullSourceComparison(kind)
+    }
+}
