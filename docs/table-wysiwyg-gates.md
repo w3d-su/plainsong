@@ -8,7 +8,7 @@
 > (`docs/image-thumbnail-gates.md`) pattern. When every gate is checked, tables render only in
 > the WYSIWYG layout (`.inlineFoldRevealWithLinkFolding`), behind the WYSIWYG mode switch;
 > source modes and kill-switch fallback stay unchanged. This spec was written while that
-> mode was Experimental and off by default. Since the D.4 promotion it is on by default, so
+> mode was Experimental and off by default. After the D.4 promotion it is on by default, so
 > T11 ships tables to everyone who uses WYSIWYG; the owner re-confirms this premise before
 > T11 is checked.
 

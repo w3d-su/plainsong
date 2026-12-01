@@ -2,7 +2,7 @@
 
 > **Status: I0–I10 checked with evidence. PR #83 wired image thumbnails only into the
 > WYSIWYG mode for folder workspaces (then Experimental and off by default; on by default
-> since the D.4 promotion).**
+> after the D.4 promotion).**
 > `docs/wysiwyg-release-checklist.md` §E records that narrow inclusion. This document is the
 > dedicated sub-gate (the link-folding pattern, `docs/link-folding-gates.md`, applied to the
 > next construct). The App supplies the WorkspaceKit-backed loader only when the WYSIWYG

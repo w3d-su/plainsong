@@ -5,10 +5,12 @@
 > and again after merging `origin/main` `d9dc9221` on 2026-11-13
 > (`docs/wysiwyg-promotion-audit.md`). The promotion makes WYSIWYG a normal layout choice, on
 > by default, with the Settings switch as its kill switch. The click-layout fix landed in #214;
-> it waits for the owner's dogfood and actual-IME rerun (`docs/wysiwyg-dogfood-checklist.md`; B1, B2,
-> I5 and L5 need that rerun). Check D.4 only with that evidence and the dated Decision Log
-> entry, and in the same change set this line to "COMPLETE: WYSIWYG left Experimental on
-> <date>" (`docs/decisions/<date>-wysiwyg-leaves-experimental.md`).
+> it waits for the owner's dogfood and actual-IME rerun (`docs/wysiwyg-dogfood-checklist.md`; B1,
+> I5 and L5 need that rerun, and B2 needs none since Pinyin was dropped on 2026-11-17). Check
+> D.4 only with that evidence and the dated Decision Log entry, and in the same change set
+> change this line to "COMPLETE: WYSIWYG left Experimental on <date>"
+> (`docs/decisions/<date>-wysiwyg-leaves-experimental.md`) and the two WYSIWYG rows of
+> `docs/acceptance-matrix.md` from pending to accepted.
 >
 > This checklist started as a specification and now records implementation evidence as gates
 > turn green. The zero-width mechanism and B1-B13 rerun gates are green as of 2026-06-26, the
