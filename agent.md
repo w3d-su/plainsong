@@ -66,7 +66,7 @@ projects such as Astro/Next.js content directories).
 | Persistence of prefs | `UserDefaults` + built-in and imported editor color themes; user CSS deferred | |
 | Project generation | **XcodeGen** (`project.yml` committed; `.xcodeproj` is generated, never hand-edited) | pbxproj diffs are hostile to LLM collaboration. |
 | Lint/format | SwiftFormat + SwiftLint (configs committed) | |
-| Updates | [Sparkle](https://github.com/sparkle-project/Sparkle) 2.10.0, App target only | Pinned to revision `eef1a539a373c1f1a320624b1130fc5de7b2e100` (tag 2.10.0). `PLAINSONG_UPDATES_ENABLED` defaults to NO, so a development or test build does not create or start `SPUUpdater` and makes no update request. `Scripts/release.sh` builds with YES; the feed URL, public EdDSA key and signed-feed keys are in every build's Info.plist. Packages must not import Sparkle. |
+| Updates | [Sparkle](https://github.com/sparkle-project/Sparkle) 2.10.0, App target only | Pinned to revision `eef1a539a373c1f1a320624b1130fc5de7b2e100` (tag 2.10.0). `PLAINSONG_UPDATES_ENABLED` defaults to NO, so a development or test build does not create or start `SPUUpdater` and makes no update request. `Scripts/release.sh` builds with YES; the feed URL, public EdDSA key and signed-feed keys are in every build's Info.plist. With YES the updater starts only after the first workspace window attaches, because Sparkle's second-launch prompt shown earlier kept SwiftUI from opening the launch window. Packages must not import Sparkle. |
 | JS tooling | Node 20+, npm, esbuild, vitest (preview pipeline unit tests) | |
 
 **Dependency policy:** keep the dependency list short. Adding any new Swift package or npm
@@ -236,6 +236,9 @@ revision.
 - Descriptor-backed parent capture and document/image authority fall back to `O_SEARCH`
   when directory read access is denied. A single-file Powerbox grant permits parent lookup
   without directory enumeration; ordinary read descriptors retain permission-loss behavior.
+  Exact-spelling inspection in a parent that refuses listing (such a parent, or `~/.Trash`,
+  which refuses it to the sandbox) compares the entry's stored name (`getattrlistat`
+  `ATTR_CMN_NAME`) instead of listing, so a Trash result can be proven.
 - An explicitly selected iOS single-file Markdown/MDX document that is downloading or
   offline retains its current file grant and Files snapshot for Refresh and retry.
   Availability is reported separately from document type; actual revocation still fences access.
@@ -779,7 +782,10 @@ attempt without a Decision Log entry.
   `'title':` included), writes a `date` plain only when YAML reads it back as exactly that
   plain scalar and the source had not quoted it, and is re-parsed before it is applied: an
   edit whose block would not load with the same keys and the requested value (a duplicate
-  key, a mapping typed into the date field) is refused.
+  key, a mapping typed into the date field) is refused. Field edits retain YAML comments,
+  including inline comments and indented notes on list items. Date and tag controls read
+  parsed scalar text. Comment positions follow LibYAML's Unicode line breaks, and edits
+  preserve the source around the changed field (see `docs/decisions/2026-11-18-yaml-comment-scanner.md`).
 
 ---
 
@@ -862,6 +868,11 @@ changes reschedule trimming without republishing an unchanged viewport.
 The synchronous typing gates do not see SwiftUI, layout or display work a keystroke
 schedules; typing with the preview visible is measured by the opt-in hosted
 busy-slice probe (`MainThreadStallHostedTests`, `TEST_RUNNER_PLAINSONG_RUN_SCROLL_PROBE=1`).
+In the inactive M1 Pro test host, low-fault 1 MiB keystrokes had median handler times
+of 5 ms on performance cores and 16 ms on efficiency cores. Capture per-core cycles
+with the default timing probe and investigate compression in separate memory runs.
+The earlier E9 bursts lack these counters and their after-idle overruns remain open
+(`docs/perf/2026-11-28-idle-first-keystroke.md`).
 
 M5 planning note: the highlight budget is accepted only from visible-range-first
 highlighting instrumentation, not from the historical 250 KB full-document inline
@@ -1042,6 +1053,7 @@ make preview-bundle   # build preview-src → App/Resources/preview/ (commit the
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
+make test-packages TEST_PACKAGES_JOBS=3  # build packages one by one, then run the three test lanes at once (CI's setting)
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
 cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this separately
 make format           # swiftformat . && swiftlint --fix
@@ -1068,6 +1080,32 @@ make format           # swiftformat . && swiftlint --fix
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.
+- `make test-packages` builds every package's tests one package at a time
+  (`swift build --build-tests`, each build using all cores), then runs the test lanes
+  the Makefile lists in `TEST_LANES`, through `Scripts/run-test-lanes.py`, and finally
+  runs `test-packages-sandbox` serially. Each lane's `package-test-%` runs
+  `swift test --skip-build` so `swift test` executes the products built in the build
+  phase and skips the `Building for debugging...` phase where `swift-package` segfaulted
+  on CI (running three `swift build`s at once also hit that `build-delegate` segfault,
+  which is why builds run one at a time). Running `test-packages-sandbox` after the
+  lanes finish keeps its `swift build`/`swift test`/`swiftc` invocations from compiling
+  alongside timed package tests in other lanes while reusing `WorkspaceKit`'s `.build`.
+  When running a single package manually, run `make package-build-<name>` before
+  `make package-test-<name>` so the test binary includes the current sources.
+  `TEST_PACKAGES_JOBS` is how many test lanes run at once. The default is 1: in
+  order, with live output, stopping at the first failure. With any job count, cancellation
+  or a runner error signals each active lane's session and reaps its `make` process.
+  The runner sends `SIGTERM` once to each process group it discovers, including groups
+  first seen during the grace period. All groups share the original deadline, even if
+  `make` exits first. If `ps` cannot enumerate the session at the deadline, the runner
+  signals the known groups and reports incomplete cleanup on stderr with the session ID.
+  CI's `packages` job passes 3, one per runner core. Above 1 each lane's log is printed
+  whole when the lane ends, a failure lets the other lanes finish, and failed lanes'
+  logs come last. On cancellation the runner prints already-failed and running lanes' logs.
+  Wall-clock budgets that fail a test off CI are then measured while other lanes run, which
+  is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
+  (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
+  requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
 - Code signing: "Sign to Run Locally" for dev; hardened runtime + notarization scripted

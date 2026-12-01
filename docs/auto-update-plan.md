@@ -62,6 +62,10 @@
   the key and `SUFeedURL`. A **Plainsong › Check for Updates…** item is placed after
   About through `CommandGroup(after: .appInfo)`. It is enabled from
   `SPUUpdater.canCheckForUpdates`, as in Sparkle's SwiftUI sample.
+- The controller is created with `startingUpdater: false` and started once, when the
+  first workspace window attaches. Sparkle's second-launch prompt is a window: started
+  from `PlainsongApp.init`, it appeared before SwiftUI opened the launch scene, and that
+  scene did not open (§6). Until the start, Check for Updates… is disabled.
 - Settings › General gets "Automatically check for updates", "Automatically download and
   install updates" and "Receive beta updates". These bind to `SPUUpdater` properties
   (`automaticallyChecksForUpdates`, `automaticallyDownloadsUpdates`) and to the allowed
@@ -160,10 +164,10 @@ published on 2026-11-14, is the first tagged release with updates on, and its si
 feed is on `gh-pages`. A local run on 2026-12-02 against a loopback HTTPS feed passed
 U-G4, U-G6 and U-G7, and part of U-G5 and U-G8 (§5). It found that Sparkle's
 second-launch prompt leaves the app with no workspace window, which `0.9.0-beta.1` has
-too (§6). What remains for U3: that fix; U-G5's warm-session recovery copy and U-G8's
-typing half, both local; then the owner's real-feed pass on unsigned builds from
-`0.9.0-beta.1` to `0.9.0-beta.2`, which also covers the quarantine and Gatekeeper risk
-in §6. U-G9 needs a Developer ID–signed build, so it waits with signing (release plan
+too; #328 fixed it on `main` (§3.1, §6). What remains for U3: U-G5's warm-session
+recovery copy and U-G8's typing half, both local; then the owner's real-feed pass on
+unsigned builds from `0.9.0-beta.1` to `0.9.0-beta.2`, which also covers the quarantine
+and Gatekeeper risk and repeats the no-window check (§6). U-G9 needs a Developer ID–signed build, so it waits with signing (release plan
 P1/P2; `docs/release-1.0-scope.md` V4), and so does the ad-hoc → Developer ID transition
 test (§6).
 
@@ -222,7 +226,8 @@ Two defects came out of the run. Neither is caused by installing an update:
   prompt had been answered. In the run it first appeared on the relaunch after the
   9101 → 9102 update, the first launch at which Sparkle asked. `0.9.0-beta.1` starts
   the updater the same way (`startingUpdater: true` from `PlainsongApp.init`), so its
-  users meet the defect at their second launch. It must be fixed before `0.9.0-beta.2`.
+  users meet the defect at their second launch. #328 fixed it the same day, before
+  `0.9.0-beta.2` (§3.1).
 - While a restored recovery copy of a file that is no longer on disk is shown, Open and
   Open Recent are refused, as for any detached document, but with the wrong reason ("The
   cached editor session for trashme.md no longer matches that file") instead of the
@@ -316,7 +321,7 @@ Two defects came out of the run. Neither is caused by installing an update:
 | Private key loss or leak | Offline backup; the key is only in the tag-job secret; `SURequireSignedFeed` |
 | A broken release reaches every user | Draft-first publishing (§3.4 step 3). Beta channel first. A fix ships as N+2; Sparkle never downgrades |
 | An update interrupts unsaved work | §3.3 and U-G5 |
-| Sparkle's second-launch prompt leaves the app with no workspace window | Found in the 2026-12-02 local run (§5). `0.9.0-beta.1` already shipped with it. Fix it before `0.9.0-beta.2`, then repeat the check on the real feed |
+| Sparkle's second-launch prompt leaves the app with no workspace window | Found in the 2026-12-02 local run (§5); `0.9.0-beta.1` already shipped with it. Fixed the same day (#328): the updater starts after the first workspace window attaches (§3.1, `docs/decisions/2026-12-02-start-sparkle-after-first-workspace-window.md`). Checked on Debug and Release builds with updates on, re-signed under a test bundle identifier: the prompt launch showed the prompt and the workspace window with the last file restored, and the window stayed after Don't Check (and, on Debug, after Check Automatically). `UpdaterLaunchOrderAppTests` covers the start order. Repeat the check on the real feed, and check there that Plainsong › Check for Updates… is enabled once the workspace window is up: the item now waits for the deferred start, and the local runs did not open the menu |
 
 ## 7. Alternatives considered
 

@@ -227,19 +227,51 @@ extension WorkspaceAnchoredFileSystem {
     /// Returns only an entry whose directory spelling is byte-for-byte equal to `leaf`.
     /// `fstatat` alone is insufficient on case/normalization-insensitive filesystems because
     /// an equivalent spelling can resolve to the same inode even when that literal name is absent.
+    ///
+    /// A parent that permits lookup but refuses listing (`EACCES`/`EPERM`: `~/.Trash` in the
+    /// sandbox, a single-file grant's parent) is answered from the stored name of the entry the
+    /// lookup reaches. That name is read on both sides of the identity lookup, so a case-only
+    /// rename between them cannot pass off an equivalent entry as the literal one.
     static func exactDirectoryEntry(
         parentDescriptor: Int32,
         leaf: String
     ) throws -> DirectoryEntryIdentity? {
-        let candidates = try leafNameCandidates(
+        guard let candidates = try listedLeafNameCandidates(
             parentDescriptor: parentDescriptor,
             requestedLeaf: leaf
-        )
+        ) else {
+            return try unlistedExactDirectoryEntry(
+                parentDescriptor: parentDescriptor,
+                leaf: leaf
+            )
+        }
         guard let exact = candidates.exact else { return nil }
         return try existingDirectoryEntry(
             parentDescriptor: parentDescriptor,
             leaf: exact
         )
+    }
+
+    private static func unlistedExactDirectoryEntry(
+        parentDescriptor: Int32,
+        leaf: String
+    ) throws -> DirectoryEntryIdentity? {
+        // A listing never reports these: they name the parent and its parent, not an entry in it.
+        guard leaf != ".", leaf != ".." else { return nil }
+        func storedNameIsLiteral() throws -> Bool? {
+            try storedEntryName(parentDescriptor: parentDescriptor, leaf: leaf)
+                .map { $0.elementsEqual(leaf.utf8) }
+        }
+        // A missing entry and one stored under an equivalent spelling are both "no literal entry".
+        guard try storedNameIsLiteral() == true else { return nil }
+        let entry = try existingDirectoryEntry(
+            parentDescriptor: parentDescriptor,
+            leaf: leaf
+        )
+        guard try storedNameIsLiteral() == true else {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+        }
+        return entry
     }
 
     private static func existingDirectoryEntry(
@@ -260,12 +292,31 @@ extension WorkspaceAnchoredFileSystem {
         parentDescriptor: Int32,
         requestedLeaf: String
     ) throws -> LeafNameCandidates {
+        guard let candidates = try listedLeafNameCandidates(
+            parentDescriptor: parentDescriptor,
+            requestedLeaf: requestedLeaf
+        ) else {
+            throw WorkspaceAnchoredFileSystemError.unreadable
+        }
+        return candidates
+    }
+
+    /// Lists the parent for the literal and equivalent spellings of `requestedLeaf`, or returns
+    /// `nil` when the parent refuses listing (`EACCES`/`EPERM`) although it was opened for lookup.
+    private static func listedLeafNameCandidates(
+        parentDescriptor: Int32,
+        requestedLeaf: String
+    ) throws -> LeafNameCandidates? {
         let enumerationDescriptor = Darwin.openat(
             parentDescriptor,
             ".",
             O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
         )
         guard enumerationDescriptor >= 0 else {
+            let openError = errno
+            if openError == EACCES || openError == EPERM {
+                return nil
+            }
             throw WorkspaceAnchoredFileSystemError.unreadable
         }
         guard let directory = Darwin.fdopendir(enumerationDescriptor) else {

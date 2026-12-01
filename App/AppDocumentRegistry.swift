@@ -49,7 +49,7 @@ final class AppDocumentRegistry: ObservableObject {
     let workspaceSearchDebounceNanoseconds: UInt64
     let fileOperations: WorkspaceFileOperations
     let workspaceMutationOperationRecoveryStore:
-        any WorkspaceMutationOperationRecoveryPersisting
+        any WorkspaceOperationRecoveryPersisting
     let workspaceMutationTextRecoveryStore: any WorkspaceMutationTextRecoveryPersisting
     let reportedTrashBookmarkAccess: any ReportedTrashBookmarkAccessing
     let userDefaults: UserDefaults
@@ -242,7 +242,7 @@ final class AppDocumentRegistry: ObservableObject {
         workspaceSearchDebounceNanoseconds: UInt64,
         editorImageThumbnailAdapter: WorkspaceEditorImageThumbnailAdapter,
         fileOperations: WorkspaceFileOperations,
-        workspaceMutationOperationRecoveryStore: any WorkspaceMutationOperationRecoveryPersisting,
+        workspaceMutationOperationRecoveryStore: any WorkspaceOperationRecoveryPersisting,
         workspaceMutationTextRecoveryStore: any WorkspaceMutationTextRecoveryPersisting,
         reportedTrashBookmarkAccess: any ReportedTrashBookmarkAccessing,
         shouldRestoreLastOpenedFile: Bool,

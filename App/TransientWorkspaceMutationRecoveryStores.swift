@@ -1,6 +1,6 @@
 import Foundation
 
-final class TransientMutationOperationStore: WorkspaceMutationOperationRecoveryPersisting {
+final class TransientMutationOperationStore: WorkspaceOperationRecoveryPersisting {
     private var records: [UUID: WorkspaceMutationOperationRecoveryRecord] = [:]
 
     func load() -> [WorkspaceMutationOperationRecoveryRecord] {

@@ -1269,6 +1269,69 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         XCTAssertNil(fixture.appState.autosaveTask)
     }
 
+    /// The real Trash, `~/.Trash`, refuses listing to the sandboxed app (EPERM) while it still
+    /// permits lookup. The Trash proof must not need a listing, or every Trash ends uncertain
+    /// and blocks quit (2026-12-02).
+    func testTrashCompletesWhenTrashDirectoryRefusesListing() async throws {
+        let trashDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateWorkspaceDataIntegrityTests")
+            .appendingPathComponent("unlistable-trash-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: trashDirectory,
+            withIntermediateDirectories: true
+        )
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: trashDirectory.path
+            )
+            try? FileManager.default.removeItem(at: trashDirectory)
+        }
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o300],
+            ofItemAtPath: trashDirectory.path
+        )
+        let (listingDescriptor, listingError) = trashDirectory.path.withCString { path -> (Int32, Int32) in
+            let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            return (descriptor, errno)
+        }
+        if listingDescriptor >= 0 { Darwin.close(listingDescriptor) }
+        XCTAssertEqual(listingDescriptor, -1, "The fixture Trash must refuse listing")
+        XCTAssertEqual(listingError, EACCES)
+
+        let operationStore = RecordingWorkspaceMutationOperationRecoveryStore()
+        let recycler = UnlistableTrashMutationRecycler(trashDirectoryURL: trashDirectory)
+        let fixture = try makeFixture(
+            files: ["post.md": "Original"],
+            currentPath: "post.md",
+            recycler: recycler,
+            operationRecoveryStore: operationStore
+        )
+        defer { cleanUp(fixture) }
+        let session = fixture.appState.shownSession
+        let location = try fixture.location("post.md")
+        let expectation = try fixture.expectation("post.md")
+
+        try await fixture.appState.trashWorkspaceItem(
+            at: location,
+            expecting: expectation,
+            sourceParentExpectation: fixture.parentExpectation("post.md")
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.fileURL.path))
+        let trashedURLs = await recycler.trashedURLs()
+        XCTAssertEqual(trashedURLs.count, 1)
+        let trashed = try WorkspaceFileSystemLocation(fileURL: XCTUnwrap(trashedURLs.first))
+        XCTAssertEqual(try WorkspaceNoFollowItemInspector.inspectExact(at: trashed), expectation)
+        XCTAssertNil(fixture.appState.shownSession.fileURL)
+        XCTAssertNil(fixture.appState.anchoredSessionFileBinding(for: session))
+        XCTAssertTrue(fixture.appState.workspaceMutationRecoveries.isEmpty)
+        XCTAssertTrue(operationStore.records.isEmpty)
+        XCTAssertNil(fixture.appState.workspaceMutationReconciliationPrompt)
+        XCTAssertNil(fixture.appState.presentedError)
+        XCTAssertTrue(fixture.appState.prepareForTermination())
+    }
+
     func testTrashSymbolicLinkUsesLexicalEntryAndDoesNotDetachTargetSession() async throws {
         let fixture = try makeFixture(
             files: ["target.md": "Target"],
@@ -3788,14 +3851,16 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         let staging = try fixture.location(".plainsong-trash-hardlink")
         try FileManager.default.linkItem(at: source.fileURL, to: staging.fileURL)
         appState.installWorkspaceTrashRecovery(
-            source: source,
-            expectation: expectation,
+            outcome: .init(
+                source: source,
+                expectation: expectation,
+                reason: .rollbackFailed,
+                recoveryLocation: staging,
+                reportedTrashURL: nil,
+                stagingCleanupState: .removalIndeterminate(staging)
+            ),
             sourceParentExpectation: fixture.rootAuthority.directoryMutationExpectation,
-            records: records,
-            reason: .rollbackFailed,
-            recoveryLocation: staging,
-            reportedTrashURL: nil,
-            cleanupState: .removalIndeterminate(staging)
+            records: records
         )
 
         appState.reconcileCurrentWorkspaceMutationRecovery()
@@ -3824,14 +3889,16 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
             expectation: expectation
         )
         appState.installWorkspaceTrashRecovery(
-            source: equivalentSource,
-            expectation: expectation,
+            outcome: .init(
+                source: equivalentSource,
+                expectation: expectation,
+                reason: .namespaceChanged,
+                recoveryLocation: nil,
+                reportedTrashURL: nil,
+                stagingCleanupState: .notCreated
+            ),
             sourceParentExpectation: fixture.rootAuthority.directoryMutationExpectation,
-            records: records,
-            reason: .namespaceChanged,
-            recoveryLocation: nil,
-            reportedTrashURL: nil,
-            cleanupState: .notCreated
+            records: records
         )
 
         appState.reconcileCurrentWorkspaceMutationRecovery()
@@ -3892,15 +3959,17 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         let replacementExpectation = try WorkspaceNoFollowItemInspector.inspect(at: replacement)
         try FileManager.default.moveItem(at: replacement.fileURL, to: staging.fileURL)
         appState.installWorkspaceTrashRecovery(
-            source: source,
-            expectation: expectation,
+            outcome: .init(
+                source: source,
+                expectation: expectation,
+                reason: .rollbackFailed,
+                recoveryLocation: nil,
+                reportedTrashURL: nil,
+                stagingCleanupState: .removalIndeterminate(staging),
+                actualStagedExpectation: replacementExpectation
+            ),
             sourceParentExpectation: fixture.rootAuthority.directoryMutationExpectation,
-            records: records,
-            reason: .rollbackFailed,
-            recoveryLocation: nil,
-            reportedTrashURL: nil,
-            cleanupState: .removalIndeterminate(staging),
-            actualStagedExpectation: replacementExpectation
+            records: records
         )
 
         appState.reconcileCurrentWorkspaceMutationRecovery()
@@ -3949,14 +4018,16 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         )
         let staging = try fixture.location(".plainsong-trash-\(UUID().uuidString)")
         appState.installWorkspaceTrashRecovery(
-            source: source,
-            expectation: expectation,
+            outcome: .init(
+                source: source,
+                expectation: expectation,
+                reason: .rollbackFailed,
+                recoveryLocation: staging,
+                reportedTrashURL: nil,
+                stagingCleanupState: .removalIndeterminate(staging)
+            ),
             sourceParentExpectation: fixture.rootAuthority.directoryMutationExpectation,
-            records: records,
-            reason: .rollbackFailed,
-            recoveryLocation: staging,
-            reportedTrashURL: nil,
-            cleanupState: .removalIndeterminate(staging)
+            records: records
         )
         guard case let .trash(installedContext)? =
             appState.workspaceMutationRecoveries.values.first
@@ -4083,10 +4154,8 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         appState.installWorkspaceTrashRecovery(
             committedRecovery,
             reason: .recyclerFailed,
-            recoveryLocation: nil,
             reportedTrashURL: reportedTrashURL,
-            cleanupState: .removed,
-            actualStagedExpectation: nil
+            cleanupState: .removed
         )
         guard case let .trash(recovery)? =
             appState.workspaceMutationRecoveries.values.first
@@ -4593,14 +4662,16 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         )
 
         try fixture.appState.installWorkspaceTrashRecovery(
-            source: source,
-            expectation: expectation,
+            outcome: .init(
+                source: source,
+                expectation: expectation,
+                reason: .recyclerFailed,
+                recoveryLocation: nil,
+                reportedTrashURL: nil,
+                stagingCleanupState: .notCreated
+            ),
             sourceParentExpectation: fixture.parentExpectation("post.md"),
-            records: records,
-            reason: .recyclerFailed,
-            recoveryLocation: nil,
-            reportedTrashURL: nil,
-            cleanupState: .notCreated
+            records: records
         )
 
         let persisted = try XCTUnwrap(
@@ -7054,6 +7125,36 @@ private actor RemovingMutationRecycler: WorkspaceItemRecycling {
     }
 }
 
+/// Moves each item into a directory that permits lookup but refuses listing, as `~/.Trash`
+/// does for the sandboxed app. The entry keeps its staged name, as `FileManager.trashItem` does.
+private actor UnlistableTrashMutationRecycler: WorkspaceItemRecycling {
+    private let trashDirectoryURL: URL
+    private var urls: [URL] = []
+
+    init(trashDirectoryURL: URL) {
+        self.trashDirectoryURL = trashDirectoryURL
+    }
+
+    func recycle(_ requests: [WorkspaceItemRecycleRequest]) async throws -> [UUID: URL] {
+        var mapping: [UUID: URL] = [:]
+        for request in requests {
+            let url = try request.resolvedFileURL()
+            let trashURL = trashDirectoryURL.appendingPathComponent(
+                url.lastPathComponent,
+                isDirectory: false
+            )
+            try FileManager.default.moveItem(at: url, to: trashURL)
+            urls.append(trashURL)
+            mapping[request.id] = trashURL
+        }
+        return mapping
+    }
+
+    func trashedURLs() -> [URL] {
+        urls
+    }
+}
+
 private actor ControlledRemovingMutationRecycler: WorkspaceItemRecycling {
     private var continuation: CheckedContinuation<[UUID: URL], Error>?
     private var requests: [WorkspaceItemRecycleRequest] = []
@@ -7306,7 +7407,7 @@ private final class RecordingLastOpenedFileStore: LastOpenedFilePersisting {
 }
 
 private final class RecordingWorkspaceMutationOperationRecoveryStore:
-    WorkspaceMutationOperationRecoveryPersisting
+    WorkspaceOperationRecoveryPersisting
 {
     var records: [UUID: WorkspaceMutationOperationRecoveryRecord]
     var loadError: Error?

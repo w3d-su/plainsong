@@ -35,9 +35,16 @@ struct PlainsongApp: App {
         _appState = StateObject(wrappedValue: state)
         WorkspaceSceneReopener.shared.remember(state)
         _menuBarState = StateObject(wrappedValue: MenuBarState())
-        _updateCenter = StateObject(wrappedValue: AppUpdateCenter.make())
+        _updateCenter = StateObject(wrappedValue: Self.makeUpdateCenter())
         // Find menu actions → the originating editor's window (§5.1).
         EditorFindCommandDelivery.installHooks()
+    }
+
+    /// Sparkle's second-launch prompt must not appear before the launch window exists.
+    private static func makeUpdateCenter() -> AppUpdateCenter {
+        let center = AppUpdateCenter.make()
+        center.startUpdaterAfterFirstWorkspaceWindow()
+        return center
     }
 
     var body: some Scene {

@@ -97,6 +97,8 @@ WorkspaceKitIOS frozen `Contracts.swift` 中：
 - save acknowledgement 帶 document identity、captured saved version／text、location／operation ID；不可只有 Bool 成功。
 - 每個實際 resource 唯一序列 writer；同檔重複 open 由 store registry 收斂，不能讓兩個 UUID writer 各自覆寫。
 - save 完成後先驗 document／location／operation 順序，再用既有 `rebaseSavedText(to:)` 更新保存基準。**對舊快照呼叫 `markSaved(text:url:)` 會改 live source，禁止。**
+- 開檔或建立新檔期間若收到外部修改通知，先協調重讀最新內容才開放寫入；此期間的寫入權限以最後通知為準。補讀最多三次；若檔案持續被寫入而仍有未讀通知，以最後讀到的內容發布 session，並以一般外部觀察作為寫入屏障，直到之後的讀取相符或編輯器接受 Reload；該觀察讀取若在 session 改動或其他封鎖取代它之前失敗，視同補讀失敗，保留未改動的唯讀快照。補讀失敗時保留唯讀快照，已排隊的外部通知，以及開檔期間送達且最後仍為可寫的權限通知，會在 session 發布後重讀；之後新的檔案或可寫通知也可重讀；未改動即可關閉，且關閉不等候仍在驗證的權限補讀；provider close 成功後取消該驗證，若 close 失敗則繼續有效。快照若再被封鎖（檔案刪除、移動或版本衝突）即不再視為未改動，關閉時保留為 recovery 草稿；補讀或驗證讀取回報檔案不存在（`notFound`）時，即使 file presenter 尚未通知刪除，也視同刪除：快照不算未改動，先前暫時性失敗留下的未改動狀態也一併取消；已封鎖文件的關閉不等候已發出的讀取，但仍保留 Reload 提案時會等候，因為較新的讀取可能作廢該提案。寫入結果不明時保留草稿並封鎖原檔寫入。重新選檔或接受衝突的 Reload 後，依最新檔案權限決定是否開放寫入。
+- 關檔後立即釋放文件內容與 writer。每個 store 可查詢最近 128 個關閉工作階段的 closed 狀態及 access generation；更舊的識別碼回傳 nil。store 分不出已清除的舊識別碼與從未登記的識別碼，對兩者要求釋放 writer 都直接完成、不回報錯誤。
 - 外部 clean reload 只在 capture revision 仍有效且 native 非 composing 時套用；dirty conflict 先保存本地 recovery snapshot、阻擋 overwrite，顯示 reload／save-copy 選項。
 - recovery 在 app-private storage 以 operation/document IDs 定位，記錄 source、identity、captured version、原因。儲存／授權失敗不丟 dirty session；background flush 是 best effort，已持久化 recovery 才可聲稱可恢復。
 

@@ -29,9 +29,16 @@ extension IOSUIDocumentStore {
         // A provider's own save notification can already be reading the durable
         // baseline. Let those issued observations finish before deciding whether
         // close must retain the writer; cancellation is not proof of clean bytes.
-        await drainExternalReadsForClose(entry)
-        if entry.session?.isDirty == true || entry.fenced || entry.hasDeferredExternalChange
-            || entry.externalToken != nil
+        // A fenced document needs no such proof. Only the verification of an untouched
+        // failed open can lift a fence, and closing that snapshot discards no user
+        // work; any other fenced document retains its draft whatever a read finds. A
+        // snapshot fenced again (deleted, moved, in conflict) is retained the same way.
+        // A held Reload proposal still waits: a newer read may retire it before the
+        // close replays it. Otherwise close does not wait for an offline provider.
+        if !entry.fenced || entry.pendingProposal != nil {
+            await drainExternalReadsForClose(entry)
+        }
+        if entry.needsCloseRecovery || externalBarrierBlocksClose(entry)
             || !guardCurrentAuthority(entry, generation: generation)
         {
             return await retainDraft(entry)
@@ -41,13 +48,15 @@ extension IOSUIDocumentStore {
         do {
             try await entry.filePort.close()
             entry.portClosed = true
+            if entry.isUntouchedOpeningSnapshot {
+                entry.externalReadTasks.values.forEach { $0.cancel() }
+            }
         } catch {
             emit(.failed(entry.identity, operationID: UUID(), reason: .closeFailed))
             throw IOSDocumentFailure.closeFailed
         }
         // Closing a provider is asynchronous. A newer source cannot be retired by its result.
-        if session.version != version || session.isDirty || entry.fenced || entry.hasDeferredExternalChange
-            || entry.externalToken != nil
+        if session.version != version || entry.needsCloseRecovery || externalBarrierBlocksClose(entry)
             || !guardCurrentAuthority(entry, generation: generation)
         {
             let retained = await retainDraft(entry)
@@ -60,6 +69,10 @@ extension IOSUIDocumentStore {
         entry.hasDeferredExternalChange = false
         publishClosed(entry, superseded: false)
         return .closed
+    }
+
+    func externalBarrierBlocksClose(_ entry: IOSDocumentEntry) -> Bool {
+        !entry.isUntouchedOpeningSnapshot && (entry.hasDeferredExternalChange || entry.externalToken != nil)
     }
 
     func drainExternalReadsForClose(_ entry: IOSDocumentEntry) async {
@@ -115,9 +128,12 @@ extension IOSUIDocumentStore {
     }
 
     /// A scene may leave an unavailable file after its latest edits are durable
-    /// and the provider has actually relinquished its writer.
+    /// and the provider has actually relinquished its writer. An identity the store
+    /// does not hold returns without an error: closed history is bounded, so an
+    /// evicted identity cannot be told apart from one this store never issued.
     public func retireRetainedWriter(_ identity: IOSDocumentIdentity, disconnecting: Bool) async throws {
-        if case .closed = state(for: identity) { return }
+        // Evicted terminal IDs have already relinquished their writer.
+        guard let registered = byIdentity[identity], !registered.closed else { return }
         let entry = try requireEntry(identity)
         guard disconnecting || entry.fenced || !entry.allowsProviderWrite || !leaseStillAuthorizes(
                   entry,
@@ -173,7 +189,7 @@ extension IOSUIDocumentStore {
             }
             // Edits received during either drain or close must also be durable.
             retainedRecovery = try await persistRetirementRecovery(entry) ?? retainedRecovery
-            if let session = entry.session, session.isDirty || entry.fenced {
+            if let session = entry.session, entry.needsCloseRecovery {
                 guard retainedRecovery?.revision.version == session.version else {
                     throw IOSDocumentFailure.sourceChanged
                 }
@@ -194,7 +210,7 @@ extension IOSUIDocumentStore {
 
     /// Historical recovery does not make a subsequently saved clean document a retained draft.
     func persistRetirementRecovery(_ entry: IOSDocumentEntry) async throws -> IOSRecoveryReceipt? {
-        guard entry.session?.isDirty == true || entry.fenced else { return nil }
+        guard entry.needsCloseRecovery else { return nil }
         return try await persistStableRecovery(entry, reason: .closeIncomplete)
     }
 
@@ -203,7 +219,7 @@ extension IOSUIDocumentStore {
     {
         guard let session = entry.session else { return nil }
         for _ in 0 ..< 3 {
-            guard session.isDirty || entry.fenced else { return entry.recoveryReceipt }
+            guard entry.needsCloseRecovery else { return entry.recoveryReceipt }
             let version = session.version
             let text = session.text
             let receipt = try await persistRecovery(entry, reason: reason)
@@ -226,6 +242,8 @@ extension IOSUIDocumentStore {
         if byResource[entry.resourceKey] === entry {
             byResource[entry.resourceKey] = nil
         }
+        entry.filePort.setHandler(nil)
+        forgetClosedEntry(entry)
         entry.lease.release()
         entry.coalescedLeases.forEach { $0.release() }
         entry.coalescedLeases = []

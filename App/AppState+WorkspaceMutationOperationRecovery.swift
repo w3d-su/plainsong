@@ -647,7 +647,7 @@ extension AppState {
                 ),
                 createdItemBookmarkData: context.createdItemBookmarkData,
                 createdItemDisplayURL: context.createdItemDisplayURL,
-                reason: .init(context.reason),
+                reason: context.reason,
                 recoveryState: recoveryState,
                 recoveryExpectation: context.recoveryExpectation.map(
                     WorkspaceMutationOperationRecoveryRecord.Expectation.init
@@ -687,7 +687,7 @@ extension AppState {
                 relocatedItemBookmarkData: context.relocatedItemBookmarkData,
                 relocatedItemDisplayURL: context.relocatedItemDisplayURL,
                 sessionCommitPhase: sessionCommitPhase,
-                reason: .init(context.reason),
+                reason: context.reason,
                 actualMovedExpectation: context.actualMovedExpectation.map(
                     WorkspaceMutationOperationRecoveryRecord.Expectation.init
                 )
@@ -733,7 +733,7 @@ extension AppState {
             expectedItemBookmarkData: context.expectedItemBookmarkData,
             expectedItemDisplayURL: context.expectedItemDisplayURL,
             sessionCommitPhase: sessionCommitPhase,
-            reason: .init(context.reason),
+            reason: context.reason,
             recoveryRelativePath: context.recoveryLocation?.relativePath,
             reportedTrashURL: context.reportedTrashURL,
             reportedTrashBookmarkData: context.reportedTrashBookmarkData,
@@ -831,7 +831,7 @@ extension AppState {
                 publicationState: publicationState,
                 isPlanned: context.isPlanned ?? false,
                 expectedCreatedItem: context.expectedCreatedItem?.runtimeValue,
-                reason: context.reason.runtimeValue,
+                reason: context.reason,
                 recoveryState: recoveryState,
                 recoveryExpectation: context.recoveryExpectation?.runtimeValue,
                 publicationSource: context.publicationSourceRelativePath.map {
@@ -889,7 +889,7 @@ extension AppState {
                 expectedItemAuthorityLocation:
                 restoredAuthorities.trashExpectedItemLocation,
                 sessionCommitState: sessionCommitState,
-                reason: context.reason.runtimeValue,
+                reason: context.reason,
                 recoveryLocation: context.recoveryRelativePath.map {
                     try rootAuthority.location(relativePath: $0)
                 },
@@ -947,7 +947,7 @@ extension AppState {
             relocatedItemDisplayURL: context.relocatedItemDisplayURL,
             relocatedItemAuthorityLocation: restoredAuthorities.relocatedItemLocation,
             sessionCommitState: sessionCommitState,
-            reason: context.reason.runtimeValue,
+            reason: context.reason,
             actualMovedExpectation: context.actualMovedExpectation?.runtimeValue,
             records: [],
             remainingSessionIDs: []
