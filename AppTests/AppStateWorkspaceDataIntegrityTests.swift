@@ -1269,6 +1269,69 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         XCTAssertNil(fixture.appState.autosaveTask)
     }
 
+    /// The real Trash, `~/.Trash`, refuses listing to the sandboxed app (EPERM) while it still
+    /// permits lookup. The Trash proof must not need a listing, or every Trash ends uncertain
+    /// and blocks quit (2026-12-02).
+    func testTrashCompletesWhenTrashDirectoryRefusesListing() async throws {
+        let trashDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateWorkspaceDataIntegrityTests")
+            .appendingPathComponent("unlistable-trash-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: trashDirectory,
+            withIntermediateDirectories: true
+        )
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: trashDirectory.path
+            )
+            try? FileManager.default.removeItem(at: trashDirectory)
+        }
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o300],
+            ofItemAtPath: trashDirectory.path
+        )
+        let listingDescriptor = trashDirectory.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        }
+        let listingError = errno
+        if listingDescriptor >= 0 { Darwin.close(listingDescriptor) }
+        XCTAssertEqual(listingDescriptor, -1, "The fixture Trash must refuse listing")
+        XCTAssertEqual(listingError, EACCES)
+
+        let operationStore = RecordingWorkspaceMutationOperationRecoveryStore()
+        let recycler = UnlistableTrashMutationRecycler(trashDirectoryURL: trashDirectory)
+        let fixture = try makeFixture(
+            files: ["post.md": "Original"],
+            currentPath: "post.md",
+            recycler: recycler,
+            operationRecoveryStore: operationStore
+        )
+        defer { cleanUp(fixture) }
+        let session = fixture.appState.shownSession
+        let location = try fixture.location("post.md")
+        let expectation = try fixture.expectation("post.md")
+
+        try await fixture.appState.trashWorkspaceItem(
+            at: location,
+            expecting: expectation,
+            sourceParentExpectation: fixture.parentExpectation("post.md")
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.fileURL.path))
+        let trashedURLs = await recycler.trashedURLs()
+        XCTAssertEqual(trashedURLs.count, 1)
+        let trashed = try WorkspaceFileSystemLocation(fileURL: XCTUnwrap(trashedURLs.first))
+        XCTAssertEqual(try WorkspaceNoFollowItemInspector.inspectExact(at: trashed), expectation)
+        XCTAssertNil(fixture.appState.shownSession.fileURL)
+        XCTAssertNil(fixture.appState.anchoredSessionFileBinding(for: session))
+        XCTAssertTrue(fixture.appState.workspaceMutationRecoveries.isEmpty)
+        XCTAssertTrue(operationStore.records.isEmpty)
+        XCTAssertNil(fixture.appState.workspaceMutationReconciliationPrompt)
+        XCTAssertNil(fixture.appState.presentedError)
+        XCTAssertTrue(fixture.appState.prepareForTermination())
+    }
+
     func testTrashSymbolicLinkUsesLexicalEntryAndDoesNotDetachTargetSession() async throws {
         let fixture = try makeFixture(
             files: ["target.md": "Target"],
@@ -7059,6 +7122,36 @@ private actor RemovingMutationRecycler: WorkspaceItemRecycling {
             mapping[request.id] = trashURL
         }
         return mapping
+    }
+}
+
+/// Moves each item into a directory that permits lookup but refuses listing, as `~/.Trash`
+/// does for the sandboxed app. The entry keeps its staged name, as `FileManager.trashItem` does.
+private actor UnlistableTrashMutationRecycler: WorkspaceItemRecycling {
+    private let trashDirectoryURL: URL
+    private var urls: [URL] = []
+
+    init(trashDirectoryURL: URL) {
+        self.trashDirectoryURL = trashDirectoryURL
+    }
+
+    func recycle(_ requests: [WorkspaceItemRecycleRequest]) async throws -> [UUID: URL] {
+        var mapping: [UUID: URL] = [:]
+        for request in requests {
+            let url = try request.resolvedFileURL()
+            let trashURL = trashDirectoryURL.appendingPathComponent(
+                url.lastPathComponent,
+                isDirectory: false
+            )
+            try FileManager.default.moveItem(at: url, to: trashURL)
+            urls.append(trashURL)
+            mapping[request.id] = trashURL
+        }
+        return mapping
+    }
+
+    func trashedURLs() -> [URL] {
+        urls
     }
 }
 
