@@ -7,13 +7,6 @@ public enum WorkspaceTrashStagingCleanupState: Sendable, Equatable {
     case removalIndeterminate(WorkspaceFileSystemLocation)
 }
 
-/// A caller-created write-ahead intent for the exact hidden root entry used to stage one
-/// Trash mutation. Callers can persist this value's location before any namespace change.
-public struct WorkspaceItemTrashStagingPlan: Sendable, Hashable {
-    public let stagingLocation: WorkspaceFileSystemLocation
-    public let rootParentExpectation: WorkspaceItemMutationExpectation
-}
-
 public struct WorkspaceNotTrashedItem: Sendable, Equatable {
     public let source: WorkspaceFileSystemLocation
     public let expectation: WorkspaceItemMutationExpectation
@@ -87,30 +80,7 @@ public enum WorkspaceItemTrashOutcome: Sendable, Equatable {
 }
 
 public enum WorkspaceAnchoredItemTrasher {
-    public static func makeStagingPlan(
-        rootAuthority: WorkspaceFileSystemRootAuthority
-    ) throws -> WorkspaceItemTrashStagingPlan {
-        let rootParentExpectation = rootAuthority.directoryMutationExpectation
-        for _ in 0 ..< 16 {
-            let name = ".plainsong-trash-\(UUID().uuidString.lowercased())"
-            let stagingLocation = try rootAuthority.location(relativePath: name)
-            guard try WorkspaceNoFollowItemInspector.inspectParent(
-                of: stagingLocation
-            ) == rootParentExpectation else {
-                throw WorkspaceItemMutationFailure.destinationChanged
-            }
-            do {
-                _ = try WorkspaceNoFollowItemInspector.inspect(at: stagingLocation)
-            } catch WorkspaceAnchoredFileSystemError.missing {
-                return WorkspaceItemTrashStagingPlan(
-                    stagingLocation: stagingLocation,
-                    rootParentExpectation: rootParentExpectation
-                )
-            }
-        }
-        throw WorkspaceItemMutationFailure.destinationExists
-    }
-
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     public static func trash(
         _ source: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceItemMutationExpectation,
@@ -137,14 +107,38 @@ public enum WorkspaceAnchoredItemTrasher {
             )
         }
 
-        let stagedLocation = stagingPlan.stagingLocation
+        let staging: Staging
+        let stagingDirectoryExpectation: WorkspaceItemMutationExpectation
+        switch createStagingDirectory(for: stagingPlan) {
+        case let .created(directoryExpectation):
+            staging = Staging(plan: stagingPlan, directoryExpectation: directoryExpectation)
+            stagingDirectoryExpectation = directoryExpectation
+        case let .notCreated(reason):
+            return notTrashed(
+                source: source,
+                expectation: expectation,
+                reason: reason,
+                cleanupState: .notCreated
+            )
+        case let .createdButUnproven(directoryExpectation, reason):
+            return notTrashed(
+                source: source,
+                expectation: expectation,
+                reason: reason,
+                cleanupState: Staging(
+                    plan: stagingPlan,
+                    directoryExpectation: directoryExpectation
+                ).removeDirectory()
+            )
+        }
+        let stagedLocation = staging.stagedLocation
 
         let stageOutcome = WorkspaceAnchoredItemMutator.relocate(
             source,
             to: stagedLocation,
             expecting: expectation,
             sourceParentExpectation: sourceParentExpectation,
-            destinationParentExpectation: stagingPlan.rootParentExpectation,
+            destinationParentExpectation: stagingDirectoryExpectation,
             preparingCommit: { relocation in
                 guard try WorkspaceNoFollowItemInspector.inspect(at: relocation.destination) == expectation else {
                     throw WorkspaceItemMutationFailure.sourceChanged
@@ -157,12 +151,12 @@ public enum WorkspaceAnchoredItemTrasher {
                 source: source,
                 expectation: expectation,
                 reason: reason,
-                cleanupState: .notCreated
+                cleanupState: staging.removeDirectory()
             )
         case let .movedButIndeterminate(indeterminate):
             return reconcileIndeterminateStagingMove(
                 source: source,
-                stagedLocation: stagedLocation,
+                staging: staging,
                 expectation: expectation,
                 sourceParentExpectation: sourceParentExpectation,
                 reason: indeterminate.reason,
@@ -179,7 +173,7 @@ public enum WorkspaceAnchoredItemTrasher {
         } catch {
             return reconcileFailedRecyclerHandoff(
                 source: source,
-                stagedLocation: stagedLocation,
+                staging: staging,
                 expectation: expectation,
                 reason: .recyclerFailed
             )
@@ -188,7 +182,7 @@ public enum WorkspaceAnchoredItemTrasher {
         guard let reportedTrashURL = mapping[stagedRecycleRequest.id] else {
             return reconcileUnprovenRecyclerResult(
                 source: source,
-                stagedLocation: stagedLocation,
+                staging: staging,
                 expectation: expectation,
                 reportedTrashURL: nil
             )
@@ -199,7 +193,7 @@ public enum WorkspaceAnchoredItemTrasher {
         else {
             return reconcileUnprovenRecyclerResult(
                 source: source,
-                stagedLocation: stagedLocation,
+                staging: staging,
                 expectation: expectation,
                 reportedTrashURL: reportedTrashURL
             )
@@ -209,12 +203,32 @@ public enum WorkspaceAnchoredItemTrasher {
             source: source,
             expectation: expectation,
             trashURL: reportedTrashURL,
-            stagingCleanupState: .removed
+            stagingCleanupState: staging.removeDirectory()
         ))
     }
 }
 
 private extension WorkspaceAnchoredItemTrasher {
+    /// The staging directory this attempt created, with the identity captured right after
+    /// `mkdirat` when it could be read.
+    struct Staging {
+        let plan: WorkspaceItemTrashStagingPlan
+        let directoryExpectation: WorkspaceItemMutationExpectation?
+
+        var stagedLocation: WorkspaceFileSystemLocation {
+            plan.stagingLocation
+        }
+
+        func removeDirectory() -> WorkspaceTrashStagingCleanupState {
+            WorkspaceAnchoredItemTrasher.removeStagingDirectory(
+                plan.stagingDirectoryLocation,
+                stagedLocation: plan.stagingLocation,
+                rootParentExpectation: plan.rootParentExpectation,
+                expecting: directoryExpectation
+            )
+        }
+    }
+
     static func prepareRecycleRequest(
         source: WorkspaceFileSystemLocation,
         expectation: WorkspaceItemMutationExpectation,
@@ -250,40 +264,13 @@ private extension WorkspaceAnchoredItemTrasher {
         ))
     }
 
-    static func validate(
-        stagingPlan: WorkspaceItemTrashStagingPlan,
-        for source: WorkspaceFileSystemLocation
-    ) throws {
-        let stagingLocation = stagingPlan.stagingLocation
-        guard stagingLocation.rootAuthority == source.rootAuthority else {
-            throw WorkspaceItemMutationFailure.differentRootAuthority
-        }
-        guard stagingPlan.rootParentExpectation
-            == stagingLocation.rootAuthority.directoryMutationExpectation
-        else {
-            throw WorkspaceItemMutationFailure.destinationChanged
-        }
-        let prefix = ".plainsong-trash-"
-        let relativePath = stagingLocation.relativePath
-        guard !relativePath.utf8.contains(0x2F),
-              relativePath.hasPrefix(prefix),
-              UUID(uuidString: String(relativePath.dropFirst(prefix.count))) != nil
-        else {
-            throw WorkspaceItemMutationFailure.destinationChanged
-        }
-        guard try WorkspaceNoFollowItemInspector.inspectParent(of: stagingLocation)
-            == stagingPlan.rootParentExpectation
-        else {
-            throw WorkspaceItemMutationFailure.destinationChanged
-        }
-    }
-
     static func reconcileFailedRecyclerHandoff(
         source: WorkspaceFileSystemLocation,
-        stagedLocation: WorkspaceFileSystemLocation,
+        staging: Staging,
         expectation: WorkspaceItemMutationExpectation,
         reason: WorkspaceItemMutationFailure
     ) -> WorkspaceItemTrashOutcome {
+        let stagedLocation = staging.stagedLocation
         let sourceState = retainedState(at: source, expecting: expectation)
         let stagedState = retainedState(at: stagedLocation, expecting: expectation)
         if sourceState == .expected, stagedState == .missing {
@@ -291,7 +278,7 @@ private extension WorkspaceAnchoredItemTrasher {
                 source: source,
                 expectation: expectation,
                 reason: reason,
-                cleanupState: .removed
+                cleanupState: staging.removeDirectory()
             )
         }
         let recoveryLocation = provenLocation(
@@ -305,9 +292,8 @@ private extension WorkspaceAnchoredItemTrasher {
             recoveryLocation: recoveryLocation,
             reportedTrashURL: nil,
             stagingCleanupState: indeterminateCleanupState(
-                stagedLocation: stagedLocation,
-                recoveryLocation: recoveryLocation,
-                expectation: expectation
+                staging: staging,
+                recoveryLocation: recoveryLocation
             ),
             actualStagedExpectation: unexpectedExpectation(
                 at: stagedLocation,
@@ -318,14 +304,15 @@ private extension WorkspaceAnchoredItemTrasher {
 
     static func reconcileUnprovenRecyclerResult(
         source: WorkspaceFileSystemLocation,
-        stagedLocation: WorkspaceFileSystemLocation,
+        staging: Staging,
         expectation: WorkspaceItemMutationExpectation,
         reportedTrashURL: URL?
     ) -> WorkspaceItemTrashOutcome {
+        let stagedLocation = staging.stagedLocation
         if retainedState(at: stagedLocation, expecting: expectation) == .expected {
             return reconcileFailedRecyclerHandoff(
                 source: source,
-                stagedLocation: stagedLocation,
+                staging: staging,
                 expectation: expectation,
                 reason: .sourceChanged
             )
@@ -341,9 +328,8 @@ private extension WorkspaceAnchoredItemTrasher {
             recoveryLocation: recoveryLocation,
             reportedTrashURL: reportedTrashURL,
             stagingCleanupState: indeterminateCleanupState(
-                stagedLocation: stagedLocation,
-                recoveryLocation: recoveryLocation,
-                expectation: expectation
+                staging: staging,
+                recoveryLocation: recoveryLocation
             ),
             actualStagedExpectation: unexpectedExpectation(
                 at: stagedLocation,
@@ -378,12 +364,13 @@ private extension WorkspaceAnchoredItemTrasher {
 
     static func reconcileIndeterminateStagingMove(
         source: WorkspaceFileSystemLocation,
-        stagedLocation: WorkspaceFileSystemLocation,
+        staging: Staging,
         expectation: WorkspaceItemMutationExpectation,
         sourceParentExpectation: WorkspaceItemMutationExpectation,
         reason: WorkspaceItemMutationFailure,
         actualStagedExpectation: WorkspaceItemMutationExpectation?
     ) -> WorkspaceItemTrashOutcome {
+        let stagedLocation = staging.stagedLocation
         let sourceState = retainedState(at: source, expecting: expectation)
         let stagedState = retainedState(at: stagedLocation, expecting: expectation)
         if sourceState == .expected,
@@ -394,7 +381,7 @@ private extension WorkspaceAnchoredItemTrasher {
                 source: source,
                 expectation: expectation,
                 reason: reason,
-                cleanupState: .removed
+                cleanupState: staging.removeDirectory()
             )
         }
         let recoveryLocation = provenLocation(
@@ -408,26 +395,23 @@ private extension WorkspaceAnchoredItemTrasher {
             recoveryLocation: recoveryLocation,
             reportedTrashURL: nil,
             stagingCleanupState: indeterminateCleanupState(
-                stagedLocation: stagedLocation,
-                recoveryLocation: recoveryLocation,
-                expectation: expectation
+                staging: staging,
+                recoveryLocation: recoveryLocation
             ),
             actualStagedExpectation: actualStagedExpectation
         ))
     }
 
+    /// Keeps the staging directory, and reports it, while its slot may still hold the item or
+    /// an unexpected entry; removes it once the slot is proven empty.
     static func indeterminateCleanupState(
-        stagedLocation: WorkspaceFileSystemLocation,
-        recoveryLocation: WorkspaceFileSystemLocation?,
-        expectation: WorkspaceItemMutationExpectation
+        staging: Staging,
+        recoveryLocation: WorkspaceFileSystemLocation?
     ) -> WorkspaceTrashStagingCleanupState {
-        if recoveryLocation == stagedLocation || retainedState(
-            at: stagedLocation,
-            expecting: expectation
-        ) != .missing {
-            return .removalIndeterminate(stagedLocation)
+        if recoveryLocation == staging.stagedLocation {
+            return .removalIndeterminate(staging.stagedLocation)
         }
-        return .removed
+        return staging.removeDirectory()
     }
 
     static func noFollowExpectation(at url: URL) -> WorkspaceItemMutationExpectation? {
@@ -458,6 +442,14 @@ private extension WorkspaceAnchoredItemTrasher {
         try? WorkspaceNoFollowItemInspector.inspectParent(of: location)
     }
 
+    enum RetainedExpectationState: Equatable {
+        case expected
+        case missing
+        case mismatch
+    }
+}
+
+extension WorkspaceAnchoredItemTrasher {
     static func failure(for error: Error) -> WorkspaceItemMutationFailure {
         if let failure = error as? WorkspaceItemMutationFailure { return failure }
         guard let anchored = error as? WorkspaceAnchoredFileSystemError else { return .unreadable }
@@ -476,11 +468,5 @@ private extension WorkspaceAnchoredItemTrasher {
              .readOnlyVolume, .writeNotPermitted:
             .unreadable
         }
-    }
-
-    enum RetainedExpectationState: Equatable {
-        case expected
-        case missing
-        case mismatch
     }
 }

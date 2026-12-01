@@ -111,9 +111,7 @@ extension AppState {
         if let dirtyRecord = records.first(where: { $0.session.isDirty }) {
             throw WorkspaceMutationError.unsavedChanges(dirtyRecord.oldURL)
         }
-        let stagingPlan = try fileOperations.makeTrashStagingPlan(
-            rootAuthority: source.rootAuthority
-        )
+        let stagingPlan = try fileOperations.makeTrashStagingPlan(for: source)
         try beginWorkspaceNamespaceMutation(records.map(\.session))
         defer {
             endWorkspaceNamespaceMutation(records.map(\.session))

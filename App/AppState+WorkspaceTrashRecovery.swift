@@ -170,6 +170,7 @@ extension AppState {
             }
             try releaseWorkspaceMutationRecovery(id: context.id)
             clearResolvedWorkspaceMutationTextRecovery(for: records.map(\.session))
+            removeEmptiedWorkspaceTrashStaging(context)
             return .trashRestored(records)
         }
 
@@ -180,6 +181,7 @@ extension AppState {
         if provenReportedTrashLocation(context) != nil {
             try releaseWorkspaceMutationRecovery(id: context.id)
             finishWorkspaceTrash(records)
+            removeEmptiedWorkspaceTrashStaging(context)
             return .trashFinished(records)
         }
 
@@ -187,6 +189,24 @@ extension AppState {
             context.source.fileURL,
             context.reason
         )
+    }
+
+    /// Once recovery has proven where the item is, removes the staging directory a Trash left
+    /// behind (an interrupted or failed recycler handoff). Only an empty directory is removed;
+    /// one that cannot be emptied stays and is reported like any staging leftover.
+    func removeEmptiedWorkspaceTrashStaging(_ context: WorkspaceTrashRecoveryContext) {
+        var visited: Set<WorkspaceFileSystemLocation> = []
+        for stagedLocation in [context.stagingCleanupLocation, context.recoveryLocation]
+            .compactMap(\.self)
+            where visited.insert(stagedLocation).inserted &&
+            WorkspaceAnchoredItemTrasher.stagingDirectory(containing: stagedLocation) != nil
+        {
+            recordWorkspaceTrashCleanupState(
+                WorkspaceAnchoredItemTrasher.removeEmptyStagingDirectory(
+                    containing: stagedLocation
+                )
+            )
+        }
     }
 
     func prepareRetainedImageAuthoritiesForTrashRollback(

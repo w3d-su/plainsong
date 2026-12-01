@@ -130,8 +130,11 @@ extension AppState {
             workspaceTrashCleanupNotices.append(notice)
             KeyWindowRouter.shared.routeNotice(notice.id, owner: self)
         }
+        let stagingDirectory = WorkspaceAnchoredItemTrasher.stagingDirectory(
+            containing: location
+        ) ?? location
         present(
-            WorkspaceMutationError.trashStagingCleanupRequired(location.fileURL),
+            WorkspaceMutationError.trashStagingCleanupRequired(stagingDirectory.fileURL),
             title: "Trash Cleanup Needs Attention",
             for: shownSession
         )

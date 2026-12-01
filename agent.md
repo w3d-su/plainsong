@@ -286,7 +286,11 @@ revision.
   The iOS scan has no "Show all files" toggle, so it lists those visible folders; it only
   skips descending into hidden directories while hidden entries are off.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
-  trash not hard delete). Watch root recursively via `FSEventStream`; debounce 300 ms,
+  trash not hard delete). Move to Trash stages the item under its own name inside a hidden
+  root-level `.plainsong-trash-<uuid>` folder, removed afterwards, so the item reaches the
+  Trash under that name (Finder hides dot-prefixed names there); the manual
+  `Scripts/check-trash-name-sandbox.sh` checks this against the real Trash in a signed
+  sandboxed probe. Watch root recursively via `FSEventStream`; debounce 300 ms,
   never more than 2 s after the first unhandled batch, so a tool that keeps writing cannot
   postpone the refresh forever. With "Show all files" off, a batch whose every path lies in a
   subtree the scan skips (an ignored directory off the chain to an open document) is
