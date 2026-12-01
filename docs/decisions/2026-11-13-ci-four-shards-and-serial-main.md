@@ -72,10 +72,11 @@ Two runs are a small sample, and runner speed varies between runs. Re-measure af
 
 ## Cost
 
-A pull request run now holds all five macOS runners while `packages` (7.5 min at the
-median) overlaps the four shards, between three and four minutes. Any other macOS job running then
-makes one shard wait until a runner is free. Shortening `packages` below the four minutes
-`hosted (build)` takes would remove the overlap; that is not part of this change.
+A pull request run can use all five macOS runners while `packages` overlaps the four
+shards. In the original measurements that window was three to four minutes. With
+parallel package test lanes (#268), `packages` outlasted `hosted (build)` by 86 s
+in run 44056852361 (attempt 1) and 89 s in run 44095381619, both with warm caches.
+Another macOS job during that window can make a shard wait for a runner.
 
 "At most two runners" is per `main` run: because a serial `main` run takes about 23 min,
 two merges less than that apart overlap two `main` runs at up to two runners each (four

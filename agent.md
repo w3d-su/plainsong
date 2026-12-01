@@ -1042,6 +1042,7 @@ make preview-bundle   # build preview-src → App/Resources/preview/ (commit the
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
+make test-packages TEST_PACKAGES_JOBS=3  # build packages one by one, then run the three test lanes at once (CI's setting)
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
 cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this separately
 make format           # swiftformat . && swiftlint --fix
@@ -1068,6 +1069,32 @@ make format           # swiftformat . && swiftlint --fix
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.
+- `make test-packages` builds every package's tests one package at a time
+  (`swift build --build-tests`, each build using all cores), then runs the test lanes
+  the Makefile lists in `TEST_LANES`, through `Scripts/run-test-lanes.py`, and finally
+  runs `test-packages-sandbox` serially. Each lane's `package-test-%` runs
+  `swift test --skip-build` so `swift test` executes the products built in the build
+  phase and skips the `Building for debugging...` phase where `swift-package` segfaulted
+  on CI (running three `swift build`s at once also hit that `build-delegate` segfault,
+  which is why builds run one at a time). Running `test-packages-sandbox` after the
+  lanes finish keeps its `swift build`/`swift test`/`swiftc` invocations from compiling
+  alongside timed package tests in other lanes while reusing `WorkspaceKit`'s `.build`.
+  When running a single package manually, run `make package-build-<name>` before
+  `make package-test-<name>` so the test binary includes the current sources.
+  `TEST_PACKAGES_JOBS` is how many test lanes run at once. The default is 1: in
+  order, with live output, stopping at the first failure. With any job count, cancellation
+  or a runner error signals each active lane's session and reaps its `make` process.
+  The runner sends `SIGTERM` once to each process group it discovers, including groups
+  first seen during the grace period. All groups share the original deadline, even if
+  `make` exits first. If `ps` cannot enumerate the session at the deadline, the runner
+  signals the known groups and reports incomplete cleanup on stderr with the session ID.
+  CI's `packages` job passes 3, one per runner core. Above 1 each lane's log is printed
+  whole when the lane ends, a failure lets the other lanes finish, and failed lanes'
+  logs come last. On cancellation the runner prints already-failed and running lanes' logs.
+  Wall-clock budgets that fail a test off CI are then measured while other lanes run, which
+  is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
+  (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
+  requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
 - Code signing: "Sign to Run Locally" for dev; hardened runtime + notarization scripted
