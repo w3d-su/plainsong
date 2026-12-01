@@ -24,7 +24,7 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
     ) -> NSTextParagraph? {
         guard let textStorage = textContentStorage.textStorage,
               let paragraph = textStorage.attributedSubstring(from: range)
-              .mutableCopy() as? NSMutableAttributedString
+                  .mutableCopy() as? NSMutableAttributedString
         else {
             return nil
         }
@@ -85,6 +85,9 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
                 value: imageMarker.marker.lineHeightFont,
                 range: NSRange(location: imageMarker.range.location, length: 1)
             )
+        }
+        if !imageMarkers.isEmpty {
+            WYSIWYGImagePresentationMetrics.paintLinesWhereLaidOut(in: paragraph)
         }
 
         for tableMarker in tableMarkers {

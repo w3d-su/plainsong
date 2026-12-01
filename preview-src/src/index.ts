@@ -22,6 +22,7 @@ import {
 import { LazyMermaid, loadMermaidScript } from "./mermaid-loader";
 import { MermaidRenderCoordinator } from "./mermaid-renderer";
 import { mdxErrorDetails } from "./mdx-error";
+import { PreviewMathSlots } from "./math-fragments";
 import { PreviewScrollIndex } from "./scroll-index";
 import { SegmentedRenderer } from "./segmented-render";
 
@@ -66,6 +67,8 @@ const scrollAnchorOffset = 12;
 let renderer: SegmentedRenderer | undefined;
 const mermaid = new LazyMermaid(() => loadMermaidScript(document));
 const mermaidRenderer = new MermaidRenderCoordinator(mermaid.render, mermaid.initialize);
+const systemColorScheme: Pick<MediaQueryList, "matches"> & Partial<Pick<MediaQueryList, "addEventListener">> =
+  globalThis.matchMedia?.("(prefers-color-scheme: dark)") ?? { matches: false };
 
 registerHighlightLanguages();
 initializeMermaid("system");
@@ -151,6 +154,12 @@ postBridgeMessage({
   payload: { protocolVersion: PROTOCOL_VERSION },
 });
 
+systemColorScheme.addEventListener?.("change", () => {
+  if (initializeMermaid(document.documentElement.dataset.theme ?? "system")) {
+    void rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer);
+  }
+});
+
 async function receive(message: BridgeMessage): Promise<void> {
   switch (message.name) {
     case "render":
@@ -205,9 +214,10 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
   applyPreviewSettings(payload.theme, payload.allowRemoteImages);
 
   let html: string;
+  const slots = new PreviewMathSlots();
   try {
     if (renderer?.fileKind !== payload.fileKind) renderer = new SegmentedRenderer(payload.fileKind);
-    html = await renderer.render(payload.text);
+    html = await renderer.render(payload.text, slots);
   } catch (error) {
     if (payload.fileKind !== "mdx") throw error;
     if (payload.renderID < latestRenderID) return;
@@ -229,10 +239,12 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
   const nextRoot = parsingDocument.createElement("main");
   nextRoot.id = "preview-root";
   nextRoot.innerHTML = html;
-  rewriteImageSources(nextRoot, payload.baseDir, payload.allowRemoteImages, payload.assetRootID);
+  // Not `payload.allowRemoteImages`: a `setTheme` received while the pipeline was suspended
+  // carries the newer setting.
+  rewriteImageSources(nextRoot, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
 
   clearMdxErrorBanner();
-  const mermaidPatch = patchPreviewRoot(previewRoot, nextRoot, mermaidRenderer);
+  const mermaidPatch = patchPreviewRoot(previewRoot, nextRoot, mermaidRenderer, slots);
   // The checkbox provenance changes with the DOM, before asynchronous diagrams settle.
   currentRenderedID = payload.renderID;
   currentRenderedVersion = payload.version;
@@ -346,5 +358,8 @@ function requirePreviewRoot(): HTMLElement {
 }
 
 function initializeMermaid(theme: string): boolean {
-  return mermaidRenderer.initializeTheme(theme);
+  // "system" (the default) follows the appearance, as the stylesheet does.
+  return mermaidRenderer.initializeTheme(
+    theme === "dark" || theme === "light" ? theme : systemColorScheme.matches ? "dark" : "light",
+  );
 }

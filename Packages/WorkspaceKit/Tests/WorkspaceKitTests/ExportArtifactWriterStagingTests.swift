@@ -10,8 +10,9 @@ extension ExportArtifactWriterTests {
         let probe = ExportBoundaryProbe()
         let observed = DescriptorCounts()
         let hooks = probe.hooks(afterPublication: { [probe] in
+            var status = stat()
             guard let staging = probe.stagingDirectoryPath,
-                  let status = try? self.status(at: staging)
+                  staging.withCString({ Darwin.lstat($0, &status) }) == 0
             else { return }
             observed.append(Int(status.st_dev))
         })
@@ -150,7 +151,10 @@ extension ExportArtifactWriterTests {
                 try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
                 return staging
             },
-            volumeCapabilities: { _ in ExportArtifactVolumeCapabilities(exclusiveRename: true, exchangeRename: true) }
+            volumeCapabilities: { _ in ExportArtifactVolumeCapabilities(exclusiveRename: true, exchangeRename: true) },
+            // `/dev` is a volume root, which is refused before Foundation is asked; this test
+            // covers the device check that follows Foundation's answer.
+            volumeRoot: { _ in false }
         )
         XCTAssertNotEqual(try status(at: "/dev").st_dev, try status(at: fixture.directoryPath).st_dev)
 

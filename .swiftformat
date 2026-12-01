@@ -1,4 +1,14 @@
 --swiftversion 5.10
 --indent 4
 --maxwidth 120
---exclude **/.build,BlogEditor.xcodeproj,preview-src
+--exclude **/.build,Plainsong.xcodeproj,preview-src
+
+# wrapIfStatementBodies/wrapIfExpressionBodies (default since 0.62) stay off to keep the
+# repository's 0.61 layout until a deliberate repo-wide migration. Rules that rewrite
+# statement structure rather than layout are off for the same reason:
+# repeatedGuard, nestedIf, extensionAttributes, contentBuilder and redundantEnumerated are
+# new and enabled by default since 0.62.1. They merge guards and ifs, hoist attributes,
+# change result-builder attributes and drop unused enumerated() calls.
+# noForceUnwrapInTests stays on as it was in 0.62.1 (it rewrites `x!` in tests to
+# `try XCTUnwrap(x)`). See docs/decisions/2026-11-28-swiftformat-0.64.7.md.
+--disable wrapIfStatementBodies,wrapIfExpressionBodies,repeatedGuard,nestedIf,extensionAttributes,contentBuilder,redundantEnumerated

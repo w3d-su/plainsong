@@ -97,6 +97,7 @@ final class ExportBoundaryProbe: @unchecked Sendable {
     func hooks(
         stagingDirectory: (@Sendable (URL) throws -> URL)? = nil,
         volumeCapabilities: (@Sendable (URL) -> ExportArtifactVolumeCapabilities?)? = nil,
+        volumeRoot: (@Sendable (URL) -> Bool?)? = nil,
         isUbiquitous: (@Sendable (URL) -> Bool)? = nil,
         fileCoordinator: (@Sendable () -> NSFileCoordinator)? = nil,
         afterPreflight: (@Sendable () -> Void)? = nil,
@@ -105,6 +106,7 @@ final class ExportBoundaryProbe: @unchecked Sendable {
         ExportArtifactWriterHooks(
             itemReplacementDirectory: stagingDirectory,
             volumeCapabilities: volumeCapabilities,
+            volumeRoot: volumeRoot,
             isUbiquitous: isUbiquitous,
             fileCoordinator: fileCoordinator,
             observer: { [self] call in
@@ -344,7 +346,8 @@ private func exportOpenDescriptorPaths() -> [String] {
     {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard Darwin.fcntl(info.proc_fd, F_GETPATH, &buffer) != -1 else { continue }
-        paths.append(String(cString: buffer).trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        paths.append(String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: CharacterSet(charactersIn: "/")))
     }
     return paths
 }

@@ -1,4 +1,4 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
@@ -15,9 +15,12 @@ let package = Package(
             name: "MarkdownCore",
             dependencies: [
                 .product(name: "Yams", package: "Yams"),
-            ],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            ]
         ),
-        .testTarget(name: "MarkdownCoreTests", dependencies: ["MarkdownCore"]),
-    ]
+        .testTarget(
+            name: "MarkdownCoreTests",
+            dependencies: ["MarkdownCore"]
+        ),
+    ],
+    swiftLanguageModes: [.v6]
 )

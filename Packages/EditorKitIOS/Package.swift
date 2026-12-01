@@ -1,4 +1,4 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
@@ -17,9 +17,9 @@ let package = Package(
             dependencies: [
                 .product(name: "MarkdownCore", package: "MarkdownCore"),
                 .product(name: "SyntaxKit", package: "SyntaxKit"),
-            ],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            ]
         ),
         .testTarget(name: "EditorKitIOSTests", dependencies: ["EditorKitIOS"]),
-    ]
+    ],
+    swiftLanguageModes: [.v6]
 )

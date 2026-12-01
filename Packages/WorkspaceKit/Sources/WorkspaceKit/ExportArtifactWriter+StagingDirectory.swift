@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import WorkspaceCore
 
 extension ExportArtifactWriter {
     /// D5 step 1, with the containment rule amended by the owner decision of 2026-09-30 (E2
@@ -13,7 +14,8 @@ extension ExportArtifactWriter {
     /// - sits on the destination's device (the existing leaf for an overwrite, the parent path
     ///   for a new leaf).
     ///
-    /// Otherwise it fails closed with no copy fallback.
+    /// Otherwise it fails closed with no copy fallback. A volume root that Foundation would stage
+    /// inside is refused before Foundation is asked (owner decision 2026-11-29).
     static func establishStagingDirectory(
         _ selection: ExportArtifactSelection,
         preflight: ExportArtifactPreflight,
@@ -23,6 +25,9 @@ extension ExportArtifactWriter {
         // The app-private root is proven before Foundation is asked for a directory, so its
         // `create: true` cannot have created the root or any of its parents.
         let privateRoot = provenPrivateRoot(appPrivateRoot, hooks: hooks)
+        if let failure = volumeRootFailure(selection, preflight: preflight, privateRoot: privateRoot, hooks: hooks) {
+            return .refused(failure)
+        }
         guard let returnedURL = try? hooks.stagingDirectory(for: selection.destinationURL),
               let literalPath = try? WorkspaceLiteralFileURL.absolutePath(of: returnedURL)
         else {
@@ -56,6 +61,31 @@ extension ExportArtifactWriter {
             return .refused(.stagingDirectoryOnDifferentDevice, removing: directory)
         }
         return .success(directory)
+    }
+
+    /// For any volume but the one holding the app-private root, Foundation's item-replacement
+    /// directory is `<volume root>/.TemporaryItems/folders.<uid>/TemporaryItems/…`. When the
+    /// chosen folder is that root, merely asking creates the two shared folders inside it, and the
+    /// containment check can then only refuse and report them: on an APFS disk image (2026-11-28)
+    /// the first export ended indeterminate and every later one was refused. So such a root is
+    /// refused before Foundation is asked. A root on the private root's device stages under the
+    /// private root, and an unreadable volume-root answer leaves the decision to the checks that
+    /// follow Foundation's answer.
+    private static func volumeRootFailure(
+        _ selection: ExportArtifactSelection,
+        preflight: ExportArtifactPreflight,
+        privateRoot: String?,
+        hooks: ExportArtifactWriterHooks
+    ) -> ExportArtifactFailure? {
+        guard hooks.isVolumeRoot(selection.parentURL) == true else { return nil }
+        if let privateRoot,
+           case let .success(status) = hooks.noFollowStatus(privateRoot, step: .inspectPrivateRoot),
+           status.exportFileType == S_IFDIR,
+           WorkspaceFileSystemIdentity(exportStatus: status).device == preflight.proof.parentIdentity.device
+        {
+            return nil
+        }
+        return .volumeRootDestination
     }
 
     /// Identity first, by metadata alone, before anything else touches the returned directory.
@@ -93,13 +123,13 @@ extension ExportArtifactWriter {
         hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactStagingDirectory? {
         guard case let .success(attributes) = hooks.pathAttributes(
-            returned.path,
-            step: .canonicalizeStagingDirectory,
-            options: FSOPT_NOFOLLOW
-        ),
-            attributes.isDirectory,
-            attributes.identity == returned.identity,
-            let spelling = String(bytes: attributes.path, encoding: .utf8)
+                  returned.path,
+                  step: .canonicalizeStagingDirectory,
+                  options: FSOPT_NOFOLLOW
+              ),
+              attributes.isDirectory,
+              attributes.identity == returned.identity,
+              let spelling = String(bytes: attributes.path, encoding: .utf8)
         else {
             return nil
         }
@@ -191,8 +221,8 @@ extension ExportArtifactWriter {
                 .folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
                 .precomposedStringWithCanonicalMapping
         }
-        let pathComponents = path.split(separator: "/", omittingEmptySubsequences: true).map(key)
-        let directoryComponents = directory.split(separator: "/", omittingEmptySubsequences: true).map(key)
+        let pathComponents = path.splitOnPathSeparator(omittingEmptySubsequences: true).map(key)
+        let directoryComponents = directory.splitOnPathSeparator(omittingEmptySubsequences: true).map(key)
         guard pathComponents.count >= directoryComponents.count else { return false }
         return zip(pathComponents, directoryComponents).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
     }
@@ -200,8 +230,8 @@ extension ExportArtifactWriter {
     /// Strict, byte-exact, component-wise containment of two canonical spellings. It is used
     /// only to accept staging, so it never folds case or normalization.
     static func pathLiesStrictly(_ path: String, inside ancestor: String) -> Bool {
-        let pathComponents = path.split(separator: "/", omittingEmptySubsequences: true)
-        let ancestorComponents = ancestor.split(separator: "/", omittingEmptySubsequences: true)
+        let pathComponents = path.splitOnPathSeparator(omittingEmptySubsequences: true)
+        let ancestorComponents = ancestor.splitOnPathSeparator(omittingEmptySubsequences: true)
         guard pathComponents.count > ancestorComponents.count else { return false }
         return zip(pathComponents, ancestorComponents).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
     }

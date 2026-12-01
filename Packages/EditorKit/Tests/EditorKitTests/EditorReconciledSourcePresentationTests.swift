@@ -9,9 +9,8 @@ import XCTest
 final class EditorReconciledSourcePresentationTests: XCTestCase {
     private let source = "# Heading\nIntro **bold** [link](https://host/a) ![alt](fixture.png)\nTail"
 
-    override func tearDown() {
+    override func tearDown() async throws {
         EditorFindControllerTestSupport.tearDownWindows()
-        super.tearDown()
     }
 
     func testWriterActivationSynchronizationAutomaticallyRederivesPresentationAndClampsSelection() async throws {
@@ -147,7 +146,7 @@ final class EditorReconciledSourcePresentationTests: XCTestCase {
         // The source remains identical, so source equality alone cannot reject an
         // already-returning parse from an obsolete selection or document context.
         fixture.coordinator.applyReconciledSource(source, replacing: source, in: fixture.textView)
-        XCTAssertEqual(fixture.coordinator.minimumHighlightRevisionAfterReconciliation, driver.revision)
+        XCTAssertEqual(fixture.coordinator.minimumReconciledHighlightRevision, driver.revision)
         XCTAssertEqual(fixture.coordinator.lastAppliedHighlightRevision, applied.revision)
         XCTAssertGreaterThan(older.revision, applied.revision,
                              "The stale result was produced but never installed")
@@ -179,7 +178,7 @@ final class EditorReconciledSourcePresentationTests: XCTestCase {
         XCTAssertEqual(fixture.model.source, source + "!")
         XCTAssertEqual(fixture.model.publications, [source + "!"])
         XCTAssertEqual(driver.requestCount, 0, "Ordinary typing adds no reconciliation scheduler work")
-        XCTAssertNil(fixture.coordinator.minimumHighlightRevisionAfterReconciliation)
+        XCTAssertNil(fixture.coordinator.minimumReconciledHighlightRevision)
         XCTAssertTrue(fixture.textView.undoManager?.canUndo == true)
     }
 

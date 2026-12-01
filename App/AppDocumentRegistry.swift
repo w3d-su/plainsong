@@ -49,13 +49,12 @@ final class AppDocumentRegistry: ObservableObject {
     let workspaceSearchDebounceNanoseconds: UInt64
     let fileOperations: WorkspaceFileOperations
     let workspaceMutationOperationRecoveryStore:
-        any WorkspaceMutationOperationRecoveryPersisting
+        any WorkspaceOperationRecoveryPersisting
     let workspaceMutationTextRecoveryStore: any WorkspaceMutationTextRecoveryPersisting
     let reportedTrashBookmarkAccess: any ReportedTrashBookmarkAccessing
     let userDefaults: UserDefaults
     let editorImageThumbnailAdapter: WorkspaceEditorImageThumbnailAdapter
     var autosaveTask: Task<Void, Never>?
-    var statisticsTask: Task<Void, Never>?
     /// Deterministic test seam for typed anchored-save outcomes.
     var anchoredFileSaveOverride: (@MainActor (
         String,
@@ -108,7 +107,6 @@ final class AppDocumentRegistry: ObservableObject {
         EditorDocumentBindingInstallation: EditorDocumentSourceSynchronizer
     ] = [:]
     var sessionAutosaveTasks: [ObjectIdentifier: SessionBackgroundTask] = [:]
-    var sessionStatisticsTasks: [ObjectIdentifier: SessionBackgroundTask] = [:]
     let shouldRestoreLastOpenedFile: Bool
     var didAttemptRestore = false
     /// Warm sessions by state URL. Read and written only through the registry's session API
@@ -244,7 +242,7 @@ final class AppDocumentRegistry: ObservableObject {
         workspaceSearchDebounceNanoseconds: UInt64,
         editorImageThumbnailAdapter: WorkspaceEditorImageThumbnailAdapter,
         fileOperations: WorkspaceFileOperations,
-        workspaceMutationOperationRecoveryStore: any WorkspaceMutationOperationRecoveryPersisting,
+        workspaceMutationOperationRecoveryStore: any WorkspaceOperationRecoveryPersisting,
         workspaceMutationTextRecoveryStore: any WorkspaceMutationTextRecoveryPersisting,
         reportedTrashBookmarkAccess: any ReportedTrashBookmarkAccessing,
         shouldRestoreLastOpenedFile: Bool,
@@ -295,9 +293,6 @@ final class AppDocumentRegistry: ObservableObject {
             inspection.task.cancel()
         }
         for task in sessionAutosaveTasks.values {
-            task.task.cancel()
-        }
-        for task in sessionStatisticsTasks.values {
             task.task.cancel()
         }
         for task in workspaceMutationTextRecoveryTasks.values {

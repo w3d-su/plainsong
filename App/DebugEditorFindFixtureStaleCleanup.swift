@@ -48,18 +48,18 @@
 
             for candidate in candidates {
                 guard let stale = try validatedStaleCandidate(
-                    candidate,
-                    in: fixturesRoot,
-                    excluding: currentIdentifier,
-                    staleBefore: staleBefore,
-                    context: validationContext
-                ),
-                    let quarantineURL = try quarantineStaleCandidate(
-                        stale,
-                        in: fixturesRoot,
-                        rootHandle: rootHandle,
-                        cleanupBoundaryHandler: cleanupBoundaryHandler
-                    )
+                          candidate,
+                          in: fixturesRoot,
+                          excluding: currentIdentifier,
+                          staleBefore: staleBefore,
+                          context: validationContext
+                      ),
+                      let quarantineURL = try quarantineStaleCandidate(
+                          stale,
+                          in: fixturesRoot,
+                          rootHandle: rootHandle,
+                          cleanupBoundaryHandler: cleanupBoundaryHandler
+                      )
                 else {
                     continue
                 }
@@ -330,12 +330,12 @@
                       || (!hasCapturedWorkspaceEntry
                           && entryMode(at: publishedLeaseURL) == nil),
                       let lease = try DebugEditorFindFixtureLease
-                      .tryAcquireExisting(
-                          at: leaseURL,
-                          publishedLeaseURL: publishedLeaseURL,
-                          expectedIdentity: capturedLeaseIdentity,
-                          rootHandle: rootHandle
-                      )
+                          .tryAcquireExisting(
+                              at: leaseURL,
+                              publishedLeaseURL: publishedLeaseURL,
+                              expectedIdentity: capturedLeaseIdentity,
+                              rootHandle: rootHandle
+                          )
                 else {
                     continue
                 }

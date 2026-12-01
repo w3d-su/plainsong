@@ -33,6 +33,20 @@ public final class IOSMarkdownTextView: UITextView {
         }
     }
 
+    func installInterfaceStyle(_ style: UIUserInterfaceStyle) {
+        apply(style, to: self)
+        apply(style, to: lineNumberGutter)
+    }
+
+    private func apply(_ style: UIUserInterfaceStyle, to view: UIView) {
+        view.overrideUserInterfaceStyle = style
+        if style == .unspecified {
+            view.traitOverrides.remove(UITraitUserInterfaceStyle.self)
+        } else {
+            view.traitOverrides.userInterfaceStyle = style
+        }
+    }
+
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         fatalError("IOSMarkdownTextView is created in code")
@@ -55,6 +69,10 @@ public final class IOSMarkdownTextView: UITextView {
     }
 
     override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        if editor?.refusesNativeInput == true {
+            editor?.endCompositionAfterRefusedInput()
+            return
+        }
         super.setMarkedText(markedText, selectedRange: selectedRange)
         let marked = markedTextRange != nil || markedText?.isEmpty == false
         editor?.noteMarkedText(marked)
@@ -66,6 +84,10 @@ public final class IOSMarkdownTextView: UITextView {
     }
 
     override public func insertText(_ text: String) {
+        if editor?.refusesNativeInput == true {
+            editor?.endCompositionAfterRefusedInput()
+            return
+        }
         if markedTextRange != nil {
             super.insertText(text)
             return

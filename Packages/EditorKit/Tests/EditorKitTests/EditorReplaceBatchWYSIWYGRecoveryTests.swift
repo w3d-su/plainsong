@@ -6,9 +6,8 @@ import XCTest
 
 @MainActor
 final class EditorReplaceBatchWYSIWYGRecoveryTests: XCTestCase {
-    override func tearDown() {
+    override func tearDown() async throws {
         EditorFindControllerTestSupport.tearDownWindows()
-        super.tearDown()
     }
 
     func testRejectedPublicationResetsImageCacheAndRequestsExactlyOnePresentationDerivation() async throws {
@@ -52,7 +51,7 @@ final class EditorReplaceBatchWYSIWYGRecoveryTests: XCTestCase {
                                           at: 0, effectiveRange: nil))
         let prepared = try EditorReplaceBatchProductSupport.prepare(ready, replacement: "ONE")
         var requests = 0
-        fixture.coordinator.reconciledSourcePresentationInvalidationHandler = {
+        fixture.coordinator.invalidateReconciledPresentation = {
             requests += 1
             return requests + 1
         }

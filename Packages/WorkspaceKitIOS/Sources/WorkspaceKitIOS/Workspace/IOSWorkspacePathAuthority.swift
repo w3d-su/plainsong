@@ -3,12 +3,12 @@ import WorkspaceCore
 
 enum IOSWorkspacePathAuthority {
     static func lastComponent(_ path: String) -> String {
-        guard let slash = path.lastIndex(of: "/") else { return path }
-        return String(path[path.index(after: slash)...])
+        guard let slash = path.lastPathSeparatorIndex else { return path }
+        return String(path[path.utf8.index(after: slash)...])
     }
 
     static func parentSpelling(_ relativePath: String) -> String {
-        guard let slash = relativePath.lastIndex(of: "/") else { return "" }
+        guard let slash = relativePath.lastPathSeparatorIndex else { return "" }
         return String(relativePath[..<slash])
     }
 
@@ -27,7 +27,7 @@ enum IOSWorkspacePathAuthority {
     static func fileURL(path: String) -> URL {
         var components = URLComponents()
         components.scheme = "file"
-        components.path = path.hasPrefix("/") ? path : "/" + path
+        components.path = path.hasLeadingPathSeparator ? path : "/" + path
         return components.url ?? URL(fileURLWithPath: path)
     }
 
@@ -37,11 +37,61 @@ enum IOSWorkspacePathAuthority {
 
     static func joined(root: URL, relativePath: String) -> String {
         var rootPath = root.path(percentEncoded: false)
-        if !rootPath.hasSuffix("/") {
+        if !rootPath.hasTrailingPathSeparator {
             rootPath.append("/")
         }
         rootPath.append(relativePath)
         return rootPath
+    }
+
+    /// `url`'s path without trailing slashes. A folder URL from the document picker or a
+    /// file presenter spells its path with one; the same folder built from a path does not.
+    static func pathWithoutTrailingSlash(_ url: URL) -> String {
+        var path = url.path(percentEncoded: false)
+        while path.utf8.count > 1, path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return path
+    }
+
+    /// `file`'s spelling below `root`, or nil when it is not below it. The root may
+    /// end in a slash. The file may not: a preview read names a file, never a folder.
+    static func relativeSpelling(root: URL, file: URL) -> String? {
+        let rootBytes = Array(pathWithoutTrailingSlash(root).utf8)
+        let fileBytes = pathBytes(file)
+        guard fileBytes.count > rootBytes.count + 1 else { return nil }
+        guard Array(fileBytes.prefix(rootBytes.count)) == rootBytes else { return nil }
+        guard fileBytes[rootBytes.count] == UInt8(ascii: "/") else { return nil }
+        let remainder = String(decoding: fileBytes.dropFirst(rootBytes.count + 1), as: UTF8.self)
+        guard WorkspaceRelativePath(spelling: remainder) != nil else { return nil }
+        return remainder
+    }
+
+    /// `url` with its symlinks resolved, as PreviewKit's `AssetURLResolver` resolves its
+    /// root. On a device this drops the leading `/private` that a picker URL keeps.
+    static func resolvedDirectory(_ url: URL) -> URL {
+        url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    /// `relativeSpelling(root:file:)` for a `file` whose prefix may be spelled through a
+    /// symlink: `/var/mobile/…` against a picker root under `/private/var/mobile/…`, or
+    /// the reverse. `resolvedRoot` is `resolvedDirectory(root)`. Only the file's parent
+    /// is resolved, so a leaf that was just deleted or moved away still maps. A folder
+    /// callback (`…/notes/`) maps without its trailing slash. This touches the file
+    /// system; keep it off the main actor.
+    static func relativeSpelling(root: URL, resolvedRoot: URL, file: URL) -> String? {
+        let path = pathWithoutTrailingSlash(file)
+        let file = fileURL(path: path)
+        if let relative = relativeSpelling(root: root, file: file)
+            ?? relativeSpelling(root: resolvedRoot, file: file)
+        {
+            return relative
+        }
+        guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { return nil }
+        let leaf = String(path[path.index(after: slash)...])
+        guard !leaf.isEmpty else { return nil }
+        let parent = resolvedDirectory(fileURL(path: String(path[..<slash])))
+        return relativeSpelling(root: resolvedRoot, file: fileURL(path: joined(root: parent, relativePath: leaf)))
     }
 
     static func directoryContains(root: URL, file: URL, relativePath: String) -> Bool {
@@ -51,15 +101,15 @@ enum IOSWorkspacePathAuthority {
     }
 
     static func isHiddenSpelling(_ relativePath: String) -> Bool {
-        relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        relativePath.splitOnPathSeparator(omittingEmptySubsequences: false)
             .contains { $0.hasPrefix(".") }
     }
 
     static func rejectsSymlinkTarget(_ target: String) -> Bool {
-        if target.isEmpty || target.hasPrefix("/") || target.contains("\\") || target.utf8.contains(0) {
+        if target.isEmpty || target.hasLeadingPathSeparator || target.contains("\\") || target.utf8.contains(0) {
             return true
         }
-        let parts = target.split(separator: "/", omittingEmptySubsequences: false)
+        let parts = target.splitOnPathSeparator(omittingEmptySubsequences: false)
         return parts.contains { $0 == ".." || $0.isEmpty }
     }
 
@@ -72,7 +122,7 @@ enum IOSWorkspacePathAuthority {
         if trimmed.isEmpty || trimmed == "." || trimmed == ".." || trimmed.hasPrefix(".") {
             return "assets"
         }
-        if trimmed.contains("/") || trimmed.contains("\\") || trimmed.utf8.contains(0) {
+        if trimmed.containsPathSeparator || trimmed.contains("\\") || trimmed.utf8.contains(0) {
             return "assets"
         }
         if trimmed.unicodeScalars.contains(where: isRefusedFolderScalar) {
@@ -142,7 +192,9 @@ enum IOSWorkspacePathAuthority {
         if preferredFilename.isEmpty || preferredFilename == "." || preferredFilename == ".." {
             return nil
         }
-        if preferredFilename.contains("/") || preferredFilename.contains("\\") || preferredFilename.utf8.contains(0) {
+        if preferredFilename.containsPathSeparator || preferredFilename.contains("\\") || preferredFilename.utf8
+            .contains(0)
+        {
             return nil
         }
         if preferredFilename.unicodeScalars.contains(where: { $0.value < 0x20 }) {

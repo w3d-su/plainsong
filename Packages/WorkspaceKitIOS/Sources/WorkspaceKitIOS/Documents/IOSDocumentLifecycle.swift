@@ -120,10 +120,10 @@ extension IOSUIDocumentStore {
         if case .closed = state(for: identity) { return }
         let entry = try requireEntry(identity)
         guard disconnecting || entry.fenced || !entry.allowsProviderWrite || !leaseStillAuthorizes(
-            entry,
-            generation: entry.accessGeneration
-        ),
-            disconnecting || entry.explicitReloadOperationID == nil
+                  entry,
+                  generation: entry.accessGeneration
+              ),
+              disconnecting || entry.explicitReloadOperationID == nil
         else { throw IOSDocumentFailure.closeFailed }
         try await retireForReplacement(entry)
     }
@@ -227,6 +227,8 @@ extension IOSUIDocumentStore {
             byResource[entry.resourceKey] = nil
         }
         entry.lease.release()
+        entry.coalescedLeases.forEach { $0.release() }
+        entry.coalescedLeases = []
         emit(.closed(entry.identity))
     }
 }

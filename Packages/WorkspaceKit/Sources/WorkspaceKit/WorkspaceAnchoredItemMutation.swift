@@ -1,9 +1,10 @@
 import Darwin
 import Foundation
+import WorkspaceCore
 
 /// The no-follow namespace kind of an item. Unlike `WorkspaceFileKind`, this describes the
 /// directory entry itself, so a symbolic link is never classified from its target.
-public enum WorkspaceFileSystemItemKind: Sendable, Hashable {
+public enum WorkspaceFileSystemItemKind: String, Codable, Sendable, Hashable {
     case regularFile
     case directory
     case symbolicLink
@@ -34,7 +35,7 @@ public struct WorkspaceItemMutationExpectation: Sendable, Hashable {
     }
 }
 
-public enum WorkspaceItemMutationFailure: Error, Sendable, Equatable {
+public enum WorkspaceItemMutationFailure: String, Codable, Error, Sendable, Equatable {
     case invalidName
     case differentRootAuthority
     case sourceMissing
@@ -795,8 +796,8 @@ extension WorkspaceAnchoredFileSystem.DirectoryEntryIdentity {
 
 private extension String {
     func isByteExactDescendant(of ancestor: String) -> Bool {
-        let ancestorComponents = ancestor.split(separator: "/", omittingEmptySubsequences: true)
-        let components = split(separator: "/", omittingEmptySubsequences: true)
+        let ancestorComponents = ancestor.splitOnPathSeparator(omittingEmptySubsequences: true)
+        let components = splitOnPathSeparator(omittingEmptySubsequences: true)
         guard components.count > ancestorComponents.count else { return false }
         return zip(components, ancestorComponents).allSatisfy { component, ancestorComponent in
             component.utf8.elementsEqual(ancestorComponent.utf8)

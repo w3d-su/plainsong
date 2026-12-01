@@ -1,4 +1,4 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
@@ -18,16 +18,18 @@ let package = Package(
                 .product(name: "MarkdownCore", package: "MarkdownCore"),
                 "PreviewKitContracts",
             ],
-            exclude: ["PreviewAssetReading.swift", "PreviewContracts.swift"],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            exclude: ["PreviewAssetReading.swift", "PreviewContracts.swift"]
         ),
         .target(
             name: "PreviewKitContracts",
             dependencies: [.product(name: "MarkdownCore", package: "MarkdownCore")],
             path: "Sources/PreviewKit",
-            sources: ["PreviewAssetReading.swift", "PreviewContracts.swift"],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            sources: ["PreviewAssetReading.swift", "PreviewContracts.swift"]
         ),
-        .testTarget(name: "PreviewKitTests", dependencies: ["PreviewKit"]),
-    ]
+        .testTarget(
+            name: "PreviewKitTests",
+            dependencies: ["PreviewKit"]
+        ),
+    ],
+    swiftLanguageModes: [.v6]
 )

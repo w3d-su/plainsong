@@ -180,7 +180,9 @@ Re-verified against `282a798` for B1: every stored property `AppState` had there
 forwards each under its old name and access level. `WindowStatePartitionInventory`
 (`AppTests/WindowStatePartitionAppTestSupport.swift`) pins this table, and
 `WindowStatePartitionAppTests/testAppStateStoresOnlyItsContainers` fails if a stored property
-is added to `AppState` itself.
+is added to `AppState` itself. Following the large-document opening change, 119 of
+the original properties remain in these containers. The original foreground and
+background statistics slots are now one task on each `DocumentSession`.
 
 | Properties | Scope | Reason |
 |---|---|---|
@@ -189,7 +191,7 @@ is added to `AppState` itself.
 | `editorFocusRequestID`, `editorNavigationCommand`, `editorNavigationChannel` (holds `editorNavigationGeneration`, now a computed property) | Window | They target that window's editor. |
 | `editorFindHost`: controller, `ui`, match highlight, selection cache, chrome focus, test overrides | Window, **except** `replaceAuthority.generation` | A Find session binds one installed editor. The generation is advanced by app-global fences too; one app-global monotonic counter supersedes plans at least as often as today. B1: the registry owns the `EditorReplaceAuthorityState` and injects it into the window's `EditorFindHost`. Its `onAdvance` holds one host's callback, so C must fan it out before a second host exists. C must also connect every new `WindowState` (and any new registry or root context) before it can receive input. An unconnected hook stops Debug builds through `UnwiredContainerHook`; in Release it stays a silent no-op, and a fence change would then not advance the generation. |
 | `workspaceRootURL` | Window (a reference into a root) | Which root the window shows. |
-| `workspaceTree` | Window, including the root node | `showAllFiles` filters the whole tree; reconcile and current-document disposition run per window (`App/AppState+WorkspaceReload.swift:284-302`). Only the scan snapshot is shared. |
+| `workspaceTree`, `workspaceTreeRevealRequest` | Window, including the root node | `showAllFiles` filters the whole tree; reconcile and current-document disposition run per window (`App/AppState+WorkspaceReload.swift:284-302`). Only the scan snapshot is shared. |
 | `showAllFiles` | Window | A view filter. |
 | `workspaceSnapshot`, `workspaceSearchRootAuthority`, `workspaceInstalledCaptureGeneration`, `workspaceGeneration`, `workspaceReloadTask`, reload hooks (`workspaceReloadPost{Proof,Load,Prepare}Hook`) | Root | One scan, authority, and generation per root. |
 | `workspaceAccess`, `workspaceWatcher` | Root, reference-counted | One security scope and one FSEvents stream per root. |
@@ -902,7 +904,7 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
 - [ ] Two windows opened with New Window, real key activation, menus act on the frontmost window, and every selector is scoped to a window. *Named XCUITest.*
 - [ ] VoiceOver reads distinct window titles, and Full Keyboard Access reaches each window's Find chrome. *Owner smoke.*
 - [ ] The existing UI tests use window-scoped queries and still pass. *Named XCUITests.*
-- [ ] Zhuyin and Pinyin composition in window 2 while window 1 holds marked text corrupts neither (`agent.md` §13). *Owner smoke.*
+- [ ] Zhuyin composition in window 2 while window 1 holds marked text corrupts neither (`agent.md` §13). *Owner smoke.*
 - Evidence: _open_
 
 ## 12. Risks and `agent.md` edits for implementation

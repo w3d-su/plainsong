@@ -165,6 +165,10 @@ public struct MarkdownEditorView: View {
         .onChange(of: appearanceID) { _, _ in
             scheduleHighlight()
         }
+        .onChange(of: developmentPresentation) { _, _ in
+            // The fold plan belongs to the highlight; the last one was made for the old mode.
+            scheduleHighlight()
+        }
         .onChange(of: selection) { _, _ in
             guard developmentPresentation.enablesInlineFoldReveal else { return }
             scheduleHighlight()
@@ -179,14 +183,14 @@ public struct MarkdownEditorView: View {
         }
         #if DEBUG
         .overlay(alignment: .topLeading) {
-                Text("Editor navigation selection")
-                    .font(.system(size: 1))
-                    .frame(width: 1, height: 1)
-                    .opacity(0.001)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityIdentifier("plainsong.debug.editor.selectedRange")
-                    .accessibilityLabel("Editor UTF-16 selection \(debugAppliedSelectionValue)")
-            }
+            Text("Editor navigation selection")
+                .font(.system(size: 1))
+                .frame(width: 1, height: 1)
+                .opacity(0.001)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("plainsong.debug.editor.selectedRange")
+                .accessibilityLabel("Editor UTF-16 selection \(debugAppliedSelectionValue)")
+        }
         #endif
     }
 

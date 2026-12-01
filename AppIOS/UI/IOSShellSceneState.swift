@@ -303,13 +303,6 @@ final class IOSShellSceneState: ObservableObject {
         workspaceSnapshot?.entries ?? []
     }
 
-    @discardableResult
-    func openSelectedURL(_ url: URL, scope: IOSWorkspaceScope) -> Task<Void, Never> {
-        perform {
-            try await self.facade.openSelectedURL(url, scope: scope)
-        }
-    }
-
     /// Open a file entry from the workspace browser.
     @discardableResult
     func openEntry(_ entry: IOSWorkspaceEntry) -> Task<Void, Never>? {
@@ -319,7 +312,13 @@ final class IOSShellSceneState: ObservableObject {
             return nil
         }
         selectedEntryID = entry.id
-        return openSelectedURL(entry.location.fileURL, scope: .singleFile)
+        return perform {
+            try await self.facade.openSelectedURL(entry.location.fileURL, scope: .singleFile)
+            guard let opened = self.facade.snapshot.document,
+                  self.sameWorkspacePath(opened.location, entry.location)
+            else { return }
+            self.navigateToDocument()
+        }
     }
 
     /// Compact stacks push `.document` when the user taps a file row (even the
@@ -328,6 +327,15 @@ final class IOSShellSceneState: ObservableObject {
     func navigateToDocument() {
         guard !navigationPath.contains(.document) else { return }
         navigationPath.append(.document)
+    }
+
+    /// Selects an available folder row so New File creates inside it (`newFileTarget`).
+    /// Rows were only tappable for documents, so a folder could never be the target.
+    @discardableResult
+    func selectDirectory(_ entry: IOSWorkspaceEntry) -> Bool {
+        guard case .directory = entry.kind, case .available = entry.availability else { return false }
+        selectedEntryID = entry.id
+        return true
     }
 
     /// New File only uses the current directory grant. A file URL or an

@@ -81,6 +81,35 @@ final class IOSProductionSurfaceTests: XCTestCase {
         )
     }
 
+    /// SwiftUI clears the sheet's item before UIKit's delegate reports the
+    /// pick. Seen in the iOS 27 simulator: the pick was dropped without a message.
+    func testPickDeliveredAfterTheSheetDismissesStillOpens() async throws {
+        var opened: [URL] = []
+        let harness = try makeHarness { url, _ in opened.append(url) }
+        harness.runtime.requestPicker(scope: .directory)
+        let request = try XCTUnwrap(harness.runtime.pickerRequest)
+        harness.runtime.pickerPresentationEnded(request.id)
+        XCTAssertNil(harness.runtime.pickerRequest)
+        let picked = URL(fileURLWithPath: "/tmp/picked-folder")
+        let task = try XCTUnwrap(harness.runtime.completePicker(request, urls: [picked]))
+        await task.value
+        XCTAssertEqual(opened, [picked])
+        XCTAssertNil(harness.runtime.completePicker(request, urls: [picked]), "one terminal result per issuance")
+    }
+
+    func testDismissedPickerIsSupersededByTheNextIssuance() throws {
+        var opened = false
+        let harness = try makeHarness { _, _ in opened = true }
+        harness.runtime.requestPicker(scope: .singleFile)
+        let old = try XCTUnwrap(harness.runtime.pickerRequest)
+        harness.runtime.pickerPresentationEnded(old.id)
+        harness.runtime.requestPicker(scope: .directory)
+        let current = try XCTUnwrap(harness.runtime.pickerRequest)
+        XCTAssertNil(harness.runtime.completePicker(old, urls: [URL(fileURLWithPath: "/tmp/old.md")]))
+        XCTAssertEqual(harness.runtime.pickerRequest?.id, current.id)
+        XCTAssertFalse(opened)
+    }
+
     func testFailedOpenDoesNotNavigateAndReportsUsefulError() async throws {
         let harness = try makeHarness { _, _ in throw IOSWorkspaceFailure.permissionDenied }
         harness.runtime.requestPicker(scope: .singleFile)
@@ -117,7 +146,9 @@ final class IOSProductionSurfaceTests: XCTestCase {
         XCTAssertTrue(harness.runtime.scene.previewHostView === harness.runtime.preview.webView)
     }
 
-    func testReturningActiveCannotTransferFocusToAReplacementBinding() throws {
+    /// The claim `noteNewBinding` queues runs after a `Task.yield()`, so the test
+    /// lets the main actor run before asserting that none was queued.
+    func testReturningActiveCannotTransferFocusToAReplacementBinding() async throws {
         let harness = try makeHarness { _, _ in }
         let identity = IOSDocumentIdentity(rawValue: UUID())
         let session = DocumentSession(text: "# Original", fileKind: .markdown)
@@ -136,6 +167,7 @@ final class IOSProductionSurfaceTests: XCTestCase {
             accessGeneration: 1, canWrite: true
         ))
         harness.runtime.setSceneActive(true)
+        try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(harness.facade.setCommandFocusCalls.count, callsBeforeReplacement)
         XCTAssertFalse(harness.runtime.editor.captureSnapshot()?.isFocused ?? true)
         harness.runtime.scene.stopObserving()
@@ -231,24 +263,28 @@ final class IOSProductionSurfaceTests: XCTestCase {
     }
 
     func testShutdownPreservesARetainedWriterThenInvalidatesOnlyAfterClose() async throws {
-        var canClose = false
-        var closes = 0
+        @MainActor final class CloseState {
+            var canClose = false
+            var attempts = 0
+        }
+
+        let state = CloseState()
         let harness = try makeHarness(shutdown: {
-            closes += 1
-            return canClose
+            state.attempts += 1
+            return state.canClose
         }) { _, _ in }
         harness.runtime.stopObserving()
-        XCTAssertEqual(closes, 0, "Ordinary view disappearance is not scene disposal")
+        XCTAssertEqual(state.attempts, 0, "Ordinary view disappearance is not scene disposal")
         let retained = await harness.runtime.shutdown()
         XCTAssertFalse(retained)
         XCTAssertNotNil(harness.runtime.preview.webView.navigationDelegate)
-        canClose = true
+        state.canClose = true
         let closed = await harness.runtime.shutdown()
         XCTAssertTrue(closed)
         XCTAssertNil(harness.runtime.preview.webView.navigationDelegate)
         let closedAgain = await harness.runtime.shutdown()
         XCTAssertTrue(closedAgain)
-        XCTAssertEqual(closes, 2)
+        XCTAssertEqual(state.attempts, 2)
     }
 
     private func waitUntil(_ condition: @escaping @MainActor () -> Bool) async throws {

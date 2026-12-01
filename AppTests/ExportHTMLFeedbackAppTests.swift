@@ -145,7 +145,7 @@ final class ExportHTMLFeedbackAppTests: XCTestCase {
         (.stagingDirectoryUnavailable, .unsupportedLocation), (
             .stagingDirectoryInsideDestinationFolder,
             .unsupportedLocation
-        ),
+        ), (.volumeRootDestination, .unsupportedLocation),
         (.stagingNotPermitted(code: EPERM), .permissionMissing), (
             .publicationNotPermitted(code: EPERM),
             .permissionMissing

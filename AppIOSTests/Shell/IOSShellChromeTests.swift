@@ -27,7 +27,9 @@ final class IOSShellChromeTests: XCTestCase {
                 return token
             }, release: { ended.append($0) }))
             let expiration = try XCTUnwrap(expire)
-            if expiresFirst { expiration() }
+            if expiresFirst {
+                expiration()
+            }
             await task.value
             expiration()
             XCTAssertEqual(ended, [token])
@@ -91,6 +93,32 @@ final class IOSShellChromeTests: XCTestCase {
         let otherScene = IOSShellSceneState(facade: mismatched)
         otherScene.startObserving()
         XCTAssertEqual(otherScene.chrome.statistics, TextStatistics(text: "one"))
+    }
+
+    func testInitialCountsFromStoreReachChromeWithPendingEditorSnapshot() {
+        let stored = ShellFixtures.storedDocument(text: "loaded text")
+        let pending = DocumentSnapshot(
+            text: stored.document.text, version: stored.document.version, fileKind: stored.document.fileKind,
+            fileURL: stored.document.fileURL, isDirty: false, statistics: nil
+        )
+        func editorSnapshot(version: Int) -> IOSSourceEditorSnapshot {
+            IOSSourceEditorSnapshot(
+                bindingID: UUID(), revision: IOSDocumentRevision(
+                    documentID: stored.revision.documentID,
+                    version: version
+                ),
+                document: pending, selection: .init(location: 0, length: 0), visibleRange: .init(
+                    location: 0,
+                    length: 1
+                ),
+                selectionGeneration: 0, accessGeneration: 1, hasMarkedText: false, canWrite: true, isFocused: true
+            )
+        }
+        let scene = ShellFixtures.sceneSnapshot(document: stored)
+        let current = IOSShellChromeSnapshot(scene: scene, editor: editorSnapshot(version: stored.revision.version))
+        XCTAssertEqual(current.statistics, TextStatistics(text: "loaded text"))
+        let edited = IOSShellChromeSnapshot(scene: scene, editor: editorSnapshot(version: stored.revision.version + 1))
+        XCTAssertNil(edited.statistics)
     }
 
     func testSaveEligibilityRequiresBothStoreAndEditorWritableAuthority() {
@@ -243,7 +271,12 @@ final class IOSShellChromeTests: XCTestCase {
         // Nothing selected uses the explicit directory grant's root.
         XCTAssertEqual(scene.newFileTarget?.relativePath, "")
 
-        scene.selectedEntryID = directory.id
+        // Tapping a folder row selects it; a file row or an unavailable folder does not.
+        XCTAssertFalse(scene.selectDirectory(file))
+        XCTAssertFalse(scene.selectDirectory(ShellFixtures.entry("gone", kind: .directory, availability: .unavailable)))
+        XCTAssertNil(scene.selectedEntryID)
+        XCTAssertTrue(scene.selectDirectory(directory))
+        XCTAssertEqual(scene.selectedEntryID, directory.id)
         XCTAssertEqual(scene.newFileTarget?.relativePath, "posts")
 
         scene.selectedEntryID = file.id

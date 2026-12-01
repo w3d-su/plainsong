@@ -12,6 +12,9 @@ public final class PreviewController: NSObject, ObservableObject {
     public var onLinkClicked: ((String) -> Void)?
     public var onCheckboxToggled: ((Int, Bool, Int, DocumentSession) -> Void)?
     var renderCompletionObserver: ((RenderCompletePayload) -> Void)?
+    /// Diagnostics only: reports each render JavaScript completed, with the time it was
+    /// handed to JavaScript. Nil outside a measurement, so a render pays one comparison.
+    public var renderTimingObserver: (@MainActor (PreviewRenderTiming) -> Void)?
     var externalURLOpenerOverrideForTesting: (@MainActor (URL) -> Void)?
     var onNavigationDecisionForTesting: (@MainActor (URL?, WKNavigationActionPolicy) -> Void)?
 
@@ -64,6 +67,7 @@ public final class PreviewController: NSObject, ObservableObject {
     var exportPDFPageJoiner: (
         @Sendable ([Data], [CGFloat]) throws -> (data: Data, pageScales: [CGFloat])
     )?
+    var pdfPieceCapture = ExportPDFPieceCapture()
     var pendingHTMLExport: PendingHTMLExport?
     var pendingExportRender: PendingExportRender?
     private(set) var theme = "system"
@@ -323,8 +327,10 @@ public final class PreviewController: NSObject, ObservableObject {
         onCheckboxToggled = nil
         renderCompletionObserver = nil
         iosDocumentIdentity = nil
+        eventHub.invalidate()
         assetSchemeHandler.invalidateReads()
         failPendingExportWork(reason: "invalidated")
+        failPendingExportPDFPiece()
     }
 
     func shutdownForTesting() {
@@ -352,11 +358,11 @@ public final class PreviewController: NSObject, ObservableObject {
 
         let script = "window.PlainsongBridge.receive(\(json));"
         if let completion {
-            webView.evaluateJavaScript(script) { _, error in
+            webView.evaluateJavaScript(script, completionHandler: { _, error in
                 completion(error == nil)
-            }
+            })
         } else {
-            webView.evaluateJavaScript(script)
+            webView.evaluateJavaScript(script, completionHandler: nil)
         }
     }
 
@@ -382,6 +388,7 @@ extension PreviewController {
             markReadyAndFlushPendingRender()
 
         case let .renderComplete(payload):
+            reportRenderTiming(payload)
             if scrollDeliveryState.recordRenderCompletion(payload.renderID) {
                 renderCompletionObserver?(payload)
                 if let iosDocumentIdentity {
@@ -458,7 +465,8 @@ extension PreviewController {
                 PreviewPlatform.openExternalURL(url)
             }
         default:
-            reportRelativeLink(href)
+            // `file:`, `mailto:`, `javascript:`, `data:` and the rest are not relative links.
+            break
         }
     }
 
@@ -513,6 +521,7 @@ extension PreviewController: WKNavigationDelegate {
         resetRenderDispatch(keepingPending: !recoversFromWebContentTermination)
         viewportScrollQueue.reset()
         failPendingExportWork(reason: "web-content-process-terminated")
+        failPendingExportPDFPiece()
         scrollDeliveryState.failPendingDelivery()
         scrollDeliveryState = PreviewScrollDeliveryState()
         recoverFromWebContentTermination(resubmitting: newestRender)
@@ -545,7 +554,7 @@ extension PreviewController: WKNavigationDelegate {
             readinessProbeOverrideForTesting(accept)
         } else {
             let script = "window.PlainsongPreview && window.PlainsongPreview.PROTOCOL_VERSION"
-            webView.evaluateJavaScript(script) { @MainActor result, _ in accept(result) }
+            webView.evaluateJavaScript(script, completionHandler: { @MainActor result, _ in accept(result) })
         }
     }
 

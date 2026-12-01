@@ -61,7 +61,7 @@ struct WorkspaceSearchState: Equatable {
     }
 }
 
-private struct WorkspaceSearchDirtyOverlayInput {
+private struct WorkspaceSearchDirtyOverlayInput: Sendable {
     let fileURL: URL
     let fileKind: FileKind
     let text: String
@@ -212,19 +212,19 @@ extension AppState {
         return try await withThrowingTaskGroup(
             of: WorkspaceSearchOverlayCollection.self
         ) { group in
-            group.addTask(priority: .utility) {
+            group.addTask(priority: .utility) { [inputs] in
                 var seenRelativePaths: [String] = []
                 var overlays: [WorkspaceSearchOverlay] = []
 
                 for input in inputs {
                     try Task.checkCancellation()
                     guard let location = try? rootAuthority.canonicalizedLocation(
-                        forFileURL: input.fileURL
-                    ),
-                        FileKind(url: location.fileURL) == input.fileKind,
-                        !seenRelativePaths.contains(where: {
-                            ExactSourceText.matches($0, location.relativePath)
-                        })
+                              forFileURL: input.fileURL
+                          ),
+                          FileKind(url: location.fileURL) == input.fileKind,
+                          !seenRelativePaths.contains(where: {
+                              ExactSourceText.matches($0, location.relativePath)
+                          })
                     else {
                         continue
                     }

@@ -12,9 +12,8 @@ import XCTest
 final class EditorKeepMinePresentationTests: XCTestCase {
     private let source = "# Heading\nIntro **bold** [link](https://host/a) ![alt](fixture.png)\nTail"
 
-    override func tearDown() {
+    override func tearDown() async throws {
         EditorFindControllerTestSupport.tearDownWindows()
-        super.tearDown()
     }
 
     func testUnchangedSnapshotKeepsWYSIWYGPresentationFindDecorationAndMarkersWithoutInput() async throws {
@@ -45,7 +44,7 @@ final class EditorKeepMinePresentationTests: XCTestCase {
 
         // No release of any scheduler wait, edit, selection change or representable update.
         XCTAssertEqual(driver.requestCount, 0)
-        XCTAssertNil(fixture.coordinator.minimumHighlightRevisionAfterReconciliation)
+        XCTAssertNil(fixture.coordinator.minimumReconciledHighlightRevision)
         XCTAssertEqual(fixture.coordinator.lastAppliedHighlightRevision, appliedRevision)
         XCTAssertEqual(fixture.coordinator.lastAppliedHighlightFoldPlan, foldPlanBefore)
         XCTAssertNotNil(fixture.coordinator.lastAppliedHighlightFoldPlan)

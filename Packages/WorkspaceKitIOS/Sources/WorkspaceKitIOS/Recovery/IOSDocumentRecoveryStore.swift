@@ -51,11 +51,11 @@ public actor IOSDocumentRecoveryStore: IOSRecoveryPersisting {
         for name in names where name.hasSuffix(".recovery.json") {
             let url = directory.appendingPathComponent(name)
             guard let data = try? Data(contentsOf: url), let record = try? decoder.decode(
-                IOSRecoveryRecord.self,
-                from: data
-            ),
-                record.formatVersion == 1,
-                fileURL(recordID: record.recordID).lastPathComponent == name
+                      IOSRecoveryRecord.self,
+                      from: data
+                  ),
+                  record.formatVersion == 1,
+                  fileURL(recordID: record.recordID).lastPathComponent == name
             else {
                 corrupt.append(name)
                 continue
@@ -88,6 +88,18 @@ public actor IOSDocumentRecoveryStore: IOSRecoveryPersisting {
         }
         let liveIsNewer = liveVersion > record.revisionVersion
         if liveIsNewer, !ExactSourceText.matches(liveText, record.source) {
+            throw IOSRecoveryDiscardError.newerLocalRevision
+        }
+        do {
+            try FileManager.default.removeItem(at: fileURL(recordID: recordID))
+        } catch {
+            throw IOSDocumentFailure.recoveryFailed
+        }
+    }
+
+    public func discardSuperseded(recordID: UUID, documentID: UUID, newerVersion: Int) async throws {
+        let record = try await load(recordID)
+        guard record.documentID == documentID, record.revisionVersion < newerVersion else {
             throw IOSRecoveryDiscardError.newerLocalRevision
         }
         do {

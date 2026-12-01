@@ -41,7 +41,7 @@ public final class MarkdownSyntaxParser {
 
     public func tokens(in source: String, fileKind: FileKind) -> [MarkdownSyntaxToken] {
         tokens(
-            in: source,
+            in: MarkdownParseFragment(source),
             fileKind: fileKind,
             parsesInlineMarkup: source.utf8.count <= Self.inlineParsingLimit
         )
@@ -60,24 +60,19 @@ public final class MarkdownSyntaxParser {
         fileKind: FileKind,
         expandedVisibleRange range: NSRange
     ) -> [MarkdownSyntaxToken] {
-        guard let fragment = source.fragment(in: range) else {
+        guard let fragment = MarkdownParseFragment(source: source, range: range) else {
             return []
         }
 
         return tokens(in: fragment, fileKind: fileKind, parsesInlineMarkup: true)
-            .map { token in
-                MarkdownSyntaxToken(
-                    kind: token.kind,
-                    range: NSRange(location: token.range.location + range.location, length: token.range.length)
-                )
-            }
     }
 
     private func tokens(
-        in source: String,
+        in fragment: MarkdownParseFragment,
         fileKind: FileKind,
         parsesInlineMarkup: Bool
     ) -> [MarkdownSyntaxToken] {
+        let source = fragment.text
         guard
             !source.isEmpty,
             let tree = markdownParser.parse(source),
@@ -87,7 +82,12 @@ public final class MarkdownSyntaxParser {
         }
 
         var tokens: [MarkdownSyntaxToken] = []
-        appendBlockTokens(from: root, parsesInlineMarkup: parsesInlineMarkup, to: &tokens)
+        appendBlockTokens(
+            from: root,
+            parsesInlineMarkup: parsesInlineMarkup,
+            frontmatterRangeAtEOF: fragment.frontmatterRangeAtEOF,
+            to: &tokens
+        )
 
         if fileKind == .mdx {
             appendMDXTokens(
@@ -98,14 +98,7 @@ public final class MarkdownSyntaxParser {
             )
         }
 
-        return tokens
-            .filter { $0.range.location != NSNotFound && $0.range.length > 0 }
-            .sorted { lhs, rhs in
-                if lhs.range.location != rhs.range.location {
-                    return lhs.range.location < rhs.range.location
-                }
-                return lhs.range.length > rhs.range.length
-            }
+        return fragment.documentTokens(tokens)
     }
 
     func tsxResources() -> (parser: Parser, query: Query)? {
@@ -166,7 +159,7 @@ extension MarkdownSyntaxParser {
         if end - start < visibleHighlightMinimumLength {
             let targetEnd = min(nsSource.length, start + visibleHighlightMinimumLength)
             let seed = min(max(targetEnd, 0), nsSource.length - 1)
-            end = max(end, NSMaxRange(nsSource.lineRange(for: NSRange(location: seed, length: 0))))
+            end = max(end, NSMaxRange(nsSource.markdownLineRange(containing: seed)))
         }
 
         let context = MarkdownFenceScanner.contextRange(
@@ -180,8 +173,8 @@ extension MarkdownSyntaxParser {
         let fallbackLocation = min(range.location, max(0, source.length - 1))
         let startLocation = min(max(fallbackLocation, 0), source.length - 1)
         let lastLocation = min(max(NSMaxRange(range) - 1, startLocation), source.length - 1)
-        let startLine = source.lineRange(for: NSRange(location: startLocation, length: 0))
-        let endLine = source.lineRange(for: NSRange(location: lastLocation, length: 0))
+        let startLine = source.markdownLineRange(containing: startLocation)
+        let endLine = source.markdownLineRange(containing: lastLocation)
         return NSRange(location: startLine.location, length: NSMaxRange(endLine) - startLine.location)
     }
 }
@@ -190,13 +183,14 @@ extension MarkdownSyntaxParser {
     func appendBlockTokens(
         from node: Node,
         parsesInlineMarkup: Bool,
+        frontmatterRangeAtEOF: NSRange?,
         to tokens: inout [MarkdownSyntaxToken]
     ) {
         let type = node.nodeType ?? ""
 
         switch type {
         case "minus_metadata", "plus_metadata":
-            let range = nsRange(for: node)
+            let range = frontmatterRangeAtEOF ?? nsRange(for: node)
             tokens.append(MarkdownSyntaxToken(kind: .frontmatter, range: range))
             appendYAMLTokens(from: node, to: &tokens)
             return
@@ -239,7 +233,12 @@ extension MarkdownSyntaxParser {
             guard let child = node.child(at: index) else {
                 continue
             }
-            appendBlockTokens(from: child, parsesInlineMarkup: parsesInlineMarkup, to: &tokens)
+            appendBlockTokens(
+                from: child,
+                parsesInlineMarkup: parsesInlineMarkup,
+                frontmatterRangeAtEOF: frontmatterRangeAtEOF,
+                to: &tokens
+            )
         }
     }
 
@@ -330,14 +329,16 @@ extension MarkdownSyntaxParser {
         to tokens: inout [MarkdownSyntaxToken]
     ) {
         let metadataRange = nsRange(for: node)
+        // A `+++` block holds TOML, where the YAML grammar would read `a = "b: c"` as a key.
         guard
+            node.nodeType == "minus_metadata",
             let metadataText = node.text,
             let yamlRange = frontmatterBody(in: metadataText)
         else {
             return
         }
 
-        let yamlSource = String(metadataText[yamlRange])
+        let yamlSource = (metadataText as NSString).substring(with: yamlRange)
         guard
             let yamlParser = yamlParserForHighlighting(),
             let tree = yamlParser.parse(yamlSource),
@@ -346,10 +347,7 @@ extension MarkdownSyntaxParser {
             return
         }
 
-        let baseLocation = metadataRange.location + metadataText.utf16.distance(
-            from: metadataText.utf16.startIndex,
-            to: yamlRange.lowerBound.samePosition(in: metadataText.utf16) ?? metadataText.utf16.startIndex
-        )
+        let baseLocation = metadataRange.location + yamlRange.location
         appendYAMLTokens(from: root, baseLocation: baseLocation, to: &tokens)
     }
 
@@ -424,17 +422,20 @@ extension MarkdownSyntaxParser {
         return 1
     }
 
-    func frontmatterBody(in metadataText: String) -> Range<String.Index>? {
-        guard
-            let firstNewline = metadataText.firstIndex(where: \.isNewline),
-            let closingLine = metadataText.range(of: "\n---", options: .backwards)
-            ?? metadataText.range(of: "\n+++", options: .backwards),
-            firstNewline < closingLine.lowerBound
-        else {
-            return nil
+    /// The UTF-16 range between the opening and closing fence lines. Works on UTF-16
+    /// units because `String` treats CRLF as one `Character`, which hides the line feed.
+    func frontmatterBody(in metadataText: String) -> NSRange? {
+        let text = metadataText as NSString
+        let start = NSMaxRange(text.markdownLineRange(containing: 0))
+        var end = text.markdownLineRange(containing: text.length - 1).location
+        guard end > start else { return nil }
+        if text.character(at: end - 1) == 10 {
+            end -= 1
         }
-
-        return metadataText.index(after: firstNewline) ..< closingLine.lowerBound
+        if end > start, text.character(at: end - 1) == 13 {
+            end -= 1
+        }
+        return NSRange(location: start, length: end - start)
     }
 
     func nsRange(for node: Node, offset: Int = 0) -> NSRange {
@@ -442,14 +443,5 @@ extension MarkdownSyntaxParser {
         let location = Int(bytes.lowerBound / 2) + offset
         let length = Int((bytes.upperBound - bytes.lowerBound) / 2)
         return NSRange(location: location, length: length)
-    }
-}
-
-private extension String {
-    func fragment(in range: NSRange) -> String? {
-        guard let stringRange = Range(range, in: self) else {
-            return nil
-        }
-        return String(self[stringRange])
     }
 }

@@ -14,8 +14,9 @@ enum MathInsertionVerdict: Equatable {
 ///
 /// It runs only when a command is invoked (never per keystroke or selection change)
 /// and looks at UTF-16 lines, not a parse tree. Rules:
-/// 1. Refuse when the selection touches YAML frontmatter (`---` at offset 0 through the
-///    next `---` / `...` line; an unclosed opener is not frontmatter).
+/// 1. Refuse when the selection touches the leading YAML (`---`) or TOML (`+++`)
+///    frontmatter block that `MarkdownFenceScanner.frontmatter(in:)` reads; an unclosed
+///    opener is not frontmatter.
 /// 2. Refuse inside fenced code (``` or ~~~, closing fence of the same character and at
 ///    least the opener's length, up to three spaces of indent). A `math` fence and a
 ///    `$$` block are formulas instead: a selection inside them selects the inner lines.
@@ -90,19 +91,12 @@ enum MathInsertionContext {
         let innerStart: Int
     }
 
-    // swiftlint:disable:next cyclomatic_complexity
     private static func blockVerdict(in text: String, start: Int, end: Int) -> MathInsertionVerdict? {
         var next: MarkdownLine? = MarkdownTextEditingSupport.line(containing: 0, in: text)
-        if let first = next, isDelimiter(first.text, closing: false) {
-            var probe = nextLine(after: first, in: text)
-            while let candidate = probe {
-                if isDelimiter(candidate.text, closing: true) {
-                    if start <= candidate.endLocation { return .refused }
-                    next = nextLine(after: candidate, in: text)
-                    break
-                }
-                probe = nextLine(after: candidate, in: text)
-            }
+        if let frontmatter = MarkdownFenceScanner.frontmatter(in: text) {
+            let closing = MarkdownTextEditingSupport.line(containing: NSMaxRange(frontmatter.contentRange), in: text)
+            if start <= closing.endLocation { return .refused }
+            next = nextLine(after: closing, in: text)
         }
 
         var openRegion: OpenRegion?
@@ -135,11 +129,6 @@ enum MathInsertionContext {
         // An unclosed fence or `$$` block runs to the end of the document.
         if let region = openRegion, end >= region.start { return .refused }
         return nil
-    }
-
-    private static func isDelimiter(_ line: String, closing: Bool) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        return trimmed == "---" || (closing && trimmed == "...")
     }
 
     private static func opener(for line: MarkdownLine) -> OpenRegion? {

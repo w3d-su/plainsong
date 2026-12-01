@@ -19,6 +19,11 @@ on:
       - "!*.md"
       - "!LICENSE"
   workflow_dispatch:
+    inputs:
+      serial_hosted:
+        description: Run the hosted shards one at a time, as a push to main does
+        type: boolean
+        default: false
 
 # A newer push to a pull request replaces its running build. Every other run gets
 # its own group: a shared group would keep only the newest waiting run, silently
@@ -35,11 +40,14 @@ permissions:
 # The suite runs as parallel jobs. The `build-and-test` job at the bottom keeps the
 # check name the main ruleset requires and passes only when every job passed, or
 # when `changes` found a docs-only pull request and the test jobs were skipped.
-# Everything that does not need macOS runs on Ubuntu. A run holds at most four macOS
-# runners (`packages` plus three shards) of GitHub's non-Enterprise cap of five.
-# CodeQL's Swift analysis no longer takes one per push; it runs weekly
-# (codeql-swift.yml). When two pull requests run at once, the second run's jobs wait
-# for a free runner.
+# Everything that does not need macOS runs on Ubuntu. GitHub's non-Enterprise cap is
+# five concurrent macOS jobs. On two warm-cache runs, `packages` outlasted
+# `hosted (build)` by 86–89 seconds. While all four shards overlap `packages`,
+# another macOS job can make one shard wait. A push to main runs its
+# shards one at a time and holds at most two runners per run, which leaves three to the
+# pull requests that start after a merge (two back-to-back merges can overlap two main
+# runs). CodeQL's Swift analysis no longer takes a runner per push; it runs weekly
+# (codeql-swift.yml).
 jobs:
   # Docs-only fast path. A pull request counts as docs-only when every path it
   # changes is under docs/ or is a top-level *.md or LICENSE file. Two docs paths
@@ -57,9 +65,10 @@ jobs:
       # below tests; depth 2 adds its first parent, the base branch tip. The diff
       # below reads trees, never file contents, so a sparse checkout (which
       # actions/checkout fetches blobless) skips downloading the repository.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: ${{ github.event_name == 'pull_request' }}
         with:
+          persist-credentials: false
           fetch-depth: 2
           sparse-checkout: .github
 
@@ -101,12 +110,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Validate committed acceptance resources
         run: sha256sum --strict -c IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -123,6 +134,11 @@ jobs:
       - name: Test preview
         run: make test-preview
 
+      # The app loads the committed bundle, so a preview-src change without a
+      # rebuild would pass every test above and ship the old preview.
+      - name: Check the committed preview bundle is current
+        run: make check-preview-bundle
+
   # SwiftFormat and SwiftLint parse text and do not care which OS runs them. Both are
   # pinned to exact release binaries instead of `brew install`: Homebrew tracks the
   # latest release, and a runner-image bump from SwiftFormat 0.62.1 to 0.63.0
@@ -136,12 +152,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SWIFTFORMAT_VERSION: "0.62.1"
-      SWIFTFORMAT_LINUX_SHA256: "61ff55f3581e2144a4ad114831167102c38be853df75c1477d20b40a8e8120aa"
+      SWIFTFORMAT_VERSION: "0.64.7"
+      SWIFTFORMAT_LINUX_SHA256: "819aea026e1c630f46b234ed84481e56d9eb3cfe7024cd51b1af55169c8e13bb"
       SWIFTLINT_VERSION: "0.65.1"
       SWIFTLINT_LINUX_SHA256: "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Unpinned actions, a checkout that keeps the token, and Homebrew installs
+      # fail here (Scripts/ci/check-workflow-pins.py).
+      - name: Test CI tooling
+        run: make test-ci-tooling
 
       - name: Install pinned swiftformat and swiftlint
         run: |
@@ -178,7 +201,7 @@ jobs:
       # SwiftFormat's cache is keyed by file content, tool version and options, so an
       # unchanged file is not reformatted. The cache is a few hundred kilobytes.
       - name: Cache SwiftFormat results
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/swiftformat-cache
           key: swiftformat-${{ env.SWIFTFORMAT_VERSION }}-${{ hashFiles('.swiftformat', 'Makefile') }}-${{ github.run_id }}
@@ -202,15 +225,17 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install tools
         run: |
-          brew install xcodegen
+          Scripts/ci/install-xcodegen.sh
           echo "xcodegen: $(xcodegen --version)"
 
       - name: Cache Swift package builds
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
@@ -226,17 +251,31 @@ jobs:
       - name: Check preview layering
         run: make check-preview-layering
 
+      # Each `swift build --build-tests` already uses all three cores, so the six
+      # packages build one after another (`--jobs 1`; running three `swift build`s at
+      # once hit the SwiftPM `build-delegate` segfault in run 44056852361). Then the
+      # three test lanes run side by side (Makefile, TEST_LANES;
+      # `swift test --skip-build`), and the sandbox probes run serially after the lanes
+      # finish so their swiftc/swift-build work never runs beside timed package tests.
+      # Running the three test lanes at once cuts about two minutes off the time
+      # `packages` outlasts `hosted (build)` and holds a macOS runner the shards need.
       - name: Test packages
-        run: make test-packages
+        run: make test-packages TEST_PACKAGES_JOBS=3
+
+      # The iOS runners' provenance, admission and archive-selection logic.
+      # ios.yml runs only on a schedule and by hand, so a pull request tests it here.
+      - name: Test iOS tooling
+        run: make test-ios-tooling
 
   # Hosted XCTest bundles: one job builds every bundle once (~3 min) and the shards
   # run the same products. A shard that names a class also skips it in that bundle's
   # catch-all shard, so a renamed or new class always still runs; a new bundle fails
-  # `Check every test bundle has a shard` until a shard names it. Three shards, not
-  # four: when this was measured, CodeQL's default setup held a macOS runner for ~12
-  # minutes per push, so a fourth shard waited for a free runner longer than it saved.
-  # Swift analysis is weekly now (codeql-swift.yml); re-measure before adding a fourth.
-  # Balanced from measured class times on macos-15 (runs 41338975839 and 41340274653).
+  # `Check every test bundle has a shard` until a shard names it. Four shards, balanced
+  # from the median class times of six macos-15 runs (43279996338, 43273066641,
+  # 43270472717, 43088177386, 43016511889, 42834802222). Three classes take 61% of the
+  # test time and cannot be split by class: WorkspaceSearchAcceptanceTests 196 s,
+  # EditorFindHostedGateTests 163 s and EditorFindAcceptanceTests 159 s. Each gets its
+  # own shard, and the rest of PlainsongTests is the fourth.
   hosted-build:
     name: hosted (build)
     needs: changes
@@ -246,7 +285,9 @@ jobs:
     env:
       SHARD: build
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - &prepare-evidence
         name: Prepare CI evidence paths
@@ -261,14 +302,14 @@ jobs:
 
       - name: Install tools
         run: |
-          brew install xcodegen
+          Scripts/ci/install-xcodegen.sh
           echo "xcodegen: $(xcodegen --version)"
 
       - name: Cache Xcode package checkouts
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/plainsong-dd/SourcePackages
-          key: xcode-spm-${{ hashFiles('project.yml', 'Packages/**/Package.swift', 'Packages/**/Package.resolved') }}
+          key: xcode-spm-${{ hashFiles('project.yml', 'Package.resolved', 'Packages/**/Package.swift', 'Packages/**/Package.resolved') }}
           restore-keys: xcode-spm-
 
       - name: Build for testing
@@ -285,6 +326,11 @@ jobs:
       - name: Check built update configuration
         run: Scripts/check-shipped-update-configuration.sh "$XCODE_DERIVED_DATA/Build/Products/Debug/Plainsong.app/Contents/Info.plist"
 
+      # Scripts/make-appcast.sh against the Sparkle tools this build resolved and a
+      # throwaway key. release.yml runs it only on a tag, after the release is built.
+      - name: Appcast self-test
+        run: Scripts/make-appcast.sh --self-test --sparkle-bin "$XCODE_DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin"
+
       # tar keeps the symlinks and signatures an artifact zip would lose. Objects and
       # module files only serve the link step, which is finished.
       - name: Package test products
@@ -297,7 +343,7 @@ jobs:
 
       # No attempt in the name: re-running a failed shard reuses this run's products.
       - name: Upload test products
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hosted-products-${{ github.run_id }}
           path: ${{ runner.temp }}/hosted-products.tar.zst
@@ -326,7 +372,7 @@ jobs:
       - &keep-failure-evidence
         name: Keep failure evidence
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: plainsong-ci-failure-${{ env.SHARD }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.XCODE_ARTIFACT_DIR }}/
@@ -341,36 +387,40 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # One shard at a time on main (and on a dispatch that asks for it), so the run
+      # never holds more than two macOS runners; pull requests run all four at once.
+      max-parallel: ${{ (github.event_name == 'push' || inputs.serial_hosted) && 1 || 4 }}
       matrix:
         include:
           - shard: search
-            targets: >-
-              PlainsongUITests/WorkspaceSearchAcceptanceTests
-              PerformanceTests
+            targets: PlainsongUITests/WorkspaceSearchAcceptanceTests
           - shard: find
             targets: >-
               PlainsongUITests
-              PlainsongTests/ExportPDFAcceptanceAppTests
-              PlainsongTests/WorkspaceSearchAppStateTests
+              PerformanceTests
+            skip: PlainsongUITests/WorkspaceSearchAcceptanceTests
+          - shard: gate
+            targets: >-
+              PlainsongTests/EditorFindHostedGateTests
               PlainsongTests/ExportPDFMatrixAppTests
               PlainsongTests/ExportPDFWideRunsAppTests
-            skip: PlainsongUITests/WorkspaceSearchAcceptanceTests
           - shard: app
             targets: PlainsongTests
             skip: >-
-              PlainsongTests/ExportPDFAcceptanceAppTests
-              PlainsongTests/WorkspaceSearchAppStateTests
+              PlainsongTests/EditorFindHostedGateTests
               PlainsongTests/ExportPDFMatrixAppTests
               PlainsongTests/ExportPDFWideRunsAppTests
     env:
       SHARD: ${{ matrix.shard }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - *prepare-evidence
 
       - name: Download test products
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: hosted-products-${{ github.run_id }}
           path: ${{ runner.temp }}

@@ -20,6 +20,31 @@ public struct MarkdownFence: Equatable, Sendable {
     }
 }
 
+/// A closed leading frontmatter block, as `MarkdownFenceScanner` reads it, in UTF-16
+/// offsets of the source.
+public struct MarkdownFrontmatter: Equatable, Sendable {
+    public enum Format: Equatable, Sendable {
+        /// `---` fences.
+        case yaml
+        /// `+++` fences.
+        case toml
+    }
+
+    public let format: Format
+    /// From offset 0, a leading U+FEFF included, through the closing fence line's
+    /// terminator, or to the end of the source when that line has none.
+    public let range: NSRange
+    /// The lines between the fences: from the first character of the line after the
+    /// opening fence to the first character of the closing fence line.
+    public let contentRange: NSRange
+
+    public init(format: Format, range: NSRange, contentRange: NSRange) {
+        self.format = format
+        self.range = range
+        self.contentRange = contentRange
+    }
+}
+
 /// The one definition of fenced-code state shared by highlighting, Enter handling and
 /// completion, so the three can no longer disagree about where a code block ends.
 ///
@@ -33,9 +58,10 @@ public struct MarkdownFence: Equatable, Sendable {
 ///   followed by nothing but spaces and tabs, closes the block. A tilde line never
 ///   closes a backtick block, nor the reverse, and a line with an info string never
 ///   closes one.
-/// - A leading `---` or `+++` frontmatter block closed by the same marker (each line
-///   trimmed of spaces and tabs) is skipped, matching the highlighter's frontmatter
-///   context.
+/// - A leading `---` or `+++` frontmatter block closed by the same marker is skipped.
+///   Either fence may have trailing spaces or tabs, but the marker itself must start
+///   the line, as the inspector requires for both markers and the preview for `---`.
+///   A leading U+FEFF before the opener is skipped, as tree-sitter and the preview do.
 ///
 /// Scans walk the string's contiguous UTF-8 storage with `memchr` and touch only the
 /// first characters of each line; offsets in and out are UTF-16, converted through the
@@ -70,12 +96,19 @@ public enum MarkdownFenceScanner {
     /// The UTF-16 range of the leading `---`/`+++` frontmatter block through its closing
     /// line's terminator, or `nil` when the first line opens no closed block.
     public static func frontmatterRange(in source: String) -> NSRange? {
+        frontmatter(in: source)?.range
+    }
+
+    /// The leading `---`/`+++` frontmatter block, or `nil` when the first line opens no
+    /// closed block. The math insertion guard, frontmatter key completion and WorkspaceKit's
+    /// sibling key scraping read the block through this.
+    public static func frontmatter(in source: String) -> MarkdownFrontmatter? {
         guard !source.isEmpty else {
             return nil
         }
 
         return withScanUnits(of: source) { units in
-            frontmatterRange(in: units)
+            frontmatter(in: units)
         }
     }
 
@@ -117,11 +150,21 @@ extension MarkdownFenceScanner {
     }
 
     static func frontmatterRange(in units: MarkdownFenceScanUnits) -> NSRange? {
+        frontmatter(in: units)?.range
+    }
+
+    static func frontmatter(in units: MarkdownFenceScanUnits) -> MarkdownFrontmatter? {
         let scan = MarkdownFenceLineScan(units: units, indentation: .commonMark)
-        guard scan.frontmatterEnd > 0 else {
+        guard let block = scan.frontmatter else {
             return nil
         }
-        return NSRange(location: 0, length: units.utf16Offset(ofUnit: scan.frontmatterEnd))
+        let contentStart = units.utf16Offset(ofUnit: block.contentStart)
+        let closingLineStart = units.utf16Offset(ofUnit: block.closingLineStart)
+        return MarkdownFrontmatter(
+            format: block.marker == 0x2B ? .toml : .yaml,
+            range: NSRange(location: 0, length: units.utf16Offset(ofUnit: block.end)),
+            contentRange: NSRange(location: contentStart, length: closingLineStart - contentStart)
+        )
     }
 
     static func contextRange(

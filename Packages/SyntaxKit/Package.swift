@@ -1,4 +1,4 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
@@ -21,8 +21,7 @@ let package = Package(
                 .product(name: "TreeSitterMarkdown", package: "tree-sitter-markdown"),
                 "TreeSitterTSXFixed",
                 "TreeSitterYAMLFixed",
-            ],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            ]
         ),
         .target(
             name: "TreeSitterTSXFixed",
@@ -44,6 +43,10 @@ let package = Package(
             publicHeadersPath: "include",
             cSettings: [.headerSearchPath("src")]
         ),
-        .testTarget(name: "SyntaxKitTests", dependencies: ["SyntaxKit"]),
-    ]
+        .testTarget(
+            name: "SyntaxKitTests",
+            dependencies: ["SyntaxKit", "TreeSitterYAMLFixed"]
+        ),
+    ],
+    swiftLanguageModes: [.v6]
 )

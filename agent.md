@@ -55,7 +55,7 @@ projects such as Astro/Next.js content directories).
 
 | Layer | Technology | Notes |
 |---|---|---|
-| Language | Swift 5.10+ (enable strict concurrency; migrate to Swift 6 language mode when all deps allow) | |
+| Language | Swift 6 | Swift 6 language mode is the default for the app project and first-party Swift packages; dependencies select their own language modes. |
 | UI shell | SwiftUI (windows, sidebar, settings, toolbars) | |
 | Text editor | [STTextView](https://github.com/krzyzanowskim/STTextView) (TextKit 2, AppKit) wrapped in `NSViewRepresentable` | Actively maintained; provides plugins and the completion window (line numbers are EditorKit's own, §6.1). Keep it behind our own `MarkdownEditorView` abstraction so it can be swapped for raw `NSTextView`+TextKit 2 if needed. |
 | Syntax highlighting | [SwiftTreeSitter](https://github.com/tree-sitter/swift-tree-sitter) behind the EditorKit `MarkdownSyntaxHighlighter` façade | Async, visible-range highlighting; Neon adoption is deferred until its dependency graph is deterministic (§18). |
@@ -113,7 +113,7 @@ blogeditor/
 │   ├── src/pipeline.ts       # unified pipeline (md and mdx variants)
 │   ├── src/styles/           # preview CSS (Apple system palette, Xcode-style syntax colors)
 │   └── test/                 # vitest specs
-└── .github/workflows/ci.yml  # parallel jobs: preview and lint (Linux), packages (swift test), one hosted build plus three XCTest shards; `build-and-test` gate; docs-only PRs skip the test jobs (`changes`)
+└── .github/workflows/ci.yml  # parallel jobs: preview and lint (Linux), packages (swift test), one hosted build plus four XCTest shards; `build-and-test` gate; docs-only PRs skip the test jobs (`changes`)
 ```
 
 Build artifacts: `preview-src` builds to `App/Resources/preview/` (`index.html`, `bundle.js`,
@@ -214,6 +214,16 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
 
 ## 5. File & Workspace Handling
 
+Opening a Markdown or MDX file of 64 KiB or more (decoded UTF-8 size) installs its editable
+source immediately. The status bar shows “Counting…” until the first counts arrive. Smaller
+files open with counts available. In the macOS and iOS editors the document session owns its
+pending count, including the 300 ms pause after editing. Switching windows or files, renaming,
+and Save As keep that count with the source; on iOS so do detaching and closing the editor.
+The iOS editor emits a snapshot when the counts land only if it still shows that session, and
+counts an edit made while text is marked (a Zhuyin composition) once the composition ends.
+On iOS a statistics-only snapshot preserves a pending preview render for the same document
+revision.
+
 - **App Sandbox: ON.** All file access via user-selected URLs; persist
   security-scoped bookmarks for recents/workspaces; always wrap access in
   `startAccessingSecurityScopedResource()` pairs (helper in WorkspaceKit). Each recent item
@@ -270,6 +280,8 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   (`node_modules`, `dist`, `build`, `.next`, `.astro`, `.build`, `deriveddata`, `.git`;
   the list Search ignores) without enumerating them; only the chain down to an open
   session's file in that root is scanned inside them. "Show all files" rescans everything.
+  The iOS scan has no "Show all files" toggle, so it lists those visible folders; it only
+  skips descending into hidden directories while hidden entries are off.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
   trash not hard delete). Watch root recursively via `FSEventStream`; debounce 300 ms,
   never more than 2 s after the first unhandled batch, so a tool that keeps writing cannot
@@ -306,7 +318,9 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   LRU is one global cache: 8 warm sessions plus every installed document. An installed
   document is an editor-binding installation or any connected window's shown session;
   it does not count toward the 8 and cannot be evicted. Other protected sessions still
-  count toward the 8 and cannot be evicted. Recovery Show/Keep Editor Copy reconciles
+  count toward the 8 and cannot be evicted; a session with an unresolved external
+  conflict is one of them even when it is clean, because evicting it would orphan the
+  URL-keyed conflict. Recovery Show/Keep Editor Copy reconciles
   the LRU immediately when the previous shown session becomes countable. One preview is
   created per visible document pane. A scene gets the app-owned façade whenever no open
   scene shows it, so closing the only window and reopening it works. A scene opened while
@@ -364,7 +378,9 @@ gutter only draws: the laid-out viewport fragments it shows, numbered from the s
 `EditorScrollLineIndex` (only `\n` starts a line), on the painted baseline of each source
 line's first visual line (STTextView raises lines by half their line-height multiple's
 extra height). Its width follows the line count's digits with hysteresis and never
-changes while marked text is composed.
+changes while marked text is composed. It clips to its bounds and fills only the dirty
+rect inside them: since macOS 14 `draw(_:)` can get a wider rect, and the opaque fill
+then hid the whole text column (2026-11-17).
 
 **Abstraction rule:** App/ and MarkdownCore/ must never import STTextView types. Only
 EditorKit knows the concrete editor. This keeps the Phase-2 WYSIWYG swap and any library
@@ -387,13 +403,19 @@ replacement local to EditorKit.
   character, at least as long, followed by nothing but spaces/tabs, closes; a leading
   `---`/`+++` frontmatter block closed by the same marker is skipped. It walks native
   UTF-8 storage with `memchr` (bridged strings as UTF-16) and returns UTF-16 offsets.
+  Its `frontmatter(in:)` block is also the one the math insertion guard (§6.4),
+  frontmatter key completion and sibling key scraping (§6.5) read; the preview's
+  `closedFrontmatterEnd` applies the same rule to `---` blocks.
 - Applying a highlight skips runs whose stored attributes already equal the new ones:
   re-setting equal attributes still marks the run edited, and TextKit then re-typesets
   every visible paragraph. The stored result is identical either way.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
-- Frontmatter: the markdown grammar exposes the YAML frontmatter block → inject
-  `tree-sitter-yaml`.
+- Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the
+  opener is skipped, as tree-sitter and the preview skip it. A matching closing fence
+  may end at EOF after optional spaces or tabs. Full and visible-range highlighting
+  cover the block through its last source character and use `tree-sitter-yaml` for the
+  keys of `---` blocks only, since `+++` holds TOML.
 - `.mdx` files: tree-sitter has no mature MDX grammar. Strategy: parse with the markdown
   grammar; add custom injection queries that route `html_block` / `html_inline` nodes and
   top-level `import`/`export` lines to the `tsx` grammar. This yields good-enough JSX
@@ -482,16 +504,16 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
-| Frontmatter block | line start | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
+| Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
 | `.mdx` after `<` | `<` | component names found via regex-scan of `import` lines in the current file (Phase 1 scope) |
 
 Ranking: prefix match > fuzzy; recently used boosted. Max 50 items. Never block typing —
 compute async, cancel stale requests.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
-and current file (keys from the first 32 KiB of up to 50 siblings, no digest); a typing
-pause recomputes only heading anchors and MDX component names, and `completionWorkspace`
-republishes only when its value changes literally.
+and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
+siblings, no digest); a typing pause recomputes only heading anchors and MDX component
+names, and `completionWorkspace` republishes only when its value changes literally.
 
 ---
 
@@ -560,7 +582,11 @@ republishes only when its value changes literally.
 - Link clicks: intercepted in Swift. `http(s)` → `NSWorkspace.open` (external browser).
   Relative `.md`/`.mdx` → open that file in the editor. The `href` arrives percent-encoded
   (remark encodes non-ASCII and spaces), so the App cuts the query and fragment, decodes the
-  path and opens it only when it is a scheme-less relative path. `#anchor` stays in JavaScript
+  path and opens it only when it is a scheme-less relative path. A workspace target is
+  selected in the sidebar with its folders expanded; an outside target follows the Open rule
+  and is loaded before the workspace closes, so a file that cannot be read (the sandbox
+  grants none the user did not pick) or does not exist shows an error and leaves the
+  workspace open. `#anchor` stays in JavaScript
   and scrolls the preview to a generated heading ID (Unicode and duplicate headings supported).
   On iOS, PreviewKit also owns external browser opening; production scene observation
   must not open its informational external-link event a second time.
@@ -580,6 +606,11 @@ re-renders only changed segments, returning the exact whole-render string. A cut
 open construct retries past where it closes. Definitions, footnotes and documents that do
 not parse render whole, with no segment pass while that holds; ESM after an import merges
 segments (`docs/decisions/2026-10-24-preview-segmented-render.md`).
+
+Each segment or whole render typesets equal plain-text formulas once per display mode.
+The bridge carries the serialized KaTeX fragments separately and keeps a live formula's
+children when its complete markup matches. Source positions belong to each occurrence.
+See `docs/decisions/2026-11-28-preview-math-fragments.md`.
 
 Post-render in browser: `highlight.js` handles non-Mermaid code fences. A fence with no
 info string auto-detects its language only up to 4,000 UTF-16 units
@@ -619,8 +650,9 @@ a thematic break; the inspector still reports the missing closing delimiter (§1
 
 `window.webkit.messageHandlers.bridge.postMessage(...)` (JS→Swift, read field by field from
 the Foundation body, never through `JSONSerialization`) and
-`window.PlainsongBridge.receive(message)` (Swift→JS). `render` goes through
-`callAsyncJavaScript` with the message as a Foundation argument, so the document text is
+`window.PlainsongBridge.receive(message)` (Swift→JS). `render` and `exportHTML` go through
+`callAsyncJavaScript` with the message as a Foundation argument, so the document text and
+the export's embedded image data URIs are
 never JSON-encoded, interpolated into a script, or parsed as source; the other messages are
 JSON-encoded into an `evaluateJavaScript` script. Both carry the same message shape. Keep the protocol in
 `BridgeMessage.swift` + `ExportBridgeMessages.swift` (Codable) and `bridge.ts` —
@@ -796,6 +828,10 @@ attempt without a Decision Log entry.
 | File open (500 KB md) | < 300 ms to first paint, highlight may stream in |
 | Memory (app host RSS) | < 400 MB in the Plainsong host process with 8 warm sessions + 2 settled live WKWebViews |
 
+The 500 KB first-paint budget includes opening the editable document with counts pending.
+The opening probe also checks that typing immediately and switching documents preserve the
+edited source and eventually publish its counts.
+
 Techniques: tree-sitter incremental edits (`InputEdit`), visible-range-first
 highlighting, a line-number gutter that draws only the visible viewport fragments from an
 incrementally edited line index, segment-cached preview renders, morphdom patching,
@@ -811,7 +847,11 @@ SVG children only as non-authoritative pending content, avoiding a temporary col
 Editor main-thread rules (profiled 2026-10-18; evidence in `docs/perf-log.md`): no
 O(document) work per keystroke on the main thread. Publish native UTF-8 source strings,
 never the bridged `NSTextStorage` string: SwiftUI compares published text with `==`,
-which normalizes a bridged string from its first character. Edit derived indexes in
+which normalizes a bridged string from its first character. That native copy is the one
+O(document) step left per keystroke: one CoreFoundation pass (`ExactSourceText.nativeCopy`,
+~24 main-thread instructions per byte, ~1.5 ms per MiB of ASCII in Release; measuring the
+length with a second pass doubled it and made the first keystroke after an idle pause
+slow on cold caches, `docs/perf/2026-11-18-keystroke-native-copy.md`). Edit derived indexes in
 place. Release TextKit 2's cached text elements below the viewport once scrolling
 settles (`EditorTextElementCacheTrimmer`): each edit rewrites the range of every cached
 element after it, so typing above a once-viewed document end cost ~50 ms per keystroke.
@@ -828,6 +868,12 @@ highlighting instrumentation, not from the historical 250 KB full-document inlin
 parsing cutoff. The memory budget is scoped to deterministic app host-process RSS.
 OS-managed WebKit helper processes should be recorded as diagnostic/informational
 data because helper reuse and process-pool ownership vary across runs and CI hosts.
+
+iOS device numbers come from the in-app Performance Probe (Settings, five taps on the
+Version row; `docs/ios/performance-probe.md`). It reports the app's side of a keystroke
+(insert, run loop commit, next display refresh), the visible highlight, and the preview
+render without its debounce, with raw samples as JSON. Its commit time alone does not
+close the keystroke-to-screen budget, and it does not exercise marked text.
 
 Record a new measurement as `docs/perf/YYYY-MM-DD-<slug>.md`, one file per entry.
 `docs/perf-log.md` is the archive and takes no new sections; its header has the file
@@ -849,6 +895,14 @@ editor *folds* markdown tokens via rendering, not text mutation:
 - A projected U+200B that ends a line (fold or image padding) lays out at x = 0, so the
   projection turns it into a 0.01 pt space with a negative kern that cancels its advance.
   The content before it keeps its segment, caret and IME rects (`WYSIWYGLineEndHangingSpace`).
+- An image's line is reserved by a run-local font as tall as its canvas; the attachment
+  hangs from that font's descender so it fills the line. STTextView paints each line raised
+  by half the height its line-height multiple adds, and highlighting strips the paragraph
+  style that layout would apply, so a projected paragraph holding an image carries no
+  multiple (`lineHeightMultiple = 0`, which STTextView reads as 1). Together these keep a
+  thumbnail or missing-file placeholder inside its own line instead of over the lines above
+  it. Text beside an inline image sits on the line's baseline, about 18% of the canvas
+  height above the image's bottom edge, not on it as in Typora.
 - When the cursor enters a node's range → reveal raw markdown for that node only
   (Typora's behavior).
 - Tables in WYSIWYG: the paragraph projection turns cell-starting pipes into `\t` with
@@ -857,7 +911,8 @@ editor *folds* markdown tokens via rendering, not text mutation:
   and T1 passed; tables stay raw with the table helper (§6.3) until T2–T11 pass. Mermaid stays raw.
 - Undo, IME composition (Chinese input!), and selection across folded tokens are the risk
   areas — write exploratory tests early. **IME correctness is non-negotiable: test with
-  Traditional Chinese (Zhuyin/Pinyin) marked text at every change.**
+  Traditional Chinese Zhuyin marked text at every change.** Pinyin is not tested
+  (`docs/decisions/2026-11-17-zhuyin-only-ime-testing.md`).
 - WYSIWYG single Replace edits raw UTF-16 source only. When the current match is
   not the selection, the action only selects it and synchronously removes any image
   marker over it; folded owners reveal later through the existing debounced
@@ -982,31 +1037,64 @@ scaffold does not install providers or authorize production composition before M
 
 ```sh
 make bootstrap        # brew install xcodegen swiftformat swiftlint node; npm ci (preview-src)
-make generate         # xcodegen generate  (run after editing project.yml)
+make generate         # Scripts/generate-project.sh: xcodegen generate, then installs the committed Package.resolved (run after editing project.yml)
 make preview-bundle   # build preview-src → App/Resources/preview/ (commit the output)
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
+make test-packages TEST_PACKAGES_JOBS=3  # build packages one by one, then run the three test lanes at once (CI's setting)
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
 cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this separately
 make format           # swiftformat . && swiftlint --fix
 ```
 
-- CI installs **SwiftFormat 0.62.1** and **SwiftLint 0.65.1** as SHA-256-verified Linux
+- CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux
   release binaries in the Ubuntu `lint` job (`.github/workflows/ci.yml`, mirrored by
   `SWIFTFORMAT_VERSION` and `SWIFTLINT_VERSION` in the Makefile), not via Homebrew, so lint
-  results cannot drift with the runner image. Local `make lint` warns when the Homebrew
-  versions differ; CI is authoritative. Bumping a pin means updating the version + SHA-256
-  in `ci.yml`, the Makefile constant, and reformatting the tree in the same PR if rule
-  behavior changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
-- CI builds the hosted test bundles once (`make test-hosted-build`) and three shards run
+  results cannot drift with the runner image. Local `make lint`/`make format` run the same
+  pinned SwiftFormat release: an exact-match swiftformat on PATH is used as-is, otherwise
+  `make` downloads the SHA-256-verified binary once into `.tools/` (gitignored), so the
+  Homebrew version no longer affects lint results
+  (`docs/decisions/2026-11-28-swiftformat-0.64.7.md`). SwiftLint stays on Homebrew locally
+  and only warns on drift. Bumping a pin means updating the version + SHA-256 in `ci.yml`,
+  the Makefile constants, and reformatting the tree in the same PR if rule behavior
+  changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
+- CI builds the hosted test bundles once (`make test-hosted-build`) and four shards run
   those products (`make test-hosted-shard`). A shard that names a class also skips it in
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.
-- Pull requests cancel their older run. Every non-docs commit on `main` runs in full,
-  never cancelled or queued out, and seeds the caches pull requests restore.
+- Pull requests cancel their older run and run the four shards at once. Every non-docs
+  commit on `main` runs in full, never cancelled or queued out, and seeds the caches pull
+  requests restore; it runs its shards one at a time, so each such run holds at most two
+  of the five macOS runners. `workflow_dispatch` does the same when `serial_hosted` is set.
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.
+- `make test-packages` builds every package's tests one package at a time
+  (`swift build --build-tests`, each build using all cores), then runs the test lanes
+  the Makefile lists in `TEST_LANES`, through `Scripts/run-test-lanes.py`, and finally
+  runs `test-packages-sandbox` serially. Each lane's `package-test-%` runs
+  `swift test --skip-build` so `swift test` executes the products built in the build
+  phase and skips the `Building for debugging...` phase where `swift-package` segfaulted
+  on CI (running three `swift build`s at once also hit that `build-delegate` segfault,
+  which is why builds run one at a time). Running `test-packages-sandbox` after the
+  lanes finish keeps its `swift build`/`swift test`/`swiftc` invocations from compiling
+  alongside timed package tests in other lanes while reusing `WorkspaceKit`'s `.build`.
+  When running a single package manually, run `make package-build-<name>` before
+  `make package-test-<name>` so the test binary includes the current sources.
+  `TEST_PACKAGES_JOBS` is how many test lanes run at once. The default is 1: in
+  order, with live output, stopping at the first failure. With any job count, cancellation
+  or a runner error signals each active lane's session and reaps its `make` process.
+  The runner sends `SIGTERM` once to each process group it discovers, including groups
+  first seen during the grace period. All groups share the original deadline, even if
+  `make` exits first. If `ps` cannot enumerate the session at the deadline, the runner
+  signals the known groups and reports incomplete cleanup on stderr with the session ID.
+  CI's `packages` job passes 3, one per runner core. Above 1 each lane's log is printed
+  whole when the lane ends, a failure lets the other lanes finish, and failed lanes'
+  logs come last. On cancellation the runner prints already-failed and running lanes' logs.
+  Wall-clock budgets that fail a test off CI are then measured while other lanes run, which
+  is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
+  (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
+  requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
 - Code signing: "Sign to Run Locally" for dev; hardened runtime + notarization scripted
@@ -1034,8 +1122,9 @@ make format           # swiftformat . && swiftlint --fix
   path adds `-o runtime --timestamp`. Both paths then run `codesign --verify --strict`
   on each nested item and `codesign --verify --deep --strict` on the finished app
   (verification only). A shipped plist whose `PLAINSONG_UPDATES_ENABLED` is not `NO`
-  must have a 32-byte EdDSA key, the expected HTTPS feed, `SURequireSignedFeed`, and
-  `SUVerifyUpdateBeforeExtraction`. The key check matches Sparkle 2.10.0: trim
+  must have the pinned EdDSA public key (compared as decoded bytes), the expected HTTPS
+  feed, `SURequireSignedFeed`, and `SUVerifyUpdateBeforeExtraction`; the script's
+  `--self-test` also requires `project.yml` to carry that key and feed. The key check matches Sparkle 2.10.0: trim
   Foundation's whitespace set only, require padding, and reject interior
   whitespace. Non-zero trailing base64 bits are accepted. The feed check strips
   quotes only. CI runs the guard on the Debug Info.plist in
@@ -1076,6 +1165,11 @@ make format           # swiftformat . && swiftlint --fix
 3. **Layering is law:** App → {EditorKit, PreviewKit, WorkspaceKit} → MarkdownCore.
    Lower layers never import higher ones; MarkdownCore imports no UI frameworks.
 4. **Edit `project.yml`, never `.xcodeproj`.** Run `make generate` after.
+   After a dependency change also resolve
+   (`xcodebuild -resolvePackageDependencies -project Plainsong.xcodeproj -scheme Plainsong`)
+   and copy the generated project's `Package.resolved` back to the repository root in the
+   same commit; builds pass `-onlyUsePackageVersionsFromResolvedFile`
+   (`docs/decisions/2026-11-21-pinned-build-inputs.md`).
 5. **Bridge changes:** any change to `BridgeMessage.swift` requires the mirrored change in
    `bridge.ts`, a `PROTOCOL_VERSION` bump, and `make preview-bundle` in the same commit.
 6. **Tests accompany logic.** New MarkdownCore/pipeline logic without tests is incomplete.

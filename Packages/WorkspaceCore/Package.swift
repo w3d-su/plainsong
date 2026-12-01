@@ -1,4 +1,4 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
@@ -15,9 +15,12 @@ let package = Package(
             name: "WorkspaceCore",
             dependencies: [
                 .product(name: "MarkdownCore", package: "MarkdownCore"),
-            ],
-            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+            ]
         ),
-        .testTarget(name: "WorkspaceCoreTests", dependencies: ["WorkspaceCore"]),
-    ]
+        .testTarget(
+            name: "WorkspaceCoreTests",
+            dependencies: ["WorkspaceCore"]
+        ),
+    ],
+    swiftLanguageModes: [.v6]
 )

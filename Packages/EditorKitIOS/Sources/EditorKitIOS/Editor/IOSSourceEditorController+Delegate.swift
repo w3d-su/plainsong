@@ -57,9 +57,13 @@ public extension IOSSourceEditorController {
         let ended = hadMarkedText && !marked
         hadMarkedText = marked
         guard ended else { return }
+        countStatisticsAfterComposition()
         if needsBaseStyle {
             applyBaseTextStyle()
             raisePresentationFloor()
+        }
+        if needsLineNumberChrome {
+            applyLineNumberChrome()
         }
         scheduleHighlight()
     }

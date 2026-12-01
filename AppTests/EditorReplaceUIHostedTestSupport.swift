@@ -251,9 +251,9 @@ extension EditorFindHostedGateTests {
     /// does not exist in Release, where this returns an empty string).
     func replaceBarTraceDiagnostic(_ app: AppState) -> String {
         #if DEBUG
-            return "\nreplaceBarTrace:\n" + app.editorFindHost.replaceBarTrace.joined(separator: "\n")
+            "\nreplaceBarTrace:\n" + app.editorFindHost.replaceBarTrace.joined(separator: "\n")
         #else
-            return ""
+            ""
         #endif
     }
 
@@ -283,9 +283,9 @@ extension EditorFindHostedGateTests {
     /// report; empty in Release, where the buffer does not exist.
     func barViewTraceDiagnostic() -> String {
         #if DEBUG
-            return "\nbarViewTrace:\n" + EditorFindBarViewTrace.entries.joined(separator: "\n")
+            "\nbarViewTrace:\n" + EditorFindBarViewTrace.entries.joined(separator: "\n")
         #else
-            return ""
+            ""
         #endif
     }
 

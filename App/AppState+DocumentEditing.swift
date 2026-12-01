@@ -20,16 +20,6 @@ extension AppState {
         applyDocumentText(newText, to: session)
     }
 
-    func cancelStatisticsRefresh(for session: DocumentSession) {
-        if session === shownSession {
-            statisticsTask?.cancel()
-            statisticsTask = nil
-        }
-        let sessionIdentity = ObjectIdentifier(session)
-        sessionStatisticsTasks[sessionIdentity]?.task.cancel()
-        sessionStatisticsTasks[sessionIdentity] = nil
-    }
-
     func applyDocumentText(_ newText: String, to session: DocumentSession) {
         let previousVersion = session.version
         session.replaceText(newText, refreshStatistics: false)
@@ -56,7 +46,7 @@ extension AppState {
             sessionPolicy.updateDirtyState(for: url, isDirty: session.isDirty)
         }
         scheduleWorkspaceMutationTextRecovery(for: session)
-        scheduleStatisticsRefresh(for: session)
+        session.scheduleStatisticsRefreshAfterEdit()
         if session === shownSession {
             scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
             scheduleAutosave()
@@ -100,12 +90,40 @@ extension AppState {
         let url = URL(fileURLWithPath: path, relativeTo: baseURL).standardizedFileURL
         guard FileKind(url: url) != nil else { return }
 
-        let isWorkspaceLink = workspaceRootURL.map { Self.isDescendant(url, of: $0) } ?? false
-        if isWorkspaceLink {
-            openWorkspaceFile(url)
+        if let workspaceURL = workspaceRootURL.flatMap({ Self.workspaceFileURL(for: url, under: $0) }) {
+            openWorkspaceFile(workspaceURL)
         } else {
+            // Opening a file outside the workspace closes the workspace first. The sandbox
+            // grants no access to a file the user did not pick, so refuse before the close.
+            guard workspaceRootURL == nil || FileManager.default.isReadableFile(atPath: url.path) else {
+                // The sandbox answers EPERM for a file it does not grant, so only a plain
+                // "no such entry" is reported as a missing target.
+                let isMissing = access(url.path, F_OK) != 0 && (errno == ENOENT || errno == ENOTDIR)
+                present(
+                    CocoaError(
+                        isMissing ? .fileReadNoSuchFile : .fileReadNoPermission,
+                        userInfo: [NSFilePathErrorKey: url.path]
+                    ),
+                    title: "Could Not Open File"
+                )
+                return
+            }
             openExternalFile(url)
         }
+    }
+
+    /// `url` spelled under `rootURL`, or `nil` when it is outside the workspace.
+    ///
+    /// `standardizedFileURL` drops a leading `/private` (`/private/tmp/w/a.md` becomes
+    /// `/tmp/w/a.md`), and the workspace authority matches root components literally, so a
+    /// link URL is re-anchored on the root before it is opened.
+    static func workspaceFileURL(for url: URL, under rootURL: URL) -> URL? {
+        guard isDescendant(url, of: rootURL),
+              let relativePath = try? WorkspaceRootContainment.relativePath(for: url, rootURL: rootURL)
+        else {
+            return nil
+        }
+        return rootURL.appendingPathComponent(relativePath, isDirectory: false)
     }
 
     /// The relative file path a preview link names, decoded, or `nil` when the link does
@@ -435,9 +453,7 @@ extension AppState {
     }
 
     private func moveCurrentDocumentWorkToBackgroundForSearchActivation() {
-        let previousSession = shownSession
-        moveCurrentAutosaveToBackground(for: previousSession)
-        moveCurrentStatisticsToBackground(for: previousSession)
+        moveCurrentAutosaveToBackground(for: shownSession)
     }
 
     private func isAcceptedWorkspaceSearchActivation(
@@ -615,72 +631,6 @@ extension AppState {
         }
 
         return range.length <= textUTF16Length - range.location
-    }
-
-    func moveCurrentStatisticsToBackground(for session: DocumentSession) {
-        guard session === shownSession else { return }
-        let shouldReschedule = statisticsTask != nil
-        statisticsTask?.cancel()
-        statisticsTask = nil
-        guard shouldReschedule else { return }
-        scheduleBackgroundStatisticsRefresh(for: session)
-    }
-
-    private func scheduleStatisticsRefresh(for session: DocumentSession) {
-        let sessionIdentity = ObjectIdentifier(session)
-        if session === shownSession {
-            sessionStatisticsTasks[sessionIdentity]?.task.cancel()
-            sessionStatisticsTasks[sessionIdentity] = nil
-            statisticsTask?.cancel()
-            statisticsTask = makeStatisticsTask(for: session)
-            return
-        }
-
-        scheduleBackgroundStatisticsRefresh(for: session)
-    }
-
-    private func scheduleBackgroundStatisticsRefresh(for session: DocumentSession) {
-        let sessionIdentity = ObjectIdentifier(session)
-        sessionStatisticsTasks[sessionIdentity]?.task.cancel()
-        let token = UUID()
-        let task = makeStatisticsTask(for: session) { [weak self] in
-            guard let self,
-                  sessionStatisticsTasks[sessionIdentity]?.token == token
-            else {
-                return
-            }
-            sessionStatisticsTasks[sessionIdentity] = nil
-        }
-        sessionStatisticsTasks[sessionIdentity] = SessionBackgroundTask(token: token, task: task)
-    }
-
-    private func makeStatisticsTask(
-        for session: DocumentSession,
-        onCompletion: (@MainActor () -> Void)? = nil
-    ) -> Task<Void, Never> {
-        Task { @MainActor [weak session] in
-            defer { onCompletion?() }
-            do {
-                try await Task.sleep(nanoseconds: 300_000_000)
-            } catch {
-                return
-            }
-            guard let session, !Task.isCancelled else { return }
-
-            // Counting a large document is O(n); keep it off the main thread.
-            let text = session.text
-            let revision = session.version
-            let statistics = await Task.detached(priority: .utility) {
-                TextStatistics(text: text)
-            }.value
-
-            guard !Task.isCancelled,
-                  session.version == revision
-            else {
-                return
-            }
-            session.applyStatistics(statistics)
-        }
     }
 
     private static func taskCheckboxStateRange(in line: String) -> Range<String.Index>? {

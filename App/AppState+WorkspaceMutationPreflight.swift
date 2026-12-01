@@ -145,11 +145,11 @@ extension AppState {
 
         for ownedURL in workspaceMutationOwnedStateURLs() {
             guard !excludingSourceURLs.contains(where: {
-                exactFileURLSpellingMatches($0, ownedURL)
-            }),
-                let relativePath = try? destination.rootAuthority.relativePath(
-                    forFileURL: ownedURL
-                )
+                      exactFileURLSpellingMatches($0, ownedURL)
+                  }),
+                  let relativePath = try? destination.rootAuthority.relativePath(
+                      forFileURL: ownedURL
+                  )
             else {
                 continue
             }
