@@ -111,7 +111,7 @@ the gate passes in the full suite. It was a test-suite artifact (finding 7).
 | B7 Raw copy | Both cited tests pass | — | Holds |
 | B8 Paste | Passes | — | Holds |
 | B9 AX value | Passes | — | Holds |
-| B10 Visible-range perf | 24.8-27.6 ms over 3 isolated runs (was 26.964 ms); 27.4-33.3 ms on 2026-11-13, with the pre-merge build at 26.5-32.0 ms in the same session | The gate times one line; production requests the whole padded viewport, which STTextView 2.4 made taller. New production-viewport gate: 27.2-30.0 ms over a 6,324-unit request alone (27.7-29.6 ms on 2026-11-13). Its first sample was 107-143 ms in every full-suite run until the fixtures' leftover windows were hidden; 27.6-32.7 ms in 4 full-suite runs since | Holds (finding 7) |
+| B10 Visible-range perf | 24.8-27.6 ms over 3 isolated runs (was 26.964 ms); 27.4-33.3 ms on 2026-11-13, with the pre-merge build at 26.5-32.0 ms in the same session | The gate times one line; production requests the whole padded viewport, which STTextView 2.4 made taller. New production-viewport gate: 27.2-30.0 ms over a 6,324-unit request alone (27.7-29.6 ms on 2026-11-13). Its first sample was 107-143 ms in every full-suite run until the fixtures' leftover windows were hidden; 27.6-32.7 ms in 4 full-suite runs since. On 2026-12-01 the gate took its range from the presented layout instead of the raw one (finding 2): 6,232 units for a single file and 4,156 for a folder workspace, 29.7-38.5 and 25.4-31.6 ms alone at load 14-16 (`docs/perf/2026-12-01-wysiwyg-viewport-gate-presented-range.md`) | Holds (findings 2 and 7) |
 | B11 Undo/redo | Both cited tests pass | — | Holds |
 | B12 Source regression | See "How it was run" | `make test` now includes PlainsongUITests, which this audit must not run | Holds locally; full suite is CI's |
 | B13 Geometry | Passes | — | Holds |
@@ -183,7 +183,14 @@ single-file images, fenced code, tables, Mermaid/math and MDX stay raw (`testL1R
    `WYSIWYGViewportPerformanceGateTests`, which times highlight and attribute apply over
    the range `MarkdownEditorView` requests for a laid-out 1200 x 800 editor. The timed
    editor is a separate scroll view outside the window, so the in-window fold layout of
-   that viewport is not in the number.
+   that viewport is not in the number. Until 2026-12-01 that range came from the raw
+   layout: the windowed editor had no highlight, folds, image presentation or app chrome.
+   The 2026-12-01 review of `44e3c41c` pointed out that folded links and image placeholders
+   move the production viewport, so the windowed editor now gets the app's chrome and the
+   presentation over each requested range until the viewport lies inside a presented range,
+   for a single file and for a folder workspace. The raw range had overstated the request
+   (6,324 against 6,232 and 4,156 units); the gate still passes
+   (`docs/perf/2026-12-01-wysiwyg-viewport-gate-presented-range.md`).
 3. **The pointer gates run with line numbers off.** Added
    `WYSIWYGLineNumberGutterPointerGateTests`; offsetting the click by the gutter width
    makes it fail.
