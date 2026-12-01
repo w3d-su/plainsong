@@ -298,7 +298,10 @@ revision.
   and a detached document stays marked edited because its text is then the only copy. One
   that was clean when it detached and has not been edited since reloads silently when its
   file returns (a `git checkout` unlinks before it writes), instead of raising Reload /
-  Keep mine. The missing-file banner's Close asks before discarding that copy.
+  Keep mine. The missing-file banner's Close asks before discarding that copy. While a
+  detached document is shown, Open and Open Recent refuse to replace it and say its file is
+  no longer on disk (Save Copy… or Close first). That includes a text-recovery copy
+  restored at launch, which holds no write authority for its old path.
 - An active workspace search refreshes for document edits only after a 500 ms typing
   pause, and only while the Search navigator shows (an edit made while Files shows
   refreshes when Search shows again); typing never resets the search state.

@@ -39,14 +39,10 @@ extension AppState {
                 ?? url
             throw MarkdownFileStoreError.writeRequiresReconciliation(reconciliationURL, indeterminate)
         }
-        // The session may be shown by another window; its prompt blocks this save too.
-        let promptWindows = registry.connectedWindows
-        let hasMatchingMissingPrompt = promptWindows.contains {
-            $0.missingFilePrompt.map { exactFileURLSpellingMatches($0.fileURL, url) } ?? false
-        }
-        guard !detachedSessionURLs.contains(url), !hasMatchingMissingPrompt else {
+        guard !isDetachedFromMissingFile(at: url) else {
             throw AppStateError.missingFile(url)
         }
+        let promptWindows = registry.connectedWindows
         let hasMatchingExternalChangePrompt = promptWindows.contains {
             $0.externalChangePrompt.map { exactFileURLSpellingMatches($0.fileURL, url) } ?? false
         }
@@ -158,7 +154,21 @@ extension AppState {
             )
         }
         guard let stateURL = sessionStateURL(for: session) else { return nil }
+        // A detached document can hold no write authority: a recovery copy restored at
+        // launch never had any for its vanished file. Its save, and the save a replacing
+        // Open or Open Recent attempts, names the missing file like any detached save.
+        if isDetachedFromMissingFile(at: stateURL) {
+            throw AppStateError.missingFile(stateURL)
+        }
         throw AppStateError.invalidSessionIdentity(stateURL)
+    }
+
+    /// Whether `url`'s document is detached from its missing file. The session may be shown
+    /// by another window, whose missing-file prompt blocks this save too.
+    private func isDetachedFromMissingFile(at url: URL) -> Bool {
+        detachedSessionURLs.contains(url) || registry.connectedWindows.contains {
+            $0.missingFilePrompt.map { exactFileURLSpellingMatches($0.fileURL, url) } ?? false
+        }
     }
 
     func performAnchoredFileSave(
