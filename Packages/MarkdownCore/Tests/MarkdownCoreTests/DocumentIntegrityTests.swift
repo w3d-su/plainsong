@@ -13,6 +13,8 @@ final class DocumentIntegrityTests: XCTestCase {
             "[foo [bar](baz)](qux)",
             "[a [b [c](d)]](e)",
             "[![a [b](c)](d)](e)",
+            // micromark nests at most 32 unescaped destination parentheses.
+            "[a](\(String(repeating: "(", count: 33))x\(String(repeating: ")", count: 33)))",
         ] {
             let edit = try linkEdit(selection)
             XCTAssertEqual(edit.replacementString, "[\(selection)]()")
@@ -36,11 +38,23 @@ final class DocumentIntegrityTests: XCTestCase {
             ("[`[b](c)`](d)", "`[b](c)`"),
             (#"[a \[b\](c)](d)"#, #"a \[b\](c)"#),
             ("[a [b] (c)](d)", "a [b] (c)"),
+            ("[a](\(String(repeating: "(", count: 32))x\(String(repeating: ")", count: 32)))", "a"),
         ] {
             let edit = try linkEdit(selection)
             XCTAssertEqual(edit.replacementString, label)
             XCTAssertEqual(edit.newSelection, NSRange(location: 0, length: label.utf16.count))
         }
+    }
+
+    /// `[x](` repeated never closes a destination. Each failed scan used to run to the end of
+    /// the label, which made the Link command quadratic on the editor thread.
+    func testLinkUnwrapStaysLinearForUnclosedDestinations() throws {
+        let label = String(repeating: "[x](", count: 20000)
+        let start = ContinuousClock.now
+        let edit = try linkEdit("[\(label)](y)")
+        let elapsed = ContinuousClock.now - start
+        XCTAssertEqual(edit.replacementString, label)
+        XCTAssertLessThan(elapsed, .seconds(5))
     }
 
     func testDefaultFrontmatterParsesWithEmptyTitleAndPreservesBody() throws {

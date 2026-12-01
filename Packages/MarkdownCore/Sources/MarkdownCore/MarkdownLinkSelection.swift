@@ -63,6 +63,12 @@ enum MarkdownLinkSelection {
         return false
     }
 
+    /// Unescaped parentheses a destination may nest, as in micromark
+    /// (`linkResourceDestinationBalanceMax`), which renders the preview. The bound also keeps
+    /// `containsInlineLink` linear: each destination scan that fails runs at most this many
+    /// fragments past its start, so `[x](` repeated is not rescanned to the end each time.
+    static let maximumDestinationParenthesisDepth = 32
+
     private static func consumeDestination(in source: inout Substring) -> Bool {
         if source.first == "<" {
             source.removeFirst()
@@ -77,7 +83,9 @@ enum MarkdownLinkSelection {
             switch character {
             case "\\":
                 if source.first?.isASCIIPunctuation == true { source.removeFirst() }
-            case "(": depth += 1
+            case "(":
+                depth += 1
+                guard depth <= maximumDestinationParenthesisDepth else { return false }
             case ")": depth -= 1
             default: break
             }
