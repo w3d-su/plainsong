@@ -38,7 +38,11 @@
 > page (scaled to fit at print) instead of erroring. Real panel/Powerbox,
 > keyboard/VoiceOver, and idle PDF timing stay open. On 2026-11-17 hosted tests on
 > the written output check E3's kitchen-sink bullet and E5's shared-snapshot bullet,
-> and `main`'s full CI run checks E9's regression bullet.**
+> and `main`'s full CI run checks E9's regression bullet. On 2026-11-28 the owner
+> closed E9's typing item with an exception for PDF's failed G2 first-keystroke clause.
+> That day's real-panel smoke closed E6's fresh-panel-URL bullet and E7's panel-defaults
+> bullet. The E6 leaf-grant decision for external volume roots and the E7 keyboard/VoiceOver
+> checks remain open.**
 > Precedent:
 > PR #45 and PR #95. Every E0–E9 checkbox may be checked only with named test evidence
 > or an owner-recorded result in the same commit.
@@ -549,6 +553,19 @@ in the chosen folder, other than publishing the leaf itself:
      - the destination volume does not advertise both exclusive and swap renaming
        (`volumeSupportsExclusiveRenaming` / `volumeSupportsSwapRenaming`).
    - There is no cross-device copy fallback.
+   - **Owner decision 2026-11-29: volume roots.** For any volume except the one holding
+     the app-private root, Foundation's item-replacement directory is
+     `<volume root>/.TemporaryItems/folders.<uid>/TemporaryItems/…`. When the chosen
+     folder is that volume's root, merely asking Foundation creates those two shared
+     folders in the chosen folder. Such an export could never succeed: in the 2026-11-28
+     real-panel smoke (an APFS disk image) the first attempt ended `indeterminate` and
+     left the folders behind, and every later attempt was refused. So the writer refuses a
+     chosen folder that is a volume root (`URLResourceKey.isVolumeKey`) as
+     `volumeRootDestination` before Foundation is asked, and the user is told to choose a
+     folder on the drive. A volume root on the private root's device still stages under
+     the private root. When the volume-root answer cannot be read, the checks after
+     Foundation's answer decide, as before. Folders below a volume root are unaffected.
+     Record: `docs/decisions/2026-11-29-export-refuses-volume-roots.md`.
    - **Owner decision 2026-09-30 (E2 review): containment.** In the sandbox, the
      item-replacement directory lives under `~/Library/Containers/<id>/Data`, so the rule
      above refused exports to the home-folder root (`~/x.html`). It is replaced by this rule.
@@ -1182,18 +1199,91 @@ Checkboxes start unchecked. Evidence lines are filled only when the gate closes.
 
 ### E6 — One-shot sandbox write and refusal matrix
 
-- [ ] HTML/PDF writes use only the exact URL freshly returned by that operation's
+- [x] HTML/PDF writes use only the exact URL freshly returned by that operation's
   `NSSavePanel`; cancel, denied scope, and stale URL write nothing.
+  Checked 2026-11-28 on the owner's decision. In the first real-panel run, all 17 exports
+  wrote to the URL returned by that operation's panel, including the PDF whose folder was
+  selected by mistake. Cancelling either save panel left the destination unchanged.
+  `Scripts/check-export-sandbox-root.sh` covers denied publication. Its signed sandbox
+  helper invokes the shared writer for a new HTML file in the home folder without a
+  Powerbox grant. It checks for `.notCommitted(.publicationNotPermitted(code: EPERM))`
+  and verifies that the destination, staged file and operation-private directory are absent.
+  On 2026-11-30, running the script after `make generate` passed all 69 writer tests
+  and the helper observed one denied publication attempt.
 
-PR F supporting automation (not Powerbox evidence):
-`testEveryInvocationRequiresAFreshPanelResultAndNeverReusesACancelledDestination`,
-`testPanelCancelAndProgressCancelAreSilentAndReleaseTheController`,
-`testDestinationIdentityCapturedAtPanelReturnCannotReplaceARacedLeaf`, and the E1
-stale-operation tests. Both owner-dependent boxes below stay open. The eight real-panel
-cases are all unchecked in `docs/export-html-phase-b-checklist.md`.
+`testEveryInvocationRequiresAFreshPanelResultAndNeverReusesACancelledDestination`
+and `testPanelCancelAndProgressCancelAreSilentAndReleaseTheController` cover fresh requests
+and cancellation. `testDestinationIdentityCapturedAtPanelReturnCannotReplaceARacedLeaf`
+checks that a file replaced after panel return keeps the other writer's content. The E1
+stale-operation tests cover changes to the originating document.
+
+The leaf-grant box below stays open. Of the eight real-panel
+cases in `docs/export-html-phase-b-checklist.md`, four were checked on 2026-11-28
+(Desktop and Documents, home-folder root, `café`, modes).
 PDF seam (not Powerbox evidence): `testPDFExtensionRefusalAndFreshURLWriteNothingElse`
 and `testPDFPanelDefaultsUseTheSanitizedTitleAndAFreshPanel`. Writer extension refusal
 for `.pdf` remains `testExtensionMatchIsASCIICaseInsensitiveAndKindSpecific`.
+
+Real-panel smoke (2026-11-28). Claude Code ran it through computer use at the owner's
+request, and the owner chose which boxes it closes. Build: `main` at `15ec386f`, Debug,
+sandboxed, re-signed ad hoc as `app.plainsong.exportsmoke` so the owner's own app stayed
+untouched; macOS 27.0 (26A428). Source: `smoke.md` in a workspace, with frontmatter
+`title: "Smoke: export/test"`, changed on disk between exports so that every overwrite
+carries new content.
+
+| Destination | HTML new / overwrite | PDF new / overwrite |
+|---|---|---|
+| `~/Desktop` | committed / committed | committed / committed |
+| `~/Documents` | committed / committed | committed / committed |
+| Home-folder root | committed / committed | committed / committed |
+| `~/Documents/café` (NFC name) | committed / committed | committed / committed |
+
+- Every export ended in the "Exported as HTML" or "Exported as PDF" notice that names the
+  panel's folder, which is the writer's `.committed` outcome. Each new file is `0644`. Each
+  overwrite went through the panel's Replace confirmation. It left a new inode holding
+  the new content (checked in the HTML, and in the PDF's text through PDFKit), still
+  `0644`.
+- Before and after every export, a listing of each destination's top level (inodes,
+  modes, sizes, hidden entries) and of the container's `tmp/TemporaryItems` shows one new
+  or replaced leaf and nothing else. There was no "(A Document Being Saved By …)" folder
+  and no staging residue. `tmp/TemporaryItems` changed at each export and was empty after
+  it.
+- `café` was made with NFC bytes (`63 61 66 c3 a9`). Its new file and its overwrite both
+  committed with no `destinationAlias` refusal, and the folder name stayed NFC.
+- Every panel was fresh: it opened in the document's folder with the default name, never
+  at the previous destination. HTML and PDF panel Cancel and Print… Cancel showed no
+  notice and wrote nothing (listings unchanged). Print… opened the standard panel with a
+  one-page preview and no save panel first.
+- One PDF went to a folder that was not meant: a misclick in the panel sidebar chose a
+  Creative Cloud Files folder, and the export was written there, at exactly that panel
+  URL. It was moved to the Trash at once.
+- Exported files carry `com.apple.quarantine`, like any file a sandboxed app writes.
+- A second run the same day used the same commit, rebuilt and re-signed the same way, and
+  exported `a-overview.md`:
+  - Modes, HTML and PDF, in a folder in `~/Documents`. Overwriting a `0640` and a `0755`
+    file committed and kept `0640` and `0755`, with a new inode and the new content. A
+    `0200` file was refused with "Nothing was written. The existing file can't be read
+    (Permission denied, error 13)", the writer's `destinationUnreadable`. The old file
+    and the container's staging folder were untouched.
+  - An external volume, simulated by a 64 MB APFS disk image that macOS reports as
+    external:
+    - A subfolder: a new HTML file, its overwrite, and a new PDF all committed. Staging
+      was in Foundation's `.TemporaryItems/folders.501/TemporaryItems/` at the volume
+      root, on the same device, and was empty after each export. The subfolder gained
+      only the leaves.
+    - The root of a fresh volume: HTML ended `indeterminate` ("couldn't confirm the
+      export … That file was not changed"). Nothing was published. Foundation had
+      created `.TemporaryItems/` and `.TemporaryItems/folders.501/` in the chosen
+      folder, and the notice listed both as not proven removed.
+    - The volume root once `.TemporaryItems` exists: HTML and PDF were refused with
+      "Nothing was written. Plainsong can't export safely to this location or volume",
+      and the root gained no entry. The staging folder's modification time changed, so
+      this fits the staging-inside-the-chosen-folder refusal.
+  - A 64 MB exFAT disk image: HTML and PDF were refused with the same notice, and the
+    volume gained no entry. The notice does not name the reason; the missing staging
+    entry fits the early `unsupportedVolumeSemantics` check.
+- Not run: iCloud Drive, a physical external drive, progress Cancel, keyboard-only and
+  VoiceOver.
 
 > **2026-09-29 D5 amendment:** Every bullet below that PR E's evidence checked was proven
 > against the now-retired parent-anchored writer, so all five were reopened until PR E2
@@ -1228,6 +1318,20 @@ for `.pdf` remains `testExtensionMatchIsASCIICaseInsensitiveAndKindSpecific`.
   - **An external volume's root**: unsandboxed, Foundation may create
     `.TemporaryItems/folders.<uid>/` at the volume root before the writer refuses. Record
     whether that happens under the sandbox.
+
+  Recorded 2026-11-28 (the real-panel smoke above). Home-folder root: a new file and an
+  overwrite committed. The staging directory lies below the chosen folder only inside the
+  app-private root, as D5 step 1 allows, and the home folder gained only the leaf. `café`:
+  a new file and an overwrite committed, with no `destinationAlias` refusal, so no NFC/NFD
+  decision is needed for it. External volume, an APFS disk image: under the sandbox too,
+  the first export to a fresh volume's root made Foundation create
+  `.TemporaryItems/folders.<uid>/` in the chosen folder. The writer reported both
+  folders as not proven removed (`indeterminate`, nothing published). Once they exist,
+  every export to that root is refused with nothing written. So an export to a volume's
+  root never succeeds, and the first attempt leaves those two folders there. That
+  conflicts with the first clause above ("never gives it a new entry other than the
+  leaf"). The owner must decide whether to accept it or to stage elsewhere for a volume
+  root, so this box stays open.
 - [x] New-file publication uses `RENAME_EXCL | RENAME_NOFOLLOW_ANY`, and owner-confirmed
   exact-regular-file replacement uses `RENAME_SWAP | RENAME_NOFOLLOW_ANY`, both by exact
   leaf path. Ordinary rename-overwrite and truncating direct writes are absent. These fail
@@ -1469,7 +1573,8 @@ for `.pdf` remains `testExtensionMatchIsASCIICaseInsensitiveAndKindSpecific`.
   save-panel leaf grant does **not** authorize parent-anchored sibling staging:
   `~/Desktop` and `~/Documents` were refused with `parentAuthorityUnavailable` and nothing
   was written. D5 is amended to item-replacement staging plus exact-leaf publication (see
-  the D5 amendment evidence). The fresh-panel-URL/cancel/stale bullet remains PR F work.
+  the D5 amendment evidence). The 2026-11-28 entry at the start of E6 records the
+  subsequent closure of the fresh-panel-URL bullet.
 
 ### E7 — App / File-menu UX and side-effect isolation
 
@@ -1481,10 +1586,17 @@ for `.pdf` remains `testExtensionMatchIsASCIICaseInsensitiveAndKindSpecific`.
 - [x] HTML: fresh save panels are configured for `.html`, sanitized title/basename defaults,
   directory creation, and accessibility. Destination/presentation seams prove cancellation
   and document isolation; real sheet/Powerbox/bookmark lifetime acceptance stays under E6.
-- [ ] PDF panel defaults (PR G), and owner verification of the real HTML panel (E6).
+- [x] PDF panel defaults (PR G), and owner verification of the real HTML panel (E6).
+  Checked 2026-11-28 on the real-panel smoke under E6. Both panels opened in the
+  document's folder. Each offered the sanitized title as the name, with the base name
+  selected: `Smoke- export-test.html` or `.pdf` from `Smoke: export/test`. Each showed
+  the extension, an Export button, and New Folder.
 - [x] HTML: progress/Cancel, render/MDX/resource errors, placeholder counts, every writer
   failure group, and indeterminate paths have accessible word/symbol feedback.
 - [ ] PDF failure/Print cancellation feedback (PR G); keyboard/VoiceOver owner smoke.
+  Recorded 2026-11-28 in the E6 real-panel smoke: PDF failure notices for
+  `destinationUnreadable` and for an unsupported location, and Print… Cancel with no
+  notice. Keyboard and VoiceOver remain, so the box stays open.
 - [x] HTML success/cancel/failure/indeterminate leaves text, selection, editor/visible-preview
   scroll/DOM/theme, dirty/saved baseline, identity, recents, tree and recovery state unchanged.
 - [x] PDF/Print side-effect isolation (PR G).
@@ -1518,8 +1630,8 @@ for `.pdf` remains `testExtensionMatchIsASCIICaseInsensitiveAndKindSpecific`.
   `testPDFCancelAndPrintCancelWriteNothing`,
   `testPrintFocusDoesNotFlushTheDirtyBaseline`, and
   `testPDFAndPrintLeaveEditorPreviewAndDocumentStateUnchanged`.
-  The PDF panel-defaults bullet stays open because it also requires the real HTML panel.
-  Keyboard and VoiceOver acceptance stay on the owner checklist.
+  The 2026-11-28 E6 smoke verified the defaults in both real save panels. Keyboard
+  and VoiceOver acceptance stay on the owner checklist.
 
 ### E8 — Format, content, theme, and layout matrix
 
@@ -1613,8 +1725,13 @@ for `.pdf` remains `testExtensionMatchIsASCIICaseInsensitiveAndKindSpecific`.
 - [x] Measure the production offscreen path with a large document, code-heavy/KaTeX/
   Mermaid fixture, and many bounded raster assets in Debug and Release before freezing
   any export-specific wall-clock or memory budget.
-- [ ] Export work never enters the editor keystroke path; the existing < 16 ms typing
-  budget remains green while export is active.
+- [x] Export typing isolation and the existing < 16 ms typing budget during export
+  **(owner-accepted exception for PDF's failed G2 first-keystroke clause, 2026-11-28).**
+  `AppBackedEditorPerformanceTests/testTypingStaysIsolatedFromActiveHTMLAndPDFExport`
+  (testable Release, `main` at `15ec386f`) passed G0 and G1 for both products and
+  G2 for HTML. PDF's first-keystroke p95 was 30.87 ms. The owner accepted that
+  exception and the measured main-thread work during export. See “E9 typing
+  isolation owner acceptance — 2026-11-28”.
 - [x] Existing preview protocol, asset containment, MDX sanitizer, theme, render,
   scroll-sync, Save/Save Copy, and workspace mutation/recovery suites remain green.
 - [x] Dependency manifests are unchanged.
@@ -2110,4 +2227,19 @@ run, superseded runs, and results: `docs/perf/2026-11-18-export-e9-typing-isolat
 
 Open for the owner: whether the no-export control answers the PDF first-keystroke
 criterion or the after-idle cost must be fixed first, and whether those main-thread
-chunks are acceptable.
+chunks are acceptable. Both were decided on 2026-11-28 (next section).
+
+### E9 typing isolation owner acceptance — 2026-11-28
+
+A testable Release re-run of the probe on `main` at `15ec386f`, which includes #279,
+reproduced the 2026-11-18 verdicts. HTML passed G0, G1 and G2. PDF passed G0 and G1
+and failed G2's first-keystroke clause. Its worst first keystroke took 30.87 ms during
+export and 13.92 ms in the same round without export. First-keystroke medians without
+export were 13–14 ms after 1.1–1.6 s of idle and 17–28 ms after about 2–27 s. See
+`docs/perf/2026-11-28-export-e9-typing-rerun.md`.
+
+The owner closed E9 with the PDF G2 exception and accepted the main-thread work
+during export. The longest PDF warm-export slice took 222.4 ms elapsed and 73.4 ms
+of main-thread CPU. The longest scheduled keystroke wait in the PDF typing rounds
+was 182.7 ms. First-keystroke latency after idle remains open under §12. See
+`docs/decisions/2026-11-28-export-e9-typing-owner-acceptance.md`.

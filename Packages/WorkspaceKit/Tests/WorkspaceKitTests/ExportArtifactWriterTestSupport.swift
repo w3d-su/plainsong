@@ -97,6 +97,7 @@ final class ExportBoundaryProbe: @unchecked Sendable {
     func hooks(
         stagingDirectory: (@Sendable (URL) throws -> URL)? = nil,
         volumeCapabilities: (@Sendable (URL) -> ExportArtifactVolumeCapabilities?)? = nil,
+        volumeRoot: (@Sendable (URL) -> Bool?)? = nil,
         isUbiquitous: (@Sendable (URL) -> Bool)? = nil,
         fileCoordinator: (@Sendable () -> NSFileCoordinator)? = nil,
         afterPreflight: (@Sendable () -> Void)? = nil,
@@ -105,6 +106,7 @@ final class ExportBoundaryProbe: @unchecked Sendable {
         ExportArtifactWriterHooks(
             itemReplacementDirectory: stagingDirectory,
             volumeCapabilities: volumeCapabilities,
+            volumeRoot: volumeRoot,
             isUbiquitous: isUbiquitous,
             fileCoordinator: fileCoordinator,
             observer: { [self] call in

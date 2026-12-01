@@ -156,39 +156,39 @@ struct WorkspaceSearchSidebar: View {
         }
         #if DEBUG
         .overlay(alignment: .topLeading) {
-                ZStack {
-                    Text("Workspace search focus \(debugFocusSurface)")
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityIdentifier("plainsong.debug.workspaceSearch.focusSurface")
-                        .accessibilityLabel("Workspace search focus \(debugFocusSurface)")
-                    Text(
-                        "Workspace search reducer \(debugReducerSequence) \(debugReducerEvent)"
-                    )
+            ZStack {
+                Text("Workspace search focus \(debugFocusSurface)")
                     .accessibilityElement(children: .ignore)
-                    .accessibilityIdentifier("plainsong.debug.workspaceSearch.reducerEvent")
-                    .accessibilityLabel(
-                        "Workspace search reducer \(debugReducerSequence) \(debugReducerEvent)"
-                    )
-                    Text(
-                        "Workspace search activation \(debugActivationSequence) "
-                            + debugActivationState
-                    )
+                    .accessibilityIdentifier("plainsong.debug.workspaceSearch.focusSurface")
+                    .accessibilityLabel("Workspace search focus \(debugFocusSurface)")
+                Text(
+                    "Workspace search reducer \(debugReducerSequence) \(debugReducerEvent)"
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("plainsong.debug.workspaceSearch.reducerEvent")
+                .accessibilityLabel(
+                    "Workspace search reducer \(debugReducerSequence) \(debugReducerEvent)"
+                )
+                Text(
+                    "Workspace search activation \(debugActivationSequence) "
+                        + debugActivationState
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("plainsong.debug.workspaceSearch.activation")
+                .accessibilityLabel(
+                    "Workspace search activation \(debugActivationSequence) "
+                        + debugActivationState
+                )
+                Text("Workspace search escape \(debugEscapeState)")
                     .accessibilityElement(children: .ignore)
-                    .accessibilityIdentifier("plainsong.debug.workspaceSearch.activation")
-                    .accessibilityLabel(
-                        "Workspace search activation \(debugActivationSequence) "
-                            + debugActivationState
-                    )
-                    Text("Workspace search escape \(debugEscapeState)")
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityIdentifier("plainsong.debug.workspaceSearch.escape")
-                        .accessibilityLabel("Workspace search escape \(debugEscapeState)")
-                }
-                .font(.system(size: 1))
-                .frame(width: 1, height: 1)
-                .opacity(0.001)
-                .allowsHitTesting(false)
+                    .accessibilityIdentifier("plainsong.debug.workspaceSearch.escape")
+                    .accessibilityLabel("Workspace search escape \(debugEscapeState)")
             }
+            .font(.system(size: 1))
+            .frame(width: 1, height: 1)
+            .opacity(0.001)
+            .allowsHitTesting(false)
+        }
         #endif
     }
 

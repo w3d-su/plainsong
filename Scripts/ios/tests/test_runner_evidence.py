@@ -6,11 +6,9 @@ import os
 from pathlib import Path
 import plistlib
 import shlex
-import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -425,35 +423,12 @@ class RunnerLockTests(unittest.TestCase):
         self.assertNotIn("admission timeout", result.stderr)
         self.assertNotIn("entered", result.stdout)
 
-    def lock_is_free(self):
-        return subprocess.run(["/usr/bin/lockf", "-k", "-t", "0", CANONICAL_LOCK, "true"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-
-    def release(self, holder):
-        try:
-            os.killpg(holder.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        holder.wait(timeout=5)
-        for _ in range(50):
-            if self.lock_is_free():
-                return
-            time.sleep(0.05)
-
     def testBusyLockAdmissionExits75WithoutRunningPayload(self):
-        if self.lock_is_free():
-            holder = subprocess.Popen(
-                ["/usr/bin/lockf", "-k", "-t", "0", CANONICAL_LOCK, "sleep", "8"], start_new_session=True)
-            # Registered before any assertion, so a failure cannot leave the
-            # holder on the lock every lane shares.
-            self.addCleanup(self.release, holder)
-            held = False
-            for _ in range(50):
-                if not self.lock_is_free():
-                    held = True
-                    break
-                time.sleep(0.05)
-            self.assertTrue(held, "canonical lock was not observed busy")
+        try:
+            lock_fd = os.open(CANONICAL_LOCK, os.O_RDONLY | os.O_CREAT | os.O_EXLOCK | os.O_NONBLOCK, 0o666)
+        except BlockingIOError:
+            self.skipTest("another lane holds " + CANONICAL_LOCK)
+        self.addCleanup(os.close, lock_fd)
         result = self.run_probe()
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertIn("admission timeout", result.stderr)

@@ -70,7 +70,7 @@ final class FindHighlightRepresentableTests: XCTestCase {
         let documentBView = findRepresentable(model: model, identity: documentB, highlight: shared)
         documentBView.updateRepresentedTextView(fixture.scrollView, coordinator: fixture.coordinator)
 
-        XCTAssertEqual(fixture.coordinator.appliedFindMatchHighlightDocumentIdentity, documentB)
+        XCTAssertEqual(fixture.coordinator.appliedFindHighlightDocument, documentB)
         XCTAssertNotNil(
             try marker(in: storage(of: fixture), at: target.location),
             "an identical request for a different document must be applied, not skipped"
@@ -99,7 +99,7 @@ final class FindHighlightRepresentableTests: XCTestCase {
             try marker(in: storage(of: fixture), at: target.location),
             "a document transition must clear presentation owned by the outgoing find session"
         )
-        XCTAssertEqual(fixture.coordinator.appliedFindMatchHighlightDocumentIdentity, documentB)
+        XCTAssertEqual(fixture.coordinator.appliedFindHighlightDocument, documentB)
     }
 
     func testLargeInsertionBeforeMatchDoesNotStrandDecorationWhenFindCloses() throws {

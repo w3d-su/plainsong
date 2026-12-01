@@ -8,7 +8,7 @@ final class MathInsertionContextTests: XCTestCase {
 
     func testCaretOnClosingFrontmatterDelimiterIsRefused() {
         assertNoMathEditBoth(from: "---\na: 1\n---<caret>\nbody")
-        assertNoMathEditBoth(from: "---\na: 1\n...<caret>\nbody")
+        assertNoMathEditBoth(from: "+++\na = 1\n+++<caret>\nbody")
     }
 
     func testBodyAfterFrontmatterIsAllowed() {

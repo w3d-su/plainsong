@@ -183,14 +183,14 @@ public struct MarkdownEditorView: View {
         }
         #if DEBUG
         .overlay(alignment: .topLeading) {
-                Text("Editor navigation selection")
-                    .font(.system(size: 1))
-                    .frame(width: 1, height: 1)
-                    .opacity(0.001)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityIdentifier("plainsong.debug.editor.selectedRange")
-                    .accessibilityLabel("Editor UTF-16 selection \(debugAppliedSelectionValue)")
-            }
+            Text("Editor navigation selection")
+                .font(.system(size: 1))
+                .frame(width: 1, height: 1)
+                .opacity(0.001)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("plainsong.debug.editor.selectedRange")
+                .accessibilityLabel("Editor UTF-16 selection \(debugAppliedSelectionValue)")
+        }
         #endif
     }
 

@@ -286,7 +286,7 @@ struct MarkdownTextView: NSViewRepresentable {
     }
 
     private func updateNonDocumentCoordinatorInputs(_ coordinator: Coordinator, for textView: MarkdownSTTextView) {
-        coordinator.reconciledSourcePresentationInvalidationHandler = onReconciledSourcePresentationInvalidated
+        coordinator.invalidateReconciledPresentation = onReconciledSourcePresentationInvalidated
         coordinator.attachScrollProxy(scrollProxy, to: textView)
         coordinator.attachCommandProxy(commandProxy, to: textView)
         coordinator.updateCompletionWorkspace(completionWorkspace)

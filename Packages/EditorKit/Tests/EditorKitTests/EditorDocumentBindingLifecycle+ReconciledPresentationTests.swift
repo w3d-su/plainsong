@@ -17,11 +17,11 @@ extension EditorDocumentBindingLifecycleTests {
         )
         let fixture = try makeFixture(representable: view, source: model.sourceA)
         defer { fixture.window.orderOut(nil) }
-        XCTAssertNotNil(fixture.coordinator.reconciledSourcePresentationInvalidationHandler)
+        XCTAssertNotNil(fixture.coordinator.invalidateReconciledPresentation)
 
         MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: fixture.coordinator)
 
-        XCTAssertNil(fixture.coordinator.reconciledSourcePresentationInvalidationHandler)
+        XCTAssertNil(fixture.coordinator.invalidateReconciledPresentation)
         XCTAssertNil(fixture.coordinator.currentDocumentBindingInstallation)
         fixture.coordinator.applyReconciledSource(model.sourceA, replacing: model.sourceA, in: fixture.textView)
         XCTAssertEqual(calls, 0)
@@ -96,7 +96,7 @@ extension EditorDocumentBindingLifecycleTests {
         await drainReconciliationMainQueue()
 
         XCTAssertEqual(calls, 0)
-        XCTAssertNil(fixture.coordinator.minimumHighlightRevisionAfterReconciliation)
+        XCTAssertNil(fixture.coordinator.minimumReconciledHighlightRevision)
     }
 
     func testDocumentTransitionCancelsDeferredReconciliationWithoutCallingEitherHandler() async throws {
@@ -127,8 +127,8 @@ extension EditorDocumentBindingLifecycleTests {
         await drainReconciliationMainQueue()
 
         XCTAssertTrue(calls.isEmpty)
-        XCTAssertNil(fixture.coordinator.minimumHighlightRevisionAfterReconciliation)
-        XCTAssertEqual(fixture.coordinator.reconciledSourcePresentationInvalidationHandler?(), 18)
+        XCTAssertNil(fixture.coordinator.minimumReconciledHighlightRevision)
+        XCTAssertEqual(fixture.coordinator.invalidateReconciledPresentation?(), 18)
         XCTAssertEqual(calls, ["b"])
     }
 
@@ -157,7 +157,7 @@ extension EditorDocumentBindingLifecycleTests {
 
         viewB.updateRepresentedTextView(fixture.scrollView, coordinator: fixture.coordinator)
 
-        XCTAssertEqual(fixture.coordinator.minimumHighlightRevisionAfterReconciliation, 17)
+        XCTAssertEqual(fixture.coordinator.minimumReconciledHighlightRevision, 17)
         XCTAssertFalse(fixture.coordinator.canApplyHighlightRevision(16),
                        "A captured pre-restore highlight must stay inadmissible when source is unchanged")
         XCTAssertTrue(fixture.coordinator.canApplyHighlightRevision(17))
@@ -188,7 +188,7 @@ extension EditorDocumentBindingLifecycleTests {
         fixture.textView.setMarkedText("ㄊ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
 
         viewB.updateRepresentedTextView(fixture.scrollView, coordinator: fixture.coordinator)
-        XCTAssertEqual(fixture.coordinator.reconciledSourcePresentationInvalidationHandler?(), 10)
+        XCTAssertEqual(fixture.coordinator.invalidateReconciledPresentation?(), 10)
         if supersede {
             let viewC = representable(
                 text: Binding(get: { model.sourceB }, set: { model.sourceB = $0 }),
@@ -197,7 +197,7 @@ extension EditorDocumentBindingLifecycleTests {
                 onReconciliation: { calls.append("c"); return 30 }
             )
             viewC.updateRepresentedTextView(fixture.scrollView, coordinator: fixture.coordinator)
-            XCTAssertEqual(fixture.coordinator.reconciledSourcePresentationInvalidationHandler?(), 10)
+            XCTAssertEqual(fixture.coordinator.invalidateReconciledPresentation?(), 10)
         }
         calls.removeAll()
         fixture.textView.insertText("台", replacementRange: .notFound)
@@ -206,7 +206,7 @@ extension EditorDocumentBindingLifecycleTests {
             fixture.coordinator.currentDocumentIdentity == expectedIdentity
         }
 
-        XCTAssertEqual(fixture.coordinator.reconciledSourcePresentationInvalidationHandler?(), supersede ? 30 : 20)
+        XCTAssertEqual(fixture.coordinator.invalidateReconciledPresentation?(), supersede ? 30 : 20)
         XCTAssertEqual(calls, [supersede ? "c" : "b"])
         XCTAssertEqual(Self.text(in: fixture.textView), model.sourceB)
         XCTAssertEqual(model.sourceA, "A composition: 台")
