@@ -5,9 +5,10 @@ type MicromarkExtension = NonNullable<Data["micromarkExtensions"]>[number];
 
 // micromark-extension-frontmatter's YAML fences: `---` at line 1, column 1 (micromark drops
 // a BOM), then only spaces or tabs on the line. The opener needs a line ending; the first
-// later fence line closes, also at the end of the document.
+// later fence line closes, also at the end of the document. The editor's
+// `MarkdownFenceScanner` reads `---` blocks by the same rule.
 const opener = /^\uFEFF?---[ \t]*(?:\r\n|\r|\n)/;
-const closer = /(?:^|[\r\n])---[ \t]*(?:[\r\n]|$)/;
+const closer = /(?:^|[\r\n])---[ \t]*(?:\r\n|\r|\n|$)/;
 
 /** Whether `remark-frontmatter` reads a YAML block at the start of `document`. */
 export function hasClosedFrontmatter(document: string): boolean {
@@ -15,7 +16,8 @@ export function hasClosedFrontmatter(document: string): boolean {
 }
 
 /** Offset just after the closing fence line of the YAML block that `remark-frontmatter`
- * reads at the start of `document`, or undefined when there is none. */
+ * reads at the start of `document`, its whole line ending included, or undefined when there
+ * is none. */
 export function closedFrontmatterEnd(document: string): number | undefined {
   const opening = opener.exec(document);
   if (opening === null) return undefined;
