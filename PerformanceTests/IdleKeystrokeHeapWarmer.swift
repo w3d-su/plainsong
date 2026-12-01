@@ -34,7 +34,8 @@ enum IdleProbeHeapWarmer {
         /// Pages whose residency query or read failed.
         var failedPages = 0
         /// Time spent walking, and the time from the end of the last walk to the end of
-        /// the idle (the whole idle when it was too short for a walk).
+        /// the idle (the whole idle when it was too short for a walk). The keystroke starts
+        /// a little later still: the final sleep overshoots, and the counters are read.
         var milliseconds = 0.0
         var quietMilliseconds: Double?
 

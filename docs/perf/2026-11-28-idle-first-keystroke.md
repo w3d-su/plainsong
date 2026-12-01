@@ -82,8 +82,8 @@ Opt-in diagnostics:
   queries without the reads. The sample's `walk` counts the anonymous pages, the
   other resident pages (file-backed or shared, never read) and failed queries or reads,
   and records the walks' time and the actual quiet gap before the keystroke.
-- `…_HEAP=1` records which malloc pages were compressed before the first keystroke
-  (`mincore`) and, right after the keystroke's counters and before the malloc totals are
+- `…_HEAP=1` records which pages of the nano, tiny, small, medium and generic malloc
+  regions were compressed before the first keystroke (`mincore`) and, right after the keystroke's counters and before the malloc totals are
   read, which of them it decompressed. A heap trial types that one keystroke
   (`…_KEYSTROKES` must be 1) and then walks the malloc zones' in-use blocks,
   copying each matching block's range and first word while its zone is locked. Class
@@ -276,7 +276,12 @@ In I's trials with 67, 182 and 184 pages, 1,024–1,040 KiB of the attributed bl
 Swift string storage (one block, then twelve), and the rest of the two larger trials
 was mostly 1–16 KiB non-object buffers (1,334 KiB). In I0's trial with 91 pages, 1,008 of
 the 1,346 KiB attributed lay in one Swift string storage of about 1 MiB. That is the
-size of the document's native source. Since the walk follows the keystroke, it cannot
+size of the document's native source. Since only those malloc regions are listed, these
+strings were in medium regions, where run D saw no decompression: it happens in some
+runs and not in others. Large allocations (`MALLOC_LARGE`, its reused variant,
+`MALLOC_HUGE`) each have a region of their own, which the census counts by tag and the
+attribution does not list, so a decompression there would go unattributed. Run D found
+none there. Since the walk follows the keystroke, it cannot
 tell whether the keystroke read an old document string there or wrote its new native
 copy into freed pages that had been compressed. Run D's census counts process-wide page
 transitions; the attribution lists the live blocks overlapping the decompressed malloc
@@ -286,7 +291,8 @@ free-list links has no live block to name.
 
 **Keeping pages resident.** Run J interleaved `none`, `keepWarm` and `regionWalk` at
 10 and 20 s with the corrected walk and no census. The last walk ended a median 0.8–1.2 s
-(at least 0.55 s) before the first keystroke. Medians of six first keystrokes and 24
+(at least 0.55 s) before the end of the idle, so at least that long before the first
+keystroke. Medians of six first keystrokes and 24
 follow-ups; "≥ 4 MiB" counts first keystrokes that decompressed at least 4 MiB:
 
 | Idle | Arm | Handler ms, first / 1–4 | Faults, first (max) | System ms, first | Instructions M, first / 1–4 | ≥ 4 MiB | First on E |

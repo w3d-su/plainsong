@@ -15,7 +15,9 @@ enum IdleKeystrokeArm: String, CaseIterable {
     case attributes
     /// Every UTF-8 byte of the session's published source.
     case native
-    /// Allocations the size of the native copy's scratch and result, written and freed.
+    /// Allocations the size of the native copy's scratch (three bytes per UTF-16 unit) and
+    /// result, written as far as the copy writes them for ASCII text (one byte per unit),
+    /// then freed.
     case malloc
     /// One native copy of the text storage, discarded.
     case copy
@@ -31,13 +33,15 @@ enum IdleKeystrokeArm: String, CaseIterable {
         self == .keepWarm || self == .regionWalk
     }
 
+    /// False when the touch arm could not read what it names, so the trial measured
+    /// nothing; the probe fails then.
     @MainActor
-    func touch(_ app: AppBackedEditorPerformanceTests.AppFixture) {
-        guard let storage = MarkdownTextView.textStorage(of: app.editor.textView) else { return }
+    func touch(_ app: AppBackedEditorPerformanceTests.AppFixture) -> Bool {
+        guard let storage = MarkdownTextView.textStorage(of: app.editor.textView) else { return false }
         var sum = 0
         switch self {
         case .none, .keepWarm, .regionWalk:
-            return
+            return true
         case .storage:
             let string = storage.mutableString as CFString
             let length = CFStringGetLength(string)
@@ -56,9 +60,10 @@ enum IdleKeystrokeArm: String, CaseIterable {
                 sum &+= attributes.count
             }
         case .native:
-            sum = app.session.text.utf8.withContiguousStorageIfAvailable { bytes in
+            guard let total = app.session.text.utf8.withContiguousStorageIfAvailable({ bytes in
                 bytes.reduce(0) { $0 &+ Int($1) }
-            } ?? 0
+            }) else { return false }
+            sum = total
         case .malloc:
             let length = storage.length
             let scratch = UnsafeMutablePointer<UInt8>.allocate(capacity: length * 3)
@@ -69,8 +74,10 @@ enum IdleKeystrokeArm: String, CaseIterable {
             scratch.deallocate()
             result.deallocate()
         case .copy:
-            sum = ExactSourceText.nativeCopy(of: storage.mutableString)?.utf8.count ?? 0
+            guard let copy = ExactSourceText.nativeCopy(of: storage.mutableString) else { return false }
+            sum = copy.utf8.count
         }
         IdleProbeProcessor.blackHole &+= UInt64(truncatingIfNeeded: sum)
+        return true
     }
 }

@@ -13,6 +13,10 @@ import ObjectiveC
 /// decompressed by a read of malloc's own free-list links has no live block to name.
 enum CompressedPageAttribution {
     static let pageSize = UInt(getpagesize())
+    /// The malloc regions that hold many blocks per page. A large allocation
+    /// (`MALLOC_LARGE`, its reused variant, `MALLOC_HUGE`) has a region of its own, which
+    /// `VMRegionCensus` already names by tag; its pages are not listed here, so a
+    /// decompression there is counted by `…_REGIONS=1` but not attributed.
     static let mallocTags: Set<UInt32> = [
         UInt32(VM_MEMORY_MALLOC), UInt32(VM_MEMORY_MALLOC_SMALL), UInt32(VM_MEMORY_MALLOC_TINY),
         UInt32(VM_MEMORY_MALLOC_MEDIUM), UInt32(VM_MEMORY_MALLOC_NANO),

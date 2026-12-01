@@ -41,7 +41,8 @@ extension AppBackedEditorPerformanceTests {
         let armFaults: Int
         /// The `keepWarm` or `regionWalk` walks of the idle, on the first keystroke.
         let walk: IdleProbeHeapWarmer.Counts?
-        /// Faults and time inside `insertText`, before the SwiftUI settle.
+        /// Faults from the counter read just before the measure to the end of `insertText`,
+        /// and the time `insertText` took, before the SwiftUI settle.
         let insertFaults: Int
         let insertMilliseconds: Double
         /// Memory before the idle, after it (before a touch arm), and around this keystroke.
@@ -129,7 +130,8 @@ extension AppBackedEditorPerformanceTests {
                 if arm.walksDuringIdle {
                     // Walk every 500 ms, but end the last walk at least `quiet` before the
                     // first keystroke, so that keystroke never follows the walk's own CPU work
-                    // (about 200 ms a walk) directly. The sample records the actual gap.
+                    // (about 250 ms a walk) directly. The sample records the gap to the end of
+                    // the idle, a lower bound on the gap to the keystroke.
                     let end = ContinuousClock.now + .milliseconds(idle)
                     let quiet = Duration.milliseconds(500)
                     var walkDuration = Duration.milliseconds(500)
@@ -152,8 +154,9 @@ extension AppBackedEditorPerformanceTests {
                 var armFaults = 0
                 if arm != .none, !arm.walksDuringIdle {
                     let faultsBeforeTouch = TaskFaultCounters.read().faults
-                    arm.touch(app)
+                    let touched = arm.touch(app)
                     armFaults = TaskFaultCounters.read().faults - faultsBeforeTouch
+                    XCTAssertTrue(touched, "the \(arm.rawValue) arm read nothing")
                 }
                 for position in 0 ..< options.keystrokes {
                     if position > 0 { try await Task.sleep(for: .milliseconds(80)) }
