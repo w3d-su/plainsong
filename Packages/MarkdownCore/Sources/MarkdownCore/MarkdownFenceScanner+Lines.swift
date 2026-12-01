@@ -125,14 +125,31 @@ struct MarkdownFenceLineScan {
         let lineStart: Int
     }
 
+    /// A closed leading frontmatter block, in unit indexes.
+    struct Frontmatter {
+        /// `-` or `+`.
+        let marker: UInt16
+        /// First unit of the line after the opening fence line.
+        let contentStart: Int
+        /// First unit of the closing fence line.
+        let closingLineStart: Int
+        /// Just past the closing fence line's terminator, or the end of the source.
+        let end: Int
+    }
+
     let units: MarkdownFenceScanUnits
     /// `.commonMark` indentation: at most three spaces and no tab.
     private let isCommonMark: Bool
     /// Unit index of the next line to consume.
     private(set) var position = 0
     private(set) var openFence: OpenFence?
+    /// The leading frontmatter block, or `nil` when the first line opens no closed block.
+    private(set) var frontmatter: Frontmatter?
     /// Unit index just past the leading frontmatter block, or 0 when there is none.
-    private(set) var frontmatterEnd = 0
+    var frontmatterEnd: Int {
+        frontmatter?.end ?? 0
+    }
+
     /// Each search advances independently, including when one terminator is absent.
     private var nextLineFeed = -1
     private var nextCarriageReturn = -1
@@ -140,7 +157,7 @@ struct MarkdownFenceLineScan {
     init(units: MarkdownFenceScanUnits, indentation: MarkdownFenceScanner.Indentation) {
         self.units = units
         isCommonMark = indentation == .commonMark
-        frontmatterEnd = scanFrontmatter()
+        frontmatter = scanFrontmatter()
         position = frontmatterEnd
     }
 
@@ -255,26 +272,37 @@ struct MarkdownFenceLineScan {
         return terminator + 1
     }
 
-    /// Unit index past the closing line of a leading `---`/`+++` block, or 0.
-    private mutating func scanFrontmatter() -> Int {
+    /// The leading `---`/`+++` block through its closing line, or `nil`.
+    private mutating func scanFrontmatter() -> Frontmatter? {
         let openerStart = units.byteOrderMarkLength
+        // Most documents open with neither marker: skip the terminator searches, which
+        // cover the whole source when it has no CR.
+        guard openerStart < units.count, units[openerStart] == 0x2D || units[openerStart] == 0x2B else {
+            return nil
+        }
         let firstTerminator = nextTerminator(from: openerStart)
         guard let marker = frontmatterMarker(from: openerStart, to: firstTerminator) else {
-            return 0
+            return nil
         }
 
-        var lineStart = fullLineEnd(terminatorAt: firstTerminator)
+        let contentStart = fullLineEnd(terminatorAt: firstTerminator)
+        var lineStart = contentStart
         while lineStart < units.count {
             let terminator = nextTerminator(from: lineStart)
             if frontmatterMarker(from: lineStart, to: terminator) == marker {
-                return fullLineEnd(terminatorAt: terminator)
+                return Frontmatter(
+                    marker: marker,
+                    contentStart: contentStart,
+                    closingLineStart: lineStart,
+                    end: fullLineEnd(terminatorAt: terminator)
+                )
             }
             lineStart = fullLineEnd(terminatorAt: terminator)
         }
         // An unclosed frontmatter search restarts at the first line.
         nextLineFeed = -1
         nextCarriageReturn = -1
-        return 0
+        return nil
     }
 
     /// `-` or `+` when the line `[start, end)` begins with exactly three of them,

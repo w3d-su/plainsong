@@ -109,10 +109,6 @@ extension CompletionEngine {
         linePrefix: String,
         cursor: Int
     ) -> CompletionContext? {
-        guard line.text.trimmingCharacters(in: .whitespaces) != "---" else {
-            return nil
-        }
-
         guard isInsideFrontmatter(text: text, cursor: cursor) else {
             return nil
         }
@@ -133,40 +129,15 @@ extension CompletionEngine {
         )
     }
 
+    /// Whether `cursor` lies on a content line of the leading YAML block, between its
+    /// fence lines. The keys are YAML, so a TOML (`+++`) block gets none; neither does an
+    /// unclosed opener, which the editor highlighting and the preview read as Markdown.
     func isInsideFrontmatter(text: String, cursor: Int) -> Bool {
-        guard text.hasPrefix("---\n") || text.hasPrefix("---\r\n") else {
+        guard let frontmatter = MarkdownFenceScanner.frontmatter(in: text), frontmatter.format == .yaml else {
             return false
         }
-
-        let storage = text as NSString
-        let length = storage.length
-        let firstLine = MarkdownTextEditingSupport.line(containing: 0, in: text)
-        guard cursor >= firstLine.fullEndLocation else {
-            return false
-        }
-
-        var lineStart = firstLine.fullEndLocation
-
-        while lineStart < length {
-            let line = MarkdownTextEditingSupport.line(containing: lineStart, in: text)
-            if line.text.trimmingCharacters(in: .whitespaces) == "---" {
-                return cursor < line.range.location
-            }
-
-            if line.range.location >= cursor {
-                return true
-            }
-
-            if cursor <= line.fullEndLocation {
-                return true
-            }
-
-            let nextLineStart = line.fullEndLocation
-            guard nextLineStart > lineStart else { break }
-            lineStart = nextLineStart
-        }
-
-        return cursor >= firstLine.fullEndLocation
+        let content = frontmatter.contentRange
+        return cursor >= content.location && cursor < NSMaxRange(content)
     }
 
     func componentContext(

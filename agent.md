@@ -403,6 +403,9 @@ replacement local to EditorKit.
   character, at least as long, followed by nothing but spaces/tabs, closes; a leading
   `---`/`+++` frontmatter block closed by the same marker is skipped. It walks native
   UTF-8 storage with `memchr` (bridged strings as UTF-16) and returns UTF-16 offsets.
+  Its `frontmatter(in:)` block is also the one the math insertion guard (§6.4),
+  frontmatter key completion and sibling key scraping (§6.5) read; the preview's
+  `closedFrontmatterEnd` applies the same rule to `---` blocks.
 - Applying a highlight skips runs whose stored attributes already equal the new ones:
   re-setting equal attributes still marks the run edited, and TextKit then re-typesets
   every visible paragraph. The stored result is identical either way.
@@ -501,16 +504,16 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
-| Frontmatter block | line start | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
+| Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
 | `.mdx` after `<` | `<` | component names found via regex-scan of `import` lines in the current file (Phase 1 scope) |
 
 Ranking: prefix match > fuzzy; recently used boosted. Max 50 items. Never block typing —
 compute async, cancel stale requests.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
-and current file (keys from the first 32 KiB of up to 50 siblings, no digest); a typing
-pause recomputes only heading anchors and MDX component names, and `completionWorkspace`
-republishes only when its value changes literally.
+and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
+siblings, no digest); a typing pause recomputes only heading anchors and MDX component
+names, and `completionWorkspace` republishes only when its value changes literally.
 
 ---
 

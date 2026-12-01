@@ -2,7 +2,7 @@ import remarkFrontmatter from "remark-frontmatter";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
-import { hasClosedFrontmatter, remarkClosedFrontmatter } from "../src/frontmatter";
+import { closedFrontmatterEnd, hasClosedFrontmatter, remarkClosedFrontmatter } from "../src/frontmatter";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 
 const unclosedOpener = "---\n# Title\n\n- a\n- b\n\n> quote\n";
@@ -41,6 +41,26 @@ describe("closed frontmatter gate", () => {
 
     expect(hasClosedFrontmatter(document)).toBe(closed);
     expect(gated.parse(document)).toEqual(closed ? reference : plain.parse(document));
+  });
+});
+
+describe("closed frontmatter end", () => {
+  // The same documents and offsets as `testBlockEndMatchesThePreview` in the editor's
+  // FrontmatterDetectorParityTests.swift, which reads them with `MarkdownFenceScanner`.
+  it.each<[string, number | undefined]>([
+    ["---\ntitle: a\n---\nbody", 17],
+    ["---\r\ntitle: a\r\n---\r\nbody", 20],
+    ["---\rtitle: a\r---\rbody", 17],
+    ["--- \t\ntitle: a\n---\t \nbody", 21],
+    ["\uFEFF---\ntitle: a\n---\nbody", 18],
+    ["---\ntitle: a\n---", 16],
+    ["---\r\ntitle: a\r\n--- ", 19],
+    ["---\ntitle: a\n  ---\nmore: b\n---\nbody", 31],
+    ["  ---\ntitle: a\n---\nbody", undefined],
+    ["---\ntitle: a\n  ---\nbody", undefined],
+    ["---\ntitle: a\n...\nbody", undefined],
+  ])("ends %j after the closing line ending at %j", (document, end) => {
+    expect(closedFrontmatterEnd(document)).toBe(end);
   });
 });
 

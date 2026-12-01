@@ -155,8 +155,8 @@ public struct CompletionWorkspaceProvider: Sendable {
 
 extension CompletionWorkspaceProvider {
     /// Frontmatter sits at the start of a file; reading a bounded prefix keeps a typing pause
-    /// from loading (and hashing) whole sibling documents. Keys after this many bytes of one
-    /// sibling's frontmatter are not offered.
+    /// from loading (and hashing) whole sibling documents. A sibling whose frontmatter does
+    /// not close within this many bytes offers no keys.
     static let siblingFrontmatterPrefixByteLimit = 32 * 1024
 
     /// Reads at most `siblingFrontmatterPrefixByteLimit` bytes through the anchored,
@@ -170,10 +170,48 @@ extension CompletionWorkspaceProvider {
         else {
             return nil
         }
-        return decodedUTF8Prefix(
-            data,
-            mayEndInsideScalar: data.count >= siblingFrontmatterPrefixByteLimit
-        )
+        let mayBeTruncated = data.count >= siblingFrontmatterPrefixByteLimit
+        guard let text = decodedUTF8Prefix(data, mayEndInsideScalar: mayBeTruncated) else {
+            return nil
+        }
+        return mayBeTruncated ? completeLines(of: text) : text
+    }
+
+    /// `text` through its last line terminator. A bounded read can stop inside a line whose
+    /// start reads as a closing fence, such as the `---` of `----`.
+    static func completeLines(of text: String) -> String {
+        guard let lastTerminator = text.utf8.lastIndex(where: { $0 == 0x0A || $0 == 0x0D }) else {
+            return ""
+        }
+        // The bound follows an ASCII unit, so it is a scalar boundary.
+        return String(text.utf8[...lastTerminator]) ?? ""
+    }
+
+    /// The `key:` names on the content lines of the leading YAML block in `text`, as
+    /// `MarkdownFenceScanner` reads the block: none for a TOML (`+++`) block or an
+    /// unclosed opener.
+    static func frontmatterKeys(in text: String) -> [String] {
+        guard let frontmatter = MarkdownFenceScanner.frontmatter(in: text), frontmatter.format == .yaml else {
+            return []
+        }
+
+        var keys: [String] = []
+        let content = (text as NSString).substring(with: frontmatter.contentRange)
+        for rawLine in content.split(whereSeparator: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty,
+                  !line.hasPrefix("#"),
+                  let colon = line.firstIndex(of: ":")
+            else {
+                continue
+            }
+
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+            if !key.isEmpty {
+                keys.append(key)
+            }
+        }
+        return keys
     }
 
     /// A bounded read can stop inside a multi-byte scalar. Drop at most the three bytes of an
@@ -232,7 +270,7 @@ private extension CompletionWorkspaceProvider {
                     continue
                 }
 
-                for key in frontmatterKeys(in: text) where !seen.contains(key) {
+                for key in Self.frontmatterKeys(in: text) where !seen.contains(key) {
                     seen.insert(key)
                     keys.append(key)
                 }
@@ -286,36 +324,5 @@ private extension CompletionWorkspaceProvider {
             result.removeLast()
         }
         return result
-    }
-
-    func frontmatterKeys(in text: String) -> [String] {
-        guard text.hasPrefix("---\n") || text.hasPrefix("---\r\n") else {
-            return []
-        }
-
-        var keys: [String] = []
-        var isFirstLine = true
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
-            if isFirstLine {
-                isFirstLine = false
-                continue
-            }
-            if line == "---" {
-                break
-            }
-            guard !line.isEmpty,
-                  !line.hasPrefix("#"),
-                  let colon = line.firstIndex(of: ":")
-            else {
-                continue
-            }
-
-            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
-            if !key.isEmpty {
-                keys.append(key)
-            }
-        }
-        return keys
     }
 }
