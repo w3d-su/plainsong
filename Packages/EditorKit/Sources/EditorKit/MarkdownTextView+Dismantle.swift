@@ -12,9 +12,9 @@ extension MarkdownTextView {
         coordinator.cancelPendingNavigationTasks()
         coordinator.invalidateDeferredSelectionPublication()
         coordinator.detachDeferredDocumentTransitionInstallationHandler()
-        coordinator.reconciledSourcePresentationInvalidationHandler = nil
+        coordinator.invalidateReconciledPresentation = nil
         coordinator.invalidateDeferredReconciledSourcePresentation()
-        coordinator.minimumHighlightRevisionAfterReconciliation = nil
+        coordinator.minimumReconciledHighlightRevision = nil
         coordinator.revokeInstalledDocumentBinding()
         coordinator.detachImageThumbnailPresentation(from: textView)
         textView.textDelegate = nil
