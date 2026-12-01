@@ -76,7 +76,7 @@ extension AppState {
         registry.fileOperations
     }
 
-    var workspaceMutationOperationRecoveryStore: any WorkspaceMutationOperationRecoveryPersisting {
+    var workspaceMutationOperationRecoveryStore: any WorkspaceOperationRecoveryPersisting {
         registry.workspaceMutationOperationRecoveryStore
     }
 

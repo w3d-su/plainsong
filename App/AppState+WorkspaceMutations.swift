@@ -168,10 +168,7 @@ extension AppState {
                 installWorkspaceTrashRecovery(
                     recoveryIntent,
                     reason: .namespaceChanged,
-                    recoveryLocation: nil,
-                    reportedTrashURL: nil,
-                    cleanupState: item.stagingCleanupState,
-                    actualStagedExpectation: nil
+                    cleanupState: item.stagingCleanupState
                 )
                 throw WorkspaceMutationError.indeterminateOperation(
                     source.fileURL,
@@ -222,10 +219,7 @@ extension AppState {
                 installWorkspaceTrashRecovery(
                     cleanupIntent,
                     reason: item.reason,
-                    recoveryLocation: nil,
-                    reportedTrashURL: nil,
-                    cleanupState: item.stagingCleanupState,
-                    actualStagedExpectation: nil
+                    cleanupState: item.stagingCleanupState
                 )
                 throw error
             }
@@ -256,10 +250,8 @@ extension AppState {
                 installWorkspaceTrashRecovery(
                     recoveryIntent,
                     reason: .namespaceChanged,
-                    recoveryLocation: nil,
                     reportedTrashURL: item.trashURL,
-                    cleanupState: item.stagingCleanupState,
-                    actualStagedExpectation: nil
+                    cleanupState: item.stagingCleanupState
                 )
                 throw WorkspaceMutationError.indeterminateOperation(
                     source.fileURL,
@@ -283,10 +275,8 @@ extension AppState {
                 installWorkspaceTrashRecovery(
                     recoveryIntent,
                     reason: .namespaceChanged,
-                    recoveryLocation: nil,
                     reportedTrashURL: item.trashURL,
-                    cleanupState: item.stagingCleanupState,
-                    actualStagedExpectation: nil
+                    cleanupState: item.stagingCleanupState
                 )
                 throw WorkspaceMutationError.indeterminateOperation(
                     item.trashURL,
@@ -306,10 +296,8 @@ extension AppState {
                 installWorkspaceTrashRecovery(
                     recoveryIntent,
                     reason: .namespaceChanged,
-                    recoveryLocation: nil,
                     reportedTrashURL: item.trashURL,
-                    cleanupState: item.stagingCleanupState,
-                    actualStagedExpectation: nil
+                    cleanupState: item.stagingCleanupState
                 )
                 throw WorkspaceMutationError.indeterminateOperation(
                     item.trashURL,
@@ -356,14 +344,7 @@ extension AppState {
             }
         case let .trashStateIndeterminate(indeterminate):
             recordWorkspaceTrashCleanupState(indeterminate.stagingCleanupState)
-            installWorkspaceTrashRecovery(
-                recoveryIntent,
-                reason: indeterminate.reason,
-                recoveryLocation: indeterminate.recoveryLocation,
-                reportedTrashURL: indeterminate.reportedTrashURL,
-                cleanupState: indeterminate.stagingCleanupState,
-                actualStagedExpectation: indeterminate.actualStagedExpectation
-            )
+            installWorkspaceTrashRecovery(recoveryIntent, outcome: indeterminate)
             throw WorkspaceMutationError.indeterminateOperation(
                 indeterminate.recoveryLocation?.fileURL ?? source.fileURL,
                 indeterminate.reason

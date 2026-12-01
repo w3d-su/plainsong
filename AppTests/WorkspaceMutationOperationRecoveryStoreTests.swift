@@ -6,6 +6,45 @@ import WorkspaceKit
 import XCTest
 
 final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
+    func testRecoveryFailureAndItemKindReadAndWriteLegacyPlistStrings() throws {
+        func check<Value: Codable & Equatable>(_ pairs: [(String, Value)]) throws {
+            let strings = pairs.map(\.0)
+            let values = pairs.map(\.1)
+            let decoder = PropertyListDecoder()
+            let encoder = PropertyListEncoder()
+            XCTAssertEqual(try decoder.decode([Value].self, from: encoder.encode(strings)), values)
+            XCTAssertEqual(try decoder.decode([String].self, from: encoder.encode(values)), strings)
+            let unknown = try encoder.encode(["unknown-to-this-version"])
+            XCTAssertThrowsError(try decoder.decode([Value].self, from: unknown))
+        }
+
+        let failures: [(String, WorkspaceItemMutationFailure)] = [
+            ("cancelled", .cancelled),
+            ("commitPreparationFailed", .commitPreparationFailed),
+            ("crossDevice", .crossDevice),
+            ("destinationChanged", .destinationChanged),
+            ("destinationExists", .destinationExists),
+            ("destinationInsideSource", .destinationInsideSource),
+            ("differentRootAuthority", .differentRootAuthority),
+            ("durabilityFailed", .durabilityFailed),
+            ("invalidName", .invalidName),
+            ("namespaceChanged", .namespaceChanged),
+            ("recyclerFailed", .recyclerFailed),
+            ("rollbackFailed", .rollbackFailed),
+            ("sourceChanged", .sourceChanged),
+            ("sourceMissing", .sourceMissing),
+            ("unreadable", .unreadable),
+        ]
+        let kinds: [(String, WorkspaceFileSystemItemKind)] = [
+            ("directory", .directory),
+            ("other", .other),
+            ("regularFile", .regularFile),
+            ("symbolicLink", .symbolicLink),
+        ]
+        try check(failures)
+        try check(kinds)
+    }
+
     // swiftlint:disable:next function_body_length
     func testRoundTripsFullOperationBundleAcrossStoreInstances() throws {
         let fixture = try OperationStoreFixture()
@@ -2469,7 +2508,7 @@ private final class OperationStoreFixture {
     }
 
     func creationPayload(
-        reason: WorkspaceMutationOperationRecoveryRecord.Failure = .namespaceChanged
+        reason: WorkspaceItemMutationFailure = .namespaceChanged
     ) -> WorkspaceMutationOperationRecoveryRecord.Payload {
         .creation(.init(
             destinationRelativePath: "post.md",
@@ -2485,7 +2524,7 @@ private final class OperationStoreFixture {
 
     func expectation(
         inode: UInt64,
-        kind: WorkspaceMutationOperationRecoveryRecord.Expectation.Kind
+        kind: WorkspaceFileSystemItemKind
     ) -> WorkspaceMutationOperationRecoveryRecord.Expectation {
         .init(device: 7, inode: inode, kind: kind)
     }
@@ -2548,7 +2587,7 @@ private final class RecordingWorkspaceMutationBookmarkAuthorityAccess:
 }
 
 private final class FailingNthUpsertWorkspaceMutationOperationRecoveryStore:
-    WorkspaceMutationOperationRecoveryPersisting
+    WorkspaceOperationRecoveryPersisting
 {
     private let failingUpsert: Int
     private var upsertCount = 0
