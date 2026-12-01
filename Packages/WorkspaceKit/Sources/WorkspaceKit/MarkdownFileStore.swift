@@ -300,6 +300,20 @@ public struct MarkdownFileStore: Sendable {
         )
     }
 
+    public func save(
+        _ prepared: WorkspacePreparedMarkdownSave,
+        at location: WorkspaceFileSystemLocation,
+        expecting expectation: WorkspaceNoFollowFileWriteExpectation
+    ) throws -> WorkspaceFileWriteOutcome {
+        _ = try Self.validatedFileKind(for: location.fileURL)
+        return WorkspaceNoFollowFileWriter.write(
+            .prepared(prepared),
+            to: location,
+            expecting: expectation,
+            hooks: .production
+        )
+    }
+
     private static func validatedFileKind(for url: URL) throws -> FileKind {
         guard let fileKind = FileKind(url: url) else {
             throw MarkdownFileStoreError.unsupportedExtension(url)

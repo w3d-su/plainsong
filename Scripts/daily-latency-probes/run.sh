@@ -1,12 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 probe_dir="$(cd "$(dirname "$0")" && pwd)"
-probe="${1:?usage: bash run.sh paste|save|save-memory|scan|native-copy baseline|updated}"
+probe="${1:?usage: bash run.sh paste|save|autosave|save-memory|scan|native-copy baseline|updated}"
 case "${2:?choose baseline or updated}" in
     baseline) flags=(-D BASELINE) ;;
     updated) flags=() ;;
     *) exit 2 ;;
 esac
+if [[ "$probe" == autosave ]]; then
+    [[ "$2" == updated ]] || exit 2
+    flags+=(-D PREPARED_AUTOSAVE)
+    probe=save
+fi
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 case "$probe" in

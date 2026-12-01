@@ -53,7 +53,7 @@ public final class DocumentSession: ObservableObject {
 
     private(set) var statisticsTask: Task<Void, Never>?
 
-    private var savedText: String?
+    public private(set) var savedText: String?
     private var textChangeContinuations: [UUID: AsyncStream<DocumentTextChange>.Continuation] = [:]
 
     public var snapshot: DocumentSnapshot {

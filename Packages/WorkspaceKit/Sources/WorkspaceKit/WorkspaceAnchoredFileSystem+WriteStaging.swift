@@ -67,7 +67,8 @@ extension WorkspaceAnchoredFileSystem {
             target = try openWriteTarget(
                 parentDescriptor: parentDescriptor,
                 leaf: leaf,
-                expectation: expectation
+                expectation: expectation,
+                source: source
             )
         } catch {
             return notCommitted(reason: normalizedError(error), artifactState: .none)

@@ -5,12 +5,23 @@ extension WorkspaceAnchoredFileSystem {
     enum WriteSource {
         case text(String)
         case bytes(Data)
+        case prepared(WorkspacePreparedMarkdownSave)
 
-        func snapshot() -> Data {
+        func snapshot() -> (Data, String) {
+            let bytes: Data
             switch self {
-            case let .text(text): Data(text.utf8)
-            case let .bytes(data): data.withUnsafeBytes { Data($0) }
+            case let .text(text): bytes = Data(text.utf8)
+            case let .bytes(data): bytes = data.withUnsafeBytes { Data($0) }
+            case let .prepared(save): return (save.bytes, save.digest)
             }
+            return (bytes, WorkspaceAnchoredFileSystem.sha256Digest(bytes))
+        }
+
+        func originalContent(matching digest: String) -> OriginalContent {
+            if case let .prepared(save) = self, let previous = save.previous, previous.sha256Digest == digest {
+                return .text(previous)
+            }
+            return .digest(digest)
         }
     }
 
@@ -251,11 +262,11 @@ extension WorkspaceAnchoredFileSystem {
             hooks: hooks
         )
         switch target {
-        case let .existing(descriptor, metadata, _, expectedDigest):
+        case let .existing(descriptor, metadata, _, expectedContent):
             return commitExistingWrite(ExistingWriteContext(
                 originalDescriptor: descriptor,
                 originalMetadata: metadata,
-                expectedDigest: expectedDigest,
+                expectedContent: expectedContent,
                 commit: commit
             ))
         case .missing:

@@ -2,6 +2,30 @@
 import XCTest
 
 final class WorkspaceDirectoryScannerTests: XCTestCase {
+    func testBatchedSiblingsKeepTheirOwnParentsAndExactNames() async throws {
+        let root = try makeTemporaryDirectory()
+        var paths: [String] = []
+        for parent in ["one", "two"] {
+            try FileManager.default.createDirectory(
+                at: root.appendingPathComponent(parent),
+                withIntermediateDirectories: false
+            )
+            for index in 0 ..< 70 {
+                let path = "\(parent)/\u{301}note-\(index).md"
+                try Data("body".utf8).write(to: root.appendingPathComponent(path))
+                paths.append(path)
+            }
+        }
+        let capture = try await WorkspaceDirectoryScanner().snapshotCapture(root: root)
+        let entries = Dictionary(uniqueKeysWithValues: capture.snapshot.entries.map { ($0.relativePath, $0) })
+        XCTAssertEqual(entries.count, paths.count + 2)
+        for path in paths {
+            let expected = try WorkspaceNoFollowItemInspector
+                .inspect(at: capture.rootAuthority.location(relativePath: path))
+            XCTAssertEqual(entries[path]?.mutationExpectation, expected)
+        }
+    }
+
     func testSnapshotClassifiesWorkspaceEntries() async throws {
         let root = try makeTemporaryDirectory()
         try FileManager.default.createDirectory(

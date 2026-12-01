@@ -4,6 +4,25 @@ import Foundation
 import XCTest
 
 extension WorkspaceAnchoredFileSystemTests {
+    func testPreparedSavePreservesAnExternalRewriteWithEquivalentUnicode() throws {
+        let original = "café"
+        let fixture = try makeWriteFixture(originalText: original)
+        defer { try? FileManager.default.removeItem(at: fixture.parent) }
+        let store = MarkdownFileStore()
+        let read = try store.loadResult(at: fixture.location)
+        let expectation = WorkspaceNoFollowFileWriteExpectation.existingContent(
+            read.metadata.identity, sha256Digest: read.sha256Digest
+        )
+        let external = Data("cafe\u{301}".utf8)
+        try overwriteInPlace(external, at: fixture.destination)
+        for previous in [original, "cafe\u{301}"] {
+            let prepared = WorkspacePreparedMarkdownSave(text: "replacement", previousText: previous)
+            let outcome = try store.save(prepared, at: fixture.location, expecting: expectation)
+            _ = try XCTUnwrap(requireNotCommitted(outcome, reason: .changedContent))
+            XCTAssertEqual(try Data(contentsOf: fixture.destination), external)
+        }
+    }
+
     func testNoCopyInputKeepsStagedBytesAndDigestWhenBackingChanges() throws {
         let fixture = try makeWriteFixture(originalText: nil)
         defer { try? FileManager.default.removeItem(at: fixture.parent) }

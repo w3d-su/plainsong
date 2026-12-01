@@ -3691,6 +3691,40 @@ final class AppStateTests: XCTestCase {
         )
     }
 
+    func testPreparedLargeAutosaveCannotOverwriteANewerEdit() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("post.md").standardizedFileURL
+        let original = String(repeating: "繁體中文", count: 65536)
+        try writeText(original, to: url)
+        let session = DocumentSession(text: original, url: url, fileKind: .markdown)
+        let state = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        session.replaceText(original + " first")
+        let result = await PreparedAutosave.prepare(for: session)
+        let prepared = try XCTUnwrap(result)
+        XCTAssertNotNil(prepared.content(for: session))
+        session.replaceText(original + " latest")
+        XCTAssertNil(prepared.content(for: session))
+        try state.save(session: session, preparedAutosave: prepared)
+        XCTAssertEqual(try Data(contentsOf: url), Data(session.text.utf8))
+        XCTAssertFalse(session.isDirty)
+    }
+
+    func testLargeEditIsPersistedByItsScheduledAutosave() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("post.md").standardizedFileURL
+        let original = String(repeating: "文章", count: 100_000)
+        try writeText(original, to: url)
+        let session = DocumentSession(text: original, url: url, fileKind: .markdown)
+        let state = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        state.replaceDocumentText(original + " scheduled")
+        let scheduled = try XCTUnwrap(state.autosaveTask ?? state.sessionAutosaveTasks[ObjectIdentifier(session)]?.task)
+        await scheduled.value
+        XCTAssertEqual(try Data(contentsOf: url), Data((original + " scheduled").utf8))
+        XCTAssertFalse(session.isDirty)
+    }
+
     func testUnanchoredOrdinarySaveRejectsReplacementInodeWithoutTouchingIt() throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

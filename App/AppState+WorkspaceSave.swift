@@ -19,7 +19,7 @@ extension AppState {
         registry.noteMenuEnablementDidChange()
     }
 
-    func save(session: DocumentSession) throws {
+    func save(session: DocumentSession, preparedAutosave: PreparedAutosave? = nil) throws {
         try validateWorkspaceMutationRecoveryStoresLoaded(
             at: sessionStateURL(for: session) ?? session.fileURL
         )
@@ -72,14 +72,26 @@ extension AppState {
         ) {
             throw AppStateError.duplicateSessionOwnership(url)
         }
+        let outcome = try performAnchoredFileSave(
+            text: text,
+            at: writeContext.location,
+            expecting: writeContext.expectation,
+            prepared: preparedAutosave?.content(for: session)
+        )
+        try finishSave(outcome, text: text, session: session, context: writeContext)
+    }
+
+    private func finishSave(
+        _ outcome: WorkspaceFileWriteOutcome,
+        text: String,
+        session: DocumentSession,
+        context writeContext: ManagedSessionWriteContext
+    ) throws {
+        let sessionIdentity = writeContext.sessionIdentity
         let destination = writeContext.location.fileURL
         let cleanupResult: WorkspaceDurableFileWrite?
         let textDigest: String
-        switch try performAnchoredFileSave(
-            text: text,
-            at: writeContext.location,
-            expecting: writeContext.expectation
-        ) {
+        switch outcome {
         case let .committedAndDurable(result):
             textDigest = result.sha256Digest ?? Self.contentHash(text)
             cleanupResult = result.cleanupState == .none ? nil : result
@@ -163,10 +175,14 @@ extension AppState {
     func performAnchoredFileSave(
         text: String,
         at location: WorkspaceFileSystemLocation,
-        expecting expectation: WorkspaceNoFollowFileWriteExpectation
+        expecting expectation: WorkspaceNoFollowFileWriteExpectation,
+        prepared: WorkspacePreparedMarkdownSave? = nil
     ) throws -> WorkspaceFileWriteOutcome {
         if let anchoredFileSaveOverride {
             return try anchoredFileSaveOverride(text, location, expectation)
+        }
+        if let prepared {
+            return try fileStore.save(prepared, at: location, expecting: expectation)
         }
         return try fileStore.save(text: text, at: location, expecting: expectation)
     }

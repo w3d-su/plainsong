@@ -323,7 +323,7 @@ public enum WorkspaceNoFollowFileWriter {
         write(.bytes(data), to: location, expecting: expectation, hooks: hooks)
     }
 
-    private static func write(
+    static func write(
         _ source: WorkspaceAnchoredFileSystem.WriteSource,
         to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation,

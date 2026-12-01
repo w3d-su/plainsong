@@ -433,13 +433,15 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func fileContentsMatch(descriptor: Int32, bytes: Data) throws -> Bool {
-        try bytes.withUnsafeBytes { expected in
-            let length = try readFileChunks(descriptor: descriptor) { chunk, offset in
-                guard offset <= expected.count - chunk.count else { return false }
-                return memcmp(expected.baseAddress! + offset, chunk.baseAddress!, chunk.count) == 0
-            }
-            return length == expected.count
+        try bytes.withUnsafeBytes { try fileContentsMatch(descriptor: descriptor, expected: $0) }
+    }
+
+    static func fileContentsMatch(descriptor: Int32, expected: UnsafeRawBufferPointer) throws -> Bool {
+        let length = try readFileChunks(descriptor: descriptor) { chunk, offset in
+            guard offset <= expected.count - chunk.count else { return false }
+            return memcmp(expected.baseAddress! + offset, chunk.baseAddress!, chunk.count) == 0
         }
+        return length == expected.count
     }
 
     private static func readFileChunks(
