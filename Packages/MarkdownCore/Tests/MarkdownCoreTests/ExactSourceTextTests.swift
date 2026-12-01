@@ -29,6 +29,30 @@ final class ExactSourceTextTests: XCTestCase {
         XCTAssertNil(ExactSourceText.nativeCopy(of: trailing))
     }
 
+    func testLargeASCIIAndUnicodeAtBulkCopyBoundaries() throws {
+        let ascii = Array(repeating: UInt16(0x7F), count: 16389)
+        for offset in [0, 7, 8, 8191, 8192, 16384, 16388] {
+            for unit: UInt16 in [0, 0x80, 0x4E2D, 0xD800] {
+                var units = ascii
+                units[offset] = unit
+                try Self.assertNativeCopy(of: Self.storageString(units), matches: units)
+            }
+        }
+    }
+
+    func testBulkStorageComparisonReadsEveryCodeUnit() {
+        let prefix = String(repeating: "文", count: 4095)
+        let text = prefix + "🧪\0e\u{301}" + prefix
+        let storage = NSMutableString(string: text)
+        XCTAssertTrue(ExactSourceText.matches(storage: storage, source: text))
+        for offset in [0, 4095, 4096, 4097, storage.length - 1] {
+            let changed = NSMutableString(string: text)
+            changed.replaceCharacters(in: NSRange(location: offset, length: 1), with: "x")
+            XCTAssertFalse(ExactSourceText.matches(storage: changed, source: text))
+        }
+        XCTAssertFalse(ExactSourceText.matches(storage: storage, source: text.precomposedStringWithCanonicalMapping))
+    }
+
     func testNativeCopyMatchesEveryRandomUTF16SequenceOrRefusesAnUnpairedSurrogate() throws {
         // Encoding boundaries, CJK, a valid pair and both lone halves, including at the ends.
         let pool: [[UInt16]] = [

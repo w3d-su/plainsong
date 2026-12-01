@@ -1,6 +1,6 @@
+import AppKit
 import Darwin
 import EditorKit
-import Foundation
 import MarkdownCore
 import WorkspaceKit
 
@@ -252,6 +252,11 @@ private func appendEditorImageAsset(
     state: inout EditorImageAssetPlacementState
 ) throws {
     switch asset {
+    case let .tiff(data):
+        guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else {
+            throw WorkspaceImageAssetStoreError.unsupportedImageType("image.tiff")
+        }
+        try appendEditorImageAsset(.data(png, suggestedFilename: "image.png"), context: context, state: &state)
     case let .data(data, suggestedFilename):
         try validateEditorImageData(data, suggestedFilename: suggestedFilename)
         try appendCreatedEditorImageAsset(

@@ -601,6 +601,10 @@ open construct retries past where it closes. Definitions, footnotes and document
 not parse render whole, with no segment pass while that holds; ESM after an import merges
 segments (`docs/decisions/2026-10-24-preview-segmented-render.md`).
 
+For segmented Markdown with ordinary blocks, the bridge parses and patches the changed
+range and shifts the retained suffix's source lines after insertions or deletions.
+See `docs/decisions/2026-12-01-preview-markdown-dom.md`.
+
 Each segment or whole render typesets equal plain-text formulas once per display mode.
 The bridge carries the serialized KaTeX fragments separately and keeps a live formula's
 children when its complete markup matches. Source positions belong to each occurrence.

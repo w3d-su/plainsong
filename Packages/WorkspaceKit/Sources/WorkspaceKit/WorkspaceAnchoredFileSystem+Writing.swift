@@ -405,7 +405,11 @@ extension WorkspaceAnchoredFileSystem {
             try validatePreparedContent(context.prepared)
             context.hooks.emit(.postflight)
             let finalMetadata = try finalCommittedMetadata(context: context)
-            return durable(metadata: finalMetadata, cleanupState: .none)
+            return durable(
+                metadata: finalMetadata,
+                cleanupState: .none,
+                sha256Digest: context.prepared.expectedSHA256Digest
+            )
         } catch {
             return rollbackMissingWrite(
                 reason: normalizedError(error),

@@ -139,6 +139,8 @@ public struct WorkspaceDirectoryScanner: Sendable {
             throw WorkspaceDirectoryScannerError.cannotEnumerate(root)
         }
 
+        let resourceKeys = Set(keys)
+        let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(root.path(percentEncoded: false))
         var entries: [WorkspaceFileSnapshot.Entry] = []
         for case let url as URL in enumerator {
             try Task.checkCancellation()
@@ -146,7 +148,7 @@ public struct WorkspaceDirectoryScanner: Sendable {
             try Task.checkCancellation()
             let values: URLResourceValues
             do {
-                values = try url.resourceValues(forKeys: Set(keys))
+                values = try url.resourceValues(forKeys: resourceKeys)
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
                 // Removed after the enumerator listed it (see the inspection below).
                 continue
@@ -161,7 +163,7 @@ public struct WorkspaceDirectoryScanner: Sendable {
 
             let relativePath = Self.relativePath(
                 for: url,
-                root: root,
+                rootPath: rootPath,
                 preservesLiteralEntrySpelling: preservesLiteralEntrySpelling
             )
             guard !relativePath.isEmpty else { continue }
@@ -210,9 +212,17 @@ public struct WorkspaceDirectoryScanner: Sendable {
     ) -> String {
         // Strip only separator syntax; unlike `standardizedFileURL`, this preserves every
         // Unicode code unit in the root and entry names.
-        let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(
-            root.path(percentEncoded: false)
+        relativePath(
+            for: url, rootPath: WorkspaceRootContainment.normalizedDirectoryPath(root.path(percentEncoded: false)),
+            preservesLiteralEntrySpelling: preservesLiteralEntrySpelling
         )
+    }
+
+    private static func relativePath(
+        for url: URL,
+        rootPath: String,
+        preservesLiteralEntrySpelling: Bool
+    ) -> String {
         let filePath = WorkspaceRootContainment.normalizedDirectoryPath(
             (preservesLiteralEntrySpelling ? url : url.standardizedFileURL)
                 .path(percentEncoded: false)

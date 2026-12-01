@@ -11,7 +11,7 @@ trap 'rm -rf "$probe_build"' EXIT
 bundle="$probe_build/PlainsongExportRootProbe.app"
 mkdir -p "$bundle/Contents/MacOS"
 objects=()
-for module in WorkspaceKit WorkspaceCore MarkdownCore Yams CYaml; do
+for module in WorkspaceKit WorkspaceCore MarkdownCore SourceTextBuffers Yams CYaml; do
     if [[ -f "$build_path/$module.o" ]]; then
         objects+=("$build_path/$module.o")
     else
@@ -26,6 +26,7 @@ for module in WorkspaceKit WorkspaceCore MarkdownCore Yams CYaml; do
     fi
 done
 swiftc -I "$build_path" -I "$build_path/Modules" \
+    -I "$repository/Packages/MarkdownCore/Sources/SourceTextBuffers/include" \
     -I "$package/.build/checkouts/Yams/Sources/CYaml/include" \
     "$repository/App/AppState+ExportAppPrivateRoot.swift" \
     "$repository/Scripts/export-sandbox-root-probe/ExportSandboxRootProbe.swift" \

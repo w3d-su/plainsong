@@ -78,11 +78,15 @@ extension PreviewController {
         while DispatchTime.now().uptimeNanoseconds &- start < timeoutNanoseconds {
             try checkExportAlive()
             try Task.checkCancellation()
-            var measured = try await measureExportContentSize()
-            measured.width = max(measured.width, layoutWidth)
-            webView.frame = CGRect(origin: .zero, size: measured)
-            webView.layoutExportCapture()
-            let remeasured = try await measureExportContentSize()
+            var remeasured = try await measureExportContentSize()
+            let target = CGRect(origin: .zero, size: CGSize(
+                width: max(remeasured.width, layoutWidth), height: remeasured.height
+            ))
+            if webView.frame != target {
+                webView.frame = target
+                webView.layoutExportCapture()
+                remeasured = try await measureExportContentSize()
+            }
             if let previous,
                sizesMatch(previous, remeasured),
                sizesMatch(webView.bounds.size, remeasured)
@@ -160,11 +164,44 @@ extension PreviewController {
     /// stop in `docs/export-gates.md`), so the caller fails typed when a planned break
     /// would land strictly inside one.
     func measureUnsplittableSpans() async throws -> ExportSpanMeasurementResult {
+        try await withSpanMeasurement { $0 }
+    }
+
+    func measurePagePlan(geometry: CGSize, pageAspect: CGFloat?) async throws -> (ExportPDFPagePlanner.Plan, CGFloat) {
+        try await withSpanMeasurement { measured in
+            try Task.checkCancellation()
+            let plan = try ExportPDFPagePlanner.plan(
+                contentSize: geometry,
+                baselineWidth: min(geometry.width, max(measured.baselineWidth, 1)),
+                unsplittable: measured.spans, widthExtents: measured.wide, targetAspect: pageAspect,
+                paintedBottom: measured.paintedBottom, bottomInset: measured.bottomInset
+            )
+            for page in plan.pages.dropLast() {
+                if let offender = measured.offenders.first(where: {
+                    $0.minY + 0.5 < page.rect.maxY && page.rect.maxY < $0.maxY - 0.5
+                }) {
+                    throw ExportPDFCaptureError.breakCrossesPositionedContent("\(offender.tag).\(offender.className)")
+                }
+            }
+            return (plan, measured.paintedBottom)
+        }
+    }
+
+    private func withSpanMeasurement<Result: Sendable>(
+        _ transform: @escaping @Sendable (ExportSpanMeasurementResult) throws -> Result
+    ) async throws -> Result {
         let script = PreviewController.measureUnsplittableSpansScript
-        guard let json = try await evaluateExportJavaScript(script, label: "unsplittable spans") as? String,
-              let data = json.data(using: .utf8)
-        else { throw ExportPDFCaptureError.geometryUnstable }
-        return try await decodeSpanMeasurement(data)
+        guard let json = try await evaluateExportJavaScript(script, label: "unsplittable spans") as? String else {
+            throw ExportPDFCaptureError.geometryUnstable
+        }
+        let task = Task.detached(priority: .userInitiated) {
+            try transform(Self.decodeSpanMeasurement(Data(json.utf8)))
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     /// The unsplittable-span walker, kept as a constant so `measureUnsplittableSpans`
@@ -228,7 +265,8 @@ extension PreviewController {
       };
       const pushRect = (rect, clipRight) => {
         if (rect.height <= 0) return;
-        spans.push(rect.top + window.scrollY, rect.bottom + window.scrollY);
+        const top = rect.top + window.scrollY, bottom = rect.bottom + window.scrollY;
+        if (top !== spans[spans.length - 2] || bottom !== spans[spans.length - 1]) spans.push(top, bottom);
         pushWide(rect, clipRight);
       };
       for (const el of atomics) {
@@ -282,53 +320,46 @@ extension PreviewController {
     /// Decoding and flattening the span payload is pure `Data` work, so it runs off the
     /// main actor; WebKit evaluation stays on main. Cancellation is forwarded into the
     /// worker, mirroring `joinAndReparse`.
-    private func decodeSpanMeasurement(
+    private nonisolated static func decodeSpanMeasurement(
         _ data: Data
-    ) async throws -> ExportSpanMeasurementResult {
-        let task = Task.detached(priority: .userInitiated) { () throws -> ExportSpanMeasurementResult in
-            try Task.checkCancellation()
-            guard let measurement = try? JSONDecoder().decode(ExportSpanMeasurement.self, from: data) else {
-                throw ExportPDFCaptureError.geometryUnstable
-            }
-            guard measurement.spans.count % 2 == 0, measurement.wide.count % 3 == 0 else {
-                throw ExportPDFCaptureError.geometryUnstable
-            }
-            var spans: [ExportPDFPagePlanner.Span] = []
-            spans.reserveCapacity(measurement.spans.count / 2)
-            for index in stride(from: 0, to: measurement.spans.count, by: 2) {
-                let minY = measurement.spans[index]
-                let maxY = measurement.spans[index + 1]
-                guard minY.isFinite, maxY.isFinite, maxY > minY else { continue }
-                spans.append(ExportPDFPagePlanner.Span(minY: minY, maxY: maxY))
-            }
-            var wide: [ExportPDFPagePlanner.WidthExtent] = []
-            wide.reserveCapacity(measurement.wide.count / 3)
-            for index in stride(from: 0, to: measurement.wide.count, by: 3) {
-                let minY = measurement.wide[index]
-                let maxY = measurement.wide[index + 1]
-                let maxX = measurement.wide[index + 2]
-                guard minY.isFinite, maxY.isFinite, maxX.isFinite, maxY > minY, maxX > 0 else { continue }
-                wide.append(ExportPDFPagePlanner.WidthExtent(minY: minY, maxY: maxY, maxX: maxX))
-            }
-            guard measurement.baselineWidth.isFinite,
-                  measurement.paintedBottom.isFinite, measurement.bottomInset.isFinite
-            else {
-                throw ExportPDFCaptureError.geometryUnstable
-            }
-            return ExportSpanMeasurementResult(
-                spans: spans,
-                offenders: measurement.offenders,
-                wide: wide,
-                baselineWidth: measurement.baselineWidth,
-                paintedBottom: measurement.paintedBottom,
-                bottomInset: measurement.bottomInset
-            )
+    ) throws -> ExportSpanMeasurementResult {
+        try Task.checkCancellation()
+        guard let measurement = try? JSONDecoder().decode(ExportSpanMeasurement.self, from: data) else {
+            throw ExportPDFCaptureError.geometryUnstable
         }
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            task.cancel()
+        guard measurement.spans.count % 2 == 0, measurement.wide.count % 3 == 0 else {
+            throw ExportPDFCaptureError.geometryUnstable
         }
+        var spans: [ExportPDFPagePlanner.Span] = []
+        spans.reserveCapacity(measurement.spans.count / 2)
+        for index in stride(from: 0, to: measurement.spans.count, by: 2) {
+            let minY = measurement.spans[index]
+            let maxY = measurement.spans[index + 1]
+            guard minY.isFinite, maxY.isFinite, maxY > minY else { continue }
+            spans.append(ExportPDFPagePlanner.Span(minY: minY, maxY: maxY))
+        }
+        var wide: [ExportPDFPagePlanner.WidthExtent] = []
+        wide.reserveCapacity(measurement.wide.count / 3)
+        for index in stride(from: 0, to: measurement.wide.count, by: 3) {
+            let minY = measurement.wide[index]
+            let maxY = measurement.wide[index + 1]
+            let maxX = measurement.wide[index + 2]
+            guard minY.isFinite, maxY.isFinite, maxX.isFinite, maxY > minY, maxX > 0 else { continue }
+            wide.append(ExportPDFPagePlanner.WidthExtent(minY: minY, maxY: maxY, maxX: maxX))
+        }
+        guard measurement.baselineWidth.isFinite,
+              measurement.paintedBottom.isFinite, measurement.bottomInset.isFinite
+        else {
+            throw ExportPDFCaptureError.geometryUnstable
+        }
+        return ExportSpanMeasurementResult(
+            spans: spans,
+            offenders: measurement.offenders,
+            wide: wide,
+            baselineWidth: measurement.baselineWidth,
+            paintedBottom: measurement.paintedBottom,
+            bottomInset: measurement.bottomInset
+        )
     }
 
     func evaluateExportJavaScript(_ script: String, label: String) async throws -> Any? {

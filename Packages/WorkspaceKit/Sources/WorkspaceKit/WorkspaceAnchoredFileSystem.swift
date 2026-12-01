@@ -125,20 +125,17 @@ enum WorkspaceLiteralFileURL {
         precondition(path.hasLeadingPathSeparator, "Filesystem URL paths must be absolute")
         precondition(!path.utf8.contains(0), "Filesystem URL paths may not contain NUL")
 
-        let encodedPath = path.utf8.map { byte -> String in
-            switch byte {
-            case 0x2D, 0x2E, 0x2F, 0x30 ... 0x39, 0x41 ... 0x5A, 0x5F, 0x61 ... 0x7A, 0x7E:
-                String(UnicodeScalar(byte))
-            default:
-                String(format: "%%%02X", byte)
-            }
-        }.joined()
+        let encodedPath = path.addingPercentEncoding(withAllowedCharacters: literalPathCharacters)!
         let directorySuffix = isDirectory && path != "/" && !path.hasTrailingPathSeparator ? "/" : ""
         guard let url = URL(string: "file://\(encodedPath)\(directorySuffix)") else {
             preconditionFailure("Validated filesystem path could not form a lexical file URL")
         }
         return url
     }
+
+    private static let literalPathCharacters = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/"
+    )
 
     static func parentPath(of path: String) throws -> String {
         guard path.hasLeadingPathSeparator else {
@@ -253,13 +250,16 @@ public struct WorkspaceNotCommittedFileWrite: Sendable, Equatable {
 public struct WorkspaceDurableFileWrite: Sendable, Equatable {
     public let metadata: WorkspaceCoherentFileMetadata
     public let cleanupState: WorkspaceFileWriteArtifactState
+    public let sha256Digest: String?
 
     public init(
         metadata: WorkspaceCoherentFileMetadata,
-        cleanupState: WorkspaceFileWriteArtifactState
+        cleanupState: WorkspaceFileWriteArtifactState,
+        sha256Digest: String? = nil
     ) {
         self.metadata = metadata
         self.cleanupState = cleanupState
+        self.sha256Digest = sha256Digest
     }
 }
 

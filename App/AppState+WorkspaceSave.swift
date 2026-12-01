@@ -66,8 +66,6 @@ extension AppState {
         defer { endSynchronousSave() }
 
         let text = session.text
-        // One digest for the binding, the indeterminate-write context and the disk-hash record.
-        let textDigest = Self.contentHash(text)
         if hasConflictingPhysicalSessionOwnership(
             writeContext.expectedIdentity,
             excluding: session
@@ -75,14 +73,15 @@ extension AppState {
             throw AppStateError.duplicateSessionOwnership(url)
         }
         let destination = writeContext.location.fileURL
-        let outcome = try performAnchoredFileSave(
+        let cleanupResult: WorkspaceDurableFileWrite?
+        let textDigest: String
+        switch try performAnchoredFileSave(
             text: text,
             at: writeContext.location,
             expecting: writeContext.expectation
-        )
-        let cleanupResult: WorkspaceDurableFileWrite?
-        switch outcome {
+        ) {
         case let .committedAndDurable(result):
+            textDigest = result.sha256Digest ?? Self.contentHash(text)
             cleanupResult = result.cleanupState == .none ? nil : result
             indeterminateSessionWrites[sessionIdentity] = nil
             indeterminateSessionWriteContexts[sessionIdentity] = nil
@@ -109,7 +108,7 @@ extension AppState {
             indeterminateSessionWrites[sessionIdentity] = result
             indeterminateSessionWriteContexts[sessionIdentity] = IndeterminateSessionWriteContext(
                 location: writeContext.location,
-                preparedSHA256Digest: textDigest
+                preparedSHA256Digest: Self.contentHash(text)
             )
             cancelAutosave(for: session)
             refreshIndeterminateFileWriteReconciliation(for: session)

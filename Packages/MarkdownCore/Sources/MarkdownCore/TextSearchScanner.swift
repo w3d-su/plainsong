@@ -68,6 +68,7 @@ struct TextSearchScanner {
             instrumentation: instrumentation
         )
         literalMatches = TextSearchLiteralCursor(
+            text: text,
             storage: storage,
             pattern: query.pattern,
             caseSensitive: caseSensitive,

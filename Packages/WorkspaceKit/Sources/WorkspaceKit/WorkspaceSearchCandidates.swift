@@ -39,8 +39,8 @@ enum WorkspaceSearchCandidatePlanner {
         var hardIgnoredItems: [WorkspaceSearchCandidatePlanItem] = []
         var seenCandidatePathKeys: Set<WorkspacePathByteKey> = []
 
-        for entry in entries {
-            switch try classify(entry, request: request) {
+        for classification in try await classifyEntries(entries, request: request) {
+            switch classification {
             case let .invalid(item):
                 invalidItems.append(item)
             case let .hardIgnored(item):
@@ -80,6 +80,29 @@ enum WorkspaceSearchCandidatePlanner {
                 }
             }
         )
+    }
+
+    private static func classifyEntries(
+        _ entries: [WorkspaceFileSnapshot.Entry], request: WorkspaceSearchRequest
+    ) async throws -> [WorkspaceSearchCandidateClassification] {
+        let workers = min(4, request.limits.maximumConcurrentReads)
+        guard entries.count >= 64, workers > 1 else {
+            return try entries.map { try classify($0, request: request) }
+        }
+        let batchSize = (entries.count + workers - 1) / workers
+        return try await withThrowingTaskGroup(of: (Int, [WorkspaceSearchCandidateClassification]).self) { group in
+            for start in stride(from: 0, to: entries.count, by: batchSize) {
+                let slice = entries[start ..< min(start + batchSize, entries.count)]
+                group.addTask {
+                    try (start / batchSize, slice.map { try classify($0, request: request) })
+                }
+            }
+            var batches = Array(repeating: [WorkspaceSearchCandidateClassification](), count: workers)
+            for try await (index, batch) in group {
+                batches[index] = batch
+            }
+            return batches.flatMap { $0 }
+        }
     }
 
     private static func classify(

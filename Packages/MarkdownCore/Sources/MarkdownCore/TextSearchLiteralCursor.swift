@@ -1,8 +1,10 @@
 import Foundation
+import SourceTextBuffers
 
 enum TextSearchASCIIFastPath {
     static func supports(text: String, pattern: String, caseSensitive: Bool) -> Bool {
         guard pattern.utf8.allSatisfy({ $0 < 0x80 }) else { return false }
+        if text.utf8.count == text.utf16.count { return true }
         return text.unicodeScalars.allSatisfy { scalar in
             scalar.value < 0x80 || isTransparentSymbol(scalar, caseSensitive: caseSensitive)
         }
@@ -42,6 +44,7 @@ struct TextSearchLiteralCursor {
     private var backend: Backend
 
     init(
+        text: String,
         storage: NSString,
         pattern: String,
         caseSensitive: Bool,
@@ -55,6 +58,7 @@ struct TextSearchLiteralCursor {
         if useASCIIFastPath {
             backend = .ascii(
                 TextSearchASCIILiteralCursor(
+                    asciiSource: text.utf8.count == storage.length ? text : nil,
                     storage: storage,
                     pattern: pattern,
                     caseSensitive: caseSensitive,
@@ -86,6 +90,7 @@ struct TextSearchLiteralCursor {
 }
 
 private struct TextSearchASCIILiteralCursor {
+    let asciiSource: String?
     let storage: NSString
     let pattern: [UInt16]
     let prefixTable: [Int]
@@ -97,12 +102,14 @@ private struct TextSearchASCIILiteralCursor {
     private var matchedLength = 0
 
     init(
+        asciiSource: String?,
         storage: NSString,
         pattern: String,
         caseSensitive: Bool,
         wholeWord: Bool,
         instrumentation: TextSearchInstrumentation?
     ) {
+        self.asciiSource = asciiSource
         self.storage = storage
         self.caseSensitive = caseSensitive
         self.wholeWord = wholeWord
@@ -115,6 +122,11 @@ private struct TextSearchASCIILiteralCursor {
     mutating func next(minimumLocation: Int) -> NSRange? {
         guard !pattern.isEmpty else { return nil }
 
+        if let asciiSource, let result = asciiSource.utf8.withContiguousStorageIfAvailable({
+            nextASCII(in: $0, minimumLocation: minimumLocation)
+        }) {
+            return result
+        }
         var unitsVisited = 0
         while sourceLocation < storage.length {
             let sourceUnit = Self.fold(
@@ -143,6 +155,24 @@ private struct TextSearchASCIILiteralCursor {
         }
 
         instrumentation?.recordLiteralVisit(sourceLength: unitsVisited, keyLength: unitsVisited)
+        return nil
+    }
+
+    private mutating func nextASCII(in bytes: UnsafeBufferPointer<UInt8>, minimumLocation: Int) -> NSRange? {
+        let initialLocation = sourceLocation
+        defer {
+            let visited = sourceLocation - initialLocation
+            instrumentation?.recordLiteralVisit(sourceLength: visited, keyLength: visited)
+        }
+        while sourceLocation < bytes.count {
+            let location = plainsong_next_ascii_match(
+                bytes.baseAddress, bytes.count, pattern, pattern.count, prefixTable, caseSensitive,
+                &sourceLocation, &matchedLength
+            )
+            guard location >= 0 else { break }
+            let match = NSRange(location: location, length: pattern.count)
+            if location >= minimumLocation, isEligible(match) { return match }
+        }
         return nil
     }
 

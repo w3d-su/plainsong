@@ -2,6 +2,7 @@ import Foundation
 
 public enum EditorImageAsset: Equatable, Sendable {
     case data(Data, suggestedFilename: String)
+    case tiff(Data)
     case file(URL)
 }
 

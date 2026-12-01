@@ -15,6 +15,7 @@ import {
 } from "./code-highlight";
 import { rewriteImageSources } from "./image-rewrite";
 import { scrollPreviewAnchor } from "./heading-anchors";
+import { patchMarkdownSegments } from "./markdown-dom";
 import {
   patchPreviewRoot,
   rerenderVisibleMermaidBlocks,
@@ -24,7 +25,7 @@ import { MermaidRenderCoordinator } from "./mermaid-renderer";
 import { mdxErrorDetails } from "./mdx-error";
 import { PreviewMathSlots } from "./math-fragments";
 import { PreviewScrollIndex } from "./scroll-index";
-import { SegmentedRenderer } from "./segmented-render";
+import { type MarkdownDOMSegment, type PreviewRender, SegmentedRenderer } from "./segmented-render";
 
 export { PROTOCOL_VERSION } from "./bridge";
 
@@ -65,6 +66,8 @@ const scrollAnchorOffset = 12;
 // the last rendered document only, so a change of file kind starts a new one rather than
 // keeping the other kind's last document alive.
 let renderer: SegmentedRenderer | undefined;
+let displayedSegments: MarkdownDOMSegment[] | undefined;
+let displayedAllowRemoteImages = false;
 const mermaid = new LazyMermaid(() => loadMermaidScript(document));
 const mermaidRenderer = new MermaidRenderCoordinator(mermaid.render, mermaid.initialize);
 const systemColorScheme: Pick<MediaQueryList, "matches"> & Partial<Pick<MediaQueryList, "addEventListener">> =
@@ -174,6 +177,7 @@ async function receive(message: BridgeMessage): Promise<void> {
         message.payload.allowRemoteImages,
       );
       rewriteImageSources(previewRoot, currentBaseDir, currentAllowRemoteImages, currentAssetRootID);
+      displayedAllowRemoteImages = currentAllowRemoteImages;
       if (themeChanged) {
         await rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer);
       }
@@ -213,11 +217,11 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
   latestRenderID = payload.renderID;
   applyPreviewSettings(payload.theme, payload.allowRemoteImages);
 
-  let html: string;
+  let next: PreviewRender;
   const slots = new PreviewMathSlots();
   try {
     if (renderer?.fileKind !== payload.fileKind) renderer = new SegmentedRenderer(payload.fileKind);
-    html = await renderer.render(payload.text, slots);
+    next = await renderer.renderPreview(payload.text, slots);
   } catch (error) {
     if (payload.fileKind !== "mdx") throw error;
     if (payload.renderID < latestRenderID) return;
@@ -236,21 +240,38 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
 
   if (payload.renderID < latestRenderID) return;
 
-  const nextRoot = parsingDocument.createElement("main");
-  nextRoot.id = "preview-root";
-  nextRoot.innerHTML = html;
   // Not `payload.allowRemoteImages`: a `setTheme` received while the pipeline was suspended
   // carries the newer setting.
-  rewriteImageSources(nextRoot, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
+  const parse = (html: string) => {
+    const nextRoot = parsingDocument.createElement("main");
+    nextRoot.id = "preview-root";
+    nextRoot.innerHTML = html;
+    rewriteImageSources(nextRoot, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
+    return nextRoot;
+  };
 
   clearMdxErrorBanner();
-  const mermaidPatch = patchPreviewRoot(previewRoot, nextRoot, mermaidRenderer, slots);
+  const patched = displayedSegments && next.segments && currentBaseDir === payload.baseDir &&
+    currentAssetRootID === payload.assetRootID && displayedAllowRemoteImages === currentAllowRemoteImages &&
+    patchMarkdownSegments(previewRoot, displayedSegments, next.segments, parse);
+  let mermaidPatch: Promise<void> | undefined;
+  if (next.segments && !previewRoot.hasChildNodes()) {
+    const template = parsingDocument.createElement("template");
+    template.innerHTML = next.html;
+    rewriteImageSources(template.content, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
+    highlightCodeBlocks(template.content);
+    previewRoot.appendChild(template.content);
+  } else {
+    if (!patched) mermaidPatch = patchPreviewRoot(previewRoot, parse(next.html), mermaidRenderer, slots);
+    highlightCodeBlocks(previewRoot);
+  }
+  displayedSegments = next.segments;
+  displayedAllowRemoteImages = currentAllowRemoteImages;
   // The checkbox provenance changes with the DOM, before asynchronous diagrams settle.
   currentRenderedID = payload.renderID;
   currentRenderedVersion = payload.version;
   currentBaseDir = payload.baseDir;
   currentAssetRootID = payload.assetRootID;
-  highlightCodeBlocks(previewRoot);
   await mermaidPatch;
   if (payload.renderID < latestRenderID) return;
 

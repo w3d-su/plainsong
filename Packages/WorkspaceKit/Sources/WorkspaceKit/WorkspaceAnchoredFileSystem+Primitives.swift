@@ -425,6 +425,26 @@ extension WorkspaceAnchoredFileSystem {
 
     static func sha256Digest(descriptor: Int32) throws -> String {
         var hasher = SHA256()
+        _ = try readFileChunks(descriptor: descriptor) { chunk, _ in
+            hasher.update(bufferPointer: chunk)
+            return true
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func fileContentsMatch(descriptor: Int32, bytes: Data) throws -> Bool {
+        try bytes.withUnsafeBytes { expected in
+            let length = try readFileChunks(descriptor: descriptor) { chunk, offset in
+                guard offset <= expected.count - chunk.count else { return false }
+                return memcmp(expected.baseAddress! + offset, chunk.baseAddress!, chunk.count) == 0
+            }
+            return length == expected.count
+        }
+    }
+
+    private static func readFileChunks(
+        descriptor: Int32, visit: (UnsafeRawBufferPointer, Int) -> Bool
+    ) throws -> Int? {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         var offset: off_t = 0
         while true {
@@ -441,12 +461,12 @@ extension WorkspaceAnchoredFileSystem {
                 }
                 throw WorkspaceAnchoredFileSystemError.unreadable
             }
-            buffer.withUnsafeBytes {
-                hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0.prefix(count)))
-            }
+            let matches = buffer
+                .withUnsafeBytes { visit(UnsafeRawBufferPointer(rebasing: $0.prefix(count)), Int(offset)) }
+            if !matches { return nil }
             offset += off_t(count)
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return Int(offset)
     }
 
     static func checkCancellation() throws {

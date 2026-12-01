@@ -1,0 +1,60 @@
+# Daily editing latency on macOS and iOS
+
+These ten scenarios follow the original audit's priority order. It weighs how often an editor encounters each operation and how long it interrupts work. Frequency is an estimate. Measurements come from the same M1 Pro and local working tree based on `d9851d6c`, including the existing uncommitted changes. Native tests used Debug builds. The preview probe used the bundled JavaScript in fresh offscreen WebViews.
+
+## Results
+
+Times are milliseconds unless marked otherwise. Each row gives the interval its probe actually observes.
+
+| Rank | User action and measured interval | Before → after | What changed |
+| ---: | --- | --- | --- |
+| 1 | Edit a word or insert a paragraph in the middle of a 1 MiB split preview, bridge submission to matching `renderComplete` | Word **168.3 → 15.6**, paragraph **313.5 → 29.1** | Local DOM patches reuse unchanged paragraphs. Six samples per edit and build. Repeating on the final bundle gave 15.3 and 28.2. The editor's 150 ms debounce precedes this interval. |
+| 2 | First render of a 1 MiB Markdown document in a fresh preview | **1,382 → 1,267** | An empty preview root receives the prepared Markdown fragment directly. Two observations per build, in baseline/updated/updated/baseline order. This baseline already includes the edit optimization in row 1. |
+| 3 | Paste a TIFF-only image, time spent on the main thread obtaining the image | 1440p **40.26 → 0.22**, 4K **108.96 → 0.32** | Read TIFF metadata during paste and encode PNG during background placement. Five samples per size. The placement test also compares the resulting PNG with the reference image. |
+| 4 | Finish a default smart-case workspace search over 2,000 files | **983 → 685** | Classify candidates in bounded batches, reuse root components and reduce repeated path and literal scans. Three service-completion samples. Results can appear before completion. |
+| 5 | Write a modified local document through the durable-save path | 1 MiB **22.34 → 10.40**, 10 MiB **152.70 → 69.23**, 988 bytes **4.36 → 4.95** | Reuse the digest of the bytes being saved and verify the staged file against those bytes. The synchronized write, identity checks and recovery still run. Fourteen samples per size and build, reversing build order in the second set. |
+| 6 | Finish an in-document find on 1 MiB, including the production 150 ms debounce | Zero matches **233 → 169**, one **235 → 182**, dense **363 → 303** | Scan contiguous ASCII using the existing literal-match prefix table. The dense query retained 10,000 matches and reported truncation on both builds. Three samples per query. |
+| 7 | Refresh a file tree containing 800 articles and 4,000 dependency files | Default **243 → 226**, show all **1,593 → 1,382** | Reuse root normalization and scanner metadata keys. Five scans per mode after warm-up, with alternating mode order. The snapshots contained 818 and 4,836 entries on both builds. |
+| 8 | Handle the first keystroke on 1 MiB after pauses of 0.9, 1.2 and 2 seconds | **17.93 → 14.38**, **19.40 → 16.16**, **18.06 → 11.04** | Bulk-copy ASCII from native text storage. Mixed-script text retains lossless conversion and invalid-surrogate checks. Three first keys per pause. The corresponding median instruction counts fell from 51.03 / 51.77 / 50.46 million to 40.22 / 40.34 / 31.33 million. |
+| 9 | Type while exporting 1 MiB of Markdown, event-to-update p95 | HTML **20.61 → 16.17**, PDF **19.48 → 17.68** | Move UTF-8 conversion and PDF page planning into the background span-decoding task. Skip redundant geometry reads for an unchanged frame. Main-thread stalls persist. |
+| 10 | iOS Replace All synchronous command, two matches in a large draft | 1 MiB **71.27 → 14.07**, 4 MiB **259.31 → 45.50** | Reuse literal ASCII search, compare native storage in chunks and recheck edit authorization after a reentrant hook. Two recorded repetitions after warm-up on the same iPhone 17 Pro simulator. |
+
+## Native file switching and iOS editing
+
+The macOS sidebar baseline had one observation each for English (43.60 ms) and Traditional Chinese (54.06 ms). The final measurements were 106.71, 173.75, 40.80 and 68.28 ms for English and 41.90, 133.91, 55.03 and 57.31 ms for Chinese. These samples do not establish a faster sidebar switch. Each test checked the target, the first accepted edit and its saved contents. The cold preview result in row 2 uses a separate timer.
+
+On the iOS simulator, the 4 MiB search phase for two matches fell from about 170 ms to 19.5 ms. At 10,000 matches, the complete synchronous command took 84.15 → 32.15 ms on 1 MiB and 269.08 → 72.57 ms on 4 MiB. Keyboard and display latency on physical devices remain unmeasured.
+
+## Export and input
+
+The opt-in `testTypingStaysIsolatedFromActiveHTMLAndPDFExport` alternates export and no-export typing arms and checks document-revision fences. The two-round Debug smoke test also records two complete warm exports per product without typing. Most of the PDF baseline was recorded under much higher system load than the final run. Wall-time and maximum-stall differences cannot isolate the effect of the patch.
+
+| Metric on the 1 MiB fixture | HTML before → after | PDF before → after |
+| --- | ---: | ---: |
+| Mean warm export, seconds | 2.052 → 1.978 | 33.515 → 21.157 |
+| Keystroke event-to-update during export, median ms | 7.41 → 6.93 | 9.51 → 7.72 |
+| Longest main-thread busy slice during warm export, ms | 65.3 → 73.4 | 152.4 → 145.5 |
+| Reported system load across typing arms | 16.89–19.43 → 18.48–21.16 | 21.41–274.15 → 10.20–10.87 |
+
+Both products passed the document-change fence in both rounds. Both products reported `G1 FAIL` and `G2 FAIL` on both builds. Smoke mode records those results while allowing the XCTest to complete. The remaining stalls matter even though median user input improved. In a separate three-sample production HTML export probe the median was 2,172 → 1,867 ms.
+
+## Interpretation and reproduction
+
+- A cold preview still takes over a second on the 1 MiB fixture. The native document-open and sidebar-switch probes stop when the hosted editor shows the source. Their timers have different start and end points from the WebView probe.
+- Saving 10 MiB still occupies the caller for about 69 ms. The paste optimization similarly moves expensive image conversion away from the main thread. It measures the time returned to the editor before link insertion.
+- With all files visible, tree refresh still takes over a second. The scan includes filesystem work and has a long tail. The search result above includes filesystem reads and candidate planning but excludes query debounce.
+- The initial split-preview comparison and raw samples are in `2026-12-01-split-preview-paragraph-edits.md`. `swift Scripts/measure-split-preview.swift` exercises the committed bundle. The second cold-render comparison used bundle SHA-256 `1da9dccd2a24cd2e6a063f50e428fa72085d237023cd55783ab219bc5f829f07` and `d80e1128c82661c97a9616a843d74742134e91e71559757cdbfb7f5ae78497b9`.
+- The [recorded measurements](../evidence/2026-12-01-daily-interaction-samples.txt) include the paired timings, retained match counts, export gate results and simulator phase timings. For the save probe, pool `paired-old` with `reverse-old` for the baseline and the two `new` runs for the updated median. The preview prime rows measure first render. The paste rows measure main-thread image extraction. Load and filesystem caches can vary between runs.
+
+The native comparisons use these test methods. Run one Xcode process at a time, with the macOS destination set to `platform=macOS,arch=arm64` and parallel testing disabled.
+
+| Scenario | Scheme and test | Additional environment |
+| --- | --- | --- |
+| Sidebar and direct open | `Plainsong` · `PerformanceTests/AppBackedEditorPerformanceTests/testLargeFileOpenToHostedDisplayAndFirstEdit` | `-test-iterations 3` for the repeated series |
+| TIFF-only paste | `Plainsong` · `PlainsongTests/AppStateTests/testTIFFOnlyPastePreservesPixelsAndPlacesPNG` | Default |
+| Workspace search | `Plainsong` · `PerformanceTests/WorkspaceSearchPerformanceTests/testTwoThousandFileWorkspaceSearchUnderDefaultSmartCaseStaysWithinBudget` | Default |
+| In-document find | `Plainsong` · `PerformanceTests/EditorFindPerformanceTests/testLargeFixtureFindQueryCompletionForZeroSparseAndDenseCases` | Default |
+| First key after idle | `Plainsong` · `PerformanceTests/AppBackedEditorPerformanceTests/testFirstKeystrokeAfterAnIdlePause` | `TEST_RUNNER_PLAINSONG_RUN_IDLE_KEYSTROKE_PROBE=1` and `TEST_RUNNER_PLAINSONG_IDLE_KEYSTROKE_REPETITIONS=3` |
+| HTML throughput | `Plainsong` · `PerformanceTests/ExportHTMLPerformanceTests/testProductionOffscreenExportTimeAndHostMemory` | `TEST_RUNNER_PLAINSONG_RUN_EXPORT_E9=1` |
+| Export typing | `Plainsong` · `PerformanceTests/AppBackedEditorPerformanceTests/testTypingStaysIsolatedFromActiveHTMLAndPDFExport` | `TEST_RUNNER_PLAINSONG_RUN_EXPORT_E9_TYPING=1` and `TEST_RUNNER_PLAINSONG_EXPORT_E9_SMOKE=1` |
+| Replace All | `PlainsongIOS` · `PlainsongIOSTests/IOSReplaceAllMainActorProbeTests` | `TEST_RUNNER_PROBE_REPS=2`, iPhone 17 Pro simulator, iOS 27 |

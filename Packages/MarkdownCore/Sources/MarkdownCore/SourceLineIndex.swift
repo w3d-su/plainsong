@@ -1,4 +1,5 @@
 import Foundation
+import SourceTextBuffers
 
 /// One-based source lines for scroll sync and the line-number gutter. Only `\n` starts a
 /// line, matching the preview's `data-line` numbering.
@@ -24,22 +25,18 @@ public struct SourceLineIndex: Equatable {
         let length = text.length
         let chunkLength = 16384
         var starts = [0]
-        var buffer = [unichar](repeating: 0, count: min(chunkLength, max(length, 1)))
-        buffer.withUnsafeMutableBufferPointer { buffer in
-            var location = 0
-            while location < length {
-                let count = min(buffer.count, length - location)
-                let start = buffer.baseAddress!
-                text.getCharacters(start, range: NSRange(location: location, length: count))
-                var unit = start
-                let end = start + count
-                while unit < end {
-                    if unit.pointee == 10 {
-                        starts.append(location + (unit - start) + 1)
-                    }
-                    unit += 1
+        let capacity = min(chunkLength, max(length, 1))
+        withUnsafeTemporaryAllocation(of: Int.self, capacity: capacity) { found in
+            withUnsafeTemporaryAllocation(of: unichar.self, capacity: capacity) { buffer in
+                var location = 0
+                while location < length {
+                    let count = min(buffer.count, length - location)
+                    let start = buffer.baseAddress!
+                    text.getCharacters(start, range: NSRange(location: location, length: count))
+                    let lines = plainsong_line_starts(start, count, location, found.baseAddress!)
+                    starts.append(contentsOf: UnsafeBufferPointer(start: found.baseAddress, count: lines))
+                    location += count
                 }
-                location += count
             }
         }
         lineStarts = starts

@@ -25,6 +25,11 @@ public enum WorkspaceRootContainment {
         guard !path.utf8.contains(0) else {
             throw WorkspaceRootContainmentError.traversal(path)
         }
+        if path.utf8.first != 46, path.utf8.last != 47, path.withCString({
+            strstr($0, "//") == nil && strstr($0, "/.") == nil
+        }) {
+            return path
+        }
 
         var components: [Substring] = []
         for component in path.splitOnPathSeparator(omittingEmptySubsequences: true) {

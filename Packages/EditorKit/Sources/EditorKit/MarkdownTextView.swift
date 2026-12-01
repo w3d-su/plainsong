@@ -374,10 +374,7 @@ struct MarkdownTextView: NSViewRepresentable {
         guard let textStorage = textStorage(of: textView) else {
             return false
         }
-        guard textStorage.length == candidate.utf16.count else {
-            return false
-        }
-        return ExactUTF16Text.matches(textStorage.string, candidate)
+        return ExactSourceText.matches(storage: textStorage.mutableString, source: candidate)
     }
 
     func applyEditorChrome(to textView: MarkdownSTTextView) {

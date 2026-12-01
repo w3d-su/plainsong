@@ -16,14 +16,21 @@ async function loadPreview(): Promise<void> {
   await import("../src/index");
 }
 
-async function render(renderID: number, text: string, fileKind: RenderPayload["fileKind"] = "md"): Promise<void> {
+function enqueue(
+  renderID: number, text: string, fileKind: RenderPayload["fileKind"] = "md",
+  images: Partial<Pick<RenderPayload, "baseDir" | "assetRootID" | "allowRemoteImages">> = {},
+): void {
   const payload: RenderPayload = {
     renderID, version: renderID, text, fileKind, assetRootID: "root", baseDir: null,
-    theme: "light", allowRemoteImages: false,
+    theme: "light", allowRemoteImages: false, ...images,
   };
   window.PlainsongBridge.receive({ name: "render", payload });
+}
+
+async function render(...args: Parameters<typeof enqueue>): Promise<void> {
+  enqueue(...args);
   await vi.waitFor(() => expect(messages.some((message) =>
-    message.name === "renderComplete" && message.payload.renderID === renderID,
+    message.name === "renderComplete" && message.payload.renderID === args[0],
   )).toBe(true));
 }
 
@@ -34,6 +41,102 @@ function previewHTML(): string {
 beforeEach(loadPreview);
 
 describe("segmented preview rendering through the bridge", () => {
+  const prose = Array.from({ length: 18 }, (_, index) =>
+    `## Section ${String(index + 1).padStart(5, "0")}\n\n${"Ordinary prose. ".repeat(80)}\n\n` +
+    "- [x] Reviewed\n  - Nested list.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",
+  ).join("\n") +
+    "\n\n- [ ] Last task\n\n```swift\nlet tail = 123\n```\n";
+
+  it("keeps the tail's highlighted nodes and reconciles checkbox state across insertions and deletions", async () => {
+    await render(1, prose);
+    const tail = document.querySelector("pre:last-child code span")!;
+    const checkbox = Array.from(document.querySelectorAll<HTMLInputElement>("input")).at(-1)!;
+    const original = previewHTML();
+    checkbox.click();
+    const edited = prose.replace("## Section 00008", "Added paragraph.\n\n## Section 00008");
+    const parse = vi.spyOn(Element.prototype, "innerHTML", "set");
+    try {
+      await render(2, edited);
+      const parsed = parse.mock.calls.map(([html]) => html).join("");
+      expect(parsed).toContain("Added paragraph.");
+      expect(parsed).not.toContain("Last task");
+    } finally {
+      parse.mockRestore();
+    }
+    expect(tail).toBeTruthy();
+    expect(document.querySelector("pre:last-child code span")).toBe(tail);
+    expect(checkbox.isConnected).toBe(true);
+    expect(checkbox.checked).toBe(false);
+    checkbox.click();
+    expect(messages.at(-1)?.payload).toMatchObject({
+      renderID: 2, version: 2, line: edited.split("\n").indexOf("- [ ] Last task") + 1, checked: true,
+    });
+    const incremental = previewHTML();
+    await render(3, prose);
+    expect(previewHTML()).toBe(original);
+    expect(checkbox.checked).toBe(false);
+    await loadPreview();
+    await render(1, edited);
+    expect(incremental).toBe(previewHTML());
+  });
+
+  it("matches fresh HTML when edits move segment separators and duplicate heading IDs", { timeout: 60_000 }, async () => {
+    const middle = prose.indexOf("## Section 00008");
+    const edits = [
+      prose, prose.slice(middle), prose,
+      prose.slice(0, middle), prose, `## Section 00008\n\n${prose}`,
+    ];
+    const expected = new Map<string, string>();
+    for (const text of new Set(edits)) {
+      await loadPreview();
+      await render(1, text);
+      expected.set(text, previewHTML());
+    }
+    await loadPreview();
+    for (const [index, text] of edits.entries()) {
+      await render(index + 1, text);
+      expect(previewHTML()).toBe(expected.get(text));
+    }
+  });
+
+  it("compares a queued edit with the last displayed document", async () => {
+    const latest = prose.replace("## Section 00008", "A new paragraph.\n\n## Section 00008");
+    await render(1, prose);
+    enqueue(2, latest.replace("Last task", "Discarded task"));
+    await render(3, latest);
+    expect(messages.some((message) => message.name === "renderComplete" && message.payload.renderID === 2)).toBe(false);
+    const incremental = previewHTML();
+    await loadPreview();
+    await render(1, latest);
+    expect(incremental).toBe(previewHTML());
+  });
+
+  it("updates retained images after a workspace or remote policy change", async () => {
+    const text = prose + "\n![local](./tail.png) ![remote](https://example.com/tail.png)";
+    const image = (alt: string) => document.querySelector<HTMLImageElement>(`img[alt="${alt}"]`)!;
+    await render(1, text, "md", { baseDir: "first", assetRootID: "one", allowRemoteImages: true });
+    const edited = text.replace("## Section 00001", "# Edited");
+    await render(2, edited, "md", { baseDir: "second", assetRootID: "two", allowRemoteImages: false });
+    expect(image("local").src).toContain("second/tail.png?plainsong-root=two");
+    expect(image("remote").hasAttribute("src")).toBe(false);
+  });
+
+  it("switches between ordinary segments and a nested diagram with a global ordinal", async () => {
+    const diagram = "> ```mermaid\n> flowchart TD\n> A --> B\n> ```";
+    window.PlainsongMermaid = { default: { initialize: vi.fn(), render: async () => ({ svg: "<svg></svg>" }) } };
+    try {
+      await render(1, prose);
+      const original = previewHTML();
+      await render(2, prose.replace("## Section 00008", diagram) + "\n" + diagram);
+      expect(Array.from(document.querySelectorAll<HTMLElement>(".mermaid-rendered svg"),
+        (svg) => svg.parentElement?.dataset.mermaidOrdinal)).toEqual(["0", "1"]);
+      await render(3, prose);
+      expect(previewHTML()).toBe(original);
+    } finally {
+      delete window.PlainsongMermaid;
+    }
+  });
+
   it("keeps unchanged math in place and matches the full HTML after each edit", async () => {
     for (const [kind, whole] of [["md", renderMarkdown], ["mdx", renderMdx]] as const) {
       await loadPreview();

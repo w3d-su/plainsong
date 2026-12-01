@@ -12,6 +12,42 @@ import XCTest
 
 @MainActor
 final class AppStateTests: XCTestCase {
+    func testTIFFOnlyPastePreservesPixelsAndPlacesPNG() throws {
+        let root = try makeTemporaryDirectory()
+        let document = root.appendingPathComponent("post.md")
+        try Data("Body".utf8).write(to: document)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 12, bitsPerPixel: 32
+        ))
+        let pixels = try XCTUnwrap(bitmap.bitmapData)
+        for offset in stride(from: 0, to: bitmap.bytesPerRow * bitmap.pixelsHigh, by: 4) {
+            pixels[offset] = 255
+            pixels[offset + 1] = 0
+            pixels[offset + 2] = 0
+            pixels[offset + 3] = 255
+        }
+        let tiff = try XCTUnwrap(bitmap.tiffRepresentation)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.declareTypes([.tiff], owner: nil)
+        XCTAssertTrue(board.setData(tiff, forType: .tiff))
+        let assets = MarkdownSTTextView.imageAssets(from: board)
+        XCTAssertEqual(assets, [.tiff(tiff)])
+        let placement = try placeEditorImageAssets(
+            assets: assets, assetFolderRelativePath: "assets", rootURL: root, currentFileURL: document
+        )
+        let path = try XCTUnwrap(placement.relativePaths.first)
+        XCTAssertEqual(path, "assets/image.png")
+        let png = try Data(contentsOf: root.appendingPathComponent(path))
+        XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+        let decoded = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertEqual(decoded.pixelsWide, 3)
+        XCTAssertEqual(decoded.pixelsHigh, 2)
+        let reference = try XCTUnwrap(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        XCTAssertEqual(png, reference)
+    }
+
     func testEditorPresentationPolicyEnablesLinkFoldingOnlyForWYSIWYG() {
         XCTAssertEqual(
             EditorPresentationPolicy.resolve(usesWYSIWYGPresentation: false),
