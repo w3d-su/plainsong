@@ -54,7 +54,7 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func performWrite(
-        _ data: Data,
+        _ source: WriteSource,
         to location: WorkspaceFileSystemLocation,
         expectation: WorkspaceNoFollowFileWriteExpectation,
         chain: DirectoryDescriptorChain,
@@ -84,7 +84,7 @@ extension WorkspaceAnchoredFileSystem {
         )
         do {
             return try performStagedWrite(
-                data,
+                source,
                 target: target,
                 staging: .sibling(of: location, chain: chain, parentDescriptor: parentDescriptor),
                 destination: destination,
@@ -98,7 +98,7 @@ extension WorkspaceAnchoredFileSystem {
                     hooks: hooks
                 ) { staging in
                     try performStagedWrite(
-                        data,
+                        source,
                         target: target,
                         staging: staging,
                         destination: destination,

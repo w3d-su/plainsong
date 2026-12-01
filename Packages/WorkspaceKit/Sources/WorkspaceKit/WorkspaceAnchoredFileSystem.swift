@@ -301,14 +301,7 @@ public enum WorkspaceNoFollowFileWriter {
         to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation
     ) -> WorkspaceFileWriteOutcome {
-        WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-            WorkspaceAnchoredFileSystem.write(
-                data,
-                to: location,
-                expecting: expectation,
-                hooks: .production
-            )
-        }
+        write(data, to: location, expecting: expectation, hooks: .production)
     }
 
     @discardableResult
@@ -317,7 +310,7 @@ public enum WorkspaceNoFollowFileWriter {
         to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation
     ) -> WorkspaceFileWriteOutcome {
-        write(Data(text.utf8), to: location, expecting: expectation)
+        write(.text(text), to: location, expecting: expectation, hooks: .production)
     }
 
     @discardableResult
@@ -327,9 +320,18 @@ public enum WorkspaceNoFollowFileWriter {
         expecting expectation: WorkspaceNoFollowFileWriteExpectation,
         hooks: WorkspaceAnchoredFileSystem.Hooks
     ) -> WorkspaceFileWriteOutcome {
+        write(.bytes(data), to: location, expecting: expectation, hooks: hooks)
+    }
+
+    private static func write(
+        _ source: WorkspaceAnchoredFileSystem.WriteSource,
+        to location: WorkspaceFileSystemLocation,
+        expecting expectation: WorkspaceNoFollowFileWriteExpectation,
+        hooks: WorkspaceAnchoredFileSystem.Hooks
+    ) -> WorkspaceFileWriteOutcome {
         WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
             WorkspaceAnchoredFileSystem.write(
-                data,
+                source,
                 to: location,
                 expecting: expectation,
                 hooks: hooks

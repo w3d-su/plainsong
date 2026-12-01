@@ -78,3 +78,22 @@ The pasteboard, durable-save and directory-scan probes are in `Scripts/daily-lat
 | HTML throughput | `Plainsong` · `PerformanceTests/ExportHTMLPerformanceTests/testProductionOffscreenExportTimeAndHostMemory` | `TEST_RUNNER_PLAINSONG_RUN_EXPORT_E9=1` |
 | Export typing | `Plainsong` · `PerformanceTests/AppBackedEditorPerformanceTests/testTypingStaysIsolatedFromActiveHTMLAndPDFExport` | `TEST_RUNNER_PLAINSONG_RUN_EXPORT_E9_TYPING=1` and `TEST_RUNNER_PLAINSONG_EXPORT_E9_SMOKE=1` |
 | Replace All | `PlainsongIOS` · `PlainsongIOSTests/IOSReplaceAllMainActorProbeTests` | `TEST_RUNNER_PROBE_REPS=2`, iPhone 17 Pro simulator, iOS 27 |
+
+## Peak memory during a large text save
+
+The text writer now creates its UTF-8 buffer when preparing the temporary file. It retains that buffer through publication and digest verification. The raw `Data` entry point still takes a snapshot because a caller can supply `Data(bytesNoCopy:)` backed by externally mutable storage. `testNoCopyInputKeepsStagedBytesAndDigestWhenBackingChanges` mutates that storage after staging and checks the published bytes and returned SHA-256.
+
+On the same M1 Pro, each Debug process saved a fresh 64 MiB ASCII document to a missing file through `MarkdownFileStore.save`. Each process used the same probe and a different destination. `/usr/bin/time -l` measured the whole process, including construction of the source string. The elapsed column covers only the store call.
+
+| Run | Writer | Peak memory footprint (bytes) | Maximum RSS (bytes) | Save (ms) |
+| --- | --- | ---: | ---: | ---: |
+| 1 | `4a163cd0` | 204702464 | 210518016 | 288.37 |
+| 2 | Updated | 137413304 | 143196160 | 242.03 |
+| 3 | Updated | 137528016 | 143294464 | 198.22 |
+| 4 | `4a163cd0` | 204702440 | 210468864 | 247.24 |
+| 5 | `4a163cd0` | 204620520 | 210419712 | 253.61 |
+| 6 | Updated | 137380512 | 143196160 | 271.42 |
+
+The median peak footprint fell by 64.17 MiB. Save times overlapped across the three runs per build, and other Xcode jobs were active on the machine. All six returned digests matched the independent on-disk SHA-256 `fae972222d455a2eaee1661ad9625502ec3bfc5ec38b87a6eec5afd5107331b5`.
+
+To reproduce, run `bash /path/to/updated/Scripts/daily-latency-probes/run.sh save-memory updated` from each checkout on macOS. Use the updated probe for both versions so the checkout selects only the writer being measured.

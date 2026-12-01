@@ -204,7 +204,7 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func prepareTemporaryWrite(
-        _ data: Data,
+        _ source: WriteSource,
         target: WriteTarget,
         staging: WriteStaging,
         hooks: Hooks
@@ -236,7 +236,7 @@ extension WorkspaceAnchoredFileSystem {
             }
             throw writeFailure(errorNumber: createError, otherwise: .unreadable)
         }
-        let expectedBytes = data.withUnsafeBytes { Data($0) }
+        let expectedBytes = source.snapshot()
         let expectedByteCount = Int64(expectedBytes.count)
         let expectedDigest = sha256Digest(expectedBytes)
         let createdMetadata: WorkspaceCoherentFileMetadata

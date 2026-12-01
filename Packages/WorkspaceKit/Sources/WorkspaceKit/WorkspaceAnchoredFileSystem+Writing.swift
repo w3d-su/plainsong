@@ -2,6 +2,18 @@ import Darwin
 import Foundation
 
 extension WorkspaceAnchoredFileSystem {
+    enum WriteSource {
+        case text(String)
+        case bytes(Data)
+
+        func snapshot() -> Data {
+            switch self {
+            case let .text(text): Data(text.utf8)
+            case let .bytes(data): data.withUnsafeBytes { Data($0) }
+            }
+        }
+    }
+
     struct TemporaryPreparationError: Error {
         let reason: WorkspaceAnchoredFileSystemError
         let name: String
@@ -101,13 +113,13 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func write(
-        _ data: Data,
+        _ source: WriteSource,
         to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation,
         hooks: Hooks
     ) -> WorkspaceFileWriteOutcome {
         write(
-            data,
+            source,
             to: location,
             expecting: expectation,
             parentExpectation: nil,
@@ -116,7 +128,7 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func write(
-        _ data: Data,
+        _ source: WriteSource,
         to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation,
         parentExpectation: WorkspaceItemMutationExpectation?,
@@ -132,7 +144,7 @@ extension WorkspaceAnchoredFileSystem {
                     try chain.validateNamespace()
                 }
                 return try performWrite(
-                    data,
+                    source,
                     to: location,
                     expectation: expectation,
                     chain: chain,
@@ -147,7 +159,7 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func performStagedWrite(
-        _ data: Data,
+        _ source: WriteSource,
         target: WriteTarget,
         staging: WriteStaging,
         destination: WriteDestination,
@@ -173,7 +185,7 @@ extension WorkspaceAnchoredFileSystem {
         let prepared: PreparedWrite
         do {
             prepared = try prepareTemporaryWrite(
-                data,
+                source,
                 target: target,
                 staging: staging,
                 hooks: hooks
