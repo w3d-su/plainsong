@@ -24,6 +24,7 @@ final class FrontmatterDetectorParityTests: XCTestCase {
 
     private static let cases: [Case] = [
         Case("LF", "---\nkey: 1\nti<caret>\n---\nbody", .yaml, content: "key: 1\nti\n"),
+        Case("non-ASCII content", "---\n標題: 😀\nti<caret>\n---\n本文", .yaml, content: "標題: 😀\nti\n"),
         Case("CRLF", "---\r\nkey: 1\r\nti<caret>\r\n---\r\nbody", .yaml, content: "key: 1\r\nti\r\n"),
         Case("CR only", "---\rkey: 1\rti<caret>\r---\rbody", .yaml, content: "key: 1\rti\r"),
         Case("trailing padding", "--- \t\nkey: 1\nti<caret>\n---\t \nbody", .yaml, content: "key: 1\nti\n"),
@@ -57,6 +58,14 @@ final class FrontmatterDetectorParityTests: XCTestCase {
         for testCase in Self.cases {
             let (text, _) = Self.split(testCase.source)
             let frontmatter = MarkdownFenceScanner.frontmatter(in: text)
+            XCTAssertEqual(
+                MarkdownFenceScanner.frontmatter(in: NSMutableString(string: text) as String),
+                frontmatter,
+                "\(testCase.name) [bridged]"
+            )
+            MarkdownFenceScannerTests.withUTF16Units(of: text) { units in
+                XCTAssertEqual(MarkdownFenceScanner.frontmatter(in: units), frontmatter, "\(testCase.name) [utf16]")
+            }
 
             XCTAssertEqual(frontmatter?.format, testCase.format, testCase.name)
             XCTAssertEqual(frontmatter?.range, MarkdownFenceScanner.frontmatterRange(in: text), testCase.name)
@@ -79,6 +88,10 @@ final class FrontmatterDetectorParityTests: XCTestCase {
             ("\u{FEFF}---\ntitle: a\n---\nbody", 18),
             ("---\ntitle: a\n---", 16),
             ("---\r\ntitle: a\r\n--- ", 19),
+            ("---\n標題: 😀\n---\nbody", 15),
+            ("---\n---\nbody", 8),
+            ("---\r\n---\r\nbody", 10),
+            ("---\n---", 7),
             ("---\ntitle: a\n  ---\nmore: b\n---\nbody", 31),
             ("  ---\ntitle: a\n---\nbody", nil),
             ("---\ntitle: a\n  ---\nbody", nil),
@@ -147,6 +160,46 @@ final class FrontmatterDetectorParityTests: XCTestCase {
             let (text, caret) = Self.split(source)
             let results = CompletionEngine().complete(text: text, cursor: caret, workspace: workspace)
             XCTAssertFalse(results.contains { $0.kind == .frontmatterKey }, source.debugDescription)
+        }
+    }
+
+    /// A block with no content lines: neither fence line gets key completion or math,
+    /// and the line after the closer does.
+    func testEmptyBlock() {
+        for source in ["---\n---\nbody", "---\r\n---\r\nbody", "\u{FEFF}+++\r+++\rbody", "---\n--- "] {
+            guard let frontmatter = MarkdownFenceScanner.frontmatter(in: source) else {
+                XCTFail("no block in \(source.debugDescription)")
+                continue
+            }
+            XCTAssertEqual(frontmatter.contentRange.length, 0, source.debugDescription)
+
+            // Both ends of the opening line, and the start and end of the closing line.
+            let closerStart = frontmatter.contentRange.location
+            let closerEnd = MarkdownTextEditingSupport.line(containing: closerStart, in: source).endLocation
+            for caret in [0, closerStart - 1, closerStart, closerEnd] {
+                let context = "\(source.debugDescription) at \(caret)"
+                let results = CompletionEngine().complete(text: source, cursor: caret, workspace: CompletionWorkspace())
+                XCTAssertFalse(results.contains { $0.kind == .frontmatterKey }, context)
+                for display in [false, true] {
+                    let verdict = MathInsertionContext.evaluate(
+                        in: source,
+                        selection: NSRange(location: caret, length: 0),
+                        fileKind: .markdown,
+                        display: display
+                    )
+                    XCTAssertEqual(verdict, .refused, "\(context), display: \(display)")
+                }
+            }
+            let body = (source as NSString).range(of: "body").location
+            if body != NSNotFound {
+                let verdict = MathInsertionContext.evaluate(
+                    in: source,
+                    selection: NSRange(location: body, length: 0),
+                    fileKind: .markdown,
+                    display: false
+                )
+                XCTAssertEqual(verdict, .allowed, source.debugDescription)
+            }
         }
     }
 

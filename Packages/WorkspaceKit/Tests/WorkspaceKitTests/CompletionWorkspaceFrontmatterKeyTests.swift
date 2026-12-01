@@ -77,6 +77,31 @@ final class CompletionWorkspaceFrontmatterKeyTests: XCTestCase {
         XCTAssertEqual(workspace.frontmatterKeys, ["cr_lf_key"])
     }
 
+    /// A file exactly as long as the prefix limit is read whole, so a closing fence at EOF
+    /// without a line ending still closes its block.
+    func testSiblingOfExactlyThePrefixLimitKeepsItsClosingFence() async throws {
+        let root = try makeTemporaryDirectory()
+        let currentFile = root.appendingPathComponent("current.md")
+        try "Body".write(to: currentFile, atomically: true, encoding: .utf8)
+
+        let limit = CompletionWorkspaceProvider.siblingFrontmatterPrefixByteLimit
+        let header = "---\nexact_key: value\n"
+        let padding = "#" + String(repeating: "x", count: limit - header.utf8.count - 3 - 2) + "\n"
+        let sibling = header + padding + "---"
+        XCTAssertEqual(sibling.utf8.count, limit)
+        try sibling.write(to: root.appendingPathComponent("exact.md"), atomically: true, encoding: .utf8)
+        let capture = try await WorkspaceDirectoryScanner().snapshotCapture(root: root)
+
+        let workspace = try CompletionWorkspaceProvider().workspace(
+            rootAuthority: capture.rootAuthority,
+            currentFileLocation: capture.rootAuthority.canonicalizedLocation(forFileURL: currentFile),
+            currentText: "Body",
+            snapshot: capture.snapshot
+        )
+
+        XCTAssertEqual(workspace.frontmatterKeys, ["exact_key"])
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("CompletionWorkspaceFrontmatterKeyTests")

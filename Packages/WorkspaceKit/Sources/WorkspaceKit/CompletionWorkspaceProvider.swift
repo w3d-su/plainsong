@@ -163,18 +163,19 @@ extension CompletionWorkspaceProvider {
     /// no-follow descriptor walk. No digest is computed: completion only needs keys.
     static func frontmatterPrefixText(at location: WorkspaceFileSystemLocation) -> String? {
         guard FileKind(url: location.fileURL) != nil,
-              let data = try? WorkspaceAnchoredFileSystem.read(
+              let read = try? WorkspaceAnchoredFileSystem.read(
                   location,
                   maximumByteCount: siblingFrontmatterPrefixByteLimit
-              ).data
+              )
         else {
             return nil
         }
-        let mayBeTruncated = data.count >= siblingFrontmatterPrefixByteLimit
-        guard let text = decodedUTF8Prefix(data, mayEndInsideScalar: mayBeTruncated) else {
+        // The read checks the file's size, so a file of exactly the limit is still whole.
+        let isTruncated = read.metadata.byteCount > Int64(read.data.count)
+        guard let text = decodedUTF8Prefix(read.data, mayEndInsideScalar: isTruncated) else {
             return nil
         }
-        return mayBeTruncated ? completeLines(of: text) : text
+        return isTruncated ? completeLines(of: text) : text
     }
 
     /// `text` through its last line terminator. A bounded read can stop inside a line whose
