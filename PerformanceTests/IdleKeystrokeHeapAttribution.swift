@@ -5,9 +5,12 @@ import ObjectiveC
 /// Which heap objects lie on the malloc pages a keystroke decompressed (probe code only,
 /// `docs/perf/2026-11-28-idle-first-keystroke.md`). `pagedOut` lists the compressed pages
 /// of the malloc regions before the keystroke (`mincore`, which touches no page);
-/// `stillPagedOut` filters them again afterwards; `attribute` walks the malloc zones'
-/// in-use blocks with the zones locked, keeps the blocks that overlap the decompressed
-/// pages, and names each by its Objective-C or Swift class where its first word is one.
+/// `residentPages` filters them again afterwards; `attribute` walks the malloc zones'
+/// in-use blocks with each zone locked, copies the range and first word of the blocks that
+/// overlap the decompressed pages, and then names each by its Objective-C or Swift class
+/// where that word is one. The probe runs it right after a trial's only keystroke, so the
+/// blocks are those live when that keystroke ended, including any it allocated. A page
+/// decompressed by a read of malloc's own free-list links has no live block to name.
 enum CompressedPageAttribution {
     static let pageSize = UInt(getpagesize())
     static let mallocTags: Set<UInt32> = [
@@ -46,10 +49,12 @@ enum CompressedPageAttribution {
         return pages
     }
 
-    static func stillPagedOut(_ pages: [UInt]) -> Set<UInt> {
-        Set(pages.filter { page in
-            query(start: page, length: pageSize) { $0 & MINCORE_PAGED_OUT != 0 && $0 & MINCORE_INCORE == 0 }.count == 1
-        })
+    static func residentPages(in pages: [UInt]) -> [UInt] {
+        pages.filter { page in
+            var flags: CChar = 0
+            return mincore(UnsafeRawPointer(bitPattern: page), Int(pageSize), &flags) == 0
+                && Int32(UInt8(bitPattern: flags)) & MINCORE_INCORE != 0
+        }
     }
 
     private static func query(start: UInt, length: UInt, keep: (Int32) -> Bool) -> [UInt] {
@@ -61,11 +66,16 @@ enum CompressedPageAttribution {
             .compactMap { keep(Int32(UInt8(bitPattern: vector[$0]))) ? start + UInt($0) * pageSize : nil }
     }
 
+    private struct BlockSnapshot {
+        let range: vm_range_t
+        let firstWord: UInt?
+    }
+
     private struct ScanContext {
         var pages: UnsafePointer<UInt>
         var pageCount: Int
         var pageMask: UInt
-        var output: UnsafeMutablePointer<vm_range_t>
+        var output: UnsafeMutablePointer<BlockSnapshot>
         var capacity: Int
         var count: Int
     }
@@ -75,7 +85,7 @@ enum CompressedPageAttribution {
         let sorted = pages.sorted()
         guard !sorted.isEmpty else { return [] }
         let capacity = 1 << 20
-        let output = UnsafeMutablePointer<vm_range_t>.allocate(capacity: capacity)
+        let output = UnsafeMutablePointer<BlockSnapshot>.allocate(capacity: capacity)
         defer { output.deallocate() }
         let found = sorted.withUnsafeBufferPointer { buffer -> Int in
             var context = ScanContext(
@@ -89,9 +99,12 @@ enum CompressedPageAttribution {
             for index in 0 ..< Int(zoneCount) {
                 guard let zone = UnsafeMutablePointer<malloc_zone_t>(bitPattern: zones[index]),
                       let introspect = zone.pointee.introspect,
-                      let enumerator = introspect.pointee.enumerator
+                      let enumerator = introspect.pointee.enumerator,
+                      let lock = introspect.pointee.force_lock,
+                      let unlock = introspect.pointee.force_unlock
                 else { continue }
-                introspect.pointee.force_lock?(zone)
+                lock(zone)
+                defer { unlock(zone) }
                 _ = withUnsafeMutablePointer(to: &context) { contextPointer in
                     enumerator(
                         mach_task_self_, contextPointer, UInt32(MALLOC_PTR_IN_USE_RANGE_TYPE), zones[index],
@@ -104,6 +117,7 @@ enum CompressedPageAttribution {
                             let scan = contextPointer.assumingMemoryBound(to: ScanContext.self)
                             for rangeIndex in 0 ..< Int(count) {
                                 let range = ranges[rangeIndex]
+                                guard range.size > 0 else { continue }
                                 let first = UInt(range.address) & scan.pointee.pageMask
                                 let last = (UInt(range.address) + UInt(range.size) - 1) & scan.pointee.pageMask
                                 // Binary search for the first listed page at or after `first`.
@@ -116,14 +130,18 @@ enum CompressedPageAttribution {
                                 if low < scan.pointee.pageCount, scan.pointee.pages[low] <= last,
                                    scan.pointee.count < scan.pointee.capacity
                                 {
-                                    scan.pointee.output[scan.pointee.count] = range
+                                    var word: UInt = 0
+                                    let copied = range.size >= MemoryLayout<UInt>.size
+                                        && IdleProbeProcessor.read(at: mach_vm_address_t(range.address), into: &word)
+                                    scan.pointee.output.advanced(by: scan.pointee.count).initialize(to: BlockSnapshot(
+                                        range: range, firstWord: copied ? word : nil
+                                    ))
                                     scan.pointee.count += 1
                                 }
                             }
                         }
                     )
                 }
-                introspect.pointee.force_unlock?(zone)
             }
             return context.count
         }
@@ -139,7 +157,8 @@ enum CompressedPageAttribution {
         let pageSet = Set(sorted)
         var owners: [String: (blocks: Int, bytes: Int)] = [:]
         for index in 0 ..< found {
-            let range = output[index]
+            let block = output[index]
+            let range = block.range
             var overlap = 0
             var page = UInt(range.address) & ~(pageSize - 1)
             let end = UInt(range.address) + UInt(range.size)
@@ -149,16 +168,15 @@ enum CompressedPageAttribution {
                 }
                 page += pageSize
             }
-            let owner = ownerName(address: UInt(range.address), size: Int(range.size), classes: classes)
+            let owner = ownerName(word: block.firstWord, size: Int(range.size), classes: classes)
             owners[owner, default: (blocks: 0, bytes: 0)].blocks += 1
             owners[owner, default: (blocks: 0, bytes: 0)].bytes += overlap
         }
         return owners.map { ($0.key, $0.value.blocks, $0.value.bytes) }.sorted { $0.bytes > $1.bytes }
     }
 
-    private static func ownerName(address: UInt, size: Int, classes: Set<UInt>) -> String {
-        guard size >= 8, let pointer = UnsafePointer<UInt>(bitPattern: address) else { return "bytes" }
-        let word = pointer.pointee
+    private static func ownerName(word: UInt?, size: Int, classes: Set<UInt>) -> String {
+        guard let word else { return "bytes" }
         for candidate in [word, word & 0x0000_000F_FFFF_FFF8, word & 0x0000_7FFF_FFFF_FFF8]
             where classes.contains(candidate)
         {

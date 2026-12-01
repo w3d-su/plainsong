@@ -31,7 +31,13 @@ struct ThreadCounters {
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         millisecondsPerTick = Double(timebase.numer) / Double(timebase.denom) / 1_000_000
-        guard read().instructions > 0 else { return nil }
+        var words = [UInt64](repeating: 0, count: 4 * levelCount)
+        guard read().instructions > 0, readLevels(into: &words) else { return nil }
+    }
+
+    /// The words `readLevels(into:)` fills: four per performance level.
+    var levelWordCount: Int {
+        4 * levelCount
     }
 
     func read() -> (instructions: UInt64, cycles: UInt64) {
@@ -40,12 +46,17 @@ struct ThreadCounters {
         return result == 0 ? buffer : (0, 0)
     }
 
-    /// Counts per performance level, or an empty array when the kernel refuses kind 4.
-    func readLevels() -> [Level] {
-        var words = [UInt64](repeating: 0, count: 4 * levelCount)
-        let result = words.withUnsafeMutableBytes { selfCounts(4, $0.baseAddress!, $0.count) }
-        guard result == 0 else { return [] }
-        return (0 ..< levelCount).map { level in
+    /// Reads kind 4 into `words` (`levelWordCount` of them, allocated by the caller), so
+    /// a read between an idle and a timed keystroke allocates nothing. False when the
+    /// kernel refuses it.
+    func readLevels(into words: inout [UInt64]) -> Bool {
+        precondition(words.count == levelWordCount, "readLevels needs levelWordCount words")
+        return words.withUnsafeMutableBytes { selfCounts(4, $0.baseAddress!, $0.count) } == 0
+    }
+
+    /// Counts per performance level from words `readLevels(into:)` filled.
+    func levels(from words: [UInt64]) -> [Level] {
+        (0 ..< levelCount).map { level in
             Level(
                 instructions: words[4 * level],
                 cycles: words[4 * level + 1],
@@ -66,6 +77,11 @@ struct ThreadCounters {
             )
         }
     }
+
+    static func efficiencyMajority(_ levels: [Level]) -> Bool? {
+        guard levels.count == 2, levels[0].cycles > 0 || levels[1].cycles > 0 else { return nil }
+        return levels[1].cycles > levels[0].cycles
+    }
 }
 
 /// Process-wide page faults, page-ins and copy-on-write faults (`TASK_EVENTS_INFO`).
@@ -83,7 +99,7 @@ enum TaskFaultCounters {
     }
 }
 
-/// The process's memory as the kernel and the default malloc zone count it, in MiB.
+/// The process's memory as the kernel and the malloc zones count it, in MiB.
 struct TaskMemorySnapshot: Codable {
     var resident: Double
     /// `task_vm_info.internal`: anonymous memory.
@@ -91,10 +107,13 @@ struct TaskMemorySnapshot: Codable {
     var compressed: Double
     var reusable: Double
     var footprint: Double
-    var mallocInUse: Double
-    var mallocAllocated: Double
+    /// `nil` in a snapshot taken right before a keystroke: `malloc_zone_statistics` locks
+    /// and reads every zone's bookkeeping, which a keystroke after an idle would then find
+    /// warm. The kernel half is one `task_info` call.
+    var mallocInUse: Double?
+    var mallocAllocated: Double?
 
-    static func read() -> TaskMemorySnapshot {
+    static func read(includingMalloc: Bool = true) -> TaskMemorySnapshot {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) { pointer in
@@ -102,14 +121,19 @@ struct TaskMemorySnapshot: Codable {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        var statistics = malloc_statistics_t()
-        malloc_zone_statistics(nil, &statistics)
         let mebibyte = 1_048_576.0
+        var mallocInUse: Double?
+        var mallocAllocated: Double?
+        if includingMalloc {
+            var statistics = malloc_statistics_t()
+            malloc_zone_statistics(nil, &statistics)
+            mallocInUse = Double(statistics.size_in_use) / mebibyte
+            mallocAllocated = Double(statistics.size_allocated) / mebibyte
+        }
         guard result == KERN_SUCCESS else {
             return TaskMemorySnapshot(
                 resident: 0, anonymous: 0, compressed: 0, reusable: 0, footprint: 0,
-                mallocInUse: Double(statistics.size_in_use) / mebibyte,
-                mallocAllocated: Double(statistics.size_allocated) / mebibyte
+                mallocInUse: mallocInUse, mallocAllocated: mallocAllocated
             )
         }
         return TaskMemorySnapshot(
@@ -118,8 +142,8 @@ struct TaskMemorySnapshot: Codable {
             compressed: Double(info.compressed) / mebibyte,
             reusable: Double(info.reusable) / mebibyte,
             footprint: Double(info.phys_footprint) / mebibyte,
-            mallocInUse: Double(statistics.size_in_use) / mebibyte,
-            mallocAllocated: Double(statistics.size_allocated) / mebibyte
+            mallocInUse: mallocInUse,
+            mallocAllocated: mallocAllocated
         )
     }
 }
@@ -185,6 +209,16 @@ enum VMRegionCensus {
 }
 
 enum IdleProbeProcessor {
+    static func read<Integer: FixedWidthInteger>(at address: mach_vm_address_t, into value: inout Integer) -> Bool {
+        let length = mach_vm_size_t(MemoryLayout<Integer>.size)
+        var copied: mach_vm_size_t = 0
+        return withUnsafeMutablePointer(to: &value) { destination in
+            mach_vm_read_overwrite(
+                mach_task_self_, address, length, mach_vm_address_t(UInt(bitPattern: destination)), &copied
+            ) == KERN_SUCCESS && copied == length
+        }
+    }
+
     /// The CPU the calling thread runs on now (`pthread_cpu_number_np`), or -1.
     static func currentCPU() -> Int {
         var number = 0
