@@ -44,9 +44,7 @@ extension IOSUIDocumentStore {
             throw IOSDocumentFailure.documentChanged
         }
         installSession(entry, text: text, canWrite: entry.allowsProviderWrite && !entry.lease.isReleased)
-        if needsObservationAfterOpening(entry) {
-            startExternalRead(entry)
-        }
+        startObservationAfterOpening(entry)
         entry.deferredOpeningWritableNotice = false
         guard let handle = entry.handle() else { throw IOSDocumentFailure.unavailable }
         finishOpen(entry, result: .success(handle))
@@ -54,12 +52,18 @@ extension IOSUIDocumentStore {
     }
 
     /// An untouched snapshot verifies a queued change or writable notice once it is published.
-    /// Otherwise only a notice the readback limit left unread needs an observation.
-    private func needsObservationAfterOpening(_ entry: IOSDocumentEntry) -> Bool {
-        guard entry.externalToken == nil else { return false }
+    /// Otherwise only a notice the readback limit left unread needs an observation. That read
+    /// still verifies the open: if it fails before anything else fences the session or changes
+    /// it, the snapshot is an untouched opening snapshot that a later matching read restores.
+    private func startObservationAfterOpening(_ entry: IOSDocumentEntry) {
+        guard entry.externalToken == nil else { return }
         if entry.isUntouchedOpeningSnapshot {
-            return entry.hasDeferredExternalChange || entry.deferredOpeningWritableNotice
+            if entry.hasDeferredExternalChange || entry.deferredOpeningWritableNotice {
+                startExternalRead(entry)
+            }
+        } else if entry.hasDeferredExternalChange, !entry.fenced {
+            entry.awaitsOpeningVerification = true
+            startExternalRead(entry)
         }
-        return entry.hasDeferredExternalChange && !entry.fenced
     }
 }

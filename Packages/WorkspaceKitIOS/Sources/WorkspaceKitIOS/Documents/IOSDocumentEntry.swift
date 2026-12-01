@@ -52,6 +52,9 @@ final class IOSDocumentEntry {
     /// The latest write permission notice received before the first session exists.
     var deferredOpeningWritableNotice = false
     var openingReadbackFailed = false
+    /// An open published at the readback limit still owes a read of its last notice. Until
+    /// a read completes, a failed one leaves the snapshot an untouched opening snapshot.
+    var awaitsOpeningVerification = false
 
     var isUntouchedOpeningSnapshot: Bool {
         openingReadbackFailed && session?.version == 0 && session?.isDirty == false

@@ -145,6 +145,7 @@ extension IOSUIDocumentStore {
             await failExternalRead(entry: entry, token: token, error: IOSDocumentFailure.access(.unsupportedType))
             return
         }
+        entry.awaitsOpeningVerification = false
         if entry.isUntouchedOpeningSnapshot {
             // A fresh read verified the original open. Keep the read token as a write
             // barrier until these bytes match the session or the editor installs them.
@@ -205,6 +206,14 @@ extension IOSUIDocumentStore {
               guardCurrentAuthority(entry, generation: entry.accessGeneration)
         else { return }
         let failure = (mapped(error) as? IOSDocumentFailure) ?? .unavailable
+        // The open's own verification failed: like a failed opening readback, the snapshot
+        // stays untouched unless the session changed or a provider fence superseded it.
+        if entry.awaitsOpeningVerification, !entry.fenced,
+           entry.session?.version == 0, entry.session?.isDirty == false
+        {
+            entry.openingReadbackFailed = true
+        }
+        entry.awaitsOpeningVerification = false
         // Unknown external bytes are not permission to resume overwriting the original.
         invalidateReloadProposals(entry)
         entry.fenced = true

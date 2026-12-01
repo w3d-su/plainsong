@@ -8,6 +8,8 @@ most three such reads. A file that another device or tool keeps writing reports 
 during every read, so after the third the store publishes the last bytes it read and starts
 an ordinary external observation for the unread notice. That observation is a write barrier:
 the session stays read-only until a later read matches it or the editor installs a Reload.
+It still verifies the open, so if it fails before the session changes or another fence
+supersedes it, the snapshot is an untouched opening snapshot, as after a failed readback.
 
 If the readback fails, the last verified bytes remain an untouched read-only snapshot. An
 unedited snapshot may close without a recovery copy because closing it cannot discard user
