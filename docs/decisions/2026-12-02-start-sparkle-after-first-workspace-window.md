@@ -14,7 +14,8 @@ Dock click or `open -a`. Reproduced on 2026-12-02 with a Debug build of `de1f7b8
 on, re-signed ad hoc under the test bundle identifier `app.plainsong.editor.promptcheck`:
 the second launch showed only the prompt, and after Don't Check no window was on screen.
 With the fix, the same launch shows the prompt in front of the workspace window, which has
-restored the last file, and the window stays after either answer. The first launch still
+restored the last file, and the window stays after either answer (Debug), and after Don't
+Check in a Release build re-signed the same way. The first launch still
 shows no prompt and the third shows none (`docs/auto-update-plan.md` §6).
 
 Until the updater starts, Check for Updates… stays disabled (`canCheckForUpdates` is false)
