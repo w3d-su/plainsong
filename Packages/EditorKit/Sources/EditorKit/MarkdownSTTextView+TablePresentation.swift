@@ -54,13 +54,13 @@ extension MarkdownSTTextView {
         }
         for probe in [offset, offset - 1] where probe >= 0 && probe < textStorage.length {
             guard let marker = textStorage.attribute(
-                WYSIWYGTableRowPresentationMarker.attribute,
-                at: probe,
-                effectiveRange: nil
-            ) as? WYSIWYGTableRowPresentationMarker,
-                marker.generation == generation,
-                offset >= marker.rowRange.location,
-                offset <= NSMaxRange(marker.rowRange)
+                      WYSIWYGTableRowPresentationMarker.attribute,
+                      at: probe,
+                      effectiveRange: nil
+                  ) as? WYSIWYGTableRowPresentationMarker,
+                  marker.generation == generation,
+                  offset >= marker.rowRange.location,
+                  offset <= NSMaxRange(marker.rowRange)
             else {
                 continue
             }

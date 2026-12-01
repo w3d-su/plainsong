@@ -157,7 +157,7 @@ struct WorkspaceTreeNodeRow: View, Equatable {
     func handleDrop(_ providers: [NSItemProvider]) -> Bool {
         guard node.isDirectory,
               let provider = providers
-              .first(where: { $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) })
+                  .first(where: { $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) })
         else {
             return false
         }

@@ -219,12 +219,12 @@ extension AppState {
                 for input in inputs {
                     try Task.checkCancellation()
                     guard let location = try? rootAuthority.canonicalizedLocation(
-                        forFileURL: input.fileURL
-                    ),
-                        FileKind(url: location.fileURL) == input.fileKind,
-                        !seenRelativePaths.contains(where: {
-                            ExactSourceText.matches($0, location.relativePath)
-                        })
+                              forFileURL: input.fileURL
+                          ),
+                          FileKind(url: location.fileURL) == input.fileKind,
+                          !seenRelativePaths.contains(where: {
+                              ExactSourceText.matches($0, location.relativePath)
+                          })
                     else {
                         continue
                     }

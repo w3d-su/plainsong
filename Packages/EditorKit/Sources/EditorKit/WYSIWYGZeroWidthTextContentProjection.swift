@@ -24,7 +24,7 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
     ) -> NSTextParagraph? {
         guard let textStorage = textContentStorage.textStorage,
               let paragraph = textStorage.attributedSubstring(from: range)
-              .mutableCopy() as? NSMutableAttributedString
+                  .mutableCopy() as? NSMutableAttributedString
         else {
             return nil
         }

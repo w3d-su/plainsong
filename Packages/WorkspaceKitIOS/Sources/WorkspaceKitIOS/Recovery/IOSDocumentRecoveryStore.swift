@@ -51,11 +51,11 @@ public actor IOSDocumentRecoveryStore: IOSRecoveryPersisting {
         for name in names where name.hasSuffix(".recovery.json") {
             let url = directory.appendingPathComponent(name)
             guard let data = try? Data(contentsOf: url), let record = try? decoder.decode(
-                IOSRecoveryRecord.self,
-                from: data
-            ),
-                record.formatVersion == 1,
-                fileURL(recordID: record.recordID).lastPathComponent == name
+                      IOSRecoveryRecord.self,
+                      from: data
+                  ),
+                  record.formatVersion == 1,
+                  fileURL(recordID: record.recordID).lastPathComponent == name
             else {
                 corrupt.append(name)
                 continue

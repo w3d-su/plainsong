@@ -11,7 +11,7 @@ final class ExportPDFPageJoinerTests: XCTestCase {
         let second = try Self.page(width: 180, height: 90)
         let joined = try ExportPDFPageJoiner.join([first, second], scales: [1, 1])
         XCTAssertEqual(joined.pageScales, [1, 1])
-        guard let document = CGPDFDocument(CGDataProvider(data: joined.data as CFData)!) else {
+        guard let document = try CGPDFDocument(XCTUnwrap(CGDataProvider(data: joined.data as CFData))) else {
             return XCTFail("Joined data is not a PDF")
         }
         XCTAssertEqual(document.numberOfPages, 2)
@@ -23,7 +23,7 @@ final class ExportPDFPageJoinerTests: XCTestCase {
         let page = try Self.page(width: 200, height: 100)
         let joined = try ExportPDFPageJoiner.join([page], scales: [0.5])
         XCTAssertEqual(joined.pageScales, [0.5])
-        guard let document = CGPDFDocument(CGDataProvider(data: joined.data as CFData)!) else {
+        guard let document = try CGPDFDocument(XCTUnwrap(CGDataProvider(data: joined.data as CFData))) else {
             return XCTFail("Joined data is not a PDF")
         }
         let box = try XCTUnwrap(document.page(at: 1)?.getBoxRect(.mediaBox))
@@ -37,7 +37,7 @@ final class ExportPDFPageJoinerTests: XCTestCase {
         let second = try Self.page(width: 240, height: 120)
         let joined = try ExportPDFPageJoiner.join([first, second], scales: [1, 0.5])
         XCTAssertEqual(joined.pageScales, [1, 0.5])
-        guard let document = CGPDFDocument(CGDataProvider(data: joined.data as CFData)!) else {
+        guard let document = try CGPDFDocument(XCTUnwrap(CGDataProvider(data: joined.data as CFData))) else {
             return XCTFail("Joined data is not a PDF")
         }
         let firstBox = try XCTUnwrap(document.page(at: 1)?.getBoxRect(.mediaBox))
