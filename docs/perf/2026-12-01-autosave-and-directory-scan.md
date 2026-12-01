@@ -11,11 +11,15 @@ Measurements used the same M1 Pro Mac, Debug builds, PR #321 at `409d9e3166578cb
 
 The autosave timer prepares the new UTF-8 bytes and their digest on a utility task for edits of at least 512 KiB. Preparation took another 1.02 ms and 9.23 ms respectively. Once the timer resumes, the app checks its scheduling, document and disk state. The prepared bytes belong to one session revision. If the old text matches the expected disk digest, the writer can compare its exact bytes with the open descriptor at each existing validation point. The final file and directory syncs still occupy the caller.
 
+In the macOS app at `3911597f`, the full synchronous `AppState.save` call on the 10 MiB fixture took **43.44 ms** with ordinary input and **20.39 ms** with the autosave preparation. The four paired rounds alternated arm order after one warm-up per arm. The ordinary samples were 41.58, 46.90, 40.73 and 45.29 ms. The prepared samples were 27.93, 20.62, 19.73 and 20.16 ms. Each round checked the on-disk bytes and the session's clean state. This includes the app's preconditions and post-write state updates. The debounce, background preparation and display refresh fall outside this timer.
+
 The directory scanner inspects up to 64 consecutive entries with the same byte-exact parent spelling through one anchored descriptor chain. It samples each leaf without following links, verifies the parent chain, verifies each leaf again and finally rechecks the chain. The scan time ends when the snapshot is complete. It excludes SwiftUI layout. Both variants returned the same entry counts.
 
 ## Reproduction
 
 Run `bash Scripts/daily-latency-probes/run.sh save updated` on the baseline and `bash Scripts/daily-latency-probes/run.sh autosave updated` on the modified checkout. Run `bash Scripts/daily-latency-probes/run.sh scan updated` on both. The save probe checks the digest returned by the writer against the final reread. Preparation and synchronous write times are printed separately. The scanner warms each filter once and alternates filter order.
+
+For the app-level measurement, run the `Plainsong` scheme's `PerformanceTests/AppBackedEditorPerformanceTests/testLargeAutosaveMainActorDuration` on macOS arm64 with `TEST_RUNNER_PLAINSONG_RUN_AUTOSAVE_PROBE=1`, Debug and parallel testing disabled.
 
 The individual samples below are milliseconds. The first half of each row comes from the first invocation for that build.
 
