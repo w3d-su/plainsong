@@ -611,7 +611,9 @@ so the final reference-resolution-to-namespace-mutation interval remains a platf
 than an identity-atomic guarantee. Completion is postflight-validated against the reported Trash
 result, source, and staging namespace. Before App/session cleanup, the returned Trash location must
 produce a bookmark that resolves to the exact expected identity and the journal advances to
-committed. Check Again re-resolves every parent/item/reported bookmark on each attempt;
+committed. `~/.Trash` permits lookup but refuses listing to the sandboxed App, so exact
+inspection there compares the entry's stored name (`getattrlistat` `ATTR_CMN_NAME`) instead of
+listing the Trash (`docs/decisions/2026-12-02-trash-proof-without-listing.md`). Check Again re-resolves every parent/item/reported bookmark on each attempt;
 present-but-unresolved locator data blocks release instead of falling back to a display URL. A
 failed or unproven handoff retains the exact staged recovery when known; an unexpected identity is
 never moved by an unsafe automatic reverse rename.

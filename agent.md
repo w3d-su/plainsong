@@ -236,6 +236,9 @@ revision.
 - Descriptor-backed parent capture and document/image authority fall back to `O_SEARCH`
   when directory read access is denied. A single-file Powerbox grant permits parent lookup
   without directory enumeration; ordinary read descriptors retain permission-loss behavior.
+  Exact-spelling inspection in a parent that refuses listing (such a parent, or `~/.Trash`,
+  which refuses it to the sandbox) compares the entry's stored name (`getattrlistat`
+  `ATTR_CMN_NAME`) instead of listing, so a Trash result can be proven.
 - An explicitly selected iOS single-file Markdown/MDX document that is downloading or
   offline retains its current file grant and Files snapshot for Refresh and retry.
   Availability is reported separately from document type; actual revocation still fences access.
