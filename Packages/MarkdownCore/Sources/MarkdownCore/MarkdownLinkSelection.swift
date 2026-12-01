@@ -10,17 +10,57 @@ enum MarkdownLinkSelection {
         var source = selection[...]
         guard source.popFirst() == "[",
               let label = balancedContents(in: &source, opening: "[", closing: "]"),
-              source.popFirst() == "("
+              consumeDestinationAndTitle(in: &source), source.isEmpty,
+              !containsInlineLink(label)
         else { return nil }
+        return String(label)
+    }
 
+    /// Consumes the `(destination "title")` that follows a link's label.
+    private static func consumeDestinationAndTitle(in source: inout Substring) -> Bool {
+        guard source.popFirst() == "(" else { return false }
         source = source.drop(while: { $0.isWhitespace })
-        guard consumeDestination(in: &source) else { return nil }
+        guard consumeDestination(in: &source) else { return false }
         if source.first?.isWhitespace == true {
             source = source.drop(while: { $0.isWhitespace })
-            guard consumeOptionalTitle(in: &source) else { return nil }
+            guard consumeOptionalTitle(in: &source) else { return false }
         }
-        guard source == ")" else { return nil }
-        return String(label)
+        return source.popFirst() == ")"
+    }
+
+    /// Links cannot contain other links (CommonMark §6.3): the innermost one wins, so a label
+    /// holding an inline link means the selection was never one link. Images may sit in a
+    /// label, and their destinations are not link text. One pass with a bracket stack; code
+    /// spans and escapes are skipped. Reference links need the document's definitions and
+    /// are not detected.
+    private static func containsInlineLink(_ label: Substring) -> Bool {
+        var source = label
+        var openers: [Bool] = [] // `true` for an image's `![`
+        var backticks: [Int: [Range<String.Index>]]?
+        while let character = source.first {
+            switch character {
+            case "\\":
+                source.removeFirst()
+                if source.first?.isASCIIPunctuation == true { source.removeFirst() }
+            case "`":
+                skipBacktickRun(in: &source, text: label, runs: &backticks)
+            case "!" where source.dropFirst().first == "[":
+                source.removeFirst(2)
+                openers.append(true)
+            case "[":
+                source.removeFirst()
+                openers.append(false)
+            case "]":
+                source.removeFirst()
+                var rest = source
+                guard let isImage = openers.popLast(), consumeDestinationAndTitle(in: &rest) else { continue }
+                if !isImage { return true }
+                source = rest
+            default:
+                source.removeFirst()
+            }
+        }
+        return false
     }
 
     private static func consumeDestination(in source: inout Substring) -> Bool {
@@ -67,15 +107,8 @@ enum MarkdownLinkSelection {
             if character == "\\", source.first?.isASCIIPunctuation == true {
                 source.removeFirst()
             } else if opening == "[", character == "`" {
-                if backticks == nil { backticks = backtickRuns(in: original) }
-                source = source.drop(while: { $0 == "`" })
-                let length = original.distance(from: index, to: source.startIndex)
-                while let next = backticks?[length]?.popLast() {
-                    if next.lowerBound >= source.startIndex {
-                        source = original[next.upperBound...]
-                        break
-                    }
-                }
+                source = original[index...]
+                skipBacktickRun(in: &source, text: original, runs: &backticks)
             } else if character == closing {
                 depth -= 1
                 if depth == 0 { return original[..<index] }
@@ -85,6 +118,24 @@ enum MarkdownLinkSelection {
             }
         }
         return nil
+    }
+
+    /// Skips the code span the backtick run at the start of `source` opens, or only that run
+    /// when no equal-length run closes it. `source` is a suffix of `text`, and `runs` caches
+    /// `backtickRuns(in: text)`.
+    private static func skipBacktickRun(
+        in source: inout Substring, text: Substring, runs: inout [Int: [Range<String.Index>]]?
+    ) {
+        let start = source.startIndex
+        if runs == nil { runs = backtickRuns(in: text) }
+        source = source.drop(while: { $0 == "`" })
+        let length = text.distance(from: start, to: source.startIndex)
+        while let next = runs?[length]?.popLast() {
+            if next.lowerBound >= source.startIndex {
+                source = text[next.upperBound...]
+                return
+            }
+        }
     }
 
     /// Store equal-length delimiters in reverse order so an unmatched opener stays

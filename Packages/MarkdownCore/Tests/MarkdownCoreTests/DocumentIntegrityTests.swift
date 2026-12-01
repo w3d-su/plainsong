@@ -9,6 +9,10 @@ final class DocumentIntegrityTests: XCTestCase {
             "[one](a) and (a trailing remark)",
             "[one](not a link destination)",
             "[one](<a<b> c>)",
+            // A link inside the label wins, so the outer brackets are not a link.
+            "[foo [bar](baz)](qux)",
+            "[a [b [c](d)]](e)",
+            "[![a [b](c)](d)](e)",
         ] {
             let edit = try linkEdit(selection)
             XCTAssertEqual(edit.replacementString, "[\(selection)]()")
@@ -26,6 +30,12 @@ final class DocumentIntegrityTests: XCTestCase {
             ("[``a ` [ ] ]``](x.md)", "``a ` [ ] ]``"),
             ("[unmatched `tick](x.md)", "unmatched `tick"),
             ("[q](https://e.com/?a<b>c)", "q"),
+            // Images, code spans, escapes and bracket text that is no inline link may stay.
+            ("[![moon](moon.jpg)](/uri)", "![moon](moon.jpg)"),
+            ("[![a](b[c](d))](e)", "![a](b[c](d))"),
+            ("[`[b](c)`](d)", "`[b](c)`"),
+            (#"[a \[b\](c)](d)"#, #"a \[b\](c)"#),
+            ("[a [b] (c)](d)", "a [b] (c)"),
         ] {
             let edit = try linkEdit(selection)
             XCTAssertEqual(edit.replacementString, label)
