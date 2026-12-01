@@ -19,6 +19,9 @@ build/
 .build/
 .swiftpm/
 
+# Pinned lint tool binaries downloaded by the Makefile (swiftformat-pin)
+.tools/
+
 # Python (Scripts tooling tests)
 __pycache__/
 *.pyc

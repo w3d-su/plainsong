@@ -123,13 +123,13 @@ extension ExportArtifactWriter {
         hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactStagingDirectory? {
         guard case let .success(attributes) = hooks.pathAttributes(
-            returned.path,
-            step: .canonicalizeStagingDirectory,
-            options: FSOPT_NOFOLLOW
-        ),
-            attributes.isDirectory,
-            attributes.identity == returned.identity,
-            let spelling = String(bytes: attributes.path, encoding: .utf8)
+                  returned.path,
+                  step: .canonicalizeStagingDirectory,
+                  options: FSOPT_NOFOLLOW
+              ),
+              attributes.isDirectory,
+              attributes.identity == returned.identity,
+              let spelling = String(bytes: attributes.path, encoding: .utf8)
         else {
             return nil
         }

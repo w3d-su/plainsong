@@ -335,7 +335,7 @@ extension AppState {
             }
             if case let .proven(proof)? =
                 unanchoredManagedSessionOwnershipProofs[sessionIdentity],
-                proof.identity == expectedIdentity
+               proof.identity == expectedIdentity
             {
                 return true
             }

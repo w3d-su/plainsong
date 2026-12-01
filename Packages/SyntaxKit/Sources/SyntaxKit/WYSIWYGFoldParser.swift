@@ -82,7 +82,9 @@ public extension MarkdownSyntaxParser {
 
         let fragment = parsed.text
         var tokens: [MarkdownSyntaxToken] = []
-        appendBlockTokens(from: root, parsesInlineMarkup: true, to: &tokens)
+        appendBlockTokens(
+            from: root, parsesInlineMarkup: true, frontmatterRangeAtEOF: parsed.frontmatterRangeAtEOF, to: &tokens
+        )
 
         if fileKind == .mdx {
             appendMDXTokens(
@@ -93,23 +95,7 @@ public extension MarkdownSyntaxParser {
             )
         }
 
-        let absoluteTokens = tokens
-            .filter { $0.range.location != NSNotFound && $0.range.length > 0 }
-            .map { token in
-                MarkdownSyntaxToken(
-                    kind: token.kind,
-                    range: NSRange(
-                        location: token.range.location + parsed.base,
-                        length: token.range.length
-                    )
-                )
-            }
-            .sorted { lhs, rhs in
-                if lhs.range.location != rhs.range.location {
-                    return lhs.range.location < rhs.range.location
-                }
-                return lhs.range.length > rhs.range.length
-            }
+        let absoluteTokens = parsed.documentTokens(tokens)
 
         var candidates: [WYSIWYGFoldCandidate] = []
         var imageRegions: [MarkdownInlineImageRegion] = []

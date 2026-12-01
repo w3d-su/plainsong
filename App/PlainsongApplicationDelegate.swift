@@ -221,16 +221,16 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
                     token: token
                 )
                 guard pasteboard.setString(
-                    receipt,
-                    forType: NSPasteboard.PasteboardType(
-                        DebugEditorFindFixture.cleanupReceiptPasteboardType
-                    )
-                ),
-                    pasteboard.string(
-                        forType: NSPasteboard.PasteboardType(
-                            DebugEditorFindFixture.cleanupReceiptPasteboardType
-                        )
-                    ) == receipt
+                          receipt,
+                          forType: NSPasteboard.PasteboardType(
+                              DebugEditorFindFixture.cleanupReceiptPasteboardType
+                          )
+                      ),
+                      pasteboard.string(
+                          forType: NSPasteboard.PasteboardType(
+                              DebugEditorFindFixture.cleanupReceiptPasteboardType
+                          )
+                      ) == receipt
                 else {
                     return false
                 }

@@ -458,12 +458,12 @@ extension AppState {
         guard let context = workspaceMutationTextRecoveryContexts[sessionIdentity],
               let latest = latestRecord ?? workspaceMutationTextRecoveryRecord(for: session),
               let operationEntry = workspaceMutationOperationRecoveryRecords
-              .sorted(by: { $0.key.uuidString < $1.key.uuidString })
-              .first(where: {
-                  $0.value.textRecoveryRecords.contains {
-                      $0.id == context.recoveryID
-                  }
-              })
+                  .sorted(by: { $0.key.uuidString < $1.key.uuidString })
+                  .first(where: {
+                      $0.value.textRecoveryRecords.contains {
+                          $0.id == context.recoveryID
+                      }
+                  })
         else {
             return false
         }
@@ -1363,7 +1363,7 @@ extension AppState {
         guard let bookmarkData,
               let leafName,
               let resolution = try? workspaceMutationBookmarkAccess
-              .resolveBookmark(bookmarkData),
+                  .resolveBookmark(bookmarkData),
               let location = standaloneWorkspaceMutationChildLocation(
                   parentURL: resolution.fileURL,
                   leafName: leafName,
@@ -1377,13 +1377,13 @@ extension AppState {
             guard let refreshedBookmarkData = try? workspaceMutationBookmarkAccess
                 .makeBookmark(for: resolution.fileURL),
                 let refreshedResolution = try? workspaceMutationBookmarkAccess
-                .resolveBookmark(refreshedBookmarkData),
-                !refreshedResolution.isStale,
-                let refreshedLocation = standaloneWorkspaceMutationChildLocation(
-                    parentURL: refreshedResolution.fileURL,
-                    leafName: leafName,
-                    expectingParent: parentExpectation
-                )
+                    .resolveBookmark(refreshedBookmarkData),
+                  !refreshedResolution.isStale,
+                  let refreshedLocation = standaloneWorkspaceMutationChildLocation(
+                      parentURL: refreshedResolution.fileURL,
+                      leafName: leafName,
+                      expectingParent: parentExpectation
+                  )
             else {
                 return .unavailable
             }
@@ -1409,7 +1409,7 @@ extension AppState {
               let bookmarkData = context.sourceParentBookmarkData,
               let sourceLeafName = context.sourceLeafName,
               let resolution = try? workspaceMutationBookmarkAccess
-              .resolveBookmark(bookmarkData),
+                  .resolveBookmark(bookmarkData),
               let location = standaloneWorkspaceMutationChildLocation(
                   parentURL: resolution.fileURL,
                   leafName: sourceLeafName,
@@ -1422,18 +1422,18 @@ extension AppState {
 
         if resolution.isStale {
             guard let refreshedBookmarkData = try? workspaceMutationBookmarkAccess.makeBookmark(
-                for: resolution.fileURL
-            ),
-                let refreshedResolution = try? workspaceMutationBookmarkAccess.resolveBookmark(
-                    refreshedBookmarkData
-                ),
-                !refreshedResolution.isStale,
-                let refreshedLocation = standaloneWorkspaceMutationChildLocation(
-                    parentURL: refreshedResolution.fileURL,
-                    leafName: sourceLeafName,
-                    expectingParent:
-                    context.sourceLocatorParentExpectation.runtimeValue
-                )
+                      for: resolution.fileURL
+                  ),
+                  let refreshedResolution = try? workspaceMutationBookmarkAccess.resolveBookmark(
+                      refreshedBookmarkData
+                  ),
+                  !refreshedResolution.isStale,
+                  let refreshedLocation = standaloneWorkspaceMutationChildLocation(
+                      parentURL: refreshedResolution.fileURL,
+                      leafName: sourceLeafName,
+                      expectingParent:
+                      context.sourceLocatorParentExpectation.runtimeValue
+                  )
             else {
                 return .unavailable
             }
@@ -1461,7 +1461,7 @@ extension AppState {
         guard let bookmarkData = context.destinationParentBookmarkData,
               let destinationLeafName = context.destinationLeafName,
               let resolution = try? workspaceMutationBookmarkAccess
-              .resolveBookmark(bookmarkData),
+                  .resolveBookmark(bookmarkData),
               let location = standaloneWorkspaceMutationChildLocation(
                   parentURL: resolution.fileURL,
                   leafName: destinationLeafName,
@@ -1474,18 +1474,18 @@ extension AppState {
 
         if resolution.isStale {
             guard let refreshedBookmarkData = try? workspaceMutationBookmarkAccess.makeBookmark(
-                for: resolution.fileURL
-            ),
-                let refreshedResolution = try? workspaceMutationBookmarkAccess.resolveBookmark(
-                    refreshedBookmarkData
-                ),
-                !refreshedResolution.isStale,
-                let refreshedLocation = standaloneWorkspaceMutationChildLocation(
-                    parentURL: refreshedResolution.fileURL,
-                    leafName: destinationLeafName,
-                    expectingParent:
-                    context.destinationLocatorParentExpectation.runtimeValue
-                )
+                      for: resolution.fileURL
+                  ),
+                  let refreshedResolution = try? workspaceMutationBookmarkAccess.resolveBookmark(
+                      refreshedBookmarkData
+                  ),
+                  !refreshedResolution.isStale,
+                  let refreshedLocation = standaloneWorkspaceMutationChildLocation(
+                      parentURL: refreshedResolution.fileURL,
+                      leafName: destinationLeafName,
+                      expectingParent:
+                      context.destinationLocatorParentExpectation.runtimeValue
+                  )
             else {
                 return .unavailable
             }
@@ -1550,7 +1550,7 @@ extension AppState {
     ) -> RestoredMutationBookmarkAuthority {
         guard let bookmarkData,
               let resolution = try? workspaceMutationBookmarkAccess
-              .resolveBookmark(bookmarkData),
+                  .resolveBookmark(bookmarkData),
               let location = standaloneWorkspaceMutationLocation(
                   at: resolution.fileURL,
                   expecting: expectation

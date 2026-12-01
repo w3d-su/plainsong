@@ -117,7 +117,7 @@ final class IOSWorkspaceSearchTests: XCTestCase {
                 switch location.relativePath {
                 case "big.md": throw IOSWorkspaceSearchReadError.tooLarge
                 case "odd.md": throw IOSWorkspaceSearchReadError.unsupportedEncoding
-                default: return "found"
+                default: "found"
                 }
             }
         )

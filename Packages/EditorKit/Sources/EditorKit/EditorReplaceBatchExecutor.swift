@@ -42,7 +42,7 @@ extension MarkdownTextViewCoordinator {
         var preWriteRevision: Int?
         var suspendedPresentation = false
         var replaced = false
-        let previousResetRevision = minimumHighlightRevisionAfterReconciliation
+        let previousResetRevision = minimumReconciledHighlightRevision
         defer {
             if suspendedPresentation, !replaced {
                 restoreFailedBatchPresentation(in: textView, previousResetRevision: previousResetRevision)

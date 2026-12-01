@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 
 extension NSRange {
     func clamped(toLength length: Int) -> NSRange {
@@ -12,15 +13,15 @@ extension NSRange {
     }
 }
 
-/// The slice of a document that one visible-range parse reads.
+/// Document text prepared for a full or visible-range block parse.
 struct MarkdownParseFragment {
     let text: String
-    /// Added to a fragment offset to get the document offset.
+    let frontmatterRangeAtEOF: NSRange?
+    /// Added to a parser offset to get the document offset, accounting for any prefixed newline.
     let base: Int
 
-    /// A slice that starts after the first character cannot hold frontmatter, but
-    /// tree-sitter-markdown reads a leading `---` or `+++` line as its opening fence.
-    /// A blank line in front keeps that line a thematic break.
+    /// A blank line prevents tree-sitter-markdown from treating a mid-document fence or
+    /// an indented fence at the start of the document as metadata.
     init?(source: String, range: NSRange) {
         guard let stringRange = Range(range, in: source) else {
             return nil
@@ -31,12 +32,63 @@ struct MarkdownParseFragment {
         let body = slice.utf16.count == range.length
             ? String(slice)
             : String(decoding: source.utf16[stringRange], as: UTF16.self)
-        if range.location > 0 {
-            text = "\n" + body
-            base = range.location - 1
+        self.init(body, location: range.location, reachesEOF: stringRange.upperBound == source.endIndex)
+    }
+
+    /// Tree-sitter skips a leading U+FEFF, so a retained one stays in the parser input
+    /// unless the blank line replaces it; either way the offsets still line up.
+    init(_ body: String, location: Int = 0, reachesEOF: Bool = true) {
+        let hasLeadingBOM = location == 0 && body.hasPrefix("\u{FEFF}")
+        let content = hasLeadingBOM ? body.dropFirst() : body[...]
+        if location > 0 || Self.hasIndentedFrontmatterMarker(content) {
+            text = "\n" + content
+            base = hasLeadingBOM ? 0 : location - 1
+            frontmatterRangeAtEOF = nil
+        } else if reachesEOF, Self.hasMatchingFenceAtEOF(content),
+                  let range = MarkdownFenceScanner.frontmatterRange(in: body), range.length == body.utf16.count
+        {
+            let start = hasLeadingBOM ? 1 : 0
+            text = body + "\n"
+            base = 0
+            frontmatterRangeAtEOF = NSRange(location: start, length: range.length - start)
         } else {
             text = body
-            base = range.location
+            base = location
+            frontmatterRangeAtEOF = nil
+        }
+    }
+
+    private static func hasIndentedFrontmatterMarker(_ source: Substring) -> Bool {
+        guard source.utf8.first == 0x20 || source.utf8.first == 0x09 else { return false }
+        let marker = source.utf8.drop(while: { $0 == 0x20 || $0 == 0x09 })
+        return marker.starts(with: "---".utf8) || marker.starts(with: "+++".utf8)
+    }
+
+    private static func hasMatchingFenceAtEOF(_ source: Substring) -> Bool {
+        guard source.hasPrefix("---") || source.hasPrefix("+++") else { return false }
+        let tail = source.utf8.reversed().drop(while: { $0 == 0x20 || $0 == 0x09 })
+        guard tail.starts(with: source.utf8.prefix(3)) else { return false }
+        let preceding = tail.dropFirst(3).first
+        return preceding == 0x0A || preceding == 0x0D
+    }
+
+    /// Non-empty parser tokens at document offsets, ordered by start and, at a shared
+    /// start, longest first.
+    func documentTokens(_ tokens: [MarkdownSyntaxToken]) -> [MarkdownSyntaxToken] {
+        let sorted = tokens
+            .filter { $0.range.location != NSNotFound && $0.range.length > 0 }
+            .sorted { lhs, rhs in
+                if lhs.range.location != rhs.range.location {
+                    return lhs.range.location < rhs.range.location
+                }
+                return lhs.range.length > rhs.range.length
+            }
+        guard base != 0 else { return sorted }
+        return sorted.map { token in
+            MarkdownSyntaxToken(
+                kind: token.kind,
+                range: NSRange(location: token.range.location + base, length: token.range.length)
+            )
         }
     }
 }

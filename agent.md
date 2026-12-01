@@ -403,13 +403,19 @@ replacement local to EditorKit.
   character, at least as long, followed by nothing but spaces/tabs, closes; a leading
   `---`/`+++` frontmatter block closed by the same marker is skipped. It walks native
   UTF-8 storage with `memchr` (bridged strings as UTF-16) and returns UTF-16 offsets.
+  Its `frontmatter(in:)` block is also the one the math insertion guard (§6.4),
+  frontmatter key completion and sibling key scraping (§6.5) read; the preview's
+  `closedFrontmatterEnd` applies the same rule to `---` blocks.
 - Applying a highlight skips runs whose stored attributes already equal the new ones:
   re-setting equal attributes still marks the run edited, and TextKit then re-typesets
   every visible paragraph. The stored result is identical either way.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
-- Frontmatter: the markdown grammar exposes the YAML frontmatter block → inject
-  `tree-sitter-yaml`.
+- Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the
+  opener is skipped, as tree-sitter and the preview skip it. A matching closing fence
+  may end at EOF after optional spaces or tabs. Full and visible-range highlighting
+  cover the block through its last source character and use `tree-sitter-yaml` for the
+  keys of `---` blocks only, since `+++` holds TOML.
 - `.mdx` files: tree-sitter has no mature MDX grammar. Strategy: parse with the markdown
   grammar; add custom injection queries that route `html_block` / `html_inline` nodes and
   top-level `import`/`export` lines to the `tsx` grammar. This yields good-enough JSX
@@ -498,16 +504,16 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
-| Frontmatter block | line start | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
+| Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
 | `.mdx` after `<` | `<` | component names found via regex-scan of `import` lines in the current file (Phase 1 scope) |
 
 Ranking: prefix match > fuzzy; recently used boosted. Max 50 items. Never block typing —
 compute async, cancel stale requests.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
-and current file (keys from the first 32 KiB of up to 50 siblings, no digest); a typing
-pause recomputes only heading anchors and MDX component names, and `completionWorkspace`
-republishes only when its value changes literally.
+and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
+siblings, no digest); a typing pause recomputes only heading anchors and MDX component
+names, and `completionWorkspace` republishes only when its value changes literally.
 
 ---
 
@@ -1045,13 +1051,17 @@ cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this se
 make format           # swiftformat . && swiftlint --fix
 ```
 
-- CI installs **SwiftFormat 0.62.1** and **SwiftLint 0.65.1** as SHA-256-verified Linux
+- CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux
   release binaries in the Ubuntu `lint` job (`.github/workflows/ci.yml`, mirrored by
   `SWIFTFORMAT_VERSION` and `SWIFTLINT_VERSION` in the Makefile), not via Homebrew, so lint
-  results cannot drift with the runner image. Local `make lint` warns when the Homebrew
-  versions differ; CI is authoritative. Bumping a pin means updating the version + SHA-256
-  in `ci.yml`, the Makefile constant, and reformatting the tree in the same PR if rule
-  behavior changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
+  results cannot drift with the runner image. Local `make lint`/`make format` run the same
+  pinned SwiftFormat release: an exact-match swiftformat on PATH is used as-is, otherwise
+  `make` downloads the SHA-256-verified binary once into `.tools/` (gitignored), so the
+  Homebrew version no longer affects lint results
+  (`docs/decisions/2026-11-28-swiftformat-0.64.7.md`). SwiftLint stays on Homebrew locally
+  and only warns on drift. Bumping a pin means updating the version + SHA-256 in `ci.yml`,
+  the Makefile constants, and reformatting the tree in the same PR if rule behavior
+  changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
 - CI builds the hosted test bundles once (`make test-hosted-build`) and four shards run
   those products (`make test-hosted-shard`). A shard that names a class also skips it in
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.

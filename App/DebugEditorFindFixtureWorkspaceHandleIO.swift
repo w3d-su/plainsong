@@ -101,8 +101,8 @@
                     }
                 guard ownershipMarkerDescriptor >= 0,
                       try DebugEditorFindFixtureWorkspaceHandleIO
-                      .regularFileIdentity(ownershipMarkerDescriptor)
-                      == expected.ownershipMarker
+                          .regularFileIdentity(ownershipMarkerDescriptor)
+                          == expected.ownershipMarker
                 else {
                     throw DebugEditorFindFixture.FixtureError
                         .unsafeCreatedFixture
