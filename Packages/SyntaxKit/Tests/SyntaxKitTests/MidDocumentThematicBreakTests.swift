@@ -106,9 +106,11 @@ final class MidDocumentThematicBreakTests: XCTestCase {
         for indentation in 1 ... 3 {
             let source = String(repeating: " ", count: indentation) + "---\ntitle: x\n---\nbody\n"
             let title = (source as NSString).range(of: "title: x")
-            let tokens = parser.tokens(in: source, fileKind: .markdown)
-            XCTAssertEqual(tokens.first { $0.kind == .headingText(level: 2) }?.range.location, title.location)
-            XCTAssertEqual(tokens, parser.tokens(in: source, fileKind: .markdown, visibleRange: title))
+            for kind in [FileKind.markdown, .mdx] {
+                let tokens = parser.tokens(in: source, fileKind: kind)
+                XCTAssertEqual(tokens.first { $0.kind == .headingText(level: 2) }?.range.location, title.location)
+                XCTAssertEqual(tokens, parser.tokens(in: source, fileKind: kind, visibleRange: title))
+            }
         }
     }
 

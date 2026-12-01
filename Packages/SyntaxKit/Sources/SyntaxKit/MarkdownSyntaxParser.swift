@@ -98,21 +98,7 @@ public final class MarkdownSyntaxParser {
             )
         }
 
-        let sorted = tokens
-            .filter { $0.range.location != NSNotFound && $0.range.length > 0 }
-            .sorted { lhs, rhs in
-                if lhs.range.location != rhs.range.location {
-                    return lhs.range.location < rhs.range.location
-                }
-                return lhs.range.length > rhs.range.length
-            }
-        guard fragment.base != 0 else { return sorted }
-        return sorted.map { token in
-            MarkdownSyntaxToken(
-                kind: token.kind,
-                range: NSRange(location: token.range.location + fragment.base, length: token.range.length)
-            )
-        }
+        return fragment.documentTokens(tokens)
     }
 
     func tsxResources() -> (parser: Parser, query: Query)? {
@@ -343,7 +329,9 @@ extension MarkdownSyntaxParser {
         to tokens: inout [MarkdownSyntaxToken]
     ) {
         let metadataRange = nsRange(for: node)
+        // A `+++` block holds TOML, where the YAML grammar would read `a = "b: c"` as a key.
         guard
+            node.nodeType == "minus_metadata",
             let metadataText = node.text,
             let yamlRange = frontmatterBody(in: metadataText)
         else {

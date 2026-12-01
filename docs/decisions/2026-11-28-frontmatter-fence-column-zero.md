@@ -22,3 +22,13 @@ the block. For a match, SyntaxKit supplies a newline and emits the original high
 
 Allowing indented YAML fences in the inspector would let it rewrite text that the
 preview renders as document content.
+
+Tree-sitter's lexer and micromark both skip a U+FEFF at the start of the document, so a
+retained one before a column-zero opener left the scanner alone in reading the block as
+Markdown: a viewport inside it highlighted a Setext heading or an open code fence while
+the full parse highlighted frontmatter. The scanner now skips one leading U+FEFF before
+the opening marker, and the EOF check looks past it. The inspector still assumes a
+document without one, because `String(data:encoding:)` drops it on read (agent.md §10).
+
+Only `---` blocks get YAML key tokens. A `+++` block holds TOML, where the YAML grammar
+reads `note = "a: b"` as a mapping key.

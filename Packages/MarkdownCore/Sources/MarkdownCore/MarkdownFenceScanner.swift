@@ -35,7 +35,8 @@ public struct MarkdownFence: Equatable, Sendable {
 ///   closes one.
 /// - A leading `---` or `+++` frontmatter block closed by the same marker is skipped.
 ///   Either fence may have trailing spaces or tabs, but the marker itself must start
-///   the line, matching the preview and inspector gate.
+///   the line, as the inspector requires for both markers and the preview for `---`.
+///   A leading U+FEFF before the opener is skipped, as tree-sitter and the preview do.
 ///
 /// Scans walk the string's contiguous UTF-8 storage with `memchr` and touch only the
 /// first characters of each line; offsets in and out are UTF-16, converted through the

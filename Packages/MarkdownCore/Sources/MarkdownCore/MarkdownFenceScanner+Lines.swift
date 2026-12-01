@@ -34,6 +34,15 @@ struct MarkdownFenceScanUnits {
         return utf16![index]
     }
 
+    /// Units of a leading U+FEFF, or 0. Tree-sitter and micromark skip it, so a
+    /// frontmatter opener directly after it still starts the document.
+    var byteOrderMarkLength: Int {
+        if let utf8 {
+            return count >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF ? 3 : 0
+        }
+        return count >= 1 && utf16![0] == 0xFEFF ? 1 : 0
+    }
+
     /// Index of the first unit equal to the ASCII `value` at or after `start`, or `count`.
     func firstIndex(of value: UInt8, from start: Int) -> Int {
         guard start < count else {
@@ -248,8 +257,9 @@ struct MarkdownFenceLineScan {
 
     /// Unit index past the closing line of a leading `---`/`+++` block, or 0.
     private mutating func scanFrontmatter() -> Int {
-        let firstTerminator = nextTerminator(from: 0)
-        guard let marker = frontmatterMarker(from: 0, to: firstTerminator) else {
+        let openerStart = units.byteOrderMarkLength
+        let firstTerminator = nextTerminator(from: openerStart)
+        guard let marker = frontmatterMarker(from: openerStart, to: firstTerminator) else {
             return 0
         }
 
@@ -268,8 +278,8 @@ struct MarkdownFenceLineScan {
     }
 
     /// `-` or `+` when the line `[start, end)` begins with exactly three of them,
-    /// followed only by spaces and tabs. Leading whitespace is significant: the preview
-    /// and inspector recognize a frontmatter fence only at the start of its line.
+    /// followed only by spaces and tabs. Leading whitespace is significant: the inspector
+    /// recognizes `---` and `+++`, and the preview `---`, only at the start of the line.
     private func frontmatterMarker(from start: Int, to end: Int) -> UInt16? {
         var index = start
         guard index + 3 <= end else {

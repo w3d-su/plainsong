@@ -28,11 +28,7 @@ final class MarkdownFenceScannerDifferentialTests: XCTestCase {
                 }
             }
 
-            XCTAssertEqual(
-                MarkdownFenceScanner.frontmatterRange(in: document.native),
-                document.reference.frontmatterLength.map { NSRange(location: 0, length: $0) },
-                "frontmatter document \(documentIndex) in \(document.text.debugDescription)"
-            )
+            document.checkFrontmatterRange()
         }
     }
 }
@@ -77,6 +73,16 @@ private struct DifferentialDocument {
         }
     }
 
+    func checkFrontmatterRange() {
+        let expected = reference.frontmatterLength.map { NSRange(location: 0, length: $0) }
+        let context = "frontmatter document \(index) in \(text.debugDescription)"
+        XCTAssertEqual(MarkdownFenceScanner.frontmatterRange(in: native), expected, "native \(context)")
+        XCTAssertEqual(MarkdownFenceScanner.frontmatterRange(in: bridged), expected, "bridged \(context)")
+        MarkdownFenceScannerTests.withUTF16Units(of: text) { units in
+            XCTAssertEqual(MarkdownFenceScanner.frontmatterRange(in: units), expected, "utf16 \(context)")
+        }
+    }
+
     func checkContextRange(firstLine: Int, lastLine: Int, indentation: MarkdownFenceScanner.Indentation) {
         let start = reference.lines[firstLine].start
         let requested = NSRange(location: start, length: reference.lines[lastLine].fullEnd - start)
@@ -106,6 +112,7 @@ private extension MarkdownFenceScannerDifferentialTests {
     static let lineVocabulary = [
         "```", "```swift", "````", "`````", "```js`x", "``", "~~~", "~~~~", "~~~ a`b", "```  ",
         "   ```", "    ```", "\t```", "  ~~~", "``` info", "~~~~~~", "---", "+++", " --- ",
+        "--- \t", "+++ ", "\t---", "  +++", "\u{FEFF}---", "\u{FEFF}+++", "\u{FEFF}```",
         "", "plain prose", "中文段落上", "😀 emoji", "- item", "  - nested", "| a | b |",
         "code();", "上😀```", "`inline`", "~~", "\t", "  ",
     ]
@@ -182,8 +189,10 @@ struct ReferenceFenceModel {
         self.lines = lines
         utf16Length = units.count
 
+        // A leading U+FEFF is skipped before the opener only.
+        let opener = lines.first.map { $0.scalars.first == "\u{FEFF}" ? Array($0.scalars.dropFirst()) : $0.scalars }
         var frontmatterLineCount = 0
-        if let first = lines.first, let marker = Self.frontmatterMarker(first.scalars) {
+        if let opener, let marker = Self.frontmatterMarker(opener) {
             for (offset, line) in lines.enumerated().dropFirst() where Self.frontmatterMarker(line.scalars) == marker {
                 frontmatterLineCount = offset + 1
                 break
