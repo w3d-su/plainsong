@@ -8,8 +8,9 @@ File-menu item, and typed capture-error notices. The real `runModal` sheet tests
 (suppressed-panel job, real-sheet cancel and supersede, light-theme print output) are
 opt-in via `TEST_RUNNER_PLAINSONG_REAL_PRINT=1` — see the last item below. The
 sandbox now carries `com.apple.security.print`; without it the app sees no CUPS
-destinations. Every box below still needs a real `NSSavePanel`, interactive Print
-panel, or VoiceOver pass. Record date, macOS version, exact build commit,
+destinations. The 2026-11-28 real-panel run completed the home-root and accented-folder
+PDF cases and supplied partial results for Desktop/Documents and Q3 modes.
+Record date, macOS version, exact build commit,
 Debug/Release, destination, typed writer outcome, and any remaining paths in
 `export-gates.md`. The 2026-10-04 clipping note is historical:
 [design-stop evidence](export-pdf-print-design-stop.md).
@@ -18,15 +19,27 @@ Debug/Release, destination, typed writer outcome, and any remaining paths in
 
 - [ ] Desktop and Documents: create and overwrite a PDF in each; inspect first,
   last and boundary content and confirm no unrelated filesystem entries appear.
-- [ ] Home root: create and overwrite `~/x.pdf` using a fresh selected leaf URL.
+  On 2026-11-28, creation and overwrite in each folder produced the expected single-page
+  text in PDFKit, and directory listings showed only the selected file changed (E6).
+  A real-panel run with a multipage document is still needed to inspect content on
+  both sides of a page break.
+- [x] Home root: create and overwrite `~/x.pdf` using a fresh selected leaf URL.
+  Passed 2026-11-28 in the real-panel smoke (`docs/export-gates.md` E6).
 - [ ] iCloud Drive: create, overwrite, overwrite an evicted leaf, and record
   materialization/coordination responsiveness and any residue.
-- [ ] Accented folder created with `mkdir café`: create and overwrite. If D5
+- [x] Accented folder created with `mkdir café`: create and overwrite. If D5
   refuses an alias, record the exact panel URL; do not relax its identity rules.
+  Passed 2026-11-28 in the real-panel smoke (`docs/export-gates.md` E6). No alias refusal.
 - [ ] External APFS: subfolder and volume root; verify staging/cleanup or report
   exact refusal and residue paths. Check unsupported filesystem refusal separately.
+  Recorded 2026-11-28 with APFS and exFAT disk images (`docs/export-gates.md` E6). It
+  stays open: an export to a volume's root never succeeds, and that is an owner decision.
 - [ ] Q3 modes: new `0644` with default umask, overwrite preserving `0640` and
   `0755`, unreadable `0200` refusal; no privilege-bit inheritance.
+  The 2026-11-28 real-panel run confirmed all four ordinary modes (E6).
+  The shared writer test `testOverwriteKeepsPermissionBitsButNeverSpecialBits` checks
+  that `04755` and `02750` become `0755` and `0750` on replacement. The real-panel
+  PDF overwrite with privilege bits set remains open.
 - [ ] Export a long post (a `perf-500kb.md`-scale document): many pages, each
   ending at a clean break — no clipped lines or split rows — and a document with
   an atomic element taller than the page budget (a very tall diagram, image, or

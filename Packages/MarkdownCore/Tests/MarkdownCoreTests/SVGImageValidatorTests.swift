@@ -228,8 +228,8 @@ final class SVGImageValidatorTests: XCTestCase {
         ])
     }
 
-    func testRejectsNonUTF8AndTheByteCapAtItsBoundary() {
-        let utf16 = "<svg/>".data(using: .utf16)!
+    func testRejectsNonUTF8AndTheByteCapAtItsBoundary() throws {
+        let utf16 = try XCTUnwrap("<svg/>".data(using: .utf16))
         XCTAssertEqual(SVGImageValidator.admission(of: utf16), .reject(.invalidEncoding))
 
         let tooLarge = Data(count: SVGImageValidator.maximumByteCount + 1)

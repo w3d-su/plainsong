@@ -33,14 +33,14 @@ final class EditorReconciledPresentationTestDriver {
         let debounce = ReconciledPresentationDebounce()
         self.debounce = debounce
         scheduler = EditorHighlightScheduler { await debounce.wait() }
-        fixture.coordinator.reconciledSourcePresentationInvalidationHandler = { [weak self] in
+        fixture.coordinator.invalidateReconciledPresentation = { [weak self] in
             guard let self else { return 0 }
             return restart()
         }
     }
 
     func stop() {
-        fixture.coordinator.reconciledSourcePresentationInvalidationHandler = nil
+        fixture.coordinator.invalidateReconciledPresentation = nil
         scheduler.cancel()
         let debounce = debounce
         Task { await debounce.release() }

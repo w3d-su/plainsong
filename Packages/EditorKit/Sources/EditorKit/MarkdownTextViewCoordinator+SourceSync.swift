@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownCore
 import STTextView
 
 extension MarkdownTextViewCoordinator {
@@ -15,7 +16,7 @@ extension MarkdownTextViewCoordinator {
     /// parse applied. Keep this floor until the next reconciliation, so it stays raw.
     func canApplyHighlightRevision(_ revision: Int) -> Bool {
         !hasDeferredReconciliationPresentation
-            && (minimumHighlightRevisionAfterReconciliation.map { revision >= $0 } ?? true)
+            && (minimumReconciledHighlightRevision.map { revision >= $0 } ?? true)
     }
 
     func applyReconciledSource(
@@ -120,12 +121,12 @@ extension MarkdownTextViewCoordinator {
     private func requestReconciledSourcePresentation() {
         reconciledSourcePresentationGeneration &+= 1
         hasDeferredReconciliationPresentation = false
-        guard reconciledSourcePresentationInvalidationHandler != nil else {
-            minimumHighlightRevisionAfterReconciliation = nil
+        guard invalidateReconciledPresentation != nil else {
+            minimumReconciledHighlightRevision = nil
             return
         }
         guard isInsideRepresentableUpdate else {
-            minimumHighlightRevisionAfterReconciliation = reconciledSourcePresentationInvalidationHandler?()
+            minimumReconciledHighlightRevision = invalidateReconciledPresentation?()
             return
         }
 
@@ -136,7 +137,97 @@ extension MarkdownTextViewCoordinator {
         DispatchQueue.main.async { [weak self] in
             guard let self, reconciledSourcePresentationGeneration == generation else { return }
             hasDeferredReconciliationPresentation = false
-            minimumHighlightRevisionAfterReconciliation = reconciledSourcePresentationInvalidationHandler?()
+            minimumReconciledHighlightRevision = invalidateReconciledPresentation?()
         }
+    }
+
+    @discardableResult
+    func syncTextFromTextViewIfNeeded(_ textView: STTextView) -> Bool {
+        if shouldDeferTextSync(from: textView) {
+            isNativeSourceSynchronized = false
+            beginSourceSynchronizationPending()
+            return false
+        }
+        if installedDocument.hasSourceContract,
+           isNativeSourceSynchronized,
+           !isSourceSynchronizationPending
+        {
+            return false
+        }
+
+        // Publish a native copy: one CoreFoundation pass over the whole document on every
+        // keystroke, about 1.5 ms per MiB of ASCII and 3.7 ms per MiB of CJK in Release. The
+        // lazily bridged storage string is foreign to Swift, and SwiftUI compares the
+        // published text with `==` in bindings, `onChange` and view inputs: each foreign
+        // comparison normalized the whole document, stalling the main thread for seconds
+        // per keystroke in a 1 MiB document. An unpaired surrogate keeps the bridged
+        // string, since a native string would replace it.
+        let storage = MarkdownTextView.textStorage(of: textView)
+        let newText = storage.flatMap { ExactSourceText.nativeCopy(of: $0.mutableString) }
+            ?? storage?.string ?? textView.text ?? ""
+        if !installedDocument.hasSourceContract,
+           nativeSourceStringMatches(newText, text)
+        {
+            installedDocument.refreshSourceSnapshot()
+            isNativeSourceSynchronized = true
+            settleSourceSynchronizationPending()
+            return false
+        }
+        guard let publicationResult = installedDocument.publishSource(
+            newText,
+            installationID: documentBindingInstallationID
+        ) else {
+            text = newText
+            isNativeSourceSynchronized = true
+            settleSourceSynchronizationPending()
+            return true
+        }
+
+        return applySourcePublication(publicationResult, nativeText: newText, in: textView)
+    }
+
+    private func applySourcePublication(
+        _ publicationResult: EditorDocumentSourcePublicationResult,
+        nativeText: String,
+        in textView: STTextView
+    ) -> Bool {
+        switch publicationResult {
+        case let .accepted(snapshot, sourceWasReconciled):
+            if sourceWasReconciled,
+               !nativeSourceStringMatches(nativeText, snapshot.source)
+            {
+                applyReconciledSource(snapshot.source, replacing: nativeText, in: textView)
+            }
+            installedDocument.acceptSourceSnapshot(snapshot)
+            isNativeSourceSynchronized = true
+            settleSourceSynchronizationPending()
+            return true
+        case let .rejected(snapshot):
+            let didRestoreSource = !nativeTextMatches(
+                textView,
+                snapshot.source
+            )
+            if didRestoreSource {
+                applyReconciledSource(snapshot.source, replacing: nativeText, in: textView)
+            }
+            installedDocument.synchronizeSourceSnapshot(snapshot)
+            isNativeSourceSynchronized = true
+            settleSourceSynchronizationPending()
+            installedDocument.releaseWriter(
+                installationID: documentBindingInstallationID
+            )
+            scheduleDeferredDocumentTransitionRetry()
+            return didRestoreSource
+        }
+    }
+
+    private func shouldDeferTextSync(from textView: STTextView) -> Bool {
+        if let textView = textView as? MarkdownSTTextView,
+           textView.isSuppressingIntermediateMarkedTextRemoval
+        {
+            return true
+        }
+
+        return textView.hasMarkedText()
     }
 }

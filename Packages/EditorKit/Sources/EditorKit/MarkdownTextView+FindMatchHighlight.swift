@@ -11,7 +11,7 @@ extension MarkdownTextView {
         _ coordinator: Coordinator,
         to textView: MarkdownSTTextView
     ) {
-        let documentChanged = coordinator.appliedFindMatchHighlightDocumentIdentity != documentIdentity
+        let documentChanged = coordinator.appliedFindHighlightDocument != documentIdentity
         guard let textStorage = Self.textStorage(of: textView) else { return }
         coordinator.trackFindHighlightEdits(in: textStorage)
 
@@ -45,7 +45,7 @@ extension MarkdownTextView {
                 storageLength: textStorage.length
             )
         coordinator.appliedFindMatchHighlight = findMatchHighlight
-        coordinator.appliedFindMatchHighlightDocumentIdentity = documentIdentity
+        coordinator.appliedFindHighlightDocument = documentIdentity
         textView.needsDisplay = true
     }
 }

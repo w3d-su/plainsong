@@ -579,32 +579,32 @@ extension AppState {
         ].compactMap { $0 }
         for _ in 0 ..< 2 {
             guard workspaceMutationExactExpectationState(
-                at: reportedLocation,
-                expecting: context.expectation,
-                parentExpectation: nil
-            ) == .expected,
-                workspaceMutationExactExpectationState(
-                    at: expectedItemAuthority,
-                    expecting: context.expectation,
-                    parentExpectation: nil
-                ) == .expected,
-                otherCandidates.allSatisfy({ candidate in
-                    if workspaceMutationExactEntryAddressMatches(
-                        candidate,
-                        reportedLocation
-                    ) {
-                        return true
-                    }
-                    return relocationExpectationStateIsClear(
-                        workspaceMutationExactExpectationState(
-                            at: candidate,
-                            expecting: context.expectation,
-                            parentExpectation: candidate == sourceAuthority
-                                ? context.sourceParentAuthorityExpectation
-                                : nil
-                        )
-                    )
-                })
+                      at: reportedLocation,
+                      expecting: context.expectation,
+                      parentExpectation: nil
+                  ) == .expected,
+                  workspaceMutationExactExpectationState(
+                      at: expectedItemAuthority,
+                      expecting: context.expectation,
+                      parentExpectation: nil
+                  ) == .expected,
+                  otherCandidates.allSatisfy({ candidate in
+                      if workspaceMutationExactEntryAddressMatches(
+                          candidate,
+                          reportedLocation
+                      ) {
+                          return true
+                      }
+                      return relocationExpectationStateIsClear(
+                          workspaceMutationExactExpectationState(
+                              at: candidate,
+                              expecting: context.expectation,
+                              parentExpectation: candidate == sourceAuthority
+                                  ? context.sourceParentAuthorityExpectation
+                                  : nil
+                          )
+                      )
+                  })
             else {
                 return nil
             }
@@ -774,35 +774,35 @@ private extension AppState {
         ].compactMap { $0 }
         for _ in 0 ..< 2 {
             guard workspaceMutationExactExpectationState(
-                at: context.source,
-                expecting: context.expectation,
-                parentExpectation: context.sourceParentExpectation
-            ) == .expected,
-                workspaceMutationExactExpectationState(
-                    at: sourceAuthority,
-                    expecting: context.expectation,
-                    parentExpectation: context.sourceParentAuthorityExpectation
-                ) == .expected,
-                workspaceMutationExactExpectationState(
-                    at: expectedItemAuthority,
-                    expecting: context.expectation,
-                    parentExpectation: nil
-                ) == .expected,
-                candidates.allSatisfy({ candidate in
-                    if workspaceMutationExactEntryAddressMatches(
-                        candidate,
-                        context.source
-                    ) {
-                        return true
-                    }
-                    return relocationExpectationStateIsClear(
-                        workspaceMutationExactExpectationState(
-                            at: candidate,
-                            expecting: context.expectation,
-                            parentExpectation: nil
-                        )
-                    )
-                })
+                      at: context.source,
+                      expecting: context.expectation,
+                      parentExpectation: context.sourceParentExpectation
+                  ) == .expected,
+                  workspaceMutationExactExpectationState(
+                      at: sourceAuthority,
+                      expecting: context.expectation,
+                      parentExpectation: context.sourceParentAuthorityExpectation
+                  ) == .expected,
+                  workspaceMutationExactExpectationState(
+                      at: expectedItemAuthority,
+                      expecting: context.expectation,
+                      parentExpectation: nil
+                  ) == .expected,
+                  candidates.allSatisfy({ candidate in
+                      if workspaceMutationExactEntryAddressMatches(
+                          candidate,
+                          context.source
+                      ) {
+                          return true
+                      }
+                      return relocationExpectationStateIsClear(
+                          workspaceMutationExactExpectationState(
+                              at: candidate,
+                              expecting: context.expectation,
+                              parentExpectation: nil
+                          )
+                      )
+                  })
             else {
                 return false
             }

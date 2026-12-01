@@ -37,12 +37,12 @@ extension MarkdownTextViewCoordinator {
 
     func restoreFailedBatchPresentation(in textView: STTextView, previousResetRevision: Int?) {
         // #144 may already have reset/restarted through applyReconciledSource.
-        guard minimumHighlightRevisionAfterReconciliation == previousResetRevision,
+        guard minimumReconciledHighlightRevision == previousResetRevision,
               let view = textView as? MarkdownSTTextView
         else { return }
         lastAppliedHighlightFoldPlan = nil
         view.replacePresentationSnapshot = nil
         imageThumbnailPresentationController.presentationWasReset(in: view)
-        minimumHighlightRevisionAfterReconciliation = reconciledSourcePresentationInvalidationHandler?()
+        minimumReconciledHighlightRevision = invalidateReconciledPresentation?()
     }
 }

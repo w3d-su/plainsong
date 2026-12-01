@@ -55,7 +55,7 @@ projects such as Astro/Next.js content directories).
 
 | Layer | Technology | Notes |
 |---|---|---|
-| Language | Swift 5.10+ (enable strict concurrency; migrate to Swift 6 language mode when all deps allow) | |
+| Language | Swift 6 | Swift 6 language mode is the default for the app project and first-party Swift packages; dependencies select their own language modes. |
 | UI shell | SwiftUI (windows, sidebar, settings, toolbars) | |
 | Text editor | [STTextView](https://github.com/krzyzanowskim/STTextView) (TextKit 2, AppKit) wrapped in `NSViewRepresentable` | Actively maintained; provides plugins and the completion window (line numbers are EditorKit's own, §6.1). Keep it behind our own `MarkdownEditorView` abstraction so it can be swapped for raw `NSTextView`+TextKit 2 if needed. |
 | Syntax highlighting | [SwiftTreeSitter](https://github.com/tree-sitter/swift-tree-sitter) behind the EditorKit `MarkdownSyntaxHighlighter` façade | Async, visible-range highlighting; Neon adoption is deferred until its dependency graph is deterministic (§18). |
@@ -436,13 +436,19 @@ replacement local to EditorKit.
   character, at least as long, followed by nothing but spaces/tabs, closes; a leading
   `---`/`+++` frontmatter block closed by the same marker is skipped. It walks native
   UTF-8 storage with `memchr` (bridged strings as UTF-16) and returns UTF-16 offsets.
+  Its `frontmatter(in:)` block is also the one the math insertion guard (§6.4),
+  frontmatter key completion and sibling key scraping (§6.5) read; the preview's
+  `closedFrontmatterEnd` applies the same rule to `---` blocks.
 - Applying a highlight skips runs whose stored attributes already equal the new ones:
   re-setting equal attributes still marks the run edited, and TextKit then re-typesets
   every visible paragraph. The stored result is identical either way.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
-- Frontmatter: the markdown grammar exposes the YAML frontmatter block → inject
-  `tree-sitter-yaml`.
+- Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the
+  opener is skipped, as tree-sitter and the preview skip it. A matching closing fence
+  may end at EOF after optional spaces or tabs. Full and visible-range highlighting
+  cover the block through its last source character and use `tree-sitter-yaml` for the
+  keys of `---` blocks only, since `+++` holds TOML.
 - `.mdx` files: tree-sitter has no mature MDX grammar. Strategy: parse with the markdown
   grammar; add custom injection queries that route `html_block` / `html_inline` nodes and
   top-level `import`/`export` lines to the `tsx` grammar. This yields good-enough JSX
@@ -534,16 +540,16 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
-| Frontmatter block | line start | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
+| Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
 | `.mdx` after `<` | `<` | component names found via regex-scan of `import` lines in the current file (Phase 1 scope) |
 
 Ranking: prefix match > fuzzy; recently used boosted. Max 50 items. Never block typing —
 compute async, cancel stale requests.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
-and current file (keys from the first 32 KiB of up to 50 siblings, no digest); a typing
-pause recomputes only heading anchors and MDX component names, and `completionWorkspace`
-republishes only when its value changes literally.
+and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
+siblings, no digest); a typing pause recomputes only heading anchors and MDX component
+names, and `completionWorkspace` republishes only when its value changes literally.
 
 ---
 
@@ -636,6 +642,11 @@ re-renders only changed segments, returning the exact whole-render string. A cut
 open construct retries past where it closes. Definitions, footnotes and documents that do
 not parse render whole, with no segment pass while that holds; ESM after an import merges
 segments (`docs/decisions/2026-10-24-preview-segmented-render.md`).
+
+Each segment or whole render typesets equal plain-text formulas once per display mode.
+The bridge carries the serialized KaTeX fragments separately and keeps a live formula's
+children when its complete markup matches. Source positions belong to each occurrence.
+See `docs/decisions/2026-11-28-preview-math-fragments.md`.
 
 Post-render in browser: `highlight.js` handles non-Mermaid code fences. A fence with no
 info string auto-detects its language only up to 4,000 UTF-16 units
@@ -1067,18 +1078,23 @@ make preview-bundle   # build preview-src → App/Resources/preview/ (commit the
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
+make test-packages TEST_PACKAGES_JOBS=3  # build packages one by one, then run the three test lanes at once (CI's setting)
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
 cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this separately
 make format           # swiftformat . && swiftlint --fix
 ```
 
-- CI installs **SwiftFormat 0.62.1** and **SwiftLint 0.65.1** as SHA-256-verified Linux
+- CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux
   release binaries in the Ubuntu `lint` job (`.github/workflows/ci.yml`, mirrored by
   `SWIFTFORMAT_VERSION` and `SWIFTLINT_VERSION` in the Makefile), not via Homebrew, so lint
-  results cannot drift with the runner image. Local `make lint` warns when the Homebrew
-  versions differ; CI is authoritative. Bumping a pin means updating the version + SHA-256
-  in `ci.yml`, the Makefile constant, and reformatting the tree in the same PR if rule
-  behavior changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
+  results cannot drift with the runner image. Local `make lint`/`make format` run the same
+  pinned SwiftFormat release: an exact-match swiftformat on PATH is used as-is, otherwise
+  `make` downloads the SHA-256-verified binary once into `.tools/` (gitignored), so the
+  Homebrew version no longer affects lint results
+  (`docs/decisions/2026-11-28-swiftformat-0.64.7.md`). SwiftLint stays on Homebrew locally
+  and only warns on drift. Bumping a pin means updating the version + SHA-256 in `ci.yml`,
+  the Makefile constants, and reformatting the tree in the same PR if rule behavior
+  changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
 - CI builds the hosted test bundles once (`make test-hosted-build`) and four shards run
   those products (`make test-hosted-shard`). A shard that names a class also skips it in
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.
@@ -1089,6 +1105,32 @@ make format           # swiftformat . && swiftlint --fix
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.
+- `make test-packages` builds every package's tests one package at a time
+  (`swift build --build-tests`, each build using all cores), then runs the test lanes
+  the Makefile lists in `TEST_LANES`, through `Scripts/run-test-lanes.py`, and finally
+  runs `test-packages-sandbox` serially. Each lane's `package-test-%` runs
+  `swift test --skip-build` so `swift test` executes the products built in the build
+  phase and skips the `Building for debugging...` phase where `swift-package` segfaulted
+  on CI (running three `swift build`s at once also hit that `build-delegate` segfault,
+  which is why builds run one at a time). Running `test-packages-sandbox` after the
+  lanes finish keeps its `swift build`/`swift test`/`swiftc` invocations from compiling
+  alongside timed package tests in other lanes while reusing `WorkspaceKit`'s `.build`.
+  When running a single package manually, run `make package-build-<name>` before
+  `make package-test-<name>` so the test binary includes the current sources.
+  `TEST_PACKAGES_JOBS` is how many test lanes run at once. The default is 1: in
+  order, with live output, stopping at the first failure. With any job count, cancellation
+  or a runner error signals each active lane's session and reaps its `make` process.
+  The runner sends `SIGTERM` once to each process group it discovers, including groups
+  first seen during the grace period. All groups share the original deadline, even if
+  `make` exits first. If `ps` cannot enumerate the session at the deadline, the runner
+  signals the known groups and reports incomplete cleanup on stderr with the session ID.
+  CI's `packages` job passes 3, one per runner core. Above 1 each lane's log is printed
+  whole when the lane ends, a failure lets the other lanes finish, and failed lanes'
+  logs come last. On cancellation the runner prints already-failed and running lanes' logs.
+  Wall-clock budgets that fail a test off CI are then measured while other lanes run, which
+  is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
+  (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
+  requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
 - Code signing: "Sign to Run Locally" for dev; hardened runtime + notarization scripted

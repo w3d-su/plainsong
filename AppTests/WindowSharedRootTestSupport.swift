@@ -43,7 +43,7 @@ actor SharedRootScanGate {
     }
 }
 
-final class SharedRootOperationStore: WorkspaceMutationOperationRecoveryPersisting {
+final class SharedRootOperationStore: WorkspaceOperationRecoveryPersisting {
     var records: [UUID: WorkspaceMutationOperationRecoveryRecord] = [:]
     var onUpsert: (() -> Void)?
     func load() throws -> [WorkspaceMutationOperationRecoveryRecord] {
