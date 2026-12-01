@@ -44,7 +44,7 @@ Tiers used below:
 | Export acceptance | HTML/PDF/Print shipped (PR F #138, PR G #147). E3 kitchen-sink output, E5 shared snapshot and the E9 regression bullet are checked (2026-11-17). The owner closed E9 typing isolation on 2026-11-28 with an exception for PDF's failed G2 first-keystroke clause. First-keystroke latency after idle remains open under §12. Remaining export checks include E6 fresh-panel URL and leaf-grant owner smoke, E7 PDF panel defaults, the real HTML panel, PDF failure/Print cancel feedback and keyboard/VoiceOver owner smoke, and E9 keyboard-only HTML and PDF/Print accessibility. | `docs/export-gates.md` §8 |
 | R17 sidebar stability | macOS 15 exact-head CI and owner macOS 27 F9/WS4A UI re-verification | `docs/risk-register.md` R17 |
 | Release §12 budgets | Re-run all budgets on the Release configuration at the 1.0 candidate commit; new `docs/perf/` entry | `agent.md` §12, release plan P5 |
-| In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. Open: U3's end-to-end gates U-G4–U-G8 on unsigned builds, starting with the first tagged release | `docs/auto-update-plan.md` §4, §5 |
+| In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. U-G4–U-G8 passed against a local HTTPS feed on 2026-12-02. Open: the no-window defect at Sparkle's second-launch prompt (found in that run), then the real-feed pass from `0.9.0-beta.1` to `beta.2` and U-G9 | `docs/auto-update-plan.md` §4, §5 |
 | Clean-machine install | The unsigned release DMG on a second Mac, through the documented Gatekeeper bypass: workspace, edit/save, offline preview | release plan P5 |
 | WYSIWYG promotion (V3) | Owner dogfood and actual-IME sign-off on a build of #213 (its ten-item checklist; IME and pointer are blocking), then fill #213's decision entry and the §D.4 evidence line and merge it | `docs/wysiwyg-release-checklist.md` §D.4, draft #213 |
 | Docs | README: refresh Known limitations and replace "no auto-update"; keep the bypass instructions while builds are unsigned; Traditional Chinese README in sync | `README.md` |
@@ -126,7 +126,8 @@ items need the owner with physical hardware.
 - [ ] Unsigned DMG built by release CI (V4).
 - [ ] Windows PR C, D1a–D1c, and D2 merged with their named gates (all but D2, #246, are
   merged).
-- [ ] In-app updates on: U2 merged and U-G4–U-G8 checked.
+- [x] In-app updates on: U2 merged and U-G4–U-G8 checked (2026-12-02; the second-launch
+  no-window defect found then is tracked in `docs/auto-update-plan.md` §6).
 - [ ] Remaining `docs/export-gates.md` boxes checked or moved to Deferred by the owner.
 - [ ] R17 re-verification done. (R21's accepted residual is already recorded: #231,
   2026-10-29.)

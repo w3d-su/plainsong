@@ -155,8 +155,10 @@ quit, such as a save that cannot complete.
 | U2 | `make-appcast.sh`, the feed step in `release.yml`, and the `publish-appcast` workflow (#257). U2b: `SUFeedURL`, `SUPublicEDKey`, `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction` in every build, and `PLAINSONG_UPDATES_ENABLED=YES` in release builds (#258). README update with U3 | Done on 2026-11-10: the owner generated the key pair and added the `SPARKLE_ED_PRIVATE_KEY` secret |
 | U3 | End-to-end update gate (§5 U-G4–U-G7) against a local test feed, then against the real feed with unsigned builds | **Yes**: the owner runs the clean-machine pass |
 
-U1, U2 and U2b are merged (#232, #257, #258). U3 is next: it needs the first tagged
-release, which is the first build with updates on.
+U1, U2 and U2b are merged (#232, #257, #258). U3's local half passed on 2026-12-02
+(§5: U-G4–U-G8 against a local HTTPS feed). Two things remain for the owner: the
+real-feed pass from `0.9.0-beta.1` to `beta.2`, which needs the first tagged releases,
+and U-G9.
 
 ## 5. Gates
 
@@ -165,7 +167,8 @@ U1 closes U-G1 and U-G2. U-G3's unsigned path passed on 2026-10-29:
 Downloader.xpc, Autoupdate, Updater.app, Sparkle.framework, and the app, then
 `build/release` was deleted. The Developer ID path is the same signer plus
 `-o runtime --timestamp` and stays open until a signed release, because this machine has
-no Developer ID identity. U-G4–U-G9 stay open for U2 and U3.
+no Developer ID identity. U-G4–U-G8 passed against a local HTTPS feed on 2026-12-02
+(below). U-G9 and the real-feed pass remain.
 
 Unsigned Gatekeeper probe, 2026-11-10 (owner-run, macOS 27, Apple Silicon). Two Release
 builds of `main` at `2a555d9` (`CFBundleVersion` 9001 and 9002, arm64 only, ad-hoc
@@ -181,6 +184,40 @@ is one update on one Mac. It does not close U-G4: the feed was not HTTPS, and bo
 recents, preferences and the recovery store were not checked. The builds, key and feed
 were deleted afterward.
 
+Local HTTPS gate run, 2026-12-02 (agent-run, macOS 27.0, Apple M1 Pro). One Release build
+of `main` at `b385eddc` (arm64, `PLAINSONG_UPDATES_ENABLED=YES`, Sparkle 2.10.0) was
+copied into versions 9101–9107. Each copy set the bundle identifier
+`app.plainsong.editor.updategate`, the matching `-spks`/`-spki` mach-lookup names,
+`SUFeedURL` `https://localhost:8443/appcast.xml`, and the public half of a throwaway
+EdDSA key. 9106 also set `LSMinimumSystemVersion` 99.0. Each copy was re-signed ad hoc
+the way `Scripts/release.sh` signs, innermost first, so every version had its own code
+identity (cdhash), and passed `codesign --verify --deep --strict` before
+`Scripts/make-dmg.sh` packed it. Each feed was one item made by `generate_appcast` with
+the arguments `Scripts/make-appcast.sh` uses (the download prefix was the local server),
+then checked with `sign_update --verify`. The server listened on loopback only. Its
+throwaway certificate (SAN `localhost`, valid 7 days) was trusted by the owner for SSL
+to `localhost` only, for this run. The app ran sandboxed in its own
+container. It was driven through its own menus and windows, and every result was checked
+from the shell: the running binary's `CFBundleVersion`, the container's preferences and
+`Application Support/Plainsong` stores, the files on disk, and the feed server's request
+log. Not covered here: Gatekeeper and quarantine. The installed copy came from a DMG
+mounted in a shell and carried no quarantine attribute, so the real-feed pass and U-G9
+still decide that. The EdDSA keys, the certificate's private key, the builds and the
+feeds were deleted afterward.
+
+Two defects came out of the run. Neither is caused by installing an update:
+
+- When Sparkle shows its second-launch prompt ("Check for updates automatically?",
+  U-D3), the workspace window does not open. Only the prompt appears, and after it is
+  answered the app has no window until a reopen event (a Dock click or `open -a`). This
+  reproduced on a plain `open -a` launch and did not happen on the same build once the
+  prompt had been answered. In the run it first appeared on the relaunch after the
+  9101 → 9102 update, the first launch at which Sparkle asked. It must be fixed before
+  updates ship.
+- A restored recovery copy of a file that is no longer on disk blocks Open Recent for
+  every other item ("The cached editor session for trashme.md no longer matches that
+  file") until it is closed or saved. Update installs are unaffected.
+
 - [x] **U-G1** Layering: `git grep -n -w Sparkle -- Packages` has no hit; only the App
   target links Sparkle. `Scripts/check-sparkle-layering.sh` runs from `make test-packages`.
 - [x] **U-G2** Info.plist and entitlements contain exactly the keys in §3.2. A hosted test
@@ -195,17 +232,54 @@ were deleted afterward.
   (`codesign --verify --strict` on each nested item, `--deep --strict` on the app,
   and the shipped-plist guard). The release directory was deleted afterward.
   Developer ID path: implemented, not executed.
-- [ ] **U-G4** Build N updates to N+1 from a local HTTPS test feed with the app sandboxed.
+- [x] **U-G4** Build N updates to N+1 from a local HTTPS test feed with the app sandboxed.
   The new `CFBundleVersion` runs afterwards, and the security-scoped bookmarks,
   recents, preferences and recovery store survive the update.
-- [ ] **U-G5** With a dirty document open, Install and Relaunch saves it first or is
+  Passed 2026-12-02. Check for Updates… offered 9102 to 9101, and Install and Relaunch
+  ran 9102. Three more updates followed (9103, 9104, then 9107 on the beta channel); the
+  installed bundle ended with 9107's exact cdhash. The changed preferences survived every
+  update: autosave interval, editor font size, line numbers off, and layout mode. The
+  only other preference changes were Sparkle's own keys. Open Recent kept the folder and
+  the single file outside it, and both opened from their bookmarks with no prompt after
+  the update. The recovery store held a text recovery record for an open file moved to
+  the Trash (see U-G5). After 9102 relaunched, its 128-byte text was byte-identical and
+  the editor showed it as the file's unsaved copy. The no-window defect above was found
+  here.
+- [x] **U-G5** With a dirty document open, Install and Relaunch saves it first or is
   refused. Nothing is lost, and the warm sessions' recovery copies are intact.
-- [ ] **U-G6** A tampered archive, a tampered feed, and an archive signed with another
+  Passed 2026-12-02, with the autosave interval at 30 s so edits stayed unsaved. Saved
+  first: the shown `hello.md` and the warm `second.md` both had unsaved edits, and both
+  were written in the same second that Install and Relaunch was pressed, before 9103
+  started.
+  Refused: `drafts/` was read-only, and Install and Relaunch with an unsaved
+  `locked.md` ended in "Could Not Quit: locked.md still has changes that are not safely
+  saved or recovered". The app stayed on 9103, the file was unchanged and the editor kept
+  the edit. After the folder was writable again, the same staged update saved the file
+  and installed 9104. An uncertain Trash result was also refused ("already requires
+  filesystem reconciliation") until Stop Tracking cleared it. The file's editor copy,
+  edited afterwards, was then persisted as its recovery copy at quit and restored by
+  9102 (U-G4).
+- [x] **U-G6** A tampered archive, a tampered feed, and an archive signed with another
   EdDSA key are all rejected.
-- [ ] **U-G7** A build whose `minimumSystemVersion` is higher than the running macOS is
+  Passed 2026-12-02 against 9104, which stayed 9104 each time. Archive with 4 bytes
+  changed after signing: offered, downloaded, then "The update is improperly signed and
+  could not be validated". Feed edited after signing (`minimumSystemVersion` 14.0 →
+  13.0): "The update feed is improperly signed and could not be validated", and no
+  archive request. Archive signed with a second throwaway key, in a feed re-signed with
+  the app's key: downloaded, then rejected as improperly signed. Feed with its signature
+  removed: rejected like the edited feed, and no archive request.
+- [x] **U-G7** A build whose `minimumSystemVersion` is higher than the running macOS is
   not offered; a `beta` item is offered only when the beta setting is on.
-- [ ] **U-G8** Typing latency and app host RSS (agent.md §12) are unchanged with the
+  Passed 2026-12-02 on macOS 27.0. 9106 (`minimumSystemVersion` 99.0) got only Sparkle's
+  "Your macOS version is too old" notice, with OK and no install button, and the archive
+  was never requested. 9107 on the `beta` channel: "You're up to date!" with Receive beta
+  updates off. With it on, 9107 was offered and installed.
+- [x] **U-G8** Typing latency and app host RSS (agent.md §12) are unchanged with the
   updater running. Record the result under `docs/perf/`.
+  Passed 2026-12-02 (`docs/perf/2026-12-02-updater-typing-memory-ab.md`): 20
+  interleaved pairs, updater off and on. Typing is unchanged within noise. Host RSS is
+  2.6 MB higher with Sparkle loaded and checking (156.1 vs 153.4 MB median, budget
+  400 MB).
 - [ ] **U-G9** Clean-machine pass: the owner installs a signed build N on a second Mac,
   publishes N+1, and the update installs with no Gatekeeper prompt.
 
@@ -218,6 +292,7 @@ were deleted afterward.
 | Private key loss or leak | Offline backup; the key is only in the tag-job secret; `SURequireSignedFeed` |
 | A broken release reaches every user | Draft-first publishing (§3.4 step 3). Beta channel first. A fix ships as N+2; Sparkle never downgrades |
 | An update interrupts unsaved work | §3.3 and U-G5 |
+| Sparkle's second-launch prompt leaves the app with no workspace window | Found in the 2026-12-02 local run (§5). Fix it before the first tagged release with updates on, then repeat the check on the real feed |
 
 ## 7. Alternatives considered
 
