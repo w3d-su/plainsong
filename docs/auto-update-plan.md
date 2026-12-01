@@ -62,6 +62,10 @@
   the key and `SUFeedURL`. A **Plainsong › Check for Updates…** item is placed after
   About through `CommandGroup(after: .appInfo)`. It is enabled from
   `SPUUpdater.canCheckForUpdates`, as in Sparkle's SwiftUI sample.
+- The controller is created with `startingUpdater: false` and started once, when the
+  first workspace window attaches. Sparkle's second-launch prompt is a window: started
+  from `PlainsongApp.init`, it appeared before SwiftUI opened the launch scene, and that
+  scene did not open (§6). Until the start, Check for Updates… is disabled.
 - Settings › General gets "Automatically check for updates", "Automatically download and
   install updates" and "Receive beta updates". These bind to `SPUUpdater` properties
   (`automaticallyChecksForUpdates`, `automaticallyDownloadsUpdates`) and to the allowed
@@ -218,6 +222,7 @@ were deleted afterward.
 | Private key loss or leak | Offline backup; the key is only in the tag-job secret; `SURequireSignedFeed` |
 | A broken release reaches every user | Draft-first publishing (§3.4 step 3). Beta channel first. A fix ships as N+2; Sparkle never downgrades |
 | An update interrupts unsaved work | §3.3 and U-G5 |
+| Sparkle's second-launch prompt leaves the app with no workspace window | Found in the 2026-12-02 local run (§5). Fixed the same day: the updater starts after the first workspace window attaches (§3.1, `docs/decisions/2026-12-02-start-sparkle-after-first-workspace-window.md`). Checked on a Debug build with updates on, re-signed under a test bundle identifier: the prompt launch showed the prompt and the workspace window with the last file restored, and the window stayed after Don't Check and after Check Automatically. `UpdaterLaunchOrderAppTests` covers the start order. Repeat the check on the real feed |
 
 ## 7. Alternatives considered
 

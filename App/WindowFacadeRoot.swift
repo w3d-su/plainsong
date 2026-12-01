@@ -83,6 +83,10 @@ final class WorkspaceSceneReopener {
     /// wait for it instead of opening a second scene. Launch clears this on the next
     /// turn if no scene attached, so a missing launch window cannot wait forever.
     private var awaitingFirstScene = true
+    /// Work that must not show a window before the launch scene has one, such as
+    /// Sparkle's permission prompt. Runs once, at the first admitted attach.
+    private var firstWorkspaceWindowActions: [() -> Void] = []
+    private var hasAttachedWorkspaceWindow = false
 
     private init() {}
 
@@ -150,8 +154,25 @@ final class WorkspaceSceneReopener {
         return true
     }
 
+    /// Runs `action` now if a workspace window has attached, otherwise at the first attach.
+    func afterFirstWorkspaceWindow(_ action: @escaping () -> Void) {
+        if hasAttachedWorkspaceWindow {
+            action()
+        } else {
+            firstWorkspaceWindowActions.append(action)
+        }
+    }
+
     func noteAttached(_ facade: AppState) {
         awaitingFirstScene = false
+        if !hasAttachedWorkspaceWindow, WindowOpenAdmission.admits(facade.windowState) {
+            hasAttachedWorkspaceWindow = true
+            let actions = firstWorkspaceWindowActions
+            firstWorkspaceWindowActions.removeAll()
+            for action in actions {
+                action()
+            }
+        }
         guard facade === retainedOwner, WindowOpenAdmission.admits(facade.windowState) else { return }
         lastOpenExpired = false
         guard opening else { return }
@@ -186,6 +207,8 @@ final class WorkspaceSceneReopener {
             openGeneration &+= 1
             lastOpenExpired = false
             awaitingFirstScene = true
+            firstWorkspaceWindowActions.removeAll()
+            hasAttachedWorkspaceWindow = false
         }
 
         func expireOpeningForTesting() {

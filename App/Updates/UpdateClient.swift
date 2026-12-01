@@ -15,6 +15,8 @@ protocol UpdateClient: AnyObject {
     var receivesBetaUpdatesPublisher: AnyPublisher<Bool, Never> { get }
     var canCheckForUpdatesPublisher: AnyPublisher<Bool, Never> { get }
 
+    /// Starts scheduled checks and, on the second launch, the permission prompt.
+    func startUpdater()
     func checkForUpdates()
     func allowedChannels() -> Set<String>
 }

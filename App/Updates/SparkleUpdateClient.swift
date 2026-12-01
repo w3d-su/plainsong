@@ -55,8 +55,8 @@ final class PlainsongUpdateChannelDelegate: NSObject, SPUUpdaterDelegate {
 /// create it when `PLAINSONG_UPDATES_ENABLED` is NO.
 @MainActor
 final class SparkleUpdateClient: UpdateClient {
-    /// Incremented when the controller is constructed. `startUpdater` can still
-    /// fail afterwards (U1's empty EdDSA key does); this is not a scheduled check.
+    /// Incremented when the controller is constructed. Construction does not start the
+    /// updater, and `startUpdater` can still fail afterwards; this is not a scheduled check.
     private(set) static var constructedCount = 0
 
     private let controller: SPUStandardUpdaterController
@@ -66,10 +66,10 @@ final class SparkleUpdateClient: UpdateClient {
     init(defaults: UserDefaults = .standard) {
         let channels = PlainsongUpdateChannelDelegate(defaults: defaults)
         self.channels = channels
-        // startingUpdater: true is the full Sparkle path (second-launch prompt,
-        // scheduled checks). U1 never reaches this initializer by default.
+        // Not started here: `startUpdater()` runs after the first workspace window
+        // attaches (`AppUpdateCenter.startUpdaterAfterFirstWorkspaceWindow`).
         controller = SPUStandardUpdaterController(
-            startingUpdater: true,
+            startingUpdater: false,
             updaterDelegate: channels,
             userDriverDelegate: nil
         )
@@ -113,6 +113,12 @@ final class SparkleUpdateClient: UpdateClient {
 
     var canCheckForUpdatesPublisher: AnyPublisher<Bool, Never> {
         updater.publisher(for: \.canCheckForUpdates).eraseToAnyPublisher()
+    }
+
+    /// Starts Sparkle's update cycle: the second-launch permission prompt (U-D3) or the
+    /// scheduled checks. Sparkle ignores a second call once it has started.
+    func startUpdater() {
+        controller.startUpdater()
     }
 
     func checkForUpdates() {
