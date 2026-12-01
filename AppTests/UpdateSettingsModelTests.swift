@@ -151,13 +151,15 @@ final class UpdateSettingsModelTests: XCTestCase {
     }
 }
 
+/// Stand-in client that never opens a connection. Shared with `UpdaterLaunchOrderAppTests`.
 @MainActor
-private final class FakeUpdateClient: UpdateClient {
+final class FakeUpdateClient: UpdateClient {
     private let checks: CurrentValueSubject<Bool, Never>
     private let downloads: CurrentValueSubject<Bool, Never>
     private let beta: CurrentValueSubject<Bool, Never>
     private let canCheck: CurrentValueSubject<Bool, Never>
     private(set) var checkCount = 0
+    private(set) var startCount = 0
 
     init(
         automaticallyChecksForUpdates: Bool = true,
@@ -205,6 +207,10 @@ private final class FakeUpdateClient: UpdateClient {
 
     var canCheckForUpdatesPublisher: AnyPublisher<Bool, Never> {
         canCheck.eraseToAnyPublisher()
+    }
+
+    func startUpdater() {
+        startCount += 1
     }
 
     func checkForUpdates() {
