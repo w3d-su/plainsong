@@ -3,6 +3,37 @@ import WorkspaceCore
 import XCTest
 
 final class WorkspacePureTreeTests: XCTestCase {
+    func testDefaultFilterKeepsOnlyDirectoriesWithVisibleDescendants() {
+        var entries = (0 ..< 2000).flatMap { index in
+            let path = "src/library/component-\(index)"
+            return [
+                row(path, kind: .directory, identity: "dir-\(index)"),
+                row("\(path)/main.swift", kind: .other, identity: "source-\(index)"),
+            ]
+        }
+        entries += [
+            row("src", kind: .directory, identity: "src"),
+            row("src/library", kind: .directory, identity: "library"),
+            row("README.md", kind: .markdown, identity: "readme"),
+        ]
+        func filteredTree() -> WorkspacePureTree {
+            WorkspacePureTree.reconcile(
+                previousExpandedNodeIDs: [],
+                previousSelectedNodeID: nil,
+                entries: entries,
+                options: .init(showAllFiles: false)
+            )
+        }
+
+        XCTAssertEqual(filteredTree().root.children.map(\.id), ["readme"])
+        entries.append(row("src/library/component-9/guide.md", kind: .markdown, identity: "guide"))
+        let tree = filteredTree()
+        XCTAssertEqual(tree.root.children.map(\.id), ["readme", "src"])
+        XCTAssertEqual(tree.node(id: "src")?.children.map(\.id), ["library"])
+        XCTAssertEqual(tree.node(id: "library")?.children.map(\.id), ["dir-9"])
+        XCTAssertEqual(tree.node(id: "dir-9")?.children.map(\.id), ["guide"])
+    }
+
     func testFilteredAncestorsRemainVisibleForNestedMarkdown() {
         let tree = WorkspacePureTree.reconcile(
             previousExpandedNodeIDs: [],
