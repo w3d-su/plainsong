@@ -88,6 +88,42 @@ final class IOSDocumentIntegrityTests: XCTestCase {
         XCTAssertEqual(completedReads, 1)
     }
 
+    /// Another device or tool that keeps writing reports a change during every readback.
+    func testProviderThatKeepsReportingChangesCannotHoldTheOpen() async throws {
+        let harness = DocumentIOHarness()
+        harness.ports.blockOpen = true
+        let probe = OpeningReadbackProbe()
+        let opening = Task {
+            let handle = try await harness.openNote(text: "old")
+            // Same task, no suspension since the store returned: the observation it
+            // started after publishing has not run yet.
+            probe.readsBeforePublishing = probe.reads
+            probe.canWriteWhenPublished = harness.store.state(for: handle.identity)?.canWrite
+            probe.handle = handle
+        }
+        await waitUntil { harness.ports.created.first?.parked == 1 }
+        let port = try XCTUnwrap(harness.ports.created.first)
+        await harness.coordinator.setBytes(Data("newest".utf8))
+        await harness.coordinator.setCaptureObserver {
+            probe.reads += 1
+            port.emit(.externalChange)
+        }
+        port.emit(.externalChange)
+        port.releaseOne()
+        await waitUntil { probe.handle != nil }
+        // Let a hung open finish, so a regression fails instead of stalling the suite.
+        await harness.coordinator.setCaptureObserver(nil)
+        try await opening.value
+        let handle = try XCTUnwrap(probe.handle)
+        XCTAssertEqual(probe.readsBeforePublishing, IOSUIDocumentStore.maximumOpeningReadbacks)
+        XCTAssertEqual(probe.canWriteWhenPublished, false, "an unread notice must keep writes closed")
+        await waitUntil { harness.store.state(for: handle.identity)?.canWrite == true }
+        XCTAssertEqual(handle.session.text, "newest")
+        XCTAssertFalse(handle.session.isDirty)
+        XCTAssertNil(harness.store.byIdentity[handle.identity]?.pendingProposal)
+        XCTAssertTrue(port.written.isEmpty)
+    }
+
     func testClosingAnUneditedFailedOpenSnapshotDoesNotCreateRecovery() async throws {
         let harness = DocumentIOHarness()
         harness.ports.blockOpen = true
@@ -234,4 +270,12 @@ final class IOSDocumentIntegrityTests: XCTestCase {
         XCTAssertTrue(harness.store.byResource.isEmpty)
         XCTAssertTrue(harness.store.byIdentity.isEmpty)
     }
+}
+
+@MainActor
+private final class OpeningReadbackProbe {
+    var reads = 0
+    var readsBeforePublishing: Int?
+    var canWriteWhenPublished: Bool?
+    var handle: IOSDocumentHandle?
 }

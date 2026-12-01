@@ -156,4 +156,43 @@ final class IOSDocumentOpeningPermissionTests: XCTestCase {
         await waitUntil { harness.store.state(for: handle.identity)?.canWrite == true }
         XCTAssertNil(harness.store.byIdentity[handle.identity]?.pendingProposal)
     }
+
+    /// Deleting the file while its verification waits on the provider fences the snapshot
+    /// again. Close keeps the only copy as a draft and does not wait for that read.
+    func testSnapshotFencedAgainRetainsItsCopyWithoutWaitingForVerification() async throws {
+        let harness = DocumentIOHarness()
+        harness.ports.blockOpen = true
+        await harness.coordinator.setBlockReads(true)
+        await harness.coordinator.setReadFailure(.offline)
+        let opening = Task { try await harness.openNote(text: "old") }
+        await waitUntil { harness.ports.created.first?.parked == 1 }
+        let port = try XCTUnwrap(harness.ports.created.first)
+        port.emit(.externalChange)
+        port.releaseOne()
+        await waitUntil { await harness.coordinator.blockedReads() == 1 }
+        port.emit(.writePermissionChanged(true))
+        await harness.coordinator.unblockReads()
+        let handle = try await opening.value
+        await waitUntil { await harness.coordinator.blockedReads() == 2 }
+        port.emit(.deleted)
+
+        let closeReturned = expectation(description: "close returned while verification is held")
+        let closing = Task {
+            let outcome = try await harness.store.close(handle.identity)
+            closeReturned.fulfill()
+            return outcome
+        }
+        await assertFulfillment(of: [closeReturned], timeout: 0.5)
+        let blockedDuringClose = await harness.coordinator.blockedReads()
+        XCTAssertEqual(blockedDuringClose, 2)
+        // Release the held read before awaiting, so a regression fails instead of hanging.
+        await harness.coordinator.setBlockReads(false)
+        await harness.coordinator.unblockReads()
+        guard case .retained = try await closing.value else {
+            return XCTFail("a deleted file's snapshot is the only copy")
+        }
+        XCTAssertEqual(port.closeCalls, 0)
+        let drafts = await harness.store.recoveryList()
+        XCTAssertTrue(drafts.records.contains { $0.source == "old" })
+    }
 }

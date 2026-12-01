@@ -29,9 +29,13 @@ extension IOSUIDocumentStore {
         // A provider's own save notification can already be reading the durable
         // baseline. Let those issued observations finish before deciding whether
         // close must retain the writer; cancellation is not proof of clean bytes.
-        // Verification of an untouched failed open is only a write-permission
-        // probe: closing discards no user work, so it must not wait for that probe.
-        if !entry.isUntouchedOpeningSnapshot {
+        // A fenced document needs no such proof. Only the verification of an untouched
+        // failed open can lift a fence, and closing that snapshot discards no user
+        // work; any other fenced document retains its draft whatever a read finds. A
+        // snapshot fenced again (deleted, moved, in conflict) is retained the same way.
+        // A held Reload proposal still waits: a newer read may retire it before the
+        // close replays it. Otherwise close does not wait for an offline provider.
+        if !entry.fenced || entry.pendingProposal != nil {
             await drainExternalReadsForClose(entry)
         }
         if entry.needsCloseRecovery || externalBarrierBlocksClose(entry)

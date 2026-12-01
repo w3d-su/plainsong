@@ -55,52 +55,6 @@ extension IOSUIDocumentStore {
         }
     }
 
-    /// A provider can report changes after capturing its open snapshot. Finish all notified
-    /// reads before publishing the first editable session or waking another opener.
-    /// A failed readback keeps the last verified bytes as an untouched snapshot. Created
-    /// bytes count: create returns only after writing them, and a restored draft keeps its record.
-    func finishOpeningSession(
-        _ entry: IOSDocumentEntry, initialText: String
-    ) async throws -> IOSDocumentHandle {
-        var text = initialText
-        while entry.hasDeferredExternalChange, !entry.fenced,
-              guardCurrentAuthority(entry, generation: entry.accessGeneration)
-        {
-            try Task.checkCancellation()
-            entry.hasDeferredExternalChange = false
-            do {
-                let read = try await coordinatedAccess.read(
-                    entry.location, lease: entry.lease, operationID: UUID(), maximumByteCount: maximumExternalBytes
-                )
-                guard !entry.fenced else { break }
-                guard let latest = IOSDocumentTextCodec.decode(read.data) else {
-                    throw IOSDocumentFailure.access(.unsupportedType)
-                }
-                text = latest
-            } catch {
-                if !entry.fenced {
-                    fenceUnavailable(entry, (mapped(error) as? IOSDocumentFailure) ?? .unavailable,
-                                     openingReadbackFailed: true)
-                }
-            }
-        }
-        try Task.checkCancellation()
-        guard guardCurrentAuthority(entry, generation: entry.accessGeneration) else {
-            throw IOSDocumentFailure.documentChanged
-        }
-        installSession(entry, text: text, canWrite: entry.allowsProviderWrite && !entry.lease.isReleased)
-        if entry.isUntouchedOpeningSnapshot,
-           entry.hasDeferredExternalChange || entry.deferredOpeningWritableNotice,
-           entry.externalToken == nil
-        {
-            startExternalRead(entry)
-        }
-        entry.deferredOpeningWritableNotice = false
-        guard let handle = entry.handle() else { throw IOSDocumentFailure.unavailable }
-        finishOpen(entry, result: .success(handle))
-        return handle
-    }
-
     func invalidateReloadProposals(_ entry: IOSDocumentEntry) {
         // New unknown/unavailable bytes retire published and still-reading reloads.
         entry.providerAvailabilityGeneration &+= 1
