@@ -52,6 +52,67 @@ final class UpdaterLaunchOrderAppTests: XCTestCase {
         XCTAssertEqual(client.startCount, 1, "a reopened window does not start the updater again")
     }
 
+    func testRepeatedStartRequestsStartSparkleOnce() {
+        let client = FakeUpdateClient()
+        let center = AppUpdateCenter.make(updatesEnabled: true) { client }
+        center.startUpdaterAfterFirstWorkspaceWindow()
+        center.startUpdaterAfterFirstWorkspaceWindow()
+
+        let owner = makePrimary()
+        _ = WindowFacadeHolder(owner: owner)
+        KeyWindowRouter.shared.attach(makeWindow(), to: owner)
+        XCTAssertEqual(client.startCount, 1, "two requests before the window queue one start")
+
+        // After a failed start Sparkle would show its alert again.
+        center.startUpdaterAfterFirstWorkspaceWindow()
+        XCTAssertEqual(client.startCount, 1, "a request after the start does not start Sparkle again")
+    }
+
+    func testRefusedAndRetiredScenesDoNotStartTheUpdater() throws {
+        let client = FakeUpdateClient()
+        let center = AppUpdateCenter.make(updatesEnabled: true) { client }
+        center.startUpdaterAfterFirstWorkspaceWindow()
+
+        // The launch scene claims the owner and never attaches; its wait expires.
+        let owner = makePrimary()
+        let retired = WindowFacadeHolder(owner: owner)
+        let retiredToken = try XCTUnwrap(retired.ownerClaimToken)
+        WorkspaceSceneReopener.shared.noteLaunchSettled()
+        WorkspaceSceneReopener.shared.performFileCommand(openScene: {}, action: { _ in })
+        WorkspaceSceneReopener.shared.expireOpeningForTesting()
+        let current = WindowFacadeHolder(owner: owner)
+        let currentToken = try XCTUnwrap(current.ownerClaimToken)
+        XCTAssertNotEqual(currentToken, retiredToken)
+
+        let sibling = WindowFacadeHolder(owner: owner)
+        XCTAssertNil(sibling.ownerClaimToken)
+        XCTAssertFalse(WindowOpenAdmission.admits(sibling.facade.windowState))
+        KeyWindowRouter.shared.attach(makeWindow(), to: sibling.facade)
+        XCTAssertEqual(client.startCount, 0, "a refused sibling closes itself and is no launch window")
+
+        KeyWindowRouter.shared.attach(makeWindow(), to: owner, ownerClaimToken: retiredToken)
+        XCTAssertEqual(client.startCount, 0, "the expired scene's late window is closed")
+
+        KeyWindowRouter.shared.attach(makeWindow(), to: owner, ownerClaimToken: currentToken)
+        XCTAssertEqual(client.startCount, 1, "the admitted retry is the first workspace window")
+    }
+
+    func testDisabledCenterCreatesAndStartsNothingAtLaunch() {
+        let constructedBefore = SparkleUpdateClient.constructedCount
+        var made = 0
+        let center = AppUpdateCenter.make(updatesEnabled: false) {
+            made += 1
+            return FakeUpdateClient()
+        }
+        center.startUpdaterAfterFirstWorkspaceWindow()
+
+        let owner = makePrimary()
+        _ = WindowFacadeHolder(owner: owner)
+        KeyWindowRouter.shared.attach(makeWindow(), to: owner)
+        XCTAssertEqual(made, 0)
+        XCTAssertEqual(SparkleUpdateClient.constructedCount, constructedBefore)
+    }
+
     func testStartRequestedAfterAWindowAttachedRunsAtOnce() {
         let owner = makePrimary()
         _ = WindowFacadeHolder(owner: owner)

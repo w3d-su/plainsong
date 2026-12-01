@@ -8,6 +8,7 @@ final class AppUpdateCenter: ObservableObject {
     let settingsModel: UpdateSettingsModel?
     let checkForUpdatesModel: CheckForUpdatesModel?
     private let client: (any UpdateClient)?
+    private var hasScheduledStart = false
 
     private init(client: (any UpdateClient)?) {
         self.client = client
@@ -25,12 +26,13 @@ final class AppUpdateCenter: ObservableObject {
     /// Starts the updater once a workspace window has attached. Sparkle's second-launch
     /// prompt is a window; shown before SwiftUI opens the launch scene, it stopped that
     /// scene from opening, and the app had no workspace window until a reopen event
-    /// (`docs/auto-update-plan.md` §6). Nothing starts while updates are off.
-    func startUpdaterAfterFirstWorkspaceWindow(
-        reopener: WorkspaceSceneReopener = .shared
-    ) {
-        guard let client else { return }
-        reopener.afterFirstWorkspaceWindow { [weak client] in
+    /// (`docs/auto-update-plan.md` §6). Only the first call schedules the start: Sparkle
+    /// ignores a repeated start only after one succeeded, and every failed start shows its
+    /// own modal alert. Nothing starts while updates are off.
+    func startUpdaterAfterFirstWorkspaceWindow() {
+        guard let client, !hasScheduledStart else { return }
+        hasScheduledStart = true
+        WorkspaceSceneReopener.shared.afterFirstWorkspaceWindow { [weak client] in
             client?.startUpdater()
         }
     }

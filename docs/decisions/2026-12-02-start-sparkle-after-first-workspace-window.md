@@ -3,7 +3,9 @@
 `SparkleUpdateClient` creates `SPUStandardUpdaterController` with `startingUpdater: false`.
 `AppUpdateCenter.startUpdaterAfterFirstWorkspaceWindow()` starts it once, when
 `WorkspaceSceneReopener` sees the first admitted workspace window attach (or at once if one
-already has). Builds with `PLAINSONG_UPDATES_ENABLED=NO` create no client and start nothing.
+already has). A later call schedules nothing: Sparkle 2.10.0 ignores a repeated
+`startUpdater` only after a successful start, and each failed start shows a modal alert.
+Builds with `PLAINSONG_UPDATES_ENABLED=NO` create no client and start nothing.
 
 Why: the U3 local gate run on 2026-12-02 found that a launch on which Sparkle shows its
 second-launch permission prompt (U-D3) opened no workspace window. The controller was

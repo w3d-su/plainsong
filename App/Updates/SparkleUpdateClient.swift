@@ -116,7 +116,8 @@ final class SparkleUpdateClient: UpdateClient {
     }
 
     /// Starts Sparkle's update cycle: the second-launch permission prompt (U-D3) or the
-    /// scheduled checks. Sparkle ignores a second call once it has started.
+    /// scheduled checks. Call it once (`AppUpdateCenter` does): after a failed start Sparkle
+    /// does not ignore a second call, and each failure shows a modal alert.
     func startUpdater() {
         controller.startUpdater()
     }
