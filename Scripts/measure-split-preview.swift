@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 @MainActor
-private final class SplitPreviewProbe: NSObject, WKScriptMessageHandler {
+private final class SplitPreviewProbe: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private let events: AsyncStream<[String: Any]>
     private let sender: AsyncStream<[String: Any]>.Continuation
 
@@ -12,6 +12,14 @@ private final class SplitPreviewProbe: NSObject, WKScriptMessageHandler {
 
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
         if let event = message.body as? [String: Any] { sender.yield(event) }
+    }
+
+    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
+        sender.yield(["navigationError": error])
+    }
+
+    func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
+        sender.yield(["navigationError": error])
     }
 
     func run(page: URL, fixture: String) async throws {
@@ -26,8 +34,15 @@ private final class SplitPreviewProbe: NSObject, WKScriptMessageHandler {
         window.orderBack(nil)
         defer { window.orderOut(nil) }
         var messages = events.makeAsyncIterator()
+        guard FileManager.default.isReadableFile(atPath: page.path) else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: page.path])
+        }
+        view.navigationDelegate = self
         view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
-        while await messages.next()?["name"] as? String != "ready" {}
+        while let event = await messages.next() {
+            if let error = event["navigationError"] as? Error { throw error }
+            if event["name"] as? String == "ready" { break }
+        }
 
         let middle = text.index(text.startIndex, offsetBy: text.count / 2)
         let paragraph = fixture == "meeting-notes.md" ? text.range(of: "The editor should feel") :

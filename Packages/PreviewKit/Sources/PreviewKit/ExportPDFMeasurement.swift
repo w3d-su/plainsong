@@ -195,7 +195,8 @@ extension PreviewController {
             throw ExportPDFCaptureError.geometryUnstable
         }
         let task = Task.detached(priority: .userInitiated) {
-            try transform(Self.decodeSpanMeasurement(Data(json.utf8)))
+            try Task.checkCancellation()
+            return try transform(Self.decodeSpanMeasurement(Data(json.utf8)))
         }
         return try await withTaskCancellationHandler {
             try await task.value
@@ -317,9 +318,6 @@ extension PreviewController {
     })())
     """
 
-    /// Decoding and flattening the span payload is pure `Data` work, so it runs off the
-    /// main actor; WebKit evaluation stays on main. Cancellation is forwarded into the
-    /// worker, mirroring `joinAndReparse`.
     private nonisolated static func decodeSpanMeasurement(
         _ data: Data
     ) throws -> ExportSpanMeasurementResult {

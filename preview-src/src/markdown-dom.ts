@@ -8,6 +8,7 @@ export function patchMarkdownSegments(
   segments: MarkdownDOMSegment[],
   parse: (html: string) => HTMLElement,
 ): boolean {
+  if (!previous.length || !segments.length) return false;
   const nodeCount = previous[previous.length - 1].endNode;
   if (nodeCount !== root.childNodes.length) return false;
 

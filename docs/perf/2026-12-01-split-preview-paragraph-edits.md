@@ -4,6 +4,8 @@ Measured December 1, 2026, on an Apple M1 Pro, macOS 27.0 (26A428), Xcode 27.0. 
 
 ## Results
 
+The patch was published in PR #321 at `96e12524` against `c5864786`. The two bundle hashes above identify the actual measured artifacts, including the intermediate build before the cold-render change.
+
 Median milliseconds from sending the full source through the native bridge to receiving its matching `renderComplete`. Each edit column pools six measurements, three per run. First render has two observations per bundle.
 
 | Fixture | First render, before → after | Inline edit, before → after | Insert paragraph, before → after |

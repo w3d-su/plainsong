@@ -12,6 +12,81 @@ import XCTest
 
 @MainActor
 final class AppStateTests: XCTestCase {
+    func testTIFFPasteChoosesRetinaRepresentationOfFirstPage() async throws {
+        func bitmap(pixels: Int, points: Int, red: UInt8) throws -> NSBitmapImageRep {
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: pixels * 4, bitsPerPixel: 32
+            ))
+            rep.size = NSSize(width: points, height: points)
+            let bytes = try XCTUnwrap(rep.bitmapData)
+            for offset in stride(from: 0, to: rep.bytesPerRow * pixels, by: 4) {
+                bytes[offset] = red
+                bytes[offset + 1] = 0
+                bytes[offset + 2] = 0
+                bytes[offset + 3] = 255
+            }
+            return rep
+        }
+        let tiff = try XCTUnwrap(try NSBitmapImageRep.tiffRepresentationOfImageReps(in: [
+            bitmap(pixels: 4, points: 4, red: 0),
+            bitmap(pixels: 8, points: 4, red: 255),
+            bitmap(pixels: 16, points: 16, red: 0),
+        ]))
+        let root = try makeTemporaryDirectory()
+        let url = root.appendingPathComponent("post.md")
+        try Data("Body".utf8).write(to: url)
+        let session = DocumentSession(text: "Body", url: url, fileKind: .markdown)
+        let state = AppState(shownSession: session)
+        try configureImageAssetWorkspace(state, rootURL: root, currentSession: session)
+        let insert = try XCTUnwrap(state.editorImageAssetInserter)
+        let transaction = await insert([.tiff(tiff)])
+        let path = try XCTUnwrap(transaction.relativePaths.first)
+        let png = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: root.appendingPathComponent(path))))
+        XCTAssertEqual(png.pixelsWide, 8)
+        XCTAssertEqual(png.pixelsHigh, 8)
+        XCTAssertEqual(png.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB)?.redComponent ?? 0, 1, accuracy: 0.02)
+        await transaction.discard()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
+        let fallback = await insert([.tiff(Data([0]), fallbackText: "clipboard text")])
+        XCTAssertEqual(fallback.replacement, "clipboard text")
+        XCTAssertTrue(fallback.relativePaths.isEmpty)
+    }
+
+    func testFailedTIFFPlacementRollsBackPreviouslyCreatedImage() throws {
+        let root = try makeTemporaryDirectory()
+        let document = root.appendingPathComponent("post.md")
+        try Data("Body".utf8).write(to: document)
+        XCTAssertThrowsError(try placeEditorImageAssets(
+            assets: [.data(Data([1]), suggestedFilename: "first.png"), .tiff(Data([0]))],
+            assetFolderRelativePath: "assets", rootURL: root, currentFileURL: document
+        )) { error in
+            XCTAssertTrue(error.localizedDescription.contains("could not be converted to PNG"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("assets/first.png").path))
+    }
+
+    func testTIFFPlacementAppliesLimitToEncodedPNG() throws {
+        let root = try makeTemporaryDirectory()
+        let document = root.appendingPathComponent("post.md")
+        try Data("Body".utf8).write(to: document)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 2048, pixelsHigh: 2048, bitsPerSample: 8, samplesPerPixel: 3,
+            hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 6144, bitsPerPixel: 24
+        ))
+        try arc4random_buf(XCTUnwrap(bitmap.bitmapData), bitmap.bytesPerRow * bitmap.pixelsHigh)
+        let tiff = try XCTUnwrap(bitmap.tiffRepresentation)
+        XCTAssertThrowsError(try placeEditorImageAssets(
+            assets: [.tiff(tiff, fallbackText: "unused")], assetFolderRelativePath: "assets",
+            rootURL: root, currentFileURL: document
+        )) { error in
+            XCTAssertEqual(error as? WorkspaceImageAssetStoreError, .importedImageTooLarge(
+                "image.png", maximumBytes: MarkdownImageAssetPolicy.maximumFileSizeBytes
+            ))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("assets/image.png").path))
+    }
+
     func testTIFFOnlyPastePreservesPixelsAndPlacesPNG() throws {
         let root = try makeTemporaryDirectory()
         let document = root.appendingPathComponent("post.md")
@@ -5356,6 +5431,7 @@ final class AppStateTests: XCTestCase {
                 XCTFail("Expected deterministic durable save")
                 return outcome
             }
+            XCTAssertEqual(actual.sha256Digest, WorkspaceSearchContentFingerprint(text: text).sha256Digest)
             let durable = WorkspaceDurableFileWrite(
                 metadata: actual.metadata,
                 cleanupState: .retained(recoveryLocation)
@@ -5367,6 +5443,11 @@ final class AppStateTests: XCTestCase {
         try appState.save(session: session)
 
         let durable = try XCTUnwrap(durableResult)
+        XCTAssertNil(durable.sha256Digest)
+        XCTAssertEqual(
+            appState.anchoredSessionFileBinding(for: session)?.sha256Digest,
+            WorkspaceSearchContentFingerprint(text: session.text).sha256Digest
+        )
         XCTAssertFalse(session.isDirty)
         XCTAssertEqual(try String(contentsOf: post, encoding: .utf8), "edited A")
         XCTAssertEqual(

@@ -86,8 +86,6 @@ extension PreviewController {
         try await applyExportOverflowStyle()
         let geometry = try await settleExportGeometry()
         try checkExportAlive()
-        // The root's measured border edge after the settle: the baseline width every
-        // page at least covers, clamped into the settled content width.
         let (plan, paintedBottom) = try await measurePagePlan(geometry: geometry, pageAspect: pageAspect)
         try checkExportAlive()
         try Task.checkCancellation()

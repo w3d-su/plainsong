@@ -125,7 +125,11 @@ enum WorkspaceLiteralFileURL {
         precondition(path.hasLeadingPathSeparator, "Filesystem URL paths must be absolute")
         precondition(!path.utf8.contains(0), "Filesystem URL paths may not contain NUL")
 
-        let encodedPath = path.addingPercentEncoding(withAllowedCharacters: literalPathCharacters)!
+        let encodedPath = path.addingPercentEncoding(withAllowedCharacters: literalPathCharacters)
+            ?? path.utf8.map { byte in
+                literalPathCharacters.contains(UnicodeScalar(byte))
+                    ? String(UnicodeScalar(byte)) : String(format: "%%%02X", byte)
+            }.joined()
         let directorySuffix = isDirectory && path != "/" && !path.hasTrailingPathSeparator ? "/" : ""
         guard let url = URL(string: "file://\(encodedPath)\(directorySuffix)") else {
             preconditionFailure("Validated filesystem path could not form a lexical file URL")

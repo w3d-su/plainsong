@@ -201,6 +201,27 @@ final class EditingBehaviorsSupportTests: XCTestCase {
         try await waitForText(in: textView, toEqual: "Before ![](assets/image.png)")
     }
 
+    func testPDFPasteboardUsesAppKitImageFallback() {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 8, height: 8))
+        let board = Self.uniquePasteboard()
+        defer { board.releaseGlobally() }
+        board.declareTypes([.pdf], owner: nil)
+        board.setData(view.dataWithPDF(inside: view.bounds), forType: .pdf)
+        guard case let .tiff(data, _) = MarkdownSTTextView.imageAssets(from: board).first else {
+            return XCTFail("Expected the PDF bitmap representation")
+        }
+        XCTAssertNotNil(NSBitmapImageRep(data: data))
+    }
+
+    func testMalformedTIFFWithPlainTextFallsThroughToNativePaste() {
+        let board = Self.uniquePasteboard()
+        defer { board.releaseGlobally() }
+        board.declareTypes([.tiff, .string], owner: nil)
+        board.setData(Data([1]), forType: .tiff)
+        board.setString("plain text", forType: .string)
+        XCTAssertTrue(MarkdownSTTextView.imageAssets(from: board).isEmpty)
+    }
+
     func testImageFileDropUsesAssetInserterAndMarkdownImageBuilder() async throws {
         let droppedURL = URL(fileURLWithPath: "/tmp/hero.png")
         let inserter: EditorImageAssetInserter = { assets in
@@ -221,10 +242,12 @@ final class EditingBehaviorsSupportTests: XCTestCase {
 
     func testDelayedImagePasteAbortsWhenEditorTextChangesBeforeInserterReturns() async throws {
         var discardCount = 0
+        var interruptedCount = 0
         let inserter: EditorImageAssetInserter = { _ in
             try? await Task.sleep(nanoseconds: 50_000_000)
             return EditorImageAssetInsertion(
                 relativePaths: ["assets/image.png"],
+                onDocumentChanged: { interruptedCount += 1 },
                 discard: {
                     discardCount += 1
                 }
@@ -247,6 +270,7 @@ final class EditingBehaviorsSupportTests: XCTestCase {
         }
         XCTAssertEqual(Self.text(in: textView), "XBefore ")
         XCTAssertEqual(discardCount, 1)
+        XCTAssertEqual(interruptedCount, 1)
     }
 
     func testDelayedImageDropAbortsWhenEditorContextChangesBeforeInserterReturns() async throws {

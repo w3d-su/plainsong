@@ -4,6 +4,8 @@ These ten scenarios follow the original audit's priority order. It weighs how of
 
 ## Results
 
+PR #321 was transferred onto `c5864786` and first published at `96e12524`. The timings below were collected on the implementation checkout identified above. The base and head of the published PR identify the code reviewers can inspect. They were not the two checkouts timed for this table.
+
 Times are milliseconds unless marked otherwise. Each row gives the interval its probe actually observes.
 
 | Rank | User action and measured interval | Before → after | What changed |
@@ -15,15 +17,31 @@ Times are milliseconds unless marked otherwise. Each row gives the interval its 
 | 5 | Write a modified local document through the durable-save path | 1 MiB **22.34 → 10.40**, 10 MiB **152.70 → 69.23**, 988 bytes **4.36 → 4.95** | Reuse the digest of the bytes being saved and verify the staged file against those bytes. The synchronized write, identity checks and recovery still run. Fourteen samples per size and build, reversing build order in the second set. |
 | 6 | Finish an in-document find on 1 MiB, including the production 150 ms debounce | Zero matches **233 → 169**, one **235 → 182**, dense **363 → 303** | Scan contiguous ASCII using the existing literal-match prefix table. The dense query retained 10,000 matches and reported truncation on both builds. Three samples per query. |
 | 7 | Refresh a file tree containing 800 articles and 4,000 dependency files | Default **243 → 226**, show all **1,593 → 1,382** | Reuse root normalization and scanner metadata keys. Five scans per mode after warm-up, with alternating mode order. The snapshots contained 818 and 4,836 entries on both builds. |
-| 8 | Handle the first keystroke on 1 MiB after pauses of 0.9, 1.2 and 2 seconds | **17.93 → 14.38**, **19.40 → 16.16**, **18.06 → 11.04** | Bulk-copy ASCII from native text storage. Mixed-script text retains lossless conversion and invalid-surrogate checks. Three first keys per pause. The corresponding median instruction counts fell from 51.03 / 51.77 / 50.46 million to 40.22 / 40.34 / 31.33 million. |
+| 8 | Handle the first keystroke on 1 MiB after idle pauses from 0.1 to 4 seconds | Five of eight medians improved. At 1.2 s **19.40 → 16.16**. At 4 s **13.58 → 18.05**. | Bulk-copy ASCII from native text storage. Three first keys per pause. All eight results appear below. |
 | 9 | Type while exporting 1 MiB of Markdown, event-to-update p95 | HTML **20.61 → 16.17**, PDF **19.48 → 17.68** | Move UTF-8 conversion and PDF page planning into the background span-decoding task. Skip redundant geometry reads for an unchanged frame. Main-thread stalls persist. |
 | 10 | iOS Replace All synchronous command, two matches in a large draft | 1 MiB **71.27 → 14.07**, 4 MiB **259.31 → 45.50** | Reuse literal ASCII search, compare native storage in chunks and recheck edit authorization after a reentrant hook. Two recorded repetitions after warm-up on the same iPhone 17 Pro simulator. |
 
 ## Native file switching and iOS editing
 
+Across all eight pauses in the first-key probe, median handler times (before → after, ms) were 13.25 → 10.77 at 100 ms, 17.06 → 13.06 at 300 ms, 4.12 → 6.17 at 500 ms, 13.09 → 14.55 at 700 ms, 17.93 → 14.38 at 900 ms, 19.40 → 16.16 at 1,200 ms, 18.06 → 11.04 at 2,000 ms, and 13.58 → 18.05 at 4,000 ms. Five improved and three slowed down in these three-sample groups.
+
 The macOS sidebar baseline had one observation each for English (43.60 ms) and Traditional Chinese (54.06 ms). The final measurements were 106.71, 173.75, 40.80 and 68.28 ms for English and 41.90, 133.91, 55.03 and 57.31 ms for Chinese. These samples do not establish a faster sidebar switch. Each test checked the target, the first accepted edit and its saved contents. The cold preview result in row 2 uses a separate timer.
 
 On the iOS simulator, the 4 MiB search phase for two matches fell from about 170 ms to 19.5 ms. At 10,000 matches, the complete synchronous command took 84.15 → 32.15 ms on 1 MiB and 269.08 → 72.57 ms on 4 MiB. Keyboard and display latency on physical devices remain unmeasured.
+
+## Mixed-script copy after review
+
+The original ASCII fast path at `96e12524` rescanned the prefix when a Unicode character appeared late in native text storage. The review fix keeps the copied bytes and converts the remaining UTF-16 range. Each cell below gives milliseconds for the base (`c5864786`), the initial PR (`96e12524`) and the review fix, in that order.
+
+| Native storage fixture | Debug median (ms) | Release median (ms) |
+| --- | --- | --- |
+| 1 Mi ASCII characters | 1.362 / 0.936 / 0.947 | 1.410 / 0.493 / 0.459 |
+| ASCII plus a trailing em dash | 1.693 / 2.625 / 0.941 | 1.804 / 2.210 / 0.469 |
+| ASCII plus a trailing emoji | 1.317 / 1.956 / 0.617 | 1.359 / 1.538 / 0.134 |
+| A Chinese character followed by ASCII | 1.315 / 1.344 / 1.300 | 1.366 / 1.389 / 1.285 |
+| 1 Mi Chinese characters | 4.745 / 4.659 / 4.587 | 4.840 / 4.763 / 4.596 |
+
+The probe times `nativeCopy` on `NSTextStorage.mutableString` and checks every output byte outside the timer. On the same M1 Pro, each build ran twice in forward then reverse order, with two warm-ups and eleven samples per fixture per run. Run `bash /path/to/Scripts/daily-latency-probes/run.sh native-copy updated Release` from each checkout and use `Debug` for the unoptimized build. [Recorded samples](../evidence/2026-12-01-native-copy-review.txt)
 
 ## Export and input
 
@@ -47,6 +65,8 @@ Both products passed the document-change fence in both rounds. Both products rep
 - The [recorded measurements](../evidence/2026-12-01-daily-interaction-samples.txt) include the paired timings, retained match counts, export gate results and simulator phase timings. For the save probe, pool `paired-old` with `reverse-old` for the baseline and the two `new` runs for the updated median. The preview prime rows measure first render. The paste rows measure main-thread image extraction. Load and filesystem caches can vary between runs.
 
 The native comparisons use these test methods. Run one Xcode process at a time, with the macOS destination set to `platform=macOS,arch=arm64` and parallel testing disabled.
+
+The pasteboard, durable-save and directory-scan probes are in `Scripts/daily-latency-probes`. From each source checkout on macOS, run `bash /path/to/Scripts/daily-latency-probes/run.sh save baseline` or `save updated` as appropriate. Substitute `paste` or `scan` for the other operations. The paste probe reproduces the original measured conversion steps on synthetic pasteboard data. The save and scan probes link the checkout's Debug WorkspaceKit objects. Each invocation uses a fresh temporary directory.
 
 | Scenario | Scheme and test | Additional environment |
 | --- | --- | --- |

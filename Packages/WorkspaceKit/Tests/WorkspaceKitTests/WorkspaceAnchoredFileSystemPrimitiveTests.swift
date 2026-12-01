@@ -18,6 +18,20 @@ final class WorkspaceAnchoredFileSystemPrimitiveTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(descriptor, 0)
             defer { Darwin.close(descriptor) }
 
+            XCTAssertTrue(try WorkspaceAnchoredFileSystem.fileContentsMatch(descriptor: descriptor, bytes: data))
+            XCTAssertFalse(try WorkspaceAnchoredFileSystem.fileContentsMatch(descriptor: descriptor, bytes: data + [0]))
+            if !data.isEmpty {
+                var different = data
+                different[different.count - 1] ^= 1
+                XCTAssertFalse(try WorkspaceAnchoredFileSystem.fileContentsMatch(
+                    descriptor: descriptor,
+                    bytes: different
+                ))
+                XCTAssertFalse(try WorkspaceAnchoredFileSystem.fileContentsMatch(
+                    descriptor: descriptor,
+                    bytes: data.dropLast()
+                ))
+            }
             XCTAssertEqual(
                 try WorkspaceAnchoredFileSystem.sha256Digest(descriptor: descriptor),
                 WorkspaceAnchoredFileSystem.sha256Digest(data),

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import perf100 from "../../Fixtures/perf-100kb.md?raw";
 import type { BridgeMessage, RenderPayload } from "../src/bridge";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
@@ -39,6 +39,7 @@ function previewHTML(): string {
 }
 
 beforeEach(loadPreview);
+afterEach(() => vi.unstubAllGlobals());
 
 describe("segmented preview rendering through the bridge", () => {
   const prose = Array.from({ length: 18 }, (_, index) =>
@@ -52,6 +53,8 @@ describe("segmented preview rendering through the bridge", () => {
     const tail = document.querySelector("pre:last-child code span")!;
     const checkbox = Array.from(document.querySelectorAll<HTMLInputElement>("input")).at(-1)!;
     const original = previewHTML();
+    const checked = document.querySelector<HTMLInputElement>("input[checked]")!;
+    checked.checked = false;
     checkbox.click();
     const edited = prose.replace("## Section 00008", "Added paragraph.\n\n## Section 00008");
     const parse = vi.spyOn(Element.prototype, "innerHTML", "set");
@@ -67,6 +70,7 @@ describe("segmented preview rendering through the bridge", () => {
     expect(document.querySelector("pre:last-child code span")).toBe(tail);
     expect(checkbox.isConnected).toBe(true);
     expect(checkbox.checked).toBe(false);
+    expect(checked.checked).toBe(true);
     checkbox.click();
     expect(messages.at(-1)?.payload).toMatchObject({
       renderID: 2, version: 2, line: edited.split("\n").indexOf("- [ ] Last task") + 1, checked: true,
@@ -114,11 +118,43 @@ describe("segmented preview rendering through the bridge", () => {
   it("updates retained images after a workspace or remote policy change", async () => {
     const text = prose + "\n![local](./tail.png) ![remote](https://example.com/tail.png)";
     const image = (alt: string) => document.querySelector<HTMLImageElement>(`img[alt="${alt}"]`)!;
-    await render(1, text, "md", { baseDir: "first", assetRootID: "one", allowRemoteImages: true });
-    const edited = text.replace("## Section 00001", "# Edited");
-    await render(2, edited, "md", { baseDir: "second", assetRootID: "two", allowRemoteImages: false });
-    expect(image("local").src).toContain("second/tail.png?plainsong-root=two");
+    await render(1, text, "md", { baseDir: "first", assetRootID: "one" });
     expect(image("remote").hasAttribute("src")).toBe(false);
+    const edited = text.replace("## Section 00001", "# Edited");
+    await render(2, edited, "md", { baseDir: "second", assetRootID: "one" });
+    expect(image("local").src).toContain("second/tail.png?plainsong-root=one");
+    await render(3, text, "md", { baseDir: "second", assetRootID: "two" });
+    expect(image("local").src).toContain("second/tail.png?plainsong-root=two");
+    await render(4, edited, "md", { baseDir: "second", assetRootID: "two", allowRemoteImages: true });
+    expect(image("remote").src).toBe("https://example.com/tail.png");
+    window.PlainsongBridge.receive({ name: "setTheme", payload: { theme: "dark", allowRemoteImages: false } });
+    await vi.waitFor(() => expect(image("remote").hasAttribute("src")).toBe(false));
+    await render(5, text, "md", { baseDir: "second", assetRootID: "two" });
+    expect(image("remote").hasAttribute("src")).toBe(false);
+  });
+
+  it("restores the preview after export finalizes or a root child goes missing", async () => {
+    vi.stubGlobal("__PLAINSONG_BUNDLED_CSS__", "");
+    await render(1, prose);
+    const root = document.getElementById("preview-root")!;
+    for (const phase of ["discovery", "finalization"] as const) {
+      window.PlainsongBridge.receive({ name: "exportHTML", payload: {
+        exportID: 1, renderID: 1, phase, resourceOutcomes: [], documentTitle: null,
+      } });
+      await vi.waitFor(() => expect(messages.at(-1)?.payload).toMatchObject({
+        state: { kind: phase === "discovery" ? "resourcesNeeded" : "ready" },
+      }));
+    }
+    const edited = prose.replace("## Section 00008", "# Edited");
+    await render(2, edited);
+    const restored = root.innerHTML;
+    root.lastChild!.remove();
+    await render(3, prose);
+    await loadPreview();
+    await render(1, prose);
+    expect(root.innerHTML).toBe(previewHTML());
+    await render(2, edited);
+    expect(restored).toBe(previewHTML());
   });
 
   it("switches between ordinary segments and a nested diagram with a global ordinal", async () => {

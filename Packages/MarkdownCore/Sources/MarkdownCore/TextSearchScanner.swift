@@ -73,11 +73,6 @@ struct TextSearchScanner {
             pattern: query.pattern,
             caseSensitive: caseSensitive,
             wholeWord: query.wholeWord,
-            useASCIIFastPath: TextSearchASCIIFastPath.supports(
-                text: text,
-                pattern: query.pattern,
-                caseSensitive: caseSensitive
-            ),
             instrumentation: instrumentation
         )
     }

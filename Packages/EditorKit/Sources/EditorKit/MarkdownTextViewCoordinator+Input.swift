@@ -262,7 +262,7 @@ extension MarkdownTextViewCoordinator {
         in textView: MarkdownSTTextView,
         context: EditorImageAssetInsertionContext
     ) -> Bool {
-        guard !transaction.relativePaths.isEmpty,
+        guard !transaction.replacement.isEmpty,
               imageAssetInsertionGeneration == context.generation,
               imageAssetContextIDMatches(context.imageAssetContextID),
               !context.requiresPublicationProof || installedDocument.hasSourceContract,
@@ -271,7 +271,11 @@ extension MarkdownTextViewCoordinator {
             return false
         }
         let currentText = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        return ExactSourceText.matches(currentText, context.text)
+        guard ExactSourceText.matches(currentText, context.text) else {
+            transaction.onDocumentChanged()
+            return false
+        }
+        return true
     }
 
     private func commitImageAssetInsertion(
@@ -279,16 +283,13 @@ extension MarkdownTextViewCoordinator {
         in textView: MarkdownSTTextView,
         context: EditorImageAssetInsertionContext
     ) -> Bool {
-        let relativePaths = transaction.relativePaths
         guard canCommitImageAssetInsertion(
             transaction,
             in: textView,
             context: context
         ) else { return false }
 
-        let insertion = relativePaths
-            .map { SmartPaste.imageInsertion(relativePath: $0) }
-            .joined(separator: "\n")
+        let insertion = transaction.replacement
         let currentText = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
         let replacementRange = context.replacementRange.clamped(toLength: (currentText as NSString).length)
         let newSelection = NSRange(

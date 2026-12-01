@@ -197,6 +197,7 @@ async function receive(message: BridgeMessage): Promise<void> {
         },
         decodeImage: decodeExportImageDataURI,
         postResult: (payload) => {
+          if (payload.state.kind === "ready") displayedSegments = undefined;
           postBridgeMessage({ name: "exportHTMLResult", payload });
         },
       });

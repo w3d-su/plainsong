@@ -29,6 +29,25 @@ final class ExactSourceTextTests: XCTestCase {
         XCTAssertNil(ExactSourceText.nativeCopy(of: trailing))
     }
 
+    func testNativeCopyAcrossAllocationAndChunkBoundaries() throws {
+        for length in [4095, 4096, 4097, 8191, 8192, 8193, 16640] {
+            for offset in [1, 255, 256, length - 2] {
+                let text = String(repeating: "a", count: offset) + "🧪" + String(
+                    repeating: "b",
+                    count: length - offset - 2
+                )
+                let storage = NSTextStorage(string: text)
+                let copy = try XCTUnwrap(ExactSourceText.nativeCopy(of: storage.mutableString))
+                XCTAssertEqual(Array(copy.utf16), Array(text.utf16))
+            }
+        }
+    }
+
+    func testLineIndexScansAFullChunkOfNewlines() {
+        let storage = NSTextStorage(string: String(repeating: "\n", count: 16384) + "🧪\n")
+        XCTAssertEqual(SourceLineIndex(utf16: storage.mutableString).lineStarts, Array(0 ... 16384) + [16387])
+    }
+
     func testLargeASCIIAndUnicodeAtBulkCopyBoundaries() throws {
         let ascii = Array(repeating: UInt16(0x7F), count: 16389)
         for offset in [0, 7, 8, 8191, 8192, 16384, 16388] {

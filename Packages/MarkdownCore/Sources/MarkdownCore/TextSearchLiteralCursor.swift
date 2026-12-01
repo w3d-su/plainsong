@@ -1,11 +1,9 @@
+internal import SourceTextBuffers
 import Foundation
-import SourceTextBuffers
 
 enum TextSearchASCIIFastPath {
-    static func supports(text: String, pattern: String, caseSensitive: Bool) -> Bool {
-        guard pattern.utf8.allSatisfy({ $0 < 0x80 }) else { return false }
-        if text.utf8.count == text.utf16.count { return true }
-        return text.unicodeScalars.allSatisfy { scalar in
+    static func supportsMixedText(_ text: String, caseSensitive: Bool) -> Bool {
+        text.unicodeScalars.allSatisfy { scalar in
             scalar.value < 0x80 || isTransparentSymbol(scalar, caseSensitive: caseSensitive)
         }
     }
@@ -49,16 +47,19 @@ struct TextSearchLiteralCursor {
         pattern: String,
         caseSensitive: Bool,
         wholeWord: Bool,
-        useASCIIFastPath: Bool,
         instrumentation: TextSearchInstrumentation?
     ) {
         self.storage = storage
         self.pattern = pattern
         options = caseSensitive ? [] : [.caseInsensitive]
-        if useASCIIFastPath {
+        let asciiPattern = pattern.utf8.allSatisfy { $0 < 0x80 }
+        let isASCII = asciiPattern && text.utf8.withContiguousStorageIfAvailable {
+            plainsong_is_ascii($0.baseAddress, $0.count)
+        } == true
+        if asciiPattern, isASCII || TextSearchASCIIFastPath.supportsMixedText(text, caseSensitive: caseSensitive) {
             backend = .ascii(
                 TextSearchASCIILiteralCursor(
-                    asciiSource: text.utf8.count == storage.length ? text : nil,
+                    asciiSource: isASCII ? text : nil,
                     storage: storage,
                     pattern: pattern,
                     caseSensitive: caseSensitive,
@@ -171,7 +172,13 @@ private struct TextSearchASCIILiteralCursor {
             )
             guard location >= 0 else { break }
             let match = NSRange(location: location, length: pattern.count)
-            if location >= minimumLocation, isEligible(match) { return match }
+            guard location >= minimumLocation else { continue }
+            if wholeWord {
+                if location > 0, Self.isASCIIWord(UInt16(bytes[location - 1])) { continue }
+                let end = NSMaxRange(match)
+                if end < bytes.count, Self.isASCIIWord(UInt16(bytes[end])) { continue }
+            }
+            return match
         }
         return nil
     }

@@ -1,5 +1,5 @@
+internal import SourceTextBuffers
 import Foundation
-import SourceTextBuffers
 
 /// One-based source lines for scroll sync and the line-number gutter. Only `\n` starts a
 /// line, matching the preview's `data-line` numbering.
@@ -7,8 +7,7 @@ import SourceTextBuffers
 /// Typing applies each edit in place instead of rescanning the document: rebuilding
 /// from the bridged text storage on every selection change cost ~17 ms per keystroke
 /// in a 1 MiB document. A rebuild reads UTF-16 in bulk rather than per character.
-/// The per-unit loops walk raw pointers because `Range` iteration is ~80x slower in
-/// unoptimized builds, which the hosted typing gates run.
+/// The bulk scanner records newline offsets for one UTF-16 chunk at a time.
 public struct SourceLineIndex: Equatable {
     /// Edits larger than this are cheaper to drop and rebuild in bulk than to scan
     /// through `String.UTF16View`.
