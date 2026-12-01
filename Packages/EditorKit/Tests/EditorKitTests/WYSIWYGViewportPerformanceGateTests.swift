@@ -14,10 +14,10 @@ import XCTest
 final class WYSIWYGViewportPerformanceGateTests: XCTestCase {
     private var windows: [NSWindow] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         windows.forEach { $0.close() }
         windows.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     func testFoldRecomputeOverTheProductionViewportRequestStaysUnderFiftyMilliseconds() async throws {
