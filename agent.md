@@ -862,6 +862,11 @@ changes reschedule trimming without republishing an unchanged viewport.
 The synchronous typing gates do not see SwiftUI, layout or display work a keystroke
 schedules; typing with the preview visible is measured by the opt-in hosted
 busy-slice probe (`MainThreadStallHostedTests`, `TEST_RUNNER_PLAINSONG_RUN_SCROLL_PROBE=1`).
+In the inactive M1 Pro test host, low-fault 1 MiB keystrokes had median handler times
+of 5 ms on performance cores and 16 ms on efficiency cores. Capture per-core cycles
+with the default timing probe and investigate compression in separate memory runs.
+The earlier E9 bursts lack these counters and their after-idle overruns remain open
+(`docs/perf/2026-11-28-idle-first-keystroke.md`).
 
 M5 planning note: the highlight budget is accepted only from visible-range-first
 highlighting instrumentation, not from the historical 250 KB full-document inline
