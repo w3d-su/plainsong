@@ -206,11 +206,14 @@ extension IOSUIDocumentStore {
               guardCurrentAuthority(entry, generation: entry.accessGeneration)
         else { return }
         let failure = (mapped(error) as? IOSDocumentFailure) ?? .unavailable
-        // The open's own verification failed: like a failed opening readback, the snapshot
-        // stays untouched unless the session changed or a provider fence superseded it.
-        if entry.awaitsOpeningVerification, !entry.fenced,
-           entry.session?.version == 0, entry.session?.isDirty == false
+        if failure.provesMissingFile {
+            // No file is a deletion, whatever the presenter has reported so far.
+            entry.openingReadbackFailed = false
+        } else if entry.awaitsOpeningVerification, !entry.fenced,
+                  entry.session?.version == 0, entry.session?.isDirty == false
         {
+            // The open's own verification failed: like a failed opening readback, the snapshot
+            // stays untouched unless the session changed or a provider fence superseded it.
             entry.openingReadbackFailed = true
         }
         entry.awaitsOpeningVerification = false

@@ -25,7 +25,10 @@ permission and does not reread bytes by itself.
 
 A snapshot that is fenced again (its file deleted or moved, or a version conflict) is no
 longer untouched, so close retains it as a recovery draft: for a deleted file that copy is
-the only one. Close does not wait for issued reads of a fenced document unless it holds a
+the only one. A read that finds no file counts as that deletion even before the file
+presenter reports it, because the coordinated read can see the missing path first: a
+`notFound` readback or verification never leaves an untouched snapshot, and it ends one an
+earlier transient failure left. Close does not wait for issued reads of a fenced document unless it holds a
 Reload proposal. Only the verification read of an untouched snapshot can lift a fence, so
 another read cannot change whether a fenced document is retained, and an offline provider
 could hold such a read until its coordination timeout. A held proposal still waits, because

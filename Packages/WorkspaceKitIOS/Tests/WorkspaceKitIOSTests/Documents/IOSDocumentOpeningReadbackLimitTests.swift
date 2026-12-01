@@ -60,13 +60,18 @@ final class IOSDocumentOpeningReadbackLimitTests: XCTestCase {
         await harness.coordinator.unblockReads()
         await waitUntil { harness.store.byIdentity[handle.identity]?.externalToken == nil }
         XCTAssertEqual(harness.store.byIdentity[handle.identity]?.isUntouchedOpeningSnapshot, false)
+        try await assertCloseRetainsDraft(harness, handle, source: "newest", port: port)
+    }
 
-        guard case .retained = try await harness.store.close(handle.identity) else {
-            return XCTFail("a deleted file's snapshot is the only copy")
-        }
-        XCTAssertEqual(port.closeCalls, 0)
-        let drafts = await harness.store.recoveryList()
-        XCTAssertTrue(drafts.records.contains { $0.source == "newest" })
+    /// The follow-up read can find the file gone before the presenter reports the deletion.
+    func testMissingFileOnTheFollowUpReadKeepsTheDraft() async throws {
+        let harness = DocumentIOHarness()
+        let (handle, port) = try await openPastReadbackLimit(harness)
+        await harness.coordinator.setReadFailure(.notFound)
+        await harness.coordinator.unblockReads()
+        await waitUntil { harness.store.byIdentity[handle.identity]?.externalToken == nil }
+        XCTAssertEqual(harness.store.byIdentity[handle.identity]?.isUntouchedOpeningSnapshot, false)
+        try await assertCloseRetainsDraft(harness, handle, source: "newest", port: port)
     }
 
     /// Reports a change during every opening readback, so the open publishes at the limit and
@@ -77,7 +82,11 @@ final class IOSDocumentOpeningReadbackLimitTests: XCTestCase {
         harness.ports.blockOpen = true
         await harness.coordinator.setBlockReads(true)
         await harness.coordinator.setBytes(Data("newest".utf8))
-        let opening = Task { try await harness.openNote(text: "old") }
+        let published = expectation(description: "open published at the readback limit")
+        let opening = Task {
+            defer { published.fulfill() }
+            return try await harness.openNote(text: "old")
+        }
         await waitUntil { harness.ports.created.first?.parked == 1 }
         let port = try XCTUnwrap(harness.ports.created.first)
         port.emit(.externalChange)
@@ -88,10 +97,22 @@ final class IOSDocumentOpeningReadbackLimitTests: XCTestCase {
             port.emit(.externalChange)
             await harness.coordinator.unblockReads()
         }
+        // An open that waited for its follow-up read would hold this test forever: release
+        // the read so it fails instead.
+        if await XCTWaiter.fulfillment(of: [published], timeout: 2) != .completed {
+            await harness.coordinator.setBlockReads(false)
+            await harness.coordinator.unblockReads()
+            _ = try? await opening.value
+            throw ReadbackLimitTestFailure.openWaitedForFollowUpRead
+        }
         let handle = try await opening.value
         await waitUntil { await harness.coordinator.blockedReads() == limit + 1 }
         XCTAssertEqual(handle.session.text, "newest")
         XCTAssertEqual(harness.store.state(for: handle.identity)?.canWrite, false)
         return (handle, port)
     }
+}
+
+private enum ReadbackLimitTestFailure: Error {
+    case openWaitedForFollowUpRead
 }

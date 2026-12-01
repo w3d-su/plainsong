@@ -34,8 +34,8 @@ extension IOSUIDocumentStore {
                 text = latest
             } catch {
                 if !entry.fenced {
-                    fenceUnavailable(entry, (mapped(error) as? IOSDocumentFailure) ?? .unavailable,
-                                     openingReadbackFailed: true)
+                    let failure = (mapped(error) as? IOSDocumentFailure) ?? .unavailable
+                    fenceUnavailable(entry, failure, openingReadbackFailed: !failure.provesMissingFile)
                 }
             }
         }
@@ -65,5 +65,13 @@ extension IOSUIDocumentStore {
             entry.awaitsOpeningVerification = true
             startExternalRead(entry)
         }
+    }
+}
+
+extension IOSDocumentFailure {
+    /// The read found no file: a deletion or move, even before the file presenter reports it.
+    /// The snapshot can then be the only copy, so it never counts as untouched.
+    var provesMissingFile: Bool {
+        self == .access(.notFound)
     }
 }
