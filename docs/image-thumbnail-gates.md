@@ -220,13 +220,13 @@ never touched:
 ## 5. Exit criteria
 
 I0–I10 are checked with named automated and owner-run evidence. PR #83 supplies the
-WorkspaceKit-to-EditorKit adapter and `_developmentImageThumbnails` only when the existing
-Experimental flag, WYSIWYG layout, and mechanism-health gates select
+WorkspaceKit-to-EditorKit adapter and `_developmentImageThumbnails` only when the WYSIWYG
+mode switch (then the Experimental flag), WYSIWYG layout, and mechanism-health gates select
 `.inlineFoldRevealWithLinkFolding`, and only when a folder workspace provides contained
 directory scope. The existing FSEvents/external-reload path invalidates changed raster paths;
 single-file mode provably supplies no loader and stays raw. This enables image thumbnails
-**only inside the WYSIWYG mode** (then Experimental and off by default) and is recorded in the 2026-07-12
-Decision Log entry. Stable/default promotion remains governed by
+**only inside the WYSIWYG mode** (then Experimental and off by default) and is recorded in
+the 2026-07-12 Decision Log entry. Stable/default promotion remains governed by
 `docs/wysiwyg-release-checklist.md` §F/D.4 and is not claimed. Remote image fetching, SVG,
 reference images, animation playback, resize handles, and open-in-Preview behavior are out of
 scope for v1 and each needs its own future gate.
