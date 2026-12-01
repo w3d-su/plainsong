@@ -256,6 +256,8 @@ extension WorkspaceAnchoredFileSystem {
         parentDescriptor: Int32,
         leaf: String
     ) throws -> DirectoryEntryIdentity? {
+        // A listing never reports these: they name the parent and its parent, not an entry in it.
+        guard leaf != ".", leaf != ".." else { return nil }
         func storedNameIsLiteral() throws -> Bool? {
             try storedEntryName(parentDescriptor: parentDescriptor, leaf: leaf)
                 .map { $0.elementsEqual(leaf.utf8) }
