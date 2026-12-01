@@ -168,7 +168,7 @@ final class WindowStatePartitionPublishAppTests: XCTestCase {
     }
 }
 
-private final class CountingOperationRecoveryStore: WorkspaceMutationOperationRecoveryPersisting {
+private final class CountingOperationRecoveryStore: WorkspaceOperationRecoveryPersisting {
     private(set) var loadCount = 0
     var loadError: Error?
 

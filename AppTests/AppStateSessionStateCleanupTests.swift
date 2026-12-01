@@ -509,7 +509,7 @@ private final class SessionStateCleanupRecoveryStore: WorkspaceMutationTextRecov
     }
 }
 
-private final class CleanupOperationRecoveryStore: WorkspaceMutationOperationRecoveryPersisting {
+private final class CleanupOperationRecoveryStore: WorkspaceOperationRecoveryPersisting {
     private var records: [UUID: WorkspaceMutationOperationRecoveryRecord] = [:]
 
     func load() throws -> [WorkspaceMutationOperationRecoveryRecord] {

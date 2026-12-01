@@ -3788,14 +3788,16 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         let staging = try fixture.location(".plainsong-trash-hardlink")
         try FileManager.default.linkItem(at: source.fileURL, to: staging.fileURL)
         appState.installWorkspaceTrashRecovery(
-            source: source,
-            expectation: expectation,
+            outcome: .init(
+                source: source,
+                expectation: expectation,
+                reason: .rollbackFailed,
+                recoveryLocation: staging,
+                reportedTrashURL: nil,
+                stagingCleanupState: .removalIndeterminate(staging)
+            ),
             sourceParentExpectation: fixture.rootAuthority.directoryMutationExpectation,
-            records: records,
-            reason: .rollbackFailed,
-            recoveryLocation: staging,
-            reportedTrashURL: nil,
-            cleanupState: .removalIndeterminate(staging)
+            records: records
         )
 
         appState.reconcileCurrentWorkspaceMutationRecovery()
@@ -3824,14 +3826,16 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
             expectation: expectation
         )
         appState.installWorkspaceTrashRecovery(
-            source: equivalentSource,
-            expectation: expectation,
+            outcome: .init(
+                source: equivalentSource,
+                expectation: expectation,
+                reason: .namespaceChanged,
+                recoveryLocation: nil,
+                reportedTrashURL: nil,
+                stagingCleanupState: .notCreated
+            ),
             sourceParentExpectation: fixture.rootAuthority.directoryMutationExpectation,
-            records: records,
-            reason: .namespaceChanged,
-            recoveryLocation: nil,
-            reportedTrashURL: nil,
-            cleanupState: .notCreated
+            records: records
         )
 
         appState.reconcileCurrentWorkspaceMutationRecovery()
@@ -3892,15 +3896,17 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         let replacementExpectation = try WorkspaceNoFollowItemInspector.inspect(at: replacement)
         try FileManager.default.moveItem(at: replacement.fileURL, to: staging.fileURL)
         appState.installWorkspaceTrashRecovery(
-            source: source,
-            expectation: expectation,
+            outcome: .init(
+                source: source,
+                expectation: expectation,
+                reason: .rollbackFailed,
+                recoveryLocation: nil,
+                reportedTrashURL: nil,
+                stagingCleanupState: .removalIndeterminate(staging),
+                actualStagedExpectation: replacementExpectation
+            ),
             sourceParentExpectation: fixture.rootAuthority.directoryMutationExpectation,
-            records: records,
-            reason: .rollbackFailed,
-            recoveryLocation: nil,
-            reportedTrashURL: nil,
-            cleanupState: .removalIndeterminate(staging),
-            actualStagedExpectation: replacementExpectation
+            records: records
         )
 
         appState.reconcileCurrentWorkspaceMutationRecovery()
@@ -3949,14 +3955,16 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         )
         let staging = try fixture.location(".plainsong-trash-\(UUID().uuidString)")
         appState.installWorkspaceTrashRecovery(
-            source: source,
-            expectation: expectation,
+            outcome: .init(
+                source: source,
+                expectation: expectation,
+                reason: .rollbackFailed,
+                recoveryLocation: staging,
+                reportedTrashURL: nil,
+                stagingCleanupState: .removalIndeterminate(staging)
+            ),
             sourceParentExpectation: fixture.rootAuthority.directoryMutationExpectation,
-            records: records,
-            reason: .rollbackFailed,
-            recoveryLocation: staging,
-            reportedTrashURL: nil,
-            cleanupState: .removalIndeterminate(staging)
+            records: records
         )
         guard case let .trash(installedContext)? =
             appState.workspaceMutationRecoveries.values.first
@@ -4083,10 +4091,8 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         appState.installWorkspaceTrashRecovery(
             committedRecovery,
             reason: .recyclerFailed,
-            recoveryLocation: nil,
             reportedTrashURL: reportedTrashURL,
-            cleanupState: .removed,
-            actualStagedExpectation: nil
+            cleanupState: .removed
         )
         guard case let .trash(recovery)? =
             appState.workspaceMutationRecoveries.values.first
@@ -4593,14 +4599,16 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         )
 
         try fixture.appState.installWorkspaceTrashRecovery(
-            source: source,
-            expectation: expectation,
+            outcome: .init(
+                source: source,
+                expectation: expectation,
+                reason: .recyclerFailed,
+                recoveryLocation: nil,
+                reportedTrashURL: nil,
+                stagingCleanupState: .notCreated
+            ),
             sourceParentExpectation: fixture.parentExpectation("post.md"),
-            records: records,
-            reason: .recyclerFailed,
-            recoveryLocation: nil,
-            reportedTrashURL: nil,
-            cleanupState: .notCreated
+            records: records
         )
 
         let persisted = try XCTUnwrap(
@@ -7306,7 +7314,7 @@ private final class RecordingLastOpenedFileStore: LastOpenedFilePersisting {
 }
 
 private final class RecordingWorkspaceMutationOperationRecoveryStore:
-    WorkspaceMutationOperationRecoveryPersisting
+    WorkspaceOperationRecoveryPersisting
 {
     var records: [UUID: WorkspaceMutationOperationRecoveryRecord]
     var loadError: Error?

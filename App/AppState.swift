@@ -92,7 +92,7 @@ final class AppState: ObservableObject {
         workspaceImageThumbnailProvider: any WorkspaceImageThumbnailLoading = WorkspaceImageThumbnailProvider(),
         fileOperations: WorkspaceFileOperations = WorkspaceFileOperations(),
         workspaceMutationOperationRecoveryStore:
-        (any WorkspaceMutationOperationRecoveryPersisting)? = nil,
+        (any WorkspaceOperationRecoveryPersisting)? = nil,
         workspaceMutationTextRecoveryStore:
         (any WorkspaceMutationTextRecoveryPersisting)? = nil,
         reportedTrashBookmarkAccess: any ReportedTrashBookmarkAccessing =
@@ -262,7 +262,7 @@ extension AppState {
     }()
 
     private static func makeDefaultWorkspaceMutationOperationRecoveryStore()
-        -> any WorkspaceMutationOperationRecoveryPersisting
+        -> any WorkspaceOperationRecoveryPersisting
     {
         if isRunningUnderXCTest {
             return TransientMutationOperationStore()
