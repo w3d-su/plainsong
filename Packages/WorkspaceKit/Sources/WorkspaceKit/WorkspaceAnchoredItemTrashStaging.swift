@@ -80,7 +80,15 @@ public extension WorkspaceAnchoredItemTrasher {
             rootURL: directory.fileURL,
             securityScopedURL: stagedLocation.securityScopedURL
         )
+        // The capture follows links, so beside its identity its canonical path must still be the
+        // staging directory's own place under the workspace root: a directory moved out and back
+        // during the capture keeps its identity but not that path.
+        let canonicalRelativePath = WorkspaceLiteralFileURL.relativePath(
+            of: authority.canonicalRootURL.path(percentEncoded: false),
+            containedIn: stagedLocation.rootAuthority.canonicalRootURL.path(percentEncoded: false)
+        )
         guard authority.directoryMutationExpectation == anchoredDirectory,
+              canonicalRelativePath?.utf8.elementsEqual(directory.relativePath.utf8) == true,
               try WorkspaceNoFollowItemInspector.inspectParent(of: stagedLocation)
               == anchoredDirectory
         else {
@@ -113,8 +121,12 @@ extension WorkspaceAnchoredItemTrasher {
     enum StagingDirectoryCreation {
         case created(WorkspaceItemMutationExpectation)
         case notCreated(WorkspaceItemMutationFailure)
-        /// The directory exists but could not be proven durable or identified.
-        case createdButUnproven(WorkspaceItemMutationExpectation?, WorkspaceItemMutationFailure)
+        /// The directory was created and identified but not proven durable or still bound.
+        case createdButUnproven(WorkspaceItemMutationExpectation, WorkspaceItemMutationFailure)
+        /// `mkdirat` succeeded but the entry under the name could not be identified as a
+        /// directory. Removal needs that identity, so nothing under the name is removed and the
+        /// cleanup state says what is left.
+        case createdButUnidentified(WorkspaceTrashStagingCleanupState, WorkspaceItemMutationFailure)
     }
 
     static func isStagingDirectoryName(_ name: Substring) -> Bool {
@@ -177,25 +189,12 @@ extension WorkspaceAnchoredItemTrasher {
                     guard result == 0 else {
                         return .notCreated(errno == EEXIST ? .destinationExists : .unreadable)
                     }
-                    let entry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
-                    do {
-                        entry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
-                            parentDescriptor: parentDescriptor,
-                            component: leaf
-                        )
-                    } catch {
-                        return .createdButUnproven(nil, .namespaceChanged)
-                    }
-                    guard entry.isDirectory else {
-                        return .createdButUnproven(nil, .namespaceChanged)
-                    }
-                    do {
-                        try WorkspaceAnchoredFileSystem.syncDirectory(parentDescriptor)
-                        try chain.validateNamespace()
-                    } catch {
-                        return .createdButUnproven(entry.mutationExpectation, .durabilityFailed)
-                    }
-                    return .created(entry.mutationExpectation)
+                    return captureCreatedStagingDirectory(
+                        plan: plan,
+                        chain: chain,
+                        parentDescriptor: parentDescriptor,
+                        leaf: leaf
+                    )
                 }
             }
         } catch WorkspaceAnchoredFileSystemError.cancelled {
@@ -205,11 +204,76 @@ extension WorkspaceAnchoredItemTrasher {
         }
     }
 
-    /// Removes the staging directory after the staged slot is proven empty. With a captured
-    /// directory identity the entry must still be that directory. Darwin has no
+    /// Identifies the directory `mkdirat` just created and proves it durable and still bound.
+    /// The directory exists now, so this finishes even if the task was cancelled after `mkdirat`;
+    /// otherwise cleanup would have no identity to check.
+    private static func captureCreatedStagingDirectory(
+        plan: WorkspaceItemTrashStagingPlan,
+        chain: WorkspaceAnchoredFileSystem.DirectoryDescriptorChain,
+        parentDescriptor: Int32,
+        leaf: String
+    ) -> StagingDirectoryCreation {
+        WorkspaceAnchoredFileSystem.$ignoresInheritedTaskCancellation.withValue(true) {
+            let entry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
+            do {
+                entry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
+                    parentDescriptor: parentDescriptor,
+                    component: leaf
+                )
+            } catch WorkspaceAnchoredFileSystemError.missing {
+                return .createdButUnidentified(.removed, .namespaceChanged)
+            } catch {
+                return .createdButUnidentified(
+                    .removalIndeterminate(plan.stagingLocation),
+                    .namespaceChanged
+                )
+            }
+            guard entry.isDirectory else {
+                return .createdButUnidentified(
+                    .removalIndeterminate(plan.stagingLocation),
+                    .namespaceChanged
+                )
+            }
+            do {
+                try WorkspaceAnchoredFileSystem.syncDirectory(parentDescriptor)
+            } catch {
+                return .createdButUnproven(entry.mutationExpectation, .durabilityFailed)
+            }
+            do {
+                try chain.validateNamespace()
+            } catch {
+                return .createdButUnproven(entry.mutationExpectation, .namespaceChanged)
+            }
+            return .created(entry.mutationExpectation)
+        }
+    }
+
+    /// Removes the staging directory after the staged slot is proven empty. An active Trash
+    /// passes the identity captured after `mkdirat`, and the entry must still be that directory;
+    /// recovery passes `nil` because the journal records only the staged entry. Darwin has no
     /// identity-checked `rmdir`, but `rmdir` only removes an empty directory, so the residual
     /// between the check and the removal cannot remove user content.
+    ///
+    /// Cleanup follows a namespace change that already happened, so it ignores the inherited
+    /// task's cancellation: a cancelled Trash still removes the empty directory it created
+    /// instead of reporting it as a leftover.
     static func removeStagingDirectory(
+        _ directory: WorkspaceFileSystemLocation,
+        stagedLocation: WorkspaceFileSystemLocation,
+        rootParentExpectation: WorkspaceItemMutationExpectation,
+        expecting directoryExpectation: WorkspaceItemMutationExpectation?
+    ) -> WorkspaceTrashStagingCleanupState {
+        WorkspaceAnchoredFileSystem.$ignoresInheritedTaskCancellation.withValue(true) {
+            removeStagingDirectoryAfterCheckingSlot(
+                directory,
+                stagedLocation: stagedLocation,
+                rootParentExpectation: rootParentExpectation,
+                expecting: directoryExpectation
+            )
+        }
+    }
+
+    private static func removeStagingDirectoryAfterCheckingSlot(
         _ directory: WorkspaceFileSystemLocation,
         stagedLocation: WorkspaceFileSystemLocation,
         rootParentExpectation: WorkspaceItemMutationExpectation,

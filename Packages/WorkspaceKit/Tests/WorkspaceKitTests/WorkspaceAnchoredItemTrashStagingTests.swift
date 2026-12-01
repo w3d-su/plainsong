@@ -161,6 +161,36 @@ final class WorkspaceAnchoredItemTrashStagingTests: XCTestCase {
         )
     }
 
+    /// Cleanup follows a namespace change that already happened. A Trash whose task is
+    /// cancelled while the recycler finishes must still remove the emptied staging directory
+    /// rather than strand it and report a cleanup.
+    func testCancelledTrashStillRemovesTheEmptiedStagingDirectory() async throws {
+        let fixture = try TrashFixture()
+        let source = try fixture.makeFile("post.md", text: "post")
+        let expectation = try WorkspaceNoFollowItemInspector.inspect(at: source)
+        let stagingPlan = try WorkspaceAnchoredItemTrasher.makeStagingPlan(for: source)
+        let sourceParentExpectation = fixture.authority.directoryMutationExpectation
+        let trashRoot = fixture.trashRoot
+
+        let outcome = await Task {
+            await WorkspaceFileOperations(
+                recycler: TaskCancellingRecycler(trashRoot: trashRoot)
+            ).trash(
+                source,
+                expecting: expectation,
+                sourceParentExpectation: sourceParentExpectation,
+                stagingPlan: stagingPlan
+            )
+        }.value
+
+        XCTAssertEqual(outcome.stagingCleanupState, .removed, "\(outcome)")
+        XCTAssertFalse(try fixture.hasTrashStagingDirectory())
+        XCTAssertEqual(
+            try fixture.noFollowExpectation(at: trashRoot.appendingPathComponent("post.md")),
+            expectation
+        )
+    }
+
     func testSingleEntryStagingFromEarlierJournalsNeedsNoDirectoryCleanup() throws {
         let fixture = try TrashFixture()
         let legacyStaged = try fixture.makeFile(
@@ -220,5 +250,38 @@ final class WorkspaceAnchoredItemTrashStagingTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: elsewhere.appendingPathComponent("post.md").path
         ))
+    }
+}
+
+/// Moves each item into the fake Trash, then cancels the task awaiting it, as a Trash task
+/// cancelled while `FileManager.trashItem` finishes would be.
+private final class TaskCancellingRecycler: WorkspaceItemRecycling, @unchecked Sendable {
+    private let trashRoot: URL
+
+    init(trashRoot: URL) {
+        self.trashRoot = trashRoot
+    }
+
+    func recycle(_ requests: [WorkspaceItemRecycleRequest]) async throws -> [UUID: URL] {
+        var results: [UUID: URL] = [:]
+        for request in requests {
+            let destination = trashRoot.appendingPathComponent(
+                request.lexicalURL.lastPathComponent
+            )
+            try FileManager.default.moveItem(at: request.resolvedFileURL(), to: destination)
+            results[request.id] = destination
+        }
+        withUnsafeCurrentTask { $0?.cancel() }
+        return results
+    }
+}
+
+private extension WorkspaceItemTrashOutcome {
+    var stagingCleanupState: WorkspaceTrashStagingCleanupState {
+        switch self {
+        case let .notTrashed(item): item.stagingCleanupState
+        case let .trashed(item): item.stagingCleanupState
+        case let .trashStateIndeterminate(item): item.stagingCleanupState
+        }
     }
 }

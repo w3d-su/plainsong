@@ -194,18 +194,25 @@ extension AppState {
     /// Once recovery has proven where the item is, removes the staging directory a Trash left
     /// behind (an interrupted or failed recycler handoff). Only an empty directory is removed;
     /// one that cannot be emptied stays and is reported like any staging leftover.
+    ///
+    /// The source is never a candidate, although it is also a recovery location: an item trashed
+    /// from inside an earlier attempt's leftover staging folder has that folder as its parent,
+    /// which this recovery neither reports nor removes.
     func removeEmptiedWorkspaceTrashStaging(_ context: WorkspaceTrashRecoveryContext) {
         var visited: Set<WorkspaceFileSystemLocation> = []
         for stagedLocation in [context.stagingCleanupLocation, context.recoveryLocation]
             .compactMap(\.self)
-            where visited.insert(stagedLocation).inserted &&
+            where stagedLocation != context.source &&
+            visited.insert(stagedLocation).inserted &&
             WorkspaceAnchoredItemTrasher.stagingDirectory(containing: stagedLocation) != nil
         {
-            recordWorkspaceTrashCleanupState(
-                WorkspaceAnchoredItemTrasher.removeEmptyStagingDirectory(
-                    containing: stagedLocation
-                )
+            let cleanupState = WorkspaceAnchoredItemTrasher.removeEmptyStagingDirectory(
+                containing: stagedLocation
             )
+            if cleanupState == .removed {
+                forgetWorkspaceTrashCleanupNotices(stagedAt: stagedLocation)
+            }
+            recordWorkspaceTrashCleanupState(cleanupState)
         }
     }
 

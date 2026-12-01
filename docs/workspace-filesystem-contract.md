@@ -624,7 +624,9 @@ failed or unproven handoff retains the exact staged recovery when known; an unex
 never moved by an unsafe automatic reverse rename. Once the staged slot is proven empty, the
 staging directory is removed only while it is still the captured directory, and `rmdir` never
 removes a directory that gained an entry; a directory that cannot be removed is reported as Trash
-cleanup.
+cleanup. After `mkdirat`, the identity capture and the cleanup ignore the Trash task's
+cancellation; an entry that cannot be identified as a directory then is never removed and is
+reported.
 
 The Trash fence does not block native editor publication. Input accepted while the asynchronous
 recycler is in flight stays in its existing `DocumentSession`. After a proven Trash commit,
@@ -668,8 +670,9 @@ behind an unresolved bookmark remains fenced. A relocation may restore the sourc
 authority or transactionally commit the proven destination across session cache, retirement,
 bindings, LRU, prompts, observation, writer activation, and image authority. Trash may restore a
 proven staging identity to the source or finish a proven recycler destination. The restore uses
-the staging directory's own retained authority, captured with the identity the workspace root's
-no-follow walk reaches, and then removes the emptied directory; a journal from before
+the staging directory's own retained authority, captured with the identity and canonical place the
+workspace root's no-follow walk reaches, and then removes the emptied directory (never the source's
+parent, even when that is an earlier leftover staging folder); a journal from before
 2026-12-02 staged the entry at the root-level name itself and restores from the root
 unchanged. Ambiguous source/destination pairs stay quarantined; “Keep Editor Copy” first
 persists exact editor source,

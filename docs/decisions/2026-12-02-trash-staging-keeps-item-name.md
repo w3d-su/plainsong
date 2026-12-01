@@ -22,7 +22,10 @@ What changed:
   descriptor. The call is exclusive, so a racer or an earlier attempt's retained staging is
   never adopted. It captures the directory's identity, syncs the root, and moves the entry in
   with the same identity-checked relocation, now with the staging directory as the
-  destination parent. The recycler still receives the file-reference URL.
+  destination parent. The recycler still receives the file-reference URL. Once `mkdirat` has
+  run, the identity capture and the cleanup below ignore the Trash task's cancellation, since
+  the namespace has already changed; an entry that cannot be identified as a directory right
+  after `mkdirat` is never removed and is reported.
 - Once the staged slot is proven empty (the item reached the Trash, or a failed attempt left
   it at its source), WorkspaceKit removes the directory: the entry must still be a directory
   with the captured identity, and `rmdir` removes only an empty directory. A directory that
@@ -32,11 +35,14 @@ What changed:
   restore calls `WorkspaceAnchoredItemMutator.restoreIndeterminateRelocation`, which accepts
   only a leaf of its root authority; `WorkspaceAnchoredItemTrasher.retainedStagedEntryLocation`
   captures the staging directory and requires its identity to equal the directory reached
-  through the workspace root's no-follow walk. The journal keeps the workspace-relative path.
+  through the workspace root's no-follow walk, and its canonical path to be that directory's
+  own place under the workspace root. The journal keeps the workspace-relative path.
 - After recovery has proven the item (restored to its source, or proven in the Trash), App
   removes the emptied staging directory (`removeEmptyStagingDirectory`). No identity was
   journaled for the directory, so this relies on `rmdir` refusing a non-empty directory, and
-  on the staged slot being proven empty first.
+  on the staged slot being proven empty first. Only the staged location is a candidate, never
+  the source: an item trashed from inside an earlier leftover staging folder has that folder as
+  its parent. A removed folder's cleanup notice is dropped.
 - Restart compatibility: a journal written before this change staged the entry at the
   root-level name itself. Such a location has one component, so it is restored unchanged
   and has no directory to remove.
@@ -48,7 +54,9 @@ and a folder through the production WorkspaceKit path. On macOS 27.0 both reache
 `~/.Trash` under their own names, passed `inspectExact`, and left no staging folder.
 WorkspaceKit tests cover the name (including a decomposed non-ASCII name and a folder), the
 exclusive directory, a directory that gained an entry, restoring from the directory, and the
-legacy layout. The hosted `testTrashedItemReachesTrashUnderItsOwnNameAndLeavesNoStaging`
+legacy layout, and a Trash task cancelled while the recycler finishes. The hosted
+`testTrashRecoveryLeavesTheSourceParentStagingFolderAlone` covers a source inside a leftover
+staging folder, and `testTrashedItemReachesTrashUnderItsOwnNameAndLeavesNoStaging`
 uses a search-only (`0o300`) Trash folder; `testCheckAgainRestoresItemFromStagingFolderAndRemovesTheFolder`
 fails with `sourceChanged` when App restores from the workspace-relative staged location.
 

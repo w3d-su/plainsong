@@ -130,6 +130,13 @@ public enum WorkspaceAnchoredItemTrasher {
                     directoryExpectation: directoryExpectation
                 ).removeDirectory()
             )
+        case let .createdButUnidentified(cleanupState, reason):
+            return notTrashed(
+                source: source,
+                expectation: expectation,
+                reason: reason,
+                cleanupState: cleanupState
+            )
         }
         let stagedLocation = staging.stagedLocation
 
@@ -210,10 +217,10 @@ public enum WorkspaceAnchoredItemTrasher {
 
 private extension WorkspaceAnchoredItemTrasher {
     /// The staging directory this attempt created, with the identity captured right after
-    /// `mkdirat` when it could be read.
+    /// `mkdirat`.
     struct Staging {
         let plan: WorkspaceItemTrashStagingPlan
-        let directoryExpectation: WorkspaceItemMutationExpectation?
+        let directoryExpectation: WorkspaceItemMutationExpectation
 
         var stagedLocation: WorkspaceFileSystemLocation {
             plan.stagingLocation

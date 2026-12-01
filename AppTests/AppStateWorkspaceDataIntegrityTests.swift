@@ -1382,6 +1382,11 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         let stagingFolder = try XCTUnwrap(fixture.trashStagingEntries().first)
         XCTAssertEqual(staged.relativePath, "\(stagingFolder)/target.md")
         XCTAssertEqual(try String(contentsOf: staged.fileURL, encoding: .utf8), "Target")
+        XCTAssertEqual(
+            appState.workspaceTrashCleanupNotices.map(\.stagingLocation),
+            [staged],
+            "The folder still holding the item is reported for cleanup"
+        )
         // A real bookmark follows the item into the staging folder and back out of it.
         bookmarkAccess.resolutionURLReplacements[target.fileURL] = staged.fileURL
         bookmarkAccess.onResolve = { _, _ in
@@ -1399,7 +1404,55 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: target.fileURL, encoding: .utf8), "Target")
         XCTAssertEqual(try fixture.trashStagingEntries(), [])
         XCTAssertTrue(appState.workspaceMutationRecoveries.isEmpty)
+        XCTAssertTrue(
+            appState.workspaceTrashCleanupNotices.isEmpty,
+            "The removed folder must not stay reported for cleanup"
+        )
         XCTAssertNil(appState.presentedError)
+    }
+
+    /// An item trashed from inside an earlier attempt's leftover staging folder has that folder
+    /// as its parent. Recovery that proves the item at its source, or later in the Trash, must
+    /// neither report that folder for cleanup nor remove it.
+    func testTrashRecoveryLeavesTheSourceParentStagingFolderAlone() throws {
+        let leftover = ".plainsong-trash-\(UUID().uuidString.lowercased())"
+        let fixture = try makeFixture(
+            files: ["outside.md": "Outside", "\(leftover)/target.md": "Target"],
+            directories: [leftover],
+            currentPath: "outside.md"
+        )
+        defer { cleanUp(fixture) }
+        let appState = fixture.appState
+        let source = try fixture.location("\(leftover)/target.md")
+        let context = try WorkspaceTrashRecoveryContext(
+            id: UUID(),
+            source: source,
+            expectation: fixture.expectation("\(leftover)/target.md"),
+            sourceParentExpectation: fixture.parentExpectation("\(leftover)/target.md"),
+            reason: .recyclerFailed,
+            recoveryLocation: source,
+            reportedTrashURL: nil,
+            reportedTrashBookmarkData: nil,
+            reportedTrashAuthorityLocation: nil,
+            cleanupState: .removed,
+            actualStagedExpectation: nil,
+            actualStagedEntryRecoveryLocation: nil,
+            records: [],
+            remainingSessionIDs: []
+        )
+
+        appState.removeEmptiedWorkspaceTrashStaging(context)
+
+        XCTAssertNil(appState.presentedError)
+        XCTAssertTrue(appState.workspaceTrashCleanupNotices.isEmpty)
+        XCTAssertEqual(try String(contentsOf: source.fileURL, encoding: .utf8), "Target")
+
+        try FileManager.default.removeItem(at: source.fileURL)
+        appState.removeEmptiedWorkspaceTrashStaging(context)
+
+        XCTAssertEqual(try fixture.trashStagingEntries(), [leftover])
+        XCTAssertNil(appState.presentedError)
+        XCTAssertTrue(appState.workspaceTrashCleanupNotices.isEmpty)
     }
 
     func testCheckAgainStillRestoresSingleEntryStagingFromEarlierJournals() throws {
