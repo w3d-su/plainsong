@@ -153,17 +153,19 @@ quit, such as a save that cannot complete.
 |---|---|---|
 | U1 | Decision entry; Sparkle package; updater controller; menu item; Settings toggles; Info.plist keys and entitlements; release-script re-signing; unit and hosted tests (§5) | No. `SUFeedURL` and `SUPublicEDKey` are empty strings until U2. YES is covered with a fake client, not a live Sparkle check |
 | U2 | `make-appcast.sh`, the feed step in `release.yml`, and the `publish-appcast` workflow (#257). U2b: `SUFeedURL`, `SUPublicEDKey`, `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction` in every build, and `PLAINSONG_UPDATES_ENABLED=YES` in release builds (#258). README update with U3 | Done on 2026-11-10: the owner generated the key pair and added the `SPARKLE_ED_PRIVATE_KEY` secret |
-| U3 | End-to-end update gate (§5 U-G4–U-G8) against a local test feed, then against the real feed with unsigned builds | **Yes**: the owner runs the clean-machine pass |
+| U3 | End-to-end update gate (§5 U-G4–U-G8) against a local test feed, then against the real feed with unsigned builds | **Yes**: the owner runs the real-feed pass on unsigned builds, including a second Mac (§6) |
 
 U1, U2 and U2b are merged (#232, #257, #258). `0.9.0-beta.1` (build 226, `1d8449f8`),
 published on 2026-11-14, is the first tagged release with updates on, and its signed
-feed is on `gh-pages`. U3's local half passed on 2026-12-02 (§5: U-G4–U-G8 against a
-local HTTPS feed). That run found that Sparkle's second-launch prompt leaves the app with
-no workspace window, which `0.9.0-beta.1` has too (§6). What remains for U3 is that fix,
-then the owner's real-feed pass on unsigned builds from `0.9.0-beta.1` to
-`0.9.0-beta.2`, which also covers the quarantine and Gatekeeper risk in §6. U-G9 needs a
-Developer ID–signed build, so it waits with signing (release plan P1/P2;
-`docs/release-1.0-scope.md` V4).
+feed is on `gh-pages`. A local run on 2026-12-02 against a loopback HTTPS feed passed
+U-G4, U-G6 and U-G7, and part of U-G5 and U-G8 (§5). It found that Sparkle's
+second-launch prompt leaves the app with no workspace window, which `0.9.0-beta.1` has
+too (§6). What remains for U3: that fix; U-G5's warm-session recovery copy and U-G8's
+typing half, both local; then the owner's real-feed pass on unsigned builds from
+`0.9.0-beta.1` to `0.9.0-beta.2`, which also covers the quarantine and Gatekeeper risk
+in §6. U-G9 needs a Developer ID–signed build, so it waits with signing (release plan
+P1/P2; `docs/release-1.0-scope.md` V4), and so does the ad-hoc → Developer ID transition
+test (§6).
 
 ## 5. Gates
 
@@ -172,8 +174,9 @@ U1 closes U-G1 and U-G2. U-G3's unsigned path passed on 2026-10-29:
 Downloader.xpc, Autoupdate, Updater.app, Sparkle.framework, and the app, then
 `build/release` was deleted. The Developer ID path is the same signer plus
 `-o runtime --timestamp` and stays open until a signed release, because this machine has
-no Developer ID identity. U-G4–U-G8 passed against a local HTTPS feed on 2026-12-02
-(below). The real-feed pass on unsigned builds remains for U3; U-G9 needs a signed build.
+no Developer ID identity. On 2026-12-02, against a local HTTPS feed, U-G4, U-G6 and U-G7
+passed and U-G5 and U-G8 passed in part (below). Their open parts and the real-feed pass
+on unsigned builds remain for U3; U-G9 needs a signed build.
 
 Unsigned Gatekeeper probe, 2026-11-10 (owner-run, macOS 27, Apple Silicon). Two Release
 builds of `main` at `2a555d9` (`CFBundleVersion` 9001 and 9002, arm64 only, ad-hoc
@@ -252,12 +255,12 @@ Two defects came out of the run. Neither is caused by installing an update:
   the Trash (see U-G5). After 9102 relaunched, its 128-byte text was byte-identical and
   the editor showed it as the file's unsaved copy. The no-window defect above was found
   here.
-- [x] **U-G5** With a dirty document open, Install and Relaunch saves it first or is
+- [ ] **U-G5** With a dirty document open, Install and Relaunch saves it first or is
   refused. Nothing is lost, and the warm sessions' recovery copies are intact.
-  Passed 2026-12-02, with the autosave interval at 30 s so edits stayed unsaved. Saved
-  first: the shown `hello.md` and the warm `second.md` both had unsaved edits, and both
-  were written in the same second that Install and Relaunch was pressed, before 9103
-  started.
+  Saving and refusal passed 2026-12-02, with the autosave interval at 30 s so edits
+  stayed unsaved. Saved first: the shown `hello.md` and the warm `second.md` both had
+  unsaved edits, and both were written in the same second that Install and Relaunch was
+  pressed, before 9103 started.
   Refused: `drafts/` was read-only, and Install and Relaunch with an unsaved
   `locked.md` ended in "Could Not Quit: locked.md still has changes that are not safely
   saved or recovered". The app stayed on 9103, the file was unchanged and the editor kept
@@ -265,9 +268,14 @@ Two defects came out of the run. Neither is caused by installing an update:
   and installed 9104. An uncertain Trash result was also refused ("already requires
   filesystem reconciliation") until Stop Tracking cleared it. The file's editor copy,
   edited afterwards, was then persisted as its recovery copy at quit and restored by
-  9102 (U-G4). That recovery copy was the shown document's; a warm session's recovery
-  copy was not checked on its own. `prepareForTermination()` persists both from one list
-  (`workspaceMutationTerminationSessions()`).
+  9102 (U-G4).
+  Open: the warm-session clause. That recovery copy belonged to the shown document; no
+  warm session's recovery copy was checked across an update. `prepareForTermination()`
+  persists shown and warm sessions from one list (`workspaceMutationTerminationSessions()`),
+  but that is code evidence, not this end-to-end check. To close it: with a session that
+  holds a recovery copy in the warm cache (not shown), have one update refused and
+  install another, and compare the recovery record's bytes after the refusal and after
+  the relaunch.
 - [x] **U-G6** A tampered archive, a tampered feed, and an archive signed with another
   EdDSA key are all rejected.
   Passed 2026-12-02 against 9104, which stayed 9104 each time; every feed carried
@@ -283,13 +291,19 @@ Two defects came out of the run. Neither is caused by installing an update:
   "Your macOS version is too old" notice, with OK and no install button, and the archive
   was never requested. 9107 on the `beta` channel: "You're up to date!" with Receive beta
   updates off. With it on, 9107 was offered and installed.
-- [x] **U-G8** Typing latency and app host RSS (agent.md §12) are unchanged with the
+- [ ] **U-G8** Typing latency and app host RSS (agent.md §12) are unchanged with the
   updater running. Record the result under `docs/perf/`.
-  Passed 2026-12-02 (`docs/perf/2026-12-02-updater-typing-memory-ab.md`): 20
-  interleaved pairs, updater off and on. The §12 typing check
-  (`testTypingLatencyStaysUnderFrameBudget`, EditorKit's keystroke handler only) is
-  unchanged within noise. Host RSS is 2.6 MB higher with Sparkle loaded and checking
+  RSS half passed 2026-12-02 (`docs/perf/2026-12-02-updater-typing-memory-ab.md`, 20
+  interleaved pairs, updater off and on): host RSS is 2.6 MB higher with Sparkle loaded
   (paired median; arm medians 156.05 vs 153.45 MB, budget 400 MB).
+  Open: the typing half. The run timed only EditorKit's keystroke handler
+  (`testTypingLatencyStaysUnderFrameBudget`: a tight `handleProposedChange` loop on a
+  windowless `STTextView`, with no run-loop turn), which was unchanged within noise.
+  Sparkle's timers and callbacks could not run between those keystrokes, and the feed
+  check came at launch, before the typing. To close it: an A/B of the app-backed typing
+  test (`AppBackedEditorPerformanceTests/testHostedPublicEditorCurrentRevisionInputAndMarkedTextStayWithinFrameBudget`)
+  with an update check in flight while it types, for example from a feed server that
+  holds its response.
 - [ ] **U-G9** Clean-machine pass: the owner installs a signed build N on a second Mac,
   publishes N+1, and the update installs with no Gatekeeper prompt.
 
@@ -298,7 +312,7 @@ Two defects came out of the run. Neither is caused by installing an update:
 | Risk | Mitigation |
 |---|---|
 | Unsigned (ad-hoc) builds: the sandboxed download is quarantined, and the updated app may hit Gatekeeper's "Open Anyway" again after every update | Did not happen in the 2026-11-10 probe (§5): one update, one Mac, macOS 27. Repeat it in U3 on the real feed, across two consecutive updates and on a second Mac. Until then the README warns that macOS may ask again after an update |
-| Ad-hoc → Developer ID transition | Keep the EdDSA key fixed through the transition (§3.5). Test it explicitly in U3 |
+| Ad-hoc → Developer ID transition | Keep the EdDSA key fixed through the transition (§3.5). Test it explicitly when signing resumes (release plan P1/P2), with U-G9. U3's unsigned passes cannot cover it (V4) |
 | Private key loss or leak | Offline backup; the key is only in the tag-job secret; `SURequireSignedFeed` |
 | A broken release reaches every user | Draft-first publishing (§3.4 step 3). Beta channel first. A fix ships as N+2; Sparkle never downgrades |
 | An update interrupts unsaved work | §3.3 and U-G5 |

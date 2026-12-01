@@ -1,12 +1,12 @@
 # Typing latency and host RSS with the Sparkle updater running (U-G8)
 
 - Date: 2026-12-02
-- Commit: `main` at `b385eddc`, built twice. Arm A: `PLAINSONG_UPDATES_ENABLED=NO`
-  (no updater). Arm B: `PLAINSONG_UPDATES_ENABLED=YES` with Sparkle running. Both arms set
-  `CURRENT_PROJECT_VERSION=99999` and use the test bundle identifier
-  `app.plainsong.editor.updategate-perf`. Their `SUFeedURL` is a loopback HTTPS test feed
-  (`https://localhost:8443/appcast.xml`), and their `SUPublicEDKey` is a throwaway key.
-  These four values were edited in a scratch worktree only.
+- Commit: `main` at `b385eddc`, built twice in a scratch worktree. Arm A:
+  `PLAINSONG_UPDATES_ENABLED=NO` (no updater). Arm B: `PLAINSONG_UPDATES_ENABLED=YES` with
+  Sparkle running. The worktree's `project.yml` changed three values: the bundle
+  identifier to `app.plainsong.editor.updategate-perf`, `SUFeedURL` to a loopback HTTPS
+  test feed (`https://localhost:8443/appcast.xml`), and `SUPublicEDKey` to a throwaway
+  key. Both arms were built with `CURRENT_PROJECT_VERSION=99999`. The commands are below.
 - Environment: macOS 27.0 (26A428), Xcode 27.0 (27A5194q), Apple M1 Pro, screen
   unlocked, Debug hosted test products (the configuration `make test-hosted` uses).
   Five-minute load average 4.3–5.5 for every run.
@@ -16,23 +16,25 @@
   views) for `testZZZMemoryWithEightWarmSessionsAndTwoLiveWebViewsStaysUnderBudget`.
   Budgets: agent.md §12 typing < 16 ms; app host RSS < 400 MB.
 - Procedure: `build-for-testing` once per arm, then 20 interleaved pairs of
-  `xcodebuild test-without-building -xctestrun … -only-testing:` the two tests (AB on
-  odd pairs, BA on even pairs), after one discarded warm-up run. Before every B run, the
-  container defaults set `SUEnableAutomaticChecks=YES`, `SUHasLaunchedBefore=YES`,
-  `SUAutomaticallyUpdate=NO` and an old `SULastCheckTime`, so Sparkle starts its scheduled
-  check at launch.
-- Result: pass. Typing is unchanged within noise, and every scenario is under 0.4 ms
-  against the 16 ms budget. Host RSS is 2.6 MB higher with the updater (paired median;
-  arm medians 156.05 vs 153.45 MB), which is 39% of the 400 MB budget. All 80 test cases
-  passed, and every run exited 0.
+  `xcodebuild test-without-building` running the two tests (AB on odd pairs, BA on even
+  pairs). One discarded B warm-up run came first; it creates the container the two arms
+  share. Pairs 1–8 and 9–20 ran as two invocations, one after the other. Before every
+  run the container defaults were seeded so that B's Sparkle starts its scheduled check
+  at launch; A has no updater, so they are inert there. A typing value is one run's
+  maximum over its iterations (`M5 PERF typing … max`), and the table gives the median
+  and maximum of the 20 per-run values. The exact commands are under "Commands".
+- Result: both §12 budget tests passed in all 40 runs (80 test cases; every run exited 0).
+  Host RSS is 2.6 MB higher with the updater (paired median; arm medians 156.05 vs
+  153.45 MB), 39% of the 400 MB budget. EditorKit's typing hot path is unchanged within
+  noise, every scenario under 0.4 ms against the 16 ms budget. That closes U-G8's RSS
+  half only; see "What the typing number does not show".
 
 The updater was live in every B run and in no A run. Each B run made exactly one
 `GET /appcast.xml` to the test feed, at launch, in the second the tests started (for
 example, pair 1: host up at 01:58:34.4, feed request at 01:58:34, tests
 01:58:34.96–36.27). The server logs whole seconds, so the request came before the tests
-or within their first 40 ms. The typing samples therefore show the editor with Sparkle
-loaded and its check made, not typing throughout a check. No A run made a request. The
-feed served build 9107, so B found no update and installed nothing.
+or within their first 40 ms. No A run made a request. The feed served build 9107, so B
+found no update and installed nothing.
 
 | Measure | A median (max) | B median (max) | Paired B−A median |
 |---|---|---|---|
@@ -52,13 +54,62 @@ Raw host RSS (8 warm sessions + 2 live web views), MB, pairs 1–20:
   156.5, 155.4, 155.7, 147.7, 156.0, 157.0, 156.4, 156.3
 
 The RSS difference is the Sparkle framework and its updater objects loaded in the host,
-and it shows in every pair but one (pair 16). The typing test is EditorKit only:
-`EditorPerformanceProbe.measureTypingHotPath` times
-`EditingBehaviorsSupport.handleProposedChange` in a tight loop on an `STTextView` that
-is in no window, with no run-loop turn, and for the plain and newline scenarios it does
-not insert the text (the handler only lets native input through). It ran in the hosted
-process with Sparkle loaded there, but it exercises no `AppState`, SwiftUI or window
-update. The app-backed typing test (`AppBackedEditorPerformanceTests`) was not run. It
-does not measure display latency, and the Release-configuration re-measurement of §12 is
-a separate 1.0 item (`docs/release-1.0-scope.md` §5). The products, logs and scratch
-worktree were deleted after the run.
+and it shows in every pair but one (pair 16).
+
+## What the typing number does not show
+
+The typing test is EditorKit only. `EditorPerformanceProbe.measureTypingHotPath` times
+`EditingBehaviorsSupport.handleProposedChange` in a tight loop on an `STTextView` that is
+in no window, with no run-loop turn. For the plain and newline scenarios it does not
+insert the text; the handler only lets native input through. The loop ran in the hosted
+process with Sparkle loaded, but it exercises no `AppState`, SwiftUI or window update and
+no display. Sparkle's timers and callbacks could not run between its keystrokes, and the
+feed check came at launch rather than during typing. So the result shows that loading
+Sparkle does not slow the isolated editor hot path. It does not show that typing in the
+app is unchanged while the updater works, which U-G8 asks. The app-backed typing test
+(`AppBackedEditorPerformanceTests`) was not run. The Release-configuration re-measurement
+of §12 is a separate 1.0 item (`docs/release-1.0-scope.md` §5).
+
+## Commands
+
+`$S` is a scratch directory, `$KEY` the throwaway public key, `$ARM` `A` or `B` and
+`$EN` `NO` or `YES` to match. The products, logs and scratch worktree were deleted after
+the run.
+
+```sh
+git worktree add --detach "$S/perf-wt" b385eddc
+# project.yml, one occurrence each:
+#   PRODUCT_BUNDLE_IDENTIFIER: app.plainsong.editor -> app.plainsong.editor.updategate-perf
+#   SUFeedURL: "https://w3d-su.github.io/plainsong/appcast.xml" -> "https://localhost:8443/appcast.xml"
+#   SUPublicEDKey: "<the shipped key>" -> "$KEY"
+cd "$S/perf-wt" && Scripts/generate-project.sh
+
+# Once per arm.
+xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug \
+  -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$S/dd-perf" \
+  -destination "platform=macOS,arch=$(uname -m)" \
+  PLAINSONG_UPDATES_ENABLED=$EN CURRENT_PROJECT_VERSION=99999 build-for-testing
+ditto "$S/dd-perf/Build/Products" "$S/perf-$ARM"
+
+# Before every run, once the container exists.
+PL="$HOME/Library/Containers/app.plainsong.editor.updategate-perf/Data/Library/Preferences/app.plainsong.editor.updategate-perf.plist"
+defaults write "$PL" SUEnableAutomaticChecks -bool YES
+defaults write "$PL" SUHasLaunchedBefore -bool YES
+defaults write "$PL" SUAutomaticallyUpdate -bool NO
+defaults write "$PL" SULastCheckTime -date "2026-11-01 00:00:00 +0000"
+
+# One run.
+xcodebuild test-without-building -xctestrun "$S/perf-$ARM"/*.xctestrun \
+  -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$S/dd-perfrun" \
+  -only-testing:PerformanceTests/PerformanceBudgetTests/testTypingLatencyStaysUnderFrameBudget \
+  -only-testing:PerformanceTests/PerformanceBudgetTests/testZZZMemoryWithEightWarmSessionsAndTwoLiveWebViewsStaysUnderBudget \
+  > "$LOG" 2>&1
+```
+
+The feed was the U-G4–U-G7 loopback server (`docs/auto-update-plan.md` §5): Python's
+`http.server` behind an `ssl` context on port 8443, bound to `127.0.0.1` and `::1`,
+logging one line per request with a whole-second time, and serving the one-item 9107
+feed. Each run's values come from its log: `M5 PERF typing <scenario> max <ms> ms`,
+`M5 PERF memory 8 warm sessions + 2 live webviews RSS <MB> MB host` and
+`M5 PERF memory 8 warm sessions + 1 webview RSS <MB> MB`. The feed request count is the
+number of `GET /appcast.xml` lines the server log gained during the run.

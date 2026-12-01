@@ -8,14 +8,16 @@
 > already exist. It does not replace those gate documents; each row points at the source
 > of truth.
 
-Baseline: macOS `v0.1.0-alpha.5` (build 189, `a210f85`, published 2026-10-28) is an
-unsigned public alpha. Since then `main` has added Windows PRs B2 (#224), C (#230),
-D1-0 (#236), and D1a (#238); workspace SVG in the preview (#229); editor color theme
-import (#234); the block on every remote preview load while Allow Remote Images is off
-(#233, which closed R23); and Sparkle 2, off by default (#232, #235). No published build
-contains any of them. iOS has a production composition candidate on `main`
-(`docs/ios/integration-ledger.md`, 2026-10-26), to which #228 added source chrome, folder
-search, Replace All, and HTML/PDF export and print. iOS has no published build.
+Baseline, as of the 2026-11-10 refresh: macOS `v0.1.0-alpha.5` (build 189, `a210f85`,
+published 2026-10-28) is an unsigned public alpha. Since then `main` has added Windows
+PRs B2 (#224), C (#230), D1-0 (#236), and D1a (#238); workspace SVG in the preview
+(#229); editor color theme import (#234); the block on every remote preview load while
+Allow Remote Images is off (#233, which closed R23); and Sparkle 2, off by default (#232,
+#235). No published build contained any of them then; `v0.9.0-beta.1` (build 226,
+`1d8449f8`, published 2026-11-14) has them all, with updates on. iOS has a production
+composition candidate on `main` (`docs/ios/integration-ledger.md`, 2026-10-26), to which
+#228 added source chrome, folder search, Replace All, and HTML/PDF export and print. iOS
+has no published build.
 
 Tiers used below:
 
@@ -44,10 +46,10 @@ Tiers used below:
 | Export acceptance | HTML/PDF/Print shipped (PR F #138, PR G #147). E3 kitchen-sink output, E5 shared snapshot and the E9 regression bullet are checked (2026-11-17). The owner closed E9 typing isolation on 2026-11-28 with an exception for PDF's failed G2 first-keystroke clause. First-keystroke latency after idle remains open under §12. Remaining export checks include E6 fresh-panel URL and leaf-grant owner smoke, E7 PDF panel defaults, the real HTML panel, PDF failure/Print cancel feedback and keyboard/VoiceOver owner smoke, and E9 keyboard-only HTML and PDF/Print accessibility. | `docs/export-gates.md` §8 |
 | R17 sidebar stability | macOS 15 exact-head CI and owner macOS 27 F9/WS4A UI re-verification | `docs/risk-register.md` R17 |
 | Release §12 budgets | Re-run all budgets on the Release configuration at the 1.0 candidate commit; new `docs/perf/` entry | `agent.md` §12, release plan P5 |
-| In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. `0.9.0-beta.1` (2026-11-14) is the first tagged release with updates on. U-G4–U-G8 passed against a local HTTPS feed on 2026-12-02. Open: the no-window defect at Sparkle's second-launch prompt (found in that run; `0.9.0-beta.1` has it too), then the real-feed pass on unsigned builds from `0.9.0-beta.1` to `0.9.0-beta.2`. U-G9 needs a signed build and is Deferred with Developer ID signing (V4) | `docs/auto-update-plan.md` §4, §5 |
+| In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. `0.9.0-beta.1` (2026-11-14) is the first tagged release with updates on. On 2026-12-02, against a local HTTPS feed, U-G4, U-G6 and U-G7 passed and U-G5 and U-G8 passed in part. Open: the no-window defect at Sparkle's second-launch prompt (found in that run; `0.9.0-beta.1` has it too), U-G5's warm-session recovery copy, U-G8's app-backed typing, then the real-feed pass on unsigned builds from `0.9.0-beta.1` to `0.9.0-beta.2`. U-G9 needs a signed build and is Deferred with Developer ID signing (V4) | `docs/auto-update-plan.md` §4, §5 |
 | Clean-machine install | The unsigned release DMG on a second Mac, through the documented Gatekeeper bypass: workspace, edit/save, offline preview | release plan P5 |
 | WYSIWYG promotion (V3) | Owner dogfood and actual-IME sign-off on a build of #213 (its ten-item checklist; IME and pointer are blocking), then fill #213's decision entry and the §D.4 evidence line and merge it | `docs/wysiwyg-release-checklist.md` §D.4, draft #213 |
-| Docs | README: refresh Known limitations and replace "no auto-update"; keep the bypass instructions while builds are unsigned; Traditional Chinese README in sync | `README.md` |
+| Docs | README: refresh Known limitations for 1.0 (both READMEs already describe in-app updates, #262); keep the bypass instructions while builds are unsigned; Traditional Chinese README in sync | `README.md` |
 
 ### Should
 
@@ -111,8 +113,8 @@ items need the owner with physical hardware.
    #213 merges when it passes.
 2. Owner smoke for D2 (#246), then merge it. C, D1-0 and D1a–D1c are already merged.
 3. `0.9.0-beta.1`, the first beta with updates on, shipped on 2026-11-14, and U3's local
-   gates passed on 2026-12-02. Next: the second-launch no-window fix, then
-   `0.9.0-beta.2` → U3 against the real feed.
+   run on 2026-12-02 passed U-G4, U-G6 and U-G7. Next: the second-launch no-window fix and
+   the open parts of U-G5 and U-G8, then `0.9.0-beta.2` → U3 against the real feed.
 4. Close the export E-gates, R17 and the Release-configuration budget run in parallel;
    `0.9.x` betas as they land.
 5. Should items (F, then E after WD5, G after WD6's residency half) as time allows; cut
@@ -130,7 +132,8 @@ items need the owner with physical hardware.
   merged).
 - [ ] In-app updates on: U2 merged, U-G4–U-G8 checked, the second-launch no-window defect
   fixed, and the real-feed pass on unsigned builds done (`docs/auto-update-plan.md` §4).
-  U2 is merged, and U-G4–U-G8 passed against a local HTTPS feed on 2026-12-02.
+  U2 is merged. Against a local HTTPS feed on 2026-12-02, U-G4, U-G6 and U-G7 passed and
+  U-G5 and U-G8 passed in part.
 - [ ] Remaining `docs/export-gates.md` boxes checked or moved to Deferred by the owner.
 - [ ] R17 re-verification done. (R21's accepted residual is already recorded: #231,
   2026-10-29.)
