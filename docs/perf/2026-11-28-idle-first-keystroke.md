@@ -71,23 +71,25 @@ Opt-in diagnostics:
   region and heap runs print that their first-keystroke timing is not the editor's.
 - `…_ARMS` interleaves the arms below with the idles in a seeded order. `none` only
   waits. The touch arms read one part of the keystroke's memory after the idle, before
-  the first keystroke: `storage` (every UTF-16 unit of the text storage),
-  `attributes` (every attribute run), `native` (every byte of the published source),
-  `malloc` (allocations the size of the native copy's scratch and result) and `copy`
-  (one native copy). `keepWarm` walks the heap regions during the idle, 500 ms after
-  the previous walk ended, and ends the last walk at least 500 ms before the first
-  keystroke (an idle under 1.5 s has no walk). It reads one byte (a checked `mach_vm_read_overwrite`) of each page `mincore` reports
-  both resident and anonymous (`MINCORE_INCORE | MINCORE_ANONYMOUS`), in regions whose
-  share mode is private or copy-on-write. `regionWalk` makes the same walk and
-  queries without the reads. The sample's `walk` counts the anonymous pages, the
-  other resident pages (file-backed or shared, never read) and failed queries or reads,
-  and records the walks' time and the actual quiet gap before the keystroke.
+  the first keystroke: `storage` (every UTF-16 unit of the text storage), `attributes`
+  (every attribute run), `native` (every byte of the published source), `malloc`
+  (allocations the size of the native copy's scratch and result) and `copy` (one native
+  copy). `keepWarm` walks the heap regions during the idle, 500 ms after the previous
+  walk ended, and ends the last walk at least 500 ms before the first keystroke (an idle
+  under 1.5 s has no walk). It reads one byte (a checked `mach_vm_read_overwrite`) of
+  each page `mincore` reports both resident and anonymous
+  (`MINCORE_INCORE | MINCORE_ANONYMOUS`), in regions whose share mode is private or
+  copy-on-write.
+  `regionWalk` makes the same walk and queries without the reads. The sample's `walk`
+  counts the anonymous pages, the other resident pages (file-backed or shared, never
+  read) and failed queries or reads, and records the walks' time and the gap from the
+  last walk to the end of the idle, a lower bound on the gap to the keystroke.
 - `…_HEAP=1` records which pages of the nano, tiny, small, medium and generic malloc
-  regions were compressed before the first keystroke (`mincore`) and, right after the keystroke's counters and before the malloc totals are
-  read, which of them it decompressed. A heap trial types that one keystroke
-  (`…_KEYSTROKES` must be 1) and then walks the malloc zones' in-use blocks,
-  copying each matching block's range and first word while its zone is locked. Class
-  lookup uses those snapshots after the walk.
+  regions were compressed before the first keystroke (`mincore`) and, right after the
+  keystroke's counters and before the malloc totals are read, which of them it
+  decompressed. A heap trial types that one keystroke (`…_KEYSTROKES` must be 1) and
+  then walks the malloc zones' in-use blocks, copying each matching block's range and
+  first word while its zone is locked. Class lookup uses those snapshots after the walk.
 
 Before December 1 the `keepWarm` walk read every page `mincore` reported resident.
 `MINCORE_INCORE` means resident in the machine, not mapped by this process, so the
@@ -211,13 +213,13 @@ Each such keystroke took 911–1,602 faults and 2.6–15.2 ms of main-thread sys
 By the medians it retired 5.6–12 M more instructions. The counters combine user
 and kernel instructions. Run A recorded no compressed-memory snapshot.
 
-Run B followed the memory. In the seven idles that compressed (all at 10 and 20 s),
-the process's compressed memory grew by 14.5–33.0 MiB and its anonymous memory fell by
+Run B followed the memory. In the seven idles that compressed (all at 10 and 20 s), the
+process's compressed memory grew by 14.5–33.0 MiB and its anonymous memory fell by
 17.7–41.3 MiB. The first keystroke then decompressed 9.5–15.9 MiB and took 903–1,399
 process faults, 469–749 recorded by the end of `insertText`. The remaining faults
-occurred before the hosted update settled. Its resident size grew by 11.6–17.7 MiB.
-The keystroke after it decompressed at most about 1 MiB. Malloc's totals barely changed and its reusable
-memory stayed at zero: the pages were compressed, not freed.
+occurred before the hosted update settled. Its resident size grew by 11.6–17.7 MiB. The
+keystroke after it decompressed at most about 1 MiB. Malloc's totals barely changed and
+its reusable memory stayed at zero: the pages were compressed, not freed.
 
 ## Which memory
 
@@ -273,21 +275,22 @@ whole burst and read class words after releasing the allocator lock, so its tabl
 withdrawn.
 
 In I's trials with 67, 182 and 184 pages, 1,024–1,040 KiB of the attributed blocks were
-Swift string storage (one block, then twelve), and the rest of the two larger trials
-was mostly 1–16 KiB non-object buffers (1,334 KiB). In I0's trial with 91 pages, 1,008 of
+Swift string storage (one block, then twelve), and the rest of the two larger trials was
+mostly 1–16 KiB non-object buffers (1,334 KiB). In I0's trial with 91 pages, 1,008 of
 the 1,346 KiB attributed lay in one Swift string storage of about 1 MiB. That is the
 size of the document's native source. Since only those malloc regions are listed, these
-strings were in medium regions, where run D saw no decompression: it happens in some
-runs and not in others. Large allocations (`MALLOC_LARGE`, its reused variant,
-`MALLOC_HUGE`) each have a region of their own, which the census counts by tag and the
-attribution does not list, so a decompression there would go unattributed. Run D found
-none there. Since the walk follows the keystroke, it cannot
-tell whether the keystroke read an old document string there or wrote its new native
-copy into freed pages that had been compressed. Run D's census counts process-wide page
-transitions; the attribution lists the live blocks overlapping the decompressed malloc
-pages when the keystroke ended, including blocks it allocated. Neither identifies which
-block or thread triggered a fault, and a page decompressed by a read of malloc's own
-free-list links has no live block to name.
+strings were in medium or generic malloc regions; the attribution does not record a
+block's region tag, so the data cannot tell which. Run D saw no decompression in medium
+regions and a little under the generic tag, so where it happens varies from run to run.
+Large allocations (`MALLOC_LARGE`, its reused variant, `MALLOC_HUGE`) each have a region
+of their own, which the census counts by tag and the attribution does not list, so a
+decompression there would go unattributed. Run D found none there. Since the walk
+follows the keystroke, it cannot tell whether the keystroke read an old document string
+there or wrote its new native copy into freed pages that had been compressed. Run D's
+census counts process-wide page transitions; the attribution lists the live blocks
+overlapping the decompressed malloc pages when the keystroke ended, including blocks it
+allocated. Neither identifies which block or thread triggered a fault, and a page
+decompressed by a read of malloc's own free-list links has no live block to name.
 
 **Keeping pages resident.** Run J interleaved `none`, `keepWarm` and `regionWalk` at
 10 and 20 s with the corrected walk and no census. The last walk ended a median 0.8–1.2 s
@@ -307,8 +310,8 @@ follow-ups; "≥ 4 MiB" counts first keystrokes that decompressed at least 4 MiB
 Every `keepWarm` first keystroke decompressed at most 0.5 MiB and took at most 128
 faults; the walk read about 1,730 anonymous pages (27 MiB) each time and the resident
 size did not grow over the idle. Without the reads, `regionWalk` first keystrokes
-decompressed 3.8–13.8 MiB in four of twelve trials, and `none` 1.4–11.2 MiB in three. By what the first
-keystroke decompressed, over all arms:
+decompressed 3.8–13.8 MiB in four of twelve trials, and `none` 1.4–11.2 MiB in three. By
+what the first keystroke decompressed, over all arms:
 
 | First keystroke decompressed | n | Handler gap ms | Faults | System ms | Extra instructions M | First on E |
 |---|---|---|---|---|---|---|
@@ -321,13 +324,14 @@ adds faults, kernel time and instructions. Without it the first keystroke retire
 ordinary instructions yet stays slower. Among those 29, the median gap was 2.1 ms with
 `keepWarm`, 2.9 ms with `regionWalk` and 4.5 ms with `none`.
 
-Run J0 (more memory pressure, and a walk that could end right before the keystroke)
-gave the same picture: no `keepWarm` first keystroke decompressed 1 MiB, while 8 of the
-other arms' 24 decompressed at least 4 MiB. Those 8 took a median 1,142 faults, 7.4 ms
-system time and 11.4 M extra instructions, with a gap of 7.9 ms, against 3.6 ms for the
-24 first keystrokes of all arms that decompressed less than 1 MiB. Under the load of its repetitions 5 and 6, two `none` first keystrokes
-with about 400 faults that decompressed 0.6 and 1.2 MiB took 15.2 and 17.5 ms of system
-time and 40 and 48 ms in all, so fault cost also rises with system memory pressure.
+Run J0 (more memory pressure, and a walk that could end right before the keystroke) gave
+the same picture: no `keepWarm` first keystroke decompressed 1 MiB, while 8 of the other
+arms' 24 decompressed at least 4 MiB. Those 8 took a median 1,142 faults, 7.4 ms system
+time and 11.4 M extra instructions, with a gap of 7.9 ms, against 3.6 ms for the 24
+first keystrokes of all arms that decompressed less than 1 MiB. Under the load of its
+repetitions 5 and 6, two `none` first keystrokes with about 400 faults that decompressed
+0.6 and 1.2 MiB took 15.2 and 17.5 ms of system time and 40 and 48 ms in all, so fault
+cost also rises with system memory pressure.
 
 Runs F and H had made this comparison with the earlier walk and a census before every
 first keystroke. Their tables are withdrawn: the walk changed the process's resident
