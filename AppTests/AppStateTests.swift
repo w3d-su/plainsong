@@ -17007,11 +17007,11 @@ final class WorkspaceSearchAppStateTests: XCTestCase {
         relativePath: String
     ) -> WorkspaceSearchFileAuthority? {
         guard let authority = try? WorkspaceFileSystemRootAuthority(
-            rootURL: rootURL,
-            securityScopedURL: rootURL
-        ),
-            let location = try? authority.location(relativePath: relativePath),
-            case let .regular(identity) = WorkspaceNoFollowFileInspector.status(at: location)
+                  rootURL: rootURL,
+                  securityScopedURL: rootURL
+              ),
+              let location = try? authority.location(relativePath: relativePath),
+              case let .regular(identity) = WorkspaceNoFollowFileInspector.status(at: location)
         else {
             return nil
         }

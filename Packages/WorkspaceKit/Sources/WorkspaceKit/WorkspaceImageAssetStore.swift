@@ -153,8 +153,8 @@ private extension WorkspaceImageAssetStore {
     func containedAssetDirectoryURL(currentDirectoryURL: URL, rootURL: URL) throws -> URL {
         guard !assetFolderRelativePath.hasLeadingPathSeparator,
               !assetFolderRelativePath
-              .splitOnPathSeparator(omittingEmptySubsequences: false)
-              .contains("..")
+                  .splitOnPathSeparator(omittingEmptySubsequences: false)
+                  .contains("..")
         else {
             throw WorkspaceImageAssetStoreError.assetFolderEscapesWorkspace(assetFolderRelativePath)
         }

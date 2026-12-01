@@ -2,3 +2,11 @@
 --indent 4
 --maxwidth 120
 --exclude **/.build,Plainsong.xcodeproj,preview-src
+
+# wrapIfStatementBodies/wrapIfExpressionBodies (default since 0.62) stay off to keep the
+# repository's 0.61 layout until a deliberate repo-wide migration. repeatedGuard, nestedIf,
+# extensionAttributes, noForceUnwrapInTests and contentBuilder (added in 0.64) rewrite
+# statement structure rather than layout — merging guards/ifs, hoisting attributes and
+# rewriting test force unwraps — and are off for the same reason
+# (docs/decisions/2026-11-28-swiftformat-0.64.7.md).
+--disable wrapIfStatementBodies,wrapIfExpressionBodies,repeatedGuard,nestedIf,extensionAttributes,noForceUnwrapInTests,contentBuilder

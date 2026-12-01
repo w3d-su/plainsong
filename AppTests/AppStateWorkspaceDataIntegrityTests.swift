@@ -7194,11 +7194,11 @@ private final class PassthroughWorkspaceMutationBookmarkAccess:
 
     func redirectExistingBookmarks(matchingItemAt replacementURL: URL) {
         guard let replacementLocation = try? WorkspaceFileSystemLocation(
-            fileURL: replacementURL
-        ),
-            let replacementExpectation = try? WorkspaceNoFollowItemInspector.inspectExact(
-                at: replacementLocation
-            )
+                  fileURL: replacementURL
+              ),
+              let replacementExpectation = try? WorkspaceNoFollowItemInspector.inspectExact(
+                  at: replacementLocation
+              )
         else {
             return
         }

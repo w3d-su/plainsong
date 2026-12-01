@@ -747,17 +747,17 @@ extension AppState {
         parentExpectation: WorkspaceItemMutationExpectation
     ) -> Bool {
         guard let authorityLeaf = exactRelativePathComponents(
-            authority.relativePath
-        ).last,
-            let logicalLeaf = exactRelativePathComponents(
-                logicalLocation.relativePath
-            ).last,
-            authorityLeaf.utf8.elementsEqual(logicalLeaf.utf8),
-            (try? WorkspaceNoFollowItemInspector.inspectParent(of: authority)) ==
-            parentExpectation,
-            (try? WorkspaceNoFollowItemInspector.inspectParent(
-                of: logicalLocation
-            )) == parentExpectation
+                  authority.relativePath
+              ).last,
+              let logicalLeaf = exactRelativePathComponents(
+                  logicalLocation.relativePath
+              ).last,
+              authorityLeaf.utf8.elementsEqual(logicalLeaf.utf8),
+              (try? WorkspaceNoFollowItemInspector.inspectParent(of: authority)) ==
+              parentExpectation,
+              (try? WorkspaceNoFollowItemInspector.inspectParent(
+                  of: logicalLocation
+              )) == parentExpectation
         else {
             return false
         }

@@ -18,7 +18,7 @@ extension AppState {
         guard homeDirectory.hasPrefix("/"),
               components.count > expectedSuffix.count,
               zip(components.suffix(expectedSuffix.count), expectedSuffix)
-              .allSatisfy({ $0.utf8.elementsEqual($1.utf8) })
+                  .allSatisfy({ $0.utf8.elementsEqual($1.utf8) })
         else {
             return nil
         }

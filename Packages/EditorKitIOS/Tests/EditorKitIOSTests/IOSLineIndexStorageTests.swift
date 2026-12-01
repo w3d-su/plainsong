@@ -41,9 +41,10 @@ final class IOSLineIndexStorageTests: XCTestCase {
                 harness.textView.undoManager?.removeAllActions()
             default:
                 if let start = harness.textView.position(
-                    from: harness.textView.beginningOfDocument, offset: range.location
-                ), let end = harness.textView.position(from: start, offset: range.length),
-                let textRange = harness.textView.textRange(from: start, to: end) {
+                       from: harness.textView.beginningOfDocument, offset: range.location
+                   ), let end = harness.textView.position(from: start, offset: range.length),
+                   let textRange = harness.textView.textRange(from: start, to: end)
+                {
                     harness.textView.replace(textRange, withText: piece)
                 }
             }

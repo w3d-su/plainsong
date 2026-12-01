@@ -1041,13 +1041,17 @@ cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this se
 make format           # swiftformat . && swiftlint --fix
 ```
 
-- CI installs **SwiftFormat 0.62.1** and **SwiftLint 0.65.1** as SHA-256-verified Linux
+- CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux
   release binaries in the Ubuntu `lint` job (`.github/workflows/ci.yml`, mirrored by
   `SWIFTFORMAT_VERSION` and `SWIFTLINT_VERSION` in the Makefile), not via Homebrew, so lint
-  results cannot drift with the runner image. Local `make lint` warns when the Homebrew
-  versions differ; CI is authoritative. Bumping a pin means updating the version + SHA-256
-  in `ci.yml`, the Makefile constant, and reformatting the tree in the same PR if rule
-  behavior changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
+  results cannot drift with the runner image. Local `make lint`/`make format` run the same
+  pinned SwiftFormat release: an exact-match swiftformat on PATH is used as-is, otherwise
+  `make` downloads the SHA-256-verified binary once into `.tools/` (gitignored), so the
+  Homebrew version no longer affects lint results
+  (`docs/decisions/2026-11-28-swiftformat-0.64.7.md`). SwiftLint stays on Homebrew locally
+  and only warns on drift. Bumping a pin means updating the version + SHA-256 in `ci.yml`,
+  the Makefile constants, and reformatting the tree in the same PR if rule behavior
+  changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
 - CI builds the hosted test bundles once (`make test-hosted-build`) and four shards run
   those products (`make test-hosted-shard`). A shard that names a class also skips it in
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.
