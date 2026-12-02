@@ -199,10 +199,6 @@ test-hosted: generate
 # CI's two halves of test-hosted: one job builds every bundle, and each shard runs
 # XCODE_TEST_TARGETS minus XCODE_SKIP_TESTS from those products, without the project.
 test-hosted-build: generate
-	$(MAKE) hosted-build-products
-
-.PHONY: hosted-build-products
-hosted-build-products:
 	XCODE_TEST_PHASE=build XCODE_DERIVED_DATA="$(XCODE_DERIVED_DATA)" XCODE_ARTIFACT_DIR="$(XCODE_ARTIFACT_DIR)" \
 	    Scripts/run-hosted-tests.sh
 
