@@ -135,6 +135,7 @@ build-package-tests: check-test-package-lanes generate
 test-packages: build-package-tests
 	$(MAKE) run-package-tests
 
+# Run build-package-tests first to prepare the test binaries and sandbox entitlements.
 run-package-tests:
 	python3 Scripts/run-test-lanes.py --jobs $(TEST_PACKAGES_JOBS) $(addprefix test-packages-lane-,$(TEST_LANES))
 	$(MAKE) test-packages-sandbox SANDBOX_PROBE_ARGS=$(if $(filter WorkspaceKit,$(laned_packages)),--use-tested-workspacekit)

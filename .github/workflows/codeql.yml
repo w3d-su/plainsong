@@ -12,12 +12,6 @@ on:
     - cron: "23 18 * * 0"
   workflow_dispatch:
 
-# A newer push to a pull request replaces its running analysis. Every other run
-# gets its own group, so no main commit is dropped.
-concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('codeql-pr-{0}', github.event.pull_request.number) || format('codeql-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
 

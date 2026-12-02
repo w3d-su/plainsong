@@ -13,8 +13,11 @@ The Sparkle feed self-test needs the pinned Sparkle tools and disposable disk
 images. Running it beside the compiler on the same VM produced an attached
 disk image at the end of run 46874511418. The required `appcast` job runs on a
 separate VM. It checks out only the manifest at the project's locked Sparkle
-revision. SwiftPM fetches and verifies its binary distribution. The hosted
-build can start immediately and omits the editor's compiler index.
+revision. SwiftPM fetches and verifies its binary distribution in about eight
+seconds and retries once on failure. The short download gets no dedicated cache.
+The hosted build can start immediately and omits the editor's compiler index.
+Together with `packages` these jobs request three macOS slots at startup, so
+two full runs starting together may wait for one of the account's five slots.
 
 One unchanged control ran the `gate` shard for 309 seconds, including 22 seconds
 in `ExportPDFWideRunsAppTests`. The `search` shard finished in 214 seconds.
@@ -54,9 +57,11 @@ for the rest of runner time, including teardown. Parallel jobs overlap.
 An unchanged-base dispatch with the PR matrix took 10m 06s. Its hosted build
 took 277s and its packages job took 415s. The first optimization run brought
 the hosted build to 142s but finished in 10m 30s. Its new cache schema missed
-and the package build and tests took 571s. The final cache configuration
-accepts the existing exact dependency cache during migration. It removes the
-compiler indexes after the tests and before saving a new archive.
+and the package build and tests took 571s. The migration trial reused the
+existing exact dependency cache. The workflow now restores compiled products
+only from the same architecture and Xcode build, even on a dependency-key miss.
+The first run without a compatible v4 entry builds from scratch. Main saves the
+new archive after the tests and trims its compiler indexes before upload.
 
 During run 46873371782 all four shards received the same artifact digest but
 its Zstandard frame failed checksum verification, including after a separate

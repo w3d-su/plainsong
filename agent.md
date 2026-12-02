@@ -1078,9 +1078,11 @@ make format           # swiftformat . && swiftlint --fix
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.
 - Pull requests cancel their older run and run the four shards at once. Every
   commit on `main` runs in full, never cancelled or queued out, and seeds the caches pull
-  requests restore. It runs two hosted shards at a time, with a third macOS runner
-  while `packages` overlaps. A dispatch can reproduce this with `main_pacing`, or
-  request one shard at a time with `serial_hosted`.
+  requests restore. At startup `packages`, `hosted-build` and `appcast` can use three
+  of the account's five macOS slots. Two full runs starting together can queue then.
+  After the build, `main` admits two hosted shards at a time, which can overlap
+  `packages`. A dispatch can reproduce this with `main_pacing`, or request one
+  shard at a time with `serial_hosted`.
   A prose-only PR reports the required aggregate check. Other PRs and every main
   push also run the four Ubuntu CodeQL languages through the CI path classifier.
   The macOS appcast self-test runs separately from compilation with the binary

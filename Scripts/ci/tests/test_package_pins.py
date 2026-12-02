@@ -55,33 +55,6 @@ class PackagePinTests(unittest.TestCase):
                              (REPOSITORY / "project.yml").read_text()).group(1)
         self.assertEqual(pins(RESOLVED)["sparkle"]["revision"], revision)
 
-    def generate(self, root, with_pins):
-        tools = root / "tools"
-        tools.mkdir()
-        stub = tools / "xcodegen"
-        stub.write_text("#!/bin/bash\nmkdir -p Plainsong.xcodeproj\n")
-        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-        project = root / "project"
-        project.mkdir()
-        if with_pins:
-            (project / "Package.resolved").write_bytes(RESOLVED.read_bytes())
-        environment = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
-        result = subprocess.run([str(REPOSITORY / "Scripts" / "generate-project.sh"), str(project)],
-                                capture_output=True, text=True, env=environment)
-        return project, result
-
-    def testGenerateInstallsThePinsIntoTheProject(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            project, result = self.generate(Path(temporary), with_pins=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((project / INSTALLED).read_bytes(), RESOLVED.read_bytes())
-
-    def testGenerateRefusesARepositoryWithoutPins(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            project, result = self.generate(Path(temporary), with_pins=False)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse((project / "Plainsong.xcodeproj").exists())
-
     def testNothingGeneratesTheProjectWithoutThePins(self):
         callers = ["Makefile", "Scripts/release.sh", "Scripts/ios/run-ios-archive.sh",
                    "Scripts/ios/run-ios-build.sh", "Scripts/ios/run-ios-tests.sh"]
@@ -93,6 +66,95 @@ class PackagePinTests(unittest.TestCase):
     def testShippedAndHostedBuildsRefuseToResolve(self):
         for caller in ("Scripts/release.sh", "Scripts/ios/run-ios-archive.sh", "Scripts/run-hosted-tests.sh"):
             self.assertIn(FLAG, (REPOSITORY / caller).read_text(), caller)
+
+
+class ProjectGenerationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        tools = root / "tools"
+        tools.mkdir()
+        stub = tools / "xcodegen"
+        stub.write_text("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\"\n"
+                        "if [ \"$#\" -eq 3 ] && [ -f \"$3\" ]; then echo 'cache present'; fi\n"
+                        "mkdir -p Plainsong.xcodeproj\n")
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+        (tools / "xcodebuild").symlink_to("/bin/echo")
+        self.project = root / "project"
+        scripts = self.project / "Scripts"
+        scripts.mkdir(parents=True)
+        self.generator = scripts / "generate-project.sh"
+        self.generator.symlink_to(REPOSITORY / "Scripts/generate-project.sh")
+        self.lockfile = self.project / "Package.resolved"
+        self.lockfile.write_bytes(RESOLVED.read_bytes())
+        self.environment = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", PLAINSONG_INCREMENTAL_PROJECT="")
+
+    def generate(self, incremental=False):
+        return subprocess.run([str(self.generator)], cwd=self.project, capture_output=True, text=True,
+                              env=dict(self.environment, PLAINSONG_INCREMENTAL_PROJECT="1" if incremental else ""))
+
+    def testGenerateInstallsThePinsIntoTheProject(self):
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.project / INSTALLED).read_bytes(), RESOLVED.read_bytes())
+
+    def testGenerateRefusesARepositoryWithoutPins(self):
+        self.lockfile.unlink()
+        result = self.generate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.project / "Plainsong.xcodeproj").exists())
+
+    def testIncrementalGenerationOnlyReusesTheCacheWithAllGeneratedOutputs(self):
+        cache_path = "Plainsong.xcodeproj/.xcodegen-cache"
+        cache = self.project / cache_path
+        outputs = [self.project / name for name in (
+            "App/Info.plist", "App/Plainsong.entitlements", "AppIOS/Info.plist",
+            "Plainsong.xcodeproj/xcshareddata/xcschemes/Plainsong.xcscheme",
+            "Plainsong.xcodeproj/project.xcworkspace/contents.xcworkspacedata")]
+        for output in outputs:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text("generated")
+        cache.write_text("existing cache")
+        arguments = ["generate", "--cache-path", cache_path]
+
+        def generator_arguments():
+            result = self.generate(incremental=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.splitlines()
+
+        self.assertEqual(generator_arguments(), [*arguments, "cache present"])
+        for output in outputs:
+            with self.subTest(output=output.relative_to(self.project)):
+                output.unlink()
+                self.assertEqual(generator_arguments(), arguments)
+                output.write_text("generated")
+                cache.write_text("existing cache")
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["generate"])
+        self.assertFalse(cache.exists())
+
+    def testIncrementalGenerationWritesPinsOnlyWhenMissingOrChanged(self):
+        installed = self.project / INSTALLED
+        self.assertEqual(self.generate(incremental=True).returncode, 0)
+        os.utime(installed, (1, 1))
+        self.assertEqual(self.generate(incremental=True).returncode, 0)
+        self.assertEqual(installed.stat().st_mtime_ns, 1_000_000_000)
+        self.lockfile.write_bytes(self.lockfile.read_bytes() + b"\n")
+        self.assertEqual(self.generate(incremental=True).returncode, 0)
+        self.assertEqual(installed.read_bytes(), self.lockfile.read_bytes())
+        installed.unlink()
+        self.assertEqual(self.generate(incremental=True).returncode, 0)
+        self.assertEqual(installed.read_bytes(), self.lockfile.read_bytes())
+
+    def testMakeBuildUsesIncrementalGenerationAndRequiresTheCommittedPins(self):
+        result = subprocess.run(["make", "-s", "-f", str(REPOSITORY / "Makefile"), "build"], cwd=self.project,
+                                env=self.environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        *generator, build = result.stdout.splitlines()
+        self.assertEqual(generator, ["generate", "--cache-path", "Plainsong.xcodeproj/.xcodegen-cache"])
+        self.assertIn(FLAG, build.split())
 
 
 if __name__ == "__main__":

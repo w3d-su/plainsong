@@ -34,9 +34,9 @@ permissions:
 # The suite runs as parallel jobs. The `build-and-test` job at the bottom keeps the
 # check name the main ruleset requires and passes only when every job passed, or
 # when `changes` found a docs-only pull request and the test jobs were skipped.
-# Everything that does not need macOS runs on Ubuntu. GitHub's non-Enterprise cap is
-# five concurrent macOS jobs. A main push runs up to two hosted shards alongside
-# packages. Pull requests can run all four; Swift CodeQL runs separately each week.
+# Packages, hosted-build and appcast can occupy three of the account's five macOS
+# slots at startup. Two simultaneous full runs can queue immediately. After the
+# build, main admits two hosted shards and PRs admit four. Swift CodeQL runs weekly.
 jobs:
   # Docs-only fast path. A pull request counts as docs-only when every path it
   # changes is prose. The shipped LICENSE, XcodeGen's agent.md, test manifests,
@@ -92,7 +92,7 @@ jobs:
 
   codeql:
     needs: changes
-    if: ${{ github.event_name != 'workflow_dispatch' && needs.changes.outputs.docs_only == 'false' }}
+    if: ${{ github.event_name != 'workflow_dispatch' && needs.changes.outputs.docs_only != 'true' }}
     uses: ./.github/workflows/codeql.yml
     permissions:
       contents: read
@@ -227,7 +227,8 @@ jobs:
         id: tools
         run: |
           Scripts/ci/install-xcodegen.sh
-          echo "xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+          xcode_build=$(xcodebuild -version | awk '/^Build version / {print $3}')
+          echo "xcode=${xcode_build:?missing Xcode build version}" >> "$GITHUB_OUTPUT"
 
       - name: Restore Swift package builds
         id: spm
@@ -242,9 +243,7 @@ jobs:
             Packages/SyntaxKit/.build
             Packages/WorkspaceCore/.build
           key: spm-v4-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved') }}
-          restore-keys: |
-            spm-v4-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-
-            spm-v3-${{ runner.os }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved') }}
+          restore-keys: spm-v4-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-
 
       - name: Check preview layering
         run: make check-preview-layering
@@ -281,7 +280,7 @@ jobs:
 
   appcast:
     needs: changes
-    if: ${{ needs.changes.outputs.docs_only == 'false' }}
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -309,7 +308,12 @@ jobs:
           sparse-checkout: /Package.swift
 
       - name: Fetch the pinned Sparkle tools
-        run: swift package --package-path sparkle resolve
+        run: |
+          if ! swift package --package-path sparkle resolve; then
+            echo "::warning::Retrying the pinned Sparkle download in 3 seconds"
+            sleep 3
+            swift package --package-path sparkle resolve
+          fi
 
       - name: Appcast self-test
         run: Scripts/make-appcast.sh --self-test --sparkle-bin "$GITHUB_WORKSPACE/sparkle/.build/artifacts/sparkle/Sparkle/bin"
