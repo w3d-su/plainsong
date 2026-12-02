@@ -163,14 +163,15 @@ quit, such as a save that cannot complete.
 U1, U2 and U2b are merged (#232, #257, #258). `0.9.0-beta.1` (build 226, `1d8449f8`),
 published on 2026-11-14, is the first tagged release with updates on, and its signed
 feed is on `gh-pages`. A local run on 2026-12-02 against a loopback HTTPS feed passed
-U-G4, U-G6 and U-G7, and part of U-G5 and U-G8 (§5). It found that Sparkle's
-second-launch prompt leaves the app with no workspace window, which `0.9.0-beta.1` has
-too; #328 fixed it on `main` (§3.1, §6). What remains for U3: U-G5's warm-session
-recovery copy and U-G8's typing half, both local; then the owner's real-feed pass on
-unsigned builds from `0.9.0-beta.1` to `0.9.0-beta.2`, which also covers the quarantine
-and Gatekeeper risk and repeats the no-window check (§6). U-G9 needs a Developer
-ID–signed build, so it waits with signing (release plan P1/P2; `docs/release-1.0-scope.md`
-V4), and so does the ad-hoc → Developer ID transition test (§6).
+U-G4, U-G6 and U-G7 and part of U-G5, and measured U-G8's RSS cost (§5). It found that
+Sparkle's second-launch prompt leaves the app with no workspace window, which
+`0.9.0-beta.1` has too; #328 fixed it on `main` (§3.1, §6). What remains for U3: U-G5's
+warm-session recovery copy and U-G8's typing half, both local; the owner's decision on
+U-G8's RSS cost; then the owner's real-feed pass on unsigned builds from `0.9.0-beta.1`
+to `0.9.0-beta.2`, which also covers the quarantine and Gatekeeper risk and repeats the
+no-window check (§6). U-G9 needs a Developer ID–signed build, so it waits with signing
+(release plan P1/P2; `docs/release-1.0-scope.md` V4), and so does the ad-hoc → Developer
+ID transition test (§6).
 
 ## 5. Gates
 
@@ -180,8 +181,9 @@ Downloader.xpc, Autoupdate, Updater.app, Sparkle.framework, and the app, then
 `build/release` was deleted. The Developer ID path is the same signer plus
 `-o runtime --timestamp` and stays open until a signed release, because this machine has
 no Developer ID identity. On 2026-12-02, against a local HTTPS feed, U-G4, U-G6 and U-G7
-passed and U-G5 and U-G8 passed in part (below). Their open parts and the real-feed pass
-on unsigned builds remain for U3; U-G9 needs a signed build.
+passed, U-G5 passed in part, and U-G8's RSS cost was measured (below). The open parts of
+U-G5 and U-G8 and the real-feed pass on unsigned builds remain for U3; U-G9 needs a
+signed build.
 
 Unsigned Gatekeeper probe, 2026-11-10 (owner-run, macOS 27, Apple Silicon). Two Release
 builds of `main` at `2a555d9` (`CFBundleVersion` 9001 and 9002, arm64 only, ad-hoc
@@ -253,14 +255,19 @@ Two defects came out of the run. Neither is caused by installing an update:
   recents, preferences and recovery store survive the update.
   Passed 2026-12-02. Check for Updates… offered 9102 to 9101, and Install and Relaunch
   ran 9102. Three more updates followed (9103, 9104, then 9107 on the beta channel); the
-  installed bundle ended with 9107's exact cdhash. The changed preferences survived every
-  update: autosave interval, editor font size, line numbers off, and layout mode. The
-  only other preference changes were Sparkle's own keys. Open Recent kept the folder and
-  the single file outside it, and both opened from their bookmarks with no prompt after
-  the update. The recovery store held a text recovery record for an open file moved to
-  the Trash (see U-G5). After 9102 relaunched, its 128-byte text was byte-identical and
-  the editor showed it as the file's unsaved copy. The no-window defect above was found
-  here.
+  installed bundle ended with 9107's exact cdhash. The preferences were snapshotted before
+  the first update, after 9102 and after 9107. After 9102 the only difference was
+  Sparkle's `SULastCheckTime`. After 9107 the editor font size, line numbers off and
+  layout mode were as set before the first update. The autosave interval held the 30 s
+  set before 9103 for U-G5. Receive beta updates (`PlainsongReceivesBetaUpdates`), turned
+  on before 9107 for U-G7, was still on. The other differences were Sparkle's keys
+  (`SUEnableAutomaticChecks`, `SULastCheckTime`, `SUSendProfileInfo`) and the Settings
+  window's saved frame and selected tab, which changed as that window was used. 9103 and
+  9104 had no snapshot of their own. Open Recent kept the folder and the single file
+  outside it, and both opened from their bookmarks with no prompt after the update. The
+  recovery store held a text recovery record for an open file moved to the Trash (see
+  U-G5). After 9102 relaunched, its 128-byte text was byte-identical and the editor
+  showed it as the file's unsaved copy. The no-window defect above was found here.
 - [ ] **U-G5** With a dirty document open, Install and Relaunch saves it first or is
   refused. Nothing is lost, and the warm sessions' recovery copies are intact.
   Saving and refusal passed 2026-12-02, with the autosave interval at 30 s so edits
@@ -299,9 +306,13 @@ Two defects came out of the run. Neither is caused by installing an update:
   updates off. With it on, 9107 was offered and installed.
 - [ ] **U-G8** Typing latency and app host RSS (agent.md §12) are unchanged with the
   updater running. Record the result under `docs/perf/`.
-  RSS half passed 2026-12-02 (`docs/perf/2026-12-02-updater-typing-memory-ab.md`, 20
-  interleaved pairs, updater off and on): host RSS is 2.6 MB higher with Sparkle loaded
-  (paired median; arm medians 156.05 vs 153.45 MB, budget 400 MB).
+  RSS measured 2026-12-02 (`docs/perf/2026-12-02-updater-typing-memory-ab.md`, 20
+  interleaved pairs, updater off and on): host RSS is 2.6 MB higher with the updater
+  running (paired median, higher in 19 of 20 pairs; arm medians 156.05 vs 153.45 MB).
+  That is a fixed cost, not "unchanged", although 156 MB is 39% of the 400 MB budget.
+  Open: whether that cost is accepted. It is the owner's decision; accepting it means a
+  `docs/decisions/` entry and rewording this gate to RSS within §12, with the updater's
+  cost recorded.
   Open: the typing half. The run timed only EditorKit's keystroke handler
   (`testTypingLatencyStaysUnderFrameBudget`: a tight `handleProposedChange` loop on a
   windowless `STTextView`, with no run-loop turn), which was unchanged within noise.

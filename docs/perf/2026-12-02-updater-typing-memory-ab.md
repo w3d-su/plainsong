@@ -25,10 +25,12 @@
   table gives the median and maximum of the 20 per-run values. The exact commands are
   under "Commands".
 - Result: both §12 budget tests passed in all 40 runs (80 test cases; every run exited 0).
-  Host RSS is 2.6 MB higher with the updater (paired median; arm medians 156.05 vs
-  153.45 MB), 39% of the 400 MB budget. EditorKit's typing hot path is unchanged within
-  noise, every scenario under 0.4 ms against the 16 ms budget. That closes U-G8's RSS
-  half only; see "What the typing number does not show".
+  Host RSS is 2.6 MB higher with the updater (paired median, higher in 19 of 20 pairs;
+  arm medians 156.05 vs 153.45 MB), 39% of the 400 MB budget. That is a fixed cost, not
+  "unchanged"; whether U-G8 accepts it is the owner's decision
+  (`docs/auto-update-plan.md` §5). EditorKit's typing hot path is unchanged within noise,
+  every scenario under 0.4 ms against the 16 ms budget, but that does not close U-G8's
+  typing half; see "What the typing number does not show".
 
 The updater was live in every B run and in no A run. Each B run made exactly one
 `GET /appcast.xml` to the test feed, at launch, in the second the tests started (for
@@ -54,8 +56,9 @@ Raw host RSS (8 warm sessions + 2 live web views), MB, pairs 1–20:
 - B: 155.4, 155.8, 156.1, 156.2, 155.6, 156.5, 155.8, 156.1, 156.5, 155.6, 156.6, 155.6,
   156.5, 155.4, 155.7, 147.7, 156.0, 157.0, 156.4, 156.3
 
-The RSS difference is the Sparkle framework and its updater objects loaded in the host,
-and it shows in every pair but one (pair 16).
+Both arms link and load the Sparkle framework; only B creates and starts the updater. So
+the RSS difference comes from starting the updater, not from linking Sparkle, and it
+shows in every pair but one (pair 16).
 
 ## What the typing number does not show
 
@@ -63,13 +66,14 @@ The typing test is EditorKit only. `EditorPerformanceProbe.measureTypingHotPath`
 `EditingBehaviorsSupport.handleProposedChange` in a tight loop on an `STTextView` that is
 in no window, with no run-loop turn. For the plain and newline scenarios it does not
 insert the text; the handler only lets native input through. The loop ran in the hosted
-process with Sparkle loaded, but it exercises no `AppState`, SwiftUI or window update and
-no display. Sparkle's timers and callbacks could not run between its keystrokes, and the
-feed check came at launch rather than during typing. So the result shows that loading
-Sparkle does not slow the isolated editor hot path. It does not show that typing in the
-app is unchanged while the updater works, which U-G8 asks. The app-backed typing test
-(`AppBackedEditorPerformanceTests`) was not run. The Release-configuration re-measurement
-of §12 is a separate 1.0 item (`docs/release-1.0-scope.md` §5).
+process with the updater started in B, but it exercises no `AppState`, SwiftUI or window
+update and no display. Sparkle's timers and callbacks could not run between its
+keystrokes, and the feed check came at launch rather than during typing. So the result
+shows that a started updater does not slow the isolated editor hot path. It does not show
+that typing in the app is unchanged while the updater works, which U-G8 asks. The
+app-backed typing test (`AppBackedEditorPerformanceTests`) was not run. The
+Release-configuration re-measurement of §12 is a separate 1.0 item
+(`docs/release-1.0-scope.md` §5).
 
 ## Commands
 
