@@ -17,8 +17,9 @@ def target_body(name):
 class CICoverageTests(unittest.TestCase):
     def test_pull_request_ci_runs_tooling_and_bundle_checks(self):
         for command in ("make test-ci-tooling", "make test-ios-tooling", "make check-preview-bundle",
-                        "Scripts/make-appcast.sh --self-test"):
+                        "hosted-build-products test-appcast"):
             self.assertIn(command, CI)
+        self.assertIn("Scripts/make-appcast.sh --self-test", target_body("test-appcast"))
 
     def test_hosted_runs_start_the_export_request_recorder(self):
         script = (ROOT / "Scripts/run-hosted-tests.sh").read_text()
