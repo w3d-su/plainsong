@@ -1,5 +1,6 @@
 # Plainsong build entry points (agent.md §15).
 # Requires: Xcode 16+, Homebrew. Run `make bootstrap` once after cloning.
+# CI classification probe.
 
 XCODE_RESULT_BUNDLE ?=
 XCODE_DERIVED_DATA ?=
