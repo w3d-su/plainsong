@@ -15,14 +15,20 @@ extension WorkspaceAnchoredFileSystem {
         parentDescriptor: Int32,
         leaf: String
     ) throws -> [UInt8]? {
+        // Like `fstatat`, `getattrlistat` resolves every `/` in the name and a leading one
+        // discards the parent descriptor.
+        try requireSingleComponent(leaf)
         var attributes = attrlist()
         attributes.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
         attributes.commonattr = attrgroup_t(ATTR_CMN_NAME)
         // The reply is the returned-length word, one `attrreference_t`, then the NUL-terminated
-        // UTF-8 name. NAME_MAX * 3 bytes holds a name of NAME_MAX UTF-16 units (HFS+).
+        // UTF-8 name. The name region is MAXPATHLEN bytes, the size of `dirent.d_name`, so every
+        // name a listing can return fits. NAME_MAX * 3 + 1 is too small: the returned length
+        // pads the name to four bytes, and a name of NAME_MAX three-byte characters (765 bytes,
+        // which APFS stores) reports 780.
         var reply = [UInt8](
             repeating: 0,
-            count: storedNameHeaderSize + Int(NAME_MAX) * 3 + 1
+            count: storedNameHeaderSize + Int(MAXPATHLEN)
         )
         let result = reply.withUnsafeMutableBytes { buffer in
             leaf.withCStringPreservingErrno {
@@ -55,6 +61,7 @@ extension WorkspaceAnchoredFileSystem {
     /// The name bytes of an `ATTR_CMN_NAME` reply, or `nil` when the reply is malformed.
     private static func storedName(inReply bytes: UnsafeRawBufferPointer) -> [UInt8]? {
         let lengthSize = MemoryLayout<UInt32>.size
+        guard bytes.count >= storedNameHeaderSize else { return nil }
         let returnedLength = Int(bytes.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
         guard returnedLength >= storedNameHeaderSize, returnedLength <= bytes.count else {
             return nil

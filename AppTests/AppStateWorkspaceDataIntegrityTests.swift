@@ -7247,10 +7247,10 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
             [.posixPermissions: 0o300],
             ofItemAtPath: trashDirectory.path
         )
-        let listingDescriptor = trashDirectory.path.withCString {
-            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        let (listingDescriptor, listingError) = trashDirectory.path.withCString { path -> (Int32, Int32) in
+            let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            return (descriptor, errno)
         }
-        let listingError = errno
         if listingDescriptor >= 0 { Darwin.close(listingDescriptor) }
         XCTAssertEqual(listingDescriptor, -1, "The fixture Trash must refuse listing")
         XCTAssertEqual(listingError, EACCES)
