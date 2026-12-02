@@ -56,3 +56,9 @@ the hosted build to 142s but finished in 10m 30s. Its new cache schema missed
 and the package build and tests took 571s. The final cache configuration
 accepts the existing exact dependency cache during migration. It removes the
 compiler indexes after the tests and before saving a new archive.
+
+During run 46873371782 all four shards received the same artifact digest but
+its Zstandard frame failed checksum verification, including after a separate
+local download. The producer now writes a tar and its SHA-256. The artifact
+service compresses them once and each consumer verifies the extracted tar
+before running XCTest. The tar retains bundle symlinks and executable modes.

@@ -351,17 +351,19 @@ jobs:
         run: |
           set -euo pipefail
           du -sh "$XCODE_DERIVED_DATA/Build/Products"
-          tar -C "$XCODE_DERIVED_DATA/Build" --exclude '*.o' --exclude '*.swiftmodule' --exclude '*.dSYM' -cf - Products \
-            | zstd -T0 -3 -o "$RUNNER_TEMP/hosted-products.tar.zst"
-          ls -lh "$RUNNER_TEMP/hosted-products.tar.zst"
+          cd "$RUNNER_TEMP"
+          tar -C "$XCODE_DERIVED_DATA/Build" --exclude '*.o' --exclude '*.swiftmodule' --exclude '*.dSYM' -cf hosted-products.tar Products
+          shasum -a 256 hosted-products.tar > hosted-products.sha256
 
       # No attempt in the name: re-running a failed shard reuses this run's products.
       - name: Upload test products
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hosted-products-${{ github.run_id }}
-          path: ${{ runner.temp }}/hosted-products.tar.zst
-          compression-level: 0
+          path: |
+            ${{ runner.temp }}/hosted-products.tar
+            ${{ runner.temp }}/hosted-products.sha256
+          compression-level: 1
           overwrite: true
           retention-days: 1
           if-no-files-found: error
@@ -447,9 +449,11 @@ jobs:
       - name: Unpack test products
         run: |
           set -euo pipefail
+          cd "$RUNNER_TEMP"
+          shasum -a 256 -c hosted-products.sha256
           mkdir -p "$XCODE_DERIVED_DATA/Build"
-          zstd -dc "$RUNNER_TEMP/hosted-products.tar.zst" | tar -C "$XCODE_DERIVED_DATA/Build" -xf -
-          rm "$RUNNER_TEMP/hosted-products.tar.zst"
+          tar -xf hosted-products.tar -C "$XCODE_DERIVED_DATA/Build"
+          rm hosted-products.tar hosted-products.sha256
 
       - name: Test ${{ matrix.targets }}
         run: make test-hosted-shard XCODE_TEST_TARGETS="${{ matrix.targets }}" XCODE_SKIP_TESTS="${{ matrix.skip }}"
