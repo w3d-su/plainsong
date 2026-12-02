@@ -12,7 +12,7 @@ import XCTest
 
 @MainActor
 final class AppStateTests: XCTestCase {
-    func testTIFFPasteChoosesRetinaRepresentationOfFirstPage() async throws {
+    func testTIFFPasteUsesFirstPageAtItsNativeResolution() async throws {
         func bitmap(pixels: Int, points: Int, red: UInt8) throws -> NSBitmapImageRep {
             let rep = try XCTUnwrap(NSBitmapImageRep(
                 bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
@@ -28,11 +28,8 @@ final class AppStateTests: XCTestCase {
             }
             return rep
         }
-        let tiff = try XCTUnwrap(try NSBitmapImageRep.tiffRepresentationOfImageReps(in: [
-            bitmap(pixels: 4, points: 4, red: 0),
-            bitmap(pixels: 8, points: 4, red: 255),
-            bitmap(pixels: 16, points: 16, red: 0),
-        ]))
+        let retina = try bitmap(pixels: 8, points: 4, red: 255)
+        let standard = try bitmap(pixels: 4, points: 4, red: 0)
         let root = try makeTemporaryDirectory()
         let url = root.appendingPathComponent("post.md")
         try Data("Body".utf8).write(to: url)
@@ -40,14 +37,18 @@ final class AppStateTests: XCTestCase {
         let state = AppState(shownSession: session)
         try configureImageAssetWorkspace(state, rootURL: root, currentSession: session)
         let insert = try XCTUnwrap(state.editorImageAssetInserter)
-        let transaction = await insert([.tiff(tiff)])
-        let path = try XCTUnwrap(transaction.relativePaths.first)
-        let png = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: root.appendingPathComponent(path))))
-        XCTAssertEqual(png.pixelsWide, 8)
-        XCTAssertEqual(png.pixelsHigh, 8)
-        XCTAssertEqual(png.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB)?.redComponent ?? 0, 1, accuracy: 0.02)
-        await transaction.discard()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
+        for (first, second) in [(standard, retina), (retina, standard)] {
+            let tiff = try XCTUnwrap(NSBitmapImageRep.tiffRepresentationOfImageReps(in: [first, second]))
+            let transaction = await insert([.tiff(tiff)])
+            let path = try XCTUnwrap(transaction.relativePaths.first)
+            let png = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: root.appendingPathComponent(path))))
+            XCTAssertEqual(png.pixelsWide, first.pixelsWide)
+            XCTAssertEqual(png.pixelsHigh, first.pixelsHigh)
+            let color = try XCTUnwrap(png.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB))
+            XCTAssertEqual(color.redComponent, first === retina ? 1 : 0, accuracy: 0.02)
+            await transaction.discard()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
+        }
         let fallback = await insert([.tiff(Data([0]), fallbackText: "clipboard text")])
         XCTAssertEqual(fallback.replacement, "clipboard text")
         XCTAssertTrue(fallback.relativePaths.isEmpty)

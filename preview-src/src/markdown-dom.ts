@@ -14,10 +14,14 @@ export function patchMarkdownSegments(
 
   const limit = Math.min(previous.length, segments.length);
   let prefix = 0;
-  while (prefix < limit && matches(previous[prefix], segments[prefix])) prefix++;
+  while (prefix < limit && previous[prefix].startLine === segments[prefix].startLine &&
+    matches(previous[prefix], segments[prefix])) prefix++;
   let oldEnd = previous.length;
   let newEnd = segments.length;
-  while (oldEnd > prefix && newEnd > prefix && matches(previous[oldEnd - 1], segments[newEnd - 1])) {
+  const suffixDelta = segments[newEnd - 1].startLine - previous[oldEnd - 1].startLine;
+  while (oldEnd > prefix && newEnd > prefix &&
+    segments[newEnd - 1].startLine - previous[oldEnd - 1].startLine === suffixDelta &&
+    matches(previous[oldEnd - 1], segments[newEnd - 1])) {
     oldEnd--;
     newEnd--;
   }
@@ -47,10 +51,7 @@ export function patchMarkdownSegments(
     }
   }
 
-  if (stop) {
-    const delta = segments[newEnd].startLine - previous[oldEnd].startLine;
-    if (delta) shiftSourceLines(stop, delta);
-  }
+  if (stop && suffixDelta) shiftSourceLines(stop, suffixDelta);
   for (const input of root.querySelectorAll<HTMLInputElement>("input:checked:not([checked]), input[checked]:not(:checked)")) {
     input.checked = input.defaultChecked;
   }

@@ -239,17 +239,9 @@ enum EditorImagePasteError: LocalizedError {
 }
 
 func editorImagePNG(fromTIFF data: Data) throws -> Data {
-    let representations = NSBitmapImageRep.imageReps(with: data).compactMap { $0 as? NSBitmapImageRep }
-    guard let first = representations.first else { throw EditorImagePasteError.cannotConvertTIFF }
-    var selected = first
-    for representation in representations.dropFirst() where representation.size == first.size {
-        if Double(representation.pixelsWide) * Double(representation.pixelsHigh)
-            > Double(selected.pixelsWide) * Double(selected.pixelsHigh)
-        {
-            selected = representation
-        }
-    }
-    guard let png = selected.representation(using: .png, properties: [:]) else {
+    guard let firstPage = NSBitmapImageRep(data: data),
+          let png = firstPage.representation(using: .png, properties: [:])
+    else {
         throw EditorImagePasteError.cannotConvertTIFF
     }
     return png

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import perf100 from "../../Fixtures/perf-100kb.md?raw";
 import type { BridgeMessage, RenderPayload } from "../src/bridge";
+import { patchMarkdownSegments } from "../src/markdown-dom";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
+import { SegmentedRenderer } from "../src/segmented-render";
+import { finest } from "./segmented-render-helpers";
 
 // The bridge renders through the segmented renderer (segmented-render.ts). After edits that
 // reuse segments and shift lines, the preview must show what one render of the final text
@@ -47,6 +50,48 @@ describe("segmented preview rendering through the bridge", () => {
     "- [x] Reviewed\n  - Nested list.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",
   ).join("\n") +
     "\n\n- [ ] Last task\n\n```swift\nlet tail = 123\n```\n";
+
+  it.each(["blank lines", "frontmatter"])("patches prose after a zero-node segment of %s", async (kind) => {
+    const prefix = kind === "blank lines" ? "\n".repeat(17000) : `---\ntitle: ${"a".repeat(17000)}\n---\n\n`;
+    await render(1, prefix + prose);
+    const checkbox = document.querySelector<HTMLInputElement>("input")!;
+    const shifted = (kind === "blank lines" ? "\n" + prefix : prefix.replace("title:", "draft: true\ntitle:")) + prose;
+    const edited = shifted.replace("## Section 00008", "## Edited section");
+    const parse = vi.spyOn(Element.prototype, "innerHTML", "set");
+    try {
+      await render(2, shifted);
+      expect(parse).not.toHaveBeenCalled();
+      await render(3, edited);
+      const parsed = parse.mock.calls.map(([html]) => html).join("");
+      expect(parsed).toContain("Edited section");
+      expect(parsed).not.toContain("Last task");
+    } finally {
+      parse.mockRestore();
+    }
+    expect(document.querySelector("input")).toBe(checkbox);
+    checkbox.click();
+    expect(messages.at(-1)?.payload).toMatchObject({ line: edited.split("\n").indexOf("- [x] Reviewed") + 1 });
+    const incremental = previewHTML();
+    await loadPreview();
+    await render(1, edited);
+    expect(previewHTML()).toBe(incremental);
+  });
+
+  it("keeps source lines exact when two invisible segments change by different line counts", async () => {
+    const renderer = new SegmentedRenderer("md", finest);
+    const parse = (html: string) => {
+      const root = document.createElement("main");
+      root.innerHTML = html;
+      return root;
+    };
+    const source = "# First\n\n<!-- one -->\n\n# Middle\n\n<!-- two -->\n\n# Last";
+    const initial = await renderer.renderPreview(source);
+    const root = parse(initial.html);
+    const edited = source.replace("one", "one\nline").replace("two", "two\nmore\nlines");
+    const next = await renderer.renderPreview(edited);
+    expect(patchMarkdownSegments(root, initial.segments!, next.segments!, parse)).toBe(true);
+    expect(root.innerHTML).toBe(parse(await renderMarkdown(edited)).innerHTML);
+  });
 
   it("keeps the tail's highlighted nodes and reconciles checkbox state across insertions and deletions", async () => {
     await render(1, prose);

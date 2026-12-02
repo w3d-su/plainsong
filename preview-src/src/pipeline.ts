@@ -293,8 +293,8 @@ function rehypeSegmentBlocks(options: SegmentHoleOptions) {
     const data = file.data as SegmentFileData;
     const children = tree.children ?? [];
     data.hasBlocks = children.length > 0;
-    if (children.length % 2 === 1 && children.every((node, index) => index % 2 === 0
-      ? node.type === "element" : node.type === "text" && node.value === "\n")) {
+    if (children.length === 0 || (children.length % 2 === 1 && children.every((node, index) => index % 2 === 0
+      ? node.type === "element" : node.type === "text" && node.value === "\n"))) {
       data.rootNodeCount = children.length;
     }
   };

@@ -447,7 +447,9 @@ replacement local to EditorKit.
   the typed line is code or the closing fence.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
   image from clipboard saves it to `assets/` (configurable, relative to the file) and
-  inserts `![](path)`. Drag-in image files insert relative-path links (copy into
+  inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
+  image at its native pixel dimensions. Later images can belong to different pages
+  even when they have the same point size. Drag-in image files insert relative-path links (copy into
   `assets/` if outside the workspace).
 - **Table helper:** Tab/Shift-Tab navigate cells; Enter adds a row; `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted
