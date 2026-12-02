@@ -4,8 +4,6 @@ import MarkdownCore
 import WorkspaceKit
 
 private struct ManagedSessionWriteContext {
-    let sessionIdentity: ObjectIdentifier
-    let stateURL: URL
     let location: WorkspaceFileSystemLocation
     let expectedIdentity: WorkspaceFileSystemIdentity
     let expectation: WorkspaceNoFollowFileWriteExpectation
@@ -23,9 +21,11 @@ extension AppState {
         try validateWorkspaceMutationRecoveryStoresLoaded(
             at: sessionStateURL(for: session) ?? session.fileURL
         )
-        guard let writeContext = try managedSessionWriteContext(for: session) else { return }
-        let sessionIdentity = writeContext.sessionIdentity
-        let url = writeContext.stateURL
+        guard session.fileURL != nil, let url = sessionStateURL(for: session) else { return }
+        // Session refusals come before the write-authority lookup, in the order Save As and a
+        // replacing close check them. A quarantined Save Copy and a recovery copy restored at
+        // launch hold no authority, yet each must still report its own cause.
+        let sessionIdentity = ObjectIdentifier(session)
         guard !workspaceMutationWriteFences.contains(sessionIdentity),
               !indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
         else {
@@ -39,14 +39,11 @@ extension AppState {
                 ?? url
             throw MarkdownFileStoreError.writeRequiresReconciliation(reconciliationURL, indeterminate)
         }
-        // The session may be shown by another window; its prompt blocks this save too.
-        let promptWindows = registry.connectedWindows
-        let hasMatchingMissingPrompt = promptWindows.contains {
-            $0.missingFilePrompt.map { exactFileURLSpellingMatches($0.fileURL, url) } ?? false
-        }
-        guard !detachedSessionURLs.contains(url), !hasMatchingMissingPrompt else {
+        guard !isDetachedFromMissingFile(at: url) else {
             throw AppStateError.missingFile(url)
         }
+        let writeContext = try managedSessionWriteContext(for: session, at: url)
+        let promptWindows = registry.connectedWindows
         let hasMatchingExternalChangePrompt = promptWindows.contains {
             $0.externalChangePrompt.map { exactFileURLSpellingMatches($0.fileURL, url) } ?? false
         }
@@ -126,15 +123,16 @@ extension AppState {
         }
     }
 
+    /// The write authority for `stateURL`, the session's state URL. Once `save(session:)` has
+    /// refused an indeterminate write, that URL is the file the binding or proof names. A
+    /// session with neither has no authority to write.
     private func managedSessionWriteContext(
-        for session: DocumentSession
-    ) throws -> ManagedSessionWriteContext? {
-        guard session.fileURL != nil else { return nil }
+        for session: DocumentSession,
+        at stateURL: URL
+    ) throws -> ManagedSessionWriteContext {
         let sessionIdentity = ObjectIdentifier(session)
         if let binding = anchoredSessionFileBinding(for: session) {
             return ManagedSessionWriteContext(
-                sessionIdentity: sessionIdentity,
-                stateURL: binding.location.fileURL,
                 location: binding.location,
                 expectedIdentity: binding.identity,
                 expectation: .existingContent(
@@ -147,8 +145,6 @@ extension AppState {
             unanchoredManagedSessionOwnershipProofs[sessionIdentity]
         {
             return ManagedSessionWriteContext(
-                sessionIdentity: sessionIdentity,
-                stateURL: proof.location.fileURL,
                 location: proof.location,
                 expectedIdentity: proof.identity,
                 expectation: .existingContent(
@@ -157,8 +153,15 @@ extension AppState {
                 )
             )
         }
-        guard let stateURL = sessionStateURL(for: session) else { return nil }
         throw AppStateError.invalidSessionIdentity(stateURL)
+    }
+
+    /// Whether `url`'s document is detached from its missing file. The session may be shown
+    /// by another window, whose missing-file prompt blocks this save too.
+    private func isDetachedFromMissingFile(at url: URL) -> Bool {
+        detachedSessionURLs.contains(url) || registry.connectedWindows.contains {
+            $0.missingFilePrompt.map { exactFileURLSpellingMatches($0.fileURL, url) } ?? false
+        }
     }
 
     func performAnchoredFileSave(
