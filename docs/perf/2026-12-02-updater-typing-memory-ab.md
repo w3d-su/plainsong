@@ -21,8 +21,9 @@
   share. Pairs 1–8 and 9–20 ran as two invocations, one after the other. Before every
   run the container defaults were seeded so that B's Sparkle starts its scheduled check
   at launch; A has no updater, so they are inert there. A typing value is one run's
-  maximum over its iterations (`M5 PERF typing … max`), and the table gives the median
-  and maximum of the 20 per-run values. The exact commands are under "Commands".
+  maximum over its iterations (its `M5 PERF typing <scenario> max <ms> ms` line), and the
+  table gives the median and maximum of the 20 per-run values. The exact commands are
+  under "Commands".
 - Result: both §12 budget tests passed in all 40 runs (80 test cases; every run exited 0).
   Host RSS is 2.6 MB higher with the updater (paired median; arm medians 156.05 vs
   153.45 MB), 39% of the 400 MB budget. EditorKit's typing hot path is unchanged within

@@ -20,7 +20,8 @@
 ## 1. Baseline
 
 - Distribution is a DMG attached to a GitHub prerelease by `.github/workflows/release.yml`
-  (tag-triggered, no secrets). The README lists "no auto-update" as a known limitation.
+  (tag-triggered; since U2 the tag job also signs the update feed, §3.4). Until #262 the
+  README listed "no auto-update" as a known limitation.
 - The app is sandboxed with `com.apple.security.network.client`
   (`App/Plainsong.entitlements`). It is ad-hoc signed; Developer ID signing and
   notarization (release plan P1/P2) wait for Apple Developer Program membership.
@@ -167,9 +168,9 @@ second-launch prompt leaves the app with no workspace window, which `0.9.0-beta.
 too; #328 fixed it on `main` (§3.1, §6). What remains for U3: U-G5's warm-session
 recovery copy and U-G8's typing half, both local; then the owner's real-feed pass on
 unsigned builds from `0.9.0-beta.1` to `0.9.0-beta.2`, which also covers the quarantine
-and Gatekeeper risk and repeats the no-window check (§6). U-G9 needs a Developer ID–signed build, so it waits with signing (release plan
-P1/P2; `docs/release-1.0-scope.md` V4), and so does the ad-hoc → Developer ID transition
-test (§6).
+and Gatekeeper risk and repeats the no-window check (§6). U-G9 needs a Developer
+ID–signed build, so it waits with signing (release plan P1/P2; `docs/release-1.0-scope.md`
+V4), and so does the ad-hoc → Developer ID transition test (§6).
 
 ## 5. Gates
 
