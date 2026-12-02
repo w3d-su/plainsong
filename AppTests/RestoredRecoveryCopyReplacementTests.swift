@@ -1,3 +1,4 @@
+@testable import EditorKit
 import Foundation
 import MarkdownCore
 @testable import Plainsong
@@ -57,6 +58,31 @@ final class RestoredRecoveryCopyReplacementTests: XCTestCase {
 
         XCTAssertThrowsError(try appState.saveCurrentDocument()) { error in
             fixture.assertMissingFileRefusal(error)
+        }
+
+        try fixture.assertCopyKept(recovered, in: appState)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.missingURL.path))
+    }
+
+    /// Save refuses the restored copy in the order it refuses a document that detached during
+    /// the session: editor source still on its way to the session comes before the missing file.
+    func testSavingTheRestoredRecoveryCopyReportsPendingEditorSourceFirst() throws {
+        let fixture = try RestoredRecoveryCopyFixture()
+        defer { fixture.cleanUp() }
+        let appState = fixture.relaunch()
+        let recovered = try fixture.assertRestoredCopy(in: appState)
+        let installation = EditorDocumentBindingInstallation(
+            bindingID: EditorDocumentBindingID(),
+            installationID: EditorDocumentBindingInstallationID()
+        )
+        appState.pendingEditorSourceInstallations[installation] = recovered
+        defer { appState.pendingEditorSourceInstallations[installation] = nil }
+
+        XCTAssertThrowsError(try appState.saveCurrentDocument()) { error in
+            guard case let .pendingEditorSource(url)? = error as? AppStateError else {
+                return XCTFail("Expected pendingEditorSource, got \(error)")
+            }
+            XCTAssertEqual(url, fixture.missingURL)
         }
 
         try fixture.assertCopyKept(recovered, in: appState)

@@ -4,8 +4,6 @@ import MarkdownCore
 import WorkspaceKit
 
 private struct ManagedSessionWriteContext {
-    let sessionIdentity: ObjectIdentifier
-    let stateURL: URL
     let location: WorkspaceFileSystemLocation
     let expectedIdentity: WorkspaceFileSystemIdentity
     let expectation: WorkspaceNoFollowFileWriteExpectation
@@ -23,9 +21,11 @@ extension AppState {
         try validateWorkspaceMutationRecoveryStoresLoaded(
             at: sessionStateURL(for: session) ?? session.fileURL
         )
-        guard let writeContext = try managedSessionWriteContext(for: session) else { return }
-        let sessionIdentity = writeContext.sessionIdentity
-        let url = writeContext.stateURL
+        guard session.fileURL != nil, let url = sessionStateURL(for: session) else { return }
+        // Session refusals come before the write-authority lookup, in the order Save As and a
+        // replacing close check them. A quarantined Save Copy and a recovery copy restored at
+        // launch hold no authority, yet each must still report its own cause.
+        let sessionIdentity = ObjectIdentifier(session)
         guard !workspaceMutationWriteFences.contains(sessionIdentity),
               !indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
         else {
@@ -42,6 +42,7 @@ extension AppState {
         guard !isDetachedFromMissingFile(at: url) else {
             throw AppStateError.missingFile(url)
         }
+        let writeContext = try managedSessionWriteContext(for: session, at: url)
         let promptWindows = registry.connectedWindows
         let hasMatchingExternalChangePrompt = promptWindows.contains {
             $0.externalChangePrompt.map { exactFileURLSpellingMatches($0.fileURL, url) } ?? false
@@ -122,15 +123,16 @@ extension AppState {
         }
     }
 
+    /// The write authority for `stateURL`, the session's state URL. Once `save(session:)` has
+    /// refused an indeterminate write, that URL is the file the binding or proof names. A
+    /// session with neither has no authority to write.
     private func managedSessionWriteContext(
-        for session: DocumentSession
-    ) throws -> ManagedSessionWriteContext? {
-        guard session.fileURL != nil else { return nil }
+        for session: DocumentSession,
+        at stateURL: URL
+    ) throws -> ManagedSessionWriteContext {
         let sessionIdentity = ObjectIdentifier(session)
         if let binding = anchoredSessionFileBinding(for: session) {
             return ManagedSessionWriteContext(
-                sessionIdentity: sessionIdentity,
-                stateURL: binding.location.fileURL,
                 location: binding.location,
                 expectedIdentity: binding.identity,
                 expectation: .existingContent(
@@ -143,8 +145,6 @@ extension AppState {
             unanchoredManagedSessionOwnershipProofs[sessionIdentity]
         {
             return ManagedSessionWriteContext(
-                sessionIdentity: sessionIdentity,
-                stateURL: proof.location.fileURL,
                 location: proof.location,
                 expectedIdentity: proof.identity,
                 expectation: .existingContent(
@@ -152,13 +152,6 @@ extension AppState {
                     sha256Digest: proof.sha256Digest
                 )
             )
-        }
-        guard let stateURL = sessionStateURL(for: session) else { return nil }
-        // A detached document can hold no write authority: a recovery copy restored at
-        // launch never had any for its vanished file. Its save, and the save a replacing
-        // Open or Open Recent attempts, names the missing file like any detached save.
-        if isDetachedFromMissingFile(at: stateURL) {
-            throw AppStateError.missingFile(stateURL)
         }
         throw AppStateError.invalidSessionIdentity(stateURL)
     }
