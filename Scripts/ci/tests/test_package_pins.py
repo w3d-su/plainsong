@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import stat
 import subprocess
 import tempfile
 import unittest
@@ -79,8 +78,10 @@ class ProjectGenerationTests(unittest.TestCase):
         stub.write_text("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\"\n"
                         "if [ \"$#\" -eq 3 ] && [ -f \"$3\" ]; then echo 'cache present'; fi\n"
                         "mkdir -p Plainsong.xcodeproj\n")
-        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-        (tools / "xcodebuild").symlink_to("/bin/echo")
+        builder = tools / "xcodebuild"
+        builder.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\"\n")
+        for tool in (stub, builder):
+            tool.chmod(0o755)
         self.project = root / "project"
         scripts = self.project / "Scripts"
         scripts.mkdir(parents=True)
