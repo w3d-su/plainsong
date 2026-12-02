@@ -22,11 +22,11 @@ extension WorkspaceAnchoredFileSystem {
         _ context: ExistingWriteContext
     ) throws {
         let commit = context.commit
-        if let expectedDigest = context.expectedDigest {
+        if let expectedContent = context.expectedContent {
             try validateExpectedContent(
                 descriptor: context.originalDescriptor,
                 metadata: context.originalMetadata,
-                expectedDigest: expectedDigest
+                expectedContent: expectedContent
             )
         }
         try commit.chain.validateNamespace()
@@ -83,11 +83,11 @@ extension WorkspaceAnchoredFileSystem {
             leaf: commit.prepared.name,
             entry: displacedEntry
         )
-        if let expectedDigest = context.expectedDigest {
+        if let expectedContent = context.expectedContent {
             try validateExpectedContentAfterSwap(
                 descriptor: context.originalDescriptor,
                 originalMetadata: context.originalMetadata,
-                expectedDigest: expectedDigest
+                expectedContent: expectedContent
             )
         }
         try commit.validateNamespaces()

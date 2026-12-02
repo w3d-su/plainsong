@@ -7,6 +7,34 @@ import XCTest
 
 @MainActor
 final class AppBackedEditorPerformanceTests: XCTestCase {
+    func testLargeAutosaveMainActorDuration() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAINSONG_RUN_AUTOSAVE_PROBE"] == "1")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = try String(repeating: Self.fixtureText("Fixtures/large-1mb.md"), count: 10)
+        let url = root.appendingPathComponent("draft.md")
+        try Data(base.utf8).write(to: url)
+        let session = DocumentSession(text: base, url: url, fileKind: .markdown)
+        let state = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        for round in 0 ..< 5 {
+            for prepare in round.isMultiple(of: 2) ? [false, true] : [true, false] {
+                let next = base + "\n\(round) \(prepare)\n"
+                session.replaceText(next, refreshStatistics: false)
+                let prepared = prepare ? await PreparedAutosave.prepare(for: session) : nil
+                XCTAssertEqual(prepared?.content(for: session) != nil, prepare)
+                let start = ProcessInfo.processInfo.systemUptime
+                try state.save(session: session, preparedAutosave: prepared)
+                let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                XCTAssertFalse(session.isDirty)
+                XCTAssertEqual(try Data(contentsOf: url), Data(next.utf8))
+                if round > 0 {
+                    print(String(format: "AUTOSAVE main prepared=%d round=%d ms=%.2f", prepare ? 1 : 0, round, elapsed))
+                }
+            }
+        }
+    }
+
     func testAuthorizedDocumentPublicationInvariantsStayWithinFrameBudgetForOneMiBSource() throws {
         let persistedSource = try Self.fixtureText("Fixtures/large-1mb.md") + "\nA"
         XCTAssertGreaterThanOrEqual(persistedSource.utf8.count, 1_048_576)

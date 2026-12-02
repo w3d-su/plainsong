@@ -271,6 +271,9 @@ extension AppState {
         )
         let assetFolderRelativePath = preferences.assetFolderRelativePath
         let discardEventHandler = editorImageAssetDiscardEventHandler
+        let onDocumentChanged: @MainActor @Sendable () -> Void = { [weak self] in
+            self?.present(EditorImagePasteError.documentChanged, title: "Paste Interrupted")
+        }
 
         do {
             let placement = try await Task.detached(priority: .userInitiated) {
@@ -314,6 +317,7 @@ extension AppState {
                     }
                     return isValid
                 },
+                onDocumentChanged: onDocumentChanged,
                 commit: {
                     namespaceLease.release()
                 },
@@ -336,6 +340,13 @@ extension AppState {
                     }
                 }
             )
+        } catch EditorImagePasteError.cannotConvertTIFF where assets.count == 1 {
+            namespaceLease.release()
+            if case let .tiff(_, fallback?) = assets[0], !fallback.isEmpty {
+                return EditorImageAssetInsertion(fallbackText: fallback, onDocumentChanged: onDocumentChanged)
+            }
+            present(EditorImagePasteError.cannotConvertTIFF, title: "Could Not Insert Image")
+            return EditorImageAssetInsertion(relativePaths: [])
         } catch {
             namespaceLease.release()
             if let rollbackError = error as? EditorImageAssetPlacementRollbackError,

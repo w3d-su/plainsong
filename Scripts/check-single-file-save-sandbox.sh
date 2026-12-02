@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$bundle/Contents/MacOS"
 objects=()
-for module in WorkspaceKit WorkspaceCore MarkdownCore Yams CYaml; do
+for module in WorkspaceKit WorkspaceCore MarkdownCore SourceTextBuffers Yams CYaml; do
     if [[ -f "$build_path/$module.o" ]]; then
         objects+=("$build_path/$module.o")
     else
@@ -31,6 +31,7 @@ for module in WorkspaceKit WorkspaceCore MarkdownCore Yams CYaml; do
     fi
 done
 swiftc -parse-as-library -I "$build_path" -I "$build_path/Modules" \
+    -I "$repository/Packages/MarkdownCore/Sources/SourceTextBuffers/include" \
     -I "$package/.build/checkouts/Yams/Sources/CYaml/include" \
     "$repository/Scripts/single-file-save-sandbox-probe/SingleFileSaveSandboxProbe.swift" \
     "${objects[@]}" -o "$bundle/Contents/MacOS/PlainsongSingleFileSaveProbe"

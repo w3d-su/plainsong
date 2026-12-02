@@ -4,6 +4,46 @@ import Foundation
 import XCTest
 
 extension WorkspaceAnchoredFileSystemTests {
+    func testPreparedSavePreservesAnExternalRewriteWithEquivalentUnicode() throws {
+        let original = "café"
+        let fixture = try makeWriteFixture(originalText: original)
+        defer { try? FileManager.default.removeItem(at: fixture.parent) }
+        let store = MarkdownFileStore()
+        let read = try store.loadResult(at: fixture.location)
+        let expectation = WorkspaceNoFollowFileWriteExpectation.existingContent(
+            read.metadata.identity, sha256Digest: read.sha256Digest
+        )
+        let external = Data("cafe\u{301}".utf8)
+        try overwriteInPlace(external, at: fixture.destination)
+        for previous in [original, "cafe\u{301}"] {
+            let prepared = WorkspacePreparedMarkdownSave(text: "replacement", previousText: previous)
+            let outcome = try store.save(prepared, at: fixture.location, expecting: expectation)
+            _ = try XCTUnwrap(requireNotCommitted(outcome, reason: .changedContent))
+            XCTAssertEqual(try Data(contentsOf: fixture.destination), external)
+        }
+    }
+
+    func testNoCopyInputKeepsStagedBytesAndDigestWhenBackingChanges() throws {
+        let fixture = try makeWriteFixture(originalText: nil)
+        defer { try? FileManager.default.removeItem(at: fixture.parent) }
+        let expected = Data(repeating: 0x61, count: 65537)
+        let backing = UnsafeMutableRawPointer.allocate(byteCount: expected.count, alignment: 1)
+        defer { backing.deallocate() }
+        _ = expected.copyBytes(to: UnsafeMutableRawBufferPointer(start: backing, count: expected.count))
+        let input = Data(bytesNoCopy: backing, count: expected.count, deallocator: .none)
+        let mutation = SynchronousMutation { backing.storeBytes(of: UInt8(0x62), as: UInt8.self) }
+        let hooks = WorkspaceAnchoredFileSystem.Hooks(eventHandler: { event in
+            if event == .temporaryFilePrepared { mutation.run() }
+        })
+
+        let outcome = WorkspaceNoFollowFileWriter.write(input, to: fixture.location, expecting: .missing, hooks: hooks)
+
+        XCTAssertEqual(input.first, 0x62)
+        let durable = try XCTUnwrap(requireDurable(outcome))
+        XCTAssertEqual(try Data(contentsOf: fixture.destination), expected)
+        XCTAssertEqual(durable.sha256Digest, WorkspaceAnchoredFileSystem.sha256Digest(expected))
+    }
+
     func testTemporaryCreationRaceIsTruncatedAndDurableBytesStayExact() throws {
         let fixture = try makeWriteFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parent) }
