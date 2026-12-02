@@ -1083,6 +1083,8 @@ make format           # swiftformat . && swiftlint --fix
   request one shard at a time with `serial_hosted`.
   A prose-only PR reports the required aggregate check. Other PRs and every main
   push also run the four Ubuntu CodeQL languages through the CI path classifier.
+  The macOS appcast self-test runs separately from compilation with the binary
+  tools in the locked Sparkle manifest.
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.

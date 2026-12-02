@@ -279,6 +279,41 @@ jobs:
           path: *spm-paths
           key: ${{ steps.spm.outputs.cache-primary-key }}
 
+  appcast:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only == 'false' }}
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Package.resolved
+            /Scripts/make-appcast.sh
+
+      - name: Read the pinned Sparkle revision
+        id: pin
+        run: |
+          revision="$(jq -er '.pins[] | select(.identity == "sparkle") | .state.revision | select(test("^[0-9a-f]{40}$"))' Package.resolved)"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: sparkle-project/Sparkle
+          ref: ${{ steps.pin.outputs.revision }}
+          path: sparkle
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /Package.swift
+
+      - name: Fetch the pinned Sparkle tools
+        run: swift package --package-path sparkle resolve
+
+      - name: Appcast self-test
+        run: Scripts/make-appcast.sh --self-test --sparkle-bin "$GITHUB_WORKSPACE/sparkle/.build/artifacts/sparkle/Sparkle/bin"
+
   # Hosted XCTest bundles: one job builds every bundle once (~3 min) and the shards
   # run the same products. A shard that names a class also skips it in that bundle's
   # catch-all shard, so a renamed or new class always still runs; a new bundle fails
@@ -325,14 +360,8 @@ jobs:
           key: xcode-spm-${{ hashFiles('Package.resolved') }}
           restore-keys: xcode-spm-
 
-      - name: Resolve pinned hosted dependencies
-        run: |
-          make generate
-          xcodebuild -resolvePackageDependencies -project Plainsong.xcodeproj -scheme Plainsong \
-            -derivedDataPath "$XCODE_DERIVED_DATA" -onlyUsePackageVersionsFromResolvedFile
-
-      - name: Build for testing and validate the appcast
-        run: make -j2 hosted-build-products test-appcast SPARKLE_BIN="$XCODE_DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin"
+      - name: Build for testing
+        run: make test-hosted-build
 
       # The shards select bundles by name; a new scheme test bundle would build but run in
       # no shard while the gate stays green. Keep this list equal to the shards' targets.
@@ -467,7 +496,7 @@ jobs:
   # succeeded and reported a docs-only pull request.
   build-and-test:
     if: ${{ always() }}
-    needs: [changes, lint, preview, packages, hosted-build, hosted]
+    needs: [changes, lint, preview, packages, appcast, hosted-build, hosted]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

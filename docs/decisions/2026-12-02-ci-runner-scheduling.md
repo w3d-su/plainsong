@@ -10,10 +10,11 @@ The `serial_hosted` dispatch still supports single-runner
 diagnostics.
 
 The Sparkle feed self-test needs the pinned Sparkle tools and disposable disk
-images. It can run while Xcode builds the test bundles once package resolution
-has finished. GNU Make waits for both processes and fails if either fails.
-Every shard downloads the same verified products. CI builds omit the editor's
-compiler index.
+images. Running it beside the compiler on the same VM produced an attached
+disk image at the end of run 46874511418. The required `appcast` job runs on a
+separate VM. It checks out only the manifest at the project's locked Sparkle
+revision. SwiftPM fetches and verifies its binary distribution. The hosted
+build can start immediately and omits the editor's compiler index.
 
 One unchanged control ran the `gate` shard for 309 seconds, including 22 seconds
 in `ExportPDFWideRunsAppTests`. The `search` shard finished in 214 seconds.
