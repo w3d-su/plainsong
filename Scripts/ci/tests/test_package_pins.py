@@ -6,10 +6,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from textwrap import dedent
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 RESOLVED = REPOSITORY / "Package.resolved"
 INSTALLED = Path("Plainsong.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+CACHE = "Plainsong.xcodeproj/.xcodegen-cache"
+CACHED_GENERATE = ["generate", "--use-cache", "--cache-path", CACHE]
 FLAG = "-onlyUsePackageVersionsFromResolvedFile"
 URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+")
 
@@ -74,10 +77,32 @@ class ProjectGenerationTests(unittest.TestCase):
         root = Path(temporary.name)
         tools = root / "tools"
         tools.mkdir()
+        fixture = root / "outputs"
+        self.outputs = [
+            "App/Info.plist", "App/Plainsong.entitlements", "AppIOS/Info.plist",
+            "Plainsong.xcodeproj/project.pbxproj", "Plainsong.xcodeproj/project.xcworkspace/contents.xcworkspacedata",
+            *(f"Plainsong.xcodeproj/xcshareddata/xcschemes/{scheme}.xcscheme" for scheme in
+              ("Plainsong", "PerformanceTests", "PlainsongIOS", "IOSPreview", "IOSAcceptance")),
+        ]
+        for name in self.outputs:
+            path = fixture / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
         stub = tools / "xcodegen"
-        stub.write_text("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\"\n"
-                        "if [ \"$#\" -eq 3 ] && [ -f \"$3\" ]; then echo 'cache present'; fi\n"
-                        "mkdir -p Plainsong.xcodeproj\n")
+        stub.write_text(dedent("""\
+            #!/bin/sh
+            set -eu
+            printf '%s\\n' "$@"
+            case "$*" in
+                'generate --only-plists') cp -R "$OUTPUT_FIXTURE/App" "$OUTPUT_FIXTURE/AppIOS" .; exit 0 ;;
+                'generate --use-cache --cache-path '*)
+                    if [ -f "$4" ]; then echo 'cache hit'; exit 0; fi ;;
+                generate) ;;
+                *) exit 2 ;;
+            esac
+            cp -R "$OUTPUT_FIXTURE/." .
+            if [ "$#" -eq 4 ]; then echo cached > "$4"; fi
+            """))
         builder = tools / "xcodebuild"
         builder.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\"\n")
         for tool in (stub, builder):
@@ -89,7 +114,8 @@ class ProjectGenerationTests(unittest.TestCase):
         self.generator.symlink_to(REPOSITORY / "Scripts/generate-project.sh")
         self.lockfile = self.project / "Package.resolved"
         self.lockfile.write_bytes(RESOLVED.read_bytes())
-        self.environment = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", PLAINSONG_INCREMENTAL_PROJECT="")
+        self.environment = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", OUTPUT_FIXTURE=str(fixture),
+                                PLAINSONG_INCREMENTAL_PROJECT="")
 
     def generate(self, incremental=False):
         return subprocess.run([str(self.generator)], cwd=self.project, capture_output=True, text=True,
@@ -107,34 +133,28 @@ class ProjectGenerationTests(unittest.TestCase):
         self.assertFalse((self.project / "Plainsong.xcodeproj").exists())
 
     def testIncrementalGenerationOnlyReusesTheCacheWithAllGeneratedOutputs(self):
-        cache_path = "Plainsong.xcodeproj/.xcodegen-cache"
-        cache = self.project / cache_path
-        outputs = [self.project / name for name in (
-            "App/Info.plist", "App/Plainsong.entitlements", "AppIOS/Info.plist",
-            "Plainsong.xcodeproj/xcshareddata/xcschemes/Plainsong.xcscheme",
-            "Plainsong.xcodeproj/project.xcworkspace/contents.xcworkspacedata")]
-        for output in outputs:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_text("generated")
-        cache.write_text("existing cache")
-        arguments = ["generate", "--cache-path", cache_path]
-
-        def generator_arguments():
+        def generate():
             result = self.generate(incremental=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout.splitlines()
 
-        self.assertEqual(generator_arguments(), [*arguments, "cache present"])
-        for output in outputs:
-            with self.subTest(output=output.relative_to(self.project)):
-                output.unlink()
-                self.assertEqual(generator_arguments(), arguments)
-                output.write_text("generated")
-                cache.write_text("existing cache")
+        self.assertEqual(generate(), ["generate", "--only-plists", *CACHED_GENERATE])
+        self.assertEqual(generate(), [*CACHED_GENERATE, "cache hit"])
+        for name in self.outputs:
+            output = self.project / name
+            for damage in ("missing", "empty"):
+                with self.subTest(output=name, damage=damage):
+                    if damage == "missing":
+                        output.unlink()
+                    else:
+                        output.write_bytes(b"")
+                    generate()
+                    self.assertEqual(output.read_text(), name)
+                    self.assertEqual(generate(), [*CACHED_GENERATE, "cache hit"])
         result = self.generate()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["generate"])
-        self.assertFalse(cache.exists())
+        self.assertFalse((self.project / CACHE).exists())
 
     def testIncrementalGenerationWritesPinsOnlyWhenMissingOrChanged(self):
         installed = self.project / INSTALLED
@@ -154,7 +174,7 @@ class ProjectGenerationTests(unittest.TestCase):
                                 env=self.environment, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         *generator, build = result.stdout.splitlines()
-        self.assertEqual(generator, ["generate", "--cache-path", "Plainsong.xcodeproj/.xcodegen-cache"])
+        self.assertEqual(generator, ["generate", "--only-plists", *CACHED_GENERATE])
         self.assertIn(FLAG, build.split())
 
 

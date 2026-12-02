@@ -1118,6 +1118,9 @@ make format           # swiftformat . && swiftlint --fix
   requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
+  On a clean `make build`, the generator creates the app plists and entitlements
+  before XcodeGen records its inputs. The next unchanged build reuses the project.
+  A missing or empty project file, workspace file, or shared scheme triggers regeneration.
 - Code signing: "Sign to Run Locally" for dev; hardened runtime + notarization scripted
   later (Phase 3, direct distribution first, App Store optional).
 - Update feed (`docs/auto-update-plan.md` §3.4): on a tag run `release.yml` passes the

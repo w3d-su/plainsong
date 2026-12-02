@@ -23,15 +23,21 @@ cd "$root"
 [[ -s Package.resolved ]] || { echo "error: $root/Package.resolved is missing: the package pins are not committed" >&2; exit 1; }
 cache="Plainsong.xcodeproj/.xcodegen-cache"
 if [[ "${PLAINSONG_INCREMENTAL_PROJECT:-}" == 1 ]]; then
-    for output in App/Info.plist App/Plainsong.entitlements AppIOS/Info.plist \
-        Plainsong.xcodeproj/xcshareddata/xcschemes/Plainsong.xcscheme \
-        Plainsong.xcodeproj/project.xcworkspace/contents.xcworkspacedata; do
+    for plist in App/Info.plist App/Plainsong.entitlements AppIOS/Info.plist; do
+        if [[ ! -s "$plist" ]]; then
+            xcodegen generate --only-plists
+            break
+        fi
+    done
+    for output in Plainsong.xcodeproj/project.pbxproj \
+        Plainsong.xcodeproj/project.xcworkspace/contents.xcworkspacedata \
+        Plainsong.xcodeproj/xcshareddata/xcschemes/{Plainsong,PerformanceTests,PlainsongIOS,IOSPreview,IOSAcceptance}.xcscheme; do
         if [[ ! -s "$output" ]]; then
             rm -f "$cache"
             break
         fi
     done
-    xcodegen generate --cache-path "$cache"
+    xcodegen generate --use-cache --cache-path "$cache"
 else
     rm -f "$cache"
     xcodegen generate
