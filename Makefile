@@ -112,8 +112,9 @@ bootstrap:
 generate:
 	Scripts/generate-project.sh
 
+build: export PLAINSONG_INCREMENTAL_PROJECT = 1
 build: generate
-	xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug $(if $(XCODE_DERIVED_DATA),-derivedDataPath "$(XCODE_DERIVED_DATA)") build
+	xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug -onlyUsePackageVersionsFromResolvedFile $(if $(XCODE_DERIVED_DATA),-derivedDataPath "$(XCODE_DERIVED_DATA)") build
 
 # CI runs these groups as parallel jobs (.github/workflows/ci.yml); locally
 # `make test` still runs all of them in sequence.
@@ -127,10 +128,16 @@ test: test-packages test-hosted test-preview
 # (`swift build`/`swiftc`).
 # generate: the sandbox probes sign with the XcodeGen-generated
 # App/Plainsong.entitlements.
-test-packages: check-test-package-lanes generate
+.PHONY: build-package-tests run-package-tests
+build-package-tests: check-test-package-lanes generate
 	python3 Scripts/run-test-lanes.py --jobs 1 $(addprefix package-build-,$(TEST_PACKAGES))
+
+test-packages: build-package-tests
+	$(MAKE) run-package-tests
+
+run-package-tests:
 	python3 Scripts/run-test-lanes.py --jobs $(TEST_PACKAGES_JOBS) $(addprefix test-packages-lane-,$(TEST_LANES))
-	$(MAKE) test-packages-sandbox
+	$(MAKE) test-packages-sandbox SANDBOX_PROBE_ARGS=$(if $(filter WorkspaceKit,$(laned_packages)),--use-tested-workspacekit)
 
 package-build-%:
 	cd Packages/$* && swift build --build-tests
@@ -175,8 +182,8 @@ test-packages-tooling:
 
 # Needs `make generate` first when run on its own (see test-packages).
 test-packages-sandbox:
-	Scripts/check-export-sandbox-root.sh
-	Scripts/check-single-file-save-sandbox.sh
+	Scripts/check-export-sandbox-root.sh $(SANDBOX_PROBE_ARGS)
+	Scripts/check-single-file-save-sandbox.sh $(SANDBOX_PROBE_ARGS)
 
 # XCODE_TEST_TARGETS="PlainsongTests" (space-separated bundle names) runs a subset.
 test-hosted: generate

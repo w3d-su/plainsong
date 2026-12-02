@@ -5,7 +5,9 @@
 set -euo pipefail
 repository="$(cd "$(dirname "$0")/.." && pwd)"
 package="$repository/Packages/WorkspaceKit"
-swift build --package-path "$package"
+if [[ "${1:-}" != --use-tested-workspacekit ]]; then
+    swift build --package-path "$package"
+fi
 build_path="$(swift build --package-path "$package" --show-bin-path)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/plainsong-single-file-save-probe.XXXXXX")"
 bundle="$work/PlainsongSingleFileSaveProbe.app"

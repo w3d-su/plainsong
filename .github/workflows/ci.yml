@@ -2,22 +2,12 @@ name: CI
 
 # Every commit on main runs the full suite, without cancellation, and seeds the
 # caches every pull request restores (a pull request can read main's caches but
-# not another pull request's). Docs-only pushes are filtered here. Pull requests
-# have no path filter: a filtered run never reports the required `build-and-test`
-# check, which would block the merge, so the `changes` job classifies them instead.
-# The `paths` entries are last-match-wins, and the two re-included docs paths are
-# test inputs (see `changes`).
+# not another pull request's). The changes job classifies pull requests from
+# their complete diff so even a docs-only PR reports the required build-and-test.
 on:
   pull_request:
   push:
     branches: [main]
-    paths:
-      - "**"
-      - "!docs/**/*.md"
-      - "docs/perf-log.md"
-      - "docs/evidence/**"
-      - "!README*.md"
-      - "!CLAUDE.md"
   workflow_dispatch:
     inputs:
       serial_hosted:
@@ -86,8 +76,8 @@ jobs:
           while IFS= read -r -d '' status && IFS= read -r -d '' path; do
             changed=$((changed + 1))
             case "$path" in
-              docs/perf-log.md | docs/evidence/*) verdict="test input" ;;
-              docs/*.md) verdict=docs ;;
+              docs/perf-log.md | docs/evidence/* | docs/ios/evidence/*) verdict="test input" ;;
+              docs/*.md | docs/*.txt | docs/*.pdf | docs/*.png | docs/*.jpg | docs/*.jpeg | docs/*.webp | docs/*.gif) verdict=docs ;;
               */*) verdict=code ;;
               README*.md | CLAUDE.md) verdict=docs ;;
               *) verdict=code ;;
@@ -99,6 +89,14 @@ jobs:
           [ "$changed" -gt 0 ] || docs_only=false
           echo "$changed changed paths; docs_only=$docs_only"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
+  codeql:
+    needs: changes
+    if: ${{ github.event_name != 'workflow_dispatch' && needs.changes.outputs.docs_only == 'false' }}
+    uses: ./.github/workflows/codeql.yml
+    permissions:
+      contents: read
+      security-events: write
 
   preview:
     needs: changes
@@ -236,11 +234,17 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: &spm-paths |
-            ~/Library/Caches/org.swift.swiftpm/repositories
-            Packages/*/.build
-            !Packages/*/.build/**/index
+            ~/Library/Caches/org.swift.swiftpm
+            Packages/MarkdownCore/.build
+            Packages/EditorKit/.build
+            Packages/PreviewKit/.build
+            Packages/WorkspaceKit/.build
+            Packages/SyntaxKit/.build
+            Packages/WorkspaceCore/.build
           key: spm-v4-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved') }}
-          restore-keys: spm-v4-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-
+          restore-keys: |
+            spm-v4-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-
+            spm-v3-${{ runner.os }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved') }}
 
       - name: Check preview layering
         run: make check-preview-layering
@@ -253,13 +257,20 @@ jobs:
       # finish so their swiftc/swift-build work never runs beside timed package tests.
       # Running the three test lanes at once cuts about two minutes off the time
       # `packages` outlasts `hosted (build)` and holds a macOS runner the shards need.
-      - name: Test packages
-        run: make test-packages TEST_PACKAGES_JOBS=3
+      - name: Build package tests
+        run: make build-package-tests
+
+      - name: Test packages and sandbox probes
+        run: make run-package-tests TEST_PACKAGES_JOBS=3
 
       # The iOS runners' provenance, admission and archive-selection logic.
       # ios.yml runs only on a schedule and by hand, so a pull request tests it here.
       - name: Test iOS tooling
         run: make test-ios-tooling
+
+      - name: Trim compiler indexes before caching
+        if: ${{ github.event_name != 'pull_request' && steps.spm.outputs.cache-hit != 'true' }}
+        run: find Packages -type d -path '*/.build/*/debug/index' -prune -exec du -sh {} \; -exec rm -rf {} +
 
       - name: Save Swift package builds
         if: ${{ github.event_name != 'pull_request' && steps.spm.outputs.cache-hit != 'true' }}
@@ -400,7 +411,9 @@ jobs:
       matrix:
         include:
           - shard: search
-            targets: PlainsongUITests/WorkspaceSearchAcceptanceTests
+            targets: >-
+              PlainsongUITests/WorkspaceSearchAcceptanceTests
+              PlainsongTests/ExportPDFWideRunsAppTests
           - shard: find
             targets: >-
               PlainsongUITests
@@ -410,7 +423,6 @@ jobs:
             targets: >-
               PlainsongTests/EditorFindHostedGateTests
               PlainsongTests/ExportPDFMatrixAppTests
-              PlainsongTests/ExportPDFWideRunsAppTests
           - shard: app
             targets: PlainsongTests
             skip: >-

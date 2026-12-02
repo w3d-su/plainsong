@@ -1076,11 +1076,13 @@ make format           # swiftformat . && swiftlint --fix
 - CI builds the hosted test bundles once (`make test-hosted-build`) and four shards run
   those products (`make test-hosted-shard`). A shard that names a class also skips it in
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.
-- Pull requests cancel their older run and run the four shards at once. Every non-docs
+- Pull requests cancel their older run and run the four shards at once. Every
   commit on `main` runs in full, never cancelled or queued out, and seeds the caches pull
   requests restore. It runs two hosted shards at a time, with a third macOS runner
   while `packages` overlaps. A dispatch can reproduce this with `main_pacing`, or
   request one shard at a time with `serial_hosted`.
+  A prose-only PR reports the required aggregate check. Other PRs and every main
+  push also run the four Ubuntu CodeQL languages through the CI path classifier.
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.

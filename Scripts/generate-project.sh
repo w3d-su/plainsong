@@ -21,7 +21,23 @@ set -euo pipefail
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 cd "$root"
 [[ -s Package.resolved ]] || { echo "error: $root/Package.resolved is missing: the package pins are not committed" >&2; exit 1; }
-xcodegen generate
+cache="Plainsong.xcodeproj/.xcodegen-cache"
+if [[ "${PLAINSONG_INCREMENTAL_PROJECT:-}" == 1 ]]; then
+    for output in App/Info.plist App/Plainsong.entitlements AppIOS/Info.plist \
+        Plainsong.xcodeproj/xcshareddata/xcschemes/Plainsong.xcscheme \
+        Plainsong.xcodeproj/project.xcworkspace/contents.xcworkspacedata; do
+        if [[ ! -s "$output" ]]; then
+            rm -f "$cache"
+            break
+        fi
+    done
+    xcodegen generate --cache-path "$cache"
+else
+    rm -f "$cache"
+    xcodegen generate
+fi
 destination="Plainsong.xcodeproj/project.xcworkspace/xcshareddata/swiftpm"
 mkdir -p "$destination"
-cp Package.resolved "$destination/Package.resolved"
+if ! cmp -s Package.resolved "$destination/Package.resolved"; then
+    cp Package.resolved "$destination/Package.resolved"
+fi

@@ -1,6 +1,8 @@
 """CI runs the checks that used to be skipped or left to release time."""
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,6 +17,45 @@ def target_body(name):
 
 
 class CICoverageTests(unittest.TestCase):
+    def test_docs_classifier_keeps_shipped_files_and_test_inputs(self):
+        script = re.search(r"(?m)^        run: \|\n((?:^          .*\n)+)", CI).group(1)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+
+            def git(*args):
+                subprocess.run(["git", *args], cwd=directory, check=True, capture_output=True)
+
+            def commit(name):
+                git("add", ".")
+                git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-qm", name)
+
+            def classify():
+                output = directory / ".git/output"
+                output.write_text("")
+                env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", RUNNER_TEMP=".git", GITHUB_OUTPUT=str(output))
+                subprocess.run(["bash", "-c", script], cwd=directory, check=True, capture_output=True, env=env)
+                return output.read_text().strip()
+
+            git("init", "-q")
+            (directory / "README.md").write_text("first")
+            (directory / "docs/guide").mkdir(parents=True)
+            commit("base")
+            (directory / "docs/guide/file with\nnewline.md").write_text("guide")
+            (directory / "docs/guide/diagram.png").write_bytes(b"fixture")
+            (directory / "README.md").write_text("second")
+            commit("prose")
+            self.assertEqual(classify(), "docs_only=true")
+            for name in ("LICENSE", "agent.md", "docs/perf-log.md", "docs/evidence/case.md",
+                         "docs/ios/evidence/validation/required-hosted-smoke.txt", "App/File.swift"):
+                path = directory / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+                commit("input")
+                self.assertEqual(classify(), "docs_only=false", name)
+            git("mv", "App/File.swift", "docs/guide/moved.md")
+            commit("rename")
+            self.assertEqual(classify(), "docs_only=false")
+
     def test_pull_request_ci_runs_tooling_and_bundle_checks(self):
         for command in ("make test-ci-tooling", "make test-ios-tooling", "make check-preview-bundle",
                         "hosted-build-products test-appcast"):

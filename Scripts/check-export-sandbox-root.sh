@@ -4,7 +4,9 @@
 set -euo pipefail
 repository="$(cd "$(dirname "$0")/.." && pwd)"
 package="$repository/Packages/WorkspaceKit"
-swift test --package-path "$package" --filter ExportArtifactWriterTests
+if [[ "${1:-}" != --use-tested-workspacekit ]]; then
+    swift test --package-path "$package" --filter ExportArtifactWriterTests
+fi
 build_path="$(swift build --package-path "$package" --show-bin-path)"
 probe_build="$(mktemp -d "${TMPDIR:-/tmp}/plainsong-export-sandbox-probe.XXXXXX")"
 trap 'rm -rf "$probe_build"' EXIT
