@@ -27,7 +27,7 @@ struct EditorThemeSettings: View {
 
         HStack {
             Button("Import Theme…") {
-                importTheme()
+                EditorThemeImportFlow.run(preferences: preferences)
             }
             Button("Reveal in Finder") {
                 preferences.revealSelectedEditorTheme()
@@ -38,9 +38,30 @@ struct EditorThemeSettings: View {
             }
             .disabled(!preferences.canManageSelectedEditorThemeFile)
         }
+
+        Toggle(isOn: Binding(
+            get: { preferences.themeBackgroundAnimationEnabled },
+            set: { preferences.setThemeBackgroundAnimationEnabled($0) }
+        )) {
+            Text("Animate theme background")
+            Text("ASCII Glass. The backdrop also holds still for Reduce Motion, Low Power Mode, or a hidden window.")
+        }
+        .disabled(!preferences.drawsASCIIGlassBackdrop)
     }
 
-    private func importTheme() {
+    private func removeSelectedTheme() {
+        do {
+            _ = try preferences.removeSelectedEditorTheme()
+        } catch {
+            EditorThemeFailureAlert.make(messageText: "Could not remove theme", error: error).runModal()
+        }
+    }
+}
+
+/// Import Theme… shared by Settings and the Themes menu.
+@MainActor
+enum EditorThemeImportFlow {
+    static func run(preferences: PlainsongPreferences) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -52,14 +73,6 @@ struct EditorThemeSettings: View {
             _ = try preferences.importEditorTheme(from: url)
         } catch {
             EditorThemeFailureAlert.make(messageText: "Could not import theme", error: error).runModal()
-        }
-    }
-
-    private func removeSelectedTheme() {
-        do {
-            _ = try preferences.removeSelectedEditorTheme()
-        } catch {
-            EditorThemeFailureAlert.make(messageText: "Could not remove theme", error: error).runModal()
         }
     }
 }

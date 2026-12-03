@@ -800,7 +800,22 @@ attempt without a Decision Log entry.
 
 ## 11. Theming & Settings
 
-- **Editor themes:** two built-ins (`standard`, `graphite`) plus imported color themes.
+- **Editor themes:** three built-ins (`standard`, `graphite`, `ascii-glass`) plus
+  imported color themes. `ascii-glass` (ASCII Glass) is the transparent-chrome theme:
+  its editor background is clear in both appearances so the window's frosted-glass
+  backdrop and animated ASCII glyph field show through, its syntax colors are dynamic
+  light/dark phosphor/teal accents, and under Increase Contrast every slot — including
+  the background — falls back to the opaque built-in colors. The backdrop
+  (`ASCIIGlassBackdropView`) is render-server-only animation (CAReplicatorLayer glyph
+  sprite sheets, keyframed aurora blobs) governed by `ASCIIGlassMotionPolicy`: no motion
+  when the window is hidden, Reduce Motion or Low Power Mode is on, or the
+  `themeBackgroundAnimationEnabled` preference (default on, Settings › Editor and the
+  Themes menu) is off. While ASCII Glass is active the preview uses the `ascii-glass`
+  document theme instead of the appearance picker (the picker is disabled in Settings),
+  the page background is transparent over a native blur card, and the animation toggle
+  reaches the page as a `still` token in `data-theme`. Exported HTML is unaffected
+  because export freezes `data-theme` to light or dark. Design rationale:
+  `docs/decisions/2026-12-03-ascii-glass-theme.md`.
   Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
   into the sandbox container at `Application Support/Plainsong/Themes/<id>.json`. No
   bookmark is kept. Re-importing an id asks before replacing that copy. Reveal in Finder

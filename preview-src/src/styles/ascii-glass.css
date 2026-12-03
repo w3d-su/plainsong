@@ -1,0 +1,339 @@
+/* ASCII Glass (agent.md §11). The native window draws frosted glass and the animated
+   ASCII field behind this transparent page; these rules give the rendered document its
+   terminal voice: monospace type, visible Markdown punctuation, phosphor accents, and
+   two small looping animations. `data-theme` is "ascii-glass", plus the word "still"
+   when the theme's animation is off; static export freezes `data-theme` to light or
+   dark, so none of these rules reach an exported file. Selectors use the word match
+   ~= and sit after base.css in the bundle, so equal-specificity rules resolve here. */
+:root[data-theme~="ascii-glass"] {
+  color-scheme: light;
+  --preview-bg: transparent;
+  --preview-fg: #153029;
+  --preview-muted: #4c6a60;
+  --preview-border: rgba(0, 114, 89, 0.30);
+  --preview-separator: rgba(0, 114, 89, 0.20);
+  --preview-code-bg: rgba(255, 255, 255, 0.45);
+  --preview-stripe: rgba(255, 255, 255, 0.25);
+  --preview-accent: #007259;
+  --preview-caution-bg: rgba(255, 214, 102, 0.32);
+  --preview-caution-border: #c79a00;
+  --preview-caution-fg: #4d3800;
+  /* Theme accents. */
+  --glass-heading: #007259;
+  --glass-link: #0a6cae;
+  --glass-marker: #b2107e;
+  --glass-code: #964e0a;
+  --glass-glow: rgba(0, 150, 110, 0.16);
+  --glass-rule: rgba(0, 114, 89, 0.55);
+  --glass-shadow: rgba(20, 53, 43, 0.10);
+  --glass-selection: rgba(0, 133, 106, 0.22);
+  --glass-scrim: rgba(246, 252, 249, 0.60);
+  /* Phosphor-on-light syntax colors (contrast-checked on --preview-code-bg). */
+  --hl-keyword: #b2107e;
+  --hl-string: #1c7a38;
+  --hl-number: #5f33c4;
+  --hl-comment: #57736a;
+  --hl-type: #5f33c4;
+  --hl-function: #0a6cae;
+  --hl-declaration: #007259;
+  --hl-attribute: #964e0a;
+  --hl-preprocessor: #964e0a;
+  --hl-link: #0a6cae;
+  --hl-addition-bg: rgba(28, 122, 56, 0.14);
+  --hl-deletion-bg: rgba(178, 16, 126, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme~="ascii-glass"] {
+    color-scheme: dark;
+    --preview-fg: #e2f4ea;
+    --preview-muted: #8faea2;
+    --preview-border: rgba(111, 243, 188, 0.22);
+    --preview-separator: rgba(111, 243, 188, 0.15);
+    --preview-code-bg: rgba(4, 12, 10, 0.34);
+    --preview-stripe: rgba(255, 255, 255, 0.03);
+    --preview-accent: #6ff3bc;
+    --preview-caution-bg: rgba(255, 196, 0, 0.12);
+    --preview-caution-border: rgba(255, 196, 0, 0.5);
+    --preview-caution-fg: #ffd970;
+    --glass-heading: #6ff3bc;
+    --glass-link: #74d9ff;
+    --glass-marker: #ff8fce;
+    --glass-code: #ffc57a;
+    --glass-glow: rgba(111, 243, 188, 0.35);
+    --glass-rule: rgba(111, 243, 188, 0.5);
+    --glass-shadow: rgba(0, 0, 0, 0.30);
+    --glass-selection: rgba(111, 243, 188, 0.28);
+    --glass-scrim: rgba(4, 12, 10, 0.42);
+    --hl-keyword: #ff8fce;
+    --hl-string: #9ff2b2;
+    --hl-number: #d7c3ff;
+    --hl-comment: #8fa8a0;
+    --hl-type: #cdabff;
+    --hl-function: #74d9ff;
+    --hl-declaration: #6ff3bc;
+    --hl-attribute: #ffc57a;
+    --hl-preprocessor: #ffc57a;
+    --hl-link: #74d9ff;
+    --hl-addition-bg: rgba(111, 243, 188, 0.14);
+    --hl-deletion-bg: rgba(255, 143, 206, 0.16);
+  }
+}
+
+:root[data-theme~="ascii-glass"] body {
+  background: transparent;
+  font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  letter-spacing: 0.01em;
+  line-height: 1.72;
+}
+
+/* The prose scrim: a translucent wash dimming the glyphs that move behind the pane.
+   The pane's native card supplies the blur; this supplies the calm. */
+:root[data-theme~="ascii-glass"] #preview-root {
+  background: var(--glass-scrim);
+}
+
+:root[data-theme~="ascii-glass"] ::selection {
+  background: var(--glass-selection);
+}
+
+/* Headings keep their Markdown markers, glowing faintly like phosphor. */
+:root[data-theme~="ascii-glass"] :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--glass-heading);
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 18px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] :is(h1, h2, h3, h4, h5, h6)::before {
+  opacity: 0.45;
+}
+
+:root[data-theme~="ascii-glass"] h1::before {
+  content: "# ";
+}
+
+:root[data-theme~="ascii-glass"] h2::before {
+  content: "## ";
+}
+
+:root[data-theme~="ascii-glass"] h3::before {
+  content: "### ";
+}
+
+:root[data-theme~="ascii-glass"] h4::before {
+  content: "#### ";
+}
+
+:root[data-theme~="ascii-glass"] h5::before {
+  content: "##### ";
+}
+
+:root[data-theme~="ascii-glass"] h6::before {
+  content: "###### ";
+}
+
+/* Dashed rules under h1/h2 evoke their Setext underlines: "=" doubled, "-" single. */
+:root[data-theme~="ascii-glass"] h1 {
+  background:
+    linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left bottom / 9px 1px repeat-x,
+    linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left calc(100% - 4px) / 9px 1px repeat-x;
+  border-bottom: 0;
+  font-size: 1.7em;
+  padding-bottom: 0.45em;
+}
+
+:root[data-theme~="ascii-glass"] h2 {
+  background: linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left bottom / 9px 1px repeat-x;
+  border-bottom: 0;
+  font-size: 1.35em;
+}
+
+/* The terminal cursor blinks at the end of the title. */
+:root[data-theme~="ascii-glass"] h1::after {
+  animation: ascii-glass-blink 1.1s steps(1, end) infinite;
+  content: "▌";
+  margin-left: 0.14em;
+  opacity: 0.85;
+}
+
+@keyframes ascii-glass-blink {
+  0% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+:root[data-theme~="ascii-glass"] a {
+  color: var(--glass-link);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+:root[data-theme~="ascii-glass"] a:hover {
+  text-decoration-style: solid;
+  text-shadow: 0 0 12px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] strong {
+  text-shadow: 0 0 14px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] blockquote {
+  border-left: 1px dashed var(--glass-rule);
+  color: var(--preview-muted);
+  padding-left: 1.1em;
+}
+
+:root[data-theme~="ascii-glass"] blockquote > p::before {
+  color: var(--glass-marker);
+  content: "> ";
+  font-weight: 700;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) {
+  list-style: none;
+  padding-left: 1.7em;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) > li {
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) > li::before {
+  color: var(--glass-marker);
+  content: "*";
+  font-weight: 700;
+  left: -1.3em;
+  position: absolute;
+}
+
+:root[data-theme~="ascii-glass"] ul ul:not(.contains-task-list) > li::before {
+  content: "-";
+}
+
+:root[data-theme~="ascii-glass"] ul ul ul:not(.contains-task-list) > li::before {
+  content: "+";
+}
+
+:root[data-theme~="ascii-glass"] ol > li::marker {
+  color: var(--glass-marker);
+  font-weight: 700;
+}
+
+:root[data-theme~="ascii-glass"] input[type="checkbox"] {
+  accent-color: var(--preview-accent);
+}
+
+/* Inline code shows its backticks, dimmed. */
+:root[data-theme~="ascii-glass"] :not(pre) > code {
+  background: var(--preview-code-bg);
+  border: 1px solid var(--preview-border);
+  border-radius: 4px;
+  color: var(--glass-code);
+  padding: 0.05em 0.35em;
+}
+
+:root[data-theme~="ascii-glass"] :not(pre) > code:not(.mdx-expression-chip)::before,
+:root[data-theme~="ascii-glass"] :not(pre) > code:not(.mdx-expression-chip)::after {
+  content: "`";
+  opacity: 0.4;
+}
+
+/* Code blocks are little terminal windows: a title rule and [-][+][x] controls. */
+:root[data-theme~="ascii-glass"] pre {
+  background:
+    linear-gradient(var(--preview-border), var(--preview-border)) 0 2em / 100% 1px no-repeat,
+    var(--preview-code-bg);
+  border: 1px solid var(--preview-border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px var(--glass-shadow);
+  padding: 2.6em 1.1em 1em;
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] pre::before {
+  color: var(--preview-muted);
+  content: "[-][+][x]";
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+  position: absolute;
+  right: 1em;
+  top: 0.75em;
+}
+
+:root[data-theme~="ascii-glass"] table {
+  font-size: 0.95em;
+}
+
+:root[data-theme~="ascii-glass"] :is(th, td) {
+  border: 1px dashed var(--preview-border);
+}
+
+:root[data-theme~="ascii-glass"] th {
+  background: var(--preview-code-bg);
+  border-bottom: 1px solid var(--glass-rule);
+  color: var(--glass-heading);
+  letter-spacing: 0.06em;
+}
+
+:root[data-theme~="ascii-glass"] img {
+  border: 1px solid var(--preview-border);
+  border-radius: 8px;
+}
+
+/* A thematic break is a marching ASCII rule. The pattern repeats every 4 characters
+   ("-=-·" is 4 glyphs) and the animation shifts it by exactly two repeats, so the
+   loop is seamless. */
+:root[data-theme~="ascii-glass"] hr {
+  background: none;
+  border: 0;
+  color: var(--glass-rule);
+  height: 1.7em;
+  margin: 1.6em 0;
+  overflow: hidden;
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] hr::before {
+  animation: ascii-glass-march 2.6s linear infinite;
+  content: "-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·-=-·";
+  left: 0;
+  letter-spacing: 0.1em;
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+
+@keyframes ascii-glass-march {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-8ch - 0.8em));
+  }
+}
+
+:root[data-theme~="ascii-glass"] .mdx-component-card {
+  background: var(--preview-stripe);
+  border-style: dashed;
+}
+
+:root[data-theme~="ascii-glass"] :is(.mdx-component-header, .mdx-esm-placeholder) {
+  background: var(--preview-code-bg);
+}
+
+/* Still: the theme's animation is off, or the system asks for reduced motion. */
+:root[data-theme~="still"] h1::after,
+:root[data-theme~="still"] hr::before {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme~="ascii-glass"] h1::after,
+  :root[data-theme~="ascii-glass"] hr::before {
+    animation: none;
+  }
+}

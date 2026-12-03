@@ -196,6 +196,7 @@ private struct WorkspaceWindowContent: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .background { themeBackdrop }
             .workspaceFrameProbe("document")
             .onAppear { publishInspectorLayout(width: proxy.size.width) }
             .onChange(of: proxy.size.width) { _, width in publishInspectorLayout(width: width) }
@@ -203,6 +204,20 @@ private struct WorkspaceWindowContent: View {
             .onChange(of: appState.isPreviewVisible) { _, _ in publishInspectorLayout(width: proxy.size.width) }
             .onChange(of: appState.hasOpenDocument) { _, _ in publishInspectorLayout(width: proxy.size.width) }
         }
+    }
+
+    /// ASCII Glass draws behind the whole document column — jump bar, editor, preview,
+    /// inspector, status bar — and under the toolbar. Other themes draw nothing here.
+    @ViewBuilder
+    private var themeBackdrop: some View {
+        ZStack {
+            if appState.preferences.drawsASCIIGlassBackdrop {
+                ASCIIGlassBackdrop(prefersAnimation: appState.preferences.themeBackgroundAnimationEnabled)
+                    .transition(.opacity)
+            }
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.45), value: appState.preferences.drawsASCIIGlassBackdrop)
     }
 
     /// Records the column immediately and publishes visibility on the next turn, so a view

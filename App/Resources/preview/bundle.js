@@ -801,6 +801,347 @@ input[type="checkbox"] {
 }
 
 
+/* ASCII Glass (agent.md \xA711). The native window draws frosted glass and the animated
+   ASCII field behind this transparent page; these rules give the rendered document its
+   terminal voice: monospace type, visible Markdown punctuation, phosphor accents, and
+   two small looping animations. \`data-theme\` is "ascii-glass", plus the word "still"
+   when the theme's animation is off; static export freezes \`data-theme\` to light or
+   dark, so none of these rules reach an exported file. Selectors use the word match
+   ~= and sit after base.css in the bundle, so equal-specificity rules resolve here. */
+:root[data-theme~="ascii-glass"] {
+  color-scheme: light;
+  --preview-bg: transparent;
+  --preview-fg: #153029;
+  --preview-muted: #4c6a60;
+  --preview-border: rgba(0, 114, 89, 0.30);
+  --preview-separator: rgba(0, 114, 89, 0.20);
+  --preview-code-bg: rgba(255, 255, 255, 0.45);
+  --preview-stripe: rgba(255, 255, 255, 0.25);
+  --preview-accent: #007259;
+  --preview-caution-bg: rgba(255, 214, 102, 0.32);
+  --preview-caution-border: #c79a00;
+  --preview-caution-fg: #4d3800;
+  /* Theme accents. */
+  --glass-heading: #007259;
+  --glass-link: #0a6cae;
+  --glass-marker: #b2107e;
+  --glass-code: #964e0a;
+  --glass-glow: rgba(0, 150, 110, 0.16);
+  --glass-rule: rgba(0, 114, 89, 0.55);
+  --glass-shadow: rgba(20, 53, 43, 0.10);
+  --glass-selection: rgba(0, 133, 106, 0.22);
+  --glass-scrim: rgba(246, 252, 249, 0.60);
+  /* Phosphor-on-light syntax colors (contrast-checked on --preview-code-bg). */
+  --hl-keyword: #b2107e;
+  --hl-string: #1c7a38;
+  --hl-number: #5f33c4;
+  --hl-comment: #57736a;
+  --hl-type: #5f33c4;
+  --hl-function: #0a6cae;
+  --hl-declaration: #007259;
+  --hl-attribute: #964e0a;
+  --hl-preprocessor: #964e0a;
+  --hl-link: #0a6cae;
+  --hl-addition-bg: rgba(28, 122, 56, 0.14);
+  --hl-deletion-bg: rgba(178, 16, 126, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme~="ascii-glass"] {
+    color-scheme: dark;
+    --preview-fg: #e2f4ea;
+    --preview-muted: #8faea2;
+    --preview-border: rgba(111, 243, 188, 0.22);
+    --preview-separator: rgba(111, 243, 188, 0.15);
+    --preview-code-bg: rgba(4, 12, 10, 0.34);
+    --preview-stripe: rgba(255, 255, 255, 0.03);
+    --preview-accent: #6ff3bc;
+    --preview-caution-bg: rgba(255, 196, 0, 0.12);
+    --preview-caution-border: rgba(255, 196, 0, 0.5);
+    --preview-caution-fg: #ffd970;
+    --glass-heading: #6ff3bc;
+    --glass-link: #74d9ff;
+    --glass-marker: #ff8fce;
+    --glass-code: #ffc57a;
+    --glass-glow: rgba(111, 243, 188, 0.35);
+    --glass-rule: rgba(111, 243, 188, 0.5);
+    --glass-shadow: rgba(0, 0, 0, 0.30);
+    --glass-selection: rgba(111, 243, 188, 0.28);
+    --glass-scrim: rgba(4, 12, 10, 0.42);
+    --hl-keyword: #ff8fce;
+    --hl-string: #9ff2b2;
+    --hl-number: #d7c3ff;
+    --hl-comment: #8fa8a0;
+    --hl-type: #cdabff;
+    --hl-function: #74d9ff;
+    --hl-declaration: #6ff3bc;
+    --hl-attribute: #ffc57a;
+    --hl-preprocessor: #ffc57a;
+    --hl-link: #74d9ff;
+    --hl-addition-bg: rgba(111, 243, 188, 0.14);
+    --hl-deletion-bg: rgba(255, 143, 206, 0.16);
+  }
+}
+
+:root[data-theme~="ascii-glass"] body {
+  background: transparent;
+  font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  letter-spacing: 0.01em;
+  line-height: 1.72;
+}
+
+/* The prose scrim: a translucent wash dimming the glyphs that move behind the pane.
+   The pane's native card supplies the blur; this supplies the calm. */
+:root[data-theme~="ascii-glass"] #preview-root {
+  background: var(--glass-scrim);
+}
+
+:root[data-theme~="ascii-glass"] ::selection {
+  background: var(--glass-selection);
+}
+
+/* Headings keep their Markdown markers, glowing faintly like phosphor. */
+:root[data-theme~="ascii-glass"] :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--glass-heading);
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 18px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] :is(h1, h2, h3, h4, h5, h6)::before {
+  opacity: 0.45;
+}
+
+:root[data-theme~="ascii-glass"] h1::before {
+  content: "# ";
+}
+
+:root[data-theme~="ascii-glass"] h2::before {
+  content: "## ";
+}
+
+:root[data-theme~="ascii-glass"] h3::before {
+  content: "### ";
+}
+
+:root[data-theme~="ascii-glass"] h4::before {
+  content: "#### ";
+}
+
+:root[data-theme~="ascii-glass"] h5::before {
+  content: "##### ";
+}
+
+:root[data-theme~="ascii-glass"] h6::before {
+  content: "###### ";
+}
+
+/* Dashed rules under h1/h2 evoke their Setext underlines: "=" doubled, "-" single. */
+:root[data-theme~="ascii-glass"] h1 {
+  background:
+    linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left bottom / 9px 1px repeat-x,
+    linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left calc(100% - 4px) / 9px 1px repeat-x;
+  border-bottom: 0;
+  font-size: 1.7em;
+  padding-bottom: 0.45em;
+}
+
+:root[data-theme~="ascii-glass"] h2 {
+  background: linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left bottom / 9px 1px repeat-x;
+  border-bottom: 0;
+  font-size: 1.35em;
+}
+
+/* The terminal cursor blinks at the end of the title. */
+:root[data-theme~="ascii-glass"] h1::after {
+  animation: ascii-glass-blink 1.1s steps(1, end) infinite;
+  content: "\u258C";
+  margin-left: 0.14em;
+  opacity: 0.85;
+}
+
+@keyframes ascii-glass-blink {
+  0% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+:root[data-theme~="ascii-glass"] a {
+  color: var(--glass-link);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+:root[data-theme~="ascii-glass"] a:hover {
+  text-decoration-style: solid;
+  text-shadow: 0 0 12px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] strong {
+  text-shadow: 0 0 14px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] blockquote {
+  border-left: 1px dashed var(--glass-rule);
+  color: var(--preview-muted);
+  padding-left: 1.1em;
+}
+
+:root[data-theme~="ascii-glass"] blockquote > p::before {
+  color: var(--glass-marker);
+  content: "> ";
+  font-weight: 700;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) {
+  list-style: none;
+  padding-left: 1.7em;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) > li {
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) > li::before {
+  color: var(--glass-marker);
+  content: "*";
+  font-weight: 700;
+  left: -1.3em;
+  position: absolute;
+}
+
+:root[data-theme~="ascii-glass"] ul ul:not(.contains-task-list) > li::before {
+  content: "-";
+}
+
+:root[data-theme~="ascii-glass"] ul ul ul:not(.contains-task-list) > li::before {
+  content: "+";
+}
+
+:root[data-theme~="ascii-glass"] ol > li::marker {
+  color: var(--glass-marker);
+  font-weight: 700;
+}
+
+:root[data-theme~="ascii-glass"] input[type="checkbox"] {
+  accent-color: var(--preview-accent);
+}
+
+/* Inline code shows its backticks, dimmed. */
+:root[data-theme~="ascii-glass"] :not(pre) > code {
+  background: var(--preview-code-bg);
+  border: 1px solid var(--preview-border);
+  border-radius: 4px;
+  color: var(--glass-code);
+  padding: 0.05em 0.35em;
+}
+
+:root[data-theme~="ascii-glass"] :not(pre) > code:not(.mdx-expression-chip)::before,
+:root[data-theme~="ascii-glass"] :not(pre) > code:not(.mdx-expression-chip)::after {
+  content: "\`";
+  opacity: 0.4;
+}
+
+/* Code blocks are little terminal windows: a title rule and [-][+][x] controls. */
+:root[data-theme~="ascii-glass"] pre {
+  background:
+    linear-gradient(var(--preview-border), var(--preview-border)) 0 2em / 100% 1px no-repeat,
+    var(--preview-code-bg);
+  border: 1px solid var(--preview-border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px var(--glass-shadow);
+  padding: 2.6em 1.1em 1em;
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] pre::before {
+  color: var(--preview-muted);
+  content: "[-][+][x]";
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+  position: absolute;
+  right: 1em;
+  top: 0.75em;
+}
+
+:root[data-theme~="ascii-glass"] table {
+  font-size: 0.95em;
+}
+
+:root[data-theme~="ascii-glass"] :is(th, td) {
+  border: 1px dashed var(--preview-border);
+}
+
+:root[data-theme~="ascii-glass"] th {
+  background: var(--preview-code-bg);
+  border-bottom: 1px solid var(--glass-rule);
+  color: var(--glass-heading);
+  letter-spacing: 0.06em;
+}
+
+:root[data-theme~="ascii-glass"] img {
+  border: 1px solid var(--preview-border);
+  border-radius: 8px;
+}
+
+/* A thematic break is a marching ASCII rule. The pattern repeats every 4 characters
+   ("-=-\xB7" is 4 glyphs) and the animation shifts it by exactly two repeats, so the
+   loop is seamless. */
+:root[data-theme~="ascii-glass"] hr {
+  background: none;
+  border: 0;
+  color: var(--glass-rule);
+  height: 1.7em;
+  margin: 1.6em 0;
+  overflow: hidden;
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] hr::before {
+  animation: ascii-glass-march 2.6s linear infinite;
+  content: "-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7";
+  left: 0;
+  letter-spacing: 0.1em;
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+
+@keyframes ascii-glass-march {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-8ch - 0.8em));
+  }
+}
+
+:root[data-theme~="ascii-glass"] .mdx-component-card {
+  background: var(--preview-stripe);
+  border-style: dashed;
+}
+
+:root[data-theme~="ascii-glass"] :is(.mdx-component-header, .mdx-esm-placeholder) {
+  background: var(--preview-code-bg);
+}
+
+/* Still: the theme's animation is off, or the system asks for reduced motion. */
+:root[data-theme~="still"] h1::after,
+:root[data-theme~="still"] hr::before {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme~="ascii-glass"] h1::after,
+  :root[data-theme~="ascii-glass"] hr::before {
+    animation: none;
+  }
+}
+
+
 @font-face{font-display:block;font-family:KaTeX_AMS;font-style:normal;font-weight:400;src:url(fonts/KaTeX_AMS-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Caligraphic;font-style:normal;font-weight:700;src:url(fonts/KaTeX_Caligraphic-Bold.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Caligraphic;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Caligraphic-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Fraktur;font-style:normal;font-weight:700;src:url(fonts/KaTeX_Fraktur-Bold.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Fraktur;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Fraktur-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Main;font-style:normal;font-weight:700;src:url(fonts/KaTeX_Main-Bold.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Main;font-style:italic;font-weight:700;src:url(fonts/KaTeX_Main-BoldItalic.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Main;font-style:italic;font-weight:400;src:url(fonts/KaTeX_Main-Italic.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Main;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Math;font-style:italic;font-weight:700;src:url(fonts/KaTeX_Math-BoldItalic.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Math;font-style:italic;font-weight:400;src:url(fonts/KaTeX_Math-Italic.woff2) format("woff2")}@font-face{font-display:block;font-family:"KaTeX_SansSerif";font-style:normal;font-weight:700;src:url(fonts/KaTeX_SansSerif-Bold.woff2) format("woff2")}@font-face{font-display:block;font-family:"KaTeX_SansSerif";font-style:italic;font-weight:400;src:url(fonts/KaTeX_SansSerif-Italic.woff2) format("woff2")}@font-face{font-display:block;font-family:"KaTeX_SansSerif";font-style:normal;font-weight:400;src:url(fonts/KaTeX_SansSerif-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Script;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Script-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Size1;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Size1-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Size2;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Size2-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Size3;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Size3-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Size4;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Size4-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Typewriter;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Typewriter-Regular.woff2) format("woff2")}.katex{font:normal 1.21em KaTeX_Main,Times New Roman,serif;line-height:1.2;position:relative;text-indent:0;text-rendering:auto}.katex *{-ms-high-contrast-adjust:none!important;border-color:currentColor}.katex .katex-version:after{content:"0.16.47"}.katex .katex-mathml{border:0;-webkit-clip-path:inset(50%);clip-path:inset(50%);height:1px;overflow:hidden;padding:0;position:absolute;width:1px}.katex .katex-html>.newline{display:block}.katex .base{position:relative;white-space:nowrap;width:-webkit-min-content;width:-moz-min-content;width:min-content}.katex .base,.katex .strut{display:inline-block}.katex .textbf{font-weight:700}.katex .textit{font-style:italic}.katex .textrm{font-family:KaTeX_Main}.katex .textsf{font-family:KaTeX_SansSerif}.katex .texttt{font-family:KaTeX_Typewriter}.katex .mathnormal{font-family:KaTeX_Math;font-style:italic}.katex .mathit{font-family:KaTeX_Main;font-style:italic}.katex .mathrm{font-style:normal}.katex .mathbf{font-family:KaTeX_Main;font-weight:700}.katex .boldsymbol{font-family:KaTeX_Math;font-style:italic;font-weight:700}.katex .amsrm,.katex .mathbb,.katex .textbb{font-family:KaTeX_AMS}.katex .mathcal{font-family:KaTeX_Caligraphic}.katex .mathfrak,.katex .textfrak{font-family:KaTeX_Fraktur}.katex .mathboldfrak,.katex .textboldfrak{font-family:KaTeX_Fraktur;font-weight:700}.katex .mathtt{font-family:KaTeX_Typewriter}.katex .mathscr,.katex .textscr{font-family:KaTeX_Script}.katex .mathsf,.katex .textsf{font-family:KaTeX_SansSerif}.katex .mathboldsf,.katex .textboldsf{font-family:KaTeX_SansSerif;font-weight:700}.katex .mathitsf,.katex .mathsfit,.katex .textitsf{font-family:KaTeX_SansSerif;font-style:italic}.katex .mainrm{font-family:KaTeX_Main;font-style:normal}.katex .vlist-t{border-collapse:collapse;display:inline-table;table-layout:fixed}.katex .vlist-r{display:table-row}.katex .vlist{display:table-cell;position:relative;vertical-align:bottom}.katex .vlist>span{display:block;height:0;position:relative}.katex .vlist>span>span{display:inline-block}.katex .vlist>span>.pstrut{overflow:hidden;width:0}.katex .vlist-t2{margin-right:-2px}.katex .vlist-s{display:table-cell;font-size:1px;min-width:2px;vertical-align:bottom;width:2px}.katex .vbox{align-items:baseline;display:inline-flex;flex-direction:column}.katex .hbox{width:100%}.katex .hbox,.katex .thinbox{display:inline-flex;flex-direction:row}.katex .thinbox{max-width:0;width:0}.katex .msupsub{text-align:left}.katex .mfrac>span>span{text-align:center}.katex .mfrac .frac-line{border-bottom-style:solid;display:inline-block;width:100%}.katex .hdashline,.katex .hline,.katex .mfrac .frac-line,.katex .overline .overline-line,.katex .rule,.katex .underline .underline-line{min-height:1px}.katex .mspace{display:inline-block}.katex .smash{display:inline;line-height:0}.katex .clap,.katex .llap,.katex .rlap{position:relative;width:0}.katex .clap>.inner,.katex .llap>.inner,.katex .rlap>.inner{position:absolute}.katex .clap>.fix,.katex .llap>.fix,.katex .rlap>.fix{display:inline-block}.katex .llap>.inner{right:0}.katex .clap>.inner,.katex .rlap>.inner{left:0}.katex .clap>.inner>span{margin-left:-50%;margin-right:50%}.katex .rule{border:0 solid;display:inline-block;position:relative}.katex .hline,.katex .overline .overline-line,.katex .underline .underline-line{border-bottom-style:solid;display:inline-block;width:100%}.katex .hdashline{border-bottom-style:dashed;display:inline-block;width:100%}.katex .sqrt>.root{margin-left:.2777777778em;margin-right:-.5555555556em}.katex .fontsize-ensurer.reset-size1.size1,.katex .sizing.reset-size1.size1{font-size:1em}.katex .fontsize-ensurer.reset-size1.size2,.katex .sizing.reset-size1.size2{font-size:1.2em}.katex .fontsize-ensurer.reset-size1.size3,.katex .sizing.reset-size1.size3{font-size:1.4em}.katex .fontsize-ensurer.reset-size1.size4,.katex .sizing.reset-size1.size4{font-size:1.6em}.katex .fontsize-ensurer.reset-size1.size5,.katex .sizing.reset-size1.size5{font-size:1.8em}.katex .fontsize-ensurer.reset-size1.size6,.katex .sizing.reset-size1.size6{font-size:2em}.katex .fontsize-ensurer.reset-size1.size7,.katex .sizing.reset-size1.size7{font-size:2.4em}.katex .fontsize-ensurer.reset-size1.size8,.katex .sizing.reset-size1.size8{font-size:2.88em}.katex .fontsize-ensurer.reset-size1.size9,.katex .sizing.reset-size1.size9{font-size:3.456em}.katex .fontsize-ensurer.reset-size1.size10,.katex .sizing.reset-size1.size10{font-size:4.148em}.katex .fontsize-ensurer.reset-size1.size11,.katex .sizing.reset-size1.size11{font-size:4.976em}.katex .fontsize-ensurer.reset-size2.size1,.katex .sizing.reset-size2.size1{font-size:.8333333333em}.katex .fontsize-ensurer.reset-size2.size2,.katex .sizing.reset-size2.size2{font-size:1em}.katex .fontsize-ensurer.reset-size2.size3,.katex .sizing.reset-size2.size3{font-size:1.1666666667em}.katex .fontsize-ensurer.reset-size2.size4,.katex .sizing.reset-size2.size4{font-size:1.3333333333em}.katex .fontsize-ensurer.reset-size2.size5,.katex .sizing.reset-size2.size5{font-size:1.5em}.katex .fontsize-ensurer.reset-size2.size6,.katex .sizing.reset-size2.size6{font-size:1.6666666667em}.katex .fontsize-ensurer.reset-size2.size7,.katex .sizing.reset-size2.size7{font-size:2em}.katex .fontsize-ensurer.reset-size2.size8,.katex .sizing.reset-size2.size8{font-size:2.4em}.katex .fontsize-ensurer.reset-size2.size9,.katex .sizing.reset-size2.size9{font-size:2.88em}.katex .fontsize-ensurer.reset-size2.size10,.katex .sizing.reset-size2.size10{font-size:3.4566666667em}.katex .fontsize-ensurer.reset-size2.size11,.katex .sizing.reset-size2.size11{font-size:4.1466666667em}.katex .fontsize-ensurer.reset-size3.size1,.katex .sizing.reset-size3.size1{font-size:.7142857143em}.katex .fontsize-ensurer.reset-size3.size2,.katex .sizing.reset-size3.size2{font-size:.8571428571em}.katex .fontsize-ensurer.reset-size3.size3,.katex .sizing.reset-size3.size3{font-size:1em}.katex .fontsize-ensurer.reset-size3.size4,.katex .sizing.reset-size3.size4{font-size:1.1428571429em}.katex .fontsize-ensurer.reset-size3.size5,.katex .sizing.reset-size3.size5{font-size:1.2857142857em}.katex .fontsize-ensurer.reset-size3.size6,.katex .sizing.reset-size3.size6{font-size:1.4285714286em}.katex .fontsize-ensurer.reset-size3.size7,.katex .sizing.reset-size3.size7{font-size:1.7142857143em}.katex .fontsize-ensurer.reset-size3.size8,.katex .sizing.reset-size3.size8{font-size:2.0571428571em}.katex .fontsize-ensurer.reset-size3.size9,.katex .sizing.reset-size3.size9{font-size:2.4685714286em}.katex .fontsize-ensurer.reset-size3.size10,.katex .sizing.reset-size3.size10{font-size:2.9628571429em}.katex .fontsize-ensurer.reset-size3.size11,.katex .sizing.reset-size3.size11{font-size:3.5542857143em}.katex .fontsize-ensurer.reset-size4.size1,.katex .sizing.reset-size4.size1{font-size:.625em}.katex .fontsize-ensurer.reset-size4.size2,.katex .sizing.reset-size4.size2{font-size:.75em}.katex .fontsize-ensurer.reset-size4.size3,.katex .sizing.reset-size4.size3{font-size:.875em}.katex .fontsize-ensurer.reset-size4.size4,.katex .sizing.reset-size4.size4{font-size:1em}.katex .fontsize-ensurer.reset-size4.size5,.katex .sizing.reset-size4.size5{font-size:1.125em}.katex .fontsize-ensurer.reset-size4.size6,.katex .sizing.reset-size4.size6{font-size:1.25em}.katex .fontsize-ensurer.reset-size4.size7,.katex .sizing.reset-size4.size7{font-size:1.5em}.katex .fontsize-ensurer.reset-size4.size8,.katex .sizing.reset-size4.size8{font-size:1.8em}.katex .fontsize-ensurer.reset-size4.size9,.katex .sizing.reset-size4.size9{font-size:2.16em}.katex .fontsize-ensurer.reset-size4.size10,.katex .sizing.reset-size4.size10{font-size:2.5925em}.katex .fontsize-ensurer.reset-size4.size11,.katex .sizing.reset-size4.size11{font-size:3.11em}.katex .fontsize-ensurer.reset-size5.size1,.katex .sizing.reset-size5.size1{font-size:.5555555556em}.katex .fontsize-ensurer.reset-size5.size2,.katex .sizing.reset-size5.size2{font-size:.6666666667em}.katex .fontsize-ensurer.reset-size5.size3,.katex .sizing.reset-size5.size3{font-size:.7777777778em}.katex .fontsize-ensurer.reset-size5.size4,.katex .sizing.reset-size5.size4{font-size:.8888888889em}.katex .fontsize-ensurer.reset-size5.size5,.katex .sizing.reset-size5.size5{font-size:1em}.katex .fontsize-ensurer.reset-size5.size6,.katex .sizing.reset-size5.size6{font-size:1.1111111111em}.katex .fontsize-ensurer.reset-size5.size7,.katex .sizing.reset-size5.size7{font-size:1.3333333333em}.katex .fontsize-ensurer.reset-size5.size8,.katex .sizing.reset-size5.size8{font-size:1.6em}.katex .fontsize-ensurer.reset-size5.size9,.katex .sizing.reset-size5.size9{font-size:1.92em}.katex .fontsize-ensurer.reset-size5.size10,.katex .sizing.reset-size5.size10{font-size:2.3044444444em}.katex .fontsize-ensurer.reset-size5.size11,.katex .sizing.reset-size5.size11{font-size:2.7644444444em}.katex .fontsize-ensurer.reset-size6.size1,.katex .sizing.reset-size6.size1{font-size:.5em}.katex .fontsize-ensurer.reset-size6.size2,.katex .sizing.reset-size6.size2{font-size:.6em}.katex .fontsize-ensurer.reset-size6.size3,.katex .sizing.reset-size6.size3{font-size:.7em}.katex .fontsize-ensurer.reset-size6.size4,.katex .sizing.reset-size6.size4{font-size:.8em}.katex .fontsize-ensurer.reset-size6.size5,.katex .sizing.reset-size6.size5{font-size:.9em}.katex .fontsize-ensurer.reset-size6.size6,.katex .sizing.reset-size6.size6{font-size:1em}.katex .fontsize-ensurer.reset-size6.size7,.katex .sizing.reset-size6.size7{font-size:1.2em}.katex .fontsize-ensurer.reset-size6.size8,.katex .sizing.reset-size6.size8{font-size:1.44em}.katex .fontsize-ensurer.reset-size6.size9,.katex .sizing.reset-size6.size9{font-size:1.728em}.katex .fontsize-ensurer.reset-size6.size10,.katex .sizing.reset-size6.size10{font-size:2.074em}.katex .fontsize-ensurer.reset-size6.size11,.katex .sizing.reset-size6.size11{font-size:2.488em}.katex .fontsize-ensurer.reset-size7.size1,.katex .sizing.reset-size7.size1{font-size:.4166666667em}.katex .fontsize-ensurer.reset-size7.size2,.katex .sizing.reset-size7.size2{font-size:.5em}.katex .fontsize-ensurer.reset-size7.size3,.katex .sizing.reset-size7.size3{font-size:.5833333333em}.katex .fontsize-ensurer.reset-size7.size4,.katex .sizing.reset-size7.size4{font-size:.6666666667em}.katex .fontsize-ensurer.reset-size7.size5,.katex .sizing.reset-size7.size5{font-size:.75em}.katex .fontsize-ensurer.reset-size7.size6,.katex .sizing.reset-size7.size6{font-size:.8333333333em}.katex .fontsize-ensurer.reset-size7.size7,.katex .sizing.reset-size7.size7{font-size:1em}.katex .fontsize-ensurer.reset-size7.size8,.katex .sizing.reset-size7.size8{font-size:1.2em}.katex .fontsize-ensurer.reset-size7.size9,.katex .sizing.reset-size7.size9{font-size:1.44em}.katex .fontsize-ensurer.reset-size7.size10,.katex .sizing.reset-size7.size10{font-size:1.7283333333em}.katex .fontsize-ensurer.reset-size7.size11,.katex .sizing.reset-size7.size11{font-size:2.0733333333em}.katex .fontsize-ensurer.reset-size8.size1,.katex .sizing.reset-size8.size1{font-size:.3472222222em}.katex .fontsize-ensurer.reset-size8.size2,.katex .sizing.reset-size8.size2{font-size:.4166666667em}.katex .fontsize-ensurer.reset-size8.size3,.katex .sizing.reset-size8.size3{font-size:.4861111111em}.katex .fontsize-ensurer.reset-size8.size4,.katex .sizing.reset-size8.size4{font-size:.5555555556em}.katex .fontsize-ensurer.reset-size8.size5,.katex .sizing.reset-size8.size5{font-size:.625em}.katex .fontsize-ensurer.reset-size8.size6,.katex .sizing.reset-size8.size6{font-size:.6944444444em}.katex .fontsize-ensurer.reset-size8.size7,.katex .sizing.reset-size8.size7{font-size:.8333333333em}.katex .fontsize-ensurer.reset-size8.size8,.katex .sizing.reset-size8.size8{font-size:1em}.katex .fontsize-ensurer.reset-size8.size9,.katex .sizing.reset-size8.size9{font-size:1.2em}.katex .fontsize-ensurer.reset-size8.size10,.katex .sizing.reset-size8.size10{font-size:1.4402777778em}.katex .fontsize-ensurer.reset-size8.size11,.katex .sizing.reset-size8.size11{font-size:1.7277777778em}.katex .fontsize-ensurer.reset-size9.size1,.katex .sizing.reset-size9.size1{font-size:.2893518519em}.katex .fontsize-ensurer.reset-size9.size2,.katex .sizing.reset-size9.size2{font-size:.3472222222em}.katex .fontsize-ensurer.reset-size9.size3,.katex .sizing.reset-size9.size3{font-size:.4050925926em}.katex .fontsize-ensurer.reset-size9.size4,.katex .sizing.reset-size9.size4{font-size:.462962963em}.katex .fontsize-ensurer.reset-size9.size5,.katex .sizing.reset-size9.size5{font-size:.5208333333em}.katex .fontsize-ensurer.reset-size9.size6,.katex .sizing.reset-size9.size6{font-size:.5787037037em}.katex .fontsize-ensurer.reset-size9.size7,.katex .sizing.reset-size9.size7{font-size:.6944444444em}.katex .fontsize-ensurer.reset-size9.size8,.katex .sizing.reset-size9.size8{font-size:.8333333333em}.katex .fontsize-ensurer.reset-size9.size9,.katex .sizing.reset-size9.size9{font-size:1em}.katex .fontsize-ensurer.reset-size9.size10,.katex .sizing.reset-size9.size10{font-size:1.2002314815em}.katex .fontsize-ensurer.reset-size9.size11,.katex .sizing.reset-size9.size11{font-size:1.4398148148em}.katex .fontsize-ensurer.reset-size10.size1,.katex .sizing.reset-size10.size1{font-size:.2410800386em}.katex .fontsize-ensurer.reset-size10.size2,.katex .sizing.reset-size10.size2{font-size:.2892960463em}.katex .fontsize-ensurer.reset-size10.size3,.katex .sizing.reset-size10.size3{font-size:.337512054em}.katex .fontsize-ensurer.reset-size10.size4,.katex .sizing.reset-size10.size4{font-size:.3857280617em}.katex .fontsize-ensurer.reset-size10.size5,.katex .sizing.reset-size10.size5{font-size:.4339440694em}.katex .fontsize-ensurer.reset-size10.size6,.katex .sizing.reset-size10.size6{font-size:.4821600771em}.katex .fontsize-ensurer.reset-size10.size7,.katex .sizing.reset-size10.size7{font-size:.5785920926em}.katex .fontsize-ensurer.reset-size10.size8,.katex .sizing.reset-size10.size8{font-size:.6943105111em}.katex .fontsize-ensurer.reset-size10.size9,.katex .sizing.reset-size10.size9{font-size:.8331726133em}.katex .fontsize-ensurer.reset-size10.size10,.katex .sizing.reset-size10.size10{font-size:1em}.katex .fontsize-ensurer.reset-size10.size11,.katex .sizing.reset-size10.size11{font-size:1.1996142719em}.katex .fontsize-ensurer.reset-size11.size1,.katex .sizing.reset-size11.size1{font-size:.2009646302em}.katex .fontsize-ensurer.reset-size11.size2,.katex .sizing.reset-size11.size2{font-size:.2411575563em}.katex .fontsize-ensurer.reset-size11.size3,.katex .sizing.reset-size11.size3{font-size:.2813504823em}.katex .fontsize-ensurer.reset-size11.size4,.katex .sizing.reset-size11.size4{font-size:.3215434084em}.katex .fontsize-ensurer.reset-size11.size5,.katex .sizing.reset-size11.size5{font-size:.3617363344em}.katex .fontsize-ensurer.reset-size11.size6,.katex .sizing.reset-size11.size6{font-size:.4019292605em}.katex .fontsize-ensurer.reset-size11.size7,.katex .sizing.reset-size11.size7{font-size:.4823151125em}.katex .fontsize-ensurer.reset-size11.size8,.katex .sizing.reset-size11.size8{font-size:.578778135em}.katex .fontsize-ensurer.reset-size11.size9,.katex .sizing.reset-size11.size9{font-size:.6945337621em}.katex .fontsize-ensurer.reset-size11.size10,.katex .sizing.reset-size11.size10{font-size:.8336012862em}.katex .fontsize-ensurer.reset-size11.size11,.katex .sizing.reset-size11.size11{font-size:1em}.katex .delimsizing.size1{font-family:KaTeX_Size1}.katex .delimsizing.size2{font-family:KaTeX_Size2}.katex .delimsizing.size3{font-family:KaTeX_Size3}.katex .delimsizing.size4{font-family:KaTeX_Size4}.katex .delimsizing.mult .delim-size1>span{font-family:KaTeX_Size1}.katex .delimsizing.mult .delim-size4>span{font-family:KaTeX_Size4}.katex .nulldelimiter{display:inline-block;width:.12em}.katex .delimcenter,.katex .op-symbol{position:relative}.katex .op-symbol.small-op{font-family:KaTeX_Size1}.katex .op-symbol.large-op{font-family:KaTeX_Size2}.katex .accent>.vlist-t,.katex .op-limits>.vlist-t{text-align:center}.katex .accent .accent-body{position:relative}.katex .accent .accent-body:not(.accent-full){width:0}.katex .overlay{display:block}.katex .mtable .vertical-separator{display:inline-block;min-width:1px}.katex .mtable .arraycolsep{display:inline-block}.katex .mtable .col-align-c>.vlist-t{text-align:center}.katex .mtable .col-align-l>.vlist-t{text-align:left}.katex .mtable .col-align-r>.vlist-t{text-align:right}.katex .svg-align{text-align:left}.katex svg{fill:currentColor;stroke:currentColor;display:block;height:inherit;position:absolute;width:100%}.katex svg path{stroke:none}.katex svg{fill-rule:nonzero;fill-opacity:1;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1}.katex img{border-style:none;max-height:none;max-width:none;min-height:0;min-width:0}.katex .stretchy{display:block;overflow:hidden;position:relative;width:100%}.katex .stretchy:after,.katex .stretchy:before{content:""}.katex .hide-tail{overflow:hidden;position:relative;width:100%}.katex .halfarrow-left{left:0;overflow:hidden;position:absolute;width:50.2%}.katex .halfarrow-right{overflow:hidden;position:absolute;right:0;width:50.2%}.katex .brace-left{left:0;overflow:hidden;position:absolute;width:25.1%}.katex .brace-center{left:25%;overflow:hidden;position:absolute;width:50%}.katex .brace-right{overflow:hidden;position:absolute;right:0;width:25.1%}.katex .x-arrow-pad{padding:0 .5em}.katex .cd-arrow-pad{padding:0 .55556em 0 .27778em}.katex .mover,.katex .munder,.katex .x-arrow{text-align:center}.katex .boxpad{padding:0 .3em}.katex .fbox,.katex .fcolorbox{border:.04em solid;box-sizing:border-box}.katex .cancel-pad{padding:0 .2em}.katex .cancel-lap{margin-left:-.2em;margin-right:-.2em}.katex .sout{border-bottom-style:solid;border-bottom-width:.08em}.katex .angl{border-right:.049em solid;border-top:.049em solid;box-sizing:border-box;margin-right:.03889em}.katex .anglpad{padding:0 .03889em}.katex .eqn-num:before{content:"(" counter(katexEqnNo) ")";counter-increment:katexEqnNo}.katex .mml-eqn-num:before{content:"(" counter(mmlEqnNo) ")";counter-increment:mmlEqnNo}.katex .mtr-glue{width:50%}.katex .cd-vert-arrow{display:inline-block;position:relative}.katex .cd-label-left{display:inline-block;position:absolute;right:calc(50% + .3em);text-align:left}.katex .cd-label-right{display:inline-block;left:calc(50% + .3em);position:absolute;text-align:right}.katex-display{display:block;margin:1em 0;text-align:center}.katex-display>.katex{display:block;text-align:center;white-space:nowrap}.katex-display>.katex>.katex-html{display:block;position:relative}.katex-display>.katex>.katex-html>.tag{position:absolute;right:0}.katex-display.leqno>.katex>.katex-html>.tag{left:0;right:auto}.katex-display.fleqn>.katex{padding-left:2em;text-align:left}body{counter-reset:katexEqnNo mmlEqnNo}
 `,collectStyleText:()=>dh(document,`/* Apple system palette. Dark mode matches the macOS text background (#1e1e1e)
    so the preview sits flush against the source editor. */
@@ -1265,6 +1606,347 @@ input[type="checkbox"] {
     --hl-link: #6b94ff;
     --hl-addition-bg: rgba(48, 209, 88, 0.18);
     --hl-deletion-bg: rgba(255, 69, 58, 0.18);
+  }
+}
+
+
+/* ASCII Glass (agent.md \xA711). The native window draws frosted glass and the animated
+   ASCII field behind this transparent page; these rules give the rendered document its
+   terminal voice: monospace type, visible Markdown punctuation, phosphor accents, and
+   two small looping animations. \`data-theme\` is "ascii-glass", plus the word "still"
+   when the theme's animation is off; static export freezes \`data-theme\` to light or
+   dark, so none of these rules reach an exported file. Selectors use the word match
+   ~= and sit after base.css in the bundle, so equal-specificity rules resolve here. */
+:root[data-theme~="ascii-glass"] {
+  color-scheme: light;
+  --preview-bg: transparent;
+  --preview-fg: #153029;
+  --preview-muted: #4c6a60;
+  --preview-border: rgba(0, 114, 89, 0.30);
+  --preview-separator: rgba(0, 114, 89, 0.20);
+  --preview-code-bg: rgba(255, 255, 255, 0.45);
+  --preview-stripe: rgba(255, 255, 255, 0.25);
+  --preview-accent: #007259;
+  --preview-caution-bg: rgba(255, 214, 102, 0.32);
+  --preview-caution-border: #c79a00;
+  --preview-caution-fg: #4d3800;
+  /* Theme accents. */
+  --glass-heading: #007259;
+  --glass-link: #0a6cae;
+  --glass-marker: #b2107e;
+  --glass-code: #964e0a;
+  --glass-glow: rgba(0, 150, 110, 0.16);
+  --glass-rule: rgba(0, 114, 89, 0.55);
+  --glass-shadow: rgba(20, 53, 43, 0.10);
+  --glass-selection: rgba(0, 133, 106, 0.22);
+  --glass-scrim: rgba(246, 252, 249, 0.60);
+  /* Phosphor-on-light syntax colors (contrast-checked on --preview-code-bg). */
+  --hl-keyword: #b2107e;
+  --hl-string: #1c7a38;
+  --hl-number: #5f33c4;
+  --hl-comment: #57736a;
+  --hl-type: #5f33c4;
+  --hl-function: #0a6cae;
+  --hl-declaration: #007259;
+  --hl-attribute: #964e0a;
+  --hl-preprocessor: #964e0a;
+  --hl-link: #0a6cae;
+  --hl-addition-bg: rgba(28, 122, 56, 0.14);
+  --hl-deletion-bg: rgba(178, 16, 126, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme~="ascii-glass"] {
+    color-scheme: dark;
+    --preview-fg: #e2f4ea;
+    --preview-muted: #8faea2;
+    --preview-border: rgba(111, 243, 188, 0.22);
+    --preview-separator: rgba(111, 243, 188, 0.15);
+    --preview-code-bg: rgba(4, 12, 10, 0.34);
+    --preview-stripe: rgba(255, 255, 255, 0.03);
+    --preview-accent: #6ff3bc;
+    --preview-caution-bg: rgba(255, 196, 0, 0.12);
+    --preview-caution-border: rgba(255, 196, 0, 0.5);
+    --preview-caution-fg: #ffd970;
+    --glass-heading: #6ff3bc;
+    --glass-link: #74d9ff;
+    --glass-marker: #ff8fce;
+    --glass-code: #ffc57a;
+    --glass-glow: rgba(111, 243, 188, 0.35);
+    --glass-rule: rgba(111, 243, 188, 0.5);
+    --glass-shadow: rgba(0, 0, 0, 0.30);
+    --glass-selection: rgba(111, 243, 188, 0.28);
+    --glass-scrim: rgba(4, 12, 10, 0.42);
+    --hl-keyword: #ff8fce;
+    --hl-string: #9ff2b2;
+    --hl-number: #d7c3ff;
+    --hl-comment: #8fa8a0;
+    --hl-type: #cdabff;
+    --hl-function: #74d9ff;
+    --hl-declaration: #6ff3bc;
+    --hl-attribute: #ffc57a;
+    --hl-preprocessor: #ffc57a;
+    --hl-link: #74d9ff;
+    --hl-addition-bg: rgba(111, 243, 188, 0.14);
+    --hl-deletion-bg: rgba(255, 143, 206, 0.16);
+  }
+}
+
+:root[data-theme~="ascii-glass"] body {
+  background: transparent;
+  font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  letter-spacing: 0.01em;
+  line-height: 1.72;
+}
+
+/* The prose scrim: a translucent wash dimming the glyphs that move behind the pane.
+   The pane's native card supplies the blur; this supplies the calm. */
+:root[data-theme~="ascii-glass"] #preview-root {
+  background: var(--glass-scrim);
+}
+
+:root[data-theme~="ascii-glass"] ::selection {
+  background: var(--glass-selection);
+}
+
+/* Headings keep their Markdown markers, glowing faintly like phosphor. */
+:root[data-theme~="ascii-glass"] :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--glass-heading);
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 18px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] :is(h1, h2, h3, h4, h5, h6)::before {
+  opacity: 0.45;
+}
+
+:root[data-theme~="ascii-glass"] h1::before {
+  content: "# ";
+}
+
+:root[data-theme~="ascii-glass"] h2::before {
+  content: "## ";
+}
+
+:root[data-theme~="ascii-glass"] h3::before {
+  content: "### ";
+}
+
+:root[data-theme~="ascii-glass"] h4::before {
+  content: "#### ";
+}
+
+:root[data-theme~="ascii-glass"] h5::before {
+  content: "##### ";
+}
+
+:root[data-theme~="ascii-glass"] h6::before {
+  content: "###### ";
+}
+
+/* Dashed rules under h1/h2 evoke their Setext underlines: "=" doubled, "-" single. */
+:root[data-theme~="ascii-glass"] h1 {
+  background:
+    linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left bottom / 9px 1px repeat-x,
+    linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left calc(100% - 4px) / 9px 1px repeat-x;
+  border-bottom: 0;
+  font-size: 1.7em;
+  padding-bottom: 0.45em;
+}
+
+:root[data-theme~="ascii-glass"] h2 {
+  background: linear-gradient(90deg, var(--glass-rule) 55%, transparent 0) left bottom / 9px 1px repeat-x;
+  border-bottom: 0;
+  font-size: 1.35em;
+}
+
+/* The terminal cursor blinks at the end of the title. */
+:root[data-theme~="ascii-glass"] h1::after {
+  animation: ascii-glass-blink 1.1s steps(1, end) infinite;
+  content: "\u258C";
+  margin-left: 0.14em;
+  opacity: 0.85;
+}
+
+@keyframes ascii-glass-blink {
+  0% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+:root[data-theme~="ascii-glass"] a {
+  color: var(--glass-link);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+:root[data-theme~="ascii-glass"] a:hover {
+  text-decoration-style: solid;
+  text-shadow: 0 0 12px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] strong {
+  text-shadow: 0 0 14px var(--glass-glow);
+}
+
+:root[data-theme~="ascii-glass"] blockquote {
+  border-left: 1px dashed var(--glass-rule);
+  color: var(--preview-muted);
+  padding-left: 1.1em;
+}
+
+:root[data-theme~="ascii-glass"] blockquote > p::before {
+  color: var(--glass-marker);
+  content: "> ";
+  font-weight: 700;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) {
+  list-style: none;
+  padding-left: 1.7em;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) > li {
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] ul:not(.contains-task-list) > li::before {
+  color: var(--glass-marker);
+  content: "*";
+  font-weight: 700;
+  left: -1.3em;
+  position: absolute;
+}
+
+:root[data-theme~="ascii-glass"] ul ul:not(.contains-task-list) > li::before {
+  content: "-";
+}
+
+:root[data-theme~="ascii-glass"] ul ul ul:not(.contains-task-list) > li::before {
+  content: "+";
+}
+
+:root[data-theme~="ascii-glass"] ol > li::marker {
+  color: var(--glass-marker);
+  font-weight: 700;
+}
+
+:root[data-theme~="ascii-glass"] input[type="checkbox"] {
+  accent-color: var(--preview-accent);
+}
+
+/* Inline code shows its backticks, dimmed. */
+:root[data-theme~="ascii-glass"] :not(pre) > code {
+  background: var(--preview-code-bg);
+  border: 1px solid var(--preview-border);
+  border-radius: 4px;
+  color: var(--glass-code);
+  padding: 0.05em 0.35em;
+}
+
+:root[data-theme~="ascii-glass"] :not(pre) > code:not(.mdx-expression-chip)::before,
+:root[data-theme~="ascii-glass"] :not(pre) > code:not(.mdx-expression-chip)::after {
+  content: "\`";
+  opacity: 0.4;
+}
+
+/* Code blocks are little terminal windows: a title rule and [-][+][x] controls. */
+:root[data-theme~="ascii-glass"] pre {
+  background:
+    linear-gradient(var(--preview-border), var(--preview-border)) 0 2em / 100% 1px no-repeat,
+    var(--preview-code-bg);
+  border: 1px solid var(--preview-border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px var(--glass-shadow);
+  padding: 2.6em 1.1em 1em;
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] pre::before {
+  color: var(--preview-muted);
+  content: "[-][+][x]";
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+  position: absolute;
+  right: 1em;
+  top: 0.75em;
+}
+
+:root[data-theme~="ascii-glass"] table {
+  font-size: 0.95em;
+}
+
+:root[data-theme~="ascii-glass"] :is(th, td) {
+  border: 1px dashed var(--preview-border);
+}
+
+:root[data-theme~="ascii-glass"] th {
+  background: var(--preview-code-bg);
+  border-bottom: 1px solid var(--glass-rule);
+  color: var(--glass-heading);
+  letter-spacing: 0.06em;
+}
+
+:root[data-theme~="ascii-glass"] img {
+  border: 1px solid var(--preview-border);
+  border-radius: 8px;
+}
+
+/* A thematic break is a marching ASCII rule. The pattern repeats every 4 characters
+   ("-=-\xB7" is 4 glyphs) and the animation shifts it by exactly two repeats, so the
+   loop is seamless. */
+:root[data-theme~="ascii-glass"] hr {
+  background: none;
+  border: 0;
+  color: var(--glass-rule);
+  height: 1.7em;
+  margin: 1.6em 0;
+  overflow: hidden;
+  position: relative;
+}
+
+:root[data-theme~="ascii-glass"] hr::before {
+  animation: ascii-glass-march 2.6s linear infinite;
+  content: "-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7-=-\xB7";
+  left: 0;
+  letter-spacing: 0.1em;
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+
+@keyframes ascii-glass-march {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-8ch - 0.8em));
+  }
+}
+
+:root[data-theme~="ascii-glass"] .mdx-component-card {
+  background: var(--preview-stripe);
+  border-style: dashed;
+}
+
+:root[data-theme~="ascii-glass"] :is(.mdx-component-header, .mdx-esm-placeholder) {
+  background: var(--preview-code-bg);
+}
+
+/* Still: the theme's animation is off, or the system asks for reduced motion. */
+:root[data-theme~="still"] h1::after,
+:root[data-theme~="still"] hr::before {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme~="ascii-glass"] h1::after,
+  :root[data-theme~="ascii-glass"] hr::before {
+    animation: none;
   }
 }
 

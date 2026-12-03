@@ -3,6 +3,10 @@ import AppKit
 public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Sendable {
     case standard
     case graphite
+    /// Phosphor terminal colors over a transparent editor background: the App draws its
+    /// animated frosted-glass ASCII backdrop behind the editor
+    /// (`docs/decisions/2026-12-03-ascii-glass-theme.md`).
+    case asciiGlass = "ascii-glass"
 
     public var id: String {
         rawValue
@@ -14,7 +18,16 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
             "Plainsong"
         case .graphite:
             "Graphite"
+        case .asciiGlass:
+            "ASCII Glass"
         }
+    }
+
+    /// The editor paints no background of its own, so whatever the App places behind the
+    /// editor shows through. Only meaningful for a built-in theme: imported themes always
+    /// keep an opaque background slot (the schema requires `background` to be opaque).
+    public var hasClearBackground: Bool {
+        self == .asciiGlass
     }
 }
 
@@ -105,6 +118,8 @@ public struct MarkdownSyntaxTheme {
             standard
         case .graphite:
             graphite
+        case .asciiGlass:
+            asciiGlass
         }
     }
 

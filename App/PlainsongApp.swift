@@ -61,6 +61,7 @@ struct PlainsongApp: App {
             if #available(macOS 27.0, *) { SidebarCommands() }
             InspectorToggleCommands(menuState: inspectorMenuState)
             PlainsongCommands(menuBarState: menuBarState)
+            ThemeCommands(preferences: appState.preferences)
             if let checkForUpdates = updateCenter.checkForUpdatesModel {
                 CommandGroup(after: .appInfo) {
                     CheckForUpdatesButton(model: checkForUpdates)

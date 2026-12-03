@@ -73,6 +73,17 @@ extension PlainsongPreferences {
     /// so the open editor's chrome picks up the built-in colors. Highlight colors follow the
     /// same setting when AppKit resolves them; that path does not rebuild the theme per key.
     func reapplyEditorThemeForAccessibilityChange() {
+        if editorTheme.hasClearBackground, editorThemeIdentifier == editorTheme.rawValue {
+            // The clear background becomes the opaque built-in one under Increase Contrast,
+            // and the chrome resolves it once when the theme is applied.
+            applyEditorThemeSelection(
+                identifier: editorThemeIdentifier,
+                theme: editorTheme,
+                syntaxTheme: .builtIn(editorTheme),
+                notice: editorThemeFallbackNotice
+            )
+            return
+        }
         guard let document = selectedCustomEditorTheme else { return }
         applyEditorThemeSelection(
             identifier: editorThemeIdentifier,
