@@ -113,7 +113,7 @@ blogeditor/
 │   ├── src/pipeline.ts       # unified pipeline (md and mdx variants)
 │   ├── src/styles/           # preview CSS (Apple system palette, Xcode-style syntax colors)
 │   └── test/                 # vitest specs
-└── .github/workflows/ci.yml  # parallel jobs: preview and lint (Linux), packages (swift test), one hosted build plus four XCTest shards; `build-and-test` gate; docs-only PRs skip the test jobs (`changes`)
+└── .github/workflows/ci.yml  # preview, lint, package workspace, appcast, one hosted build and four XCTest shards; docs-only pushes and PRs run `changes` and `build-and-test`
 ```
 
 Build artifacts: `preview-src` builds to `App/Resources/preview/` (`index.html`, `bundle.js`,
@@ -1073,7 +1073,7 @@ make preview-bundle   # build preview-src → App/Resources/preview/ (commit the
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
-make test-packages TEST_PACKAGES_JOBS=3  # build packages one by one, then run the three test lanes at once (CI's setting)
+make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
 cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this separately
 make format           # swiftformat . && swiftlint --fix
@@ -1094,20 +1094,27 @@ make format           # swiftformat . && swiftlint --fix
   those products (`make test-hosted-shard`). A shard that names a class also skips it in
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.
 - Pull requests cancel their older run and run the four shards at once. Every
-  commit on `main` runs in full, never cancelled or queued out, and seeds the caches pull
+  non-documentation push on `main` runs in full, never cancelled or queued out, and seeds the caches pull
   requests restore. At startup `packages`, `hosted-build` and `appcast` can use three
   of the account's five macOS slots. Two full runs starting together can queue then.
   After the build, `main` admits two hosted shards at a time, which can overlap
   `packages`. A dispatch can reproduce this with `main_pacing`, or request one
   shard at a time with `serial_hosted`.
-  A prose-only PR reports the required aggregate check. Other PRs and every main
-  push also run the four Ubuntu CodeQL languages through the CI path classifier.
+  A prose-only PR or main push runs the classifier and required aggregate check.
+  The classifier compares both ends of the entire push. Evidence, the performance
+  log, third-party licenses and build inputs run the full suite, including the
+  four Ubuntu CodeQL languages.
   The macOS appcast self-test runs separately from compilation with the binary
   tools in the locked Sparkle manifest.
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.
-- `make test-packages` builds every package's tests one package at a time
+- CI sets `SHARED_PACKAGE_BUILD=1` to build all six packages' test targets in one
+  Xcode workspace. Three lanes run the resulting bundles with `test-without-building`.
+  Both signed probes link the workspace products. Running WorkspaceKit in a lane
+  satisfies the export probe's filtered XCTest prerequisite. `PACKAGE_TEST_OUTPUT`
+  selects an alternate build directory, e.g. under `/private/tmp`.
+- The default local `make test-packages` builds every package's tests one package at a time
   (`swift build --build-tests`, each build using all cores), then runs the test lanes
   the Makefile lists in `TEST_LANES`, through `Scripts/run-test-lanes.py`, and finally
   runs `test-packages-sandbox` serially. Each lane's `package-test-%` runs

@@ -120,7 +120,8 @@ build: generate
 # `make test` still runs all of them in sequence.
 test: test-packages test-hosted test-preview
 
-# Every package's tests are built one package at a time before any test runs (each
+# CI builds the six packages' tests in one workspace. Local SwiftPM builds run
+# one package at a time before any test runs (each
 # `swift build` already uses all cores, and running three `swift build`s at once hit
 # the same SwiftPM `build-delegate` segfault as `swift test` without `--skip-build`),
 # then the lanes above run side by side (Scripts/run-test-lanes.py; TEST_PACKAGES_JOBS),
@@ -130,7 +131,11 @@ test: test-packages test-hosted test-preview
 # App/Plainsong.entitlements.
 .PHONY: build-package-tests run-package-tests
 build-package-tests: check-test-package-lanes generate
+ifeq ($(SHARED_PACKAGE_BUILD),1)
+	python3 Scripts/ci/package-workspace.py build $(TEST_PACKAGES)
+else
 	python3 Scripts/run-test-lanes.py --jobs 1 $(addprefix package-build-,$(TEST_PACKAGES))
+endif
 
 test-packages: build-package-tests
 	$(MAKE) run-package-tests
@@ -138,7 +143,7 @@ test-packages: build-package-tests
 # Run build-package-tests first to prepare the test binaries and sandbox entitlements.
 run-package-tests:
 	python3 Scripts/run-test-lanes.py --jobs $(TEST_PACKAGES_JOBS) $(addprefix test-packages-lane-,$(TEST_LANES))
-	$(MAKE) test-packages-sandbox SANDBOX_PROBE_ARGS=$(if $(filter WorkspaceKit,$(laned_packages)),--use-tested-workspacekit)
+	$(MAKE) test-packages-sandbox SANDBOX_PROBE_ARGS=$(if $(filter WorkspaceKit,$(laned_packages)),--use-tested-workspacekit) SHARED_PACKAGE_BUILD=$(if $(filter WorkspaceKit,$(laned_packages)),$(SHARED_PACKAGE_BUILD),0)
 
 package-build-%:
 	cd Packages/$* && swift build --build-tests
@@ -148,7 +153,11 @@ package-build-%:
 # Run `make package-build-<name>` first when invoking `package-test-<name>` on its own.
 package-test-%:
 	@echo "==> swift test: $*"
+ifeq ($(SHARED_PACKAGE_BUILD),1)
+	python3 Scripts/ci/package-workspace.py test $*
+else
 	cd Packages/$* && swift test --skip-build
+endif
 
 # One `$(MAKE) <step>` line per step of the lane.
 define newline

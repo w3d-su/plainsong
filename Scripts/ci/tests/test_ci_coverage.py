@@ -34,14 +34,18 @@ class CICoverageTests(unittest.TestCase):
                 git("add", ".")
                 git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-qm", name)
 
-            def classify(event="pull_request"):
+            def classify(event="pull_request", before=""):
                 output = directory / ".git/output"
                 output.write_text("")
-                env = dict(os.environ, GITHUB_EVENT_NAME=event, RUNNER_TEMP=".git", GITHUB_OUTPUT=str(output))
+                head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=directory, text=True).strip()
+                env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_SHA=head, PUSH_BEFORE=before,
+                           RUNNER_TEMP=".git", GITHUB_OUTPUT=str(output))
                 subprocess.run(["bash", "-c", script], cwd=directory, check=True, capture_output=True, env=env)
                 return output.read_text().strip()
 
             git("init", "-q")
+            (directory / "Scripts/ci").mkdir(parents=True)
+            (directory / "Scripts/ci/docs-only.py").write_bytes((ROOT / "Scripts/ci/docs-only.py").read_bytes())
             (directory / "README.md").write_text("first")
             (directory / "docs/guide").mkdir(parents=True)
             commit("base")
@@ -50,8 +54,9 @@ class CICoverageTests(unittest.TestCase):
             (directory / "README.md").write_text("second")
             commit("prose")
             self.assertEqual(classify(), "docs_only=true")
-            for event in ("push", "workflow_dispatch"):
-                self.assertEqual(classify(event), "docs_only=false", event)
+            self.assertEqual(classify("push", "HEAD^1"), "docs_only=true")
+            self.assertEqual(classify("push", "0" * 40), "docs_only=false")
+            self.assertEqual(classify("workflow_dispatch"), "docs_only=false")
             for name in ("LICENSE", "agent.md", "docs/perf-log.md", "docs/evidence/case.md",
                          "docs/ios/evidence/validation/required-hosted-smoke.txt", "docs/perf/data.tsv",
                          "docs/script.py", "App/File.swift"):
@@ -63,6 +68,10 @@ class CICoverageTests(unittest.TestCase):
             git("mv", "App/File.swift", "docs/guide/moved.md")
             commit("rename")
             self.assertEqual(classify(), "docs_only=false")
+            (directory / "README.md").write_text("third")
+            commit("prose after code")
+            self.assertEqual(classify("push", "HEAD^1"), "docs_only=true")
+            self.assertEqual(classify("push", "HEAD~2"), "docs_only=false")
 
     def test_pull_request_ci_runs_tooling_and_bundle_checks(self):
         for command in ("make test-ci-tooling", "make test-ios-tooling", "make check-preview-bundle",

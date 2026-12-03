@@ -2,7 +2,7 @@ name: CodeQL
 
 # Advanced setup, replacing CodeQL default setup
 # (docs/decisions/2026-11-10-codeql-advanced-setup-swift-weekly.md). These four
-# languages need no build and run on Ubuntu from CI for code PRs and every push
+# languages need no build and run on Ubuntu from CI for code PRs and code pushes
 # to main. Swift needs a macOS runner and a traced build, so
 # it has its own weekly workflow (codeql-swift.yml).
 on:

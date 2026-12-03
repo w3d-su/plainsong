@@ -1,9 +1,6 @@
 name: CI
 
-# Every commit on main runs the full suite, without cancellation, and seeds the
-# caches every pull request restores (a pull request can read main's caches but
-# not another pull request's). The changes job classifies pull requests from
-# their complete diff so even a docs-only PR reports the required build-and-test.
+# Main and pull requests classify their complete diff before allocating test runners.
 on:
   pull_request:
   push:
@@ -33,12 +30,12 @@ permissions:
 
 # The suite runs as parallel jobs. The `build-and-test` job at the bottom keeps the
 # check name the main ruleset requires and passes only when every job passed, or
-# when `changes` found a docs-only pull request and the test jobs were skipped.
+# when `changes` found a docs-only diff and the test jobs were skipped.
 # Packages, hosted-build and appcast can occupy three of the account's five macOS
 # slots at startup. Two simultaneous full runs can queue immediately. After the
 # build, main admits two hosted shards and PRs admit four. Swift CodeQL runs weekly.
 jobs:
-  # Docs-only fast path. A pull request counts as docs-only when every path it
+  # Docs-only fast path. A change counts as docs-only when every path it
   # changes is prose. The shipped LICENSE, XcodeGen's agent.md, test manifests,
   # performance log and retained evidence are build or test inputs.
   changes:
@@ -52,42 +49,27 @@ jobs:
       # below reads trees, never file contents, so a sparse checkout (which
       # actions/checkout fetches blobless) skips downloading the repository.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name != 'workflow_dispatch' }}
         with:
           persist-credentials: false
-          fetch-depth: 2
-          sparse-checkout: .github
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+          sparse-checkout: Scripts/ci
 
       - name: Classify changed paths
         id: classify
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             echo "$GITHUB_EVENT_NAME runs the full suite."
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # --no-renames lists a move as a delete plus an add, so every record is
-          # one status and one path and a move's source path is classified too;
-          # -z keeps unusual file names literal.
-          git diff --name-status --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
-          docs_only=true
-          changed=0
-          while IFS= read -r -d '' status && IFS= read -r -d '' path; do
-            changed=$((changed + 1))
-            case "$path" in
-              docs/perf-log.md | docs/evidence/* | docs/ios/evidence/*) verdict="test input" ;;
-              docs/*.md | docs/*.txt | docs/*.pdf | docs/*.png | docs/*.jpg | docs/*.jpeg | docs/*.webp | docs/*.gif) verdict=docs ;;
-              */*) verdict=code ;;
-              README*.md | CLAUDE.md) verdict=docs ;;
-              *) verdict=code ;;
-            esac
-            printf '%s\t%s\t%s\n' "$status" "$verdict" "$path"
-            [ "$verdict" = docs ] || docs_only=false
-          done < "$RUNNER_TEMP/changed-paths"
-          # An empty diff is not evidence of a docs-only change.
-          [ "$changed" -gt 0 ] || docs_only=false
-          echo "$changed changed paths; docs_only=$docs_only"
+          base=HEAD^1
+          if [ "$GITHUB_EVENT_NAME" = push ]; then base="$PUSH_BEFORE"; fi
+          docs_only=$(python3 Scripts/ci/docs-only.py "$base" HEAD)
+          echo "Comparing $base to $GITHUB_SHA, docs_only=$docs_only"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
   codeql:
@@ -218,6 +200,8 @@ jobs:
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-15
     timeout-minutes: 30
+    env:
+      SHARED_PACKAGE_BUILD: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -230,32 +214,17 @@ jobs:
           xcode_build=$(xcodebuild -version | awk '/^Build version / {print $3}')
           echo "xcode=${xcode_build:?missing Xcode build version}" >> "$GITHUB_OUTPUT"
 
-      - name: Restore Swift package builds
+      - name: Restore package workspace checkouts
         id: spm
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: &spm-paths |
-            ~/Library/Caches/org.swift.swiftpm
-            Packages/MarkdownCore/.build
-            Packages/EditorKit/.build
-            Packages/PreviewKit/.build
-            Packages/WorkspaceKit/.build
-            Packages/SyntaxKit/.build
-            Packages/WorkspaceCore/.build
-          key: spm-v4-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved') }}
-          restore-keys: spm-v4-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-
+          path: &spm-paths build/ci-packages/DerivedData/SourcePackages
+          key: spm-workspace-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved', 'Scripts/ci/package-workspace.py') }}
+          restore-keys: spm-workspace-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-
 
       - name: Check preview layering
         run: make check-preview-layering
 
-      # Each `swift build --build-tests` already uses all three cores, so the six
-      # packages build one after another (`--jobs 1`; running three `swift build`s at
-      # once hit the SwiftPM `build-delegate` segfault in run 44056852361). Then the
-      # three test lanes run side by side (Makefile, TEST_LANES;
-      # `swift test --skip-build`), and the sandbox probes run serially after the lanes
-      # finish so their swiftc/swift-build work never runs beside timed package tests.
-      # Running the three test lanes at once cuts about two minutes off the time
-      # `packages` outlasts `hosted (build)` and holds a macOS runner the shards need.
       - name: Build package tests
         run: make build-package-tests
 
@@ -267,11 +236,7 @@ jobs:
       - name: Test iOS tooling
         run: make test-ios-tooling
 
-      - name: Trim compiler indexes before caching
-        if: ${{ github.event_name != 'pull_request' && steps.spm.outputs.cache-hit != 'true' }}
-        run: find Packages -type d -path '*/.build/*/debug/index' -prune -exec du -sh {} \; -exec rm -rf {} +
-
-      - name: Save Swift package builds
+      - name: Save package workspace checkouts
         if: ${{ github.event_name != 'pull_request' && steps.spm.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -497,7 +462,7 @@ jobs:
 
   # Required status check (main ruleset): keep this job id. Any failed or
   # cancelled job above fails it. A skipped job fails it too, unless `changes`
-  # succeeded and reported a docs-only pull request.
+  # succeeded and reported a docs-only diff.
   build-and-test:
     if: ${{ always() }}
     needs: [changes, lint, preview, packages, appcast, hosted-build, hosted]
