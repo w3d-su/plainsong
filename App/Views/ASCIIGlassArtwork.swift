@@ -225,7 +225,7 @@ final class ASCIIGlassArtwork {
         (0 ..< samples).map { sample in
             let phase = Double(sample) / Double(samples)
             let crest = pow(max(0, cos(2 * Double.pi * phase)), 3.5)
-            guard crest >= 0.06 else { return 0 }
+            guard crest >= 0.14 else { return 0 }
             return min(glyphRamp.count - 1, 1 + Int((crest * Double(glyphRamp.count - 2)).rounded()))
         }
     }
@@ -356,11 +356,14 @@ final class ASCIIGlassArtwork {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         let font = NSFont.monospacedSystemFont(ofSize: glyphFontSize * scale, weight: .medium)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor.white,
-        ]
         for (index, glyph) in glyphRamp.enumerated() {
+            // Alpha is baked per glyph: the resting dot whispers while crest glyphs reach
+            // full ink, so the quiet field stays calm and only ripples read as waves.
+            let ink = index == 0 ? 0.2 : min(1, 0.55 + 0.15 * CGFloat(index))
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.white.withAlphaComponent(ink),
+            ]
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: glyph, attributes: attributes))
             let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
             let originX = CGFloat(index) * cellPixels.width + (cellPixels.width - bounds.width) / 2 - bounds.minX

@@ -49,6 +49,7 @@ struct ASCIIGlassSystemSettings: Equatable {
     }
 }
 
+
 @MainActor
 final class ASCIIGlassBackdropView: NSView {
     var prefersAnimation = true {
@@ -68,7 +69,7 @@ final class ASCIIGlassBackdropView: NSView {
     private(set) var motionPolicy = ASCIIGlassMotionPolicy()
     private var systemSettings = ASCIIGlassSystemSettings(reduceMotion: false, lowPowerMode: false, increaseContrast: false)
     private var systemObservers: [ASCIIGlassNotificationToken] = []
-    private var windowObserver: ASCIIGlassNotificationToken?
+    private var windowObservers: [ASCIIGlassNotificationToken] = []
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -129,15 +130,20 @@ final class ASCIIGlassBackdropView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        windowObserver = window.map { window in
-            ASCIIGlassNotificationToken(
-                center: .default,
-                name: NSWindow.didChangeOcclusionStateNotification,
-                object: window
-            ) { [weak self] in
-                self?.updateMotion()
+        windowObservers = window.map { window in
+            let names: [Notification.Name] = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification,
+                NSApplication.didHideNotification,
+                NSApplication.didUnhideNotification,
+            ]
+            return names.map { name in
+                ASCIIGlassNotificationToken(center: .default, name: name) { [weak self] in
+                    self?.updateMotion()
+                }
             }
-        }
+        } ?? []
         needsLayout = true
         updateMotion()
     }
@@ -171,11 +177,14 @@ final class ASCIIGlassBackdropView: NSView {
     }
 
     func updateMotion() {
+        // `isVisible` rather than occlusionState: the render server already throttles
+        // compositing for covered windows, and occlusionState never reports `.visible`
+        // at all on macOS 27 betas, which would freeze the field permanently.
         motionPolicy = ASCIIGlassMotionPolicy(
             prefersAnimation: prefersAnimation,
             reduceMotion: systemSettings.reduceMotion,
             lowPowerMode: systemSettings.lowPowerMode,
-            isWindowVisible: window?.occlusionState.contains(.visible) == true
+            isWindowVisible: window?.isVisible == true
         )
         if motionPolicy.animates {
             artwork.resume()

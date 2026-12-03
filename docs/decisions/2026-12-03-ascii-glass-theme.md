@@ -32,13 +32,19 @@ the render server with zero per-frame main-thread work (§12):
   replicator, with per-instance animation delays forming diagonal ripple waves;
 - glyphs are pre-rendered into a single CGImage atlas (one cell per ramp glyph
   `·:-=+*#%@`) and each replicator cell animates `contentsRect` through the atlas —
-  a sprite-sheet walk, no text layout after setup;
+  a sprite-sheet walk, no text layout after setup. Alpha is baked into the atlas per
+  glyph — the resting dot whispers at low ink while crest glyphs reach full ink — so
+  the quiet field stays calm behind prose and only the ripples read as waves;
 - three aurora blobs (teal/blue/magenta radial gradients) orbit on slow keyframe paths;
 - a soft cloud mask modulates field intensity; a slow scan beam crosses occasionally.
 
 **Motion policy.** `ASCIIGlassMotionPolicy` animates only when the theme's animation
 preference is on, the window is visible, Reduce Motion is off, and Low Power Mode is
-off. When paused, replicator/blob animations are removed, not merely slowed. A
+off. Window visibility is `NSWindow.isVisible`, not `occlusionState`: on macOS 27
+betas `occlusionState` is a constant bit pattern that never includes `.visible` for
+any window (verified with a bare-`NSWindow` harness), so keying off it freezes the
+field forever. `isVisible` is reliable across versions, and the render server already
+throttles compositing for fully covered windows on its own. When paused, replicator/blob animations are removed, not merely slowed. A
 `themeBackgroundAnimationEnabled` preference (default on) is exposed in Settings ›
 Editor and in the Themes menu; it also controls the preview CSS animations through the
 `still` token.

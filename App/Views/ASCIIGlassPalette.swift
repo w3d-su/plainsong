@@ -46,14 +46,14 @@ struct ASCIIGlassPalette {
                 Self.rgb(0xF1E9FF, 0.42),
             ]
             aurora = [
-                Self.rgb(0x00C88F, 0.16),
-                Self.rgb(0x3E78FF, 0.13),
-                Self.rgb(0xE15CC0, 0.10),
+                Self.rgb(0x00C88F, 0.20),
+                Self.rgb(0x3E78FF, 0.16),
+                Self.rgb(0xE15CC0, 0.13),
             ]
             glyphStart = Self.rgb(0x00785A, 1)
             glyphEnd = Self.rgb(0x5B3BC8, 1)
             glyphRowDimming = 0.18
-            fieldOpacity = 0.38
+            fieldOpacity = 0.30
             beam = Self.rgb(0xFFFFFF, 0.28)
             sheenAlpha = 0.16
         }
