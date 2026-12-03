@@ -217,7 +217,7 @@ final class EditorThemeImportTests: XCTestCase {
         XCTAssertTrue(names.contains("Solo"))
         XCTAssertFalse(names.contains("Solo (solo)"))
         let sections = fixture.preferences.editorThemePickerSections
-        XCTAssertEqual(sections.builtIn.map(\.name), ["Plainsong", "Graphite"])
+        XCTAssertEqual(sections.builtIn.map(\.name), ["Plainsong", "Graphite", "ASCII Glass"])
         XCTAssertFalse(sections.builtIn.contains { $0.id == "plainsong-copy" })
         XCTAssertTrue(sections.imported.contains { $0.id == "plainsong-copy" })
         XCTAssertEqual(sections.builtIn + sections.imported, fixture.preferences.editorThemePickerChoices)

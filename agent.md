@@ -800,7 +800,16 @@ attempt without a Decision Log entry.
 
 ## 11. Theming & Settings
 
-- **Editor themes:** two built-ins (`standard`, `graphite`) plus imported color themes.
+- **Editor themes:** three built-ins (`standard`, `graphite`, `ascii-glass`) plus imported
+  color themes. ASCII Glass (`docs/decisions/2026-12-03-ascii-phosphor-glass.md`) is phosphor
+  type on a clear field. `ASCIIGlassBackdrop` sits behind the workspace window: behind-window
+  frosted glass, then an ASCII glyph field, aurora, scanlines, and a beam. Core Animation
+  moves them. It holds a still frame while Animate Background (Themes menu, Settings ›
+  Editor) is off, Reduce Motion or Low Power Mode is on, or the window is hidden. Under
+  Increase Contrast the editor uses an opaque palette and the preview keeps the saved
+  appearance. Otherwise the preview uses `data-theme="ascii-glass"` on a transparent page,
+  the Preview appearance picker is disabled, and export still freezes to light or dark.
+  Imported themes cannot use the id.
   Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
   into the sandbox container at `Application Support/Plainsong/Themes/<id>.json`. No
   bookmark is kept. Re-importing an id asks before replacing that copy. Reveal in Finder
@@ -824,7 +833,7 @@ attempt without a Decision Log entry.
   sanitizer/design exists.
 - **Settings window (SwiftUI `Settings` scene):** General (default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
-  and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
+  and beta updates), Editor (font, size, theme, theme background animation, line numbers, typewriter sync), Preview (theme,
   allow remote images), Files (image-paste asset folder pattern, default extension
   `.md`/`.mdx`). Plainsong > Check for Updates… and those update toggles stay hidden
   while `PLAINSONG_UPDATES_ENABLED` is NO. When updates are enabled, the automatic

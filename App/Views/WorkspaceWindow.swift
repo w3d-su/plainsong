@@ -99,11 +99,19 @@ private struct WorkspaceWindowContent: View {
             } message: {
                 Text(appState.presentedError?.message ?? "")
             }
+            .preferredColorScheme(appState.preferences.showsASCIIGlassBackdrop ? .dark : nil)
+            .background {
+                if appState.preferences.showsASCIIGlassBackdrop {
+                    ASCIIGlassBackdrop(animates: appState.preferences.animatesThemeBackground)
+                        .ignoresSafeArea()
+                }
+            }
             .background(
                 WindowMetadataAccessor(
                     representedURL: appState.shownSession.fileURL,
                     isDocumentEdited: appState.shownSession.isDirty,
                     contentMinWidth: windowMinimum,
+                    showsASCIIGlass: appState.preferences.showsASCIIGlassBackdrop,
                     onWindow: { [inspectorVisibility, hostWindow, appState, isSidebarHidden, ownerClaimToken] window in
                         inspectorVisibility.attach(to: window)
                         hostWindow.window = window

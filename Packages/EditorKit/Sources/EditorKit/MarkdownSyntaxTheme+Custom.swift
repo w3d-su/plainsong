@@ -135,8 +135,27 @@ enum EditorSyntaxThemeChrome {
         font: NSFont,
         to textView: MarkdownSTTextView
     ) {
+        // STTextView is an NSView. A clear backgroundColor paints the layer clear so the
+        // glass backdrop shows through. The clip view otherwise keeps an opaque fill.
+        let revealsBackdrop = theme.backgroundColor.alphaComponent < 0.99
+        if revealsBackdrop {
+            textView.wantsLayer = true
+        }
         if textView.backgroundColor != theme.backgroundColor {
             textView.backgroundColor = theme.backgroundColor
+        } else if revealsBackdrop {
+            textView.layer?.backgroundColor = NSColor.clear.cgColor
+        }
+        if revealsBackdrop {
+            textView.layer?.isOpaque = false
+        }
+        if let clipView = textView.enclosingScrollView?.contentView as? NSClipView {
+            clipView.drawsBackground = !revealsBackdrop
+            clipView.backgroundColor = revealsBackdrop ? .clear : .textBackgroundColor
+            if revealsBackdrop {
+                clipView.layer?.isOpaque = false
+                clipView.layer?.backgroundColor = NSColor.clear.cgColor
+            }
         }
         if textView.insertionPointColor != theme.caretColor {
             textView.insertionPointColor = theme.caretColor

@@ -59,6 +59,8 @@ final class PlainsongPreferences: ObservableObject {
     @Published private(set) var importedEditorThemes: [CustomThemeDocument]
     @Published private(set) var resolvedEditorSyntaxTheme: MarkdownSyntaxTheme
     @Published private(set) var editorThemeFallbackNotice: String?
+    @Published var editorIncreaseContrast: Bool
+    @Published var animatesThemeBackground: Bool
     @Published private(set) var previewTheme: PreviewTheme
     @Published private(set) var allowsRemoteImages: Bool
     @Published private(set) var experimentalWYSIWYGEnabled: Bool
@@ -80,20 +82,24 @@ final class PlainsongPreferences: ObservableObject {
     ) {
         self.userDefaults = userDefaults
         self.editorThemeLibrary = editorThemeLibrary
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        MarkdownSyntaxTheme.noteAccessibilityIncreaseContrast(increaseContrast)
+        editorIncreaseContrast = increaseContrast
+        animatesThemeBackground = userDefaults.object(forKey: Keys.animatesThemeBackground) as? Bool ?? true
         confirmEditorThemeReplacement = { identifier, name in
             CustomThemeReplacePrompt.confirm(identifier: identifier, name: name)
         }
         revealEditorThemeFile = { url in
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
-        defaultFolderURL = Self.resolveDefaultFolderURL(from: userDefaults)
-        autosaveIntervalSeconds = Self.clampedAutosaveInterval(
+        defaultFolderURL = resolveDefaultFolderURL(from: userDefaults)
+        autosaveIntervalSeconds = clampedAutosaveInterval(
             userDefaults.object(forKey: Keys.autosaveIntervalSeconds) as? Double
                 ?? Self.defaultAutosaveIntervalSeconds
         )
         editorFontName = userDefaults.string(forKey: Keys.editorFontName)
             ?? MarkdownSyntaxHighlighter.systemMonospacedFontName
-        editorFontSize = Self.clampedEditorFontSize(
+        editorFontSize = clampedEditorFontSize(
             userDefaults.object(forKey: Keys.editorFontSize) as? Double
                 ?? Double(MarkdownSyntaxHighlighter.defaultFont.pointSize)
         )
@@ -112,7 +118,7 @@ final class PlainsongPreferences: ObservableObject {
             .flatMap(PreviewTheme.init(rawValue:)) ?? .system
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
         experimentalWYSIWYGEnabled = userDefaults.object(forKey: Keys.experimentalWYSIWYGEnabled) as? Bool ?? false
-        assetFolderRelativePath = Self.normalizedAssetFolder(
+        assetFolderRelativePath = normalizedAssetFolder(
             userDefaults.string(forKey: Keys.assetFolderRelativePath)
                 ?? Self.defaultAssetFolderRelativePath
         )
@@ -151,7 +157,7 @@ final class PlainsongPreferences: ObservableObject {
     }
 
     func setAutosaveIntervalSeconds(_ seconds: Double) {
-        let clamped = Self.clampedAutosaveInterval(seconds)
+        let clamped = clampedAutosaveInterval(seconds)
         guard autosaveIntervalSeconds != clamped else { return }
 
         autosaveIntervalSeconds = clamped
@@ -170,7 +176,7 @@ final class PlainsongPreferences: ObservableObject {
     }
 
     func setEditorFontSize(_ fontSize: Double) {
-        let clamped = Self.clampedEditorFontSize(fontSize)
+        let clamped = clampedEditorFontSize(fontSize)
         guard editorFontSize != clamped else { return }
 
         editorFontSize = clamped
@@ -252,7 +258,7 @@ final class PlainsongPreferences: ObservableObject {
     }
 
     func setAssetFolderRelativePath(_ path: String) {
-        let normalized = Self.normalizedAssetFolder(path)
+        let normalized = normalizedAssetFolder(path)
         guard assetFolderRelativePath != normalized else { return }
 
         assetFolderRelativePath = normalized
@@ -272,33 +278,6 @@ final class PlainsongPreferences: ObservableObject {
         onChange?()
     }
 
-    private static func clampedAutosaveInterval(_ seconds: Double) -> Double {
-        min(max(seconds, minimumAutosaveIntervalSeconds), maximumAutosaveIntervalSeconds)
-    }
-
-    private static func clampedEditorFontSize(_ size: Double) -> Double {
-        min(max(size, minimumEditorFontSize), maximumEditorFontSize)
-    }
-
-    private static func normalizedAssetFolder(_ path: String) -> String {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? defaultAssetFolderRelativePath : trimmed
-    }
-
-    private static func resolveDefaultFolderURL(from userDefaults: UserDefaults) -> URL? {
-        guard let bookmarkData = userDefaults.data(forKey: Keys.defaultFolderBookmarkData) else {
-            return nil
-        }
-
-        var isStale = false
-        return try? URL(
-            resolvingBookmarkData: bookmarkData,
-            options: [.withSecurityScope],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ).standardizedFileURL
-    }
-
     enum Keys {
         static let defaultFolderBookmarkData = "Plainsong.settings.defaultFolderBookmark"
         static let autosaveIntervalSeconds = "Plainsong.settings.autosaveIntervalSeconds"
@@ -307,10 +286,45 @@ final class PlainsongPreferences: ObservableObject {
         static let showsLineNumbers = "Plainsong.settings.showsLineNumbers"
         static let typewriterSyncEnabled = "Plainsong.settings.typewriterSyncEnabled"
         static let editorTheme = "Plainsong.settings.editorTheme"
+        static let animatesThemeBackground = "Plainsong.settings.animatesThemeBackground"
         static let previewTheme = "Plainsong.settings.previewTheme"
         static let allowsRemoteImages = "Plainsong.settings.allowsRemoteImages"
         static let experimentalWYSIWYGEnabled = "Plainsong.settings.experimentalWYSIWYGEnabled"
         static let assetFolderRelativePath = "Plainsong.settings.assetFolderRelativePath"
         static let defaultFileExtension = "Plainsong.settings.defaultFileExtension"
     }
+}
+
+@MainActor
+private func clampedAutosaveInterval(_ seconds: Double) -> Double {
+    min(
+        max(seconds, PlainsongPreferences.minimumAutosaveIntervalSeconds),
+        PlainsongPreferences.maximumAutosaveIntervalSeconds
+    )
+}
+
+@MainActor
+private func clampedEditorFontSize(_ size: Double) -> Double {
+    min(max(size, PlainsongPreferences.minimumEditorFontSize), PlainsongPreferences.maximumEditorFontSize)
+}
+
+@MainActor
+private func normalizedAssetFolder(_ path: String) -> String {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? PlainsongPreferences.defaultAssetFolderRelativePath : trimmed
+}
+
+@MainActor
+private func resolveDefaultFolderURL(from userDefaults: UserDefaults) -> URL? {
+    guard let bookmarkData = userDefaults.data(forKey: PlainsongPreferences.Keys.defaultFolderBookmarkData) else {
+        return nil
+    }
+
+    var isStale = false
+    return try? URL(
+        resolvingBookmarkData: bookmarkData,
+        options: [.withSecurityScope],
+        relativeTo: nil,
+        bookmarkDataIsStale: &isStale
+    ).standardizedFileURL
 }

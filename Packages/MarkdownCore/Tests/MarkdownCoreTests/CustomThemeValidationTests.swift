@@ -135,6 +135,11 @@ final class CustomThemeValidationTests: XCTestCase {
                 payload: base(id: "graphite"),
                 expected: .reservedIdentifier("graphite")
             ),
+            Rejection(
+                label: "ascii glass id",
+                payload: base(id: "ascii-glass"),
+                expected: .reservedIdentifier("ascii-glass")
+            ),
             Rejection(label: "empty name", payload: base(name: ""), expected: .name),
             Rejection(label: "blank name", payload: base(name: " \n\t"), expected: .name),
             Rejection(label: "control name", payload: base(name: "Ink\u{0007}"), expected: .name),

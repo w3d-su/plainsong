@@ -247,7 +247,7 @@ private struct EditorSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 468)
+        .frame(height: 540)
     }
 }
 
@@ -265,6 +265,16 @@ private struct PreviewSettingsPane: View {
                         Text(theme.displayName).tag(theme)
                     }
                 }
+                .disabled(preferences.showsASCIIGlassBackdrop)
+            } footer: {
+                if preferences.showsASCIIGlassBackdrop {
+                    SettingsFooter(
+                        """
+                        ASCII Glass draws the preview on the same phosphor field. \
+                        Appearance applies again with another editor theme.
+                        """
+                    )
+                }
             }
 
             Section {
@@ -279,7 +289,7 @@ private struct PreviewSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 196)
+        .frame(height: 240)
     }
 }
 

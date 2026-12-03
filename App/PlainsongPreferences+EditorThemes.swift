@@ -9,6 +9,31 @@ struct EditorThemeChoice: Identifiable, Equatable {
 }
 
 extension PlainsongPreferences {
+    /// ASCII Glass paints the preview on the same field. Increase Contrast keeps the
+    /// user's light, dark, or system preview, on the opaque editor palette.
+    var showsASCIIGlassBackdrop: Bool {
+        editorTheme == .asciiGlass && !editorIncreaseContrast
+    }
+
+    var previewDocumentTheme: String {
+        showsASCIIGlassBackdrop ? MarkdownEditorTheme.asciiGlass.rawValue : previewTheme.rawValue
+    }
+
+    /// Returns false when the value is unchanged so a contrast notification does not
+    /// rebuild the theme.
+    func storeEditorIncreaseContrast(_ increaseContrast: Bool) -> Bool {
+        guard editorIncreaseContrast != increaseContrast else { return false }
+        editorIncreaseContrast = increaseContrast
+        return true
+    }
+
+    func setAnimatesThemeBackground(_ isEnabled: Bool) {
+        guard animatesThemeBackground != isEnabled else { return }
+        animatesThemeBackground = isEnabled
+        userDefaults.set(isEnabled, forKey: Keys.animatesThemeBackground)
+        notifyDidChange()
+    }
+
     func selectEditorTheme(identifier: String) {
         if let builtIn = MarkdownEditorTheme(rawValue: identifier) {
             setEditorTheme(builtIn)
@@ -73,11 +98,29 @@ extension PlainsongPreferences {
     /// so the open editor's chrome picks up the built-in colors. Highlight colors follow the
     /// same setting when AppKit resolves them; that path does not rebuild the theme per key.
     func reapplyEditorThemeForAccessibilityChange() {
-        guard let document = selectedCustomEditorTheme else { return }
+        applyAccessibilityIncreaseContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+    }
+
+    func applyAccessibilityIncreaseContrast(_ increaseContrast: Bool) {
+        MarkdownSyntaxTheme.noteAccessibilityIncreaseContrast(increaseContrast)
+        guard storeEditorIncreaseContrast(increaseContrast) else { return }
+        if let document = selectedCustomEditorTheme {
+            applyEditorThemeSelection(
+                identifier: editorThemeIdentifier,
+                theme: .standard,
+                syntaxTheme: MarkdownSyntaxTheme.resolving(document),
+                notice: editorThemeFallbackNotice
+            )
+            return
+        }
+        guard editorTheme == .asciiGlass else {
+            notifyDidChange()
+            return
+        }
         applyEditorThemeSelection(
-            identifier: editorThemeIdentifier,
-            theme: .standard,
-            syntaxTheme: MarkdownSyntaxTheme.resolving(document),
+            identifier: editorTheme.rawValue,
+            theme: editorTheme,
+            syntaxTheme: .builtIn(editorTheme),
             notice: editorThemeFallbackNotice
         )
     }

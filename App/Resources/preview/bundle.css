@@ -436,8 +436,81 @@ input[type="checkbox"] {
   white-space: pre-wrap;
 }
 
+/* Phosphor on a clear page. The native backdrop supplies the glass and the motion. */
+:root[data-theme="ascii-glass"] {
+  color-scheme: dark;
+  background: transparent;
+  --preview-bg: transparent;
+  --preview-fg: #d8ffe8;
+  --preview-muted: #7d9e8c;
+  --preview-border: rgba(140, 255, 206, 0.32);
+  --preview-separator: rgba(140, 255, 206, 0.16);
+  --preview-code-bg: rgba(6, 28, 20, 0.62);
+  --preview-stripe: rgba(125, 255, 179, 0.06);
+  --preview-accent: #8dffa8;
+  --preview-caution-bg: rgba(48, 36, 0, 0.78);
+  --preview-caution-border: rgba(214, 176, 64, 0.75);
+  --preview-caution-fg: #ffe7a3;
+  --hl-keyword: #7dffb3;
+  --hl-string: #e7ff8a;
+  --hl-number: #9fd4ff;
+  --hl-comment: #6f8f7e;
+  --hl-type: #c6f7ff;
+  --hl-function: #b6ff7a;
+  --hl-declaration: #7ee0ff;
+  --hl-attribute: #e6c36a;
+  --hl-preprocessor: #ffb37a;
+  --hl-link: #9ad7ff;
+  --hl-addition-bg: rgba(125, 255, 179, 0.16);
+  --hl-deletion-bg: rgba(255, 120, 120, 0.16);
+}
+
+:root[data-theme="ascii-glass"] body {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(180, 255, 214, 0.06),
+      transparent 16%,
+      transparent 84%,
+      rgba(0, 0, 0, 0.2)
+    ),
+    transparent;
+  text-shadow: 0 0 14px rgba(125, 255, 179, 0.16);
+}
+
+:root[data-theme="ascii-glass"] #preview-root {
+  background: rgba(4, 16, 12, 0.34);
+  border: 1px solid rgba(150, 255, 206, 0.18);
+  border-radius: 18px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 20px 48px rgba(0, 0, 0, 0.18);
+  margin: 22px auto 36px;
+}
+
+:root[data-theme="ascii-glass"] h1,
+:root[data-theme="ascii-glass"] h2,
+:root[data-theme="ascii-glass"] h3 {
+  color: #f4fff8;
+  letter-spacing: -0.02em;
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme="ascii-glass"] {
+    --preview-bg: #03140c;
+    --preview-fg: #f3fff7;
+    --preview-code-bg: #062016;
+    background: #03140c;
+  }
+
+  :root[data-theme="ascii-glass"] body {
+    background: #03140c;
+    text-shadow: none;
+  }
+}
+
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme="light"]):not([data-theme="ascii-glass"]) {
     --preview-bg: #1e1e1e;
     --preview-fg: #e3e3e5;
     --preview-muted: #98989d;

@@ -24,6 +24,7 @@ import { LazyMermaid, loadMermaidScript } from "./mermaid-loader";
 import { MermaidRenderCoordinator } from "./mermaid-renderer";
 import { mdxErrorDetails } from "./mdx-error";
 import { PreviewMathSlots } from "./math-fragments";
+import { mermaidAppearanceForPreviewTheme } from "./preview-theme";
 import { PreviewScrollIndex } from "./scroll-index";
 import { type MarkdownDOMSegment, type PreviewRender, SegmentedRenderer } from "./segmented-render";
 
@@ -382,6 +383,6 @@ function requirePreviewRoot(): HTMLElement {
 function initializeMermaid(theme: string): boolean {
   // "system" (the default) follows the appearance, as the stylesheet does.
   return mermaidRenderer.initializeTheme(
-    theme === "dark" || theme === "light" ? theme : systemColorScheme.matches ? "dark" : "light",
+    mermaidAppearanceForPreviewTheme(theme, systemColorScheme.matches),
   );
 }

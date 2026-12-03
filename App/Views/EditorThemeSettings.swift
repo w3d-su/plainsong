@@ -25,6 +25,14 @@ struct EditorThemeSettings: View {
             }
         }
 
+        Toggle(isOn: Binding(
+            get: { preferences.animatesThemeBackground },
+            set: { preferences.setAnimatesThemeBackground($0) }
+        )) {
+            Text("Animate background")
+            Text("Moves the ASCII Glass field. Reduce Motion, Low Power Mode, and a hidden window hold a still frame.")
+        }
+
         HStack {
             Button("Import Theme…") {
                 importTheme()
@@ -41,6 +49,17 @@ struct EditorThemeSettings: View {
     }
 
     private func importTheme() {
+        EditorThemeFileActions.importTheme(into: preferences)
+    }
+
+    private func removeSelectedTheme() {
+        EditorThemeFileActions.removeSelectedTheme(from: preferences)
+    }
+}
+
+@MainActor
+enum EditorThemeFileActions {
+    static func importTheme(into preferences: PlainsongPreferences) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -55,7 +74,7 @@ struct EditorThemeSettings: View {
         }
     }
 
-    private func removeSelectedTheme() {
+    static func removeSelectedTheme(from preferences: PlainsongPreferences) {
         do {
             _ = try preferences.removeSelectedEditorTheme()
         } catch {

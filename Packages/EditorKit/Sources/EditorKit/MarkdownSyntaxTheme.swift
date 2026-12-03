@@ -3,6 +3,7 @@ import AppKit
 public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Sendable {
     case standard
     case graphite
+    case asciiGlass = "ascii-glass"
 
     public var id: String {
         rawValue
@@ -14,6 +15,8 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
             "Plainsong"
         case .graphite:
             "Graphite"
+        case .asciiGlass:
+            "ASCII Glass"
         }
     }
 }
@@ -105,7 +108,65 @@ public struct MarkdownSyntaxTheme {
             standard
         case .graphite:
             graphite
+        case .asciiGlass:
+            asciiGlass
         }
+    }
+
+    /// Phosphor on a clear field so the window's glass backdrop shows through.
+    /// Increase Contrast swaps in an opaque palette; the provider reads the same
+    /// flag the custom-theme colors use, and does not call `NSWorkspace`.
+    public static var asciiGlass: MarkdownSyntaxTheme {
+        if EditorThemeDynamicColor.increaseContrast.withLock({ $0 }) {
+            return asciiGlassIncreasedContrast
+        }
+        return asciiGlassField
+    }
+
+    private static var asciiGlassField: MarkdownSyntaxTheme {
+        MarkdownSyntaxTheme(
+            textColor: phosphor(0.847, 1, 0.910),
+            mutedColor: phosphor(0.490, 0.620, 0.549),
+            headingColor: phosphor(0.925, 1, 0.953),
+            linkColor: phosphor(0.604, 0.843, 1),
+            codeColor: phosphor(0.902, 1, 0.541),
+            codeBackgroundColor: phosphor(0.031, 0.110, 0.078, 0.45),
+            frontmatterColor: phosphor(0.494, 0.878, 1),
+            frontmatterBackgroundColor: phosphor(0.031, 0.090, 0.078, 0.40),
+            listMarkerColor: phosphor(0.714, 1, 0.478),
+            tsxKeywordColor: phosphor(0.490, 1, 0.702),
+            tsxStringColor: phosphor(0.906, 1, 0.541),
+            tsxTagColor: phosphor(0.776, 0.969, 1),
+            tsxAttributeColor: phosphor(0.902, 0.765, 0.416),
+            tsxPunctuationColor: phosphor(0.490, 0.620, 0.549),
+            backgroundColor: phosphor(0, 0, 0, 0),
+            selectionColor: phosphor(0.490, 1, 0.702, 0.28),
+            caretColor: phosphor(0.780, 1, 0.886),
+            gutterBackgroundColor: phosphor(0, 0, 0, 0)
+        )
+    }
+
+    private static var asciiGlassIncreasedContrast: MarkdownSyntaxTheme {
+        MarkdownSyntaxTheme(
+            textColor: phosphor(0.953, 1, 0.969),
+            mutedColor: phosphor(0.760, 0.910, 0.820),
+            headingColor: phosphor(1, 1, 1),
+            linkColor: phosphor(0.720, 0.910, 1),
+            codeColor: phosphor(0.950, 1, 0.620),
+            codeBackgroundColor: phosphor(0.024, 0.125, 0.086),
+            frontmatterColor: phosphor(0.620, 0.930, 1),
+            frontmatterBackgroundColor: phosphor(0.020, 0.090, 0.070),
+            listMarkerColor: phosphor(0.800, 1, 0.560),
+            tsxKeywordColor: phosphor(0.620, 1, 0.780),
+            tsxStringColor: phosphor(0.950, 1, 0.620),
+            tsxTagColor: phosphor(0.850, 0.980, 1),
+            tsxAttributeColor: phosphor(0.980, 0.840, 0.500),
+            tsxPunctuationColor: phosphor(0.760, 0.910, 0.820),
+            backgroundColor: phosphor(0.012, 0.078, 0.047),
+            selectionColor: phosphor(0.490, 1, 0.702, 0.45),
+            caretColor: phosphor(0.900, 1, 0.940),
+            gutterBackgroundColor: phosphor(0.012, 0.078, 0.047)
+        )
     }
 
     public static var graphite: MarkdownSyntaxTheme {
@@ -126,4 +187,8 @@ public struct MarkdownSyntaxTheme {
             tsxPunctuationColor: .secondaryLabelColor
         )
     }
+}
+
+private func phosphor(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {
+    NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
 }

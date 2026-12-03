@@ -40,10 +40,29 @@ final class MarkdownEditorViewTests: XCTestCase {
     }
 
     func testBuiltInEditorThemesAreAvailable() {
-        XCTAssertEqual(MarkdownEditorTheme.allCases.map(\.displayName), ["Plainsong", "Graphite"])
+        XCTAssertEqual(
+            MarkdownEditorTheme.allCases.map(\.displayName),
+            ["Plainsong", "Graphite", "ASCII Glass"]
+        )
 
         let graphite = MarkdownSyntaxTheme.builtIn(.graphite)
         XCTAssertNotEqual(graphite.listMarkerColor, MarkdownSyntaxTheme.standard.listMarkerColor)
+    }
+
+    func testASCIIGlassFieldIsClearUntilIncreaseContrast() {
+        MarkdownSyntaxTheme.noteAccessibilityIncreaseContrast(false)
+        defer { MarkdownSyntaxTheme.noteAccessibilityIncreaseContrast(false) }
+
+        let field = MarkdownSyntaxTheme.builtIn(.asciiGlass)
+        XCTAssertLessThan(field.backgroundColor.alphaComponent, 0.05)
+        XCTAssertEqual(field.gutterBackgroundColor?.alphaComponent ?? 1, 0, accuracy: 0.01)
+        XCTAssertGreaterThan(field.textColor.alphaComponent, 0.95)
+        XCTAssertNotEqual(field.linkColor, MarkdownSyntaxTheme.standard.linkColor)
+
+        MarkdownSyntaxTheme.noteAccessibilityIncreaseContrast(true)
+        let contrast = MarkdownSyntaxTheme.builtIn(.asciiGlass)
+        XCTAssertEqual(contrast.backgroundColor.alphaComponent, 1, accuracy: 0.01)
+        XCTAssertGreaterThan(contrast.backgroundColor.alphaComponent, field.backgroundColor.alphaComponent)
     }
 
     func testHighlightSchedulingDebouncesAndDropsStaleRevisions() async {
