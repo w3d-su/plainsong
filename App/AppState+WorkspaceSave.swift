@@ -84,7 +84,7 @@ extension AppState {
         session: DocumentSession,
         context writeContext: ManagedSessionWriteContext
     ) throws {
-        let sessionIdentity = writeContext.sessionIdentity
+        let sessionIdentity = ObjectIdentifier(session)
         let destination = writeContext.location.fileURL
         let cleanupResult: WorkspaceDurableFileWrite?
         let textDigest: String
