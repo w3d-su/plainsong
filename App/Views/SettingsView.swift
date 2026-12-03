@@ -211,6 +211,12 @@ private struct EditorSettingsPane: View {
 
                 EditorThemeSettings(preferences: preferences)
 
+                Toggle("Animate theme background", isOn: Binding(
+                    get: { preferences.editorThemeBackgroundAnimationEnabled },
+                    set: { preferences.setEditorThemeBackgroundAnimationEnabled($0) }
+                ))
+                .disabled(!preferences.editorTheme.usesAnimatedBackdrop)
+
                 Toggle("Show line numbers", isOn: Binding(
                     get: { preferences.showsLineNumbers },
                     set: { preferences.setShowsLineNumbers($0) }

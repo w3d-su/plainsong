@@ -217,7 +217,7 @@ final class EditorThemeImportTests: XCTestCase {
         XCTAssertTrue(names.contains("Solo"))
         XCTAssertFalse(names.contains("Solo (solo)"))
         let sections = fixture.preferences.editorThemePickerSections
-        XCTAssertEqual(sections.builtIn.map(\.name), ["Plainsong", "Graphite"])
+        XCTAssertEqual(sections.builtIn.map(\.name), ["Plainsong", "Graphite", "Frost Glass"])
         XCTAssertFalse(sections.builtIn.contains { $0.id == "plainsong-copy" })
         XCTAssertTrue(sections.imported.contains { $0.id == "plainsong-copy" })
         XCTAssertEqual(sections.builtIn + sections.imported, fixture.preferences.editorThemePickerChoices)
@@ -243,8 +243,18 @@ final class EditorThemeImportTests: XCTestCase {
 
         func write(_ name: String, _ data: Data) -> URL {
             let url = directory.deletingLastPathComponent().appendingPathComponent(name)
-            try! data.write(to: url)
+            do {
+                try data.write(to: url)
+            } catch {
+                IssueRecordingError.record(error)
+            }
             return url
         }
+    }
+}
+
+private enum IssueRecordingError {
+    static func record(_ error: Error) {
+        XCTFail("Unexpected theme fixture write error: \(error)")
     }
 }

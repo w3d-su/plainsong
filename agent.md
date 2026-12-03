@@ -800,8 +800,8 @@ attempt without a Decision Log entry.
 
 ## 11. Theming & Settings
 
-- **Editor themes:** two built-ins (`standard`, `graphite`) plus imported color themes.
-  Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
+- **Editor themes:** three built-ins (`standard`, `graphite`, `frost-glass`) plus imported
+  color themes. Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
   into the sandbox container at `Application Support/Plainsong/Themes/<id>.json`. No
   bookmark is kept. Re-importing an id asks before replacing that copy. Reveal in Finder
   and Remove act on the copy; Remove moves it to the Trash. Schema v1 is colors only
@@ -819,14 +819,21 @@ attempt without a Decision Log entry.
   CSS, and Mermaid colors from tokens stay deferred. The design is
   `docs/custom-themes-design.md`; preview tokens in the same file are validated and
   stored but not applied until the `setThemeTokens` bridge.
+- **Frost Glass** (`frost-glass`, built-in; `docs/decisions/2026-12-03-frost-glass-theme.md`):
+  icy colors over a clear editor background. The App layer draws a system frosted material
+  behind the document plus drifting ASCII, aurora, scanline, and beam layers with Core
+  Animation alone (no timer, display link, or per-frame main-thread work). Settings › Editor
+  controls Animate theme background. It pauses for Reduce Motion, Increase Contrast, Low
+  Power Mode, and window occlusion; Increase Contrast removes decoration and uses the
+  standard opaque editor palette. Imported themes cannot use the id.
 - **Preview themes:** bundled CSS variables for system/light/dark preview themes, paired
   with the editor settings bridge. User CSS overrides are deferred until a separate
   sanitizer/design exists.
 - **Settings window (SwiftUI `Settings` scene):** General (default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
-  and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
-  allow remote images), Files (image-paste asset folder pattern, default extension
-  `.md`/`.mdx`). Plainsong > Check for Updates… and those update toggles stay hidden
+  and beta updates), Editor (font, size, theme, theme background animation, line
+  numbers, typewriter sync), Preview (theme, allow remote images), Files (image-paste
+  asset folder pattern, default extension `.md`/`.mdx`). Plainsong > Check for Updates… and those update toggles stay hidden
   while `PLAINSONG_UPDATES_ENABLED` is NO. When updates are enabled, the automatic
   download toggle is disabled, and that preference is turned off, while automatic
   checks are off.

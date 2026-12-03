@@ -125,15 +125,12 @@ final class CustomThemeValidationTests: XCTestCase {
 
     private func colorRejections() -> [Rejection] {
         [
+            Rejection(label: "standard id", payload: base(id: "standard"), expected: .reservedIdentifier("standard")),
+            Rejection(label: "graphite id", payload: base(id: "graphite"), expected: .reservedIdentifier("graphite")),
             Rejection(
-                label: "standard id",
-                payload: base(id: "standard"),
-                expected: .reservedIdentifier("standard")
-            ),
-            Rejection(
-                label: "graphite id",
-                payload: base(id: "graphite"),
-                expected: .reservedIdentifier("graphite")
+                label: "frost-glass id",
+                payload: base(id: "frost-glass"),
+                expected: .reservedIdentifier("frost-glass")
             ),
             Rejection(label: "empty name", payload: base(name: ""), expected: .name),
             Rejection(label: "blank name", payload: base(name: " \n\t"), expected: .name),

@@ -159,6 +159,14 @@ private struct DocumentEditor: View {
         .onChange(of: appState.preferences.typewriterSyncEnabled) { _, isEnabled in
             scrollCoordinator.setEditorScrollForwardingEnabled(isPreviewVisible && isEnabled)
         }
+        .background {
+            if appState.preferences.editorTheme.usesAnimatedBackdrop {
+                FrostGlassBackdropView(
+                    isAnimationEnabled: appState.preferences.editorThemeBackgroundAnimationEnabled
+                )
+                .ignoresSafeArea()
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

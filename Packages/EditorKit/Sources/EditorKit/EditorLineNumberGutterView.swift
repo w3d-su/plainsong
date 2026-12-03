@@ -177,8 +177,11 @@ final class EditorLineNumberGutterView: NSView {
         let dirtyRect = dirtyRect.intersection(bounds)
         guard !dirtyRect.isEmpty else { return }
 
-        if let backgroundColor = style.backgroundColor ?? textView.backgroundColor {
-            backgroundColor.setFill()
+        // A clear editor background (frost-glass) means the backdrop shows through the
+        // gutter too: skip the fill entirely instead of painting transparent black.
+        let fillColor = style.backgroundColor ?? textView.backgroundColor
+        if let fillColor, fillColor.alphaComponent > 0 {
+            fillColor.setFill()
             dirtyRect.fill()
         }
 

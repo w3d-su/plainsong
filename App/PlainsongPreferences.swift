@@ -56,6 +56,7 @@ final class PlainsongPreferences: ObservableObject {
     @Published private(set) var typewriterSyncEnabled: Bool
     @Published private(set) var editorTheme: MarkdownEditorTheme
     @Published private(set) var editorThemeIdentifier: String
+    @Published private(set) var editorThemeBackgroundAnimationEnabled: Bool
     @Published private(set) var importedEditorThemes: [CustomThemeDocument]
     @Published private(set) var resolvedEditorSyntaxTheme: MarkdownSyntaxTheme
     @Published private(set) var editorThemeFallbackNotice: String?
@@ -106,6 +107,8 @@ final class PlainsongPreferences: ObservableObject {
         importedEditorThemes = storedTheme.themes
         editorThemeIdentifier = storedTheme.identifier
         editorTheme = storedTheme.theme
+        editorThemeBackgroundAnimationEnabled = userDefaults.object(forKey: Keys.editorThemeBackgroundAnimation)
+            as? Bool ?? true
         resolvedEditorSyntaxTheme = storedTheme.syntaxTheme
         editorThemeFallbackNotice = storedTheme.notice
         previewTheme = userDefaults.string(forKey: Keys.previewTheme)
@@ -202,6 +205,14 @@ final class PlainsongPreferences: ObservableObject {
             syntaxTheme: .builtIn(theme),
             notice: nil
         )
+    }
+
+    func setEditorThemeBackgroundAnimationEnabled(_ isEnabled: Bool) {
+        guard editorThemeBackgroundAnimationEnabled != isEnabled else { return }
+
+        editorThemeBackgroundAnimationEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Keys.editorThemeBackgroundAnimation)
+        notifyDidChange()
     }
 
     func applyEditorThemeSelection(
@@ -307,6 +318,7 @@ final class PlainsongPreferences: ObservableObject {
         static let showsLineNumbers = "Plainsong.settings.showsLineNumbers"
         static let typewriterSyncEnabled = "Plainsong.settings.typewriterSyncEnabled"
         static let editorTheme = "Plainsong.settings.editorTheme"
+        static let editorThemeBackgroundAnimation = "Plainsong.settings.editorThemeBackgroundAnimation"
         static let previewTheme = "Plainsong.settings.previewTheme"
         static let allowsRemoteImages = "Plainsong.settings.allowsRemoteImages"
         static let experimentalWYSIWYGEnabled = "Plainsong.settings.experimentalWYSIWYGEnabled"
