@@ -65,23 +65,38 @@ final class AppAppearanceTests: XCTestCase {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         let view = try XCTUnwrap(viewMenu())
+        view.update()
         let titles = view.items.map(\.title)
         let search = try XCTUnwrap(titles.firstIndex(of: "Toggle Workspace Search"), "\(titles)")
         let appearanceIndex = try XCTUnwrap(titles.firstIndex(of: "Appearance"), "\(titles)")
         XCTAssertLessThan(search, appearanceIndex)
         XCTAssertEqual(titles.firstIndex(of: "Editor Theme"), appearanceIndex + 1)
 
-        let appearance = try XCTUnwrap(view.items[appearanceIndex].submenu)
-        let appearanceChoices = appearance.items.filter { !$0.isSeparatorItem && !$0.isSectionHeader }
+        // Neither submenu depends on a document, so both stay enabled whatever is open.
+        let appearanceItem = view.items[appearanceIndex]
+        let appearanceChoices = try choices(in: appearanceItem)
         XCTAssertEqual(appearanceChoices.map(\.title), ["System", "Light", "Dark"])
-        XCTAssertEqual(appearanceChoices.filter { $0.state == .on }.count, 1)
-        XCTAssertTrue(appearanceChoices.allSatisfy(\.keyEquivalent.isEmpty))
 
-        let editorTheme = try XCTUnwrap(view.items[appearanceIndex + 1].submenu)
-        let themeChoices = editorTheme.items
-            .filter { !$0.isSeparatorItem && !$0.isSectionHeader }
-            .map(\.title)
-        XCTAssertEqual(Array(themeChoices.prefix(2)), ["Plainsong", "Graphite"])
+        let editorThemeItem = view.items[appearanceIndex + 1]
+        let themeChoices = try choices(in: editorThemeItem)
+        XCTAssertEqual(Array(themeChoices.map(\.title).prefix(2)), ["Plainsong", "Graphite"])
+
+        for (parent, choices) in [(appearanceItem, appearanceChoices), (editorThemeItem, themeChoices)] {
+            XCTAssertTrue(parent.isEnabled, "\(parent.title) is enabled")
+            XCTAssertTrue(parent.keyEquivalent.isEmpty, "\(parent.title) has no shortcut")
+            XCTAssertEqual(choices.filter { $0.state == .on }.count, 1, "one \(parent.title) choice is checked")
+            for choice in choices {
+                XCTAssertTrue(choice.isEnabled, "\(parent.title) › \(choice.title) is enabled")
+                XCTAssertTrue(choice.keyEquivalent.isEmpty, "\(parent.title) › \(choice.title) has no shortcut")
+            }
+        }
+    }
+
+    /// The selectable items of `item`'s submenu, after the menu revalidates them.
+    private func choices(in item: NSMenuItem) throws -> [NSMenuItem] {
+        let submenu = try XCTUnwrap(item.submenu, "\(item.title) has a submenu")
+        submenu.update()
+        return submenu.items.filter { !$0.isSeparatorItem && !$0.isSectionHeader }
     }
 
     private func viewMenu() -> NSMenu? {
