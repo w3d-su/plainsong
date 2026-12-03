@@ -19,7 +19,8 @@ final class PlainsongPreferences: ObservableObject {
         var displayName: String {
             switch self {
             case .system:
-                "System"
+                // Follows `appAppearance`, which is the macOS setting unless it is overridden.
+                "Automatic"
             case .light:
                 "Light"
             case .dark:
@@ -50,6 +51,7 @@ final class PlainsongPreferences: ObservableObject {
 
     @Published private(set) var defaultFolderURL: URL?
     @Published private(set) var autosaveIntervalSeconds: Double
+    @Published private(set) var appAppearance: AppAppearance
     @Published private(set) var editorFontName: String
     @Published private(set) var editorFontSize: Double
     @Published private(set) var showsLineNumbers: Bool
@@ -91,6 +93,8 @@ final class PlainsongPreferences: ObservableObject {
             userDefaults.object(forKey: Keys.autosaveIntervalSeconds) as? Double
                 ?? Self.defaultAutosaveIntervalSeconds
         )
+        appAppearance = userDefaults.string(forKey: Keys.appAppearance)
+            .flatMap(AppAppearance.init(rawValue:)) ?? .system
         editorFontName = userDefaults.string(forKey: Keys.editorFontName)
             ?? MarkdownSyntaxHighlighter.systemMonospacedFontName
         editorFontSize = Self.clampedEditorFontSize(
@@ -156,6 +160,14 @@ final class PlainsongPreferences: ObservableObject {
 
         autosaveIntervalSeconds = clamped
         userDefaults.set(clamped, forKey: Keys.autosaveIntervalSeconds)
+        notifyDidChange()
+    }
+
+    func setAppAppearance(_ appearance: AppAppearance) {
+        guard appAppearance != appearance else { return }
+
+        appAppearance = appearance
+        userDefaults.set(appearance.rawValue, forKey: Keys.appAppearance)
         notifyDidChange()
     }
 
@@ -302,6 +314,7 @@ final class PlainsongPreferences: ObservableObject {
     enum Keys {
         static let defaultFolderBookmarkData = "Plainsong.settings.defaultFolderBookmark"
         static let autosaveIntervalSeconds = "Plainsong.settings.autosaveIntervalSeconds"
+        static let appAppearance = "Plainsong.settings.appAppearance"
         static let editorFontName = "Plainsong.settings.editorFontName"
         static let editorFontSize = "Plainsong.settings.editorFontSize"
         static let showsLineNumbers = "Plainsong.settings.showsLineNumbers"

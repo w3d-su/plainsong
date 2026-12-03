@@ -487,6 +487,8 @@ replacement local to EditorKit.
 | Toggle preview pane | ⌘⇧P | show/hide right pane |
 | Toggle sidebar | ⌃⌘S | native View › Show/Hide Sidebar (`SidebarCommands`; macOS 27+ split view only) |
 | Toggle inspector | ⌃⌘I | View › Show/Hide Inspector (`InspectorToggleCommands`, key window) |
+| Appearance | (View menu submenu, no shortcut) | System / Light / Dark for the whole app (§11); enabled with no document open |
+| Editor Theme | (View menu submenu, no shortcut) | built-in and imported editor themes, as in Settings › Editor (§11) |
 | Format table | ⌥⌘F | |
 | Toggle checkbox | ⌘L | |
 | New file | ⌘N | workspace: dedup `Untitled.md` at root; single-file: save panel |
@@ -819,10 +821,19 @@ attempt without a Decision Log entry.
   CSS, and Mermaid colors from tokens stay deferred. The design is
   `docs/custom-themes-design.md`; preview tokens in the same file are validated and
   stored but not applied until the `setThemeTokens` bridge.
-- **Preview themes:** bundled CSS variables for system/light/dark preview themes, paired
-  with the editor settings bridge. User CSS overrides are deferred until a separate
-  sanitizer/design exists.
-- **Settings window (SwiftUI `Settings` scene):** General (default folder, autosave
+- **App appearance:** System / Light / Dark (`AppAppearance`, default System).
+  `AppAppearanceController` sets `NSApp.appearance` (nil, `.aqua`, `.darkAqua`) when the
+  scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
+  in the saved appearance, and on every change. Windows, Settings, the editor's dynamic
+  colors, and the preview's `prefers-color-scheme` follow it; hosted tests do not bind
+  it. Settings › General and View › Appearance edit it; View › Editor Theme lists the
+  same choices as the Editor picker (`ThemeMenus`, the only menu view that observes
+  `PlainsongPreferences`).
+- **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired
+  with the editor settings bridge. Automatic (stored as `system`) follows the app
+  appearance; export freezes it from `NSApp.effectiveAppearance`. User CSS overrides are
+  deferred until a separate sanitizer/design exists.
+- **Settings window (SwiftUI `Settings` scene):** General (appearance, default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
   and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
   allow remote images), Files (image-paste asset folder pattern, default extension
