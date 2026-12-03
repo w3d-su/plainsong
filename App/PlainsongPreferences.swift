@@ -61,6 +61,9 @@ final class PlainsongPreferences: ObservableObject {
     @Published private(set) var importedEditorThemes: [CustomThemeDocument]
     @Published private(set) var resolvedEditorSyntaxTheme: MarkdownSyntaxTheme
     @Published private(set) var editorThemeFallbackNotice: String?
+    /// Reduce Motion, Reduce Transparency and Increase Contrast, which change how the
+    /// selected theme's backdrop is drawn (`themeBackdrop`).
+    @Published private(set) var themeAccessibility: EditorThemeAccessibility
     @Published private(set) var previewTheme: PreviewTheme
     @Published private(set) var allowsRemoteImages: Bool
     @Published private(set) var experimentalWYSIWYGEnabled: Bool
@@ -112,6 +115,7 @@ final class PlainsongPreferences: ObservableObject {
         editorTheme = storedTheme.theme
         resolvedEditorSyntaxTheme = storedTheme.syntaxTheme
         editorThemeFallbackNotice = storedTheme.notice
+        themeAccessibility = EditorThemeAccessibility.current
         previewTheme = userDefaults.string(forKey: Keys.previewTheme)
             .flatMap(PreviewTheme.init(rawValue:)) ?? .system
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
@@ -237,6 +241,12 @@ final class PlainsongPreferences: ObservableObject {
 
     func clearEditorThemeFallbackNotice() {
         editorThemeFallbackNotice = nil
+    }
+
+    func setThemeAccessibility(_ accessibility: EditorThemeAccessibility) {
+        guard themeAccessibility != accessibility else { return }
+        themeAccessibility = accessibility
+        notifyDidChange()
     }
 
     func setPreviewTheme(_ theme: PreviewTheme) {

@@ -531,7 +531,7 @@ names, and `completionWorkspace` republishes only when its value changes literal
 
 ### 7.1 Web view setup
 
-- One `WKWebView` per editor pane, non-opaque, loads the bundled `index.html` once and
+- One `WKWebView` per editor pane loads the bundled `index.html` once and
   stays alive (re-render via JS, never reload the page per keystroke). Only the editor
   view's `@StateObject` state owns its `PreviewController`: closures stored on the
   controller or handed to AppKit views capture the objects they use, never the view
@@ -802,7 +802,7 @@ attempt without a Decision Log entry.
 
 ## 11. Theming & Settings
 
-- **Editor themes:** two built-ins (`standard`, `graphite`) plus imported color themes.
+- **Editor themes:** three built-ins (`standard`, `graphite`, `prism-glass`) plus imported color themes.
   Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
   into the sandbox container at `Application Support/Plainsong/Themes/<id>.json`. No
   bookmark is kept. Re-importing an id asks before replacing that copy. Reveal in Finder
@@ -821,6 +821,16 @@ attempt without a Decision Log entry.
   CSS, and Mermaid colors from tokens stay deferred. The design is
   `docs/custom-themes-design.md`; preview tokens in the same file are validated and
   stored but not applied until the `setThemeTokens` bridge.
+- **Prism Glass** (`prism-glass`): frosted glass with film grain over slowly drifting
+  prismatic light (`docs/decisions/2026-12-04-prism-glass-theme.md`). Its syntax theme has
+  a clear background; `PlainsongPreferences.themeBackdrop` puts EditorKit's
+  `PrismGlassBackdropView` behind the whole document column and under the toolbar. The
+  light moves through repeating Core Animation animations the window server runs (no
+  main-thread work per frame, 10 fps preferred) and holds its frame while the app is
+  inactive or the window is hidden. Reduce Motion shows a still frame, Reduce
+  Transparency a solid veil without light or grain, and Increase Contrast no backdrop
+  with the standard colors. Every text color keeps 4.5:1 against the rendered backdrop
+  (`PrismGlassContrastTests`); a palette change must keep that test passing.
 - **App appearance:** System / Light / Dark (`AppAppearance`, default System).
   `AppAppearanceController` sets `NSApp.appearance` (nil, `.aqua`, `.darkAqua`) when the
   scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
@@ -832,7 +842,15 @@ attempt without a Decision Log entry.
 - **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired
   with the editor settings bridge. Automatic (stored as `system`) follows the app
   appearance; export freezes it from `NSApp.effectiveAppearance`. User CSS overrides are
-  deferred until a separate sanitizer/design exists.
+  deferred until a separate sanitizer/design exists. While the editor theme shows a
+  backdrop, the live preview is sent the theme `prism-glass` instead
+  (`livePreviewTheme`): a transparent page in the editor's colors that follows the
+  appearance. A macOS `WKWebView` paints its own base background (white, or `#1e1e1e`
+  under a dark `color-scheme`) behind every page and has no public switch for it, so
+  PreviewKit turns it off for that theme alone through WebKit's `drawsBackground` key,
+  after checking WebKit still answers it (`PreviewPlatform.setDrawsBaseBackground`).
+  Without the key the page stays opaque and readable. Export and Print keep reading the
+  Preview setting.
 - **Settings window (SwiftUI `Settings` scene):** General (appearance, default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
   and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,

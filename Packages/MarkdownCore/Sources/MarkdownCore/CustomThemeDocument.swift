@@ -7,7 +7,7 @@ import Foundation
 public struct CustomThemeDocument: Equatable, Sendable {
     public static let schemaVersion = 1
     public static let maximumByteCount = 64 * 1024
-    public static let builtInIdentifiers: Set<String> = ["standard", "graphite"]
+    public static let builtInIdentifiers: Set<String> = ["standard", "graphite", "prism-glass"]
     /// NFC-normalized name, in Unicode scalars. `String.count` is grapheme clusters,
     /// and one cluster can stack enough combining marks to hide a much longer value.
     public static let maximumNameScalarCount = 128

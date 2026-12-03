@@ -79,7 +79,7 @@ final class AppAppearanceTests: XCTestCase {
 
         let editorThemeItem = view.items[appearanceIndex + 1]
         let themeChoices = try choices(in: editorThemeItem)
-        XCTAssertEqual(Array(themeChoices.map(\.title).prefix(2)), ["Plainsong", "Graphite"])
+        XCTAssertEqual(Array(themeChoices.map(\.title).prefix(3)), ["Plainsong", "Graphite", "Prism Glass"])
 
         for (parent, choices) in [(appearanceItem, appearanceChoices), (editorThemeItem, themeChoices)] {
             XCTAssertTrue(parent.isEnabled, "\(parent.title) is enabled")

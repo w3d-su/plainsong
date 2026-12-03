@@ -3,6 +3,8 @@ import AppKit
 public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Sendable {
     case standard
     case graphite
+    /// Frosted glass over slowly moving prismatic light (`PrismGlassBackdropView`).
+    case prismGlass = "prism-glass"
 
     public var id: String {
         rawValue
@@ -14,6 +16,8 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
             "Plainsong"
         case .graphite:
             "Graphite"
+        case .prismGlass:
+            "Prism Glass"
         }
     }
 }
@@ -105,6 +109,8 @@ public struct MarkdownSyntaxTheme {
             standard
         case .graphite:
             graphite
+        case .prismGlass:
+            prismGlass
         }
     }
 
