@@ -681,7 +681,7 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | JS→Swift | `linkClicked` | `{href}` |
 | JS→Swift | `checkboxToggled` | `{renderID, line, checked, version}` → Swift requires the latest submitted render ID and version, its retained originating `DocumentSession` instance, and the current document/version to match (protocol v7). Retained error DOM keeps its original render ID. |
 | Swift→JS | `setTheme` | `{theme}` |
-| Swift→JS | `exportHTML` | `{exportID, renderID, phase, documentTitle, resourceOutcomes}`; `phase` is `discovery` or `finalization`. PreviewKit—not JS—supplies typed embed/omit outcomes in the finalization round; a repeated accepted image names its first outcome through `dataURIFrom` instead of repeating the data URI (protocol v8). |
+| Swift→JS | `exportHTML` | `{exportID, renderID, phase, documentTitle, documentAppearance, resourceOutcomes}`; `phase` is `discovery` or `finalization`; `documentAppearance` is the invocation's optional `light`/`dark` snapshot. PreviewKit—not JS—supplies typed embed/omit outcomes in the finalization round; a repeated accepted image names its first outcome through `dataURIFrom` instead of repeating the data URI (protocol v9). |
 | JS→Swift | `exportHTMLResult` | `{exportID, renderID, state}` where `state.kind` is `resourcesNeeded`, `ready(html)`, or `failed`. `ready` is the shared export-ready barrier and is illegal for MDX stale/error DOM, before finalization, or before fonts/images settle. |
 
 ### 7.4 Build
@@ -800,7 +800,7 @@ attempt without a Decision Log entry.
 
 ## 11. Theming & Settings
 
-- **Editor themes:** two built-ins (`standard`, `graphite`) plus imported color themes.
+- **Editor themes:** three built-ins (`standard`, `graphite`, `builtin-ascii-frost`) plus imported color themes.
   Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
   into the sandbox container at `Application Support/Plainsong/Themes/<id>.json`. No
   bookmark is kept. Re-importing an id asks before replacing that copy. Reveal in Finder
@@ -819,14 +819,32 @@ attempt without a Decision Log entry.
   CSS, and Mermaid colors from tokens stay deferred. The design is
   `docs/custom-themes-design.md`; preview tokens in the same file are validated and
   stored but not applied until the `setThemeTokens` bridge.
-- **Preview themes:** bundled CSS variables for system/light/dark preview themes, paired
-  with the editor settings bridge. User CSS overrides are deferred until a separate
-  sanitizer/design exists.
+- **ASCII Frost:** an app-level preset (`PlainsongPreferences.AppTheme`) that applies the
+  `builtin-ascii-frost` editor palette and `ascii-frost` preview appearance together. The
+  editor id is prefixed so existing imported themes named `ascii-frost` keep their
+  namespace. The scene backdrop uses
+  one `NSVisualEffectView` plus pre-rendered monospaced glyph tiles animated by
+  `CAReplicatorLayer`; it never redraws text per display frame. The editor and gutter stay
+  transparent, while the preview uses an almost-opaque reading card. Reduce Motion, Reduce
+  Transparency, Increase Contrast, Low Power Mode, app inactivity, and an occluded or
+  miniaturized window suppress or stop the motion. The Appearance tab exposes a complete
+  preset card and an “Animate theme background” switch. The setting is persisted as
+  `Plainsong.settings.appTheme` and `Plainsong.settings.animatesThemeBackground`; unknown
+  stored app themes fall back to Plainsong without overwriting the future value. The design
+  and alternatives are in `docs/decisions/2026-12-03-ascii-frost-theme.md`.
+- **Preview themes:** bundled CSS variables for `system`/`light`/`dark`/`ascii-frost`, paired
+  with the editor settings bridge. `ascii-frost-still` is the non-animated preview variant
+  when the animation switch is off or a native-only veto (Low Power, inactive app, hidden
+  window) applies; Reduce Motion/Transparency and Increase Contrast remain CSS media
+  queries. Static HTML/PDF export freezes Frost with `data-motion="static"` and both the
+  invocation theme and resolved `data-appearance`; Print remains light. User CSS overrides
+  are deferred until a separate sanitizer/design exists.
 - **Settings window (SwiftUI `Settings` scene):** General (default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
-  and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
-  allow remote images), Files (image-paste asset folder pattern, default extension
-  `.md`/`.mdx`). Plainsong > Check for Updates… and those update toggles stay hidden
+  and beta updates), Appearance (app theme cards, background animation), Editor (font,
+  size, line numbers, typewriter sync), Preview (theme, allow remote images), Files
+  (image-paste asset folder pattern, default extension `.md`/`.mdx`). Plainsong > Check for
+  Updates… and those update toggles stay hidden
   while `PLAINSONG_UPDATES_ENABLED` is NO. When updates are enabled, the automatic
   download toggle is disabled, and that preference is turned off, while automatic
   checks are off.

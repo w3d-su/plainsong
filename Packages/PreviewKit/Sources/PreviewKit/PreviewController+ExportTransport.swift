@@ -37,6 +37,9 @@ extension PreviewController {
         if let documentTitle = payload.documentTitle {
             body["documentTitle"] = documentTitle
         }
+        if let documentAppearance = payload.documentAppearance {
+            body["documentAppearance"] = documentAppearance.rawValue
+        }
         return ["name": BridgeMessageName.exportHTML.rawValue, "payload": body]
     }
 

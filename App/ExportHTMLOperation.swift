@@ -51,6 +51,7 @@ enum ExportCommandProduct: Equatable {
 enum ExportHTMLTheme: String, Equatable {
     case light
     case dark
+    case asciiFrost = "ascii-frost"
 
     static func resolve(
         _ theme: PlainsongPreferences.PreviewTheme,
@@ -61,9 +62,17 @@ enum ExportHTMLTheme: String, Equatable {
             .light
         case .dark:
             .dark
+        case .asciiFrost:
+            .asciiFrost
         case .system:
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
         }
+    }
+}
+
+extension ExportHTMLAppearance {
+    static func resolve(_ appearance: NSAppearance) -> ExportHTMLAppearance {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
     }
 }
 
@@ -82,6 +91,7 @@ struct ExportHTMLOperationSnapshot {
     let workspaceRootURL: URL?
     private(set) weak var workspaceAccess: SecurityScopedResourceAccess?
     let theme: ExportHTMLTheme
+    let appearance: ExportHTMLAppearance
     let product: ExportCommandProduct
     private(set) weak var window: NSWindow?
     let requiresWindow: Bool
@@ -96,6 +106,7 @@ struct ExportHTMLOperationSnapshot {
         workspaceRootURL: URL?,
         workspaceAccess: SecurityScopedResourceAccess?,
         theme: ExportHTMLTheme,
+        appearance: ExportHTMLAppearance,
         product: ExportCommandProduct = .html,
         window: NSWindow? = nil
     ) {
@@ -106,6 +117,7 @@ struct ExportHTMLOperationSnapshot {
         self.workspaceRootURL = workspaceRootURL
         self.workspaceAccess = workspaceAccess
         self.theme = theme
+        self.appearance = appearance
         self.product = product
         self.window = window
         requiresWindow = window != nil

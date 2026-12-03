@@ -7,7 +7,8 @@
 > (writer-level E6 bullets except the sibling bullet, and the E9 dependency bullet; the
 > E6 bullets are reopened below by the D5 amendment).
 > The rest of E5–E9 remains open. PR D's review fixes add an optional `dataURIFrom`
-> reference to resource outcomes, so `PROTOCOL_VERSION` is 8.
+> reference to resource outcomes (protocol 8). The ASCII Frost export work adds the
+> invocation's optional `documentAppearance` snapshot, so `PROTOCOL_VERSION` is 9.
 > D5 amended 2026-09-29: PR F Phase A's owner smoke proved that a leaf-only save-panel
 > grant cannot open the chosen folder (`parentAuthorityUnavailable` on `~/Desktop` and
 > `~/Documents`). Staging moves to a same-device item-replacement directory with
@@ -940,7 +941,7 @@ Checkboxes start unchecked. Evidence lines are filled only when the gate closes.
   `testVisiblePreviewStateAndFirstResponderRemainUnchangedDuringOffscreenCapture`,
   `testSourceOnlyAndExperimentalWYSIWYGExportWithoutMountingVisiblePreview`,
   `testRenderCompleteAloneIsInsufficientAndFailureTimeoutCancellationReleaseResources`,
-  and `testDiagnosticPDFCallStaysTestOnlyInMemoryWithProtocolV5AndNoDestinationWrite`.
+  and `testDiagnosticPDFCallStaysTestOnlyInMemoryWithProtocolV9AndNoDestinationWrite`.
   The hosted tall fixture measured **28,816 pt**. Full-rect capture clipped into page
   boxes of **14,400 + 14,400 + 16 pt**; a block-boundary-aware fixed-height plan at
   **14,400 pt** produced three pages with all **420** sentinels exactly once and in
@@ -984,7 +985,7 @@ Checkboxes start unchecked. Evidence lines are filled only when the gate closes.
 ### E2 — Protocol-v6 export contract
 
 - [x] Swift and TypeScript list the same 10 ordered message names, including correlated
-  `exportHTML` / `exportHTMLResult`, with `PROTOCOL_VERSION == 8`.
+  `exportHTML` / `exportHTMLResult`, with `PROTOCOL_VERSION == 9`.
 - [x] Discovery/finalization rounds, request/result IDs, and completed `renderID` are
   validated; stale, duplicate, out-of-order, malformed, and failure results cannot
   succeed.

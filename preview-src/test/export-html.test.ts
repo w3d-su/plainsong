@@ -4,6 +4,7 @@ import {
   EXPORT_IMAGE_PLACEHOLDER_LABEL,
   buildStaticExportHTML,
   collectImageResources,
+  freezeExportAppearance,
   freezeExportTheme,
   handleExportHTML,
   isExportBlocked,
@@ -38,7 +39,7 @@ describe("export HTML static semantics", () => {
     if (!("html" in built)) return;
 
     expect(built.html.startsWith("<!DOCTYPE html>")).toBe(true);
-    expect(built.html).toContain("<html data-theme=\"dark\">");
+    expect(built.html).toContain('<html data-theme="dark" data-appearance="dark">');
     expect(built.html).toContain(`content="${EXPORT_CSP}"`);
     expect(built.html).toContain("<title>Title</title>");
     expect(built.html).toContain('<main id="preview-root">');
@@ -52,7 +53,30 @@ describe("export HTML static semantics", () => {
   it("freezes system to a concrete light or dark theme", () => {
     expect(freezeExportTheme("light")).toBe("light");
     expect(freezeExportTheme("dark")).toBe("dark");
+    expect(freezeExportTheme("ascii-frost")).toBe("ascii-frost");
+    expect(freezeExportTheme("ascii-frost-still")).toBe("ascii-frost");
     expect(["light", "dark"]).toContain(freezeExportTheme("system"));
+  });
+
+  it("marks the static Frost export as motion-free", () => {
+    const built = buildStaticExportHTML({
+      bodyHTML: "<h1>Frost</h1>",
+      frozenTheme: "ascii-frost",
+      frozenAppearance: "dark",
+      styleText: "body { color: #e3f5fa; }",
+      title: "Frost",
+    });
+    expect("html" in built).toBe(true);
+    if (!("html" in built)) return;
+    expect(built.html).toContain(
+      '<html data-theme="ascii-frost" data-appearance="dark" data-motion="static">',
+    );
+  });
+
+  it("uses the invocation appearance rather than the viewer's color scheme", () => {
+    expect(freezeExportAppearance("light")).toBe("light");
+    expect(freezeExportAppearance("dark")).toBe("dark");
+    expect(["light", "dark"]).toContain(freezeExportAppearance(undefined));
   });
 
   it("omits unresolved images and strips runtime behavior", () => {
@@ -150,6 +174,49 @@ title: Hidden From Export
       host,
     );
     expect(results).toEqual(["failed", "resourcesNeeded", "ready"]);
+  });
+
+  it("freezes the live Frost theme into a static export root", async () => {
+    const results: string[] = [];
+    const root = previewRoot("<h1>Frost</h1>");
+    const host = {
+      previewRoot: root,
+      latestRenderID: 7,
+      documentTheme: "ascii-frost",
+      documentAppearance: "dark",
+      collectStyleText: () => "",
+      waitForFonts: async () => {},
+      postResult: (payload: { state: { kind: string; html?: string } }) => {
+        results.push(payload.state.html ?? payload.state.kind);
+      },
+    };
+
+    await handleExportHTML(
+      {
+        exportID: 3,
+        renderID: 7,
+        phase: "discovery",
+        resourceOutcomes: [],
+        documentTitle: null,
+        documentAppearance: "dark",
+      },
+      host,
+    );
+    await handleExportHTML(
+      {
+        exportID: 3,
+        renderID: 7,
+        phase: "finalization",
+        resourceOutcomes: [],
+        documentTitle: null,
+        documentAppearance: "dark",
+      },
+      host,
+    );
+
+    expect(results.at(-1)).toContain(
+      '<html data-theme="ascii-frost" data-appearance="dark" data-motion="static">',
+    );
   });
 
   it("fails a stale renderID without emitting ready HTML", async () => {

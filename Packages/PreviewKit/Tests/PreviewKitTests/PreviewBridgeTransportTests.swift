@@ -110,7 +110,7 @@ final class PreviewBridgeTransportTests: XCTestCase {
 
     func testInboundReaderMatchesTheCodableDecoder() throws {
         let bodies: [[String: Any]] = [
-            ["name": "ready", "payload": ["protocolVersion": 8]],
+            ["name": "ready", "payload": ["protocolVersion": 9]],
             ["name": "renderComplete", "payload": ["renderID": 4, "version": 2, "blockCount": 17]],
             ["name": "renderComplete", "payload": ["renderID": -1, "version": 0, "blockCount": 0, "extra": "x"]],
             ["name": "previewScrolled", "payload": ["topVisibleLine": 120]],

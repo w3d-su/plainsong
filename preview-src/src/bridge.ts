@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 export const MESSAGE_NAMES = [
   "ready",
@@ -90,6 +90,7 @@ export interface ExportHTMLPayload {
   renderID: number;
   phase: ExportHTMLPhase;
   documentTitle?: string | null;
+  documentAppearance?: "light" | "dark" | null;
   resourceOutcomes: ExportResourceOutcome[];
 }
 

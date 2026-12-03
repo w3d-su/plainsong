@@ -22,6 +22,10 @@ extension ExportHTMLCommandAppTests {
                 var expectedContent: String?
                 fixture.appState.preferences.setPreviewTheme(theme)
                 let resolved = ExportHTMLTheme.resolve(theme, appearance: NSApp.effectiveAppearance)
+                let resolvedAppearance = ExportHTMLAppearance.resolve(NSApp.effectiveAppearance)
+                let exportedAppearance = resolved == .asciiFrost
+                    ? resolvedAppearance.rawValue
+                    : resolved.rawValue
                 for mode in [EditorLayoutMode.sourceOnly, .sourcePreview, .wysiwyg] {
                     fixture.appState.setLayoutMode(mode)
                     XCTAssertEqual(fixture.appState.layoutMode, mode)
@@ -36,7 +40,13 @@ extension ExportHTMLCommandAppTests {
                     XCTAssertEqual(omissions, 2)
                     XCTAssertEqual(fixture.appState.exportHTMLNotice?.group, .exportedWithPlaceholders)
                     let html = try String(contentsOf: destination, encoding: .utf8)
-                    XCTAssertTrue(html.contains("<html data-theme=\"\(resolved.rawValue)\">"))
+                    let staticFrost = resolved == .asciiFrost ? " data-motion=\"static\"" : ""
+                    XCTAssertTrue(
+                        html.contains(
+                            "<html data-theme=\"\(resolved.rawValue)\" " +
+                                "data-appearance=\"\(exportedAppearance)\"\(staticFrost)>"
+                        )
+                    )
                     for marker in ["<table", "katex", "hljs", "mermaid-rendered", "<input", "data:image/png;base64,"] {
                         XCTAssertTrue(html.contains(marker), "Missing \(marker) from \(name)")
                     }
@@ -94,7 +104,10 @@ extension ExportHTMLCommandAppTests {
         let destination = fixture.exportsDirectory.appendingPathComponent("dark.html")
         _ = fixture.record(returning: [destination]) { fixture.appState.preferences.setPreviewTheme(.light) }
         try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsHTML()).value
-        XCTAssertTrue(try String(contentsOf: destination, encoding: .utf8).contains("<html data-theme=\"dark\">"))
+        XCTAssertTrue(
+            try String(contentsOf: destination, encoding: .utf8)
+                .contains("<html data-theme=\"dark\" data-appearance=\"dark\">")
+        )
     }
 
     func testSwitchAwayAndBackStillFencesTheExport() async throws {

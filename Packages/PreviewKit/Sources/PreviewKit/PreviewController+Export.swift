@@ -7,6 +7,7 @@ extension PreviewController {
     public func exportHTML(matchingRenderID renderID: Int) async -> PreviewHTMLExportResult {
         let exportID = nextExportID
         nextExportID += 1
+        let documentAppearance = exportAppearance
         guard !Task.isCancelled else {
             return .failed(reason: "cancelled", exportID: exportID, renderID: renderID)
         }
@@ -22,7 +23,10 @@ extension PreviewController {
                     return
                 }
                 pendingHTMLExport = PendingHTMLExport(
-                    exportID: exportID, renderID: renderID, continuation: continuation
+                    exportID: exportID,
+                    renderID: renderID,
+                    documentAppearance: documentAppearance,
+                    continuation: continuation
                 )
                 let timeout = exportTimeoutNanoseconds
                 pendingHTMLExport?.timeoutTask = Task { [weak self] in
@@ -59,7 +63,9 @@ extension PreviewController {
     ) {
         sendExportHTML(ExportHTMLPayload(
             exportID: pending.exportID, renderID: pending.renderID, phase: phase,
-            documentTitle: pending.documentTitle, resourceOutcomes: outcomes
+            documentTitle: pending.documentTitle,
+            documentAppearance: pending.documentAppearance,
+            resourceOutcomes: outcomes
         )) { [weak self] succeeded in
             if !succeeded {
                 self?.failPendingHTMLExport(reason: "bridge-send-failed", matchingExportID: pending.exportID)
@@ -179,6 +185,7 @@ extension PreviewController {
 struct PendingHTMLExport {
     let exportID: Int
     let renderID: Int
+    let documentAppearance: ExportHTMLAppearance?
     let continuation: CheckedContinuation<PreviewHTMLExportResult, Never>
     var phase: ExportHTMLPhase = .discovery
     var documentTitle: String?

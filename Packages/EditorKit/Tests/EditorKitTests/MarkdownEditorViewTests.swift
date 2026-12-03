@@ -40,10 +40,17 @@ final class MarkdownEditorViewTests: XCTestCase {
     }
 
     func testBuiltInEditorThemesAreAvailable() {
-        XCTAssertEqual(MarkdownEditorTheme.allCases.map(\.displayName), ["Plainsong", "Graphite"])
+        XCTAssertEqual(
+            MarkdownEditorTheme.allCases.map(\.displayName),
+            ["Plainsong", "Graphite", "ASCII Frost"]
+        )
 
         let graphite = MarkdownSyntaxTheme.builtIn(.graphite)
         XCTAssertNotEqual(graphite.listMarkerColor, MarkdownSyntaxTheme.standard.listMarkerColor)
+
+        let frost = MarkdownSyntaxTheme.builtIn(.asciiFrost)
+        XCTAssertNil(frost.gutterBackgroundColor)
+        XCTAssertNotEqual(frost.headingColor, MarkdownSyntaxTheme.standard.headingColor)
     }
 
     func testHighlightSchedulingDebouncesAndDropsStaleRevisions() async {

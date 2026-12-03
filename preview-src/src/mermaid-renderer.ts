@@ -14,6 +14,29 @@ export const MERMAID_SECURE_KEYS = [
   "themeCSS",
 ] as const;
 
+/** Frost follows the surrounding light/dark appearance, but keeps the mapping
+ * explicit so Mermaid never receives a preview-only theme identifier. An export's
+ * frozen appearance overrides the current system preference for appearance-following
+ * themes, while explicit light/dark themes keep their own base. */
+export function mermaidThemeForPreview(
+  theme: string,
+  systemPrefersDark: boolean,
+  appearanceOverride?: "light" | "dark" | null,
+): "light" | "dark" {
+  switch (theme) {
+    case "dark":
+      return "dark";
+    case "light":
+      return "light";
+    case "ascii-frost":
+    case "ascii-frost-still":
+    case "system":
+      return appearanceOverride ?? (systemPrefersDark ? "dark" : "light");
+    default:
+      return appearanceOverride ?? (systemPrefersDark ? "dark" : "light");
+  }
+}
+
 export interface MermaidInitialization {
   startOnLoad: false;
   securityLevel: "strict";

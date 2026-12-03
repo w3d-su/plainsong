@@ -5,6 +5,11 @@ public enum ExportHTMLPhase: String, Codable, Equatable, Sendable {
     case finalization
 }
 
+public enum ExportHTMLAppearance: String, Codable, Equatable, Sendable {
+    case light
+    case dark
+}
+
 public enum ExportResourceKind: String, Codable, Equatable, Sendable {
     case image
     case font
@@ -70,6 +75,7 @@ public struct ExportHTMLPayload: Codable, Equatable, Sendable {
     public let exportID: Int
     public let renderID: Int
     public let documentTitle: String?
+    public let documentAppearance: ExportHTMLAppearance?
     public let phase: ExportHTMLPhase
     public let resourceOutcomes: [ExportResourceOutcome]
 
@@ -78,11 +84,13 @@ public struct ExportHTMLPayload: Codable, Equatable, Sendable {
         renderID: Int,
         phase: ExportHTMLPhase,
         documentTitle: String? = nil,
+        documentAppearance: ExportHTMLAppearance? = nil,
         resourceOutcomes: [ExportResourceOutcome] = []
     ) {
         self.exportID = exportID
         self.renderID = renderID
         self.documentTitle = documentTitle
+        self.documentAppearance = documentAppearance
         self.phase = phase
         self.resourceOutcomes = resourceOutcomes
     }

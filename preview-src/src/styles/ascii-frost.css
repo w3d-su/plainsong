@@ -1,0 +1,430 @@
+/* ASCII Frost: a polar instrument-panel reading surface over a slow-moving
+   field of monospaced glyphs. The document card stays almost opaque so the
+   texture never competes with body text or long-form reading. */
+:root[data-theme="ascii-frost"],
+:root[data-theme="ascii-frost-still"] {
+  color-scheme: light;
+  --preview-bg: #e9f5f9;
+  --preview-fg: #102b35;
+  --preview-muted: #55717b;
+  --preview-border: #a8c9d3;
+  --preview-separator: #c6dde5;
+  --preview-code-bg: #e8f3f7;
+  --preview-stripe: #f1f9fb;
+  --preview-accent: #007a96;
+  --preview-caution-bg: #fff8dc;
+  --preview-caution-border: #b98916;
+  --preview-caution-fg: #5b4300;
+  --hl-keyword: #773c94;
+  --hl-string: #076b5b;
+  --hl-number: #075e9b;
+  --hl-comment: #5b727c;
+  --hl-type: #40539b;
+  --hl-function: #673f96;
+  --hl-declaration: #006b83;
+  --hl-attribute: #806000;
+  --hl-preprocessor: #854a22;
+  --hl-link: #075fa7;
+  --hl-addition-bg: rgba(25, 151, 104, 0.14);
+  --hl-deletion-bg: rgba(203, 62, 66, 0.12);
+  --frost-grid: rgba(37, 117, 138, 0.11);
+  --frost-aurora-a: rgba(75, 211, 235, 0.42);
+  --frost-aurora-b: rgba(143, 206, 255, 0.38);
+  --frost-aurora-c: rgba(184, 240, 226, 0.34);
+  --frost-glyph: rgba(23, 104, 126, 0.32);
+  --frost-glyph-glow: rgba(231, 252, 255, 0.76);
+  --frost-card-top: rgba(252, 254, 255, 0.965);
+  --frost-card-bottom: rgba(240, 250, 253, 0.945);
+  --frost-card-opaque: #fbfdff;
+  --frost-card-border: rgba(65, 137, 158, 0.42);
+  --frost-inset: rgba(255, 255, 255, 0.82);
+  --frost-shadow: rgba(24, 78, 94, 0.22);
+  --frost-glow: rgba(39, 183, 210, 0.62);
+}
+
+:root[data-theme="ascii-frost"][data-appearance="dark"],
+:root[data-theme="ascii-frost-still"][data-appearance="dark"] {
+  color-scheme: dark;
+  --preview-bg: #06131b;
+  --preview-fg: #e3f5fa;
+  --preview-muted: #92b5c1;
+  --preview-border: #315664;
+  --preview-separator: #264754;
+  --preview-code-bg: #0c2530;
+  --preview-stripe: #0a1e27;
+  --preview-accent: #72e3ff;
+  --preview-caution-bg: #302a0c;
+  --preview-caution-border: #b28c2d;
+  --preview-caution-fg: #ffe5a0;
+  --hl-keyword: #c9a0ff;
+  --hl-string: #82e7bf;
+  --hl-number: #ffd27a;
+  --hl-comment: #7d9fac;
+  --hl-type: #99c8ff;
+  --hl-function: #d2adff;
+  --hl-declaration: #61d8ee;
+  --hl-attribute: #efc879;
+  --hl-preprocessor: #ffa172;
+  --hl-link: #7eb9ff;
+  --hl-addition-bg: rgba(52, 211, 153, 0.18);
+  --hl-deletion-bg: rgba(255, 100, 110, 0.16);
+  --frost-grid: rgba(106, 218, 242, 0.09);
+  --frost-aurora-a: rgba(20, 185, 214, 0.3);
+  --frost-aurora-b: rgba(35, 105, 178, 0.32);
+  --frost-aurora-c: rgba(54, 198, 176, 0.2);
+  --frost-glyph: rgba(124, 232, 249, 0.2);
+  --frost-glyph-glow: rgba(121, 237, 255, 0.32);
+  --frost-card-top: rgba(8, 27, 36, 0.965);
+  --frost-card-bottom: rgba(5, 20, 28, 0.95);
+  --frost-card-opaque: #081b24;
+  --frost-card-border: rgba(86, 183, 205, 0.38);
+  --frost-inset: rgba(160, 238, 255, 0.16);
+  --frost-shadow: rgba(0, 0, 0, 0.56);
+  --frost-glow: rgba(91, 231, 255, 0.68);
+}
+
+:root[data-theme="ascii-frost"] body,
+:root[data-theme="ascii-frost-still"] body {
+  background-color: var(--preview-bg);
+  background-image:
+    linear-gradient(var(--frost-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--frost-grid) 1px, transparent 1px),
+    repeating-linear-gradient(
+      0deg,
+      transparent 0,
+      transparent 3px,
+      rgba(255, 255, 255, 0.032) 3px,
+      rgba(255, 255, 255, 0.032) 4px
+    );
+  background-size:
+    42px 42px,
+    42px 42px,
+    100% 4px;
+  isolation: isolate;
+  min-height: 100vh;
+  overflow-x: hidden;
+  position: relative;
+}
+
+:root[data-theme="ascii-frost"] body::before,
+:root[data-theme="ascii-frost-still"] body::before {
+  background:
+    radial-gradient(ellipse 42% 36% at 18% 22%, var(--frost-aurora-a), transparent 68%),
+    radial-gradient(ellipse 46% 34% at 84% 35%, var(--frost-aurora-b), transparent 72%),
+    radial-gradient(ellipse 38% 42% at 44% 88%, var(--frost-aurora-c), transparent 70%);
+  content: "";
+  inset: -32vmax;
+  pointer-events: none;
+  position: fixed;
+  transform: translate3d(-2%, 0, 0) rotate(-4deg) scale(1.04);
+  will-change: transform, opacity;
+  z-index: 0;
+}
+
+:root[data-theme="ascii-frost"] body::before {
+  animation: ascii-frost-aurora 34s ease-in-out infinite alternate;
+}
+
+:root[data-theme="ascii-frost"] body::after,
+:root[data-theme="ascii-frost-still"] body::after {
+  color: var(--frost-glyph);
+  content:
+    " . : + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    "   : + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    " + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    "  % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    " . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    "  : + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    "   + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ \A"
+    "  * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    " . # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    "  % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . \A"
+    "   = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + \A"
+    "  ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * \A"
+    " . - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % \A"
+    "  : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = \A"
+    "   . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % \A"
+    "  + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ \A"
+    " . * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    "  # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    "   % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . \A"
+    "  = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + \A"
+    " . ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * \A"
+    "  - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % \A"
+    "   : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = \A"
+    "  . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ \A";
+  font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  inset: -18%;
+  letter-spacing: 0.12em;
+  line-height: 46px;
+  mask-image: radial-gradient(
+    ellipse at 50% 48%,
+    rgba(0, 0, 0, 0.92) 8%,
+    rgba(0, 0, 0, 0.58) 52%,
+    transparent 84%
+  );
+  opacity: 0.82;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  text-shadow: 0 0 10px var(--frost-glyph-glow);
+  transform: translate3d(-3%, 1%, 0) rotate(-4deg) scale(1.2);
+  white-space: pre;
+  will-change: transform;
+  z-index: 0;
+  -webkit-mask-image: radial-gradient(
+    ellipse at 50% 48%,
+    rgba(0, 0, 0, 0.92) 8%,
+    rgba(0, 0, 0, 0.58) 52%,
+    transparent 84%
+  );
+}
+
+:root[data-theme="ascii-frost"] body::after {
+  animation: ascii-frost-field 76s ease-in-out infinite alternate;
+}
+
+:root[data-theme="ascii-frost"] #preview-root,
+:root[data-theme="ascii-frost-still"] #preview-root {
+  background:
+    linear-gradient(152deg, var(--frost-card-top), var(--frost-card-bottom)),
+    radial-gradient(ellipse at 82% 0%, rgba(255, 255, 255, 0.38), transparent 36%);
+  border: 1px solid var(--frost-card-border);
+  border-radius: 22px;
+  box-shadow:
+    0 34px 90px -48px var(--frost-shadow),
+    inset 0 1px 0 var(--frost-inset);
+  box-sizing: border-box;
+  isolation: isolate;
+  margin: 22px auto;
+  max-width: 900px;
+  min-height: calc(100vh - 44px);
+  overflow: hidden;
+  padding: 42px 48px 64px;
+  position: relative;
+  z-index: 1;
+}
+
+:root[data-theme="ascii-frost"] #preview-root::before,
+:root[data-theme="ascii-frost-still"] #preview-root::before {
+  background: linear-gradient(90deg, transparent, var(--frost-glow), transparent);
+  box-shadow: 0 0 24px var(--frost-glow);
+  content: "";
+  height: 1px;
+  left: 7%;
+  opacity: 0.74;
+  pointer-events: none;
+  position: absolute;
+  right: 7%;
+  top: 0;
+  transform: translateX(-5%);
+  z-index: 2;
+}
+
+:root[data-theme="ascii-frost"] #preview-root::before {
+  animation: ascii-frost-sheen 11s ease-in-out infinite alternate;
+}
+
+:root[data-theme="ascii-frost"] ::selection,
+:root[data-theme="ascii-frost-still"] ::selection {
+  background: rgba(31, 168, 196, 0.3);
+}
+
+:root[data-theme="ascii-frost"] a,
+:root[data-theme="ascii-frost-still"] a {
+  text-decoration: underline;
+  text-decoration-color: rgba(0, 122, 150, 0.34);
+  text-underline-offset: 0.18em;
+}
+
+:root[data-theme="ascii-frost"] a:hover,
+:root[data-theme="ascii-frost-still"] a:hover {
+  text-decoration-color: currentColor;
+}
+
+:root[data-theme="ascii-frost"] h1,
+:root[data-theme="ascii-frost-still"] h1 {
+  letter-spacing: -0.018em;
+}
+
+:root[data-theme="ascii-frost"] h1,
+:root[data-theme="ascii-frost"] h2,
+:root[data-theme="ascii-frost-still"] h1,
+:root[data-theme="ascii-frost-still"] h2 {
+  border-bottom-color: var(--preview-separator);
+}
+
+:root[data-theme="ascii-frost"] blockquote,
+:root[data-theme="ascii-frost-still"] blockquote {
+  background: linear-gradient(90deg, var(--preview-code-bg), transparent);
+  border-left-color: var(--preview-accent);
+  border-radius: 0 10px 10px 0;
+  padding-bottom: 0.45em;
+  padding-top: 0.45em;
+}
+
+:root[data-theme="ascii-frost"] code,
+:root[data-theme="ascii-frost-still"] code {
+  border: 1px solid color-mix(in srgb, var(--preview-border) 56%, transparent);
+}
+
+:root[data-theme="ascii-frost"] pre,
+:root[data-theme="ascii-frost-still"] pre {
+  border: 1px solid color-mix(in srgb, var(--preview-border) 62%, transparent);
+  box-shadow: inset 0 1px 0 var(--frost-inset);
+}
+
+:root[data-theme="ascii-frost"] pre code,
+:root[data-theme="ascii-frost-still"] pre code {
+  border: 0;
+}
+
+:root[data-theme="ascii-frost"] th,
+:root[data-theme="ascii-frost-still"] th {
+  box-shadow: inset 0 1px 0 var(--frost-inset);
+}
+
+:root[data-theme="ascii-frost"] hr,
+:root[data-theme="ascii-frost-still"] hr {
+  background: linear-gradient(90deg, transparent, var(--preview-border), transparent);
+  border: 0;
+  height: 1px;
+  margin: 2em 0;
+}
+
+:root[data-theme="ascii-frost"] .mdx-component-card,
+:root[data-theme="ascii-frost-still"] .mdx-component-card {
+  background: color-mix(in srgb, var(--preview-code-bg) 74%, transparent);
+  box-shadow: inset 0 1px 0 var(--frost-inset);
+}
+
+:root[data-theme="ascii-frost"] .mermaid-rendered svg,
+:root[data-theme="ascii-frost-still"] .mermaid-rendered svg {
+  max-width: 100%;
+}
+
+:root[data-theme="ascii-frost-still"] body::before,
+:root[data-theme="ascii-frost-still"] body::after,
+:root[data-theme="ascii-frost-still"] #preview-root::before,
+:root[data-theme="ascii-frost"][data-motion="static"] body::before,
+:root[data-theme="ascii-frost"][data-motion="static"] body::after,
+:root[data-theme="ascii-frost"][data-motion="static"] #preview-root::before {
+  animation: none;
+}
+
+@keyframes ascii-frost-aurora {
+  0% {
+    opacity: 0.76;
+    transform: translate3d(-4%, -2%, 0) rotate(-5deg) scale(1.04);
+  }
+
+  48% {
+    opacity: 1;
+    transform: translate3d(2%, 2%, 0) rotate(-2deg) scale(1.1);
+  }
+
+  100% {
+    opacity: 0.82;
+    transform: translate3d(5%, -3%, 0) rotate(-7deg) scale(1.06);
+  }
+}
+
+@keyframes ascii-frost-field {
+  0% {
+    transform: translate3d(-5%, 2%, 0) rotate(-5deg) scale(1.22);
+  }
+
+  50% {
+    transform: translate3d(0%, -2%, 0) rotate(-3deg) scale(1.3);
+  }
+
+  100% {
+    transform: translate3d(5%, 1%, 0) rotate(-1deg) scale(1.24);
+  }
+}
+
+@keyframes ascii-frost-sheen {
+  0% {
+    opacity: 0.36;
+    transform: translateX(-7%);
+  }
+
+  100% {
+    opacity: 0.92;
+    transform: translateX(7%);
+  }
+}
+
+@media (max-width: 720px) {
+  :root[data-theme="ascii-frost"] #preview-root,
+  :root[data-theme="ascii-frost-still"] #preview-root {
+    border-radius: 16px;
+    margin: 10px;
+    min-height: calc(100vh - 20px);
+    padding: 30px 22px 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="ascii-frost"] body::before,
+  :root[data-theme="ascii-frost"] body::after,
+  :root[data-theme="ascii-frost"] #preview-root::before {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="ascii-frost"] body,
+  :root[data-theme="ascii-frost-still"] body {
+    background-color: var(--preview-bg);
+    background-image: none;
+  }
+
+  :root[data-theme="ascii-frost"] body::before,
+  :root[data-theme="ascii-frost"] body::after,
+  :root[data-theme="ascii-frost"] #preview-root::before,
+  :root[data-theme="ascii-frost-still"] body::before,
+  :root[data-theme="ascii-frost-still"] body::after,
+  :root[data-theme="ascii-frost-still"] #preview-root::before {
+    animation: none;
+    display: none;
+  }
+
+  :root[data-theme="ascii-frost"] #preview-root,
+  :root[data-theme="ascii-frost-still"] #preview-root {
+    background: var(--frost-card-opaque);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme="ascii-frost"] body,
+  :root[data-theme="ascii-frost-still"] body {
+    background-color: var(--preview-bg);
+    background-image: none;
+  }
+
+  :root[data-theme="ascii-frost"] body::before,
+  :root[data-theme="ascii-frost"] body::after,
+  :root[data-theme="ascii-frost"] #preview-root::before,
+  :root[data-theme="ascii-frost-still"] body::before,
+  :root[data-theme="ascii-frost-still"] body::after,
+  :root[data-theme="ascii-frost-still"] #preview-root::before {
+    animation: none;
+    display: none;
+  }
+
+  :root[data-theme="ascii-frost"] #preview-root,
+  :root[data-theme="ascii-frost-still"] #preview-root {
+    background: var(--frost-card-opaque);
+    border-width: 2px;
+    box-shadow: none;
+  }
+
+  :root[data-theme="ascii-frost"] a,
+  :root[data-theme="ascii-frost-still"] a {
+    text-decoration-color: currentColor;
+  }
+}

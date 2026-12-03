@@ -7,10 +7,56 @@ import WorkspaceKit
 
 @MainActor
 final class PlainsongPreferences: ObservableObject {
+    enum AppTheme: String, CaseIterable, Identifiable {
+        case plainsong
+        case asciiFrost = "ascii-frost"
+
+        var id: String {
+            rawValue
+        }
+
+        var displayName: String {
+            switch self {
+            case .plainsong:
+                "Plainsong"
+            case .asciiFrost:
+                "ASCII Frost"
+            }
+        }
+
+        var summary: String {
+            switch self {
+            case .plainsong:
+                "Native, quiet, and familiar."
+            case .asciiFrost:
+                "Frozen glass with a living glyph field."
+            }
+        }
+
+        var editorTheme: MarkdownEditorTheme {
+            switch self {
+            case .plainsong:
+                .standard
+            case .asciiFrost:
+                .asciiFrost
+            }
+        }
+
+        var previewTheme: PreviewTheme {
+            switch self {
+            case .plainsong:
+                .system
+            case .asciiFrost:
+                .asciiFrost
+            }
+        }
+    }
+
     enum PreviewTheme: String, CaseIterable, Identifiable {
         case system
         case light
         case dark
+        case asciiFrost = "ascii-frost"
 
         var id: String {
             rawValue
@@ -24,6 +70,8 @@ final class PlainsongPreferences: ObservableObject {
                 "Light"
             case .dark:
                 "Dark"
+            case .asciiFrost:
+                "ASCII Frost"
             }
         }
     }
@@ -60,6 +108,8 @@ final class PlainsongPreferences: ObservableObject {
     @Published private(set) var resolvedEditorSyntaxTheme: MarkdownSyntaxTheme
     @Published private(set) var editorThemeFallbackNotice: String?
     @Published private(set) var previewTheme: PreviewTheme
+    @Published private(set) var appTheme: AppTheme
+    @Published private(set) var animatesThemeBackground: Bool
     @Published private(set) var allowsRemoteImages: Bool
     @Published private(set) var experimentalWYSIWYGEnabled: Bool
     @Published private(set) var assetFolderRelativePath: String
@@ -110,6 +160,10 @@ final class PlainsongPreferences: ObservableObject {
         editorThemeFallbackNotice = storedTheme.notice
         previewTheme = userDefaults.string(forKey: Keys.previewTheme)
             .flatMap(PreviewTheme.init(rawValue:)) ?? .system
+        appTheme = userDefaults.string(forKey: Keys.appTheme)
+            .flatMap(AppTheme.init(rawValue:)) ?? .plainsong
+        animatesThemeBackground =
+            userDefaults.object(forKey: Keys.animatesThemeBackground) as? Bool ?? true
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
         experimentalWYSIWYGEnabled = userDefaults.object(forKey: Keys.experimentalWYSIWYGEnabled) as? Bool ?? false
         assetFolderRelativePath = Self.normalizedAssetFolder(
@@ -127,6 +181,21 @@ final class PlainsongPreferences: ObservableObject {
 
     var editorAppearanceID: String {
         "\(editorThemeIdentifier)#\(editorThemeRevision):\(editorFontName):\(editorFontSize)"
+    }
+
+    var showsASCIIFrostTheme: Bool {
+        appTheme == .asciiFrost
+    }
+
+    /// The preview stylesheet uses a still variant when the user turns animation off or
+    /// when a native-only veto (Low Power, inactive app, hidden window) applies. The
+    /// Reduce Motion, Reduce Transparency, and Increase Contrast media queries remain
+    /// stylesheet-level so the live preview keeps the ordinary theme identifier for them.
+    func previewThemeIdentifier(pausesMotion: Bool = false) -> String {
+        if previewTheme == .asciiFrost, !animatesThemeBackground || pausesMotion {
+            return "ascii-frost-still"
+        }
+        return previewTheme.rawValue
     }
 
     func setDefaultFolderURL(_ url: URL?) throws {
@@ -235,6 +304,40 @@ final class PlainsongPreferences: ObservableObject {
         notifyDidChange()
     }
 
+    /// App themes are presets: choosing one applies its matching editor palette and
+    /// preview appearance. The dedicated Editor and Preview pickers remain a supported
+    /// way to override those two surfaces afterwards without changing the scene theme.
+    func setAppTheme(_ theme: AppTheme) {
+        guard appTheme != theme
+            || editorThemeIdentifier != theme.editorTheme.rawValue
+            || previewTheme != theme.previewTheme
+        else {
+            return
+        }
+
+        appTheme = theme
+        userDefaults.set(theme.rawValue, forKey: Keys.appTheme)
+
+        editorTheme = theme.editorTheme
+        editorThemeIdentifier = theme.editorTheme.rawValue
+        resolvedEditorSyntaxTheme = .builtIn(theme.editorTheme)
+        editorThemeFallbackNotice = nil
+        editorThemeRevision &+= 1
+        userDefaults.set(theme.editorTheme.rawValue, forKey: Keys.editorTheme)
+
+        previewTheme = theme.previewTheme
+        userDefaults.set(theme.previewTheme.rawValue, forKey: Keys.previewTheme)
+        notifyDidChange()
+    }
+
+    func setAnimatesThemeBackground(_ isEnabled: Bool) {
+        guard animatesThemeBackground != isEnabled else { return }
+
+        animatesThemeBackground = isEnabled
+        userDefaults.set(isEnabled, forKey: Keys.animatesThemeBackground)
+        notifyDidChange()
+    }
+
     func setAllowsRemoteImages(_ allowsRemoteImages: Bool) {
         guard self.allowsRemoteImages != allowsRemoteImages else { return }
 
@@ -308,6 +411,8 @@ final class PlainsongPreferences: ObservableObject {
         static let typewriterSyncEnabled = "Plainsong.settings.typewriterSyncEnabled"
         static let editorTheme = "Plainsong.settings.editorTheme"
         static let previewTheme = "Plainsong.settings.previewTheme"
+        static let appTheme = "Plainsong.settings.appTheme"
+        static let animatesThemeBackground = "Plainsong.settings.animatesThemeBackground"
         static let allowsRemoteImages = "Plainsong.settings.allowsRemoteImages"
         static let experimentalWYSIWYGEnabled = "Plainsong.settings.experimentalWYSIWYGEnabled"
         static let assetFolderRelativePath = "Plainsong.settings.assetFolderRelativePath"

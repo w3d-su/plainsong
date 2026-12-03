@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   MERMAID_RENDER_CACHE_CAPACITY,
   MermaidRenderCoordinator,
+  mermaidThemeForPreview,
 } from "../src/mermaid-renderer";
 
 function legacyDjb2Hash(value: string): string {
@@ -22,6 +23,24 @@ function makeRenderer() {
 }
 
 describe("Mermaid render coordination", () => {
+  it("maps Frost to an explicit light or dark Mermaid base", () => {
+    expect(mermaidThemeForPreview("ascii-frost", false)).toBe("light");
+    expect(mermaidThemeForPreview("ascii-frost", true)).toBe("dark");
+    expect(mermaidThemeForPreview("ascii-frost-still", false)).toBe("light");
+    expect(mermaidThemeForPreview("ascii-frost-still", true)).toBe("dark");
+    expect(mermaidThemeForPreview("dark", false)).toBe("dark");
+    expect(mermaidThemeForPreview("light", true)).toBe("light");
+  });
+
+  it("uses a frozen export appearance for appearance-following themes", () => {
+    expect(mermaidThemeForPreview("ascii-frost", false, "dark")).toBe("dark");
+    expect(mermaidThemeForPreview("ascii-frost", true, "light")).toBe("light");
+    expect(mermaidThemeForPreview("system", false, "dark")).toBe("dark");
+    expect(mermaidThemeForPreview("system", true, "light")).toBe("light");
+    expect(mermaidThemeForPreview("dark", true, "light")).toBe("dark");
+    expect(mermaidThemeForPreview("light", false, "dark")).toBe("light");
+  });
+
   it("evicts least-recently-used entries at the configured bound", async () => {
     const render = vi.fn(async (_id: string, source: string) => ({
       svg: `<svg>${source}</svg>`,

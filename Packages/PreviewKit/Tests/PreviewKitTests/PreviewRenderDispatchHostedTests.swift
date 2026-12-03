@@ -119,6 +119,48 @@ final class PreviewRenderDispatchHostedTests: XCTestCase {
         XCTAssertTrue((text as? String)?.contains("Recovered after the watchdog") == true)
     }
 
+    func testASCIIFrostLivePreviewLoadsItsReadingSurface() async throws {
+        let controller = try PreviewController(previewIndexURL: PreviewBundleFixture.indexURL())
+        defer { controller.shutdownForTesting() }
+        try await wait("bundle ready") { controller.isReady }
+
+        controller.setTheme("ascii-frost")
+        let renderID = controller.renderForTesting(DocumentTextChange(
+            text: "# Frost\n\nA cold reading surface.\n",
+            version: 1,
+            fileKind: .markdown,
+            fileURL: nil
+        ))
+        try await wait("Frost render completes") {
+            controller.scrollDeliveryState.completedRenderID == renderID
+        }
+
+        let rawProbe = try await PreviewHostedTestWait.javascript(
+            Self.frostStyleProbeScript,
+            in: controller.webView
+        )
+        let probeData = try XCTUnwrap((rawProbe as? String)?.data(using: .utf8))
+        let probe = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: probeData) as? [String: Any]
+        )
+        XCTAssertEqual(probe["theme"] as? String, "ascii-frost")
+        XCTAssertTrue(
+            ["light", "dark"].contains(probe["appearance"] as? String ?? ""),
+            "Frost must resolve the system appearance to a concrete light or dark surface."
+        )
+        XCTAssertTrue(
+            ["rgb(233, 245, 249)", "rgb(6, 19, 27)"].contains(probe["bodyBackground"] as? String ?? ""),
+            "The live preview must paint Frost's light or dark body color, never the transparent WebView."
+        )
+        XCTAssertTrue((probe["bodyBackgroundImage"] as? String)?.contains("linear-gradient") == true)
+        XCTAssertTrue((probe["cardBackgroundImage"] as? String)?.contains("linear-gradient") == true)
+        if probe["reduceMotion"] as? Bool == true {
+            XCTAssertEqual(probe["animationName"] as? String, "none")
+        } else {
+            XCTAssertEqual(probe["animationName"] as? String, "ascii-frost-aurora")
+        }
+    }
+
     // MARK: Support
 
     private struct RecordedMessage {
@@ -198,6 +240,23 @@ final class PreviewRenderDispatchHostedTests: XCTestCase {
         return original.call(this, message);
       };
       return true;
+    })()
+    """
+
+    private static let frostStyleProbeScript = """
+    (() => {
+      const body = getComputedStyle(document.body);
+      const card = getComputedStyle(document.getElementById("preview-root"));
+      const aurora = getComputedStyle(document.body, "::before");
+      return JSON.stringify({
+        theme: document.documentElement.dataset.theme,
+        appearance: document.documentElement.dataset.appearance,
+        bodyBackground: body.backgroundColor,
+        bodyBackgroundImage: body.backgroundImage,
+        cardBackgroundImage: card.backgroundImage,
+        animationName: aurora.animationName,
+        reduceMotion: matchMedia("(prefers-reduced-motion: reduce)").matches
+      });
     })()
     """
 

@@ -137,6 +137,7 @@ final class ExportHTMLHostedTests: XCTestCase {
             controller.pendingHTMLExport = PendingHTMLExport(
                 exportID: 7,
                 renderID: firstRenderID,
+                documentAppearance: nil,
                 continuation: continuation
             )
             _ = controller.renderForTesting(

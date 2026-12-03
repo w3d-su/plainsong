@@ -121,6 +121,7 @@ extension AppState {
             return .failure(.pendingEditorSource)
         }
         exportHTMLOperations.lastOperationID += 1
+        let appearance = ExportHTMLAppearance.resolve(NSApplication.shared.effectiveAppearance)
         return .success(ExportHTMLOperationSnapshot(
             operationID: exportHTMLOperations.lastOperationID,
             session: session,
@@ -135,6 +136,7 @@ extension AppState {
                     preferences.previewTheme,
                     appearance: NSApplication.shared.effectiveAppearance
                 ),
+            appearance: product == .print ? .light : appearance,
             product: product,
             window: window
         ))
@@ -302,6 +304,7 @@ extension AppState {
         // D1: forced off before the first render, whatever the live-preview preference is.
         controller.setAllowsRemoteImages(false)
         controller.setTheme(snapshot.theme.rawValue)
+        controller.setExportAppearance(snapshot.appearance)
         controller.setWorkspaceAssetRoot(snapshot.workspaceRootURL)
         exportHTMLOperations.offscreenController = controller
     }

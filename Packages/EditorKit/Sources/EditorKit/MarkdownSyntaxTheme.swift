@@ -3,6 +3,7 @@ import AppKit
 public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Sendable {
     case standard
     case graphite
+    case asciiFrost = "builtin-ascii-frost"
 
     public var id: String {
         rawValue
@@ -14,6 +15,8 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
             "Plainsong"
         case .graphite:
             "Graphite"
+        case .asciiFrost:
+            "ASCII Frost"
         }
     }
 }
@@ -105,6 +108,8 @@ public struct MarkdownSyntaxTheme {
             standard
         case .graphite:
             graphite
+        case .asciiFrost:
+            asciiFrost
         }
     }
 

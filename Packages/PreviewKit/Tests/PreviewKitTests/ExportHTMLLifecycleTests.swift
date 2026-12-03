@@ -67,6 +67,7 @@ final class ExportHTMLLifecycleTests: XCTestCase {
             controller.pendingHTMLExport = PendingHTMLExport(
                 exportID: 4,
                 renderID: 4,
+                documentAppearance: nil,
                 continuation: continuation
             )
             controller.pendingHTMLExport?.resolutionTask = resolution

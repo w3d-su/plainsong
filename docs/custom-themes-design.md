@@ -4,7 +4,8 @@
 > reject the whole schema v1 file, colors only (no fonts), and Mermaid colors stay a
 > follow-up. The decision record is `docs/decisions/2026-10-29-editor-custom-themes.md`.
 > PR B implements editor themes (T1-T3). Preview tokens in the same file are validated
-> and stored, but `setThemeTokens` and `PROTOCOL_VERSION` 9 stay deferred.
+> and stored, but `setThemeTokens` and its protocol bump stay deferred. Protocol 9 is
+> already used for the Frost export appearance snapshot, so T4 must use protocol 10.
 
 ## 1. Problem
 
@@ -20,13 +21,13 @@ This draft proposes shipping (1) and keeping (2) deferred behind its own gate.
 
 | Surface | Where | Today |
 |---|---|---|
-| Editor theme choice | `MarkdownEditorTheme` (`standard`, `graphite`) in `Packages/EditorKit/Sources/EditorKit/MarkdownSyntaxTheme.swift`; persisted by `PlainsongPreferences` (`Keys.editorTheme`) | enum, two cases |
+| Editor theme choice | `MarkdownEditorTheme` (`standard`, `graphite`, `builtin-ascii-frost`) in `Packages/EditorKit/Sources/EditorKit/MarkdownSyntaxTheme.swift`; persisted by `PlainsongPreferences` (`Keys.editorTheme`) | enum, three cases |
 | Editor colors | `MarkdownSyntaxTheme`: 14 `NSColor` slots (text, muted, heading, link, code, code background, frontmatter + background, list marker, five TSX slots) | dynamic system colors |
 | Editor chrome colors | text view background, selection, caret, gutter | system colors, not in the theme |
-| Preview theme | `PlainsongPreferences.PreviewTheme` (`system`/`light`/`dark`) → `setTheme` bridge message (`SetThemePayload{theme, allowRemoteImages}`) → `:root[data-theme]` in `preview-src/src/styles/base.css` | three fixed palettes |
+| Preview theme | `PlainsongPreferences.PreviewTheme` (`system`/`light`/`dark`/`ascii-frost`) → `setTheme` bridge message (`SetThemePayload{theme, allowRemoteImages}`) → `:root[data-theme]` in `preview-src/src/styles/base.css` | four fixed palettes |
 | Preview tokens | `--preview-*` (fg, bg, muted, accent, border, separator, stripe, code-bg, caution ×3) and `--hl-*` (keyword, string, number, comment, function, type, attribute, declaration, preprocessor, link, addition/deletion bg) | defined per palette in `base.css` |
 | Mermaid | theme baked into SVG; a theme change re-renders (§7.2) | light/dark only |
-| Export | E3: system/light/dark freeze the resolved built-in styling | built-ins only |
+| Export | E3: system/light/dark/ascii-frost freeze the resolved built-in styling; Frost static exports set `data-motion="static"` and the invocation's `data-appearance` | built-ins only |
 | CSP | `style-src 'self' 'unsafe-inline'; img-src asset: data: https:; font-src 'self'` (static, `index.html`) | — |
 
 ## 3. Proposal: token themes (v1)
@@ -96,7 +97,7 @@ Validation is a pure MarkdownCore function with table tests; App owns file I/O.
 - **Preview:** a new bridge message `setThemeTokens {light, dark}` carries the validated
   maps; JS writes them as custom properties on a dedicated `<style id="theme-tokens">`
   scoped to `:root[data-theme=…]`. Built-in themes send empty maps. This is a bridge
-  change: `BridgeMessage.swift` + `bridge.ts` + `PROTOCOL_VERSION` 9 + `make
+  change: `BridgeMessage.swift` + `bridge.ts` + `PROTOCOL_VERSION` 10 + `make
   preview-bundle` in one commit (agent.md §17 rule 5).
 - **Mermaid:** v1 keeps light/dark Mermaid themes chosen by the effective appearance;
   token-driven Mermaid `themeVariables` is a follow-up.
@@ -150,7 +151,7 @@ Prerequisites before user CSS is implemented, each its own gate:
 | **T1 schema/validator** | MarkdownCore table tests: every key, every rejection (size, unknown key, bad color, id rules, schema version), inheritance of missing keys |
 | **T2 storage/import** | Hosted tests: import copies into the container, replace prompt, Remove to Trash, invalid stored file falls back with a notice |
 | **T3 editor apply** | Theme switch and appearance switch recolor without a document reload; no extra re-typeset (equal-attribute skip holds); typing budget unchanged |
-| **T4 bridge** | `setThemeTokens` round-trip tests both sides; `PROTOCOL_VERSION` 9; bundle rebuilt |
+| **T4 bridge** | `setThemeTokens` round-trip tests both sides; `PROTOCOL_VERSION` 10; bundle rebuilt |
 | **T5 preview apply** | vitest + hosted: tokens apply per appearance, built-ins send empty maps, Mermaid still re-renders on appearance change |
 | **T6 export** | HTML/PDF freeze custom token values; E3 tests extended |
 | **T7 accessibility** | Contrast warning shown below 4.5:1; Settings controls keyboard/VoiceOver reachable (owner smoke) |

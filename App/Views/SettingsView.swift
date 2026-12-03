@@ -18,6 +18,11 @@ struct SettingsView: View {
                 Label("General", systemImage: "gearshape")
             }
 
+            AppearanceSettingsPane(preferences: appState.preferences)
+                .tabItem {
+                    Label("Appearance", systemImage: "paintpalette")
+                }
+
             EditorSettingsPane(preferences: appState.preferences)
                 .tabItem {
                     Label("Editor", systemImage: "character.cursor.ibeam")
@@ -257,7 +262,7 @@ private struct PreviewSettingsPane: View {
     var body: some View {
         Form {
             Section {
-                Picker("Appearance", selection: Binding(
+                Picker("Preview appearance", selection: Binding(
                     get: { preferences.previewTheme },
                     set: { preferences.setPreviewTheme($0) }
                 )) {
@@ -317,7 +322,7 @@ private struct FilesSettingsPane: View {
     }
 }
 
-private struct SettingsFooter: View {
+struct SettingsFooter: View {
     let text: String
 
     init(_ text: String) {

@@ -6,13 +6,17 @@ import SwiftUI
 ///
 /// macOS 27+ uses `NavigationSplitView`, whose sidebar the system draws as Liquid Glass.
 struct SidebarMaterialBackground: NSViewRepresentable {
+    var blendsWithinWindow = false
+
     func makeNSView(context _: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .sidebar
-        view.blendingMode = .behindWindow
+        view.blendingMode = blendsWithinWindow ? .withinWindow : .behindWindow
         view.state = .followsWindowActiveState
         return view
     }
 
-    func updateNSView(_: NSVisualEffectView, context _: Context) {}
+    func updateNSView(_ view: NSVisualEffectView, context _: Context) {
+        view.blendingMode = blendsWithinWindow ? .withinWindow : .behindWindow
+    }
 }

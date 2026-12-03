@@ -47,7 +47,12 @@ final class ExportHTMLBridgeDecodingTests: XCTestCase {
                 "exportID": exportID, "renderID": 1, "state": ["kind": "ready", "html": html],
             ]]
             let result: PreviewHTMLExportResult = await withCheckedContinuation { continuation in
-                var pending = PendingHTMLExport(exportID: exportID, renderID: 1, continuation: continuation)
+                var pending = PendingHTMLExport(
+                    exportID: exportID,
+                    renderID: 1,
+                    documentAppearance: nil,
+                    continuation: continuation
+                )
                 pending.phase = .finalization
                 controller.pendingHTMLExport = pending
                 let start = DispatchTime.now().uptimeNanoseconds

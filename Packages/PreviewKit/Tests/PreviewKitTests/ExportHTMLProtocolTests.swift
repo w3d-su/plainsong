@@ -4,7 +4,13 @@ import XCTest
 final class ExportHTMLProtocolTests: XCTestCase {
     func testExportHTMLDiscoveryRoundTrip() throws {
         let message = BridgeMessage.exportHTML(
-            ExportHTMLPayload(exportID: 3, renderID: 8, phase: .discovery, documentTitle: "Frontmatter title")
+            ExportHTMLPayload(
+                exportID: 3,
+                renderID: 8,
+                phase: .discovery,
+                documentTitle: "Frontmatter title",
+                documentAppearance: .dark
+            )
         )
         let decoded = try JSONDecoder().decode(
             BridgeMessage.self,
@@ -109,12 +115,18 @@ final class ExportHTMLProtocolTests: XCTestCase {
             ExportResourceOutcome(resourceID: "r3", kind: .font, action: .omit, reason: "escapes-root"),
         ]
         let payloads = [
-            ExportHTMLPayload(exportID: 4, renderID: 9, phase: .discovery),
+            ExportHTMLPayload(
+                exportID: 4,
+                renderID: 9,
+                phase: .discovery,
+                documentAppearance: .dark
+            ),
             ExportHTMLPayload(
                 exportID: 4,
                 renderID: 9,
                 phase: .finalization,
                 documentTitle: "Title \u{2028} 🎉",
+                documentAppearance: .light,
                 resourceOutcomes: outcomes
             ),
         ]

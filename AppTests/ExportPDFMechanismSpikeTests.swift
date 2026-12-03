@@ -253,8 +253,8 @@ final class ExportPDFMechanismSpikeTests: XCTestCase {
         }
     }
 
-    func testDiagnosticPDFCallStaysTestOnlyInMemoryWithProtocolV5AndNoDestinationWrite() async throws {
-        XCTAssertEqual(PreviewBridge.protocolVersion, 8)
+    func testDiagnosticPDFCallStaysTestOnlyInMemoryWithProtocolV9AndNoDestinationWrite() async throws {
+        XCTAssertEqual(PreviewBridge.protocolVersion, 9)
         XCTAssertEqual(
             BridgeMessageName.allCases.map(\.rawValue),
             [

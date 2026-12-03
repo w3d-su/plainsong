@@ -150,7 +150,12 @@ private struct WorkspaceWindowContent: View {
                 WorkspaceSidebar()
                     .frame(width: 256)
                     .workspaceFrameProbe("sidebar")
-                    .background(SidebarMaterialBackground().ignoresSafeArea())
+                    .background(
+                        SidebarMaterialBackground(
+                            blendsWithinWindow: appState.preferences.showsASCIIFrostTheme
+                        )
+                        .ignoresSafeArea()
+                    )
                 Divider()
                 documentColumn
             }

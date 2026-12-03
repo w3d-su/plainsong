@@ -73,9 +73,11 @@ struct PlainsongApp: App {
         }
 
         Settings {
-            SettingsView(updateSettings: updateCenter.settingsModel)
-                .environmentObject(appState)
-                .tint(.accentColor)
+            AppThemeScene(preferences: appState.preferences) {
+                SettingsView(updateSettings: updateCenter.settingsModel)
+            }
+            .environmentObject(appState)
+            .tint(.accentColor)
         }
     }
 }

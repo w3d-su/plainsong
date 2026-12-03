@@ -35,7 +35,8 @@ export {
 };
 export { collectImageResources, sanitizeStaticClone, sanitizeStyleText };
 
-export type FrozenExportTheme = "light" | "dark";
+export type FrozenExportTheme = "light" | "dark" | "ascii-frost";
+export type FrozenExportAppearance = "light" | "dark";
 
 export interface ExportHTMLHost {
   /**
@@ -47,6 +48,7 @@ export interface ExportHTMLHost {
   previewRoot: HTMLElement;
   latestRenderID: number;
   documentTheme: string;
+  documentAppearance?: string | null;
   bundledStyleText?: string;
   collectStyleText: () => string | Promise<string>;
   waitForFonts: () => Promise<void>;
@@ -84,6 +86,12 @@ export function isExportBlocked(root: HTMLElement): string | null {
 export function freezeExportTheme(theme: string): FrozenExportTheme {
   if (theme === "dark") return "dark";
   if (theme === "light") return "light";
+  if (theme === "ascii-frost" || theme === "ascii-frost-still") return "ascii-frost";
+  return globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true ? "dark" : "light";
+}
+
+export function freezeExportAppearance(appearance: string | null | undefined): FrozenExportAppearance {
+  if (appearance === "dark" || appearance === "light") return appearance;
   return globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true ? "dark" : "light";
 }
 
@@ -106,15 +114,18 @@ export function collectPreviewStyleText(doc: Document, bundledCSS = ""): string 
 export function buildStaticExportHTML(options: {
   bodyHTML: string;
   frozenTheme: FrozenExportTheme;
+  frozenAppearance?: FrozenExportAppearance;
   styleText: string;
   title: string;
   allowedFontDataURIs?: ReadonlySet<string>;
   maximumUTF8Bytes?: number;
 }): { html: string } | { failed: string } {
   const title = options.title.trim() || "Untitled";
+  const appearance = options.frozenAppearance ?? (options.frozenTheme === "dark" ? "dark" : "light");
+  const motionAttribute = options.frozenTheme === "ascii-frost" ? ' data-motion="static"' : "";
   const html = [
     "<!DOCTYPE html>",
-    `<html data-theme="${options.frozenTheme}">`,
+    `<html data-theme="${options.frozenTheme}" data-appearance="${appearance}"${motionAttribute}>`,
     "<head>",
     '<meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${EXPORT_CSP}">`,
@@ -232,10 +243,14 @@ async function finalizeExportHTML(
 
   const title = session.documentTitle?.trim() || firstHeadingText(clone);
   const frozenTheme = freezeExportTheme(host.documentTheme);
+  const frozenAppearance = frozenTheme === "ascii-frost"
+    ? freezeExportAppearance(payload.documentAppearance ?? host.documentAppearance)
+    : frozenTheme;
   const limit = Math.min(host.maximumHTMLUTF8Bytes ?? MAXIMUM_EXPORT_HTML_UTF8_BYTES, MAXIMUM_EXPORT_HTML_UTF8_BYTES);
   const build = (bodyHTML: string) => buildStaticExportHTML({
     bodyHTML,
     frozenTheme,
+    frozenAppearance,
     styleText: fonts.css,
     title,
     allowedFontDataURIs: fonts.allowedFontDataURIs,

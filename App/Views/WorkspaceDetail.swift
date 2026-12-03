@@ -173,8 +173,15 @@ enum EditorPresentationPolicy {
 
 private struct PreviewPane: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.asciiFrostMotionEnvironment) private var motionEnvironment
     @ObservedObject var session: DocumentSession
     @ObservedObject var controller: PreviewController
+
+    private var previewThemeIdentifier: String {
+        appState.preferences.previewThemeIdentifier(
+            pausesMotion: motionEnvironment.pausesPreviewMotion
+        )
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -192,7 +199,7 @@ private struct PreviewPane: View {
         }
         .onAppear {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
-            controller.setTheme(appState.preferences.previewTheme.rawValue)
+            controller.setTheme(previewThemeIdentifier)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             controller.render(session.currentTextChange, for: session)
@@ -205,15 +212,21 @@ private struct PreviewPane: View {
             controller.setPresentedDocumentIdentifier(identity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
-        .onChange(of: appState.preferences.previewTheme) { _, theme in
-            controller.setTheme(theme.rawValue)
+        .onChange(of: appState.preferences.previewTheme) { _, _ in
+            controller.setTheme(previewThemeIdentifier)
+        }
+        .onChange(of: appState.preferences.animatesThemeBackground) { _, _ in
+            controller.setTheme(previewThemeIdentifier)
+        }
+        .onChange(of: motionEnvironment.pausesPreviewMotion) { _, _ in
+            controller.setTheme(previewThemeIdentifier)
         }
         .onChange(of: appState.preferences.allowsRemoteImages) { _, allowsRemoteImages in
             controller.setAllowsRemoteImages(allowsRemoteImages)
         }
         .task(id: ObjectIdentifier(session)) {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
-            controller.setTheme(appState.preferences.previewTheme.rawValue)
+            controller.setTheme(previewThemeIdentifier)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             await controller.observe(session)

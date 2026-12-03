@@ -21,7 +21,7 @@ import {
   rerenderVisibleMermaidBlocks,
 } from "./mermaid-dom";
 import { LazyMermaid, loadMermaidScript } from "./mermaid-loader";
-import { MermaidRenderCoordinator } from "./mermaid-renderer";
+import { MermaidRenderCoordinator, mermaidThemeForPreview } from "./mermaid-renderer";
 import { mdxErrorDetails } from "./mdx-error";
 import { PreviewMathSlots } from "./math-fragments";
 import { PreviewScrollIndex } from "./scroll-index";
@@ -52,6 +52,7 @@ let currentRenderedID = -1;
 let currentBaseDir: string | null = null;
 let currentAssetRootID = "";
 let currentAllowRemoteImages = false;
+let frozenExportAppearance: "light" | "dark" | undefined;
 let scrollOwner: ScrollOwner = "none";
 let scrollOwnerTimer: number | undefined;
 let scrollFrame: number | undefined;
@@ -74,6 +75,7 @@ const systemColorScheme: Pick<MediaQueryList, "matches"> & Partial<Pick<MediaQue
   globalThis.matchMedia?.("(prefers-color-scheme: dark)") ?? { matches: false };
 
 registerHighlightLanguages();
+syncPreviewAppearance();
 initializeMermaid("system");
 
 window.PlainsongBridge = {
@@ -158,6 +160,7 @@ postBridgeMessage({
 });
 
 systemColorScheme.addEventListener?.("change", () => {
+  syncPreviewAppearance();
   if (initializeMermaid(document.documentElement.dataset.theme ?? "system")) {
     void rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer);
   }
@@ -184,10 +187,14 @@ async function receive(message: BridgeMessage): Promise<void> {
       break;
     }
     case "exportHTML":
+      if (freezePreviewForExport(message.payload.documentAppearance)) {
+        await rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer);
+      }
       await handleExportHTML(message.payload, {
         previewRoot,
         latestRenderID,
         documentTheme: document.documentElement.dataset.theme ?? "system",
+        documentAppearance: document.documentElement.dataset.appearance,
         bundledStyleText: __PLAINSONG_BUNDLED_CSS__,
         collectStyleText: () => collectPreviewStyleText(document, __PLAINSONG_BUNDLED_CSS__),
         waitForFonts: async () => {
@@ -367,8 +374,22 @@ function sourceLineForElement(element: Element): number | undefined {
 
 function applyPreviewSettings(theme: string, allowRemoteImages: boolean): boolean {
   document.documentElement.dataset.theme = theme;
+  syncPreviewAppearance();
   currentAllowRemoteImages = allowRemoteImages;
   return initializeMermaid(theme);
+}
+
+function syncPreviewAppearance(): void {
+  document.documentElement.dataset.appearance = frozenExportAppearance
+    ?? (systemColorScheme.matches ? "dark" : "light");
+}
+
+function freezePreviewForExport(appearance: "light" | "dark" | null | undefined): boolean {
+  if (appearance !== "light" && appearance !== "dark") return false;
+  frozenExportAppearance = appearance;
+  document.documentElement.dataset.motion = "static";
+  syncPreviewAppearance();
+  return initializeMermaid(document.documentElement.dataset.theme ?? "system");
 }
 
 function requirePreviewRoot(): HTMLElement {
@@ -380,8 +401,7 @@ function requirePreviewRoot(): HTMLElement {
 }
 
 function initializeMermaid(theme: string): boolean {
-  // "system" (the default) follows the appearance, as the stylesheet does.
   return mermaidRenderer.initializeTheme(
-    theme === "dark" || theme === "light" ? theme : systemColorScheme.matches ? "dark" : "light",
+    mermaidThemeForPreview(theme, systemColorScheme.matches, frozenExportAppearance),
   );
 }

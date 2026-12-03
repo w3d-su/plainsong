@@ -465,4 +465,436 @@ input[type="checkbox"] {
 }
 
 
+/* ASCII Frost: a polar instrument-panel reading surface over a slow-moving
+   field of monospaced glyphs. The document card stays almost opaque so the
+   texture never competes with body text or long-form reading. */
+:root[data-theme="ascii-frost"],
+:root[data-theme="ascii-frost-still"] {
+  color-scheme: light;
+  --preview-bg: #e9f5f9;
+  --preview-fg: #102b35;
+  --preview-muted: #55717b;
+  --preview-border: #a8c9d3;
+  --preview-separator: #c6dde5;
+  --preview-code-bg: #e8f3f7;
+  --preview-stripe: #f1f9fb;
+  --preview-accent: #007a96;
+  --preview-caution-bg: #fff8dc;
+  --preview-caution-border: #b98916;
+  --preview-caution-fg: #5b4300;
+  --hl-keyword: #773c94;
+  --hl-string: #076b5b;
+  --hl-number: #075e9b;
+  --hl-comment: #5b727c;
+  --hl-type: #40539b;
+  --hl-function: #673f96;
+  --hl-declaration: #006b83;
+  --hl-attribute: #806000;
+  --hl-preprocessor: #854a22;
+  --hl-link: #075fa7;
+  --hl-addition-bg: rgba(25, 151, 104, 0.14);
+  --hl-deletion-bg: rgba(203, 62, 66, 0.12);
+  --frost-grid: rgba(37, 117, 138, 0.11);
+  --frost-aurora-a: rgba(75, 211, 235, 0.42);
+  --frost-aurora-b: rgba(143, 206, 255, 0.38);
+  --frost-aurora-c: rgba(184, 240, 226, 0.34);
+  --frost-glyph: rgba(23, 104, 126, 0.32);
+  --frost-glyph-glow: rgba(231, 252, 255, 0.76);
+  --frost-card-top: rgba(252, 254, 255, 0.965);
+  --frost-card-bottom: rgba(240, 250, 253, 0.945);
+  --frost-card-opaque: #fbfdff;
+  --frost-card-border: rgba(65, 137, 158, 0.42);
+  --frost-inset: rgba(255, 255, 255, 0.82);
+  --frost-shadow: rgba(24, 78, 94, 0.22);
+  --frost-glow: rgba(39, 183, 210, 0.62);
+}
+
+:root[data-theme="ascii-frost"][data-appearance="dark"],
+:root[data-theme="ascii-frost-still"][data-appearance="dark"] {
+  color-scheme: dark;
+  --preview-bg: #06131b;
+  --preview-fg: #e3f5fa;
+  --preview-muted: #92b5c1;
+  --preview-border: #315664;
+  --preview-separator: #264754;
+  --preview-code-bg: #0c2530;
+  --preview-stripe: #0a1e27;
+  --preview-accent: #72e3ff;
+  --preview-caution-bg: #302a0c;
+  --preview-caution-border: #b28c2d;
+  --preview-caution-fg: #ffe5a0;
+  --hl-keyword: #c9a0ff;
+  --hl-string: #82e7bf;
+  --hl-number: #ffd27a;
+  --hl-comment: #7d9fac;
+  --hl-type: #99c8ff;
+  --hl-function: #d2adff;
+  --hl-declaration: #61d8ee;
+  --hl-attribute: #efc879;
+  --hl-preprocessor: #ffa172;
+  --hl-link: #7eb9ff;
+  --hl-addition-bg: rgba(52, 211, 153, 0.18);
+  --hl-deletion-bg: rgba(255, 100, 110, 0.16);
+  --frost-grid: rgba(106, 218, 242, 0.09);
+  --frost-aurora-a: rgba(20, 185, 214, 0.3);
+  --frost-aurora-b: rgba(35, 105, 178, 0.32);
+  --frost-aurora-c: rgba(54, 198, 176, 0.2);
+  --frost-glyph: rgba(124, 232, 249, 0.2);
+  --frost-glyph-glow: rgba(121, 237, 255, 0.32);
+  --frost-card-top: rgba(8, 27, 36, 0.965);
+  --frost-card-bottom: rgba(5, 20, 28, 0.95);
+  --frost-card-opaque: #081b24;
+  --frost-card-border: rgba(86, 183, 205, 0.38);
+  --frost-inset: rgba(160, 238, 255, 0.16);
+  --frost-shadow: rgba(0, 0, 0, 0.56);
+  --frost-glow: rgba(91, 231, 255, 0.68);
+}
+
+:root[data-theme="ascii-frost"] body,
+:root[data-theme="ascii-frost-still"] body {
+  background-color: var(--preview-bg);
+  background-image:
+    linear-gradient(var(--frost-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--frost-grid) 1px, transparent 1px),
+    repeating-linear-gradient(
+      0deg,
+      transparent 0,
+      transparent 3px,
+      rgba(255, 255, 255, 0.032) 3px,
+      rgba(255, 255, 255, 0.032) 4px
+    );
+  background-size:
+    42px 42px,
+    42px 42px,
+    100% 4px;
+  isolation: isolate;
+  min-height: 100vh;
+  overflow-x: hidden;
+  position: relative;
+}
+
+:root[data-theme="ascii-frost"] body::before,
+:root[data-theme="ascii-frost-still"] body::before {
+  background:
+    radial-gradient(ellipse 42% 36% at 18% 22%, var(--frost-aurora-a), transparent 68%),
+    radial-gradient(ellipse 46% 34% at 84% 35%, var(--frost-aurora-b), transparent 72%),
+    radial-gradient(ellipse 38% 42% at 44% 88%, var(--frost-aurora-c), transparent 70%);
+  content: "";
+  inset: -32vmax;
+  pointer-events: none;
+  position: fixed;
+  transform: translate3d(-2%, 0, 0) rotate(-4deg) scale(1.04);
+  will-change: transform, opacity;
+  z-index: 0;
+}
+
+:root[data-theme="ascii-frost"] body::before {
+  animation: ascii-frost-aurora 34s ease-in-out infinite alternate;
+}
+
+:root[data-theme="ascii-frost"] body::after,
+:root[data-theme="ascii-frost-still"] body::after {
+  color: var(--frost-glyph);
+  content:
+    " . : + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    "   : + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    " + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    "  % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    " . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    "  : + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    "   + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ \A"
+    "  * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    " . # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    "  % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . \A"
+    "   = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + \A"
+    "  ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * \A"
+    " . - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % \A"
+    "  : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = \A"
+    "   . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % \A"
+    "  + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ \A"
+    " . * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - \A"
+    "  # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : \A"
+    "   % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . \A"
+    "  = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + \A"
+    " . ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * \A"
+    "  - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % \A"
+    "   : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = \A"
+    "  . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ - : . + * # % = ~ \A";
+  font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  inset: -18%;
+  letter-spacing: 0.12em;
+  line-height: 46px;
+  mask-image: radial-gradient(
+    ellipse at 50% 48%,
+    rgba(0, 0, 0, 0.92) 8%,
+    rgba(0, 0, 0, 0.58) 52%,
+    transparent 84%
+  );
+  opacity: 0.82;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  text-shadow: 0 0 10px var(--frost-glyph-glow);
+  transform: translate3d(-3%, 1%, 0) rotate(-4deg) scale(1.2);
+  white-space: pre;
+  will-change: transform;
+  z-index: 0;
+  -webkit-mask-image: radial-gradient(
+    ellipse at 50% 48%,
+    rgba(0, 0, 0, 0.92) 8%,
+    rgba(0, 0, 0, 0.58) 52%,
+    transparent 84%
+  );
+}
+
+:root[data-theme="ascii-frost"] body::after {
+  animation: ascii-frost-field 76s ease-in-out infinite alternate;
+}
+
+:root[data-theme="ascii-frost"] #preview-root,
+:root[data-theme="ascii-frost-still"] #preview-root {
+  background:
+    linear-gradient(152deg, var(--frost-card-top), var(--frost-card-bottom)),
+    radial-gradient(ellipse at 82% 0%, rgba(255, 255, 255, 0.38), transparent 36%);
+  border: 1px solid var(--frost-card-border);
+  border-radius: 22px;
+  box-shadow:
+    0 34px 90px -48px var(--frost-shadow),
+    inset 0 1px 0 var(--frost-inset);
+  box-sizing: border-box;
+  isolation: isolate;
+  margin: 22px auto;
+  max-width: 900px;
+  min-height: calc(100vh - 44px);
+  overflow: hidden;
+  padding: 42px 48px 64px;
+  position: relative;
+  z-index: 1;
+}
+
+:root[data-theme="ascii-frost"] #preview-root::before,
+:root[data-theme="ascii-frost-still"] #preview-root::before {
+  background: linear-gradient(90deg, transparent, var(--frost-glow), transparent);
+  box-shadow: 0 0 24px var(--frost-glow);
+  content: "";
+  height: 1px;
+  left: 7%;
+  opacity: 0.74;
+  pointer-events: none;
+  position: absolute;
+  right: 7%;
+  top: 0;
+  transform: translateX(-5%);
+  z-index: 2;
+}
+
+:root[data-theme="ascii-frost"] #preview-root::before {
+  animation: ascii-frost-sheen 11s ease-in-out infinite alternate;
+}
+
+:root[data-theme="ascii-frost"] ::selection,
+:root[data-theme="ascii-frost-still"] ::selection {
+  background: rgba(31, 168, 196, 0.3);
+}
+
+:root[data-theme="ascii-frost"] a,
+:root[data-theme="ascii-frost-still"] a {
+  text-decoration: underline;
+  text-decoration-color: rgba(0, 122, 150, 0.34);
+  text-underline-offset: 0.18em;
+}
+
+:root[data-theme="ascii-frost"] a:hover,
+:root[data-theme="ascii-frost-still"] a:hover {
+  text-decoration-color: currentColor;
+}
+
+:root[data-theme="ascii-frost"] h1,
+:root[data-theme="ascii-frost-still"] h1 {
+  letter-spacing: -0.018em;
+}
+
+:root[data-theme="ascii-frost"] h1,
+:root[data-theme="ascii-frost"] h2,
+:root[data-theme="ascii-frost-still"] h1,
+:root[data-theme="ascii-frost-still"] h2 {
+  border-bottom-color: var(--preview-separator);
+}
+
+:root[data-theme="ascii-frost"] blockquote,
+:root[data-theme="ascii-frost-still"] blockquote {
+  background: linear-gradient(90deg, var(--preview-code-bg), transparent);
+  border-left-color: var(--preview-accent);
+  border-radius: 0 10px 10px 0;
+  padding-bottom: 0.45em;
+  padding-top: 0.45em;
+}
+
+:root[data-theme="ascii-frost"] code,
+:root[data-theme="ascii-frost-still"] code {
+  border: 1px solid color-mix(in srgb, var(--preview-border) 56%, transparent);
+}
+
+:root[data-theme="ascii-frost"] pre,
+:root[data-theme="ascii-frost-still"] pre {
+  border: 1px solid color-mix(in srgb, var(--preview-border) 62%, transparent);
+  box-shadow: inset 0 1px 0 var(--frost-inset);
+}
+
+:root[data-theme="ascii-frost"] pre code,
+:root[data-theme="ascii-frost-still"] pre code {
+  border: 0;
+}
+
+:root[data-theme="ascii-frost"] th,
+:root[data-theme="ascii-frost-still"] th {
+  box-shadow: inset 0 1px 0 var(--frost-inset);
+}
+
+:root[data-theme="ascii-frost"] hr,
+:root[data-theme="ascii-frost-still"] hr {
+  background: linear-gradient(90deg, transparent, var(--preview-border), transparent);
+  border: 0;
+  height: 1px;
+  margin: 2em 0;
+}
+
+:root[data-theme="ascii-frost"] .mdx-component-card,
+:root[data-theme="ascii-frost-still"] .mdx-component-card {
+  background: color-mix(in srgb, var(--preview-code-bg) 74%, transparent);
+  box-shadow: inset 0 1px 0 var(--frost-inset);
+}
+
+:root[data-theme="ascii-frost"] .mermaid-rendered svg,
+:root[data-theme="ascii-frost-still"] .mermaid-rendered svg {
+  max-width: 100%;
+}
+
+:root[data-theme="ascii-frost-still"] body::before,
+:root[data-theme="ascii-frost-still"] body::after,
+:root[data-theme="ascii-frost-still"] #preview-root::before,
+:root[data-theme="ascii-frost"][data-motion="static"] body::before,
+:root[data-theme="ascii-frost"][data-motion="static"] body::after,
+:root[data-theme="ascii-frost"][data-motion="static"] #preview-root::before {
+  animation: none;
+}
+
+@keyframes ascii-frost-aurora {
+  0% {
+    opacity: 0.76;
+    transform: translate3d(-4%, -2%, 0) rotate(-5deg) scale(1.04);
+  }
+
+  48% {
+    opacity: 1;
+    transform: translate3d(2%, 2%, 0) rotate(-2deg) scale(1.1);
+  }
+
+  100% {
+    opacity: 0.82;
+    transform: translate3d(5%, -3%, 0) rotate(-7deg) scale(1.06);
+  }
+}
+
+@keyframes ascii-frost-field {
+  0% {
+    transform: translate3d(-5%, 2%, 0) rotate(-5deg) scale(1.22);
+  }
+
+  50% {
+    transform: translate3d(0%, -2%, 0) rotate(-3deg) scale(1.3);
+  }
+
+  100% {
+    transform: translate3d(5%, 1%, 0) rotate(-1deg) scale(1.24);
+  }
+}
+
+@keyframes ascii-frost-sheen {
+  0% {
+    opacity: 0.36;
+    transform: translateX(-7%);
+  }
+
+  100% {
+    opacity: 0.92;
+    transform: translateX(7%);
+  }
+}
+
+@media (max-width: 720px) {
+  :root[data-theme="ascii-frost"] #preview-root,
+  :root[data-theme="ascii-frost-still"] #preview-root {
+    border-radius: 16px;
+    margin: 10px;
+    min-height: calc(100vh - 20px);
+    padding: 30px 22px 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="ascii-frost"] body::before,
+  :root[data-theme="ascii-frost"] body::after,
+  :root[data-theme="ascii-frost"] #preview-root::before {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="ascii-frost"] body,
+  :root[data-theme="ascii-frost-still"] body {
+    background-color: var(--preview-bg);
+    background-image: none;
+  }
+
+  :root[data-theme="ascii-frost"] body::before,
+  :root[data-theme="ascii-frost"] body::after,
+  :root[data-theme="ascii-frost"] #preview-root::before,
+  :root[data-theme="ascii-frost-still"] body::before,
+  :root[data-theme="ascii-frost-still"] body::after,
+  :root[data-theme="ascii-frost-still"] #preview-root::before {
+    animation: none;
+    display: none;
+  }
+
+  :root[data-theme="ascii-frost"] #preview-root,
+  :root[data-theme="ascii-frost-still"] #preview-root {
+    background: var(--frost-card-opaque);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme="ascii-frost"] body,
+  :root[data-theme="ascii-frost-still"] body {
+    background-color: var(--preview-bg);
+    background-image: none;
+  }
+
+  :root[data-theme="ascii-frost"] body::before,
+  :root[data-theme="ascii-frost"] body::after,
+  :root[data-theme="ascii-frost"] #preview-root::before,
+  :root[data-theme="ascii-frost-still"] body::before,
+  :root[data-theme="ascii-frost-still"] body::after,
+  :root[data-theme="ascii-frost-still"] #preview-root::before {
+    animation: none;
+    display: none;
+  }
+
+  :root[data-theme="ascii-frost"] #preview-root,
+  :root[data-theme="ascii-frost-still"] #preview-root {
+    background: var(--frost-card-opaque);
+    border-width: 2px;
+    box-shadow: none;
+  }
+
+  :root[data-theme="ascii-frost"] a,
+  :root[data-theme="ascii-frost-still"] a {
+    text-decoration-color: currentColor;
+  }
+}
+
+
 @font-face{font-display:block;font-family:KaTeX_AMS;font-style:normal;font-weight:400;src:url(fonts/KaTeX_AMS-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Caligraphic;font-style:normal;font-weight:700;src:url(fonts/KaTeX_Caligraphic-Bold.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Caligraphic;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Caligraphic-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Fraktur;font-style:normal;font-weight:700;src:url(fonts/KaTeX_Fraktur-Bold.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Fraktur;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Fraktur-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Main;font-style:normal;font-weight:700;src:url(fonts/KaTeX_Main-Bold.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Main;font-style:italic;font-weight:700;src:url(fonts/KaTeX_Main-BoldItalic.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Main;font-style:italic;font-weight:400;src:url(fonts/KaTeX_Main-Italic.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Main;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Math;font-style:italic;font-weight:700;src:url(fonts/KaTeX_Math-BoldItalic.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Math;font-style:italic;font-weight:400;src:url(fonts/KaTeX_Math-Italic.woff2) format("woff2")}@font-face{font-display:block;font-family:"KaTeX_SansSerif";font-style:normal;font-weight:700;src:url(fonts/KaTeX_SansSerif-Bold.woff2) format("woff2")}@font-face{font-display:block;font-family:"KaTeX_SansSerif";font-style:italic;font-weight:400;src:url(fonts/KaTeX_SansSerif-Italic.woff2) format("woff2")}@font-face{font-display:block;font-family:"KaTeX_SansSerif";font-style:normal;font-weight:400;src:url(fonts/KaTeX_SansSerif-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Script;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Script-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Size1;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Size1-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Size2;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Size2-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Size3;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Size3-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Size4;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Size4-Regular.woff2) format("woff2")}@font-face{font-display:block;font-family:KaTeX_Typewriter;font-style:normal;font-weight:400;src:url(fonts/KaTeX_Typewriter-Regular.woff2) format("woff2")}.katex{font:normal 1.21em KaTeX_Main,Times New Roman,serif;line-height:1.2;position:relative;text-indent:0;text-rendering:auto}.katex *{-ms-high-contrast-adjust:none!important;border-color:currentColor}.katex .katex-version:after{content:"0.16.47"}.katex .katex-mathml{border:0;-webkit-clip-path:inset(50%);clip-path:inset(50%);height:1px;overflow:hidden;padding:0;position:absolute;width:1px}.katex .katex-html>.newline{display:block}.katex .base{position:relative;white-space:nowrap;width:-webkit-min-content;width:-moz-min-content;width:min-content}.katex .base,.katex .strut{display:inline-block}.katex .textbf{font-weight:700}.katex .textit{font-style:italic}.katex .textrm{font-family:KaTeX_Main}.katex .textsf{font-family:KaTeX_SansSerif}.katex .texttt{font-family:KaTeX_Typewriter}.katex .mathnormal{font-family:KaTeX_Math;font-style:italic}.katex .mathit{font-family:KaTeX_Main;font-style:italic}.katex .mathrm{font-style:normal}.katex .mathbf{font-family:KaTeX_Main;font-weight:700}.katex .boldsymbol{font-family:KaTeX_Math;font-style:italic;font-weight:700}.katex .amsrm,.katex .mathbb,.katex .textbb{font-family:KaTeX_AMS}.katex .mathcal{font-family:KaTeX_Caligraphic}.katex .mathfrak,.katex .textfrak{font-family:KaTeX_Fraktur}.katex .mathboldfrak,.katex .textboldfrak{font-family:KaTeX_Fraktur;font-weight:700}.katex .mathtt{font-family:KaTeX_Typewriter}.katex .mathscr,.katex .textscr{font-family:KaTeX_Script}.katex .mathsf,.katex .textsf{font-family:KaTeX_SansSerif}.katex .mathboldsf,.katex .textboldsf{font-family:KaTeX_SansSerif;font-weight:700}.katex .mathitsf,.katex .mathsfit,.katex .textitsf{font-family:KaTeX_SansSerif;font-style:italic}.katex .mainrm{font-family:KaTeX_Main;font-style:normal}.katex .vlist-t{border-collapse:collapse;display:inline-table;table-layout:fixed}.katex .vlist-r{display:table-row}.katex .vlist{display:table-cell;position:relative;vertical-align:bottom}.katex .vlist>span{display:block;height:0;position:relative}.katex .vlist>span>span{display:inline-block}.katex .vlist>span>.pstrut{overflow:hidden;width:0}.katex .vlist-t2{margin-right:-2px}.katex .vlist-s{display:table-cell;font-size:1px;min-width:2px;vertical-align:bottom;width:2px}.katex .vbox{align-items:baseline;display:inline-flex;flex-direction:column}.katex .hbox{width:100%}.katex .hbox,.katex .thinbox{display:inline-flex;flex-direction:row}.katex .thinbox{max-width:0;width:0}.katex .msupsub{text-align:left}.katex .mfrac>span>span{text-align:center}.katex .mfrac .frac-line{border-bottom-style:solid;display:inline-block;width:100%}.katex .hdashline,.katex .hline,.katex .mfrac .frac-line,.katex .overline .overline-line,.katex .rule,.katex .underline .underline-line{min-height:1px}.katex .mspace{display:inline-block}.katex .smash{display:inline;line-height:0}.katex .clap,.katex .llap,.katex .rlap{position:relative;width:0}.katex .clap>.inner,.katex .llap>.inner,.katex .rlap>.inner{position:absolute}.katex .clap>.fix,.katex .llap>.fix,.katex .rlap>.fix{display:inline-block}.katex .llap>.inner{right:0}.katex .clap>.inner,.katex .rlap>.inner{left:0}.katex .clap>.inner>span{margin-left:-50%;margin-right:50%}.katex .rule{border:0 solid;display:inline-block;position:relative}.katex .hline,.katex .overline .overline-line,.katex .underline .underline-line{border-bottom-style:solid;display:inline-block;width:100%}.katex .hdashline{border-bottom-style:dashed;display:inline-block;width:100%}.katex .sqrt>.root{margin-left:.2777777778em;margin-right:-.5555555556em}.katex .fontsize-ensurer.reset-size1.size1,.katex .sizing.reset-size1.size1{font-size:1em}.katex .fontsize-ensurer.reset-size1.size2,.katex .sizing.reset-size1.size2{font-size:1.2em}.katex .fontsize-ensurer.reset-size1.size3,.katex .sizing.reset-size1.size3{font-size:1.4em}.katex .fontsize-ensurer.reset-size1.size4,.katex .sizing.reset-size1.size4{font-size:1.6em}.katex .fontsize-ensurer.reset-size1.size5,.katex .sizing.reset-size1.size5{font-size:1.8em}.katex .fontsize-ensurer.reset-size1.size6,.katex .sizing.reset-size1.size6{font-size:2em}.katex .fontsize-ensurer.reset-size1.size7,.katex .sizing.reset-size1.size7{font-size:2.4em}.katex .fontsize-ensurer.reset-size1.size8,.katex .sizing.reset-size1.size8{font-size:2.88em}.katex .fontsize-ensurer.reset-size1.size9,.katex .sizing.reset-size1.size9{font-size:3.456em}.katex .fontsize-ensurer.reset-size1.size10,.katex .sizing.reset-size1.size10{font-size:4.148em}.katex .fontsize-ensurer.reset-size1.size11,.katex .sizing.reset-size1.size11{font-size:4.976em}.katex .fontsize-ensurer.reset-size2.size1,.katex .sizing.reset-size2.size1{font-size:.8333333333em}.katex .fontsize-ensurer.reset-size2.size2,.katex .sizing.reset-size2.size2{font-size:1em}.katex .fontsize-ensurer.reset-size2.size3,.katex .sizing.reset-size2.size3{font-size:1.1666666667em}.katex .fontsize-ensurer.reset-size2.size4,.katex .sizing.reset-size2.size4{font-size:1.3333333333em}.katex .fontsize-ensurer.reset-size2.size5,.katex .sizing.reset-size2.size5{font-size:1.5em}.katex .fontsize-ensurer.reset-size2.size6,.katex .sizing.reset-size2.size6{font-size:1.6666666667em}.katex .fontsize-ensurer.reset-size2.size7,.katex .sizing.reset-size2.size7{font-size:2em}.katex .fontsize-ensurer.reset-size2.size8,.katex .sizing.reset-size2.size8{font-size:2.4em}.katex .fontsize-ensurer.reset-size2.size9,.katex .sizing.reset-size2.size9{font-size:2.88em}.katex .fontsize-ensurer.reset-size2.size10,.katex .sizing.reset-size2.size10{font-size:3.4566666667em}.katex .fontsize-ensurer.reset-size2.size11,.katex .sizing.reset-size2.size11{font-size:4.1466666667em}.katex .fontsize-ensurer.reset-size3.size1,.katex .sizing.reset-size3.size1{font-size:.7142857143em}.katex .fontsize-ensurer.reset-size3.size2,.katex .sizing.reset-size3.size2{font-size:.8571428571em}.katex .fontsize-ensurer.reset-size3.size3,.katex .sizing.reset-size3.size3{font-size:1em}.katex .fontsize-ensurer.reset-size3.size4,.katex .sizing.reset-size3.size4{font-size:1.1428571429em}.katex .fontsize-ensurer.reset-size3.size5,.katex .sizing.reset-size3.size5{font-size:1.2857142857em}.katex .fontsize-ensurer.reset-size3.size6,.katex .sizing.reset-size3.size6{font-size:1.4285714286em}.katex .fontsize-ensurer.reset-size3.size7,.katex .sizing.reset-size3.size7{font-size:1.7142857143em}.katex .fontsize-ensurer.reset-size3.size8,.katex .sizing.reset-size3.size8{font-size:2.0571428571em}.katex .fontsize-ensurer.reset-size3.size9,.katex .sizing.reset-size3.size9{font-size:2.4685714286em}.katex .fontsize-ensurer.reset-size3.size10,.katex .sizing.reset-size3.size10{font-size:2.9628571429em}.katex .fontsize-ensurer.reset-size3.size11,.katex .sizing.reset-size3.size11{font-size:3.5542857143em}.katex .fontsize-ensurer.reset-size4.size1,.katex .sizing.reset-size4.size1{font-size:.625em}.katex .fontsize-ensurer.reset-size4.size2,.katex .sizing.reset-size4.size2{font-size:.75em}.katex .fontsize-ensurer.reset-size4.size3,.katex .sizing.reset-size4.size3{font-size:.875em}.katex .fontsize-ensurer.reset-size4.size4,.katex .sizing.reset-size4.size4{font-size:1em}.katex .fontsize-ensurer.reset-size4.size5,.katex .sizing.reset-size4.size5{font-size:1.125em}.katex .fontsize-ensurer.reset-size4.size6,.katex .sizing.reset-size4.size6{font-size:1.25em}.katex .fontsize-ensurer.reset-size4.size7,.katex .sizing.reset-size4.size7{font-size:1.5em}.katex .fontsize-ensurer.reset-size4.size8,.katex .sizing.reset-size4.size8{font-size:1.8em}.katex .fontsize-ensurer.reset-size4.size9,.katex .sizing.reset-size4.size9{font-size:2.16em}.katex .fontsize-ensurer.reset-size4.size10,.katex .sizing.reset-size4.size10{font-size:2.5925em}.katex .fontsize-ensurer.reset-size4.size11,.katex .sizing.reset-size4.size11{font-size:3.11em}.katex .fontsize-ensurer.reset-size5.size1,.katex .sizing.reset-size5.size1{font-size:.5555555556em}.katex .fontsize-ensurer.reset-size5.size2,.katex .sizing.reset-size5.size2{font-size:.6666666667em}.katex .fontsize-ensurer.reset-size5.size3,.katex .sizing.reset-size5.size3{font-size:.7777777778em}.katex .fontsize-ensurer.reset-size5.size4,.katex .sizing.reset-size5.size4{font-size:.8888888889em}.katex .fontsize-ensurer.reset-size5.size5,.katex .sizing.reset-size5.size5{font-size:1em}.katex .fontsize-ensurer.reset-size5.size6,.katex .sizing.reset-size5.size6{font-size:1.1111111111em}.katex .fontsize-ensurer.reset-size5.size7,.katex .sizing.reset-size5.size7{font-size:1.3333333333em}.katex .fontsize-ensurer.reset-size5.size8,.katex .sizing.reset-size5.size8{font-size:1.6em}.katex .fontsize-ensurer.reset-size5.size9,.katex .sizing.reset-size5.size9{font-size:1.92em}.katex .fontsize-ensurer.reset-size5.size10,.katex .sizing.reset-size5.size10{font-size:2.3044444444em}.katex .fontsize-ensurer.reset-size5.size11,.katex .sizing.reset-size5.size11{font-size:2.7644444444em}.katex .fontsize-ensurer.reset-size6.size1,.katex .sizing.reset-size6.size1{font-size:.5em}.katex .fontsize-ensurer.reset-size6.size2,.katex .sizing.reset-size6.size2{font-size:.6em}.katex .fontsize-ensurer.reset-size6.size3,.katex .sizing.reset-size6.size3{font-size:.7em}.katex .fontsize-ensurer.reset-size6.size4,.katex .sizing.reset-size6.size4{font-size:.8em}.katex .fontsize-ensurer.reset-size6.size5,.katex .sizing.reset-size6.size5{font-size:.9em}.katex .fontsize-ensurer.reset-size6.size6,.katex .sizing.reset-size6.size6{font-size:1em}.katex .fontsize-ensurer.reset-size6.size7,.katex .sizing.reset-size6.size7{font-size:1.2em}.katex .fontsize-ensurer.reset-size6.size8,.katex .sizing.reset-size6.size8{font-size:1.44em}.katex .fontsize-ensurer.reset-size6.size9,.katex .sizing.reset-size6.size9{font-size:1.728em}.katex .fontsize-ensurer.reset-size6.size10,.katex .sizing.reset-size6.size10{font-size:2.074em}.katex .fontsize-ensurer.reset-size6.size11,.katex .sizing.reset-size6.size11{font-size:2.488em}.katex .fontsize-ensurer.reset-size7.size1,.katex .sizing.reset-size7.size1{font-size:.4166666667em}.katex .fontsize-ensurer.reset-size7.size2,.katex .sizing.reset-size7.size2{font-size:.5em}.katex .fontsize-ensurer.reset-size7.size3,.katex .sizing.reset-size7.size3{font-size:.5833333333em}.katex .fontsize-ensurer.reset-size7.size4,.katex .sizing.reset-size7.size4{font-size:.6666666667em}.katex .fontsize-ensurer.reset-size7.size5,.katex .sizing.reset-size7.size5{font-size:.75em}.katex .fontsize-ensurer.reset-size7.size6,.katex .sizing.reset-size7.size6{font-size:.8333333333em}.katex .fontsize-ensurer.reset-size7.size7,.katex .sizing.reset-size7.size7{font-size:1em}.katex .fontsize-ensurer.reset-size7.size8,.katex .sizing.reset-size7.size8{font-size:1.2em}.katex .fontsize-ensurer.reset-size7.size9,.katex .sizing.reset-size7.size9{font-size:1.44em}.katex .fontsize-ensurer.reset-size7.size10,.katex .sizing.reset-size7.size10{font-size:1.7283333333em}.katex .fontsize-ensurer.reset-size7.size11,.katex .sizing.reset-size7.size11{font-size:2.0733333333em}.katex .fontsize-ensurer.reset-size8.size1,.katex .sizing.reset-size8.size1{font-size:.3472222222em}.katex .fontsize-ensurer.reset-size8.size2,.katex .sizing.reset-size8.size2{font-size:.4166666667em}.katex .fontsize-ensurer.reset-size8.size3,.katex .sizing.reset-size8.size3{font-size:.4861111111em}.katex .fontsize-ensurer.reset-size8.size4,.katex .sizing.reset-size8.size4{font-size:.5555555556em}.katex .fontsize-ensurer.reset-size8.size5,.katex .sizing.reset-size8.size5{font-size:.625em}.katex .fontsize-ensurer.reset-size8.size6,.katex .sizing.reset-size8.size6{font-size:.6944444444em}.katex .fontsize-ensurer.reset-size8.size7,.katex .sizing.reset-size8.size7{font-size:.8333333333em}.katex .fontsize-ensurer.reset-size8.size8,.katex .sizing.reset-size8.size8{font-size:1em}.katex .fontsize-ensurer.reset-size8.size9,.katex .sizing.reset-size8.size9{font-size:1.2em}.katex .fontsize-ensurer.reset-size8.size10,.katex .sizing.reset-size8.size10{font-size:1.4402777778em}.katex .fontsize-ensurer.reset-size8.size11,.katex .sizing.reset-size8.size11{font-size:1.7277777778em}.katex .fontsize-ensurer.reset-size9.size1,.katex .sizing.reset-size9.size1{font-size:.2893518519em}.katex .fontsize-ensurer.reset-size9.size2,.katex .sizing.reset-size9.size2{font-size:.3472222222em}.katex .fontsize-ensurer.reset-size9.size3,.katex .sizing.reset-size9.size3{font-size:.4050925926em}.katex .fontsize-ensurer.reset-size9.size4,.katex .sizing.reset-size9.size4{font-size:.462962963em}.katex .fontsize-ensurer.reset-size9.size5,.katex .sizing.reset-size9.size5{font-size:.5208333333em}.katex .fontsize-ensurer.reset-size9.size6,.katex .sizing.reset-size9.size6{font-size:.5787037037em}.katex .fontsize-ensurer.reset-size9.size7,.katex .sizing.reset-size9.size7{font-size:.6944444444em}.katex .fontsize-ensurer.reset-size9.size8,.katex .sizing.reset-size9.size8{font-size:.8333333333em}.katex .fontsize-ensurer.reset-size9.size9,.katex .sizing.reset-size9.size9{font-size:1em}.katex .fontsize-ensurer.reset-size9.size10,.katex .sizing.reset-size9.size10{font-size:1.2002314815em}.katex .fontsize-ensurer.reset-size9.size11,.katex .sizing.reset-size9.size11{font-size:1.4398148148em}.katex .fontsize-ensurer.reset-size10.size1,.katex .sizing.reset-size10.size1{font-size:.2410800386em}.katex .fontsize-ensurer.reset-size10.size2,.katex .sizing.reset-size10.size2{font-size:.2892960463em}.katex .fontsize-ensurer.reset-size10.size3,.katex .sizing.reset-size10.size3{font-size:.337512054em}.katex .fontsize-ensurer.reset-size10.size4,.katex .sizing.reset-size10.size4{font-size:.3857280617em}.katex .fontsize-ensurer.reset-size10.size5,.katex .sizing.reset-size10.size5{font-size:.4339440694em}.katex .fontsize-ensurer.reset-size10.size6,.katex .sizing.reset-size10.size6{font-size:.4821600771em}.katex .fontsize-ensurer.reset-size10.size7,.katex .sizing.reset-size10.size7{font-size:.5785920926em}.katex .fontsize-ensurer.reset-size10.size8,.katex .sizing.reset-size10.size8{font-size:.6943105111em}.katex .fontsize-ensurer.reset-size10.size9,.katex .sizing.reset-size10.size9{font-size:.8331726133em}.katex .fontsize-ensurer.reset-size10.size10,.katex .sizing.reset-size10.size10{font-size:1em}.katex .fontsize-ensurer.reset-size10.size11,.katex .sizing.reset-size10.size11{font-size:1.1996142719em}.katex .fontsize-ensurer.reset-size11.size1,.katex .sizing.reset-size11.size1{font-size:.2009646302em}.katex .fontsize-ensurer.reset-size11.size2,.katex .sizing.reset-size11.size2{font-size:.2411575563em}.katex .fontsize-ensurer.reset-size11.size3,.katex .sizing.reset-size11.size3{font-size:.2813504823em}.katex .fontsize-ensurer.reset-size11.size4,.katex .sizing.reset-size11.size4{font-size:.3215434084em}.katex .fontsize-ensurer.reset-size11.size5,.katex .sizing.reset-size11.size5{font-size:.3617363344em}.katex .fontsize-ensurer.reset-size11.size6,.katex .sizing.reset-size11.size6{font-size:.4019292605em}.katex .fontsize-ensurer.reset-size11.size7,.katex .sizing.reset-size11.size7{font-size:.4823151125em}.katex .fontsize-ensurer.reset-size11.size8,.katex .sizing.reset-size11.size8{font-size:.578778135em}.katex .fontsize-ensurer.reset-size11.size9,.katex .sizing.reset-size11.size9{font-size:.6945337621em}.katex .fontsize-ensurer.reset-size11.size10,.katex .sizing.reset-size11.size10{font-size:.8336012862em}.katex .fontsize-ensurer.reset-size11.size11,.katex .sizing.reset-size11.size11{font-size:1em}.katex .delimsizing.size1{font-family:KaTeX_Size1}.katex .delimsizing.size2{font-family:KaTeX_Size2}.katex .delimsizing.size3{font-family:KaTeX_Size3}.katex .delimsizing.size4{font-family:KaTeX_Size4}.katex .delimsizing.mult .delim-size1>span{font-family:KaTeX_Size1}.katex .delimsizing.mult .delim-size4>span{font-family:KaTeX_Size4}.katex .nulldelimiter{display:inline-block;width:.12em}.katex .delimcenter,.katex .op-symbol{position:relative}.katex .op-symbol.small-op{font-family:KaTeX_Size1}.katex .op-symbol.large-op{font-family:KaTeX_Size2}.katex .accent>.vlist-t,.katex .op-limits>.vlist-t{text-align:center}.katex .accent .accent-body{position:relative}.katex .accent .accent-body:not(.accent-full){width:0}.katex .overlay{display:block}.katex .mtable .vertical-separator{display:inline-block;min-width:1px}.katex .mtable .arraycolsep{display:inline-block}.katex .mtable .col-align-c>.vlist-t{text-align:center}.katex .mtable .col-align-l>.vlist-t{text-align:left}.katex .mtable .col-align-r>.vlist-t{text-align:right}.katex .svg-align{text-align:left}.katex svg{fill:currentColor;stroke:currentColor;display:block;height:inherit;position:absolute;width:100%}.katex svg path{stroke:none}.katex svg{fill-rule:nonzero;fill-opacity:1;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1}.katex img{border-style:none;max-height:none;max-width:none;min-height:0;min-width:0}.katex .stretchy{display:block;overflow:hidden;position:relative;width:100%}.katex .stretchy:after,.katex .stretchy:before{content:""}.katex .hide-tail{overflow:hidden;position:relative;width:100%}.katex .halfarrow-left{left:0;overflow:hidden;position:absolute;width:50.2%}.katex .halfarrow-right{overflow:hidden;position:absolute;right:0;width:50.2%}.katex .brace-left{left:0;overflow:hidden;position:absolute;width:25.1%}.katex .brace-center{left:25%;overflow:hidden;position:absolute;width:50%}.katex .brace-right{overflow:hidden;position:absolute;right:0;width:25.1%}.katex .x-arrow-pad{padding:0 .5em}.katex .cd-arrow-pad{padding:0 .55556em 0 .27778em}.katex .mover,.katex .munder,.katex .x-arrow{text-align:center}.katex .boxpad{padding:0 .3em}.katex .fbox,.katex .fcolorbox{border:.04em solid;box-sizing:border-box}.katex .cancel-pad{padding:0 .2em}.katex .cancel-lap{margin-left:-.2em;margin-right:-.2em}.katex .sout{border-bottom-style:solid;border-bottom-width:.08em}.katex .angl{border-right:.049em solid;border-top:.049em solid;box-sizing:border-box;margin-right:.03889em}.katex .anglpad{padding:0 .03889em}.katex .eqn-num:before{content:"(" counter(katexEqnNo) ")";counter-increment:katexEqnNo}.katex .mml-eqn-num:before{content:"(" counter(mmlEqnNo) ")";counter-increment:mmlEqnNo}.katex .mtr-glue{width:50%}.katex .cd-vert-arrow{display:inline-block;position:relative}.katex .cd-label-left{display:inline-block;position:absolute;right:calc(50% + .3em);text-align:left}.katex .cd-label-right{display:inline-block;left:calc(50% + .3em);position:absolute;text-align:right}.katex-display{display:block;margin:1em 0;text-align:center}.katex-display>.katex{display:block;text-align:center;white-space:nowrap}.katex-display>.katex>.katex-html{display:block;position:relative}.katex-display>.katex>.katex-html>.tag{position:absolute;right:0}.katex-display.leqno>.katex>.katex-html>.tag{left:0;right:auto}.katex-display.fleqn>.katex{padding-left:2em;text-align:left}body{counter-reset:katexEqnNo mmlEqnNo}

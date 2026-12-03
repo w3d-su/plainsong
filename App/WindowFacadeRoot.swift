@@ -46,18 +46,20 @@ struct WindowFacadeRoot: View {
     }
 
     var body: some View {
-        WorkspaceWindow()
-            .environmentObject(holder.facade)
-            .environment(\.workspaceOwnerClaimToken, holder.ownerClaimToken)
-            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-            .onOpenURL { url in
-                holder.facade.openExternalFile(url)
+        AppThemeScene(preferences: holder.facade.preferences) {
+            WorkspaceWindow()
+        }
+        .environmentObject(holder.facade)
+        .environment(\.workspaceOwnerClaimToken, holder.ownerClaimToken)
+        .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+        .onOpenURL { url in
+            holder.facade.openExternalFile(url)
+        }
+        .onAppear {
+            WorkspaceSceneReopener.shared.installOpenScene {
+                openWindow(id: WorkspaceSceneReopener.sceneID)
             }
-            .onAppear {
-                WorkspaceSceneReopener.shared.installOpenScene {
-                    openWindow(id: WorkspaceSceneReopener.sceneID)
-                }
-            }
+        }
     }
 }
 

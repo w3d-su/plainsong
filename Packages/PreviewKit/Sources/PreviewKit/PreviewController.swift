@@ -71,6 +71,7 @@ public final class PreviewController: NSObject, ObservableObject {
     var pendingHTMLExport: PendingHTMLExport?
     var pendingExportRender: PendingExportRender?
     private(set) var theme = "system"
+    public private(set) var exportAppearance: ExportHTMLAppearance?
     private(set) var allowRemoteImages = false
     /// Export controllers never tell JavaScript that remote images are allowed.
     let locksRemoteImagesOff: Bool
@@ -483,6 +484,12 @@ public extension PreviewController {
         guard theme != self.theme else { return }
         self.theme = theme
         sendPreviewSettings()
+    }
+
+    /// Freezes the light/dark appearance of a dedicated export controller. The live
+    /// preview continues to follow the system while the exported file does not.
+    func setExportAppearance(_ appearance: ExportHTMLAppearance?) {
+        exportAppearance = appearance
     }
 
     func setAllowsRemoteImages(_ allowRemoteImages: Bool) {
