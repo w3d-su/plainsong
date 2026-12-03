@@ -35,9 +35,14 @@ final class WorkspaceThemeTests: XCTestCase {
         for compact in [false, true] {
             let moving = try pixels(of: TideWaveFrame(phase: .pi / 2, compact: compact))
             let still = try pixels(of: TideWaveFrame(phase: 0, compact: compact))
-            let paused = try pixels(of: TideWaves(compact: compact).environment(\.animatesTide, false))
+            let waves = TideWaves(compact: compact)
+            let paused = try pixels(of: waves.environment(\.animatesTide, false).environment(
+                \.controlActiveState,
+                .key
+            ))
             XCTAssertNotEqual(still, moving)
             XCTAssertEqual(still, paused)
+            XCTAssertEqual(still, try pixels(of: waves.environment(\.controlActiveState, .inactive)))
         }
     }
 

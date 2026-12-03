@@ -9,11 +9,14 @@ final class WorkspaceAppearanceTests: XCTestCase {
         app.launchEnvironment["PLAINSONG_DEBUG_WORKSPACE_SEARCH_FIXTURE"] = "ws4a-\(UUID().uuidString)"
         app.launch()
         defer { app.terminate() }
+        app.activate()
         let editor = app.textViews["plainsong.editor.textView"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
         let source = try XCTUnwrap(editor.value as? String)
 
-        app.typeKey(",", modifierFlags: .command)
+        let applicationMenu = app.menuBarItems["Plainsong"]
+        applicationMenu.click()
+        applicationMenu.menuItems["Settings…"].click()
         let appearance = app.buttons["Appearance"].firstMatch
         XCTAssertTrue(appearance.waitForExistence(timeout: 5))
         appearance.click()
