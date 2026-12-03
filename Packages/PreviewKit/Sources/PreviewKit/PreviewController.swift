@@ -42,6 +42,8 @@ public final class PreviewController: NSObject, ObservableObject {
     var bridgeTransportOverrideForTesting: (@MainActor (BridgeMessage, (@MainActor (Bool) -> Void)?) -> Void)?
     var scrollDeliveryState = PreviewScrollDeliveryState()
     var presentedDocumentIdentifier: String?
+    /// The page base `setDrawsPageBackground` asked for; WebKit gets it once the page is ready.
+    var requestedDrawsPageBackground = true
     private weak var checkboxSession: DocumentSession?
     private var checkboxRenderID: Int?
     private var checkboxVersion: Int?
@@ -440,6 +442,7 @@ extension PreviewController {
         finishInitialReadinessWatchdog()
         let becameReady = !isReady
         isReady = true
+        applyRequestedPageBackground()
         if becameReady {
             emitPreviewEvent(.ready)
         }
@@ -702,6 +705,7 @@ extension PreviewController {
 
     func reloadPreviewPageAfterTermination() {
         webContentProcessTerminated = false
+        applyRequestedPageBackground()
         loadPreviewPage()
     }
 }

@@ -3,6 +3,9 @@ import AppKit
 public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Sendable {
     case standard
     case graphite
+    /// Phosphor colors over a clear editor background. The App draws the animated frosted
+    /// backdrop behind it (`docs/decisions/2026-12-03-ascii-glass-theme.md`).
+    case asciiGlass = "ascii-glass"
 
     public var id: String {
         rawValue
@@ -14,7 +17,14 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
             "Plainsong"
         case .graphite:
             "Graphite"
+        case .asciiGlass:
+            "ASCII Glass"
         }
+    }
+
+    /// The editor paints no background, so whatever the App draws behind it shows through.
+    public var hasClearBackground: Bool {
+        self == .asciiGlass
     }
 }
 
@@ -105,6 +115,8 @@ public struct MarkdownSyntaxTheme {
             standard
         case .graphite:
             graphite
+        case .asciiGlass:
+            asciiGlass
         }
     }
 

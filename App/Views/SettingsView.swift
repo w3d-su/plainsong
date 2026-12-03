@@ -247,7 +247,7 @@ private struct EditorSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 468)
+        .frame(height: 520)
     }
 }
 
@@ -265,6 +265,9 @@ private struct PreviewSettingsPane: View {
                         Text(theme.displayName).tag(theme)
                     }
                 }
+                .disabled(preferences.drawsASCIIGlassBackdrop)
+            } footer: {
+                SettingsFooter("The ASCII Glass theme styles the preview itself and follows the system appearance.")
             }
 
             Section {
@@ -279,7 +282,7 @@ private struct PreviewSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 196)
+        .frame(height: 232)
     }
 }
 

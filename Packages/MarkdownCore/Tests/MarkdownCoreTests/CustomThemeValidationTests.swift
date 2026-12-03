@@ -68,7 +68,7 @@ final class CustomThemeValidationTests: XCTestCase {
     }
 
     func testRejectionsCoverTheClosedSchema() throws {
-        for sample in schemaRejections() + colorRejections() {
+        for sample in schemaRejections() + reservedIdentifierRejections() + colorRejections() {
             let data = try rejectionData(sample.payload)
             XCTAssertEqual(CustomThemeValidation.validate(data), .failure(sample.expected), sample.label)
         }
@@ -123,18 +123,15 @@ final class CustomThemeValidationTests: XCTestCase {
         ]
     }
 
+    /// Every built-in theme's id.
+    private func reservedIdentifierRejections() -> [Rejection] {
+        ["standard", "graphite", "ascii-glass"].map { id in
+            Rejection(label: "\(id) id", payload: base(id: id), expected: .reservedIdentifier(id))
+        }
+    }
+
     private func colorRejections() -> [Rejection] {
         [
-            Rejection(
-                label: "standard id",
-                payload: base(id: "standard"),
-                expected: .reservedIdentifier("standard")
-            ),
-            Rejection(
-                label: "graphite id",
-                payload: base(id: "graphite"),
-                expected: .reservedIdentifier("graphite")
-            ),
             Rejection(label: "empty name", payload: base(name: ""), expected: .name),
             Rejection(label: "blank name", payload: base(name: " \n\t"), expected: .name),
             Rejection(label: "control name", payload: base(name: "Ink\u{0007}"), expected: .name),

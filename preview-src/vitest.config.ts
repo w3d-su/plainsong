@@ -8,5 +8,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Vitest empties CSS modules; the ASCII Glass stylesheet test reads its rules.
+    css: { include: [/ascii-glass\.css/] },
   },
 });

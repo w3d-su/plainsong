@@ -536,7 +536,12 @@ names, and `completionWorkspace` republishes only when its value changes literal
   struct, so closing the workspace root releases the controller and its web view.
   The controller (and so its WebContent process) is created the first time the preview
   pane is shown (`LazyPreviewController`); a source-only window has none. Hiding the pane
-  keeps it. After a WebContent termination a live controller reloads the page and
+  keeps it. A theme with a translucent window (ASCII Glass, §11) turns the web view's page
+  base off (`drawsBackground`) only once the page posts `ready`: off before the first load,
+  the page never painted. Until then the web view keeps its base and, when the base is to
+  be off, stays hidden, so no white page flashes over the glass; a reload after a
+  WebContent termination waits for `ready` again.
+  After a WebContent termination a live controller reloads the page and
   re-submits its newest render under a new render ID, giving up after three terminations
   without a completed render (each later render retries once); export controllers fail.
   Only iOS arms the one-shot 2.5 s silent-initial-page retry; macOS retains its normal
@@ -800,8 +805,9 @@ attempt without a Decision Log entry.
 
 ## 11. Theming & Settings
 
-- **Editor themes:** two built-ins (`standard`, `graphite`) plus imported color themes.
-  Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
+- **Editor themes:** three built-ins (`standard`, `graphite`, `ascii-glass`) plus imported
+  color themes. The Themes menu lists every theme with a check on the current one,
+  Animate Background, and Import Theme…. Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
   into the sandbox container at `Application Support/Plainsong/Themes/<id>.json`. No
   bookmark is kept. Re-importing an id asks before replacing that copy. Reveal in Finder
   and Remove act on the copy; Remove moves it to the Trash. Schema v1 is colors only
@@ -819,12 +825,26 @@ attempt without a Decision Log entry.
   CSS, and Mermaid colors from tokens stay deferred. The design is
   `docs/custom-themes-design.md`; preview tokens in the same file are validated and
   stored but not applied until the `setThemeTokens` bridge.
+- **ASCII Glass** (`ascii-glass`, built-in; `docs/decisions/2026-12-03-ascii-glass-theme.md`):
+  phosphor colors over a clear editor background. `ASCIIGlassBackdrop` draws behind the
+  whole document column and under the toolbar: behind-window frosted glass, then an ASCII
+  glyph field, aurora, scanlines and a beam. Core Animation alone moves them (replicator
+  layers and keyframes; no timer, display link, `TimelineView`, or other main-thread work
+  per frame). It holds a still frame while Animate Background (Themes menu, Settings ›
+  Editor) is off, Reduce Motion or Low Power Mode is on, or the window is occluded.
+  Under Increase Contrast the editor uses the built-in colors and an opaque background.
+  The preview gets `data-theme="ascii-glass"` (`"ascii-glass still"` without animation),
+  follows the system appearance (the Preview Appearance picker is disabled), and draws a
+  transparent page over a frosted card (§7.1), opaque under `prefers-contrast: more`.
+  Export freezes the theme to the system's light or dark. Imported themes cannot use the
+  id.
 - **Preview themes:** bundled CSS variables for system/light/dark preview themes, paired
   with the editor settings bridge. User CSS overrides are deferred until a separate
   sanitizer/design exists.
 - **Settings window (SwiftUI `Settings` scene):** General (default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
-  and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
+  and beta updates), Editor (font, size, theme, theme background animation, line
+  numbers, typewriter sync), Preview (theme,
   allow remote images), Files (image-paste asset folder pattern, default extension
   `.md`/`.mdx`). Plainsong > Check for Updates… and those update toggles stay hidden
   while `PLAINSONG_UPDATES_ENABLED` is NO. When updates are enabled, the automatic

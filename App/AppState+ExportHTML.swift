@@ -132,7 +132,7 @@ extension AppState {
             theme: product == .print
                 ? .light
                 : ExportHTMLTheme.resolve(
-                    preferences.previewTheme,
+                    preferences.exportPreviewTheme,
                     appearance: NSApplication.shared.effectiveAppearance
                 ),
             product: product,

@@ -55,6 +55,12 @@ describe("export HTML static semantics", () => {
     expect(["light", "dark"]).toContain(freezeExportTheme("system"));
   });
 
+  it("freezes the ASCII Glass page theme like system, so its styles never reach a file", () => {
+    const system = freezeExportTheme("system");
+    expect(freezeExportTheme("ascii-glass")).toBe(system);
+    expect(freezeExportTheme("ascii-glass still")).toBe(system);
+  });
+
   it("omits unresolved images and strips runtime behavior", () => {
     const root = previewRoot(`
       <p>
