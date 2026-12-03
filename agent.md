@@ -800,6 +800,11 @@ attempt without a Decision Log entry.
 
 ## 11. Theming & Settings
 
+- **Workspace themes** are shared macOS preferences. Settings › Appearance switches
+  between Native (the default) and Phosphor Tide. The latter adds frosted navigation
+  and inspector surfaces, an ASCII moon and tide on the empty canvas, and a compact
+  animated wave beside the document counts. The artwork follows system appearance,
+  Reduce Motion, and the Animate tide switch. See `docs/decisions/2026-12-03-workspace-themes.md`.
 - **Editor themes:** two built-ins (`standard`, `graphite`) plus imported color themes.
   Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
   into the sandbox container at `Application Support/Plainsong/Themes/<id>.json`. No

@@ -7,6 +7,8 @@ import WorkspaceKit
 /// query field on return, which the Search focus tests rely on.
 struct WorkspaceSidebar: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.workspaceTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,6 +33,15 @@ struct WorkspaceSidebar: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(alignment: .bottom) {
+            if theme == .phosphorTide, contrast != .increased {
+                TideWaves()
+                    .environment(\.animatesTide, false)
+                    .frame(height: 112)
+                    .opacity(0.28)
+            }
+        }
+        .background { WorkspaceGlass() }
     }
 }
 

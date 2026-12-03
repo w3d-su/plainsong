@@ -26,8 +26,9 @@ Features is on `main`; a published build can lag behind it.
   link; paste a URL over selected text to make a link.
 - **Frontmatter inspector** (⌃⌘I) with typed controls for dates, tags, and drafts.
 - **Export** as self-contained HTML or PDF, and **Print** (⌘P).
-- **Themes:** two built-in editor themes, imported JSON color themes, and system, light,
-  and dark preview palettes.
+- **Workspace themes:** choose **Phosphor Tide** in Settings ▸ Appearance for frosted
+  panels and an animated ASCII seascape. Turn off **Animate tide** for a still frame.
+  Editor colors and preview palettes have their own controls.
 - **Private by default:** sandboxed, no telemetry, and the preview loads nothing from the
   network unless you turn on **Allow remote images** in Settings.
 

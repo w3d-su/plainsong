@@ -18,6 +18,11 @@ struct SettingsView: View {
                 Label("General", systemImage: "gearshape")
             }
 
+            WorkspaceAppearanceSettings(preferences: appState.preferences)
+                .tabItem {
+                    Label("Appearance", systemImage: "circle.lefthalf.filled")
+                }
+
             EditorSettingsPane(preferences: appState.preferences)
                 .tabItem {
                     Label("Editor", systemImage: "character.cursor.ibeam")

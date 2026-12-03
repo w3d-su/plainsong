@@ -20,6 +20,7 @@ struct EditorWorkspace: View {
                 workspaceTree: { [appState] in appState.workspaceTree },
                 openNode: { [appState] in appState.selectWorkspaceNode(id: $0) }
             )
+            .background { WorkspaceGlass() }
 
             if appState.workspaceMutationRecoveryBannerPlacement == .editor {
                 WorkspaceMutationRecoveryBanner()

@@ -123,6 +123,7 @@ private struct WorkspaceWindowContent: View {
                     appState.showExportHTMLFeedbackSmokeIfRequested()
                 #endif
             }
+            .modifier(WorkspaceThemeScope(preferences: appState.preferences))
     }
 
     /// R17: on macOS 15, STTextView's layout re-requests Update Constraints through the split

@@ -59,6 +59,8 @@ final class PlainsongPreferences: ObservableObject {
     @Published private(set) var importedEditorThemes: [CustomThemeDocument]
     @Published private(set) var resolvedEditorSyntaxTheme: MarkdownSyntaxTheme
     @Published private(set) var editorThemeFallbackNotice: String?
+    @Published private(set) var workspaceTheme: WorkspaceTheme
+    @Published private(set) var animatesTide: Bool
     @Published private(set) var previewTheme: PreviewTheme
     @Published private(set) var allowsRemoteImages: Bool
     @Published private(set) var experimentalWYSIWYGEnabled: Bool
@@ -108,6 +110,9 @@ final class PlainsongPreferences: ObservableObject {
         editorTheme = storedTheme.theme
         resolvedEditorSyntaxTheme = storedTheme.syntaxTheme
         editorThemeFallbackNotice = storedTheme.notice
+        workspaceTheme = userDefaults.string(forKey: Keys.workspaceTheme)
+            .flatMap(WorkspaceTheme.init(rawValue:)) ?? .native
+        animatesTide = userDefaults.object(forKey: Keys.animatesTide) as? Bool ?? true
         previewTheme = userDefaults.string(forKey: Keys.previewTheme)
             .flatMap(PreviewTheme.init(rawValue:)) ?? .system
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
@@ -235,6 +240,18 @@ final class PlainsongPreferences: ObservableObject {
         notifyDidChange()
     }
 
+    func setWorkspaceTheme(_ theme: WorkspaceTheme) {
+        guard workspaceTheme != theme else { return }
+        workspaceTheme = theme
+        userDefaults.set(theme.rawValue, forKey: Keys.workspaceTheme)
+    }
+
+    func setAnimatesTide(_ enabled: Bool) {
+        guard animatesTide != enabled else { return }
+        animatesTide = enabled
+        userDefaults.set(enabled, forKey: Keys.animatesTide)
+    }
+
     func setAllowsRemoteImages(_ allowsRemoteImages: Bool) {
         guard self.allowsRemoteImages != allowsRemoteImages else { return }
 
@@ -307,6 +324,8 @@ final class PlainsongPreferences: ObservableObject {
         static let showsLineNumbers = "Plainsong.settings.showsLineNumbers"
         static let typewriterSyncEnabled = "Plainsong.settings.typewriterSyncEnabled"
         static let editorTheme = "Plainsong.settings.editorTheme"
+        static let workspaceTheme = "Plainsong.settings.workspaceTheme"
+        static let animatesTide = "Plainsong.settings.animatesTide"
         static let previewTheme = "Plainsong.settings.previewTheme"
         static let allowsRemoteImages = "Plainsong.settings.allowsRemoteImages"
         static let experimentalWYSIWYGEnabled = "Plainsong.settings.experimentalWYSIWYGEnabled"

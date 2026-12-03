@@ -27,6 +27,7 @@ struct WorkspaceInspector: View {
         ) { newText, session in
             appState.replaceDocumentText(newText, in: session)
         }
+        .background { WorkspaceGlass() }
     }
 }
 
