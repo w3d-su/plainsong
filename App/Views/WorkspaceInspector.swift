@@ -55,7 +55,7 @@ private struct DocumentInspectorForm: View {
                     )
                 }
 
-                Divider()
+                ThemedDivider(axis: .horizontal)
                     .padding(.horizontal, 12)
 
                 InspectorSection("File") {
@@ -131,6 +131,11 @@ struct InspectorSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     init(_ title: String, @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
@@ -138,9 +143,18 @@ struct InspectorSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
+            if appTheme.usesASCIIChrome {
+                let palette = ASCIIFrostPalette.resolve(
+                    colorScheme: colorScheme,
+                    reduceTransparency: reduceTransparency,
+                    increaseContrast: colorSchemeContrast == .increased
+                )
+                ASCIISectionRuleHeader(title: title, palette: palette)
+            } else {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 9) {
                 content
@@ -157,6 +171,11 @@ struct InspectorRow<Content: View>: View {
     let label: String
     @ViewBuilder let content: Content
 
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     init(_ label: String, @ViewBuilder content: () -> Content) {
         self.label = label
         self.content = content()
@@ -164,12 +183,27 @@ struct InspectorRow<Content: View>: View {
 
     var body: some View {
         GridRow {
-            Text(label)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 88, alignment: .trailing)
-                .gridColumnAlignment(.trailing)
+            if appTheme.usesASCIIChrome {
+                let palette = ASCIIFrostPalette.resolve(
+                    colorScheme: colorScheme,
+                    reduceTransparency: reduceTransparency,
+                    increaseContrast: colorSchemeContrast == .increased
+                )
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 88, alignment: .trailing)
+                    .gridColumnAlignment(.trailing)
+            } else {
+                Text(label)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 88, alignment: .trailing)
+                    .gridColumnAlignment(.trailing)
+            }
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

@@ -46,18 +46,48 @@ struct WindowFacadeRoot: View {
     }
 
     var body: some View {
-        WorkspaceWindow()
-            .environmentObject(holder.facade)
-            .environment(\.workspaceOwnerClaimToken, holder.ownerClaimToken)
-            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-            .onOpenURL { url in
-                holder.facade.openExternalFile(url)
-            }
-            .onAppear {
-                WorkspaceSceneReopener.shared.installOpenScene {
-                    openWindow(id: WorkspaceSceneReopener.sceneID)
+        ThemedWindowSceneRoot(preferences: holder.facade.preferences) {
+            WorkspaceWindow()
+                .environmentObject(holder.facade)
+                .environment(\.workspaceOwnerClaimToken, holder.ownerClaimToken)
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+                .onOpenURL { url in
+                    holder.facade.openExternalFile(url)
                 }
-            }
+                .onAppear {
+                    WorkspaceSceneReopener.shared.installOpenScene {
+                        openWindow(id: WorkspaceSceneReopener.sceneID)
+                    }
+                }
+        }
+    }
+}
+
+/// Injects the active `AppThemeDefinition` and animation preference into the window hierarchy.
+///
+/// Observes `PlainsongPreferences` only, so editor keystrokes never re-evaluate this wrapper.
+private struct ThemedWindowSceneRoot<Content: View>: View {
+    @ObservedObject var preferences: PlainsongPreferences
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let theme = preferences.activeAppTheme
+        content()
+            .environment(\.appTheme, theme)
+            .environment(\.appThemeAnimationsEnabled, preferences.themeAnimationsEnabled)
+            .preferredColorScheme(theme.preferredColorScheme)
+            .tint(themeTint(for: theme))
+    }
+
+    private func themeTint(for theme: AppThemeDefinition) -> Color {
+        switch theme.id {
+        case .standard, .asciiFrost:
+            .accentColor
+        case .asciiFrostDark:
+            Color(hexRGB: 0x5EEAD4)
+        case .asciiFrostLight:
+            Color(hexRGB: 0x0F766E)
+        }
     }
 }
 

@@ -9,6 +9,10 @@ import WorkspaceKit
 /// selecting one goes through `selectWorkspaceNode(id:)` exactly like the former row button.
 struct WorkspaceFilesSidebar: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var selectionDeferral = FilesSelectionDeferral()
     /// Read by body so a dropped pick re-evaluates the List binding and reverts
     /// its highlight to the tree's selection (the still-current document).
@@ -68,34 +72,70 @@ struct WorkspaceFilesSidebar: View {
         }
     }
 
+    private var sidebarThemeStyle: WorkspaceSidebarThemeStyle {
+        let isDark = (appTheme.preferredColorScheme ?? colorScheme) == .dark
+        return WorkspaceSidebarThemeStyle(
+            usesASCIIChrome: appTheme.usesASCIIChrome,
+            isDark: isDark,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: colorSchemeContrast == .increased
+        )
+    }
+
     private func list(_ tree: WorkspaceFileTree) -> some View {
-        List(selection: selectionBinding) {
+        let selectedID = selectionDeferral.pendingID ?? tree.selectedNodeID
+        let style = sidebarThemeStyle
+        return List(selection: selectionBinding) {
             DisclosureGroup(isExpanded: $isRootExpanded) {
                 ForEach(tree.root.children) { node in
                     WorkspaceTreeNodeRow.row(
                         node: node,
                         rootURL: appState.workspaceRootURL,
                         expandedNodeIDs: tree.expandedNodeIDs,
-                        actions: rowActions
+                        actions: rowActions,
+                        selectedNodeID: selectedID,
+                        themeStyle: style
                     )
                 }
             } label: {
                 rootLabel
             }
+            .listRowBackground(style.usesASCIIChrome ? Color.clear : nil)
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
+        .background(
+            SidebarSelectionStyleAccessor(
+                suppressSystemSelectionHighlight: style.usesASCIIChrome
+            )
+        )
     }
 
     /// Workspace root as the navigator's top row, like the project row in Xcode.
     private var rootLabel: some View {
-        Label {
-            Text(appState.workspaceRootURL?.lastPathComponent ?? "Workspace")
-                .fontWeight(.semibold)
-                .lineLimit(1)
-        } icon: {
-            Image(systemName: "folder.fill")
-                .foregroundStyle(.tint)
+        let style = sidebarThemeStyle
+        return Group {
+            if style.usesASCIIChrome {
+                let palette = style.palette
+                Label {
+                    Text(appState.workspaceRootURL?.lastPathComponent ?? "Workspace")
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+                } icon: {
+                    Image(systemName: "folder.fill")
+                        .foregroundStyle(palette.accentPrimary)
+                }
+            } else {
+                Label {
+                    Text(appState.workspaceRootURL?.lastPathComponent ?? "Workspace")
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                } icon: {
+                    Image(systemName: "folder.fill")
+                        .foregroundStyle(.tint)
+                }
+            }
         }
         .selectionDisabled()
         .help(appState.workspaceRootURL?.path(percentEncoded: false) ?? "")
@@ -116,16 +156,10 @@ struct WorkspaceFilesSidebar: View {
     }
 
     private var noFolderState: some View {
-        ContentUnavailableView {
-            Label("No Folder Open", systemImage: "folder")
-        } description: {
-            Text("Open a folder to browse and edit its Markdown and MDX files.")
-        } actions: {
-            Button("Open…") {
-                appState.openFile()
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        WorkspaceFilesEmptyFolderView(
+            themeStyle: sidebarThemeStyle,
+            openFile: { appState.openFile() }
+        )
     }
 
     /// Glass controls floating over the bottom of the tree (Xcode navigator footer).
@@ -297,5 +331,48 @@ struct WorkspaceFilesSidebar: View {
     private struct CreationRequest {
         let kind: WorkspaceSidebarCreationKind
         let directoryID: WorkspaceFileNode.ID?
+    }
+}
+
+private struct WorkspaceFilesEmptyFolderView: View {
+    let themeStyle: WorkspaceSidebarThemeStyle
+    let openFile: () -> Void
+
+    var body: some View {
+        if themeStyle.usesASCIIChrome {
+            let palette = themeStyle.palette
+            VStack(spacing: 10) {
+                Text("┌── DIR ──┐")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.asciiCornerInk)
+                Image(systemName: "folder")
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(palette.accentPrimary)
+                Text("No Folder Open")
+                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.primaryText)
+                Text("Open a folder to browse and edit its Markdown and MDX files.")
+                    .font(.caption)
+                    .foregroundStyle(palette.secondaryText)
+                    .multilineTextAlignment(.center)
+                Button("Open…", action: openFile)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.top, 2)
+            }
+            .padding(16)
+            .asciiGlassSurface(.card, cornerRadius: 12, showCorners: true)
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView {
+                Label("No Folder Open", systemImage: "folder")
+            } description: {
+                Text("Open a folder to browse and edit its Markdown and MDX files.")
+            } actions: {
+                Button("Open…", action: openFile)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }

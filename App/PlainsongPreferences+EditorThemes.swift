@@ -69,17 +69,22 @@ extension PlainsongPreferences {
         }
     }
 
-    /// Increase Contrast changes which built-in color a custom slot must inherit. Re-resolve
-    /// so the open editor's chrome picks up the built-in colors. Highlight colors follow the
-    /// same setting when AppKit resolves them; that path does not rebuild the theme per key.
+    /// Increase Contrast and Reduce Transparency change how dynamic custom/preset colors
+    /// resolve. Re-resolve so the open editor's chrome picks up the updated colors at once.
     func reapplyEditorThemeForAccessibilityChange() {
-        guard let document = selectedCustomEditorTheme else { return }
-        applyEditorThemeSelection(
-            identifier: editorThemeIdentifier,
-            theme: .standard,
-            syntaxTheme: MarkdownSyntaxTheme.resolving(document),
-            notice: editorThemeFallbackNotice
-        )
+        if let document = selectedCustomEditorTheme {
+            applyEditorThemeSelection(
+                identifier: editorThemeIdentifier,
+                theme: .standard,
+                syntaxTheme: MarkdownSyntaxTheme.resolving(document),
+                notice: editorThemeFallbackNotice
+            )
+            return
+        }
+        if activeAppTheme.editorSyntaxPreset != nil {
+            editorThemeRevision &+= 1
+            notifyDidChange()
+        }
     }
 
     func dismissEditorThemeFallbackNotice() {
@@ -207,7 +212,7 @@ final class EditorThemeContrastObservation: @unchecked Sendable {
 
     @MainActor
     init(onChange: @escaping @MainActor @Sendable () -> Void) {
-        Self.storeIncreaseContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+        Self.storeAccessibilityOptions()
         notificationCenter = NSWorkspace.shared.notificationCenter
         observer = notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -215,14 +220,20 @@ final class EditorThemeContrastObservation: @unchecked Sendable {
             queue: .main
         ) { _ in
             Task { @MainActor in
-                Self.storeIncreaseContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+                Self.storeAccessibilityOptions()
                 onChange()
             }
         }
     }
 
-    private static func storeIncreaseContrast(_ enabled: Bool) {
-        MarkdownSyntaxTheme.noteAccessibilityIncreaseContrast(enabled)
+    @MainActor
+    private static func storeAccessibilityOptions() {
+        MarkdownSyntaxTheme.noteAccessibilityIncreaseContrast(
+            NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        )
+        MarkdownSyntaxTheme.noteAccessibilityReduceTransparency(
+            NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        )
     }
 
     deinit {

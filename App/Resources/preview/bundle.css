@@ -437,7 +437,7 @@ input[type="checkbox"] {
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme="light"]):not([data-theme^="ascii-frost"]) {
     --preview-bg: #1e1e1e;
     --preview-fg: #e3e3e5;
     --preview-muted: #98989d;
@@ -461,6 +461,597 @@ input[type="checkbox"] {
     --hl-link: #6b94ff;
     --hl-addition-bg: rgba(48, 209, 88, 0.18);
     --hl-deletion-bg: rgba(255, 69, 58, 0.18);
+  }
+}
+
+
+/* ASCII Frost preview theme: frosted-glass surfaces over a serene ambient
+   aurora and ASCII dot-matrix field. Supports all six data-theme variants:
+   ascii-frost, ascii-frost-dark, ascii-frost-light, and their -static twins. */
+
+:root[data-theme="ascii-frost"],
+:root[data-theme="ascii-frost-static"],
+:root[data-theme="ascii-frost-light"],
+:root[data-theme="ascii-frost-light-static"] {
+  color-scheme: light;
+  --preview-bg: #f1f7fa;
+  --preview-fg: #0f172a;
+  --preview-muted: #4b6275;
+  --preview-accent: #0f766e;
+  --preview-accent-secondary: #0369a1;
+  --preview-accent-glow: rgba(15, 118, 110, 0.16);
+  --preview-border: rgba(15, 23, 42, 0.14);
+  --preview-border-hover: rgba(15, 118, 110, 0.42);
+  --preview-separator: rgba(15, 118, 110, 0.20);
+  --preview-code-bg: rgba(255, 255, 255, 0.68);
+  --preview-inline-code-bg: rgba(220, 236, 244, 0.76);
+  --preview-inline-code-border: rgba(15, 118, 110, 0.18);
+  --preview-glass-card-bg: rgba(244, 249, 252, 0.72);
+  --preview-glass-header-bg: rgba(236, 244, 248, 0.80);
+  --preview-glass-quote-bg: rgba(244, 249, 252, 0.68);
+  --preview-glass-shadow:
+    0 8px 24px rgba(15, 23, 42, 0.06),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+  --preview-stripe: rgba(15, 118, 110, 0.04);
+  --preview-glass-highlight: rgba(255, 255, 255, 0.85);
+  --preview-ascii-corner: rgba(15, 118, 110, 0.44);
+  --preview-aurora-a: rgba(94, 234, 212, 0.20);
+  --preview-aurora-b: rgba(147, 197, 253, 0.18);
+  --preview-dot-matrix: rgba(51, 80, 102, 0.13);
+  --preview-dot-matrix-accent: rgba(15, 118, 110, 0.18);
+  --preview-scanline-sheen: rgba(15, 118, 110, 0.65);
+  --preview-caution-bg: rgba(254, 243, 199, 0.78);
+  --preview-caution-border: rgba(180, 83, 9, 0.35);
+  --preview-caution-fg: #78350f;
+  --hl-keyword: #be185d;
+  --hl-string: #15803d;
+  --hl-number: #1d4ed8;
+  --hl-comment: #4b6275;
+  --hl-type: #6d28d9;
+  --hl-function: #0e7490;
+  --hl-declaration: #0369a1;
+  --hl-attribute: #b45309;
+  --hl-preprocessor: #c2410c;
+  --hl-link: #0f766e;
+  --hl-addition-bg: rgba(21, 128, 61, 0.13);
+  --hl-deletion-bg: rgba(190, 24, 93, 0.12);
+}
+
+:root[data-theme="ascii-frost"],
+:root[data-theme="ascii-frost-static"] {
+  color-scheme: light dark;
+}
+
+:root[data-theme="ascii-frost-dark"],
+:root[data-theme="ascii-frost-dark-static"] {
+  color-scheme: dark;
+  --preview-bg: #0a1017;
+  --preview-fg: #e6f1f5;
+  --preview-muted: #829bb0;
+  --preview-accent: #5eead4;
+  --preview-accent-secondary: #7dd3fc;
+  --preview-accent-glow: rgba(94, 234, 212, 0.24);
+  --preview-border: rgba(148, 210, 230, 0.20);
+  --preview-border-hover: rgba(94, 234, 212, 0.48);
+  --preview-separator: rgba(94, 234, 212, 0.22);
+  --preview-code-bg: rgba(16, 29, 41, 0.72);
+  --preview-inline-code-bg: rgba(18, 35, 48, 0.78);
+  --preview-inline-code-border: rgba(94, 234, 212, 0.22);
+  --preview-glass-card-bg: rgba(13, 21, 32, 0.68);
+  --preview-glass-header-bg: rgba(16, 29, 41, 0.78);
+  --preview-glass-quote-bg: rgba(14, 23, 34, 0.62);
+  --preview-glass-shadow:
+    0 10px 28px rgba(3, 7, 12, 0.36),
+    0 1px 2px rgba(3, 7, 12, 0.24);
+  --preview-stripe: rgba(148, 210, 230, 0.05);
+  --preview-glass-highlight: rgba(224, 242, 254, 0.14);
+  --preview-ascii-corner: rgba(94, 234, 212, 0.48);
+  --preview-aurora-a: rgba(13, 148, 136, 0.18);
+  --preview-aurora-b: rgba(56, 189, 248, 0.13);
+  --preview-dot-matrix: rgba(148, 184, 200, 0.16);
+  --preview-dot-matrix-accent: rgba(94, 234, 212, 0.22);
+  --preview-scanline-sheen: rgba(94, 234, 212, 0.85);
+  --preview-caution-bg: rgba(66, 46, 4, 0.62);
+  --preview-caution-border: rgba(252, 211, 77, 0.45);
+  --preview-caution-fg: #fde68a;
+  --hl-keyword: #f472b6;
+  --hl-string: #86efac;
+  --hl-number: #fcd34d;
+  --hl-comment: #7e97aa;
+  --hl-type: #c4b5fd;
+  --hl-function: #67e8f9;
+  --hl-declaration: #7dd3fc;
+  --hl-attribute: #fdba74;
+  --hl-preprocessor: #fb7185;
+  --hl-link: #5eead4;
+  --hl-addition-bg: rgba(134, 239, 172, 0.16);
+  --hl-deletion-bg: rgba(251, 113, 133, 0.16);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="ascii-frost"],
+  :root[data-theme="ascii-frost-static"] {
+    --preview-bg: #0a1017;
+    --preview-fg: #e6f1f5;
+    --preview-muted: #829bb0;
+    --preview-accent: #5eead4;
+    --preview-accent-secondary: #7dd3fc;
+    --preview-accent-glow: rgba(94, 234, 212, 0.24);
+    --preview-border: rgba(148, 210, 230, 0.20);
+    --preview-border-hover: rgba(94, 234, 212, 0.48);
+    --preview-separator: rgba(94, 234, 212, 0.22);
+    --preview-code-bg: rgba(16, 29, 41, 0.72);
+    --preview-inline-code-bg: rgba(18, 35, 48, 0.78);
+    --preview-inline-code-border: rgba(94, 234, 212, 0.22);
+    --preview-glass-card-bg: rgba(13, 21, 32, 0.68);
+    --preview-glass-header-bg: rgba(16, 29, 41, 0.78);
+    --preview-glass-quote-bg: rgba(14, 23, 34, 0.62);
+    --preview-glass-shadow:
+      0 10px 28px rgba(3, 7, 12, 0.36),
+      0 1px 2px rgba(3, 7, 12, 0.24);
+    --preview-stripe: rgba(148, 210, 230, 0.05);
+    --preview-glass-highlight: rgba(224, 242, 254, 0.14);
+    --preview-ascii-corner: rgba(94, 234, 212, 0.48);
+    --preview-aurora-a: rgba(13, 148, 136, 0.18);
+    --preview-aurora-b: rgba(56, 189, 248, 0.13);
+    --preview-dot-matrix: rgba(148, 184, 200, 0.16);
+    --preview-dot-matrix-accent: rgba(94, 234, 212, 0.22);
+    --preview-scanline-sheen: rgba(94, 234, 212, 0.85);
+    --preview-caution-bg: rgba(66, 46, 4, 0.62);
+    --preview-caution-border: rgba(252, 211, 77, 0.45);
+    --preview-caution-fg: #fde68a;
+    --hl-keyword: #f472b6;
+    --hl-string: #86efac;
+    --hl-number: #fcd34d;
+    --hl-comment: #7e97aa;
+    --hl-type: #c4b5fd;
+    --hl-function: #67e8f9;
+    --hl-declaration: #7dd3fc;
+    --hl-attribute: #fdba74;
+    --hl-preprocessor: #fb7185;
+    --hl-link: #5eead4;
+    --hl-addition-bg: rgba(134, 239, 172, 0.16);
+    --hl-deletion-bg: rgba(251, 113, 133, 0.16);
+  }
+}
+
+:root[data-theme^="ascii-frost"] {
+  background-color: var(--preview-bg);
+}
+
+:root[data-theme^="ascii-frost"] body {
+  background: transparent;
+  isolation: isolate;
+}
+
+/* Ambient aurora + fine ASCII dot-matrix backdrop. Fixed behind #preview-root
+   so [data-line] layout geometry and scroll-sync offsets stay untouched. */
+:root[data-theme^="ascii-frost"] body::before {
+  animation: ascii-frost-drift 24s linear infinite;
+  background-image:
+    radial-gradient(ellipse 68% 54% at 16% 12%, var(--preview-aurora-a), transparent 68%),
+    radial-gradient(ellipse 62% 52% at 86% 84%, var(--preview-aurora-b), transparent 70%),
+    radial-gradient(circle, var(--preview-dot-matrix-accent) 1.25px, transparent 1.5px),
+    radial-gradient(circle, var(--preview-dot-matrix) 1px, transparent 1.25px);
+  background-position: 0 0, 0 0, 10px 10px, 0 0;
+  background-size: 100% 100%, 100% 100%, 100px 100px, 20px 20px;
+  content: "";
+  inset: 0;
+  pointer-events: none;
+  position: fixed;
+  will-change: transform;
+  z-index: -1;
+}
+
+/* Ultra-subtle translucent scanline sheen drifting vertically behind content. */
+:root[data-theme^="ascii-frost"] body::after {
+  animation: ascii-frost-sheen 14s ease-in-out infinite;
+  background-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    transparent 28%,
+    var(--preview-scanline-sheen) 48%,
+    var(--preview-glass-highlight) 50%,
+    var(--preview-scanline-sheen) 52%,
+    transparent 72%,
+    transparent 100%
+  );
+  content: "";
+  inset: 0;
+  opacity: 0.035;
+  pointer-events: none;
+  position: fixed;
+  will-change: transform, opacity;
+  z-index: -1;
+}
+
+@keyframes ascii-frost-drift {
+  0% {
+    transform: translate3d(0px, -10px, 0) scale(1.08);
+  }
+  12.5% {
+    transform: translate3d(7px, -7px, 0) scale(1.08);
+  }
+  25% {
+    transform: translate3d(10px, 0px, 0) scale(1.08);
+  }
+  37.5% {
+    transform: translate3d(7px, 7px, 0) scale(1.08);
+  }
+  50% {
+    transform: translate3d(0px, 10px, 0) scale(1.08);
+  }
+  62.5% {
+    transform: translate3d(-7px, 7px, 0) scale(1.08);
+  }
+  75% {
+    transform: translate3d(-10px, 0px, 0) scale(1.08);
+  }
+  87.5% {
+    transform: translate3d(-7px, -7px, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(0px, -10px, 0) scale(1.08);
+  }
+}
+
+@keyframes ascii-frost-sheen {
+  0% {
+    opacity: 0.025;
+    transform: translate3d(0, -34%, 0);
+  }
+  50% {
+    opacity: 0.042;
+    transform: translate3d(0, 34%, 0);
+  }
+  100% {
+    opacity: 0.025;
+    transform: translate3d(0, -34%, 0);
+  }
+}
+
+:root[data-theme^="ascii-frost"] #preview-root a {
+  transition: color 160ms ease;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root a:hover {
+  color: var(--preview-accent-secondary);
+}
+
+:root[data-theme^="ascii-frost"] #preview-root h1,
+:root[data-theme^="ascii-frost"] #preview-root h2 {
+  border-bottom: 1px dashed var(--preview-separator);
+  letter-spacing: -0.015em;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root h1::before {
+  color: var(--preview-accent);
+  content: "# ";
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.72em;
+  font-weight: 500;
+  opacity: 0.74;
+  vertical-align: 0.08em;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root h2::before {
+  color: var(--preview-accent);
+  content: "## ";
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.74em;
+  font-weight: 500;
+  opacity: 0.68;
+  vertical-align: 0.06em;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root hr {
+  border: 0;
+  border-top: 1px dashed var(--preview-separator);
+  margin: 1.6em 0;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root input[type="checkbox"] {
+  accent-color: var(--preview-accent);
+}
+
+/* Frosted glass card surfaces. */
+:root[data-theme^="ascii-frost"] #preview-root pre,
+:root[data-theme^="ascii-frost"] #preview-root table,
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card,
+:root[data-theme^="ascii-frost"] #preview-root .mermaid-rendered,
+:root[data-theme^="ascii-frost"] #preview-root .plainsong-math-block {
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: blur(14px) saturate(135%);
+  background: var(--preview-glass-card-bg);
+  border: 1px solid var(--preview-border);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 0 var(--preview-glass-highlight),
+    var(--preview-glass-shadow);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root pre:hover,
+:root[data-theme^="ascii-frost"] #preview-root table:hover,
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card:hover,
+:root[data-theme^="ascii-frost"] #preview-root .mermaid-rendered:hover,
+:root[data-theme^="ascii-frost"] #preview-root .plainsong-math-block:hover {
+  border-color: var(--preview-border-hover);
+  box-shadow:
+    inset 0 1px 0 var(--preview-glass-highlight),
+    0 0 0 1px var(--preview-accent-glow),
+    var(--preview-glass-shadow);
+}
+
+:root[data-theme^="ascii-frost"] #preview-root pre {
+  background: var(--preview-code-bg);
+  padding: 16px 18px;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mermaid-rendered {
+  padding: 14px 16px;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .plainsong-math-block {
+  padding: 12px 16px;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root pre,
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card {
+  position: relative;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card {
+  overflow: hidden;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root pre::before,
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card::before {
+  color: var(--preview-ascii-corner);
+  content: "┌";
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 10px;
+  left: 6px;
+  line-height: 1;
+  pointer-events: none;
+  position: absolute;
+  top: 4px;
+  user-select: none;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root pre::after,
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card::after {
+  bottom: 4px;
+  color: var(--preview-ascii-corner);
+  content: "┘";
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1;
+  pointer-events: none;
+  position: absolute;
+  right: 6px;
+  user-select: none;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card-text {
+  border-radius: 6px;
+  box-shadow: inset 0 1px 0 var(--preview-glass-highlight);
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card-text::before,
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card-text::after {
+  content: none;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-header {
+  background: var(--preview-glass-header-bg);
+  border-bottom: 1px solid var(--preview-border);
+  padding: 0.55em 0.85em 0.45em 1.25em;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card-text .mdx-component-header {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-name {
+  color: var(--preview-accent);
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-body {
+  padding: 0.75em 0.95em;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-component-card-text .mdx-component-body {
+  padding: 0;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root th,
+:root[data-theme^="ascii-frost"] #preview-root td {
+  border: 0;
+  border-bottom: 1px solid var(--preview-border);
+  border-right: 1px solid var(--preview-border);
+}
+
+:root[data-theme^="ascii-frost"] #preview-root th:last-child,
+:root[data-theme^="ascii-frost"] #preview-root td:last-child {
+  border-right: 0;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root tr:last-child td {
+  border-bottom: 0;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root th {
+  background: var(--preview-glass-header-bg);
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  letter-spacing: 0.02em;
+}
+
+/* Frosted blockquote strip with glowing 2px accent left rail. */
+:root[data-theme^="ascii-frost"] #preview-root blockquote {
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  backdrop-filter: blur(12px) saturate(130%);
+  background: var(--preview-glass-quote-bg);
+  border: 1px solid var(--preview-border);
+  border-left: 2px solid var(--preview-accent);
+  border-radius: 0 8px 8px 0;
+  box-shadow:
+    inset 2px 0 12px -2px var(--preview-accent-glow),
+    inset 0 1px 0 var(--preview-glass-highlight);
+  color: var(--preview-muted);
+  padding: 0.75em 1em;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Inline code pill; reset inside fenced blocks. */
+:root[data-theme^="ascii-frost"] #preview-root code {
+  background: var(--preview-inline-code-bg);
+  border: 1px solid var(--preview-inline-code-border);
+  border-radius: 5px;
+  box-shadow: inset 0 1px 0 var(--preview-glass-highlight);
+}
+
+:root[data-theme^="ascii-frost"] #preview-root pre code {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:root[data-theme^="ascii-frost"] #preview-root .mdx-esm-placeholder,
+:root[data-theme^="ascii-frost"] #preview-root .mdx-error-banner,
+:root[data-theme^="ascii-frost"] #preview-root .mermaid-error {
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  backdrop-filter: blur(12px) saturate(130%);
+}
+
+/* Static variants and OS Reduce Motion freeze onto a calm static frame. */
+:root[data-theme$="-static"],
+:root[data-theme$="-static"] *,
+:root[data-theme$="-static"] *::before,
+:root[data-theme$="-static"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+:root[data-theme$="-static"] body::before,
+:root[data-theme$="-static"] body::after {
+  transform: none;
+  will-change: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme^="ascii-frost"],
+  :root[data-theme^="ascii-frost"] *,
+  :root[data-theme^="ascii-frost"] *::before,
+  :root[data-theme^="ascii-frost"] *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  :root[data-theme^="ascii-frost"] body::before,
+  :root[data-theme^="ascii-frost"] body::after {
+    transform: none;
+    will-change: auto;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="ascii-frost"],
+  :root[data-theme="ascii-frost-static"],
+  :root[data-theme="ascii-frost-light"],
+  :root[data-theme="ascii-frost-light-static"] {
+    --preview-code-bg: #f6fafc;
+    --preview-glass-card-bg: #f6fafc;
+    --preview-glass-header-bg: #e8f1f6;
+    --preview-glass-quote-bg: #f2f7fa;
+  }
+
+  :root[data-theme="ascii-frost-dark"],
+  :root[data-theme="ascii-frost-dark-static"] {
+    --preview-code-bg: #101b26;
+    --preview-glass-card-bg: #0e1722;
+    --preview-glass-header-bg: #13202e;
+    --preview-glass-quote-bg: #0f1924;
+  }
+
+  :root[data-theme^="ascii-frost"] #preview-root pre,
+  :root[data-theme^="ascii-frost"] #preview-root table,
+  :root[data-theme^="ascii-frost"] #preview-root .mdx-component-card,
+  :root[data-theme^="ascii-frost"] #preview-root .mermaid-rendered,
+  :root[data-theme^="ascii-frost"] #preview-root .plainsong-math-block,
+  :root[data-theme^="ascii-frost"] #preview-root blockquote,
+  :root[data-theme^="ascii-frost"] #preview-root .mdx-esm-placeholder,
+  :root[data-theme^="ascii-frost"] #preview-root .mdx-error-banner,
+  :root[data-theme^="ascii-frost"] #preview-root .mermaid-error {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  :root[data-theme="ascii-frost"],
+  :root[data-theme="ascii-frost-static"] {
+    --preview-code-bg: #101b26;
+    --preview-glass-card-bg: #0e1722;
+    --preview-glass-header-bg: #13202e;
+    --preview-glass-quote-bg: #0f1924;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme="ascii-frost"],
+  :root[data-theme="ascii-frost-static"],
+  :root[data-theme="ascii-frost-light"],
+  :root[data-theme="ascii-frost-light-static"] {
+    --preview-border: rgba(15, 23, 42, 0.38);
+    --preview-separator: rgba(15, 118, 110, 0.48);
+    --preview-ascii-corner: rgba(15, 118, 110, 0.72);
+  }
+
+  :root[data-theme="ascii-frost-dark"],
+  :root[data-theme="ascii-frost-dark-static"] {
+    --preview-border: rgba(186, 230, 253, 0.42);
+    --preview-separator: rgba(94, 234, 212, 0.48);
+    --preview-ascii-corner: rgba(94, 234, 212, 0.76);
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root[data-theme="ascii-frost"],
+  :root[data-theme="ascii-frost-static"] {
+    --preview-border: rgba(186, 230, 253, 0.42);
+    --preview-separator: rgba(94, 234, 212, 0.48);
+    --preview-ascii-corner: rgba(94, 234, 212, 0.76);
+  }
+}
+
+/* Print and PDF captures remain crisp, static, and free of backdrop blur. */
+@media print {
+  :root[data-theme^="ascii-frost"],
+  :root[data-theme^="ascii-frost"] *,
+  :root[data-theme^="ascii-frost"] *::before,
+  :root[data-theme^="ascii-frost"] *::after {
+    animation: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    transition: none !important;
+  }
+
+  :root[data-theme^="ascii-frost"] body::before,
+  :root[data-theme^="ascii-frost"] body::after {
+    display: none !important;
   }
 }
 

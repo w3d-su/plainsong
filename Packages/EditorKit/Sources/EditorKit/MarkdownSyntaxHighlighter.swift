@@ -18,6 +18,7 @@ struct MarkdownHighlightResult: Equatable, Sendable {
 actor MarkdownHighlightService {
     private let parser: MarkdownSyntaxParser?
     private var cachedCustomTheme: CachedCustomSyntaxTheme?
+    private var cachedPresetTheme: CachedPresetSyntaxTheme?
 
     init() {
         parser = try? MarkdownSyntaxParser()
@@ -29,12 +30,17 @@ actor MarkdownHighlightService {
         visibleRange: NSRange,
         theme: MarkdownEditorTheme,
         customTheme: CustomThemeDocument? = nil,
+        syntaxPresetOverride: MarkdownEditorStylePreset? = nil,
         fontName: String,
         fontSize: CGFloat,
         developmentPresentation: MarkdownEditorDevelopmentPresentation = .source,
         selection: NSRange? = nil
     ) -> MarkdownHighlightResult {
-        let syntaxTheme = syntaxTheme(for: customTheme, fallback: theme)
+        let syntaxTheme = syntaxTheme(
+            for: customTheme,
+            presetOverride: syntaxPresetOverride,
+            fallback: theme
+        )
         let highlighter = MarkdownSyntaxHighlighter(
             theme: syntaxTheme,
             baseFont: MarkdownSyntaxHighlighter.editorFont(named: fontName, size: fontSize)
@@ -51,8 +57,17 @@ actor MarkdownHighlightService {
 
     private func syntaxTheme(
         for document: CustomThemeDocument?,
+        presetOverride: MarkdownEditorStylePreset?,
         fallback: MarkdownEditorTheme
     ) -> MarkdownSyntaxTheme {
+        if let presetOverride {
+            if let cachedPresetTheme, cachedPresetTheme.preset == presetOverride {
+                return cachedPresetTheme.theme
+            }
+            let resolved = MarkdownSyntaxTheme.preset(presetOverride)
+            cachedPresetTheme = CachedPresetSyntaxTheme(preset: presetOverride, theme: resolved)
+            return resolved
+        }
         guard let document else {
             return .builtIn(fallback)
         }
@@ -77,6 +92,11 @@ actor MarkdownHighlightService {
 private struct CachedCustomSyntaxTheme {
     var document: CustomThemeDocument
     var fallback: MarkdownEditorTheme
+    var theme: MarkdownSyntaxTheme
+}
+
+private struct CachedPresetSyntaxTheme {
+    var preset: MarkdownEditorStylePreset
     var theme: MarkdownSyntaxTheme
 }
 

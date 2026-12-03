@@ -29,6 +29,7 @@ public struct MarkdownEditorView: View {
     private let editorTheme: MarkdownEditorTheme
     private let syntaxTheme: MarkdownSyntaxTheme?
     private let customTheme: CustomThemeDocument?
+    private let syntaxPresetOverride: MarkdownEditorStylePreset?
     private let appearanceID: String
     private let showsLineNumbers: Bool
     private let focusRequestID: Int
@@ -55,6 +56,7 @@ public struct MarkdownEditorView: View {
         editorTheme: MarkdownEditorTheme = .standard,
         syntaxTheme: MarkdownSyntaxTheme? = nil,
         customTheme: CustomThemeDocument? = nil,
+        syntaxPresetOverride: MarkdownEditorStylePreset? = nil,
         appearanceID: String = "standard",
         showsLineNumbers: Bool = true,
         focusRequestID: Int = 0,
@@ -80,6 +82,7 @@ public struct MarkdownEditorView: View {
         self.editorTheme = editorTheme
         self.syntaxTheme = syntaxTheme
         self.customTheme = customTheme
+        self.syntaxPresetOverride = syntaxPresetOverride
         self.appearanceID = appearanceID
         self.showsLineNumbers = showsLineNumbers
         self.focusRequestID = focusRequestID
@@ -126,7 +129,7 @@ public struct MarkdownEditorView: View {
             selection: $selection,
             showsLineNumbers: showsLineNumbers,
             editorTheme: editorTheme,
-            syntaxTheme: syntaxTheme,
+            syntaxTheme: syntaxTheme ?? syntaxPresetOverride.map(MarkdownSyntaxTheme.preset),
             focusRequestID: focusRequestID,
             documentIdentity: documentIdentity,
             documentBindingID: documentBindingID,
@@ -261,6 +264,7 @@ public struct MarkdownEditorView: View {
             visibleRange: requestedRange,
             theme: editorTheme,
             customTheme: customTheme,
+            syntaxPresetOverride: syntaxPresetOverride,
             fontName: fontName,
             fontSize: fontSize,
             developmentPresentation: developmentPresentation,

@@ -24,6 +24,8 @@ final class EditorLineNumberGutterView: NSView {
         var currentLineTextColor: NSColor
         /// Nil keeps the previous behavior: fill the gutter with the text view background.
         var backgroundColor: NSColor?
+        /// Nil keeps the built-in subtle separator.
+        var separatorColor: NSColor?
     }
 
     nonisolated static let leadingInset: CGFloat = 4
@@ -204,7 +206,7 @@ final class EditorLineNumberGutterView: NSView {
         }
         drawNumbers(labels, in: textView)
 
-        NSColor.separatorColor.withAlphaComponent(0.1).setFill()
+        (style.separatorColor ?? NSColor.separatorColor.withAlphaComponent(0.1)).setFill()
         NSRect(x: bounds.maxX - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
     }
 
@@ -295,7 +297,8 @@ extension EditorLineNumberGutterView.Style {
             font: font,
             textColor: syntaxTheme.mutedColor,
             currentLineTextColor: syntaxTheme.textColor,
-            backgroundColor: syntaxTheme.gutterBackgroundColor
+            backgroundColor: syntaxTheme.gutterBackgroundColor,
+            separatorColor: syntaxTheme.gutterSeparatorColor
         )
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 /// Follows the existing in-window banner pattern; severity is conveyed by words and symbols.
 struct ExportHTMLStatusBanner: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.appTheme) private var appTheme
 
     /// Announce each operation start once, then its result/error. Filename preparation must
     /// not repeat the progress announcement. Silent cancellation stays silent.
@@ -67,7 +68,12 @@ struct ExportHTMLStatusBanner: View {
                 }
             }
             .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background {
+                if !appTheme.usesASCIIChrome {
+                    Color(nsColor: .controlBackgroundColor)
+                }
+            }
+            .asciiGlassSurface(.bar, showCorners: true, showBorder: true)
         }
     }
 }

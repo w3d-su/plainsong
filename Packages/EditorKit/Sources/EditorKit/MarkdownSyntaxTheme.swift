@@ -18,6 +18,10 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
     }
 }
 
+public enum MarkdownEditorStylePreset: String, Equatable, Sendable {
+    case asciiFrost
+}
+
 /// Source editor colors used by the pragmatic M1 highlighter.
 public struct MarkdownSyntaxTheme {
     public var textColor: NSColor
@@ -39,6 +43,10 @@ public struct MarkdownSyntaxTheme {
     public var caretColor: NSColor
     /// Nil means the gutter track follows the editor background, which is the built-in behavior.
     public var gutterBackgroundColor: NSColor?
+    /// Nil keeps STTextView's built-in selected-line highlight color.
+    public var selectedLineHighlightColor: NSColor?
+    /// Nil keeps the built-in subtle gutter separator.
+    public var gutterSeparatorColor: NSColor?
 
     public init(
         textColor: NSColor,
@@ -58,7 +66,9 @@ public struct MarkdownSyntaxTheme {
         backgroundColor: NSColor = .textBackgroundColor,
         selectionColor: NSColor = .selectedTextBackgroundColor,
         caretColor: NSColor = .textInsertionPointColor,
-        gutterBackgroundColor: NSColor? = nil
+        gutterBackgroundColor: NSColor? = nil,
+        selectedLineHighlightColor: NSColor? = nil,
+        gutterSeparatorColor: NSColor? = nil
     ) {
         self.textColor = textColor
         self.mutedColor = mutedColor
@@ -78,6 +88,8 @@ public struct MarkdownSyntaxTheme {
         self.selectionColor = selectionColor
         self.caretColor = caretColor
         self.gutterBackgroundColor = gutterBackgroundColor
+        self.selectedLineHighlightColor = selectedLineHighlightColor
+        self.gutterSeparatorColor = gutterSeparatorColor
     }
 
     public static var standard: MarkdownSyntaxTheme {

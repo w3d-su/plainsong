@@ -20,7 +20,21 @@ struct DocumentJumpBar: View {
     let workspaceTree: () -> WorkspaceFileTree?
     let openNode: (WorkspaceFileNode.ID) -> Void
 
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var palette: ASCIIFrostPalette {
+        ASCIIFrostPalette.resolve(
+            colorScheme: colorScheme,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: colorSchemeContrast == .increased
+        )
+    }
+
     var body: some View {
+        let useASCII = appTheme.usesASCIIChrome
         HStack(spacing: 1) {
             ForEach(folderSegments) { segment in
                 Label {
@@ -29,9 +43,13 @@ struct DocumentJumpBar: View {
                         .truncationMode(.middle)
                 } icon: {
                     Image(systemName: segment.isRoot ? "folder.fill" : "folder")
-                        .foregroundStyle(segment.isRoot ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(
+                            segment.isRoot
+                                ? AnyShapeStyle(useASCII ? palette.accentPrimary : Color.accentColor)
+                                : AnyShapeStyle(useASCII ? palette.secondaryText : Color.secondary)
+                        )
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(useASCII ? palette.secondaryText : Color.secondary)
                 .accessibilityHidden(true)
                 .segmentPadding()
                 .overlay {
@@ -44,14 +62,23 @@ struct DocumentJumpBar: View {
                 }
                 .layoutPriority(segment.isRoot ? 0.5 : 0)
 
-                Image(systemName: "chevron.compact.right")
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                if useASCII {
+                    Text("/")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.asciiCornerInk)
+                        .padding(.horizontal, 2)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "chevron.compact.right")
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
             }
 
             Label {
                 Text(fileName)
                     .fontWeight(.medium)
+                    .foregroundStyle(useASCII ? AnyShapeStyle(palette.primaryText) : AnyShapeStyle(.primary))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .accessibilityIdentifier("plainsong.editor.fileName")
@@ -59,7 +86,7 @@ struct DocumentJumpBar: View {
                     .accessibilityValue(fileName)
             } icon: {
                 Image(systemName: "doc.text")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(useASCII ? AnyShapeStyle(palette.accentSecondary) : AnyShapeStyle(.secondary))
             }
             .segmentPadding()
             .overlay {
@@ -77,22 +104,41 @@ struct DocumentJumpBar: View {
             Spacer(minLength: 8)
 
             if isSaving {
-                ProgressView()
-                    .controlSize(.mini)
-                    .accessibilityLabel("Saving")
+                if useASCII {
+                    ASCIIBrailleSpinner(color: palette.telemetryAmber)
+                        .padding(.trailing, 4)
+                } else {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityLabel("Saving")
+                }
             }
 
-            Text(fileKind.displayName)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(.quaternary, in: Capsule())
+            if useASCII {
+                Text(fileKind == .mdx ? "[MDX]" : "[MD]")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.accentPrimary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(palette.controlSurface, in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(palette.glassBorderEdge, lineWidth: 0.75)
+                    }
+                    .accessibilityLabel(fileKind.displayName)
+            } else {
+                Text(fileKind.displayName)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: Capsule())
+            }
         }
-        .font(.callout)
+        .font(useASCII ? .system(size: 12, weight: .regular, design: .monospaced) : .callout)
         .labelStyle(JumpBarLabelStyle())
         .padding(.horizontal, 8)
         .frame(height: Self.height)
+        .asciiGlassSurface(.bar, showBorder: false)
         .help(fileURL?.path(percentEncoded: false) ?? "Untitled")
     }
 

@@ -9,6 +9,7 @@ mkdirSync(outDir, { recursive: true });
 
 const css = [
   readFileSync("src/styles/base.css", "utf8"),
+  readFileSync("src/styles/ascii-frost.css", "utf8"),
   woff2OnlyFontSources(readFileSync("node_modules/katex/dist/katex.min.css", "utf8")),
 ].join("\n\n");
 

@@ -5,35 +5,67 @@ import SwiftUI
 /// Settings window in the System Settings idiom: one tab per area, grouped forms, and
 /// footers that explain what a control changes instead of separate help text.
 struct SettingsView: View {
+    enum Tab: String, CaseIterable, Hashable, Identifiable {
+        case general, themes, editor, preview, files
+
+        var id: String {
+            rawValue
+        }
+
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .themes: "Themes"
+            case .editor: "Editor"
+            case .preview: "Preview"
+            case .files: "Files"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .general: "gearshape"
+            case .themes: "paintpalette"
+            case .editor: "character.cursor.ibeam"
+            case .preview: "eye"
+            case .files: "folder"
+            }
+        }
+    }
+
     @EnvironmentObject private var appState: AppState
     var updateSettings: UpdateSettingsModel?
+    @State private var selectedTab: Tab
+
+    init(updateSettings: UpdateSettingsModel? = nil, initialTab: Tab = .general) {
+        self.updateSettings = updateSettings
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     var body: some View {
-        TabView {
-            GeneralSettingsPane(
-                preferences: appState.preferences,
-                updateSettings: updateSettings
-            )
-            .tabItem {
-                Label("General", systemImage: "gearshape")
+        let activeTheme = appState.preferences.activeAppTheme
+        VStack(spacing: 0) {
+            SettingsTabStrip(selectedTab: $selectedTab, activeTheme: activeTheme)
+            Divider()
+            Group {
+                switch selectedTab {
+                case .general:
+                    GeneralSettingsPane(preferences: appState.preferences, updateSettings: updateSettings)
+                case .themes:
+                    ThemeSettingsPane(preferences: appState.preferences)
+                case .editor:
+                    EditorSettingsPane(preferences: appState.preferences)
+                case .preview:
+                    PreviewSettingsPane(preferences: appState.preferences)
+                case .files:
+                    FilesSettingsPane(preferences: appState.preferences)
+                }
             }
-
-            EditorSettingsPane(preferences: appState.preferences)
-                .tabItem {
-                    Label("Editor", systemImage: "character.cursor.ibeam")
-                }
-
-            PreviewSettingsPane(preferences: appState.preferences)
-                .tabItem {
-                    Label("Preview", systemImage: "eye")
-                }
-
-            FilesSettingsPane(preferences: appState.preferences)
-                .tabItem {
-                    Label("Files", systemImage: "folder")
-                }
         }
-        .frame(width: 500)
+        .frame(width: 520)
+        .environment(\.appTheme, activeTheme)
+        .environment(\.appThemeAnimationsEnabled, appState.preferences.themeAnimationsEnabled)
+        .preferredColorScheme(activeTheme.preferredColorScheme)
     }
 }
 
@@ -215,6 +247,15 @@ private struct EditorSettingsPane: View {
                     get: { preferences.showsLineNumbers },
                     set: { preferences.setShowsLineNumbers($0) }
                 ))
+            } footer: {
+                if preferences.isEditorThemeOverriddenByAppTheme {
+                    SettingsFooter(
+                        """
+                        Active app theme “\(preferences.activeAppTheme.displayName)” provides its own \
+                        frosted editor palette. Switch back to Plainsong in Themes to use this picker.
+                        """
+                    )
+                }
             }
 
             Section {
@@ -247,7 +288,7 @@ private struct EditorSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 468)
+        .frame(minHeight: 468)
     }
 }
 
@@ -265,6 +306,15 @@ private struct PreviewSettingsPane: View {
                         Text(theme.displayName).tag(theme)
                     }
                 }
+            } footer: {
+                if preferences.isPreviewThemeOverriddenByAppTheme {
+                    SettingsFooter(
+                        """
+                        Live preview is styled by “\(preferences.activeAppTheme.displayName)”. \
+                        HTML, PDF, and Print exports still use this appearance setting.
+                        """
+                    )
+                }
             }
 
             Section {
@@ -279,7 +329,7 @@ private struct PreviewSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 196)
+        .frame(minHeight: 224)
     }
 }
 

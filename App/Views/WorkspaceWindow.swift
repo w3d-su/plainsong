@@ -35,6 +35,7 @@ enum WorkspaceShell { case automatic, fixed, split }
 private struct WorkspaceWindowContent: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.workspaceOwnerClaimToken) private var ownerClaimToken
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var inspectorIntent: Bool
     @Binding var inspectorWidth: Double
     let shellOverride: WorkspaceShell
@@ -64,7 +65,13 @@ private struct WorkspaceWindowContent: View {
     }
 
     var body: some View {
+        let theme = activeTheme
         shell
+            .environment(\.appTheme, theme)
+            .environment(\.appThemeAnimationsEnabled, appState.preferences.themeAnimationsEnabled)
+            .preferredColorScheme(theme.preferredColorScheme)
+            .tint(activeThemeTint)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: theme.id)
             .navigationTitle(documentTitle)
             .navigationSubtitle(documentSubtitle)
             .toolbar {
@@ -104,6 +111,8 @@ private struct WorkspaceWindowContent: View {
                     representedURL: appState.shownSession.fileURL,
                     isDocumentEdited: appState.shownSession.isDirty,
                     contentMinWidth: windowMinimum,
+                    preferredAppearanceName: theme.preferredNSAppearanceName,
+                    usesFrostedWindowChrome: theme.usesFrostedWindowChrome,
                     onWindow: { [inspectorVisibility, hostWindow, appState, isSidebarHidden, ownerClaimToken] window in
                         inspectorVisibility.attach(to: window)
                         hostWindow.window = window
@@ -136,8 +145,19 @@ private struct WorkspaceWindowContent: View {
                 WorkspaceSidebar()
                     .navigationSplitViewColumnWidth(min: sidebarMinimumWidth, ideal: sidebarIdealWidth, max: 320)
                     .workspaceFrameProbe("sidebar")
+                    .background {
+                        ZStack {
+                            ThemeWindowBackdrop(isAnimated: false)
+                            if activeTheme.usesFrostedWindowChrome {
+                                ThemedSidebarBackground().ignoresSafeArea()
+                            }
+                        }
+                    }
             } detail: {
                 documentColumn
+                    .background {
+                        ThemeWindowBackdrop(isAnimated: true)
+                    }
             }
             .onChange(of: appState.workspaceSearchUI.focusRequestID) { _, _ in
                 // ⇧⌘F focuses the Search query field, which a hidden sidebar keeps offscreen.
@@ -150,9 +170,12 @@ private struct WorkspaceWindowContent: View {
                 WorkspaceSidebar()
                     .frame(width: 256)
                     .workspaceFrameProbe("sidebar")
-                    .background(SidebarMaterialBackground().ignoresSafeArea())
-                Divider()
+                    .background(ThemedSidebarBackground().ignoresSafeArea())
+                ThemedDivider(axis: .vertical)
                 documentColumn
+            }
+            .background {
+                ThemeWindowBackdrop(isAnimated: true)
             }
         }
     }
@@ -205,41 +228,6 @@ private struct WorkspaceWindowContent: View {
         }
     }
 
-    /// Records the column immediately and publishes visibility on the next turn, so a view
-    /// update does not publish and Show still sees the latest width.
-    private func publishInspectorLayout(width: CGFloat) {
-        inspectorVisibility.recordLayout(
-            availableWidth: width,
-            inspectorWidth: inspectorWidth,
-            contentMinimum: WorkspaceLayout.contentMinimum(preview: appState.isPreviewVisible),
-            hasDocument: appState.hasOpenDocument
-        )
-        inspectorLayoutGeneration += 1
-        let generation = inspectorLayoutGeneration
-        Task { @MainActor in
-            await Task.yield()
-            guard generation == inspectorLayoutGeneration else { return }
-            inspectorVisibility.applyRecordedLayout()
-        }
-    }
-
-    /// Matches `shell`: split view only on macOS 27 when the shell is not forced fixed.
-    private var usesSplitShell: Bool {
-        guard shellOverride != .fixed else { return false }
-        if #available(macOS 27.0, *) {
-            return true
-        }
-        return false
-    }
-
-    private var windowMinimum: CGFloat {
-        WorkspaceLayout.windowMinimum(splitShell: usesSplitShell)
-    }
-
-    private var isSidebarHidden: Bool {
-        columnVisibility == .detailOnly
-    }
-
     private var detail: some View {
         VStack(spacing: 0) {
             ExportHTMLStatusBanner()
@@ -258,8 +246,60 @@ private struct WorkspaceWindowContent: View {
             }
         }
     }
+}
 
-    private var documentTitle: String {
+private extension WorkspaceWindowContent {
+    var activeTheme: AppThemeDefinition {
+        appState.preferences.activeAppTheme
+    }
+
+    var activeThemeTint: Color {
+        switch activeTheme.id {
+        case .standard:
+            .accentColor
+        case .asciiFrost, .asciiFrostDark:
+            Color(hexRGB: 0x0D9488)
+        case .asciiFrostLight:
+            Color(hexRGB: 0x0F766E)
+        }
+    }
+
+    /// Records the column immediately and publishes visibility on the next turn, so a view
+    /// update does not publish and Show still sees the latest width.
+    func publishInspectorLayout(width: CGFloat) {
+        inspectorVisibility.recordLayout(
+            availableWidth: width,
+            inspectorWidth: inspectorWidth,
+            contentMinimum: WorkspaceLayout.contentMinimum(preview: appState.isPreviewVisible),
+            hasDocument: appState.hasOpenDocument
+        )
+        inspectorLayoutGeneration += 1
+        let generation = inspectorLayoutGeneration
+        Task { @MainActor in
+            await Task.yield()
+            guard generation == inspectorLayoutGeneration else { return }
+            inspectorVisibility.applyRecordedLayout()
+        }
+    }
+
+    /// Matches `shell`: split view only on macOS 27 when the shell is not forced fixed.
+    var usesSplitShell: Bool {
+        guard shellOverride != .fixed else { return false }
+        if #available(macOS 27.0, *) {
+            return true
+        }
+        return false
+    }
+
+    var windowMinimum: CGFloat {
+        WorkspaceLayout.windowMinimum(splitShell: usesSplitShell)
+    }
+
+    var isSidebarHidden: Bool {
+        columnVisibility == .detailOnly
+    }
+
+    var documentTitle: String {
         if let fileURL = appState.shownSession.fileURL {
             return fileURL.lastPathComponent
         }
@@ -269,7 +309,7 @@ private struct WorkspaceWindowContent: View {
         return appState.workspaceRootURL?.lastPathComponent ?? "Plainsong"
     }
 
-    private var documentSubtitle: String {
+    var documentSubtitle: String {
         guard appState.hasOpenDocument else { return "" }
         if let rootURL = appState.workspaceRootURL {
             return rootURL.lastPathComponent
@@ -277,7 +317,7 @@ private struct WorkspaceWindowContent: View {
         return appState.shownSession.fileURL?.deletingLastPathComponent().lastPathComponent ?? ""
     }
 
-    private var errorIsPresented: Binding<Bool> {
+    var errorIsPresented: Binding<Bool> {
         Binding(
             get: { appState.presentedError != nil },
             set: { isPresented in

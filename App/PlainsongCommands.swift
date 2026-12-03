@@ -17,6 +17,12 @@ struct PlainsongCommands: Commands {
         KeyWindowRouter.shared.menuTarget(defaultFacade: nil)
     }
 
+    private var preferencesTarget: PlainsongPreferences? {
+        commandTarget?.preferences
+            ?? KeyWindowRouter.shared.firstLiveFacade?.preferences
+            ?? WorkspaceSceneReopener.shared.knownOwner?.preferences
+    }
+
     private func performFileCommand(_ action: @escaping (AppState) -> Void) {
         WorkspaceSceneReopener.shared.performFileCommand(openScene: openWorkspaceScene, action: action)
     }
@@ -166,6 +172,29 @@ struct PlainsongCommands: Commands {
             }
             .keyboardShortcut("f", modifiers: [.command, .shift])
             .disabled(!snapshot.canUseWorkspaceSearch)
+
+            Divider()
+
+            Menu("Theme") {
+                Picker("Theme", selection: Binding(
+                    get: { snapshot.appThemeID },
+                    set: { preferencesTarget?.setAppTheme($0) }
+                )) {
+                    ForEach(AppThemeRegistry.allThemes, id: \.id) { theme in
+                        Text(theme.displayName).tag(theme.id)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+
+                Divider()
+
+                Toggle("Theme Animations", isOn: Binding(
+                    get: { snapshot.themeAnimationsEnabled },
+                    set: { preferencesTarget?.setThemeAnimationsEnabled($0) }
+                ))
+                .disabled(!AppThemeRegistry.definition(for: snapshot.appThemeID).supportsAnimation)
+            }
         }
 
         CommandMenu("Format") {

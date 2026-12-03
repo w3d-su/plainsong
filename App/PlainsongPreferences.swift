@@ -60,6 +60,8 @@ final class PlainsongPreferences: ObservableObject {
     @Published private(set) var resolvedEditorSyntaxTheme: MarkdownSyntaxTheme
     @Published private(set) var editorThemeFallbackNotice: String?
     @Published private(set) var previewTheme: PreviewTheme
+    @Published private(set) var appThemeID: AppThemeID
+    @Published private(set) var themeAnimationsEnabled: Bool
     @Published private(set) var allowsRemoteImages: Bool
     @Published private(set) var experimentalWYSIWYGEnabled: Bool
     @Published private(set) var assetFolderRelativePath: String
@@ -110,6 +112,9 @@ final class PlainsongPreferences: ObservableObject {
         editorThemeFallbackNotice = storedTheme.notice
         previewTheme = userDefaults.string(forKey: Keys.previewTheme)
             .flatMap(PreviewTheme.init(rawValue:)) ?? .system
+        appThemeID = userDefaults.string(forKey: Keys.appTheme)
+            .flatMap(AppThemeID.init(rawValue:)) ?? .standard
+        themeAnimationsEnabled = userDefaults.object(forKey: Keys.themeAnimationsEnabled) as? Bool ?? true
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
         experimentalWYSIWYGEnabled = userDefaults.object(forKey: Keys.experimentalWYSIWYGEnabled) as? Bool ?? false
         assetFolderRelativePath = Self.normalizedAssetFolder(
@@ -235,6 +240,22 @@ final class PlainsongPreferences: ObservableObject {
         notifyDidChange()
     }
 
+    func setAppTheme(_ themeID: AppThemeID) {
+        guard appThemeID != themeID else { return }
+
+        appThemeID = themeID
+        userDefaults.set(themeID.rawValue, forKey: Keys.appTheme)
+        notifyDidChange()
+    }
+
+    func setThemeAnimationsEnabled(_ isEnabled: Bool) {
+        guard themeAnimationsEnabled != isEnabled else { return }
+
+        themeAnimationsEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Keys.themeAnimationsEnabled)
+        notifyDidChange()
+    }
+
     func setAllowsRemoteImages(_ allowsRemoteImages: Bool) {
         guard self.allowsRemoteImages != allowsRemoteImages else { return }
 
@@ -308,6 +329,8 @@ final class PlainsongPreferences: ObservableObject {
         static let typewriterSyncEnabled = "Plainsong.settings.typewriterSyncEnabled"
         static let editorTheme = "Plainsong.settings.editorTheme"
         static let previewTheme = "Plainsong.settings.previewTheme"
+        static let appTheme = "Plainsong.settings.appTheme"
+        static let themeAnimationsEnabled = "Plainsong.settings.themeAnimationsEnabled"
         static let allowsRemoteImages = "Plainsong.settings.allowsRemoteImages"
         static let experimentalWYSIWYGEnabled = "Plainsong.settings.experimentalWYSIWYGEnabled"
         static let assetFolderRelativePath = "Plainsong.settings.assetFolderRelativePath"

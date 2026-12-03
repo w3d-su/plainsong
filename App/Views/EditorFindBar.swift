@@ -12,6 +12,7 @@ import SwiftUI
 /// `NSTextField`, per the WS3C precedent against `FocusState`-driven focus.
 struct EditorFindBar: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.appTheme) private var appTheme
     @FocusState private var chromeFocus: EditorFindChromeFocus?
     /// Window hosting *this* bar. Focus reports are tagged with it so a background window can
     /// neither grant eligibility in the key one nor clear the key one's live report.
@@ -30,7 +31,12 @@ struct EditorFindBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(.bar)
+        .background {
+            if !appTheme.usesASCIIChrome {
+                Rectangle().fill(.bar)
+            }
+        }
+        .asciiGlassSurface(.bar, showCorners: true, showBorder: false)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(EditorFindAccessibility.bar)
         // Responder-chain Escape, not a key equivalent: a key equivalent outranks the field

@@ -26,6 +26,7 @@ import {
 } from "./export-html-limits";
 import { isStrictImageDataURI, resolveResourceOutcomes } from "./export-html-outcomes";
 import { escapeHtml } from "./mdx-error";
+import { resolveColorScheme } from "./theme";
 
 export {
   EXPORT_CSP,
@@ -82,9 +83,10 @@ export function isExportBlocked(root: HTMLElement): string | null {
 }
 
 export function freezeExportTheme(theme: string): FrozenExportTheme {
-  if (theme === "dark") return "dark";
-  if (theme === "light") return "light";
-  return globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true ? "dark" : "light";
+  return resolveColorScheme(
+    theme,
+    globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.matches === true,
+  );
 }
 
 export function collectLoadedStyles(styleSheets: StyleSheetList | ArrayLike<CSSStyleSheet>): string {

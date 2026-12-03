@@ -9,6 +9,12 @@ public extension MarkdownSyntaxTheme {
         EditorThemeDynamicColor.increaseContrast.withLock { $0 = enabled }
     }
 
+    /// Records Reduce Transparency for translucent preset surfaces so dynamic colors
+    /// resolve to opaque slabs without calling `NSWorkspace` off the main thread.
+    static func noteAccessibilityReduceTransparency(_ enabled: Bool) {
+        EditorThemeDynamicColor.reduceTransparency.withLock { $0 = enabled }
+    }
+
     /// Resolves a validated theme onto the built-in palette. Omitted slots keep the built-in
     /// dynamic color. An omitted `gutter` stays `nil` so the gutter track keeps following the
     /// editor background, which is what the gutter drew before this slot existed.
@@ -105,6 +111,7 @@ enum EditorThemeDynamicColor {
     /// Written on the main actor when preferences start and when the setting changes.
     /// A dynamic color can be resolved on any thread, so this is not read from `NSWorkspace`.
     static let increaseContrast = OSAllocatedUnfairLock(initialState: false)
+    static let reduceTransparency = OSAllocatedUnfairLock(initialState: false)
 
     static func color(hex: String) -> NSColor? {
         let digits = hex.dropFirst()
@@ -128,6 +135,10 @@ enum EditorThemeDynamicColor {
 }
 
 enum EditorSyntaxThemeChrome {
+    /// Matches STTextView's built-in selected line highlight color so switching back from a
+    /// themed preset restores the exact native appearance.
+    static let defaultSelectedLineHighlightColor = NSColor.selectedTextBackgroundColor.withAlphaComponent(0.25)
+
     @MainActor
     static func apply(
         _ theme: MarkdownSyntaxTheme,
@@ -144,6 +155,10 @@ enum EditorSyntaxThemeChrome {
         // STTextView paints the selection in its own overlay, not selectedTextAttributes.
         if textView.editorSelectionColor != theme.selectionColor {
             textView.editorSelectionColor = theme.selectionColor
+        }
+        let targetLineHighlight = theme.selectedLineHighlightColor ?? Self.defaultSelectedLineHighlightColor
+        if textView.selectedLineHighlightColor != targetLineHighlight {
+            textView.selectedLineHighlightColor = targetLineHighlight
         }
         textView.setLineNumberGutterStyle(
             .init(showing: showsLineNumbers, syntaxTheme: theme, font: font)

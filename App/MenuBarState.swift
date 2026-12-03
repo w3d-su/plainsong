@@ -18,18 +18,32 @@ struct MenuBarSnapshot: Equatable {
     var canUseWorkspaceSearch: Bool
     var layoutModeCommandTitle: String
     var recentItemURLs: [URL]
+    var appThemeID: AppThemeID
+    var themeAnimationsEnabled: Bool
     /// False while Settings, a panel, or an alert is key. Document commands stay disabled
     /// and must not fall back to the main window.
     var hasActiveWorkspaceWindow: Bool
 
     @MainActor
     init(appState: AppState) {
-        self.init(appState: appState, recentItemURLs: appState.recentItemURLs)
+        self.init(
+            appState: appState,
+            recentItemURLs: appState.recentItemURLs,
+            appThemeID: appState.preferences.appThemeID,
+            themeAnimationsEnabled: appState.preferences.themeAnimationsEnabled
+        )
     }
 
     @MainActor
-    init(appState: AppState?, recentItemURLs: [URL]) {
+    init(
+        appState: AppState?,
+        recentItemURLs: [URL],
+        appThemeID: AppThemeID = .standard,
+        themeAnimationsEnabled: Bool = true
+    ) {
         self.recentItemURLs = appState?.recentItemURLs ?? recentItemURLs
+        self.appThemeID = appState?.preferences.appThemeID ?? appThemeID
+        self.themeAnimationsEnabled = appState?.preferences.themeAnimationsEnabled ?? themeAnimationsEnabled
         guard let appState else {
             hasOpenDocument = false
             canReplace = false
@@ -76,7 +90,9 @@ final class MenuBarState: ObservableObject {
         let registryFacade = Self.registryFacade(for: target)
         snapshot = MenuBarSnapshot(
             appState: target,
-            recentItemURLs: registryFacade?.recentItemURLs ?? []
+            recentItemURLs: registryFacade?.recentItemURLs ?? [],
+            appThemeID: registryFacade?.preferences.appThemeID ?? .standard,
+            themeAnimationsEnabled: registryFacade?.preferences.themeAnimationsEnabled ?? true
         )
         bind(target: target, registryFacade: registryFacade)
     }
@@ -130,7 +146,9 @@ final class MenuBarState: ObservableObject {
         }
         let next = MenuBarSnapshot(
             appState: target,
-            recentItemURLs: registryFacade?.recentItemURLs ?? []
+            recentItemURLs: registryFacade?.recentItemURLs ?? [],
+            appThemeID: registryFacade?.preferences.appThemeID ?? .standard,
+            themeAnimationsEnabled: registryFacade?.preferences.themeAnimationsEnabled ?? true
         )
         if next != snapshot {
             snapshot = next

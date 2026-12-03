@@ -10,6 +10,10 @@ import WorkspaceKit
 /// and match — never URL reconstruction.
 struct WorkspaceSearchResultsList: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let presentation: WorkspaceSearchResultsPresentation
     @Binding var selectedRowID: WorkspaceSearchResultRowID?
     @Binding var isResultsFocused: Bool
@@ -27,6 +31,11 @@ struct WorkspaceSearchResultsList: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
+        .background(
+            SidebarSelectionStyleAccessor(
+                suppressSystemSelectionHighlight: sidebarThemeStyle.usesASCIIChrome
+            )
+        )
         .accessibilityIdentifier(WorkspaceSearchAccessibility.resultsList)
         .accessibilityLabel("Search results")
         .focusable(presentationHasRows)
@@ -198,18 +207,25 @@ struct WorkspaceSearchResultsList: View {
                     resultRow(row, section: section)
                 }
             } header: {
+                let style = sidebarThemeStyle
+                let useASCII = style.usesASCIIChrome
+                let palette = style.palette
                 HStack(spacing: 6) {
                     Image(systemName: "doc.text")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(useASCII ? AnyShapeStyle(palette.accentPrimary) : AnyShapeStyle(.secondary))
                         .accessibilityHidden(true)
                     WorkspaceSearchSectionPathLabel(relativePath: section.relativePath)
+                        .foregroundStyle(useASCII ? AnyShapeStyle(palette.primaryText) : AnyShapeStyle(.primary))
                     Spacer(minLength: 4)
                     Text("\(section.matchCount)")
                         .font(.caption.weight(.medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(useASCII ? AnyShapeStyle(palette.accentPrimary) : AnyShapeStyle(.secondary))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
-                        .background(.quaternary, in: Capsule())
+                        .background(
+                            useASCII ? AnyShapeStyle(palette.controlSurface) : AnyShapeStyle(.quaternary),
+                            in: Capsule()
+                        )
                     if section.isTruncated {
                         Image(systemName: "ellipsis.circle")
                             .font(.caption)
@@ -239,11 +255,23 @@ struct WorkspaceSearchResultsList: View {
         }
     }
 
+    private var sidebarThemeStyle: WorkspaceSidebarThemeStyle {
+        let resolvedScheme = appTheme.preferredColorScheme ?? colorScheme
+        return WorkspaceSidebarThemeStyle(
+            usesASCIIChrome: appTheme.usesASCIIChrome,
+            isDark: resolvedScheme == .dark,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: colorSchemeContrast == .increased
+        )
+    }
+
     private func resultRow(
         _ row: WorkspaceSearchResultRowModel,
         section: WorkspaceSearchResultFileSectionModel
     ) -> some View {
         let isSelected = selectedRowID == row.id
+        let style = sidebarThemeStyle
+        let palette = style.palette
         let label = WorkspaceSearchAccessibility.rowLabel(
             relativePath: section.relativePath,
             lineNumber: row.lineNumber,
@@ -256,7 +284,8 @@ struct WorkspaceSearchResultsList: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(row.lineNumber)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(style
+                        .usesASCIIChrome ? AnyShapeStyle(palette.mutedText) : AnyShapeStyle(.secondary))
                     .frame(minWidth: 28, alignment: .trailing)
                 // Lazy: attributed snippet is built only for visible rows.
                 Text(
@@ -266,16 +295,25 @@ struct WorkspaceSearchResultsList: View {
                     )
                 )
                 .font(.callout)
+                .foregroundStyle(style.usesASCIIChrome ? AnyShapeStyle(palette.primaryText) : AnyShapeStyle(.primary))
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
+            .background {
+                if style.usesASCIIChrome, isSelected {
+                    SidebarASCIISelectedRowPill(palette: palette)
+                        .padding(.horizontal, -6)
+                        .padding(.vertical, -3)
+                }
+            }
             .opacity(row.canActivate ? 1 : 0.55)
         }
         .buttonStyle(.plain)
         .disabled(!row.canActivate)
         .tag(row.id)
+        .modifier(SidebarASCIIListRowModifier(isSelected: isSelected, themeStyle: style))
         .help(
             row.canActivate
                 ? "Open \(section.relativePath) at line \(row.lineNumber)"
@@ -304,8 +342,10 @@ struct WorkspaceSearchResultsList: View {
     }
 
     // MARK: - Keyboard actions
+}
 
-    private func applySelection(_ action: WorkspaceSearchSelectionAction) {
+private extension WorkspaceSearchResultsList {
+    func applySelection(_ action: WorkspaceSearchSelectionAction) {
         selectedRowID = WorkspaceSearchSelectionNavigation.reduce(
             selection: selectedRowID,
             action: action,
@@ -321,7 +361,7 @@ struct WorkspaceSearchResultsList: View {
         #endif
     }
 
-    private func handleKeyRouterCommand(_ command: WorkspaceSearchResultsKeyCommand) {
+    func handleKeyRouterCommand(_ command: WorkspaceSearchResultsKeyCommand) {
         switch command {
         case .moveUp:
             applySelection(.moveUp)
@@ -334,7 +374,7 @@ struct WorkspaceSearchResultsList: View {
         }
     }
 
-    private func activateSelection() {
+    func activateSelection() {
         guard let selectedRowID else { return }
         // Only activate a result still held by the current search state.
         guard let payload = WorkspaceSearchResultsPresenter.activationLookup(
@@ -351,7 +391,7 @@ struct WorkspaceSearchResultsList: View {
         onActivationResolved(didActivate)
     }
 
-    private func skippedTitle(count: Int, omitted: Int) -> String {
+    func skippedTitle(count: Int, omitted: Int) -> String {
         var text = "Skipped \(count) file\(count == 1 ? "" : "s")"
         if omitted > 0 {
             text += " (\(omitted) detail\(omitted == 1 ? "" : "s") omitted)"
@@ -359,7 +399,7 @@ struct WorkspaceSearchResultsList: View {
         return text
     }
 
-    private func activate(_ row: WorkspaceSearchResultRowModel) {
+    func activate(_ row: WorkspaceSearchResultRowModel) {
         guard row.canActivate else { return }
         guard let payload = WorkspaceSearchResultsPresenter.activationLookup(
             rowID: row.id,
@@ -376,7 +416,7 @@ struct WorkspaceSearchResultsList: View {
         onActivationResolved(didActivate)
     }
 
-    private func retrySearch() {
+    func retrySearch() {
         if appState.workspaceSearchState.activeQuery != nil {
             appState.restartActiveWorkspaceSearchWithFreshOverlays()
         } else {

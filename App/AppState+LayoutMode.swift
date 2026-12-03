@@ -109,6 +109,7 @@ extension AppState {
 
     func handlePreferencesChanged() {
         reconcileLayoutModeAvailability()
+        registry.noteMenuEnablementDidChange()
         objectWillChange.send()
         scheduleAutosave()
     }

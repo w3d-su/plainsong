@@ -43,7 +43,7 @@ struct EditorWorkspace: View {
                 EditorFindBar()
             }
 
-            Divider()
+            ThemedDivider(axis: .horizontal)
 
             HStack(spacing: 0) {
                 DocumentEditor(
@@ -59,7 +59,7 @@ struct EditorWorkspace: View {
                 .zIndex(0)
 
                 if appState.isPreviewVisible {
-                    Divider()
+                    ThemedDivider(axis: .vertical)
 
                     PreviewPane(
                         session: appState.shownSession,
@@ -73,7 +73,7 @@ struct EditorWorkspace: View {
                 }
             }
 
-            Divider()
+            ThemedDivider(axis: .horizontal)
 
             WorkspaceStatusBar(statistics: appState.shownSession.availableStatistics)
         }
@@ -125,9 +125,10 @@ private struct DocumentEditor: View {
             fontName: appState.preferences.editorFontName,
             fontSize: CGFloat(appState.preferences.editorFontSize),
             editorTheme: appState.preferences.editorTheme,
-            syntaxTheme: appState.preferences.resolvedEditorSyntaxTheme,
+            syntaxTheme: appState.preferences.effectiveEditorSyntaxTheme,
             customTheme: appState.preferences.selectedCustomEditorTheme,
-            appearanceID: appState.preferences.editorAppearanceID,
+            syntaxPresetOverride: appState.preferences.effectiveEditorSyntaxPreset,
+            appearanceID: appState.preferences.effectiveEditorAppearanceID,
             showsLineNumbers: appState.preferences.showsLineNumbers,
             focusRequestID: appState.editorFocusRequestID,
             documentIdentity: appState.activeEditorDocumentIdentity,
@@ -192,7 +193,7 @@ private struct PreviewPane: View {
         }
         .onAppear {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
-            controller.setTheme(appState.preferences.previewTheme.rawValue)
+            controller.setTheme(appState.preferences.effectivePreviewThemeIdentifier)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             controller.render(session.currentTextChange, for: session)
@@ -205,15 +206,15 @@ private struct PreviewPane: View {
             controller.setPresentedDocumentIdentifier(identity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
-        .onChange(of: appState.preferences.previewTheme) { _, theme in
-            controller.setTheme(theme.rawValue)
+        .onChange(of: appState.preferences.effectivePreviewThemeIdentifier) { _, themeIdentifier in
+            controller.setTheme(themeIdentifier)
         }
         .onChange(of: appState.preferences.allowsRemoteImages) { _, allowsRemoteImages in
             controller.setAllowsRemoteImages(allowsRemoteImages)
         }
         .task(id: ObjectIdentifier(session)) {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
-            controller.setTheme(appState.preferences.previewTheme.rawValue)
+            controller.setTheme(appState.preferences.effectivePreviewThemeIdentifier)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             await controller.observe(session)

@@ -26,6 +26,7 @@ import { mdxErrorDetails } from "./mdx-error";
 import { PreviewMathSlots } from "./math-fragments";
 import { PreviewScrollIndex } from "./scroll-index";
 import { type MarkdownDOMSegment, type PreviewRender, SegmentedRenderer } from "./segmented-render";
+import { resolveColorScheme } from "./theme";
 
 export { PROTOCOL_VERSION } from "./bridge";
 
@@ -183,13 +184,14 @@ async function receive(message: BridgeMessage): Promise<void> {
       }
       break;
     }
-    case "exportHTML":
+    case "exportHTML": {
+      const bundledCSS = __PLAINSONG_BUNDLED_CSS__;
       await handleExportHTML(message.payload, {
         previewRoot,
         latestRenderID,
         documentTheme: document.documentElement.dataset.theme ?? "system",
-        bundledStyleText: __PLAINSONG_BUNDLED_CSS__,
-        collectStyleText: () => collectPreviewStyleText(document, __PLAINSONG_BUNDLED_CSS__),
+        bundledStyleText: bundledCSS,
+        collectStyleText: () => collectPreviewStyleText(document, bundledCSS),
         waitForFonts: async () => {
           if (document.fonts?.ready) {
             await document.fonts.ready;
@@ -202,6 +204,7 @@ async function receive(message: BridgeMessage): Promise<void> {
         },
       });
       break;
+    }
     case "ready":
     case "renderComplete":
     case "previewScrolled":
@@ -380,8 +383,9 @@ function requirePreviewRoot(): HTMLElement {
 }
 
 function initializeMermaid(theme: string): boolean {
-  // "system" (the default) follows the appearance, as the stylesheet does.
-  return mermaidRenderer.initializeTheme(
-    theme === "dark" || theme === "light" ? theme : systemColorScheme.matches ? "dark" : "light",
-  );
+  // Adaptive themes ("system", "ascii-frost", "ascii-frost-static") follow the
+  // appearance, as the stylesheet does; explicit dark/light variants stay pinned.
+  const prefersDark =
+    globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? systemColorScheme.matches;
+  return mermaidRenderer.initializeTheme(resolveColorScheme(theme, prefersDark));
 }

@@ -437,7 +437,7 @@ input[type="checkbox"] {
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme="light"]):not([data-theme^="ascii-frost"]) {
     --preview-bg: #1e1e1e;
     --preview-fg: #e3e3e5;
     --preview-muted: #98989d;

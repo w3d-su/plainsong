@@ -34,6 +34,7 @@ struct InspectorColumn<Content: View>: View {
             content
                 .frame(width: InspectorLayout.clamped(width))
                 .frame(maxHeight: .infinity)
+                .asciiGlassSurface(.pane, showBorder: false)
                 .workspaceFrameProbe("inspector")
         }
     }
@@ -79,15 +80,31 @@ private struct InspectorResizeHandle: View {
     @Binding var width: Double
     var availableWidth: CGFloat
     var contentMinimum: CGFloat
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var widthAtDragStart: Double?
     @State private var isShowingResizeCursor = false
+
+    private var handleColor: Color {
+        guard appTheme.usesASCIIChrome else {
+            return Color(nsColor: .separatorColor)
+        }
+        let palette = ASCIIFrostPalette.resolve(
+            colorScheme: colorScheme,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: colorSchemeContrast == .increased
+        )
+        return isShowingResizeCursor ? palette.accentPrimary.opacity(0.75) : palette.divider
+    }
 
     var body: some View {
         let announced = Int(InspectorLayout.clamped(
             width, availableWidth: availableWidth, contentMinimum: contentMinimum
         ))
         return Rectangle()
-            .fill(Color(nsColor: .separatorColor))
+            .fill(handleColor)
             .frame(width: 1)
             .padding(.horizontal, 2)
             .contentShape(Rectangle())

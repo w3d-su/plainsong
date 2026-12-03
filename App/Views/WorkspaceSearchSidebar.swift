@@ -268,9 +268,7 @@ struct WorkspaceSearchSidebar: View {
 
     private var queryField: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+            SearchQueryMagnifierIcon()
 
             WorkspaceSearchQueryField(
                 text: queryTextBinding,
@@ -295,7 +293,7 @@ struct WorkspaceSearchSidebar: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Capsule().fill(.quaternary))
+        .background(SearchQueryCapsuleBackground())
     }
 
     private var optionToggles: some View {
@@ -788,5 +786,49 @@ private final class WorkspaceSearchFocusAttemptController: ObservableObject {
 
     deinit {
         task?.cancel()
+    }
+}
+
+private struct SearchQueryMagnifierIcon: View {
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    var body: some View {
+        let palette = ASCIIFrostPalette.resolve(
+            colorScheme: colorScheme,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: colorSchemeContrast == .increased
+        )
+        Image(systemName: "magnifyingglass")
+            .foregroundStyle(
+                appTheme.usesASCIIChrome ? AnyShapeStyle(palette.accentPrimary) : AnyShapeStyle(.secondary)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+private struct SearchQueryCapsuleBackground: View {
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    var body: some View {
+        if appTheme.usesASCIIChrome {
+            let palette = ASCIIFrostPalette.resolve(
+                colorScheme: colorScheme,
+                reduceTransparency: reduceTransparency,
+                increaseContrast: colorSchemeContrast == .increased
+            )
+            Capsule()
+                .fill(palette.controlSurface)
+                .overlay {
+                    Capsule().strokeBorder(palette.borderGradient, lineWidth: 1)
+                }
+        } else {
+            Capsule().fill(.quaternary)
+        }
     }
 }

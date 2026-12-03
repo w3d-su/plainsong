@@ -41,7 +41,20 @@ private struct NavigatorSelector: View {
     let isSearchEnabled: Bool
     let select: (WorkspaceSidebarMode) -> Void
 
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Namespace private var highlight
+
+    private var palette: ASCIIFrostPalette {
+        ASCIIFrostPalette.resolve(
+            colorScheme: colorScheme,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: colorSchemeContrast == .increased
+        )
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -50,7 +63,7 @@ private struct NavigatorSelector: View {
         }
         .padding(2)
         .plainsongGlass(in: Capsule())
-        .animation(.snappy(duration: 0.25), value: selection)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: selection)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar Mode")
@@ -64,17 +77,28 @@ private struct NavigatorSelector: View {
         isEnabled: Bool
     ) -> some View {
         let isSelected = selection == mode
+        let useASCII = appTheme.usesASCIIChrome
         return Button {
             select(mode)
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .foregroundStyle(
+                    isSelected
+                        ? (useASCII ? AnyShapeStyle(palette.accentPrimary) : AnyShapeStyle(.primary))
+                        : (useASCII ? AnyShapeStyle(palette.secondaryText) : AnyShapeStyle(.secondary))
+                )
                 .frame(width: 28, height: 20)
                 .background {
                     if isSelected {
                         Capsule()
-                            .fill(.primary.opacity(0.16))
+                            .fill(useASCII ? palette.accentGlow : Color.primary.opacity(0.16))
+                            .overlay {
+                                if useASCII {
+                                    Capsule()
+                                        .strokeBorder(palette.accentPrimary.opacity(0.45), lineWidth: 0.75)
+                                }
+                            }
                             .matchedGeometryEffect(id: "selection", in: highlight)
                     }
                 }
