@@ -2,6 +2,17 @@
 import XCTest
 
 final class TextSearchTests: XCTestCase {
+    func testASCIIOverlapAndNULOnNativeAndBridgedSource() {
+        for text in ["aAaA\0AA", NSMutableString(string: "aAaA\0AA") as String] {
+            for (pattern, locations) in [("aa", [0, 2, 5]), ("\0a", [4]), ("aAaA\0AAb", [])] {
+                let matches = TextSearchEngine.matches(
+                    in: text, query: TextSearchQuery(pattern: pattern, caseSensitivity: .insensitive), limit: 10
+                )
+                XCTAssertEqual(matches.map(\.range.location), locations)
+            }
+        }
+    }
+
     // MARK: - Basic matching
 
     func testBasicLiteralMatchesAcrossLinesAndMultipleOnOneLine() {

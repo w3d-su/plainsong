@@ -1,3 +1,4 @@
+internal import SourceTextBuffers
 import Foundation
 
 /// One-based source lines for scroll sync and the line-number gutter. Only `\n` starts a
@@ -6,8 +7,7 @@ import Foundation
 /// Typing applies each edit in place instead of rescanning the document: rebuilding
 /// from the bridged text storage on every selection change cost ~17 ms per keystroke
 /// in a 1 MiB document. A rebuild reads UTF-16 in bulk rather than per character.
-/// The per-unit loops walk raw pointers because `Range` iteration is ~80x slower in
-/// unoptimized builds, which the hosted typing gates run.
+/// The bulk scanner records newline offsets for one UTF-16 chunk at a time.
 public struct SourceLineIndex: Equatable {
     /// Edits larger than this are cheaper to drop and rebuild in bulk than to scan
     /// through `String.UTF16View`.
@@ -24,22 +24,18 @@ public struct SourceLineIndex: Equatable {
         let length = text.length
         let chunkLength = 16384
         var starts = [0]
-        var buffer = [unichar](repeating: 0, count: min(chunkLength, max(length, 1)))
-        buffer.withUnsafeMutableBufferPointer { buffer in
-            var location = 0
-            while location < length {
-                let count = min(buffer.count, length - location)
-                let start = buffer.baseAddress!
-                text.getCharacters(start, range: NSRange(location: location, length: count))
-                var unit = start
-                let end = start + count
-                while unit < end {
-                    if unit.pointee == 10 {
-                        starts.append(location + (unit - start) + 1)
-                    }
-                    unit += 1
+        let capacity = min(chunkLength, max(length, 1))
+        withUnsafeTemporaryAllocation(of: Int.self, capacity: capacity) { found in
+            withUnsafeTemporaryAllocation(of: unichar.self, capacity: capacity) { buffer in
+                var location = 0
+                while location < length {
+                    let count = min(buffer.count, length - location)
+                    let start = buffer.baseAddress!
+                    text.getCharacters(start, range: NSRange(location: location, length: count))
+                    let lines = plainsong_line_starts(start, count, location, found.baseAddress!)
+                    starts.append(contentsOf: UnsafeBufferPointer(start: found.baseAddress, count: lines))
+                    location += count
                 }
-                location += count
             }
         }
         lineStarts = starts

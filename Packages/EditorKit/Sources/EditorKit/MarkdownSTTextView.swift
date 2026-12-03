@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import STTextView
 import UniformTypeIdentifiers
 
@@ -525,15 +526,20 @@ extension MarkdownSTTextView {
             return [.data(pngData, suggestedFilename: "image.png")]
         }
 
-        guard let image = NSImage(pasteboard: pasteboard),
-              let tiffData = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData),
-              let pngData = bitmap.representation(using: .png, properties: [:])
-        else {
-            return []
+        if let tiff = pasteboard.data(forType: .tiff) {
+            if let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+               CGImageSourceGetType(source) == UTType.tiff.identifier as CFString,
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+               let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0
+            {
+                return [.tiff(tiff, fallbackText: pasteboard.string(forType: .string))]
+            }
+            if pasteboard.availableType(from: [.string]) != nil { return [] }
         }
-
-        return [.data(pngData, suggestedFilename: "image.png")]
+        return NSImage(pasteboard: pasteboard)?.tiffRepresentation.map {
+            [.tiff($0, fallbackText: pasteboard.string(forType: .string))]
+        } ?? []
     }
 
     static func imageFileURLs(from pasteboard: NSPasteboard) -> [URL] {

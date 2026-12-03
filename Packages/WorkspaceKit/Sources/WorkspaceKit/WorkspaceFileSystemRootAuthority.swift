@@ -35,6 +35,7 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
     public let securityScopedURL: URL
     let physicalIdentity: WorkspaceFileSystemIdentity
     private let descriptorLifetime: WorkspaceRootDescriptorLifetime
+    private let rootComponentSpellings: [[Substring]]
 
     /// The exact retained root directory identity for snapshot-authorized namespace mutations.
     public var directoryMutationExpectation: WorkspaceItemMutationExpectation {
@@ -67,6 +68,8 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         self.originalRootURL = originalRootURL
         self.securityScopedURL = scopedURL
         canonicalRootURL = capture.canonicalRootURL
+        rootComponentSpellings = [capture.canonicalRootURL, originalRootURL]
+            .map { Self.literalPathComponents($0.path(percentEncoded: false)) }
         physicalIdentity = capture.identity
         descriptorLifetime = WorkspaceRootDescriptorLifetime(descriptor: capture.descriptor)
     }
@@ -175,8 +178,7 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         let fileComponents = try Self.literalPathComponents(
             WorkspaceLiteralFileURL.absolutePath(of: fileURL)
         )
-        let matchingRootComponents = [canonicalRootURL, originalRootURL]
-            .map { Self.literalPathComponents($0.path(percentEncoded: false)) }
+        let matchingRootComponents = rootComponentSpellings
             .filter { rootComponents in
                 fileComponents.count > rootComponents.count
                     && zip(fileComponents, rootComponents).allSatisfy {

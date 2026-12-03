@@ -453,7 +453,9 @@ replacement local to EditorKit.
   the typed line is code or the closing fence.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
   image from clipboard saves it to `assets/` (configurable, relative to the file) and
-  inserts `![](path)`. Drag-in image files insert relative-path links (copy into
+  inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
+  image at its native pixel dimensions. Later images can belong to different pages
+  even when they have the same point size. Drag-in image files insert relative-path links (copy into
   `assets/` if outside the workspace).
 - **Table helper:** Tab/Shift-Tab navigate cells; Enter adds a row; `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted
@@ -485,6 +487,8 @@ replacement local to EditorKit.
 | Toggle preview pane | ⌘⇧P | show/hide right pane |
 | Toggle sidebar | ⌃⌘S | native View › Show/Hide Sidebar (`SidebarCommands`; macOS 27+ split view only) |
 | Toggle inspector | ⌃⌘I | View › Show/Hide Inspector (`InspectorToggleCommands`, key window) |
+| Appearance | (View menu submenu, no shortcut) | System / Light / Dark for the whole app (§11); enabled with no document open |
+| Editor Theme | (View menu submenu, no shortcut) | built-in and imported editor themes, as in Settings › Editor (§11) |
 | Format table | ⌥⌘F | |
 | Toggle checkbox | ⌘L | |
 | New file | ⌘N | workspace: dedup `Untitled.md` at root; single-file: save panel |
@@ -612,6 +616,10 @@ re-renders only changed segments, returning the exact whole-render string. A cut
 open construct retries past where it closes. Definitions, footnotes and documents that do
 not parse render whole, with no segment pass while that holds; ESM after an import merges
 segments (`docs/decisions/2026-10-24-preview-segmented-render.md`).
+
+For segmented Markdown with ordinary blocks, the bridge parses and patches the changed
+range and shifts the retained suffix's source lines after insertions or deletions.
+See `docs/decisions/2026-12-01-preview-markdown-dom.md`.
 
 Each segment or whole render typesets equal plain-text formulas once per display mode.
 The bridge carries the serialized KaTeX fragments separately and keeps a live formula's
@@ -813,10 +821,19 @@ attempt without a Decision Log entry.
   CSS, and Mermaid colors from tokens stay deferred. The design is
   `docs/custom-themes-design.md`; preview tokens in the same file are validated and
   stored but not applied until the `setThemeTokens` bridge.
-- **Preview themes:** bundled CSS variables for system/light/dark preview themes, paired
-  with the editor settings bridge. User CSS overrides are deferred until a separate
-  sanitizer/design exists.
-- **Settings window (SwiftUI `Settings` scene):** General (default folder, autosave
+- **App appearance:** System / Light / Dark (`AppAppearance`, default System).
+  `AppAppearanceController` sets `NSApp.appearance` (nil, `.aqua`, `.darkAqua`) when the
+  scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
+  in the saved appearance, and on every change. Windows, Settings, the editor's dynamic
+  colors, and the preview's `prefers-color-scheme` follow it; hosted tests do not bind
+  it. Settings › General and View › Appearance edit it; View › Editor Theme lists the
+  same choices as the Editor picker (`ThemeMenus`, the only menu view that observes
+  `PlainsongPreferences`).
+- **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired
+  with the editor settings bridge. Automatic (stored as `system`) follows the app
+  appearance; export freezes it from `NSApp.effectiveAppearance`. User CSS overrides are
+  deferred until a separate sanitizer/design exists.
+- **Settings window (SwiftUI `Settings` scene):** General (appearance, default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
   and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
   allow remote images), Files (image-paste asset folder pattern, default extension

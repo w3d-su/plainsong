@@ -5,6 +5,20 @@ import XCTest
 /// `/` followed by a combining scalar is one `Character` that is not `"/"`, but the kernel
 /// splits the path at the `0x2F` byte. Every case here hides a separator that way.
 final class WorkspacePathSeparatorByteTests: XCTestCase {
+    func testNormalizedFastAndSlowPathsPreserveLiteralBytes() throws {
+        for path in ["a", "a...b", "x%2Fy", "résumé/圖.md", "e\u{301}/\u{301}"] {
+            for spelling in [path, "./" + path, path + "/.", path + "//"] {
+                XCTAssertEqual(
+                    try Array(WorkspaceRootContainment.normalizedRelativePath(spelling).utf8),
+                    Array(path.utf8)
+                )
+            }
+        }
+        for path in ["a/../b", "a/\0b", "/a"] {
+            XCTAssertThrowsError(try WorkspaceRootContainment.normalizedRelativePath(path))
+        }
+    }
+
     private let combining = "\u{0301}"
 
     func testSymlinkComponentBeforeACombiningScalarIsNotFollowed() throws {

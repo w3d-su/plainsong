@@ -290,7 +290,11 @@ extension WorkspaceAnchoredFileSystem {
             try validateCommittedDestination(context: context.commit)
             hooks.emit(.postflight)
             let finalMetadata = try finalCommittedMetadata(context: context.commit)
-            return durable(metadata: finalMetadata, cleanupState: cleanup.state)
+            return durable(
+                metadata: finalMetadata,
+                cleanupState: cleanup.state,
+                sha256Digest: prepared.expectedSHA256Digest
+            )
         } catch {
             return indeterminate(
                 reason: normalizedError(error),
@@ -345,11 +349,13 @@ extension WorkspaceAnchoredFileSystem {
 
     static func durable(
         metadata: WorkspaceCoherentFileMetadata,
-        cleanupState: WorkspaceFileWriteArtifactState
+        cleanupState: WorkspaceFileWriteArtifactState,
+        sha256Digest: String
     ) -> WorkspaceFileWriteOutcome {
         .committedAndDurable(WorkspaceDurableFileWrite(
             metadata: metadata,
-            cleanupState: cleanupState
+            cleanupState: cleanupState,
+            sha256Digest: sha256Digest
         ))
     }
 

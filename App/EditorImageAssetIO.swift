@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Darwin
 import EditorKit
@@ -223,4 +224,25 @@ func withValidatedEditorImageFile<Result>(
         throw WorkspaceImageAssetStoreError.unsupportedImageType(fileURL.lastPathComponent)
     }
     return try body(descriptor)
+}
+
+enum EditorImagePasteError: LocalizedError {
+    case cannotConvertTIFF
+    case documentChanged
+
+    var errorDescription: String? {
+        switch self {
+        case .cannotConvertTIFF: "The TIFF image on the clipboard could not be converted to PNG."
+        case .documentChanged: "The document changed while preparing the image. Paste again at the current selection."
+        }
+    }
+}
+
+func editorImagePNG(fromTIFF data: Data) throws -> Data {
+    guard let firstPage = NSBitmapImageRep(data: data),
+          let png = firstPage.representation(using: .png, properties: [:])
+    else {
+        throw EditorImagePasteError.cannotConvertTIFF
+    }
+    return png
 }
