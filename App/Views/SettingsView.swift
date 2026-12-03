@@ -44,6 +44,19 @@ private struct GeneralSettingsPane: View {
     var body: some View {
         Form {
             Section {
+                Picker("Appearance", selection: Binding(
+                    get: { preferences.appAppearance },
+                    set: { preferences.setAppAppearance($0) }
+                )) {
+                    ForEach(AppAppearance.allCases) { appearance in
+                        Text(appearance.displayName).tag(appearance)
+                    }
+                }
+            } footer: {
+                SettingsFooter("Light and Dark override macOS in every Plainsong window.")
+            }
+
+            Section {
                 LabeledContent("Default folder") {
                     HStack(spacing: 8) {
                         if let folderURL = preferences.defaultFolderURL {
@@ -163,7 +176,7 @@ private struct GeneralSettingsHeight: ViewModifier {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 420, alignment: .top)
         } else {
-            content.frame(height: 214)
+            content.frame(height: 304)
         }
     }
 }
@@ -265,6 +278,8 @@ private struct PreviewSettingsPane: View {
                         Text(theme.displayName).tag(theme)
                     }
                 }
+            } footer: {
+                SettingsFooter("Automatic follows the appearance chosen in General.")
             }
 
             Section {
@@ -279,7 +294,7 @@ private struct PreviewSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 196)
+        .frame(height: 214)
     }
 }
 
