@@ -45,8 +45,9 @@ public struct GlassMotion: Equatable, Sendable {
 
     public var orbs: [Orb]
     public var arc: Arc
-    /// Frames per second the backdrop asks for while it moves. Motion this slow and soft
-    /// needs no more, and a lower rate keeps the window server's work small.
+    /// Frames per second the backdrop asks Core Animation for while it moves; light this soft
+    /// needs no more. Over the blur, halving the rate did not measurably lower the window
+    /// server's work (`docs/perf/2026-12-04-glass-theme-backdrop.md`).
     public var minimumFrameRate: Float
     public var maximumFrameRate: Float
     public var preferredFrameRate: Float
@@ -104,8 +105,9 @@ public extension GlassMotion {
             breathe: 0.7 ... 1,
             breatheDuration: 18.5
         ),
-        // The light moves a few points a second at most, so a frame every 0.1 s steps it by
-        // less than a pixel; each frame recomposites the whole window, glass included.
+        // The largest orb moves up to about 34 pt a second in a 1280 pt window, but the light
+        // is so soft that a frame every 0.1 s changes a pixel by at most about one level in
+        // 8 bits (a third of one in light glass).
         minimumFrameRate: 6,
         maximumFrameRate: 12,
         preferredFrameRate: 10

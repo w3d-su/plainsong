@@ -1,22 +1,24 @@
 # Glass themes backdrop: typing latency and window-server cost
 
-- Date: 2026-12-04, Asia/Taipei; typing runs 16:28, window-server samples 16:30-16:33.
-- Commit: the working tree of `phase3-prism-glass-theme` over `14e1b24a`, as committed with
-  this file.
+- Date: 2026-12-04, Asia/Taipei; typing runs 16:28, window-server samples 16:30-16:33,
+  10 fps against 5 fps 18:05-18:09.
+- Commit: `b9665355` (`phase3-prism-glass-theme`) for typing and the themes; the 5 fps
+  build changed only `GlassMotion.standard`'s frame rates.
 - Environment: Apple M1 Pro (16 GB), macOS 27.0 (26A428), Xcode 27.0 (27A5194q), arm64,
   Debug. The Mac was short of memory (87 MB free, 6 GB in the compressor): the 1-minute
-  load was 55-80 during the typing runs and fell from 36 to 23 during the window-server
-  samples.
+  load was 55-80 during the typing runs and fell from 36 to 23 during the first
+  window-server samples, and from 14 to 7 during the frame-rate comparison.
 - Fixture: `Fixtures/large-1mb.md` for typing, against the agent.md §12 keystroke budget of
   16 ms; `Fixtures/kitchen-sink.md` in a 1280 × 800 pt two-pane window with the inspector
-  open (dark appearance) for the window server.
+  open for the window server (dark appearance for the themes, light for the frame rates).
 - Procedure: below.
 - Result: **pass**. Typing on 1 MiB over Glacier Glass's moving light stays under the 16 ms
   budget (at most 8.3 ms), in the same range as the standard theme in the same runs. The
   app process stays at 0-1.1% CPU with every theme. While the light moves, WindowServer
-  takes about 12 to 17 points of one core more than with the standard theme; Frosted
-  Glass, whose blur does not move, about 1. §12 has no window-server budget; this is
-  recorded for comparison.
+  takes about 12 to 24 points of one core more than with the standard theme; Frosted
+  Glass, whose blur does not move, about 1. Halving the light's frame rate to 5 fps did
+  not measurably lower that. §12 has no window-server budget; this is recorded for
+  comparison.
 
 ## Typing
 
@@ -76,6 +78,38 @@ not the active app or its window is minimized or fully covered, so the cost appl
 while someone is working in it. The app's own share is the one that bears on typing: the
 animations are committed once and interpolated by the window server, so the main thread
 does nothing per frame.
+
+## 10 fps against 5 fps
+
+A second build with the light at 5 fps (`minimumFrameRate` 4, `maximumFrameRate` 6,
+`preferredFrameRate` 5), re-signed as `app.plainsong.uicheck.fps5`, ran beside the 10 fps
+build. Both showed Glacier Glass in the light appearance with the same document, layout
+and window frame. They took turns as the active app in the order A B B A A B B A, each
+brought to the front 3 s before its 20 s sample, with the standard theme before and
+after.
+
+| Order | Build | WindowServer % |
+|---|---|---:|
+| Before | 10 fps build, Plainsong theme | 48.7 |
+| 1 | 10 fps | 62.6 |
+| 2 | 5 fps | 73.0 |
+| 3 | 5 fps | 72.7 |
+| 4 | 10 fps | 72.3 |
+| 5 | 10 fps | 58.8 |
+| 6 | 5 fps | 61.5 |
+| 7 | 5 fps | 59.7 |
+| 8 | 10 fps | 72.5 |
+| After | 10 fps build, Plainsong theme | 48.3 |
+
+Another app became active during sample 5, which is left out. The app's own share was
+0.0% in every other sample. Against the mean of the two baselines (48.5), the moving light
+added 20.6 points at 10 fps (62.6 to 72.5) and 18.2 at 5 fps (59.7 to 73.0). Both builds'
+samples sit near 60 or near 72, so something else on screen moved WindowServer's level
+more than the frame rate did. Three and four samples cannot separate a few points, but
+the drop of about 10 points that a cost in proportion to the rate would give is not
+there. At 5 fps the light would also change a pixel by up to two levels in 8 bits per
+frame instead of one in dark glass (0.6 instead of 0.3 in light glass), computed from the
+palettes' gradient stops and the drift's peak speed. The light stays at 10 fps.
 
 Run the typing measurement with:
 

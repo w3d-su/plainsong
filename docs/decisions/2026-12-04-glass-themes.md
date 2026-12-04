@@ -28,10 +28,11 @@ interpolates it and the main thread does no per-frame work. Orbs drift at most 7
 own size over 27 to 41 seconds and breathe between 72-80% and 100% opacity over 9.5 to 15.5
 seconds; the arc drifts over 33 seconds, swells by 3% over 23.5 seconds and breathes
 between 70% and 100% over 18.5 seconds. Every period is different, autoreversing with
-ease-in-out, so nothing pulses in step. The preferred frame rate is 10 fps (6 to 12): the
-light moves a few points a second, so a frame every tenth of a second steps it by less
-than a pixel. The light holds its frame (paused, not reset) while the app is inactive or
-the window is occluded or minimized. Frosted has no light and adds no animation.
+ease-in-out, so nothing pulses in step. The preferred frame rate is 10 fps (6 to 12). At
+its fastest the largest orb moves about 34 points a second in a 1280-point window, but
+the light is so soft that a frame every tenth of a second changes a pixel by at most
+about one level in 8 bits. The light holds its frame (paused, not reset) while the app is
+inactive or the window is occluded or minimized. Frosted has no light and adds no animation.
 `docs/perf/2026-12-04-glass-theme-backdrop.md` has the measured cost.
 
 ## The blur limit
@@ -131,6 +132,9 @@ the blur and the blur alone (with Pearl's text colors) as three themes.
   rendering stack and GPU work per frame for movement Core Animation already interpolates.
 - Moving grain: flicker reads as noise and draws the eye; static grain also dithers the
   gradients' banding.
+- A lower frame rate for the light: at 5 fps WindowServer's cost stayed within the noise
+  of 10 fps in interleaved samples, and each frame would change a pixel by up to two
+  levels instead of one.
 - A bridge message carrying the palette to the preview (the deferred `setThemeTokens`,
   `docs/custom-themes-design.md`) is not needed for built-in themes whose stylesheet ships
   with the bundle. Exporting with these themes was rejected: transparent pages print and
