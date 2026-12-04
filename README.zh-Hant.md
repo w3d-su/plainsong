@@ -6,7 +6,8 @@
 編輯器核心）——延續 Typora 的精神，專為部落格寫作流程調校
 （Astro/Next.js 內容資料夾、YAML frontmatter、對中日韓文字友善）。
 
-**狀態：公開 Alpha。** 版本未簽署，發佈在
+**狀態：公開 Beta。** `0.9.x` 是 `1.0.0` 之前的 Beta 版本；1.0 的範圍記錄在
+[`docs/release-1.0-scope.md`](docs/release-1.0-scope.md)。版本未簽署，發佈在
 [GitHub Releases](https://github.com/w3d-su/plainsong/releases)。「功能」列出的項目都已在
 `main` 上；已發佈的版本可能還沒包含最新的幾項。
 
@@ -24,10 +25,13 @@
 - **圖片與連結：** 貼上或拖入圖片時，會複製到 `assets/` 並插入連結；在選取的文字上貼上
   網址會變成連結。
 - **Frontmatter 檢閱器**（⌃⌘I）：日期、標籤與草稿有對應的專用控制項。
-- **匯出**為自含式 HTML 或 PDF，以及**列印**（⌘P）。
-- **主題：** 兩款內建編輯器主題、可匯入的 JSON 配色主題，以及系統、淺色、深色預覽配色。
-- **預設保護隱私：** 在沙盒中執行、不收集遙測資料；除非在設定中開啟 **Allow remote images**，預覽不會從
-  網路載入任何內容。
+- 從 File 選單**匯出**為自含式 HTML 或 PDF，以及**列印**（⌘P）。
+- **主題與外觀：** 整個 App 可選 System、Light 或 Dark 外觀；編輯器有內建與可匯入（JSON）的
+  配色主題；預覽有 Automatic、Light、Dark 配色。可從 **View ▸ Appearance** 與
+  **View ▸ Editor Theme** 切換，也可在設定中調整。
+- **App 內更新：** Release 版本透過 Sparkle 更新，並以 EdDSA 金鑰驗證（見[更新](#更新)）。
+- **預設保護隱私：** 在沙盒中執行、不收集遙測資料。除非在設定中開啟 **Allow remote images**，
+  預覽不會從網路載入任何內容；只有在你同意或選擇 **Check for Updates…** 之後才會檢查更新。
 
 Phase 2 的 WYSIWYG 仍屬實驗性質。行內摺疊／顯示機制與原生互動門檻已存在，
 但藏在預設關閉的 **WYSIWYG 模式（實驗性）** 設定之後；預設的使用模式仍是純原始碼
@@ -39,13 +43,13 @@ Phase 2 的 WYSIWYG 仍屬實驗性質。行內摺疊／顯示機制與原生互
 僅在該實驗模式下提供；參考式連結、自動連結、不符合條件或單檔模式的圖片、
 程式碼區塊自訂片段、表格、Mermaid／數學元件，以及真正的 MDX 渲染，仍維持原始文字或延後處理。
 
-## 安裝（Alpha）
+## 安裝
 
 從 [**GitHub Releases**](https://github.com/w3d-su/plainsong/releases) 下載最新的 DMG，
 並用附帶的 `.sha256` 驗證（`shasum -a 256 -c Plainsong-*.dmg.sha256`）。
 
-Alpha 版本**未簽署**——目前尚未加入 Apple Developer Program
-（擁有者決定，2026-07-02），因此 Gatekeeper 會擋下下載版本的首次啟動。可擇一處理：
+版本**未簽署**：Plainsong 尚未加入 Apple Developer Program，1.0 也會以同樣方式發佈
+（擁有者決定，2026-11-10），因此 Gatekeeper 會擋下下載版本的首次啟動。可擇一處理：
 
 - macOS：先嘗試開啟 App 一次，再到
   **系統設定 ▸ 隱私權與安全性 ▸ 強制打開** 允許它，或
@@ -57,17 +61,35 @@ Alpha 版本**未簽署**——目前尚未加入 Apple Developer Program
 make bootstrap && make build
 ```
 
-已簽署並經公證的版本，會在發佈計畫的 P1/P2 恢復後推出
-（見 [`docs/release-engineering-plan.md`](docs/release-engineering-plan.md)）。
+已簽署並經公證的版本要等加入該計畫之後才會推出
+（[`docs/release-engineering-plan.md`](docs/release-engineering-plan.md) 的 P1/P2）。
+
+## 更新
+
+`v0.1.0-alpha.5` 之後的 Release 版本可透過
+[Sparkle](https://github.com/sparkle-project/Sparkle) 在 App 內更新。從原始碼建置的版本
+不會檢查更新。
+
+- 第二次啟動時 Plainsong 會詢問是否自動檢查更新；隨時可用
+  **Plainsong ▸ Check for Updates…** 手動檢查。
+- 「自動下載並安裝」預設關閉（Settings ▸ General）。
+- 預發佈版本（如 `v0.9.0-beta.1` 這類 tag）只在開啟 **Receive beta updates** 時才會提供，
+  使用 Beta 版請記得開啟。
+- alpha.1–alpha.5 沒有更新程式，請手動安裝較新的版本一次。
+- 在 `v0.9.0-beta.1` 中，詢問是否自動檢查更新的那次啟動不會開啟視窗。請先回答詢問，
+  再點一下 Dock 上的 Plainsong。之後的版本會先開啟視窗。
+- 版本未簽署：更新後 macOS 可能會再次要求你確認開啟 Plainsong。
 
 ## 開發
 
 參與本專案所需的一切資訊（無論是 agent 還是人類）都在
-[`agent.md`](agent.md)——架構、分層規則、里程碑路線圖，以及
-[決策紀錄](docs/decision-log.md)（由 §18 連結）。撰寫程式碼前請先閱讀 `agent.md`。
+[`agent.md`](agent.md)——架構、分層規則與里程碑路線圖。決策以一則一檔的方式記錄在
+[`docs/decisions/`](docs/decisions/)，較早的決策封存於
+[`docs/decision-log.md`](docs/decision-log.md)（§18）。撰寫程式碼前請先閱讀 `agent.md`。
 
 實用的規劃與交接文件：
 
+- [`docs/release-1.0-scope.md`](docs/release-1.0-scope.md) — 1.0 的定義與尚未完成的項目。
 - [`docs/m5-plan.md`](docs/m5-plan.md) — M5 驗收歷程與 Phase 2 進入順序。
 - [`docs/codex-handoff.md`](docs/codex-handoff.md) — 可直接給 Codex 使用的目標／子代理提示。
 - [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) — 里程碑門檻與佐證。
@@ -90,14 +112,14 @@ cd preview-src && npm run typecheck
 字面上的錢字號請用 `\$`；不支援 `\(…\)` 與 `\[…\]` 分隔符號。
 即時範例：`Fixtures/math.md`。
 
-## 已知限制（Alpha）
+## 已知限制
 
 - **單檔模式與同目錄圖片：** 沙盒只授權存取你開啟的那個檔案，因此旁邊以相對路徑
   引用的 `asset://` 圖片可能無法載入。請將所在資料夾作為工作區開啟，以取得目錄權限。
 - **MDX 元件以佔位卡片呈現**（import 顯示為標籤，JSX 顯示為元件卡片）；元件不會被執行。
-- **編輯器配色主題** 可從 設定 ▸ 編輯器 匯入。主題是一份 JSON 色盤（僅接受 `#RRGGBB` 或
-  `#RRGGBBAA`；文字、游標與背景必須不透明）。匯入的主題會與 Plainsong、Graphite 分開
-  列出。預覽仍使用內建的系統、淺色與深色配色。不支援使用者 CSS 與個別字型設定。
+- **匯入的主題只會套用在編輯器。** 主題是一份從 Settings ▸ Editor 匯入的 JSON 色盤（僅接受
+  `#RRGGBB` 或 `#RRGGBBAA`；文字、游標與背景必須不透明）。預覽維持內建配色。
+  不支援使用者 CSS 與個別字型設定。
 - **預覽圖片** 支援不超過 10 MiB 的 PNG/JPEG/GIF/WebP，以及不超過 1 MiB、通過結構檢查後
   僅以圖片方式顯示的工作區 SVG。不支援 `data:` SVG、行內 `<svg>`，以及 HTML/PDF 匯出中的
   SVG；遠端 SVG 交由 WebKit 處理，不會經過驗證。
@@ -109,14 +131,10 @@ cd preview-src && npm run typecheck
   預覽窗格則會完整渲染。
 - **超大文件（約 1 MiB）：** 輸入與捲動都能運作，但並非即時。
   每次停止輸入後，預覽只會重新渲染你修改過的區塊；含有連結參考定義或註腳的文件仍會整份重新渲染。
+- **單一視窗：** Plainsong 目前只在一個工作區視窗中運作，也沒有視窗分頁。第二個獨立視窗
+  仍在開發中（[`docs/window-state-gates.md`](docs/window-state-gates.md)）。
 - **側邊欄：** 在 macOS 14–26 上側邊欄為固定寬度。在 macOS 27+ 上可調整寬度
   （220–320 pt），並可用 ⌃⌘S 收合。
-- **更新：** `v0.1.0-alpha.5` 之後的 release 可透過 Sparkle 在 App 內更新。
-  alpha.1–alpha.5 沒有更新程式，請手動安裝下一版一次。第二次啟動時 Plainsong 會詢問
-  是否自動檢查更新；隨時可用 **Plainsong ▸ Check for Updates…** 手動檢查。
-  「自動下載並安裝」預設關閉（Settings ▸ General）。預發佈版本（如 `v0.9.0-beta.1`
-  這類 tag）只在開啟 **Receive beta updates** 時才會提供，使用 beta 版請記得開啟。
-  版本未經簽署：更新後 macOS 可能會再次要求你確認開啟 Plainsong。
 
 ## 授權
 
@@ -140,5 +158,5 @@ bsdiff、sais-lite 與 orlp/ed25519；聲明見
 [`docs/third-party/Sparkle-2.10.0-LICENSE.txt`](docs/third-party/Sparkle-2.10.0-LICENSE.txt)。
 
 意見回饋與錯誤回報：[GitHub Issues](https://github.com/w3d-su/plainsong/issues)。
-本 App 不收集任何遙測資料；Alpha 版本以直接下載方式發佈
+本 App 不收集任何遙測資料；版本以直接下載方式發佈
 （見 [`docs/release-engineering-plan.md`](docs/release-engineering-plan.md)）。
