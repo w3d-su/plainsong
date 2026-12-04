@@ -29,8 +29,8 @@ in eight turns. The project instructions follow.
 """
 
 
-def git(directory, *args, data=None):
-    return subprocess.check_output(["git", "-C", directory, *args], input=data)
+def git(directory, *args, data=None, env=None):
+    return subprocess.check_output(["git", "-C", directory, *args], input=data, env=env)
 
 
 def write_json(path, value):
@@ -98,8 +98,12 @@ def setup(out):
             blob = git(store, "hash-object", "-w", "--stdin", data=root).decode().strip()
             git(store, "update-index", "--add", "--cacheinfo", f"100644,{blob},agent.md")
         tree = git(store, "write-tree").decode().strip()
-        commit = git(store, "-c", "user.name=Trial", "-c", "user.email=trial@localhost",
-                     "commit-tree", tree, "-m", "Snapshot").decode().strip()
+        stamp = git(store, "show", "-s", "--format=%cI", base).decode().strip()
+        identity = {"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp,
+                    "GIT_AUTHOR_NAME": "Trial", "GIT_COMMITTER_NAME": "Trial",
+                    "GIT_AUTHOR_EMAIL": "trial@localhost", "GIT_COMMITTER_EMAIL": "trial@localhost"}
+        commit = git(store, "-c", "commit.gpgsign=false", "commit-tree", tree, "-m", "Snapshot",
+                     env={**os.environ, **identity}).decode().strip()
         changed = git(store, "diff", "--name-only", "-z", base, commit).decode().strip("\0")
         assert all(prose(p) and not shared_input(p) for p in changed.split("\0") if p)
         for _ in range(3):
