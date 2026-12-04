@@ -2,15 +2,13 @@
 import XCTest
 
 final class WorkspaceAnchoredItemTrashTests: XCTestCase {
-    func testTrashStagesUnderUniqueHiddenRootNameAndProvesResult() async throws {
+    func testTrashStagesOriginalNameInsideUniqueHiddenRootDirectoryAndProvesResult() async throws {
         let fixture = try TrashFixture()
         let source = try fixture.makeFile("post.md", text: "post")
         let expectation = try WorkspaceNoFollowItemInspector.inspect(at: source)
         let recycler = ControlledRecycler(trashRoot: fixture.trashRoot)
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
-        )
+        let stagingPlan = try operations.makeTrashStagingPlan(for: source)
 
         let outcome = await operations.trash(
             source,
@@ -25,9 +23,15 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
         let recycledURL = try XCTUnwrap(recycler.recycledURLs.first)
         XCTAssertEqual(stagingPlan.rootParentExpectation, fixture.authority.directoryMutationExpectation)
         XCTAssertEqual(recycledURL, stagingPlan.stagingLocation.fileURL)
-        XCTAssertTrue(recycledURL.lastPathComponent.hasPrefix(".plainsong-trash-"))
+        // The recycler names the Trash entry after the staged leaf, which must be the item's
+        // own name: Finder hides a dot-prefixed staging name in the Trash.
+        XCTAssertEqual(recycledURL.lastPathComponent, "post.md")
+        XCTAssertEqual(result.trashURL.lastPathComponent, "post.md")
+        let stagingDirectoryName = stagingPlan.stagingDirectoryLocation.relativePath
+        XCTAssertTrue(stagingDirectoryName.hasPrefix(".plainsong-trash-"))
+        XCTAssertEqual(stagingPlan.stagingLocation.relativePath, "\(stagingDirectoryName)/post.md")
         XCTAssertEqual(
-            recycledURL.deletingLastPathComponent(),
+            recycledURL.deletingLastPathComponent().deletingLastPathComponent(),
             fixture.authority.canonicalRootURL
         )
         XCTAssertEqual(result.source, source)
@@ -44,9 +48,7 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
         let expectation = try WorkspaceNoFollowItemInspector.inspect(at: source)
         let recycler = ControlledRecycler(trashRoot: fixture.trashRoot, failure: RecyclerError.rejected)
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
-        )
+        let stagingPlan = try operations.makeTrashStagingPlan(for: source)
 
         let outcome = await operations.trash(
             source,
@@ -78,9 +80,7 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
         try "replacement".write(to: source.fileURL, atomically: false, encoding: .utf8)
         let recycler = ControlledRecycler(trashRoot: fixture.trashRoot)
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
-        )
+        let stagingPlan = try operations.makeTrashStagingPlan(for: source)
 
         let outcome = await operations.trash(
             source,
@@ -110,9 +110,7 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
         let expectation = try WorkspaceNoFollowItemInspector.inspect(at: source)
         let recycler = ControlledRecycler(trashRoot: fixture.trashRoot)
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
-        )
+        let stagingPlan = try operations.makeTrashStagingPlan(for: source)
 
         let outcome = await operations.trash(
             source,
@@ -142,9 +140,7 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
             replacesResultAfterMove: true
         )
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
-        )
+        let stagingPlan = try operations.makeTrashStagingPlan(for: source)
 
         let outcome = await operations.trash(
             source,
@@ -170,9 +166,7 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
             replacesStagingBeforeMove: true
         )
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
-        )
+        let stagingPlan = try operations.makeTrashStagingPlan(for: source)
 
         let outcome = await operations.trash(
             source,
@@ -197,9 +191,10 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
             "replacement"
         )
         XCTAssertEqual(result.actualStagedExpectation, actualStagedExpectation)
+        XCTAssertEqual(stagedURL, stagingPlan.stagingLocation.fileURL)
         XCTAssertEqual(
             result.stagingCleanupState,
-            try .removalIndeterminate(fixture.location(stagedURL.lastPathComponent))
+            .removalIndeterminate(stagingPlan.stagingLocation)
         )
     }
 
@@ -211,7 +206,7 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
         let recycler = ControlledRecycler(trashRoot: fixture.trashRoot)
         let operations = WorkspaceFileOperations(recycler: recycler)
         let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: otherFixture.authority
+            for: otherFixture.location("post.md")
         )
 
         let outcome = await operations.trash(
@@ -236,11 +231,10 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
         let expectation = try WorkspaceNoFollowItemInspector.inspect(at: source)
         let recycler = ControlledRecycler(trashRoot: fixture.trashRoot)
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let validPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
-        )
+        let validPlan = try operations.makeTrashStagingPlan(for: source)
         let mismatchedPlan = WorkspaceItemTrashStagingPlan(
             stagingLocation: validPlan.stagingLocation,
+            stagingDirectoryLocation: validPlan.stagingDirectoryLocation,
             rootParentExpectation: expectation
         )
 
@@ -266,8 +260,10 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
         let expectation = try WorkspaceNoFollowItemInspector.inspect(at: source)
         let recycler = ControlledRecycler(trashRoot: fixture.trashRoot)
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
+        let stagingPlan = try operations.makeTrashStagingPlan(for: source)
+        try FileManager.default.createDirectory(
+            at: stagingPlan.stagingDirectoryLocation.fileURL,
+            withIntermediateDirectories: false
         )
         try "racer".write(
             to: stagingPlan.stagingLocation.fileURL,
@@ -306,9 +302,7 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
             failure: RecyclerError.rejected
         )
         let operations = WorkspaceFileOperations(recycler: recycler)
-        let stagingPlan = try operations.makeTrashStagingPlan(
-            rootAuthority: fixture.authority
-        )
+        let stagingPlan = try operations.makeTrashStagingPlan(for: firstSource)
 
         let firstOutcome = await operations.trash(
             firstSource,
@@ -320,16 +314,37 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
             return XCTFail("Expected first attempt to retain the staged item, got \(firstOutcome)")
         }
 
-        let secondOutcome = await operations.trash(
+        let reusedPlanOutcome = await operations.trash(
             secondSource,
             expecting: secondExpectation,
             sourceParentExpectation: fixture.authority.directoryMutationExpectation,
             stagingPlan: stagingPlan
         )
+        guard case let .notTrashed(reusedPlanResult) = reusedPlanOutcome else {
+            return XCTFail("Expected reused-plan rejection, got \(reusedPlanOutcome)")
+        }
+        XCTAssertEqual(reusedPlanResult.reason, .destinationChanged)
+        XCTAssertEqual(reusedPlanResult.stagingCleanupState, .notCreated)
+
+        // A plan naming the same staging directory for another item must not adopt it.
+        let sharedDirectoryPlan = try WorkspaceItemTrashStagingPlan(
+            stagingLocation: fixture.location(
+                "\(stagingPlan.stagingDirectoryLocation.relativePath)/second.md"
+            ),
+            stagingDirectoryLocation: stagingPlan.stagingDirectoryLocation,
+            rootParentExpectation: stagingPlan.rootParentExpectation
+        )
+        let secondOutcome = await operations.trash(
+            secondSource,
+            expecting: secondExpectation,
+            sourceParentExpectation: fixture.authority.directoryMutationExpectation,
+            stagingPlan: sharedDirectoryPlan
+        )
         guard case let .notTrashed(result) = secondOutcome else {
-            return XCTFail("Expected reused-plan rejection, got \(secondOutcome)")
+            return XCTFail("Expected exclusive staging directory rejection, got \(secondOutcome)")
         }
         XCTAssertEqual(result.reason, .destinationExists)
+        XCTAssertEqual(result.stagingCleanupState, .notCreated)
         XCTAssertEqual(
             try WorkspaceNoFollowItemInspector.inspect(at: stagingPlan.stagingLocation),
             firstExpectation
@@ -343,16 +358,17 @@ final class WorkspaceAnchoredItemTrashTests: XCTestCase {
     }
 }
 
-private enum RecyclerError: Error {
+enum RecyclerError: Error {
     case rejected
 }
 
-private final class ControlledRecycler: WorkspaceItemRecycling, @unchecked Sendable {
+final class ControlledRecycler: WorkspaceItemRecycling, @unchecked Sendable {
     private let lock = NSLock()
     private let trashRoot: URL
     private let failure: Error?
     private let replacesStagingBeforeMove: Bool
     private let replacesResultAfterMove: Bool
+    private let addsStrayEntryToStagingDirectory: Bool
     private var recordedURLs: [URL] = []
 
     var recycledURLs: [URL] {
@@ -363,12 +379,14 @@ private final class ControlledRecycler: WorkspaceItemRecycling, @unchecked Senda
         trashRoot: URL,
         failure: Error? = nil,
         replacesStagingBeforeMove: Bool = false,
-        replacesResultAfterMove: Bool = false
+        replacesResultAfterMove: Bool = false,
+        addsStrayEntryToStagingDirectory: Bool = false
     ) {
         self.trashRoot = trashRoot
         self.failure = failure
         self.replacesStagingBeforeMove = replacesStagingBeforeMove
         self.replacesResultAfterMove = replacesResultAfterMove
+        self.addsStrayEntryToStagingDirectory = addsStrayEntryToStagingDirectory
     }
 
     func recycle(
@@ -401,12 +419,20 @@ private final class ControlledRecycler: WorkspaceItemRecycling, @unchecked Senda
                 try FileManager.default.removeItem(at: destination)
                 try "racer".write(to: destination, atomically: false, encoding: .utf8)
             }
+            if addsStrayEntryToStagingDirectory {
+                try "stray".write(
+                    to: request.lexicalURL.deletingLastPathComponent()
+                        .appendingPathComponent(".DS_Store"),
+                    atomically: false,
+                    encoding: .utf8
+                )
+            }
         }
         return results
     }
 }
 
-private final class TrashFixture {
+final class TrashFixture {
     let root: URL
     let trashRoot: URL
     let authority: WorkspaceFileSystemRootAuthority

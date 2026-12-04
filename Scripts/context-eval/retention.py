@@ -19,6 +19,15 @@ ENTRY_POINTS = {"README.md": (68, 70), "README.zh-Hant.md": (65, 67)}
 GLASS_PARAGRAPHS = {(805, 823), (824, 833), (842, 853)}
 GLASS_RECORDS = {"docs/decisions/2026-12-04-prism-glass-theme.md": "docs/decisions/2026-12-04-glass-themes.md",
                  "docs/perf/2026-12-04-prism-glass-backdrop.md": "docs/perf/2026-12-04-glass-theme-backdrop.md"}
+# Later pull requests on main rewrote these spans, so their baseline text is no longer current:
+# #331 restructured CI (agent.md §3 and §15), #330 moved items to the Trash under their own
+# names (agent.md §5 and the filesystem contract) and #339 refreshed both READMEs.
+MAIN_REWRITES = {("agent.md", (82, 116)): 331, ("agent.md", (1121, 1146)): 331,
+                 ("agent.md", (288, 296)): 330,
+                 ("docs/workspace-filesystem-contract.md", (600, 619)): 330,
+                 ("docs/workspace-filesystem-contract.md", (656, 664)): 330,
+                 ("docs/workspace-filesystem-contract.md", (821, 850)): 330,
+                 ("README.md", (107, 111)): 339, ("README.zh-Hant.md", (98, 100)): 339}
 
 
 def comparable(text):
@@ -57,6 +66,8 @@ def verify(store):
             elif ((source == "agent.md" and (first, last) in GLASS_PARAGRAPHS and b"glacier-glass" in current)
                   or (not current and (ROOT / GLASS_RECORDS.get(source, "missing")).is_file())):
                 counts["rewritten for the glass themes"] += 1
+            elif (source, (first, last)) in MAIN_REWRITES:
+                counts["rewritten by later pull requests on main"] += 1
             else:
                 missing.append((source, row["lines"], row["class"]))
     return dict(sorted(counts.items())), missing

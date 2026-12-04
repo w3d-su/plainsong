@@ -117,7 +117,7 @@ blogeditor/
 │   ├── src/pipeline.ts       # unified pipeline (md and mdx variants)
 │   ├── src/styles/           # preview CSS (Apple system palette, Xcode-style syntax colors)
 │   └── test/                 # vitest specs
-└── .github/workflows/ci.yml  # parallel jobs: preview and lint (Linux), packages (swift test), one hosted build plus four XCTest shards; `build-and-test` gate; docs-only PRs skip the test jobs (`changes`)
+└── .github/workflows/ci.yml  # preview, lint, package workspace, appcast, one hosted build and four XCTest shards; docs-only pushes and PRs run `changes` and `build-and-test`
 ```
 
 Build artifacts: `preview-src` builds to `App/Resources/preview/` (`index.html`, `bundle.js`,
@@ -290,7 +290,11 @@ revision.
   The iOS scan has no "Show all files" toggle, so it lists those visible folders; it only
   skips descending into hidden directories while hidden entries are off.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
-  trash not hard delete). Watch root recursively via `FSEventStream`; debounce 300 ms,
+  trash not hard delete). Move to Trash stages the item under its own name inside a hidden
+  root-level `.plainsong-trash-<uuid>` folder, removed afterwards, so the item reaches the
+  Trash under that name (Finder hides dot-prefixed names there); the manual
+  `Scripts/check-trash-name-sandbox.sh` checks this against the real Trash in a signed
+  sandboxed probe. Watch root recursively via `FSEventStream`; debounce 300 ms,
   never more than 2 s after the first unhandled batch, so a tool that keeps writing cannot
   postpone the refresh forever. With "Show all files" off, a batch whose every path lies in a
   subtree the scan skips (an ignored directory off the chain to an open document) is
@@ -837,12 +841,14 @@ attempt without a Decision Log entry.
   lighten blend, as the material bounds its own tone) clips what shows through to at most
   0.28 gray in dark glass and at least 0.75 in light glass, so the text stays readable
   over any window or wallpaper. The light moves through repeating Core Animation
-  animations the window server runs (no main-thread work per frame, 10 fps preferred) and
-  holds its frame while the app is inactive or the window is hidden. Reduce Motion shows a
+  animations with one discrete frame every 100 ms. Glass windows reuse the grain image
+  and standard animation definitions. The window server presents the light and holds its
+  current frame while the app is inactive or the window is hidden. Reduce Motion shows a
   still frame, Reduce Transparency a solid veil without blur, light or grain, and Increase
   Contrast no backdrop with the standard colors. Every text color keeps 4.5:1 against the
-  rendered glass over anything the limit lets through (`GlassContrastTests`); a palette
-  or limit change must keep that test passing.
+  rendered glass, with its grain averaged, over anything the limit lets through, and 3:1
+  under the strongest grain speck (`GlassContrastTests`); a palette, grain or limit change
+  must keep that test passing.
 - **App appearance:** System / Light / Dark (`AppAppearance`, default System).
   `AppAppearanceController` sets `NSApp.appearance` (nil, `.aqua`, `.darkAqua`) when the
   scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
@@ -1103,7 +1109,7 @@ make preview-bundle   # build preview-src → App/Resources/preview/ (commit the
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
-make test-packages TEST_PACKAGES_JOBS=3  # build packages one by one, then run the three test lanes at once (CI's setting)
+make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
 cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this separately
 make format           # swiftformat . && swiftlint --fix
@@ -1123,14 +1129,34 @@ make format           # swiftformat . && swiftlint --fix
 - CI builds the hosted test bundles once (`make test-hosted-build`) and four shards run
   those products (`make test-hosted-shard`). A shard that names a class also skips it in
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.
-- Pull requests cancel their older run and run the four shards at once. Every non-docs
-  commit on `main` runs in full, never cancelled or queued out, and seeds the caches pull
-  requests restore; it runs its shards one at a time, so each such run holds at most two
-  of the five macOS runners. `workflow_dispatch` does the same when `serial_hosted` is set.
+- Pull requests cancel their older run and run the four shards at once. Every
+  non-documentation push on `main` runs in full, never cancelled or queued out, and seeds the caches pull
+  requests restore. At startup `packages`, `hosted-build` and `appcast` can use three
+  of the account's five macOS slots. Two full runs starting together can queue then.
+  After the build, `main` admits two hosted shards at a time, which can overlap
+  `packages`. A dispatch can reproduce this with `main_pacing`, or request one
+  shard at a time with `serial_hosted`.
+  A prose-only PR or main push runs the classifier and required aggregate check.
+  The classifier compares both ends of the entire push. Evidence, the performance
+  log, the context evaluation archive (`docs/evaluations/`), third-party licenses and
+  build inputs run the full suite, including the four Ubuntu CodeQL languages. Every
+  PR, prose-only included, also runs the change contracts
+  (`Scripts/ci/change_contracts.py`) and the release performance table check in
+  `changes`.
+  The macOS appcast self-test runs separately from compilation with the binary
+  tools in the locked Sparkle manifest.
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.
-- `make test-packages` builds every package's tests one package at a time
+- CI sets `SHARED_PACKAGE_BUILD=1` to build all six packages' declared products,
+  regular targets, executable targets and tests in one Xcode workspace. If an
+  unrelated product shadows a target name, SwiftPM builds that target separately.
+  Three lanes run the resulting bundles with `test-without-building`. Package
+  diagnostics accept the same opt-in variables and measurement parameters as standalone `swift test`.
+  Both signed probes link the workspace products. Running WorkspaceKit in a lane
+  satisfies the export probe's filtered XCTest prerequisite. `PACKAGE_TEST_OUTPUT`
+  selects an alternate build directory, e.g. under `/private/tmp`.
+- The default local `make test-packages` builds every package's tests one package at a time
   (`swift build --build-tests`, each build using all cores), then runs the test lanes
   the Makefile lists in `TEST_LANES`, through `Scripts/run-test-lanes.py`, and finally
   runs `test-packages-sandbox` serially. Each lane's `package-test-%` runs
@@ -1158,6 +1184,9 @@ make format           # swiftformat . && swiftlint --fix
   requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
+  On a clean `make build`, the generator creates the app plists and entitlements
+  before XcodeGen records its inputs. The next unchanged build reuses the project.
+  A missing or empty project file, workspace file, or shared scheme triggers regeneration.
 - Code signing: "Sign to Run Locally" for dev; hardened runtime + notarization scripted
   later (Phase 3, direct distribution first, App Store optional).
 - Update feed (`docs/auto-update-plan.md` §3.4): on a tag run `release.yml` passes the

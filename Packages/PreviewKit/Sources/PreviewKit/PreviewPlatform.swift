@@ -7,7 +7,7 @@ import WebKit
 
 enum PreviewPlatform {
     /// Page themes whose stylesheet leaves the page transparent, so a backdrop the App draws
-    /// behind the pane shows through: the glass themes (agent.md §11).
+    /// behind the pane shows through: the glass themes (project-reference.md §11).
     static let transparentPageThemes: Set<String> = ["glacier-glass", "dusk-glass", "frosted-glass"]
 
     @MainActor

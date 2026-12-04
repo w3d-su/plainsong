@@ -155,7 +155,7 @@ final class GlassThemeTests: XCTestCase {
                 dark += Double(alpha)
             }
         }
-        // Light and dark specks balance, so the grain neither lightens nor darkens the glass.
+        // Light and dark specks balance, so the grain has no cast of its own.
         XCTAssertEqual(light / (light + dark), 0.5, accuracy: 0.02)
         let tile = try XCTUnwrap(GlassGrain.makeTile())
         XCTAssertEqual(tile.width, GlassGrain.tileSize)

@@ -12,10 +12,16 @@ final class GlassBackdropViewTests: XCTestCase {
             for (layer, orb) in zip(tree.orbLayers, tree.motion.orbs) {
                 let drift = try XCTUnwrap(layer.animation(forKey: GlassLayerTree.driftKey) as? CAKeyframeAnimation)
                 XCTAssertEqual(drift.keyPath, "anchorPoint")
-                XCTAssertEqual(drift.values?.count, orb.drift.count)
+                let anchors = try XCTUnwrap(drift.values as? [NSValue])
+                XCTAssertEqual(anchors.first?.pointValue, try tree.motion.anchor(XCTUnwrap(orb.drift.first)))
+                // The last frame is one interval short of the leg's end, where the easing is flat.
+                let end = try tree.motion.anchor(XCTUnwrap(orb.drift.last))
+                let last = try XCTUnwrap(anchors.last).pointValue
+                XCTAssertEqual(last.x, end.x, accuracy: 0.0001)
+                XCTAssertEqual(last.y, end.y, accuracy: 0.0001)
                 XCTAssertEqual(drift.duration, orb.driftDuration)
                 assertRepeatsGently(drift)
-                let breathe = try XCTUnwrap(layer.animation(forKey: GlassLayerTree.breatheKey) as? CABasicAnimation)
+                let breathe = try XCTUnwrap(layer.animation(forKey: GlassLayerTree.breatheKey) as? CAKeyframeAnimation)
                 XCTAssertEqual(breathe.keyPath, "opacity")
                 XCTAssertEqual(breathe.duration, orb.breatheDuration)
                 assertRepeatsGently(breathe)
@@ -27,6 +33,43 @@ final class GlassBackdropViewTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testDiscreteFramesFollowTheEasedCubicDriftAndIntensity() throws {
+        let motion = GlassMotion.standard
+        let points = [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.57, y: 0.55),
+                      CGPoint(x: 0.53, y: 0.44), CGPoint(x: 0.45, y: 0.48)]
+        let values = try XCTUnwrap(motion.drift(points, duration: 20).values as? [NSValue])
+        XCTAssertEqual(values[100].pointValue.x, 0.559375, accuracy: 0.000001)
+        XCTAssertEqual(values[100].pointValue.y, 0.495625, accuracy: 0.000001)
+
+        let opacity = try XCTUnwrap(motion.breathe(0.75 ... 1, duration: 20).values as? [NSNumber])
+        let scale = try XCTUnwrap(motion.swell(0.97 ... 1.03, duration: 20).values as? [NSNumber])
+        XCTAssertEqual(opacity[50].doubleValue, 0.96771, accuracy: 0.0001)
+        XCTAssertEqual(scale[50].doubleValue, 0.97775, accuracy: 0.0001)
+        // 20 s at 10 fps: frames 0 to 199, each shown until the next key time.
+        XCTAssertEqual(opacity.count, 200)
+        XCTAssertEqual(opacity.first?.doubleValue, 1)
+        XCTAssertEqual(scale.first?.doubleValue, 0.97)
+        XCTAssertEqual(try XCTUnwrap(opacity.last).doubleValue, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(scale.last).doubleValue, 1.03, accuracy: 0.0001)
+    }
+
+    func testBackdropsShareGrainAndKeepIndependentMotion() throws {
+        let first = GlassBackdropView(theme: .glacier)
+        let second = GlassBackdropView(theme: .dusk)
+        let firstTile = try XCTUnwrap(first.tree.grainTile.contents) as AnyObject
+        let secondTile = try XCTUnwrap(second.tree.grainTile.contents) as AnyObject
+        XCTAssertIdentical(firstTile, secondTile)
+
+        first.keepsMovingForTesting = true
+        second.keepsMovingForTesting = true
+        first.tree.setPaused(true)
+        XCTAssertFalse(first.isMoving)
+        XCTAssertTrue(second.isMoving)
+        first.theme = .frosted
+        XCTAssertNil(first.tree.arcSpectrum.animationKeys())
+        XCTAssertEqual(second.tree.arcSpectrum.animationKeys()?.count, 3)
     }
 
     /// Frosted has no light, so nothing moves and the window server has nothing to animate.
@@ -229,5 +272,18 @@ final class GlassBackdropViewTests: XCTestCase {
         let rates = animation.preferredFrameRateRange
         XCTAssertLessThanOrEqual(rates.maximum, 12, file: file, line: line)
         XCTAssertLessThanOrEqual(rates.preferred ?? rates.maximum, rates.maximum, file: file, line: line)
+        guard let frames = animation as? CAKeyframeAnimation, let times = frames.keyTimes else {
+            return XCTFail("Expected explicit frame times", file: file, line: line)
+        }
+        XCTAssertEqual(frames.calculationMode, .discrete, file: file, line: line)
+        let count = Int((animation.duration * Double(GlassMotion.standard.preferredFrameRate)).rounded())
+        // Discrete mode: one more key time than values, from 0 to 1 (`CAKeyframeAnimation.keyTimes`).
+        XCTAssertEqual(times.count, count + 1, file: file, line: line)
+        XCTAssertEqual(frames.values?.count, count, file: file, line: line)
+        XCTAssertEqual(times.first?.doubleValue, 0, file: file, line: line)
+        XCTAssertEqual(times.last?.doubleValue, 1, file: file, line: line)
+        XCTAssertTrue(times.enumerated().allSatisfy { index, time in
+            abs(time.doubleValue * animation.duration - Double(index) / 10) < 0.000001
+        }, file: file, line: line)
     }
 }

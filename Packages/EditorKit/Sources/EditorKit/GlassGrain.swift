@@ -6,8 +6,10 @@ import Foundation
 ///
 /// Each pixel draws an approximately normal value (the mean of three uniforms). Above the
 /// middle it is a white speck, below it a black one, with alpha growing with the distance
-/// from the middle. White and black balance, so the grain textures the glass without
-/// lightening or darkening it, and it also dithers the banding of the soft gradients below.
+/// from the middle. White and black balance, so the grain textures the glass without a
+/// cast of its own, and it also dithers the banding of the soft gradients below. Averaged
+/// over the tile it still moves a pixel toward mid-gray, about 3% of the way at the
+/// palettes' grain opacities, which `GlassContrastTests` counts against the text colors.
 enum GlassGrain {
     /// Tile width and height, in pixels. Shown at one pixel per point, so each speck spans
     /// two device pixels on a Retina display: coarse enough to read as film, not as noise.
@@ -15,6 +17,7 @@ enum GlassGrain {
     /// The strongest speck's alpha before the layer's own opacity.
     static let peakAlpha = 0.9
     static let seed: UInt64 = 0x5EED_F11A_6A1A
+    static let tile = makeTile()
 
     /// Premultiplied RGBA bytes of the tile.
     static func tileBytes(size: Int = tileSize, seed: UInt64 = seed) -> [UInt8] {

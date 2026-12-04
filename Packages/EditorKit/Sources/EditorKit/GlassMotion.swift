@@ -45,9 +45,8 @@ public struct GlassMotion: Equatable, Sendable {
 
     public var orbs: [Orb]
     public var arc: Arc
-    /// Frames per second the backdrop asks Core Animation for while it moves; light this soft
-    /// needs no more. Over the blur, halving the rate did not measurably lower the window
-    /// server's work (`docs/perf/2026-12-04-glass-theme-backdrop.md`).
+    /// The preferred rate sets the spacing of the discrete frames. The same range is
+    /// supplied to Core Animation when it schedules them.
     public var minimumFrameRate: Float
     public var maximumFrameRate: Float
     public var preferredFrameRate: Float

@@ -4,13 +4,13 @@ import css from "../src/styles/base.css?raw";
 // The live preview of a glass editor theme is a transparent page over the editor's
 // backdrop: a blur of what is behind the window, clipped to the theme's blur limit, under
 // frosted glass. These are the brightest (dark) and darkest (light) pixels each backdrop
-// may render, rounded past what it does render. The Swift side holds the rendered
-// backdrops to them (`GlassContrastTests.previewWorstBackgrounds` in EditorKit); move
-// both together.
+// may render with its film grain averaged, rounded past what it does render. The Swift
+// side holds the rendered backdrops to them (`GlassContrastTests.previewWorstBackground`
+// in EditorKit); move both together.
 const WORST_GLASS: Record<string, { light: string; dark: string }> = {
-  "glacier-glass": { light: "#cdcdcd", dark: "#565656" },
-  "dusk-glass": { light: "#c9c9c9", dark: "#585858" },
-  "frosted-glass": { light: "#d1d1d1", dark: "#3c3c3c" },
+  "glacier-glass": { light: "#cbcbcb", dark: "#585858" },
+  "dusk-glass": { light: "#c7c7c7", dark: "#5a5a5a" },
+  "frosted-glass": { light: "#cfcfcf", dark: "#3f3f3f" },
 };
 const THEMES = Object.keys(WORST_GLASS);
 const SHARED = `:root:is(${THEMES.map((theme) => `[data-theme="${theme}"]`).join(", ")})`;

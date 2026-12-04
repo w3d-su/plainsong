@@ -1,28 +1,18 @@
 name: CI
 
-# Every commit on main runs the full suite, without cancellation, and seeds the
-# caches every pull request restores (a pull request can read main's caches but
-# not another pull request's). Docs-only pushes are filtered here. Pull requests
-# have no path filter: a filtered run never reports the required `build-and-test`
-# check, which would block the merge, so the `changes` job classifies them instead.
-# The `paths` entries are last-match-wins, and the three re-included docs paths are
-# test inputs (see `changes`).
+# Main and pull requests classify their complete diff before allocating test runners.
 on:
   pull_request:
   push:
     branches: [main]
-    paths:
-      - "**"
-      - "!docs/**"
-      - "docs/perf-log.md"
-      - "docs/evidence/**"
-      - "docs/evaluations/**"
-      - "!*.md"
-      - "!LICENSE"
   workflow_dispatch:
     inputs:
       serial_hosted:
-        description: Run the hosted shards one at a time, as a push to main does
+        description: Run the hosted shards one at a time
+        type: boolean
+        default: false
+      main_pacing:
+        description: Use the two hosted runners allowed per main push
         type: boolean
         default: false
 
@@ -40,24 +30,16 @@ permissions:
 
 # The suite runs as parallel jobs. The `build-and-test` job at the bottom keeps the
 # check name the main ruleset requires and passes only when every job passed, or
-# when `changes` found a docs-only pull request and the test jobs were skipped.
-# Everything that does not need macOS runs on Ubuntu. GitHub's non-Enterprise cap is
-# five concurrent macOS jobs. On two warm-cache runs, `packages` outlasted
-# `hosted (build)` by 86–89 seconds. While all four shards overlap `packages`,
-# another macOS job can make one shard wait. A push to main runs its
-# shards one at a time and holds at most two runners per run, which leaves three to the
-# pull requests that start after a merge (two back-to-back merges can overlap two main
-# runs). CodeQL's Swift analysis no longer takes a runner per push; it runs weekly
-# (codeql-swift.yml).
+# when `changes` found a docs-only diff and the test jobs were skipped.
+# Packages, hosted-build and appcast can occupy three of the account's five macOS
+# slots at startup. Two simultaneous full runs can queue immediately. After the
+# build, main admits two hosted shards and PRs admit four. Swift CodeQL runs weekly.
 jobs:
-  # Docs-only fast path. A pull request counts as docs-only when every path it
-  # changes is under docs/ or is a top-level *.md or LICENSE file. Three docs paths
-  # are test inputs and still run everything: `make test-packages` reads
-  # docs/perf-log.md and docs/evidence/** (Scripts/editor_find_f2_evidence_tests),
-  # and `make test-ci-tooling` replays docs/evaluations/**
-  # (Scripts/ci/tests/test_context_evaluation.py).
-  # Deleting a top-level file also runs everything, because project.yml lists
-  # agent.md. workflow_dispatch always runs the full suite.
+  # Docs-only fast path. A change counts as docs-only when every path it
+  # changes is prose. The shipped LICENSE, XcodeGen's agent.md, test manifests,
+  # performance log, retained evidence and the context evaluation archive
+  # (replayed by Scripts/ci/tests/test_context_evaluation.py) are build or test
+  # inputs. The change contracts run on every pull request, docs-only included.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -65,13 +47,17 @@ jobs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
       # A pull_request checkout is GitHub's test merge commit, the tree every job
-      # below tests. Depth 2 makes both the old and new manifest contents
-      # available to the change checks after checkout removes its credentials.
+      # below tests; depth 2 adds its first parent, the base branch tip. It is a
+      # full checkout because the change contracts read both trees' file contents
+      # after checkout removes its credentials. A push only classifies its diff,
+      # which reads trees, never file contents, so its full-history fetch is a
+      # sparse checkout (which actions/checkout fetches blobless).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name != 'workflow_dispatch' }}
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+          sparse-checkout: ${{ github.event_name == 'push' && 'Scripts/ci' || '' }}
 
       - name: Check change contracts
         if: ${{ github.event_name == 'pull_request' }}
@@ -81,35 +67,28 @@ jobs:
 
       - name: Classify changed paths
         id: classify
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             echo "$GITHUB_EVENT_NAME runs the full suite."
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # --no-renames lists a move as a delete plus an add, so every record is
-          # one status and one path and a move's source path is classified too;
-          # -z keeps unusual file names literal.
-          git diff --name-status --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
-          docs_only=true
-          changed=0
-          while IFS= read -r -d '' status && IFS= read -r -d '' path; do
-            changed=$((changed + 1))
-            case "$path" in
-              docs/perf-log.md | docs/evidence/* | docs/evaluations/*) verdict="test input" ;;
-              docs/*) verdict=docs ;;
-              */*) verdict=code ;;
-              *.md | LICENSE) if [ "$status" = D ]; then verdict="deleted top-level file"; else verdict=docs; fi ;;
-              *) verdict=code ;;
-            esac
-            printf '%s\t%s\t%s\n' "$status" "$verdict" "$path"
-            [ "$verdict" = docs ] || docs_only=false
-          done < "$RUNNER_TEMP/changed-paths"
-          # An empty diff is not evidence of a docs-only change.
-          [ "$changed" -gt 0 ] || docs_only=false
-          echo "$changed changed paths; docs_only=$docs_only"
+          base=HEAD^1
+          if [ "$GITHUB_EVENT_NAME" = push ]; then base="$PUSH_BEFORE"; fi
+          docs_only=$(python3 Scripts/ci/docs-only.py "$base" HEAD)
+          echo "Comparing $base to $GITHUB_SHA, docs_only=$docs_only"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
+  codeql:
+    needs: changes
+    if: ${{ github.event_name != 'workflow_dispatch' && needs.changes.outputs.docs_only != 'true' }}
+    uses: ./.github/workflows/codeql.yml
+    permissions:
+      contents: read
+      security-events: write
 
   preview:
     needs: changes
@@ -211,7 +190,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/swiftformat-cache
-          key: swiftformat-${{ env.SWIFTFORMAT_VERSION }}-${{ hashFiles('.swiftformat', 'Makefile') }}-${{ github.run_id }}
+          key: swiftformat-${{ env.SWIFTFORMAT_VERSION }}-${{ hashFiles('.swiftformat', 'Makefile') }}-${{ github.event.pull_request.base.sha || github.sha }}
           restore-keys: swiftformat-${{ env.SWIFTFORMAT_VERSION }}-${{ hashFiles('.swiftformat', 'Makefile') }}-
 
       # The static SwiftLint has no SourceKit, so it skips statement_position, which only
@@ -231,48 +210,91 @@ jobs:
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-15
     timeout-minutes: 30
+    env:
+      SHARED_PACKAGE_BUILD: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       - name: Install tools
+        id: tools
         run: |
           Scripts/ci/install-xcodegen.sh
-          echo "xcodegen: $(xcodegen --version)"
+          xcode_build=$(xcodebuild -version | awk '/^Build version / {print $3}')
+          echo "xcode=${xcode_build:?missing Xcode build version}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Swift package builds
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - name: Restore package workspace checkouts
+        id: spm
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            Packages/MarkdownCore/.build
-            Packages/EditorKit/.build
-            Packages/PreviewKit/.build
-            Packages/WorkspaceKit/.build
-            Packages/SyntaxKit/.build
-            Packages/WorkspaceCore/.build
-          key: spm-v3-${{ runner.os }}-${{ hashFiles('Packages/**/Package.swift', 'Packages/**/Package.resolved') }}
-          restore-keys: spm-v3-${{ runner.os }}-
+          path: &spm-paths build/ci-packages/DerivedData/SourcePackages
+          key: spm-workspace-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved', 'Scripts/ci/package-workspace.py') }}
+          restore-keys: spm-workspace-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-
 
       - name: Check preview layering
         run: make check-preview-layering
 
-      # Each `swift build --build-tests` already uses all three cores, so the six
-      # packages build one after another (`--jobs 1`; running three `swift build`s at
-      # once hit the SwiftPM `build-delegate` segfault in run 44056852361). Then the
-      # three test lanes run side by side (Makefile, TEST_LANES;
-      # `swift test --skip-build`), and the sandbox probes run serially after the lanes
-      # finish so their swiftc/swift-build work never runs beside timed package tests.
-      # Running the three test lanes at once cuts about two minutes off the time
-      # `packages` outlasts `hosted (build)` and holds a macOS runner the shards need.
-      - name: Test packages
-        run: make test-packages TEST_PACKAGES_JOBS=3
+      - name: Build package tests
+        run: make build-package-tests
+
+      - name: Test packages and sandbox probes
+        run: make run-package-tests TEST_PACKAGES_JOBS=3
+
+      - name: Verify shared builds compile internal and executable targets
+        run: python3 Scripts/ci/test-package-workspace-build.py -v
 
       # The iOS runners' provenance, admission and archive-selection logic.
       # ios.yml runs only on a schedule and by hand, so a pull request tests it here.
       - name: Test iOS tooling
         run: make test-ios-tooling
+
+      - name: Save package workspace checkouts
+        if: ${{ github.event_name != 'pull_request' && steps.spm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: *spm-paths
+          key: ${{ steps.spm.outputs.cache-primary-key }}
+
+  appcast:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Package.resolved
+            /Scripts/make-appcast.sh
+
+      - name: Read the pinned Sparkle revision
+        id: pin
+        run: |
+          revision="$(jq -er '.pins[] | select(.identity == "sparkle") | .state.revision | select(test("^[0-9a-f]{40}$"))' Package.resolved)"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: sparkle-project/Sparkle
+          ref: ${{ steps.pin.outputs.revision }}
+          path: sparkle
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /Package.swift
+
+      - name: Fetch the pinned Sparkle tools
+        run: |
+          if ! swift package --package-path sparkle resolve; then
+            echo "::warning::Retrying the pinned Sparkle download in 3 seconds"
+            sleep 3
+            swift package --package-path sparkle resolve
+          fi
+
+      - name: Appcast self-test
+        run: Scripts/make-appcast.sh --self-test --sparkle-bin "$GITHUB_WORKSPACE/sparkle/.build/artifacts/sparkle/Sparkle/bin"
 
   # Hosted XCTest bundles: one job builds every bundle once (~3 min) and the shards
   # run the same products. A shard that names a class also skips it in that bundle's
@@ -312,11 +334,12 @@ jobs:
           Scripts/ci/install-xcodegen.sh
           echo "xcodegen: $(xcodegen --version)"
 
-      - name: Cache Xcode package checkouts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - name: Restore Xcode package checkouts
+        id: xcode-packages
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/plainsong-dd/SourcePackages
-          key: xcode-spm-${{ hashFiles('project.yml', 'Package.resolved', 'Packages/**/Package.swift', 'Packages/**/Package.resolved') }}
+          key: xcode-spm-${{ hashFiles('Package.resolved') }}
           restore-keys: xcode-spm-
 
       - name: Build for testing
@@ -333,31 +356,35 @@ jobs:
       - name: Check built update configuration
         run: Scripts/check-shipped-update-configuration.sh "$XCODE_DERIVED_DATA/Build/Products/Debug/Plainsong.app/Contents/Info.plist"
 
-      # Scripts/make-appcast.sh against the Sparkle tools this build resolved and a
-      # throwaway key. release.yml runs it only on a tag, after the release is built.
-      - name: Appcast self-test
-        run: Scripts/make-appcast.sh --self-test --sparkle-bin "$XCODE_DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin"
-
       # tar keeps the symlinks and signatures an artifact zip would lose. Objects and
       # module files only serve the link step, which is finished.
       - name: Package test products
         run: |
           set -euo pipefail
           du -sh "$XCODE_DERIVED_DATA/Build/Products"
-          tar -C "$XCODE_DERIVED_DATA/Build" --exclude '*.o' --exclude '*.swiftmodule' --exclude '*.dSYM' -cf - Products \
-            | zstd -T0 -3 -o "$RUNNER_TEMP/hosted-products.tar.zst"
-          ls -lh "$RUNNER_TEMP/hosted-products.tar.zst"
+          cd "$RUNNER_TEMP"
+          tar -C "$XCODE_DERIVED_DATA/Build" --exclude '*.o' --exclude '*.swiftmodule' --exclude '*.dSYM' -cf hosted-products.tar Products
+          shasum -a 256 hosted-products.tar > hosted-products.sha256
 
       # No attempt in the name: re-running a failed shard reuses this run's products.
       - name: Upload test products
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hosted-products-${{ github.run_id }}
-          path: ${{ runner.temp }}/hosted-products.tar.zst
-          compression-level: 0
+          path: |
+            ${{ runner.temp }}/hosted-products.tar
+            ${{ runner.temp }}/hosted-products.sha256
+          compression-level: 1
           overwrite: true
           retention-days: 1
           if-no-files-found: error
+
+      - name: Save Xcode package checkouts
+        if: ${{ github.event_name != 'pull_request' && steps.xcode-packages.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/plainsong-dd/SourcePackages
+          key: ${{ steps.xcode-packages.outputs.cache-primary-key }}
 
       - &capture-failure-environment
         name: Capture failure environment
@@ -388,19 +415,18 @@ jobs:
 
   hosted:
     name: hosted (${{ matrix.shard }})
-    needs: [changes, hosted-build]
-    if: ${{ needs.changes.outputs.docs_only != 'true' }}
+    needs: hosted-build
     runs-on: macos-15
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # One shard at a time on main (and on a dispatch that asks for it), so the run
-      # never holds more than two macOS runners; pull requests run all four at once.
-      max-parallel: ${{ (github.event_name == 'push' || inputs.serial_hosted) && 1 || 4 }}
+      max-parallel: ${{ inputs.serial_hosted && 1 || (github.event_name == 'push' || inputs.main_pacing) && 2 || 4 }}
       matrix:
         include:
           - shard: search
-            targets: PlainsongUITests/WorkspaceSearchAcceptanceTests
+            targets: >-
+              PlainsongUITests/WorkspaceSearchAcceptanceTests
+              PlainsongTests/ExportPDFWideRunsAppTests
           - shard: find
             targets: >-
               PlainsongUITests
@@ -410,7 +436,6 @@ jobs:
             targets: >-
               PlainsongTests/EditorFindHostedGateTests
               PlainsongTests/ExportPDFMatrixAppTests
-              PlainsongTests/ExportPDFWideRunsAppTests
           - shard: app
             targets: PlainsongTests
             skip: >-
@@ -435,9 +460,11 @@ jobs:
       - name: Unpack test products
         run: |
           set -euo pipefail
+          cd "$RUNNER_TEMP"
+          shasum -a 256 -c hosted-products.sha256
           mkdir -p "$XCODE_DERIVED_DATA/Build"
-          zstd -dc "$RUNNER_TEMP/hosted-products.tar.zst" | tar -C "$XCODE_DERIVED_DATA/Build" -xf -
-          rm "$RUNNER_TEMP/hosted-products.tar.zst"
+          tar -xf hosted-products.tar -C "$XCODE_DERIVED_DATA/Build"
+          rm hosted-products.tar hosted-products.sha256
 
       - name: Test ${{ matrix.targets }}
         run: make test-hosted-shard XCODE_TEST_TARGETS="${{ matrix.targets }}" XCODE_SKIP_TESTS="${{ matrix.skip }}"
@@ -448,10 +475,10 @@ jobs:
 
   # Required status check (main ruleset): keep this job id. Any failed or
   # cancelled job above fails it. A skipped job fails it too, unless `changes`
-  # succeeded and reported a docs-only pull request.
+  # succeeded and reported a docs-only diff.
   build-and-test:
     if: ${{ always() }}
-    needs: [changes, lint, preview, packages, hosted-build, hosted]
+    needs: [changes, lint, preview, packages, appcast, hosted-build, hosted]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

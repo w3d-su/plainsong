@@ -6,10 +6,10 @@ public extension MarkdownSyntaxTheme {
     /// The background is clear, so the `GlassBackdropView` the App places behind the editor
     /// shows through it and through the gutter. Under Increase Contrast every slot, the
     /// background included, is the standard theme's color, as for imported themes
-    /// (agent.md §11); the App then shows no backdrop.
+    /// (project-reference.md §11); the App then shows no backdrop.
     ///
     /// The colors are made once per theme: equal attributes must stay identical objects so
-    /// applying a highlight skips unchanged runs (agent.md §6.2).
+    /// applying a highlight skips unchanged runs (project-reference.md §6.2).
     static func glass(_ theme: GlassTheme) -> MarkdownSyntaxTheme {
         GlassSyntaxColors.theme(theme)
     }

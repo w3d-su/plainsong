@@ -5,8 +5,17 @@
 set -euo pipefail
 repository="$(cd "$(dirname "$0")/.." && pwd)"
 package="$repository/Packages/WorkspaceKit"
-swift build --package-path "$package"
-build_path="$(swift build --package-path "$package" --show-bin-path)"
+if [[ "${SHARED_PACKAGE_BUILD:-}" == 1 ]]; then
+    derived="${PACKAGE_TEST_OUTPUT:-$repository/build/ci-packages}/DerivedData"
+    scratch="$derived/SourcePackages"
+    build_path="$derived/Build/Products/Debug"
+else
+    if [[ "${1:-}" != --use-tested-workspacekit ]]; then
+        swift build --package-path "$package"
+    fi
+    scratch="$package/.build"
+    build_path="$(swift build --package-path "$package" --show-bin-path)"
+fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/plainsong-single-file-save-probe.XXXXXX")"
 bundle="$work/PlainsongSingleFileSaveProbe.app"
 bundle_id="app.plainsong.single-file-save-probe"
@@ -32,7 +41,7 @@ for module in WorkspaceKit WorkspaceCore MarkdownCore SourceTextBuffers Yams CYa
 done
 swiftc -parse-as-library -I "$build_path" -I "$build_path/Modules" \
     -I "$repository/Packages/MarkdownCore/Sources/SourceTextBuffers/include" \
-    -I "$package/.build/checkouts/Yams/Sources/CYaml/include" \
+    -I "$scratch/checkouts/Yams/Sources/CYaml/include" \
     "$repository/Scripts/single-file-save-sandbox-probe/SingleFileSaveSandboxProbe.swift" \
     "${objects[@]}" -o "$bundle/Contents/MacOS/PlainsongSingleFileSaveProbe"
 cat > "$bundle/Contents/Info.plist" <<PLIST

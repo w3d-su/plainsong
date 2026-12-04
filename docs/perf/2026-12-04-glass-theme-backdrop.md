@@ -8,7 +8,7 @@
   Debug. The Mac was short of memory (87 MB free, 6 GB in the compressor): the 1-minute
   load was 55-80 during the typing runs and fell from 36 to 23 during the first
   window-server samples, and from 14 to 7 during the frame-rate comparison.
-- Fixture: `Fixtures/large-1mb.md` for typing, against the agent.md §12 keystroke budget of
+- Fixture: `Fixtures/large-1mb.md` for typing, against the project-reference.md §12 keystroke budget of
   16 ms; `Fixtures/kitchen-sink.md` in a 1280 × 800 pt two-pane window with the inspector
   open for the window server (dark appearance for the themes, light for the frame rates).
 - Procedure: below.

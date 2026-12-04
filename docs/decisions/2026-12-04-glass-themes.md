@@ -23,9 +23,14 @@ drives `ThemeBackdropBackground`, placed behind the whole document column (both 
 jump bar, the status bar and the inspector) and under the toolbar; switching between glass
 themes keeps the view and recolors it.
 
-Motion: every animation is a repeating `CAAnimation` committed once, so the window server
-interpolates it and the main thread does no per-frame work. Orbs drift at most 7% of their
-own size over 27 to 41 seconds and breathe between 72-80% and 100% opacity over 9.5 to 15.5
+Every animation is a repeating `CAKeyframeAnimation` committed once. EditorKit samples
+the eased Catmull–Rom drift, opacity and scale at 100 ms intervals, as discrete keyframes
+in the shape Core Animation documents for that mode: one more key time than values, from
+0 to 1, each value shown from its key time until the next. Glass windows reuse
+the same grain image and standard animation definitions. Each layer plays its own copy,
+so the window server holds each sample until the next key time and each window can pause
+independently. Orbs drift at most 7% of their own size over 27 to 41 seconds and breathe
+between 72-80% and 100% opacity over 9.5 to 15.5
 seconds; the arc drifts over 33 seconds, swells by 3% over 23.5 seconds and breathes
 between 70% and 100% over 18.5 seconds. Every period is different, autoreversing with
 ease-in-out, so nothing pulses in step. The preferred frame rate is 10 fps (6 to 12). At
@@ -33,7 +38,8 @@ its fastest the largest orb moves about 34 points a second in a 1280-point windo
 the light is so soft that a frame every tenth of a second changes a pixel by at most
 about one level in 8 bits. The light holds its frame (paused, not reset) while the app is
 inactive or the window is occluded or minimized. Frosted has no light and adds no animation.
-`docs/perf/2026-12-04-glass-theme-backdrop.md` has the measured cost.
+`docs/perf/2026-12-04-glass-theme-backdrop.md` records the original continuously
+interpolated animations. `docs/perf/2026-12-04-glass-discrete-frames.md` compares both implementations.
 
 ## The blur limit
 
@@ -62,13 +68,30 @@ opaque gray: the glass would stop showing what is behind it but keep its text re
 
 Contrast is tested on what is drawn, without depending on the material or the macOS
 version: `GlassContrastTests` assumes what shows through may be anything from black to the
-limit (dark) or the limit to white (light), renders the glass without grain over both ends
-at four window shapes and sixteen drift poses at full brightness, and holds every text
+limit (dark) or the limit to white (light), renders the smooth layers over both ends at
+four window shapes and sixteen drift poses at full brightness, and holds every text
 color to 4.5:1 on the glass and on the code and frontmatter backgrounds, body text to
 4.5:1 on the selection and other colors to 3:1, and the caret to 3:1. Meeting that at the
 chosen limits lightened ten of Glacier's and Dusk's dark text colors and darkened ten of
 their light ones by a few percent, and made the dark code and frontmatter backgrounds a
 darker tint of the veil instead of a lighter one; Frosted's colors already passed.
+
+The film grain is drawn over those layers, so the test puts it over every rendered color
+(`GlassGrainModel`, from the tile's own bytes and the layer's opacity) before measuring.
+The 4.5:1 is held against the grain averaged over its tile, which is the luminance around
+a glyph. Light and dark specks balance, so the average moves a pixel about 3% of the way
+to mid-gray: light glass gets darker, dark glass lighter, and either loses 2 to 3% of
+its contrast. That pushed six of Glacier's and Dusk's text colors (eight slots) just under
+4.5:1, by 0.01 or less; each moved one or two 8-bit levels darker (light) or lighter
+(dark), and the preview's bounds and three of its colors moved by as much. A single speck
+is not held to 4.5:1. The strongest (alpha 0.9 under the layer's 0.08 to 0.09, about 6% of
+the tile) lower the contrast beside them by up to a fifth, to about 3.7:1 for the closest
+colors (estimated from the tile's bytes over the worst smooth pixel), but a speck is one
+static point of texture, not a background a glyph sits on. Holding every speck to 4.5:1 would take
+either grain several times fainter, which no longer reads as film, or muted and accent
+colors near 5.5:1 on the smooth glass, which flattens them toward the body text. Text is
+instead held to 3:1 under the strongest speck, which keeps the grain from growing into a
+background.
 
 ## Accessibility
 

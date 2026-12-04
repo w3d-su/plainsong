@@ -2,7 +2,7 @@ import AppKit
 import EditorKit
 import SwiftUI
 
-/// The editor theme's backdrop behind the document column (agent.md §11): nothing for a
+/// The editor theme's backdrop behind the document column (project-reference.md §11): nothing for a
 /// theme that paints its own background, the glass for a glass theme.
 ///
 /// The editor and the live preview are transparent over it, so both panes, the jump bar,
