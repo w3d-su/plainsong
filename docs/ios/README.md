@@ -2,7 +2,7 @@
 
 [實機驗收清單](device-pass.md)記錄仍需維護者確認的注音輸入、Files／iCloud、背景儲存與安裝結果。[整合台帳](integration-ledger.md)與[驗證紀錄](evidence/README.md)保留模擬器、CI 與歷史實機證據。
 
-首版範圍涵蓋原始碼編輯、預覽、frontmatter、圖片、文件內尋找及單次取代。iPhone 切換編輯與預覽，iPad 寬版並排。WYSIWYG、跨檔搜尋、全部取代、HTML／PDF、多視窗、MDX 執行及自建雲端服務延後。
+以下的 12 條開發線分工是 2026-10-08 的歷史規劃，「固定首版邊界」一節記錄當時的範圍。之後 #228 已加入資料夾搜尋、全部取代，以及 HTML／PDF 匯出與列印；WYSIWYG 仍未在 iOS 提供。目前的範圍與待辦見 [1.0 範圍](../release-1.0-scope.md) §3。
 
 日期：2026-10-08。規格版本：IOS-C0-v1。
 
