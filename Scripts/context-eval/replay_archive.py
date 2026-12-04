@@ -8,13 +8,13 @@ import tarfile
 import tempfile
 
 from grade import check_blind, replay
-from release_trial import FOCUSED_REGISTRATION, REGISTRATION, run
+from release_trial import DEPLOYMENTS, REGISTRATION, run
 from trial import REG, SPEC, TARGET, parse, setup, write_json
 
 
 def replay_archive(task, out):
     release = task != "encoder"
-    focused = task == "focused"
+    registration = DEPLOYMENTS.get(task)
     prefix = task + "-" if release else ""
     report = REG.parent
     hashes = json.loads((report / (prefix + "receipt-hashes.json")).read_bytes())
@@ -30,12 +30,12 @@ def replay_archive(task, out):
         for name in hashes:
             member(name)
         jobs = json.loads(member("allocation.json"))
-        focus = json.loads(member(FOCUSED_REGISTRATION.name)) if focused else None
-        if focused and member(FOCUSED_REGISTRATION.name) != FOCUSED_REGISTRATION.read_bytes():
+        focus = json.loads(member(registration.name)) if registration else None
+        if registration and member(registration.name) != registration.read_bytes():
             raise ValueError("unexpected focused registration")
         setup(out, allocation=jobs, focused=focus)
-        if focused:
-            (out / FOCUSED_REGISTRATION.name).write_bytes(member(FOCUSED_REGISTRATION.name))
+        if registration:
+            (out / registration.name).write_bytes(member(registration.name))
         if member(REG.name) != REG.read_bytes():
             raise ValueError("registration mismatch")
         if release:
@@ -73,7 +73,7 @@ def replay_archive(task, out):
                 raise ValueError(f"recorded score differs for {token}")
         if release:
             write_json(out / "allocation.json", jobs)
-            run("replay", out, focused)
+            run("replay", out, task if registration else None)
             if json.loads((out / (prefix + "scorecard.json")).read_bytes()) != scores:
                 raise ValueError("replayed release scorecard differs")
             for job in jobs:
@@ -85,7 +85,7 @@ def replay_archive(task, out):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=("encoder", "release", "focused"))
+    parser.add_argument("task", choices=("encoder", "release", *DEPLOYMENTS))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temporary:
         replay_archive(args.task, Path(temporary))

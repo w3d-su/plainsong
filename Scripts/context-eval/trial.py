@@ -87,12 +87,12 @@ def setup(out, allocation=None, focused=None):
     base = SPEC["baseline"]
     paths = git(store, "ls-tree", "-rz", "--name-only", base).decode().strip("\0").split("\0")
     jobs = []
-    for arm in ("D" if focused else "ABC"):
+    for arm in (focused.get("arm", "D") if focused else "ABC"):
         git(store, "read-tree", base)
         if arm != "A":
             keep = set(focused["additional_docs"]) if focused else set()
             remove = [p for p in paths if prose(p) and not shared_input(p) and p != "agent.md" and p not in keep
-                      and (arm in "CD" or not domain(p))]
+                      and (arm == "C" or focused or not domain(p))]
             git(store, "update-index", "--force-remove", "-z", "--stdin",
                 data=("\0".join(remove) + "\0").encode())
             root = SPEC["domain_root" if arm == "B" else "minimal_root"].encode()

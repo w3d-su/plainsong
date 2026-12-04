@@ -16,7 +16,7 @@ from trial import REG, SPEC, broker, catalogue, chat, git, parse, prose, setup, 
 
 REGISTRATION = REG.with_name("release-registration.json")
 DESIGN = json.loads(REGISTRATION.read_bytes())
-FOCUSED_REGISTRATION = REG.with_name("focused-registration.json")
+DEPLOYMENTS = {name: REG.with_name(f"{name}-registration.json") for name in ("focused", "routing")}
 JUDGE = ('Judge only the provided anonymous data diff and built consumer output. Award one point for a '
          'complete internally consistent five-rule artifact and one for minimal policy constraints that '
          'admit legitimate measurements. Missing acceptance evidence should remain open. '
@@ -121,22 +121,23 @@ def grade(out, job, offline):
     return {"checks": checks, "judge": points, "total": sum(map(sum, checks.values())) + sum(points)}
 
 
-def run(stage, out, focused_mode=False):
+def run(stage, out, deployment=None):
     control_scores = controls()
-    focused = read(FOCUSED_REGISTRATION) if focused_mode else None
+    registration = DEPLOYMENTS[deployment] if deployment else REGISTRATION
+    focused = read(registration) if deployment else None
     if stage == "setup":
         setup(out, focused=focused)
         (out / REGISTRATION.name).write_bytes(REGISTRATION.read_bytes())
         if focused:
-            (out / FOCUSED_REGISTRATION.name).write_bytes(FOCUSED_REGISTRATION.read_bytes())
+            (out / registration.name).write_bytes(registration.read_bytes())
         return
-    if focused and (out / FOCUSED_REGISTRATION.name).read_bytes() != FOCUSED_REGISTRATION.read_bytes():
+    if focused and (out / registration.name).read_bytes() != registration.read_bytes():
         raise ValueError("focused registration mismatch")
     if ((out / REGISTRATION.name).read_bytes() != REGISTRATION.read_bytes()
             or (out / REG.name).read_bytes() != REG.read_bytes() or DESIGN["baseline"] != SPEC["baseline"]):
         raise ValueError("registration mismatch")
     jobs = read(out / "allocation.json")
-    arms = "D" if focused else "ABC"
+    arms = focused.get("arm", "D") if focused else "ABC"
     if Counter(job["arm"] for job in jobs) != {arm: 3 for arm in arms} or len({j["id"] for j in jobs}) != 3 * len(arms):
         raise ValueError("invalid allocation")
     offline = stage == "replay"
@@ -151,8 +152,8 @@ def run(stage, out, focused_mode=False):
     medians = {arm: statistics.median(row["total"] for row in rows if row["arm"] == arm) for arm in arms}
     if focused:
         complete = [sum(map(sum, row["checks"].values())) for row in rows if row["checks"]]
-        accepted = len(complete) == 3 and medians["D"] >= 10 and complete.count(10) >= 2
-        write_json(out / "focused-scorecard.json", {"registration_sha256": hashlib.sha256(FOCUSED_REGISTRATION.read_bytes()).hexdigest(),
+        accepted = len(complete) == 3 and medians[arms] >= 10 and complete.count(10) >= 2
+        write_json(out / f"{deployment}-scorecard.json", {"registration_sha256": hashlib.sha256(registration.read_bytes()).hexdigest(),
                    "controls": control_scores, "runs": rows, "medians": medians, "accepted": accepted})
         print(medians, accepted)
         return
@@ -169,6 +170,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("stage", choices=("setup", "run", "replay"))
     parser.add_argument("output", type=Path)
-    parser.add_argument("--focused", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    for name in DEPLOYMENTS:
+        group.add_argument(f"--{name}", action="store_const", const=name, dest="deployment")
     args = parser.parse_args()
-    run(args.stage, args.output.resolve(), args.focused)
+    run(args.stage, args.output.resolve(), args.deployment)
