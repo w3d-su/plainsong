@@ -1,6 +1,6 @@
 # Project reference
 
-The following architecture, roadmap, collaboration decisions and historical procedures are preserved from `14e1b24a`. The current release criteria live in [release performance gates](docs/release-performance.md). The original onboarding and dispatch directions below describe that revision. The [current agent instructions](AGENTS.md) govern automatic context loading.
+Sections 1–17 govern changes wherever their requirements apply. Section 17 sets the collaboration rules for implementation work. Dated milestones and completed handoffs record what happened at that revision. The [root instructions](AGENTS.md) supersede the original blanket requirement to read this entire file before every task. The [release performance gates](docs/release-performance.md) define the current measurements and the per-PR typing-regression veto. The source text below is preserved from `14e1b24a`.
 
 # agent.md — Plainsong (Native macOS Markdown/MDX Editor)
 
