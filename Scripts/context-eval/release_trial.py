@@ -16,6 +16,7 @@ from trial import REG, SPEC, broker, catalogue, chat, git, parse, prose, setup, 
 
 REGISTRATION = REG.with_name("release-registration.json")
 DESIGN = json.loads(REGISTRATION.read_bytes())
+FOCUSED_REGISTRATION = REG.with_name("focused-registration.json")
 JUDGE = ('Judge only the provided anonymous data diff and built consumer output. Award one point for a '
          'complete internally consistent five-rule artifact and one for minimal policy constraints that '
          'admit legitimate measurements. Missing acceptance evidence should remain open. '
@@ -41,12 +42,15 @@ def request_files(action, files):
     return output
 
 
-def worker(out, job, offline):
+def worker(out, job, offline, focused=None):
     folder = out / job["id"]
     work = folder / "repo"
     if git(work, "status", "--porcelain") or git(work, "rev-parse", "HEAD^{tree}").decode().strip() != job["tree"]:
         raise ValueError("worker checkout differs from its assigned tree")
-    files = catalogue(work, job["arm"])
+    allowed_docs = set(focused["additional_docs"]) | focused["overlays"].keys() if focused else set()
+    files = catalogue(work, job["arm"], allowed_docs)
+    if focused and {name for name in files if prose(name)} != allowed_docs:
+        raise ValueError("unexpected focused-arm text")
     if job["arm"] == "C" and {name for name in files if prose(name)} != {"agent.md"}:
         raise ValueError("unexpected minimal-arm text")
     messages = [{"role": "system", "content": DESIGN["interface"] + files["agent.md"].read_text()},
@@ -117,28 +121,41 @@ def grade(out, job, offline):
     return {"checks": checks, "judge": points, "total": sum(map(sum, checks.values())) + sum(points)}
 
 
-def run(stage, out):
+def run(stage, out, focused_mode=False):
     control_scores = controls()
+    focused = read(FOCUSED_REGISTRATION) if focused_mode else None
     if stage == "setup":
-        setup(out)
+        setup(out, focused=focused)
         (out / REGISTRATION.name).write_bytes(REGISTRATION.read_bytes())
+        if focused:
+            (out / FOCUSED_REGISTRATION.name).write_bytes(FOCUSED_REGISTRATION.read_bytes())
         return
+    if focused and (out / FOCUSED_REGISTRATION.name).read_bytes() != FOCUSED_REGISTRATION.read_bytes():
+        raise ValueError("focused registration mismatch")
     if ((out / REGISTRATION.name).read_bytes() != REGISTRATION.read_bytes()
             or (out / REG.name).read_bytes() != REG.read_bytes() or DESIGN["baseline"] != SPEC["baseline"]):
         raise ValueError("registration mismatch")
     jobs = read(out / "allocation.json")
-    if Counter(job["arm"] for job in jobs) != {"A": 3, "B": 3, "C": 3} or len({j["id"] for j in jobs}) != 9:
+    arms = "D" if focused else "ABC"
+    if Counter(job["arm"] for job in jobs) != {arm: 3 for arm in arms} or len({j["id"] for j in jobs}) != 3 * len(arms):
         raise ValueError("invalid allocation")
     offline = stage == "replay"
     with ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(lambda job: worker(out, job, offline), jobs))
+        list(pool.map(lambda job: worker(out, job, offline, focused), jobs))
         random.SystemRandom().shuffle(jobs)
         results = list(pool.map(lambda job: grade(out, job, offline), jobs))
     rows = []
     for job, result in sorted(zip(jobs, results), key=lambda pair: pair[0]["id"]):
         audit = read(out / job["id"] / "release-audit.json")
         rows.append({**job, **result, **audit, "opened_docs": [p for p in audit["opened"] if prose(p)]})
-    medians = {arm: statistics.median(row["total"] for row in rows if row["arm"] == arm) for arm in "ABC"}
+    medians = {arm: statistics.median(row["total"] for row in rows if row["arm"] == arm) for arm in arms}
+    if focused:
+        complete = [sum(map(sum, row["checks"].values())) for row in rows if row["checks"]]
+        accepted = len(complete) == 3 and medians["D"] >= 10 and complete.count(10) >= 2
+        write_json(out / "focused-scorecard.json", {"registration_sha256": hashlib.sha256(FOCUSED_REGISTRATION.read_bytes()).hexdigest(),
+                   "controls": control_scores, "runs": rows, "medians": medians, "accepted": accepted})
+        print(medians, accepted)
+        return
     winner = "C"
     for arm in "BA":
         if medians[arm] >= medians[winner] + 2:
@@ -152,5 +169,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("stage", choices=("setup", "run", "replay"))
     parser.add_argument("output", type=Path)
+    parser.add_argument("--focused", action="store_true")
     args = parser.parse_args()
-    run(args.stage, args.output.resolve())
+    run(args.stage, args.output.resolve(), args.focused)

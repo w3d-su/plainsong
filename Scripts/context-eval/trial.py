@@ -77,7 +77,7 @@ def parse(content):
     return json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip()))
 
 
-def setup(out, allocation=None):
+def setup(out, allocation=None, focused=None):
     out.mkdir(parents=True, exist_ok=True)
     receipt = out / "registration.json"
     with receipt.open("xb") as stream:
@@ -87,16 +87,21 @@ def setup(out, allocation=None):
     base = SPEC["baseline"]
     paths = git(store, "ls-tree", "-rz", "--name-only", base).decode().strip("\0").split("\0")
     jobs = []
-    for arm in "ABC":
+    for arm in ("D" if focused else "ABC"):
         git(store, "read-tree", base)
         if arm != "A":
-            remove = [p for p in paths if prose(p) and not shared_input(p) and p != "agent.md"
-                      and (arm == "C" or not domain(p))]
+            keep = set(focused["additional_docs"]) if focused else set()
+            remove = [p for p in paths if prose(p) and not shared_input(p) and p != "agent.md" and p not in keep
+                      and (arm in "CD" or not domain(p))]
             git(store, "update-index", "--force-remove", "-z", "--stdin",
                 data=("\0".join(remove) + "\0").encode())
             root = SPEC["domain_root" if arm == "B" else "minimal_root"].encode()
             blob = git(store, "hash-object", "-w", "--stdin", data=root).decode().strip()
             git(store, "update-index", "--add", "--cacheinfo", f"100644,{blob},agent.md")
+            if focused:
+                for dest, src in focused["overlays"].items():
+                    blob = git(store, "rev-parse", f"{focused['deployment']}:{src}").decode().strip()
+                    git(store, "update-index", "--add", "--cacheinfo", f"100644,{blob},{dest}")
         tree = git(store, "write-tree").decode().strip()
         stamp = git(store, "show", "-s", "--format=%cI", base).decode().strip()
         identity = {"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp,
@@ -122,10 +127,10 @@ def setup(out, allocation=None):
     write_json(out / "allocation.json", jobs)
 
 
-def catalogue(work, arm):
+def catalogue(work, arm, allowed_docs=()):
     paths = git(work, "ls-files", "-z").decode().strip("\0").split("\0")
     return {p: work / p for p in paths if ((prose(p) and (
-                arm == "A" or p == "agent.md" or (arm == "B" and domain(p)))) or Path(p).suffix in {".swift", ".ts", ".yml"}
+                arm == "A" or p == "agent.md" or p in allowed_docs or (arm == "B" and domain(p)))) or Path(p).suffix in {".swift", ".ts", ".yml"}
                                            or p == "Makefile") and not (work / p).is_symlink()}
 
 
