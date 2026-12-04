@@ -48,9 +48,8 @@ class DocsOnlyTests(unittest.TestCase):
         self.assertEqual(self.classify(), "false")
 
     def test_evidence_and_build_inputs_run_the_suite(self):
-        for path in ("docs/perf-log.md", "docs/evidence/receipt.md", "docs/evaluations/agent-context/README.md",
-                     "docs/ios/evidence/result.md", "docs/third-party/Sparkle-2.10.0-LICENSE.txt", "agent.md",
-                     "LICENSE", "LICENSE.md"):
+        for path in ("docs/perf-log.md", "docs/evidence/receipt.md", "docs/ios/evidence/result.md",
+                     "docs/third-party/Sparkle-2.10.0-LICENSE.txt", "agent.md", "LICENSE", "LICENSE.md"):
             with self.subTest(path=path):
                 self.commit_file(path)
                 self.assertEqual(self.classify(), "false")

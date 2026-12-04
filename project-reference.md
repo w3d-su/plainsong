@@ -1138,11 +1138,10 @@ make format           # swiftformat . && swiftlint --fix
   shard at a time with `serial_hosted`.
   A prose-only PR or main push runs the classifier and required aggregate check.
   The classifier compares both ends of the entire push. Evidence, the performance
-  log, the context evaluation archive (`docs/evaluations/`), third-party licenses and
-  build inputs run the full suite, including the four Ubuntu CodeQL languages. Every
-  PR, prose-only included, also runs the change contracts
-  (`Scripts/ci/change_contracts.py`) and the release performance table check in
-  `changes`.
+  log, third-party licenses and build inputs run the full suite, including the
+  four Ubuntu CodeQL languages. Every PR, prose-only included, also runs the
+  change contracts (`Scripts/ci/change_contracts.py`) and the release performance
+  table check in `changes`.
   The macOS appcast self-test runs separately from compilation with the binary
   tools in the locked Sparkle manifest.
 - The preview CI job verifies every pinned acceptance resource against the committed

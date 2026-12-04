@@ -15,7 +15,13 @@ from grade import benchmark, check_blind, probe
 from trial import write_json
 
 
+REPORT = Path(__file__).resolve().parents[3] / "docs/evaluations/agent-context"
+
+
 class ContextEvaluationTests(unittest.TestCase):
+    @unittest.skipUnless((REPORT / "replay-inputs.gitpack").exists(),
+                         "the evaluation archives are not in the tree; docs/evaluations/agent-context/README.md "
+                         "says how to restore them")
     def test_deployment_replays_from_files_without_git_history(self):
         root = Path(__file__).resolve().parents[3]
         with tempfile.TemporaryDirectory() as temporary:

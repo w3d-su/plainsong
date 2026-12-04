@@ -58,7 +58,6 @@ class CICoverageTests(unittest.TestCase):
             self.assertEqual(classify("push", "0" * 40), "docs_only=false")
             self.assertEqual(classify("workflow_dispatch"), "docs_only=false")
             for name in ("LICENSE", "agent.md", "docs/perf-log.md", "docs/evidence/case.md",
-                         "docs/evaluations/agent-context/README.md",
                          "docs/ios/evidence/validation/required-hosted-smoke.txt", "docs/perf/data.tsv",
                          "docs/script.py", "App/File.swift"):
                 path = directory / name

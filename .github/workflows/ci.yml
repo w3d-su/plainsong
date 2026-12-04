@@ -37,9 +37,8 @@ permissions:
 jobs:
   # Docs-only fast path. A change counts as docs-only when every path it
   # changes is prose. The shipped LICENSE, XcodeGen's agent.md, test manifests,
-  # performance log, retained evidence and the context evaluation archive
-  # (replayed by Scripts/ci/tests/test_context_evaluation.py) are build or test
-  # inputs. The change contracts run on every pull request, docs-only included.
+  # performance log and retained evidence are build or test inputs. The change
+  # contracts run on every pull request, docs-only included.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5

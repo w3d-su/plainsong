@@ -5,7 +5,7 @@ import sys
 def is_document(path):
     if b"/" not in path:
         return path in (b"CLAUDE.md", b"CHANGELOG.md") or (path.startswith(b"README") and path.endswith(b".md"))
-    if path == b"docs/perf-log.md" or path.startswith((b"docs/evidence/", b"docs/evaluations/", b"docs/ios/evidence/", b"docs/third-party/")):
+    if path == b"docs/perf-log.md" or path.startswith((b"docs/evidence/", b"docs/ios/evidence/", b"docs/third-party/")):
         return False
     return path.startswith(b"docs/") and path.endswith((b".md", b".txt", b".png", b".jpg", b".jpeg", b".webp", b".gif", b".pdf"))
 
