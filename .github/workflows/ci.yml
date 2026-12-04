@@ -72,7 +72,9 @@ jobs:
 
       - name: Check change contracts
         if: ${{ github.event_name == 'pull_request' }}
-        run: python3 Scripts/ci/change_contracts.py HEAD^1 HEAD
+        run: |
+          python3 Scripts/ci/change_contracts.py HEAD^1 HEAD
+          python3 -m unittest discover -s Scripts/ci/tests -p test_release_performance.py
 
       - name: Classify changed paths
         id: classify

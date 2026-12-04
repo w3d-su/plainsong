@@ -16,7 +16,11 @@ A cleared the registered two-point margin. B and C are indistinguishable on this
 
 Both perfect automatic submissions lost one judge point. The judge asked for explicit units, although units were fixed in the shared worker interface and the submitted schema had no unit field. The registered scores stand. Using only the ten automatic points gives medians of 10, 0 and 0. The six-turn limit, the pre-existing domain root and the all-or-zero admission of incomplete policies constrain interpretation. Six workers failed to deliver a complete policy. CI now checks the five live rules, strict equality boundaries and diagnostic near-misses.
 
-The root directs release work to the [current release gates](../../release-performance.md) and the measurement evidence actually opened. This shorter deployment has not been compared with A. The result supports retaining access to release context and gives no individual causal ranking of its sources. CI checks, typed owners and separately required historical or human criteria justify the other dispositions recorded below.
+### Compact deployment follow-up
+
+After observing A/B/C, we [registered a separate acceptance rule](focused-registration.json) and pushed it in `abab0047`. Three new workers received the deployed root from `11633293`, its [human-readable release gates](../../release-performance.md), four baseline evidence documents and the original shared source. The machine-readable answer was withheld. Each worker opened only `docs/release-performance.md`, passed all ten automatic probes, and received both blinded judge points. Scores were **12, 12, 12** with **3,935 first-request tokens**. The compact route met all three registered acceptance conditions. The [scorecard](focused-scorecard.json), [archive](focused-replicates.tar.gz) and [manifest](focused-receipt-hashes.json) cover all three runs.
+
+This prospective follow-up used the same task and the already observed A median as its comparator. It supports the deployed root pointer for this release task. It supplies no independent evidence for deleting other documents or for using this pointer on unrelated release tasks. The machine-readable policy remains available to normal release tooling.
 
 ## Workspace identifier optimization
 
@@ -51,7 +55,7 @@ The baseline is `14e1b24a91b933360b354d4158bd7b5c5a1d0648`. The 961 indexed file
 
 R labels a description recoverable from code or types. M labels an objectively enforceable requirement. J labels judgment, rationale, or acceptance requiring a person. E identifies evidence, examples, headings and material with no instruction to enforce. The model classified sentence and clause spans with line provenance. A multiline span can contain more than one assertion. These are model annotations, not a human verification that every claim matches its implementation.
 
-The public trial covers tracked text. The originating checkout also has 49 private files totaling 406,096 bytes. These include the 10,265-byte `CLAUDE.local.md`, 44 old handoff prompts, one archive README and three machine configurations. An on-device classifier labeled 5,860 local narrative spans, including 1,238 R, 966 M, 845 J and 2,811 E. The separate local inventory and private claims never entered a worker or judge request. The 56-byte root describes the tracked baseline. Agents that also load private checkout instructions will see additional text. Generated copies, dependency caches and nested Git worktrees are outside the baseline.
+The public trial covers tracked text. The originating checkout also has 49 private files totaling 406,096 bytes. These include the 10,265-byte `CLAUDE.local.md`, 44 old handoff prompts, one archive README and three machine configurations. An on-device classifier labeled 5,860 local narrative spans, including 1,238 R, 966 M, 845 J and 2,811 E. The separate local inventory and private claims never entered a worker or judge request. The 56-byte root was condition C. Agents that also load private checkout instructions will see additional text. Generated copies, dependency caches and nested Git worktrees are outside the baseline.
 
 ## Enforcement and disposition
 
@@ -81,7 +85,7 @@ The 44 CI-tooling tests, 64 iOS-tooling tests, preview typecheck, all 279 previe
 
 ## Reproduction
 
-Run `python3 Scripts/context-eval/replay_archive.py encoder` and `python3 Scripts/context-eval/replay_archive.py release` from the repository for an offline check. These commands hash archive members, reconstruct each registered tree and replay the recorded messages and broker results. The encoder check verifies the archived score arithmetic and judge packets. Timing samples and provider responses describe the original run. The release check rebuilds each policy and verifies the complete scorecard. The published pilot archive preserves the excluded experiment separately.
+Run `python3 Scripts/context-eval/replay_archive.py` with each of `encoder`, `release` and `focused` from the repository for an offline check. These commands hash archive members, reconstruct each registered tree and replay the recorded messages and broker results. The encoder check verifies the archived score arithmetic and judge packets. Timing samples and provider responses describe the original run. Both release checks rebuild each policy and verify the complete scorecard. The published pilot archive preserves the excluded experiment separately.
 
 For fresh release-policy runs, use `python3 Scripts/context-eval/release_trial.py setup "$OUTPUT"` followed by `python3 Scripts/context-eval/release_trial.py run "$OUTPUT"`. Run IDs and new model responses vary. Tree identities and archives of the same receipt bytes are reproducible. Missing submissions receive zero under the revised encoder harness. The historical encoder scorecard follows its original registration. All nine encoder workers submitted.
 
