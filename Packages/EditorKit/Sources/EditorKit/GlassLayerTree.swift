@@ -1,22 +1,27 @@
 import Foundation
 import QuartzCore
 
-/// The Prism Glass backdrop's Core Animation layers, bottom to top: base gradient, light
-/// orbs, spectral arc with its halation, frosted veil, sheen, and film grain.
+/// The glass backdrop's Core Animation layers above the system material, bottom to top:
+/// the blur limit, the glow (light orbs and the spectral arc with its halation), the frosted
+/// veil, the sheen, and the film grain.
+///
+/// The blur limit is a gray composited with a darken (dark glass) or lighten (light glass)
+/// blend, the way the system material bounds its own tone layer, so the window server clips
+/// whatever shows through from behind the window to `GlassPalette.blurLimit`.
 ///
 /// Every animation is a repeating `CAAnimation` committed once, so the window server
 /// interpolates it: the app's main thread does no work per frame, and typing never waits
 /// on the backdrop. Pausing sets the root layer's speed to zero, which freezes every
 /// animation below it in place; resuming continues from that frame.
 @MainActor
-final class PrismGlassLayerTree {
-    static let driftKey = "plainsong.prismGlass.drift"
-    static let breatheKey = "plainsong.prismGlass.breathe"
-    static let swellKey = "plainsong.prismGlass.swell"
+final class GlassLayerTree {
+    static let driftKey = "plainsong.glass.drift"
+    static let breatheKey = "plainsong.glass.breathe"
+    static let swellKey = "plainsong.glass.swell"
 
     let root = CALayer()
-    let base = CAGradientLayer()
-    let lights = CALayer()
+    let limit = CALayer()
+    let glow = CALayer()
     let arcHalation = CAGradientLayer()
     let arcSpectrum = CAGradientLayer()
     private(set) var orbLayers: [CAGradientLayer] = []
@@ -26,19 +31,19 @@ final class PrismGlassLayerTree {
     let grainRow = CAReplicatorLayer()
     let grainTile = CALayer()
 
-    private(set) var palette: PrismGlassPalette
-    let motion: PrismGlassMotion
+    private(set) var palette: GlassPalette
+    let motion: GlassMotion
     private(set) var isOpaque = false
     private(set) var hasAnimations = false
     private(set) var isPaused = false
     private var bounds = CGRect.zero
 
-    init(palette: PrismGlassPalette, motion: PrismGlassMotion = .standard) {
+    init(palette: GlassPalette, motion: GlassMotion = .standard) {
         self.palette = palette
         self.motion = motion
         root.masksToBounds = true
-        root.name = "prismGlass"
-        for layer in [base, lights, veil, sheen, grainGrid] as [CALayer] {
+        root.name = "glass"
+        for layer in [limit, glow, veil, sheen, grainGrid] as [CALayer] {
             root.addSublayer(layer)
         }
         orbLayers = motion.orbs.map { _ in
@@ -48,18 +53,18 @@ final class PrismGlassLayerTree {
             orb.endPoint = CGPoint(x: 1, y: 1)
             return orb
         }
-        orbLayers.forEach(lights.addSublayer)
+        orbLayers.forEach(glow.addSublayer)
         for ring in [arcHalation, arcSpectrum] {
             ring.type = .radial
             ring.startPoint = CGPoint(x: 0.5, y: 0.5)
             ring.endPoint = CGPoint(x: 1, y: 1)
-            lights.addSublayer(ring)
+            glow.addSublayer(ring)
         }
         // The sheen falls from the top-leading corner; the layer is not flipped, so y = 1 is the top.
         sheen.startPoint = CGPoint(x: 0, y: 1)
         sheen.endPoint = CGPoint(x: 0.55, y: 0.35)
 
-        grainTile.contents = PrismGlassGrain.makeTile()
+        grainTile.contents = GlassGrain.makeTile()
         grainTile.contentsScale = 1
         grainTile.magnificationFilter = .linear
         grainRow.addSublayer(grainTile)
@@ -73,13 +78,13 @@ final class PrismGlassLayerTree {
 
     // MARK: - Appearance
 
-    func apply(palette: PrismGlassPalette) {
+    func apply(palette: GlassPalette) {
         guard palette != self.palette else { return }
         self.palette = palette
         withoutImplicitAnimations(applyColors)
     }
 
-    /// Reduce Transparency: the veil becomes solid and hides the light and the grain.
+    /// Reduce Transparency: the veil becomes solid and hides the glow and the grain.
     func setOpaque(_ isOpaque: Bool) {
         guard isOpaque != self.isOpaque else { return }
         self.isOpaque = isOpaque
@@ -87,14 +92,26 @@ final class PrismGlassLayerTree {
     }
 
     private func applyColors() {
-        base.colors = [palette.baseTop.cgColor, palette.baseBottom.cgColor]
-        base.startPoint = CGPoint(x: 0.5, y: 1)
-        base.endPoint = CGPoint(x: 0.5, y: 0)
-        for (layer, orb) in zip(orbLayers, palette.orbs) {
+        if let light = palette.glow {
+            applyGlowColors(light)
+        }
+        let limitGray = palette.blurLimit
+        limit.backgroundColor = GlassRGBA(red: limitGray, green: limitGray, blue: limitGray).cgColor
+        limit.compositingFilter = Self.limitBlendMode(for: palette.variant)
+        // Under the solid veil nothing shows through to limit.
+        limit.isHidden = isOpaque
+        veil.backgroundColor = palette.veil.withAlpha(isOpaque ? 1 : palette.veil.alpha).cgColor
+        sheen.colors = [palette.sheen.cgColor, palette.sheen.withAlpha(0).cgColor]
+        glow.isHidden = isOpaque || palette.glow == nil
+        grainGrid.opacity = isOpaque ? 0 : Float(palette.grainOpacity)
+    }
+
+    private func applyGlowColors(_ light: GlassPalette.Glow) {
+        for (layer, orb) in zip(orbLayers, light.orbs) {
             let color = orb.color
-            let fringe = palette.orbHalation
-            // A brighter core blooms into the hue, which fades through a warm fringe.
-            let core = PrismGlassRGBA(red: 1, green: 1, blue: 1, alpha: palette.orbCore).composited(over: color)
+            let fringe = light.orbHalation
+            // A brighter core blooms into the hue, which fades through the halation fringe.
+            let core = GlassRGBA(red: 1, green: 1, blue: 1, alpha: light.orbCore).composited(over: color)
             layer.colors = [
                 core.cgColor,
                 color.cgColor,
@@ -104,20 +121,16 @@ final class PrismGlassLayerTree {
             ]
             layer.locations = [0, 0.16, 0.42, 0.72, 1]
         }
-        applyRingColors()
-        veil.backgroundColor = palette.veil.withAlpha(isOpaque ? 1 : palette.veil.alpha).cgColor
-        sheen.colors = [palette.sheen.cgColor, palette.sheen.withAlpha(0).cgColor]
-        lights.isHidden = isOpaque
-        grainGrid.opacity = isOpaque ? 0 : Float(palette.grainOpacity)
+        applyRingColors(light)
     }
 
-    private func applyRingColors() {
-        let halation: PrismGlassRGBA = palette.arcHalation
+    private func applyRingColors(_ light: GlassPalette.Glow) {
+        let halation: GlassRGBA = light.arcHalation
         let inner: Double = motion.arc.halation.lowerBound
         let outer: Double = motion.arc.halation.upperBound
         let middle: Double = (inner + outer) / 2
-        let halfway: PrismGlassRGBA = halation.withAlpha(halation.alpha * 0.55)
-        let haloColors: [PrismGlassRGBA] = [
+        let halfway: GlassRGBA = halation.withAlpha(halation.alpha * 0.55)
+        let haloColors: [GlassRGBA] = [
             halation.withAlpha(0), halation.withAlpha(0), halfway, halation, halfway, halation.withAlpha(0),
         ]
         let haloLocations: [Double] = [0, inner, (inner + middle) / 2, middle, (middle + outer) / 2, outer]
@@ -125,17 +138,17 @@ final class PrismGlassLayerTree {
         arcHalation.locations = haloLocations.map { NSNumber(value: $0) }
 
         let band = motion.arc.spectrum
-        let step = (band.upperBound - band.lowerBound) / Double(palette.spectrum.count + 1)
-        let clear = palette.spectrum.first?.withAlpha(0) ?? PrismGlassRGBA(red: 0, green: 0, blue: 0, alpha: 0)
+        let step = (band.upperBound - band.lowerBound) / Double(light.spectrum.count + 1)
+        let clear = light.spectrum.first?.withAlpha(0) ?? GlassRGBA(red: 0, green: 0, blue: 0, alpha: 0)
         var colors = [clear.cgColor, clear.cgColor]
         var locations = [0, band.lowerBound]
-        for (index, color) in palette.spectrum.enumerated() {
+        for (index, color) in light.spectrum.enumerated() {
             // Feather the outermost bands so the arc has no edge.
-            let isEdge = index == 0 || index == palette.spectrum.count - 1
+            let isEdge = index == 0 || index == light.spectrum.count - 1
             colors.append(color.withAlpha(color.alpha * (isEdge ? 0.5 : 1)).cgColor)
             locations.append(band.lowerBound + step * Double(index + 1))
         }
-        colors.append((palette.spectrum.last ?? clear).withAlpha(0).cgColor)
+        colors.append((light.spectrum.last ?? clear).withAlpha(0).cgColor)
         locations.append(band.upperBound)
         arcSpectrum.colors = colors
         arcSpectrum.locations = locations.map { NSNumber(value: $0) }
@@ -148,7 +161,7 @@ final class PrismGlassLayerTree {
         self.bounds = bounds
         withoutImplicitAnimations {
             root.contentsScale = contentsScale
-            for layer in [base, lights, veil, sheen, grainGrid] as [CALayer] {
+            for layer in [limit, glow, veil, sheen, grainGrid] as [CALayer] {
                 layer.frame = bounds
                 layer.contentsScale = contentsScale
             }
@@ -171,7 +184,7 @@ final class PrismGlassLayerTree {
 
     private func layoutGrain(in bounds: CGRect) {
         // One tile pixel per point; the replicators repeat the tile across the backdrop.
-        let tile = CGFloat(PrismGlassGrain.tileSize)
+        let tile = CGFloat(GlassGrain.tileSize)
         grainTile.frame = CGRect(x: 0, y: 0, width: tile, height: tile)
         grainRow.frame = CGRect(x: 0, y: 0, width: bounds.width, height: tile)
         grainRow.instanceCount = max(1, Int((bounds.width / tile).rounded(.up)))
@@ -286,5 +299,17 @@ final class PrismGlassLayerTree {
         CATransaction.setDisableActions(true)
         body()
         CATransaction.commit()
+    }
+}
+
+extension GlassLayerTree {
+    /// The window server's blend mode that keeps the lighter (light glass) or darker (dark
+    /// glass) of the limit and what lies beneath it; the system material bounds its own tone
+    /// layer with the same two.
+    static func limitBlendMode(for variant: GlassPalette.Variant) -> String {
+        switch variant {
+        case .light: "lightenBlendMode"
+        case .dark: "darkenBlendMode"
+        }
     }
 }

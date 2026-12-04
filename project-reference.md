@@ -806,7 +806,8 @@ attempt without a Decision Log entry.
 
 ## 11. Theming & Settings
 
-- **Editor themes:** three built-ins (`standard`, `graphite`, `prism-glass`) plus imported color themes.
+- **Editor themes:** five built-ins (`standard`, `graphite`, and the glass themes `glacier-glass`,
+  `dusk-glass`, `frosted-glass`) plus imported color themes.
   Settings › Editor imports a JSON file (`NSOpenPanel`) and copies the validated bytes
   into the sandbox container at `Application Support/Plainsong/Themes/<id>.json`. No
   bookmark is kept. Re-importing an id asks before replacing that copy. Reveal in Finder
@@ -825,16 +826,23 @@ attempt without a Decision Log entry.
   CSS, and Mermaid colors from tokens stay deferred. The design is
   `docs/custom-themes-design.md`; preview tokens in the same file are validated and
   stored but not applied until the `setThemeTokens` bridge.
-- **Prism Glass** (`prism-glass`): frosted glass with film grain over slowly drifting
-  prismatic light (`docs/decisions/2026-12-04-prism-glass-theme.md`). Its syntax theme has
-  a clear background; `PlainsongPreferences.themeBackdrop` puts EditorKit's
-  `PrismGlassBackdropView` behind the whole document column and under the toolbar. The
-  light moves through repeating Core Animation animations the window server runs (no
-  main-thread work per frame, 10 fps preferred) and holds its frame while the app is
-  inactive or the window is hidden. Reduce Motion shows a still frame, Reduce
-  Transparency a solid veil without light or grain, and Increase Contrast no backdrop
-  with the standard colors. Every text color keeps 4.5:1 against the rendered backdrop
-  (`PrismGlassContrastTests`); a palette change must keep that test passing.
+- **Glass themes** (Glacier Glass, Dusk Glass, Frosted Glass;
+  `docs/decisions/2026-12-04-glass-themes.md`): frosted glass with film grain over a blur
+  of what is behind the window (`NSVisualEffectView`, `.behindWindow`, `.hudWindow`,
+  always active). Glacier adds slowly drifting cool light under the glass, Dusk warm light,
+  Frosted none. Their syntax themes have a clear background;
+  `PlainsongPreferences.themeBackdrop` puts EditorKit's `GlassBackdropView` behind the whole
+  document column and under the toolbar, and switching between glass themes recolors it
+  in place. A blur limit layer (a gray composited with the window server's darken or
+  lighten blend, as the material bounds its own tone) clips what shows through to at most
+  0.28 gray in dark glass and at least 0.75 in light glass, so the text stays readable
+  over any window or wallpaper. The light moves through repeating Core Animation
+  animations the window server runs (no main-thread work per frame, 10 fps preferred) and
+  holds its frame while the app is inactive or the window is hidden. Reduce Motion shows a
+  still frame, Reduce Transparency a solid veil without blur, light or grain, and Increase
+  Contrast no backdrop with the standard colors. Every text color keeps 4.5:1 against the
+  rendered glass over anything the limit lets through (`GlassContrastTests`); a palette
+  or limit change must keep that test passing.
 - **App appearance:** System / Light / Dark (`AppAppearance`, default System).
   `AppAppearanceController` sets `NSApp.appearance` (nil, `.aqua`, `.darkAqua`) when the
   scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
@@ -846,12 +854,12 @@ attempt without a Decision Log entry.
 - **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired
   with the editor settings bridge. Automatic (stored as `system`) follows the app
   appearance; export freezes it from `NSApp.effectiveAppearance`. User CSS overrides are
-  deferred until a separate sanitizer/design exists. While the editor theme shows a
-  backdrop, the live preview is sent the theme `prism-glass` instead
-  (`livePreviewTheme`): a transparent page in the editor's colors that follows the
-  appearance. A macOS `WKWebView` paints its own base background (white, or `#1e1e1e`
-  under a dark `color-scheme`) behind every page and has no public switch for it, so
-  PreviewKit turns it off for that theme alone through WebKit's `drawsBackground` key,
+  deferred until a separate sanitizer/design exists. While a glass theme shows its
+  backdrop, the live preview is sent that theme's id instead (`livePreviewTheme`): a
+  transparent page in the editor's colors that follows the appearance. A macOS
+  `WKWebView` paints its own base background (white, or `#1e1e1e` under a dark
+  `color-scheme`) behind every page and has no public switch for it, so PreviewKit turns
+  it off for those themes alone through WebKit's `drawsBackground` key,
   after checking WebKit still answers it (`PreviewPlatform.setDrawsBaseBackground`).
   Without the key the page stays opaque and readable. Export and Print keep reading the
   Preview setting.

@@ -20,7 +20,7 @@ This draft proposes shipping (1) and keeping (2) deferred behind its own gate.
 
 | Surface | Where | Today |
 |---|---|---|
-| Editor theme choice | `MarkdownEditorTheme` (`standard`, `graphite`, and since 2026-12-04 `prism-glass`) in `Packages/EditorKit/Sources/EditorKit/MarkdownSyntaxTheme.swift`; persisted by `PlainsongPreferences` (`Keys.editorTheme`) | enum, three cases; Prism Glass adds a backdrop (`docs/decisions/2026-12-04-prism-glass-theme.md`) |
+| Editor theme choice | `MarkdownEditorTheme` (`standard`, `graphite`, and since 2026-12-04 the glass themes `glacier-glass`, `dusk-glass`, `frosted-glass`) in `Packages/EditorKit/Sources/EditorKit/MarkdownSyntaxTheme.swift`; persisted by `PlainsongPreferences` (`Keys.editorTheme`) | enum, five cases; the glass themes add a backdrop (`docs/decisions/2026-12-04-glass-themes.md`) |
 | Editor colors | `MarkdownSyntaxTheme`: 14 `NSColor` slots (text, muted, heading, link, code, code background, frontmatter + background, list marker, five TSX slots) | dynamic system colors |
 | Editor chrome colors | text view background, selection, caret, gutter | system colors, not in the theme |
 | Preview theme | `PlainsongPreferences.PreviewTheme` (`system`/`light`/`dark`) → `setTheme` bridge message (`SetThemePayload{theme, allowRemoteImages}`) → `:root[data-theme]` in `preview-src/src/styles/base.css` | three fixed palettes |

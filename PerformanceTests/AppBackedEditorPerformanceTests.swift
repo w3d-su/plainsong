@@ -170,9 +170,10 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
         assertFrameBudget(ordinaryLatency, label: "custom selection ordinary insertion")
     }
 
-    /// Prism Glass types over its moving backdrop with a clear editor background. The same
-    /// insertions without the theme are printed beside it as a same-run baseline.
-    func testHostedPrismGlassThemeTypingStaysUnderFrameBudget() async throws {
+    /// Glacier Glass, the glass theme with the most layers (blur, limit and moving light),
+    /// types over its backdrop with a clear editor background. The same insertions without
+    /// the theme are printed beside it as a same-run baseline.
+    func testHostedGlassThemeTypingStaysUnderFrameBudget() async throws {
         let source = try Self.fixtureText("Fixtures/large-1mb.md")
         XCTAssertGreaterThanOrEqual(source.utf8.count, 1_048_576)
         var standard: [Double] = []
@@ -180,7 +181,7 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
         for round in 0 ..< 2 {
             // Alternate the order so neither theme always types into the warmer process.
             for usesGlass in round == 0 ? [false, true] : [true, false] {
-                let latencies = try await ordinaryInsertionLatencies(in: source, prismGlass: usesGlass)
+                let latencies = try await ordinaryInsertionLatencies(in: source, glass: usesGlass)
                 if usesGlass {
                     glass += latencies
                 } else {
@@ -189,28 +190,28 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
             }
         }
         print(String(
-            format: "THEME PERF hosted 1 MiB ordinary: standard %@ ms; prism-glass %@ ms",
+            format: "THEME PERF hosted 1 MiB ordinary: standard %@ ms; glacier-glass %@ ms",
             standard.map { String(format: "%.3f", $0) }.joined(separator: " "),
             glass.map { String(format: "%.3f", $0) }.joined(separator: " ")
         ))
         for (index, latency) in glass.enumerated() {
-            assertFrameBudget(latency, label: "prism glass ordinary insertion \(index + 1)")
+            assertFrameBudget(latency, label: "glacier glass ordinary insertion \(index + 1)")
         }
     }
 
-    private func ordinaryInsertionLatencies(in source: String, prismGlass: Bool) async throws -> [Double] {
+    private func ordinaryInsertionLatencies(in source: String, glass: Bool) async throws -> [Double] {
         let appFixture = try await makeAppFixture(
             source: source,
-            directoryPrefix: "AppBackedPrismGlassTyping",
+            directoryPrefix: "AppBackedGlassThemeTyping",
             fileName: "large.md",
-            syntaxTheme: prismGlass ? .prismGlass : nil,
-            backdrop: prismGlass ? .prismGlass(.init()) : .none
+            syntaxTheme: glass ? .glass(.glacier) : nil,
+            backdrop: glass ? .glass(.glacier, .init()) : .none
         )
         defer { tearDownAppFixture(appFixture) }
         let fixture = appFixture.editor
-        let backdrop = prismGlass ? prismGlassBackdrop(in: fixture.hostingView) : nil
-        if prismGlass {
-            let backdrop = try XCTUnwrap(backdrop, "the light is behind the editor")
+        let backdrop = glass ? glassBackdrop(in: fixture.hostingView) : nil
+        if glass {
+            let backdrop = try XCTUnwrap(backdrop, "the glass is behind the editor")
             // A test host in the background holds the light; type while it moves, the worst case.
             backdrop.keepsMovingForTesting = true
             XCTAssertTrue(backdrop.isMoving)
@@ -232,12 +233,12 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
         return latencies
     }
 
-    private func prismGlassBackdrop(in view: NSView) -> PrismGlassBackdropView? {
-        if let backdrop = view as? PrismGlassBackdropView {
+    private func glassBackdrop(in view: NSView) -> GlassBackdropView? {
+        if let backdrop = view as? GlassBackdropView {
             return backdrop
         }
         for subview in view.subviews {
-            if let backdrop = prismGlassBackdrop(in: subview) {
+            if let backdrop = glassBackdrop(in: subview) {
                 return backdrop
             }
         }

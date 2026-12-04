@@ -1,23 +1,37 @@
 import AppKit
 
-/// The decorative backdrop of the Prism Glass editor theme: slowly moving prismatic light
-/// under frosted glass with film grain. The App places it behind the editor and the
+/// The backdrop of the glass editor themes: the system material blurring whatever is behind
+/// the window, under frosted glass with a sheen and film grain, and for Glacier and Dusk
+/// slowly moving colored light between the two. The App places it behind the editor and the
 /// preview, which both draw with transparent backgrounds over it.
 ///
-/// It hosts `PrismGlassLayerTree`, whose animations run in the window server. The view
-/// takes no clicks, is not an accessibility element, and moves only while its app is
-/// active and its window is visible; otherwise it holds the current frame.
+/// The blur is an `NSVisualEffectView` the window server composites from what lies behind
+/// the window; the light, veil, sheen and grain are `GlassLayerTree`, whose animations the
+/// window server runs as well. The view takes no clicks, is not an accessibility element,
+/// and its light moves only while its app is active and its window is visible; otherwise it
+/// holds the current frame.
 @MainActor
-public final class PrismGlassBackdropView: NSView {
+public final class GlassBackdropView: NSView {
     public struct Style: Equatable, Sendable {
-        /// The lights move. Off under Reduce Motion.
+        /// The light moves. Off under Reduce Motion.
         public var animates: Bool
-        /// Solid glass with no light or grain behind the text, for Reduce Transparency.
+        /// Solid glass with no blur, light or grain behind the text, for Reduce Transparency.
         public var isOpaque: Bool
 
         public init(animates: Bool = true, isOpaque: Bool = false) {
             self.animates = animates
             self.isOpaque = isOpaque
+        }
+    }
+
+    /// The material under the glass. It follows the appearance, as every semantic material does.
+    static let material = NSVisualEffectView.Material.hudWindow
+
+    public var theme: GlassTheme {
+        didSet {
+            guard theme != oldValue else { return }
+            applyPalette()
+            updateAnimation()
         }
     }
 
@@ -28,17 +42,27 @@ public final class PrismGlassBackdropView: NSView {
         }
     }
 
-    let tree: PrismGlassLayerTree
+    let blur = NSVisualEffectView()
+    let tree: GlassLayerTree
+    private let glassView = NSView()
     private weak var observedWindow: NSWindow?
 
-    public init(style: Style = Style()) {
+    public init(theme: GlassTheme, style: Style = Style()) {
+        self.theme = theme
         self.style = style
-        tree = PrismGlassLayerTree(palette: .light)
+        tree = GlassLayerTree(palette: .palette(for: theme, variant: .light))
         super.init(frame: .zero)
-        // Layer-hosting: AppKit leaves the tree alone and never asks this view to draw.
-        layer = tree.root
         wantsLayer = true
-        applyAppearance()
+        blur.blendingMode = .behindWindow
+        blur.material = Self.material
+        // Blur while the window is inactive too, so the glass does not turn gray behind another app.
+        blur.state = .active
+        // Layer-hosting: AppKit leaves the tree alone and never asks the view to draw.
+        glassView.layer = tree.root
+        glassView.wantsLayer = true
+        addSubview(blur)
+        addSubview(glassView)
+        applyPalette()
         applyStyle()
     }
 
@@ -47,23 +71,23 @@ public final class PrismGlassBackdropView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// The lights are moving now: animated, and not held because the app or window is away.
+    /// The light is moving now: animated, and not held because the app or window is away.
     public var isMoving: Bool {
         tree.hasAnimations && !tree.isPaused
     }
 
-    public var paletteVariant: PrismGlassPalette.Variant {
+    public var paletteVariant: GlassPalette.Variant {
         tree.palette.variant
     }
 
-    /// Keeps the lights moving while the app is inactive or the window hidden. Typing
+    /// Keeps the light moving while the app is inactive or the window hidden. Typing
     /// performance tests time keystrokes over moving light in a test host that is never the
     /// active app, where the window's own notifications would otherwise hold it still.
     var keepsMovingForTesting = false {
         didSet { updateMotion() }
     }
 
-    /// Whether the lights should move: only while someone is likely to be looking.
+    /// Whether the light should move: only while someone is likely to be looking.
     public nonisolated static func shouldMove(appIsActive: Bool, windowIsVisible: Bool) -> Bool {
         appIsActive && windowIsVisible
     }
@@ -76,24 +100,28 @@ public final class PrismGlassBackdropView: NSView {
         false
     }
 
+    override public func accessibilityChildren() -> [Any]? {
+        []
+    }
+
     override public func layout() {
         super.layout()
-        layoutTree()
+        layoutLayers()
     }
 
     override public func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        layoutTree()
+        layoutLayers()
     }
 
     override public func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        layoutTree()
+        layoutLayers()
     }
 
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
+        applyPalette()
     }
 
     override public func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -105,21 +133,30 @@ public final class PrismGlassBackdropView: NSView {
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         observeWindow()
-        layoutTree()
+        layoutLayers()
         updateMotion()
     }
 
-    private func layoutTree() {
+    private func layoutLayers() {
+        blur.frame = bounds
+        glassView.frame = bounds
         tree.layout(bounds: bounds, contentsScale: window?.backingScaleFactor ?? 2)
     }
 
-    private func applyAppearance() {
-        tree.apply(palette: .palette(for: PrismGlassPalette.Variant(appearance: effectiveAppearance)))
+    private func applyPalette() {
+        tree.apply(palette: .palette(for: theme, variant: GlassPalette.Variant(appearance: effectiveAppearance)))
     }
 
     private func applyStyle() {
         tree.setOpaque(style.isOpaque)
-        tree.setAnimated(style.animates && !style.isOpaque)
+        // The solid veil covers it anyway; hidden, the window server skips the blur.
+        blur.isHidden = style.isOpaque
+        updateAnimation()
+    }
+
+    /// Only a theme with light has anything to move.
+    private func updateAnimation() {
+        tree.setAnimated(style.animates && !style.isOpaque && tree.palette.glow != nil)
         updateMotion()
     }
 

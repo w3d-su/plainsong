@@ -1,13 +1,13 @@
 import CoreGraphics
 
-/// Where the Prism Glass lights sit and how slowly they move. Shared by both palettes.
+/// Where the glass themes' light sits and how slowly it moves. Shared by every palette with a glow.
 ///
 /// Geometry is relative to the backdrop, so a resize rescales it without restarting the
 /// animations: positions are unit coordinates (origin top-leading, y down), sizes are
 /// fractions of the backdrop's longer side, and drift moves a layer's anchor point, which
 /// is measured in the layer's own (already relative) size. Every leg lasts tens of
 /// seconds and eases in and out, so the light breathes rather than moves.
-public struct PrismGlassMotion: Equatable, Sendable {
+public struct GlassMotion: Equatable, Sendable {
     public struct Orb: Equatable, Sendable {
         /// Center in unit coordinates, origin top-leading.
         public var center: CGPoint
@@ -45,15 +45,16 @@ public struct PrismGlassMotion: Equatable, Sendable {
 
     public var orbs: [Orb]
     public var arc: Arc
-    /// Frames per second the backdrop asks for while it moves. Motion this slow and soft
-    /// needs no more, and a lower rate keeps the window server's work small.
+    /// Frames per second the backdrop asks Core Animation for while it moves; light this soft
+    /// needs no more. Over the blur, halving the rate did not measurably lower the window
+    /// server's work (`docs/perf/2026-12-04-glass-theme-backdrop.md`).
     public var minimumFrameRate: Float
     public var maximumFrameRate: Float
     public var preferredFrameRate: Float
 }
 
-public extension PrismGlassMotion {
-    static let standard = PrismGlassMotion(
+public extension GlassMotion {
+    static let standard = GlassMotion(
         orbs: [
             Orb(
                 center: CGPoint(x: 0.16, y: 0.18),
@@ -104,8 +105,9 @@ public extension PrismGlassMotion {
             breathe: 0.7 ... 1,
             breatheDuration: 18.5
         ),
-        // The light moves a few points a second at most, so a frame every 0.1 s steps it by
-        // less than a pixel; each frame recomposites the whole window, glass included.
+        // The largest orb moves up to about 34 pt a second in a 1280 pt window, but the light
+        // is so soft that a frame every 0.1 s changes a pixel by at most about one level in
+        // 8 bits (a third of one in light glass).
         minimumFrameRate: 6,
         maximumFrameRate: 12,
         preferredFrameRate: 10

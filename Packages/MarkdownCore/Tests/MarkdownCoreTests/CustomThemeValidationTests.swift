@@ -125,7 +125,7 @@ final class CustomThemeValidationTests: XCTestCase {
 
     /// Every built-in theme's id, so an imported file cannot shadow one.
     private func reservedIdentifierRejections() -> [Rejection] {
-        ["standard", "graphite", "prism-glass"].map { id in
+        ["standard", "graphite", "glacier-glass", "dusk-glass", "frosted-glass"].map { id in
             Rejection(label: "\(id) id", payload: base(id: id), expected: .reservedIdentifier(id))
         }
     }
