@@ -57,6 +57,10 @@ class PackageWorkspaceBuildTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, f"{command[0]} accepted the broken {name}")
                 self.assertRegex(result.stdout, rf"(?m)^.*\berror: [^\n]*{diagnostic}\b")
             source.write_text("let answer = 42\n")
+            # xcodebuild stops at the first error and cancels the tasks still running, so the
+            # failed build can leave PublicKit half built. Xcode 16 then fails the next build in
+            # that DerivedData ("unable to open dependencies file"). CI's build starts empty.
+            env["PACKAGE_TEST_OUTPUT"] = str(root / "passing")
             result = subprocess.run(shared, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             self.assertEqual(result.returncode, 0, result.stdout)
 
