@@ -231,6 +231,9 @@ jobs:
       - name: Test packages and sandbox probes
         run: make run-package-tests TEST_PACKAGES_JOBS=3
 
+      - name: Verify shared builds compile internal and executable targets
+        run: python3 Scripts/ci/test-package-workspace-build.py -v
+
       # The iOS runners' provenance, admission and archive-selection logic.
       # ios.yml runs only on a schedule and by hand, so a pull request tests it here.
       - name: Test iOS tooling

@@ -16,12 +16,29 @@ DERIVED = OUTPUT / "DerivedData"
 PRODUCTS = DERIVED / "Build/Products"
 DESTINATION = f"platform=macOS,arch={platform.machine()}"
 SCHEME = "AllPackages"
+TEST_ENVIRONMENT_KEYS = (
+    "CI", "GITHUB_ACTIONS", "SYNTAX_CAPTURE_BASELINE",
+    "PLAINSONG_RUN_ACTUAL_IME",
+    "PLAINSONG_RUN_EXPORT_DISK_IMAGE_PROBE",
+    "PLAINSONG_RUN_GUTTER_PROBE", "PLAINSONG_GUTTER_PROBE_ROUNDS", "PLAINSONG_GUTTER_PROBE_POSITION",
+    "PLAINSONG_RUN_HIGHLIGHT_CONTENTION_PROBE",
+    "PLAINSONG_RUN_PREVIEW_DISPATCH_PROBE",
+    "PLAINSONG_RUN_PREVIEW_FOOTPRINT_PROBE",
+    "PLAINSONG_RUN_WYSIWYG_CLICK_PROBE", "PLAINSONG_WYSIWYG_CLICK_PROBE_ROUNDS",
+)
 
 
 def write_if_changed(path, contents):
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists() or path.read_bytes() != contents:
         path.write_bytes(contents)
+
+
+def add_build_entry(entries, relative, name, buildable_name):
+    entry = ET.SubElement(entries, "BuildActionEntry", buildForTesting="YES", buildForRunning="NO",
+                          buildForProfiling="NO", buildForAnalyzing="NO", buildForArchiving="NO")
+    return ET.SubElement(entry, "BuildableReference", BuildableIdentifier="primary", BlueprintIdentifier=name,
+                         BuildableName=buildable_name, BlueprintName=name, ReferencedContainer=f"container:{relative}")
 
 
 def prepare(packages):
@@ -31,6 +48,7 @@ def prepare(packages):
     entries = ET.SubElement(build_action, "BuildActionEntries")
     tests = ET.SubElement(ET.SubElement(scheme, "TestAction", buildConfiguration="Debug"), "Testables")
     inventory = {}
+    shadowed_targets = []
     owners = set()
     pins = {}
     for package in packages:
@@ -38,18 +56,27 @@ def prepare(packages):
         relative = os.path.relpath(directory, OUTPUT)
         ET.SubElement(workspace, "FileRef", location=f"group:{relative}")
         manifest = json.loads(subprocess.check_output(["swift", "package", "--package-path", directory, "dump-package"]))
-        targets = [target["name"] for target in manifest["targets"] if target["type"] == "test"]
-        if not targets or owners.intersection(targets):
-            raise ValueError(f"Missing or ambiguous test targets for {package}: {targets}")
-        inventory[package] = targets
-        owners.update(targets)
-        for target in targets:
-            entry = ET.SubElement(entries, "BuildActionEntry", buildForTesting="YES", buildForRunning="NO",
-                                  buildForProfiling="NO", buildForAnalyzing="NO", buildForArchiving="NO")
+        test_targets = [target["name"] for target in manifest["targets"] if target["type"] == "test"]
+        if not test_targets or owners.intersection(test_targets):
+            raise ValueError(f"Missing or ambiguous test targets for {package}: {test_targets}")
+        inventory[package] = test_targets
+        owners.update(test_targets)
+        product_names = {product["name"] for product in manifest["products"]}
+        product_targets = set()
+        for product in manifest["products"]:
+            add_build_entry(entries, relative, product["name"], product["name"])
+            product_targets.update(product["targets"])
+        for target in manifest["targets"]:
+            name = target["name"]
+            if target["type"] in ("regular", "executable") and name not in product_targets:
+                if name in product_names:
+                    shadowed_targets.append((package, name))
+                else:
+                    add_build_entry(entries, relative, name, name)
+        for name in test_targets:
+            reference = add_build_entry(entries, relative, name, f"{name}.xctest")
             test = ET.SubElement(tests, "TestableReference", skipped="NO")
-            for reference in (entry, test):
-                ET.SubElement(reference, "BuildableReference", BuildableIdentifier="primary", BlueprintIdentifier=target,
-                              BuildableName=f"{target}.xctest", BlueprintName=target, ReferencedContainer=f"container:{relative}")
+            ET.SubElement(test, "BuildableReference", reference.attrib)
         lock = directory / "Package.resolved"
         package_pins = json.loads(lock.read_bytes())["pins"] if lock.exists() else []
         for pin in package_pins:
@@ -60,11 +87,15 @@ def prepare(packages):
     shared = WORKSPACE / "xcshareddata"
     write_if_changed(shared / "xcschemes" / f"{SCHEME}.xcscheme", ET.tostring(scheme))
     write_if_changed(shared / "swiftpm/Package.resolved", json.dumps({"version": 2, "pins": list(pins.values())}).encode())
-    return inventory
+    return inventory, shadowed_targets
 
 
 def build(packages):
-    inventory = prepare(packages)
+    inventory, shadowed_targets = prepare(packages)
+    for package, name in shadowed_targets:
+        subprocess.run(["swift", "build", "--package-path", ROOT / "Packages" / package,
+                        "--scratch-path", OUTPUT / "swiftpm" / package, "--force-resolved-versions",
+                        "--target", name], check=True)
     subprocess.run(["xcodebuild", "-workspace", WORKSPACE, "-scheme", SCHEME, "-destination", DESTINATION,
                     "-derivedDataPath", DERIVED, "-onlyUsePackageVersionsFromResolvedFile",
                     "COMPILER_INDEX_STORE_ENABLE=NO", "build-for-testing"], check=True)
@@ -87,7 +118,7 @@ def test(package, case=None):
     targets = inventory["packages"][package]
     selection = [f"-only-testing:{target}" + (f"/{case}" if case else "") for target in targets]
     env = os.environ.copy()
-    for key in ("CI", "GITHUB_ACTIONS"):
+    for key in TEST_ENVIRONMENT_KEYS:
         if key in env:
             env[f"TEST_RUNNER_{key}"] = env[key]
     subprocess.run(["xcodebuild", "-xctestrun", inventory["plan"], "-destination", DESTINATION,

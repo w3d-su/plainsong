@@ -10,12 +10,19 @@ and `agent.md` are build or test inputs.
 
 The packages job previously compiled `MarkdownCore` separately under all six
 packages. `make test-packages SHARED_PACKAGE_BUILD=1` creates a disposable Xcode
-workspace from the original packages. Each package's manifest supplies its test
-targets. Their committed lockfiles supply the external revisions. Conflicting
-pins, ambiguous targets, a missing test binary or a mismatch with the generated
-`.xctestrun` fail the build. The scheme builds the entire graph once. Existing
-lanes each select their own targets with `test-without-building`, and each
-package has its own results directory. Both signed probes link the same products.
+workspace from the original packages. Each manifest supplies its declared products
+and test targets. The scheme also builds regular and executable targets outside
+those products, including private modules with no consumers and implicit CLI products.
+If an unrelated product and an internal target share a name, Xcode resolves the
+scheme entry to the product. SwiftPM builds that individual target by name.
+The macOS packages job checks these cases with real compiler errors, then rebuilds
+each corrected fixture. The packages' committed lockfiles supply the external
+revisions. Conflicting pins, ambiguous test targets, a missing test binary or a
+mismatch with the generated `.xctestrun` fail the build. Existing
+lanes each select their own test targets with `test-without-building`, and each
+package has its own results directory. The runner forwards the package tests'
+opt-in diagnostics and measurement parameters into XCTest. Both signed probes
+link the same products.
 The WorkspaceKit lane covers the export probe's filtered XCTest prerequisite.
 Running the export probe independently still executes its filtered tests.
 

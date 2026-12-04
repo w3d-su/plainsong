@@ -1109,8 +1109,11 @@ make format           # swiftformat . && swiftlint --fix
 - The preview CI job verifies every pinned acceptance resource against the committed
   bytes before installing preview dependencies. Regenerated resources must update
   `IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt` in the same PR.
-- CI sets `SHARED_PACKAGE_BUILD=1` to build all six packages' test targets in one
-  Xcode workspace. Three lanes run the resulting bundles with `test-without-building`.
+- CI sets `SHARED_PACKAGE_BUILD=1` to build all six packages' declared products,
+  regular targets, executable targets and tests in one Xcode workspace. If an
+  unrelated product shadows a target name, SwiftPM builds that target separately.
+  Three lanes run the resulting bundles with `test-without-building`. Package
+  diagnostics accept the same opt-in variables and measurement parameters as standalone `swift test`.
   Both signed probes link the workspace products. Running WorkspaceKit in a lane
   satisfies the export probe's filtered XCTest prerequisite. `PACKAGE_TEST_OUTPUT`
   selects an alternate build directory, e.g. under `/private/tmp`.
