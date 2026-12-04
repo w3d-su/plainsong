@@ -8,14 +8,16 @@
 > already exist. It does not replace those gate documents; each row points at the source
 > of truth.
 
-Baseline: macOS `v0.1.0-alpha.5` (build 189, `a210f85`, published 2026-10-28) is an
-unsigned public alpha. Since then `main` has added Windows PRs B2 (#224), C (#230),
-D1-0 (#236), and D1a (#238); workspace SVG in the preview (#229); editor color theme
-import (#234); the block on every remote preview load while Allow Remote Images is off
-(#233, which closed R23); and Sparkle 2, off by default (#232, #235). No published build
-contains any of them. iOS has a production composition candidate on `main`
-(`docs/ios/integration-ledger.md`, 2026-10-26), to which #228 added source chrome, folder
-search, Replace All, and HTML/PDF export and print. iOS has no published build.
+Baseline, as of the 2026-11-10 refresh: macOS `v0.1.0-alpha.5` (build 189, `a210f85`,
+published 2026-10-28) is an unsigned public alpha. Since then `main` has added Windows
+PRs B2 (#224), C (#230), D1-0 (#236), and D1a (#238); workspace SVG in the preview
+(#229); editor color theme import (#234); the block on every remote preview load while
+Allow Remote Images is off (#233, which closed R23); and Sparkle 2, off by default (#232,
+#235). No published build contained any of them then; `v0.9.0-beta.1` (build 226,
+`1d8449f8`, published 2026-11-14) has them all, with updates on. iOS has a production
+composition candidate on `main` (`docs/ios/integration-ledger.md`, 2026-10-26), to which
+#228 added source chrome, folder search, Replace All, and HTML/PDF export and print. iOS
+has no published build.
 
 Tiers used below:
 
@@ -31,7 +33,7 @@ Tiers used below:
 | V2 | Is multi-window (Windows PR C–G) in macOS 1.0? | **Decided 2026-11-10: yes, through D2**; native tabs (F), restoration (E) and residency (G) are Should | Without D2 a user cannot work in a second window: New Window is not offered, and a second scene refuses file and root opens and closes itself (agent.md §5). D2 is draft #246 |
 | V3 | WYSIWYG at 1.0? | **Decided 2026-11-11: promoted.** WYSIWYG leaves Experimental for 1.0 through #213: on by default and a stop in the layout cycle, not the first-launch layout, with the Settings switch kept as the kill switch | The owner chose promotion over shipping it Experimental and off by default (the draft default). The decision sets the target; it does not close the gate. #213 still merges only after the `docs/wysiwyg-release-checklist.md` §D.4 gate: the owner's Zhuyin and pointer dogfood, since the last real IME runs predate STTextView 2.4.1 (R9), and a Decision Log entry |
 | V4 | Distribution channel | **Decided 2026-11-10: unsigned direct DMG** (ad-hoc signature, README Gatekeeper bypass on first install). The Apple Developer Program membership is not planned in the short term; Developer ID signing, notarization and a Mac App Store build wait for it | agent.md §15 locks direct distribution first. The draft default was a signed, notarized DMG |
-| V5 | Updates | **Decided 2026-11-10: in-app updates are Must.** Sparkle 2 is integrated and off (U1, #232); turning it on needs U2 and U3 (`docs/auto-update-plan.md` §4). With V4 this means updating unsigned builds (U-D2) | An owner-run probe on 2026-11-10 updated an unsigned build with no second Gatekeeper prompt (`docs/auto-update-plan.md` §5). U-D4–U-D7 were adopted the same day (U-D6 reverses the 2026-07-02 no-secrets rule). README keeps "no auto-update" until U3 |
+| V5 | Updates | **Decided 2026-11-10: in-app updates are Must.** Sparkle 2 is integrated and off (U1, #232); turning it on needs U2 and U3 (`docs/auto-update-plan.md` §4). With V4 this means updating unsigned builds (U-D2) | An owner-run probe on 2026-11-10 updated an unsigned build with no second Gatekeeper prompt (`docs/auto-update-plan.md` §5). U-D4–U-D7 were adopted the same day (U-D6 reverses the 2026-07-02 no-secrets rule). #262 (2026-11-12) replaced the README's "no auto-update" with a description of in-app updates |
 | V6 | Version and channel naming | **Decided 2026-11-10: `1.0.0`**, with `0.9.x` betas before it; all unsigned, per V4 | `MARKETING_VERSION` is still `0.1.0` (release plan P0.5) |
 
 ## 2. macOS 1.0
@@ -44,10 +46,10 @@ Tiers used below:
 | Export acceptance | HTML/PDF/Print shipped (PR F #138, PR G #147). E3 kitchen-sink output, E5 shared snapshot and the E9 regression bullet are checked (2026-11-17). The owner closed E9 typing isolation on 2026-11-28 with an exception for PDF's failed G2 first-keystroke clause. First-keystroke latency after idle remains open under §12. Remaining export checks include E6 fresh-panel URL and leaf-grant owner smoke, E7 PDF panel defaults, the real HTML panel, PDF failure/Print cancel feedback and keyboard/VoiceOver owner smoke, and E9 keyboard-only HTML and PDF/Print accessibility. | `docs/export-gates.md` §8 |
 | R17 sidebar stability | macOS 15 exact-head CI and owner macOS 27 F9/WS4A UI re-verification | `docs/risk-register.md` R17 |
 | Release §12 budgets | Re-run all budgets on the Release configuration at the 1.0 candidate commit; new `docs/perf/` entry | `agent.md` §12, release plan P5 |
-| In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. Open: U3's end-to-end gates U-G4–U-G8 on unsigned builds, starting with the first tagged release | `docs/auto-update-plan.md` §4, §5 |
+| In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. `0.9.0-beta.1` (2026-11-14) is the first tagged release with updates on. On 2026-12-02, against a local HTTPS feed, U-G4, U-G6 and U-G7 passed, U-G5 passed in part, and U-G8's RSS cost was measured (+2.6 MB, 156 MB against the 400 MB budget). The no-window defect at Sparkle's second-launch prompt that the run found (`0.9.0-beta.1` has it too) is fixed on `main` (#328). Open: U-G5's warm-session recovery copy, U-G8's app-backed typing and the owner's decision on its RSS cost, then the real-feed pass on unsigned builds from `0.9.0-beta.1` to `0.9.0-beta.2`. U-G9 needs a signed build and is Deferred with Developer ID signing (V4) | `docs/auto-update-plan.md` §4, §5 |
 | Clean-machine install | The unsigned release DMG on a second Mac, through the documented Gatekeeper bypass: workspace, edit/save, offline preview | release plan P5 |
 | WYSIWYG promotion (V3) | Owner dogfood and actual-IME sign-off on a build of #213 (its ten-item checklist; IME and pointer are blocking), then fill #213's decision entry and the §D.4 evidence line and merge it | `docs/wysiwyg-release-checklist.md` §D.4, draft #213 |
-| Docs | README: refresh Known limitations and replace "no auto-update"; keep the bypass instructions while builds are unsigned; Traditional Chinese README in sync | `README.md` |
+| Docs | README: refresh Known limitations for 1.0 (both READMEs already describe in-app updates, #262); keep the bypass instructions while builds are unsigned; Traditional Chinese README in sync | `README.md` |
 
 ### Should
 
@@ -71,7 +73,8 @@ Tiers used below:
   (`docs/svg-preview-design.md`).
 - Single-file sibling images without a folder grant.
 - Developer ID signing, notarization and stapling (release plan P1/P2), and a Mac App
-  Store build: all wait for the Apple Developer Program membership (V4).
+  Store build: all wait for the Apple Developer Program membership (V4). So does U-G9,
+  the update pass with signed builds (`docs/auto-update-plan.md` §5).
 
 ## 3. iOS 1.0
 
@@ -109,8 +112,10 @@ items need the owner with physical hardware.
 1. Owner runs the Zhuyin and pointer dogfood on #213 (V3 is decided: promote);
    #213 merges when it passes.
 2. Owner smoke for D2 (#246), then merge it. C, D1-0 and D1a–D1c are already merged.
-3. First `0.9.0` beta with updates on (U2 and U2b are merged; the key and secret exist)
-   → U3 against the real feed.
+3. `0.9.0-beta.1`, the first beta with updates on, shipped on 2026-11-14, and U3's local
+   run on 2026-12-02 passed U-G4, U-G6 and U-G7; #328 fixed the second-launch no-window
+   defect it found. Next: the open parts of U-G5 and U-G8, then `0.9.0-beta.2` → U3
+   against the real feed.
 4. Close the export E-gates, R17 and the Release-configuration budget run in parallel;
    `0.9.x` betas as they land.
 5. Should items (F, then E after WD5, G after WD6's residency half) as time allows; cut
@@ -126,7 +131,11 @@ items need the owner with physical hardware.
 - [ ] Unsigned DMG built by release CI (V4).
 - [ ] Windows PR C, D1a–D1c, and D2 merged with their named gates (all but D2, #246, are
   merged).
-- [ ] In-app updates on: U2 merged and U-G4–U-G8 checked.
+- [ ] In-app updates on: U2 merged, U-G4–U-G8 checked, the second-launch no-window defect
+  fixed, and the real-feed pass on unsigned builds done (`docs/auto-update-plan.md` §4).
+  U2 is merged, and #328 fixed the no-window defect. Against a local HTTPS feed on
+  2026-12-02, U-G4, U-G6 and U-G7 passed, U-G5 passed in part, and U-G8's RSS cost was
+  measured.
 - [ ] Remaining `docs/export-gates.md` boxes checked or moved to Deferred by the owner.
 - [ ] R17 re-verification done. (R21's accepted residual is already recorded: #231,
   2026-10-29.)
