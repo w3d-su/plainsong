@@ -1,0 +1,47 @@
+{
+  "baseline": "14e1b24a91b933360b354d4158bd7b5c5a1d0648",
+  "registration_sha256": "dbe89d31115aada644a5cc1ee95da81d4ebbf457378cbf5dfaf8ed5e000aa7cb",
+  "receipts_sha256": "4c3aef4d1c4bac948f6264fd2237f3c99933797ae35420b0bc5b7c2154d54d12",
+  "files": 961,
+  "roles": {
+    "executable rule": 32,
+    "instruction": 2,
+    "fixture": 22,
+    "legal": 5,
+    "reader documentation": 3,
+    "specification": 36,
+    "tool input": 5,
+    "agent handoff": 15,
+    "decision record": 129,
+    "evidence": 174,
+    "artifact": 538
+  },
+  "baseline_bytes": 9964846,
+  "first_request_prompt_tokens": {
+    "C": 3694,
+    "B": 3740,
+    "A": 38466
+  },
+  "claims": {
+    "R": {
+      "retained": 6114,
+      "removed": 490,
+      "partly edited": 24
+    },
+    "M": {
+      "retained": 7462,
+      "removed": 2172,
+      "partly edited": 32
+    },
+    "J": {
+      "retained": 2697,
+      "removed": 252,
+      "partly edited": 6
+    },
+    "E": {
+      "removed": 815,
+      "retained": 11518,
+      "partly edited": 32
+    }
+  }
+}

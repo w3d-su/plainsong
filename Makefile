@@ -1,4 +1,4 @@
-# Plainsong build entry points (agent.md §15).
+# Plainsong build entry points.
 # Requires: Xcode 16+, Homebrew. Run `make bootstrap` once after cloning.
 
 XCODE_RESULT_BUNDLE ?=
@@ -166,6 +166,8 @@ ifneq ($(words $(laned_tooling)),1)
 endif
 
 test-packages-tooling:
+	bash Scripts/check-source-boundaries.sh --self-test
+	bash Scripts/check-source-boundaries.sh
 	$(MAKE) test-f2-tooling
 	python3 Scripts/test-preview-webview-layering.py
 	python3 Scripts/test-run-test-lanes.py

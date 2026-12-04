@@ -9,7 +9,7 @@
 > kill-switch fallback, single-file mode, and stable/default promotion remain unchanged.
 
 Created 2026-07-06 after the link-folding sub-gate completed (PRs #65/#67/#68).
-See `agent.md` §13, `docs/wysiwyg-release-checklist.md` §A/§E, and the 2026-06-26
+See `14e1b24a:agent.md` §13, `docs/wysiwyg-release-checklist.md` §A/§E, and the 2026-06-26
 zero-width-projection Decision Log entry.
 
 ## 1. Scope

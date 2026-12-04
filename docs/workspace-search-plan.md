@@ -28,7 +28,7 @@
 > WS2 alone was package and AppState orchestration only (not user-facing). WS3 owns sidebar
 > chrome, navigation integration, and user-visible search.
 
-Created 2026-07-10. This is a Phase 3 candidate from `agent.md` section 14. It does not
+Created 2026-07-10. This is a Phase 3 candidate from `14e1b24a:agent.md` section 14. It does not
 change the accepted M0-M5 or Experimental WYSIWYG status.
 
 ## 1. Outcome
@@ -134,31 +134,9 @@ coalesced progress, and one terminal event. More precisely, a successful request
 events. Invalid requests produce one validation event. Cancellation is silent and may
 produce only a prefix of the valid-request bound.
 
-## 3. Current Repository Constraints
+## 3. Workspace search constraints
 
-- `WorkspaceDirectoryScanner.snapshot(root:)` scans off the main actor, classifies
-  workspace entries, and checks cancellation during enumeration. AppState retains the raw
-  snapshot plus a monotonic workspace generation; root and generation checks reject a
-  cancelled or stale scan before it can apply state.
-- The scanner skips hidden entries and package descendants but does not process
-  `.gitignore`, `.ignore`, or common generated/vendor directories such as `node_modules`.
-- `WorkspaceRootContainment` remains the shared symlink-resolving containment boundary for
-  completion, assets, and initial workspace-search candidate canonicalization. Search then
-  binds the canonical lexical path to the request's immutable no-follow filesystem authority.
-- `DocumentSession` owns canonical in-memory text, while `AppState.sessionCache` retains up
-  to eight warm sessions keyed by the contained, symlink-resolved physical target URL.
-  WorkspaceKit must receive immutable overlays rather than reading main-actor sessions
-  directly.
-- `WorkspaceSidebar` is a fixed-width view inside an `HStack`. Risk R17 prohibits casually
-  restoring the `NavigationSplitView` path that previously caused an AppKit constraint
-  loop. Search should keep the stable shell and may increase the fixed width from 220 to
-  roughly 280 points if needed.
-- `MarkdownEditorView` keeps its selection as private state. The existing
-  `EditorScrollProxy.scrollToLine(_:)` cannot select an exact match and can target the old
-  text view during a cross-file switch. A document-aware, tokenized navigation request is
-  required.
-- The current CI job does not install ripgrep. `make test` already runs all four SwiftPM
-  packages, hosted App tests, PerformanceTests, and preview tests on macOS.
+The [search authority tests](../Packages/WorkspaceKit/Tests/WorkspaceKitTests/WorkspaceSearchRootAuthorityTests.swift) exercise root changes. [Ignore and containment tests](../Packages/WorkspaceKit/Tests/WorkspaceKitTests/WorkspaceSearchIgnoreAndContainmentTests.swift) specify which candidates reach the scanner. Sidebar changes must account for the AppKit constraint loop recorded as R17 in the [risk register](risk-register.md).
 
 ## 4. Architecture
 
@@ -186,23 +164,7 @@ STTextView. App must not import STTextView types.
 
 ### 4.1 MarkdownCore model
 
-The exact names may follow Swift API Design Guidelines, but the model needs equivalent
-capabilities:
-
-```swift
-public struct TextSearchQuery: Sendable, Equatable {
-    public let pattern: String
-    public let caseSensitivity: TextSearchCaseSensitivity
-    public let wholeWord: Bool
-}
-
-public struct TextSearchMatch: Sendable, Equatable {
-    public let range: NSRange
-    public let line: Int
-    public let preview: String
-    public let previewMatchRange: NSRange
-}
-```
+[TextSearchQuery and TextSearchMatch](../Packages/MarkdownCore/Sources/MarkdownCore/TextSearch.swift) define the shared model.
 
 The engine should scan forward without rescanning the complete source prefix for every
 match. Snippet clipping must retain the full match, prefer grapheme-safe cut points, and
@@ -988,7 +950,7 @@ either win or fail closed without replay. Bare non-empty UI text that never ran 
   The 2026-09-18 pass recorded the click→selection/scroll and off-main reader/matcher gates.
   The 2026-10-24 close-out records the serialized `make test` with `PlainsongUITests`, the
   owner's physical ⇧⌘F confirmation and re-run, and the hidden-sidebar ⇧⌘F behavior in the
-  Decision Log (`docs/decisions/2026-10-24-*.md`), the matrix, R20, and `agent.md` §5.
+  Decision Log (`docs/decisions/2026-10-24-*.md`), the matrix, R20, and `14e1b24a:agent.md` §5.
 
 ## 6. CI Validation Matrix
 
@@ -1088,106 +1050,3 @@ test support it without composing two partial workflows.
   including the Files sidebar XCUITests (`testFilesSingleClicksKeepSelectionAndEditorInSync`,
   `testFilesFilenameDragStillMovesIntoAFolder`) and the source-only, preview and WYSIWYG suites
   in `PlainsongTests` and the packages. `Command-F` is tracked in `docs/editor-find-gates.md`.
-
-## 8. WS1 Implementation Prompt
-
-Copy the following prompt into a fresh implementation task for the first work package:
-
-```text
-You are working in `/Users/davis._.su/Documents/blogeditor`.
-
-Implement the first review-sized change for Phase 3 Workspace Search: the pure
-MarkdownCore text-search engine.
-
-Before editing:
-1. Read `agent.md` completely.
-2. Inspect the current MarkdownCore APIs, UTF-16 `NSRange` conventions, and test style.
-3. Run `git status` and preserve all existing user changes. Do not reset, commit, or push.
-4. Never edit the generated `.xcodeproj`.
-
-Scope this change strictly to:
-- `Packages/MarkdownCore/Sources/MarkdownCore`
-- `Packages/MarkdownCore/Tests/MarkdownCoreTests`
-- one concise `docs/decision-log.md` entry if needed to record the adopted architecture
-
-Do not modify WorkspaceKit, App, EditorKit, the sidebar, or CI in this change.
-
-Goal:
-Add an in-process Swift literal-search core that a later WorkspaceKit search service can
-call. Do not launch or depend on an external `rg` executable, and do not add a dependency.
-
-Provide public Sendable and Equatable APIs equivalent to:
-- `TextSearchQuery`
-  - `pattern: String`
-  - case sensitivity with `smart`, `sensitive`, and `insensitive` modes
-  - `wholeWord: Bool`
-- `TextSearchMatch`
-  - the match's UTF-16 `NSRange` in the source
-  - a one-based line number
-  - bounded preview/snippet text
-  - the match's UTF-16 highlight range inside that preview
-- `TextSearchEngine.matches(in:query:limit:)`
-
-You may refine the exact names to follow Swift API Design Guidelines, but do not remove
-any of those capabilities.
-
-Required semantics:
-- This PR implements literal search only. Do not implement regex.
-- An empty pattern, a pattern containing a newline, or a non-positive limit returns no
-  matches.
-- A pattern longer than `TextSearchEngine.maximumPatternUTF16Length` returns no matches;
-  the later App layer must surface that named limit as query validation.
-- Return non-overlapping matches from left to right.
-- Smart case is case-sensitive when the query contains a cased uppercase character and
-  case-insensitive otherwise.
-- Whole-word mode treats Unicode letters, Unicode numbers, and underscore as word
-  characters, and uses ICU word segmentation at edges that touch Han, kana, Thai, Lao,
-  Khmer or Myanmar text.
-- Handle LF, CRLF, empty lines, and a final line without a newline.
-- All source and preview ranges use UTF-16 `NSRange` so they can be passed directly to
-  the existing STTextView-based editor.
-- Snippet clipping must preserve the complete match, prefer grapheme boundaries, enforce
-  the named UTF-16 context cap, and return a valid preview highlight range after
-  leading/trailing ellipses are added. If the match occupies only part of a source grapheme
-  and reaching that grapheme's boundary would exceed the per-side cap, use the documented
-  exact-match boundary fallback on that side instead of an unbounded preview.
-- Keep the implementation near O(source length + matches). Do not rescan the complete
-  source prefix for every result merely to calculate a line number.
-- Keep the API synchronous and pure. MarkdownCore must not create detached tasks or
-  import AppKit/SwiftUI.
-
-Tests must cover at least:
-1. Basic literal matching across lines and multiple matches on one line.
-2. Smart, sensitive, and insensitive case modes.
-3. Whole-word and substring matching.
-4. CJK, emoji, and combining marks with exact UTF-16 ranges.
-5. LF, CRLF, empty lines, and no trailing newline with exact one-based line numbers.
-6. Leading and trailing snippet truncation with correct preview highlight ranges.
-7. Empty patterns, newline-containing patterns, and zero/negative limits.
-8. Regex metacharacters treated as ordinary characters in literal mode.
-9. A large synthetic document with a match near the end, guarding against an obvious
-   quadratic implementation. Do not depend on repository fixtures because this SwiftPM
-   test target does not declare them as resources.
-
-Documentation:
-- If the architecture is adopted in this change, add a concise Decision Log entry saying
-  that Phase 3 workspace search uses an in-process Swift core instead of an external
-  ripgrep process, for App Sandbox compatibility, deterministic CI, and no executable
-  dependency.
-- Do not claim that Workspace Search is complete; this change is only the MarkdownCore
-  matcher.
-
-Verification:
-1. `cd Packages/MarkdownCore && swift test`
-2. Return to the repository root and run `make lint`
-3. Run `make test`
-4. Run `git diff --check`
-
-When finished, report:
-- files changed;
-- the final public API and precise search semantics;
-- test and lint results;
-- any incomplete requirement or deliberate deviation.
-
-Implement and verify the change now; do not stop after producing another plan.
-```

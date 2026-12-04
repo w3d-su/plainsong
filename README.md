@@ -65,14 +65,9 @@ Signed + notarized builds arrive when the release plan's P1/P2 resume
 
 ## Development
 
-Everything an agent or human needs to work on this codebase lives in
-[`agent.md`](agent.md) — architecture, layering rules, milestone roadmap, and the
-[Decision Log](docs/decision-log.md) (linked from §18). Read `agent.md` before writing code.
-
-Useful planning and handoff docs:
+Build and test targets live in the [Makefile](Makefile). The [decision records](docs/decisions/) explain architectural choices.
 
 - [`docs/m5-plan.md`](docs/m5-plan.md) — M5 acceptance history and Phase 2 entry sequence.
-- [`docs/codex-handoff.md`](docs/codex-handoff.md) — Codex-ready goal/subagent prompts.
 - [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) — milestone gates and evidence.
 - [`docs/risk-register.md`](docs/risk-register.md) — current risks and mitigations.
 - [`docs/wysiwyg-design.md`](docs/wysiwyg-design.md) — approved Phase 2 WYSIWYG spike design.

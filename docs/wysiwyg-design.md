@@ -144,36 +144,6 @@ next valid work item is a narrow production PR for an inline-first fold/reveal e
 non-user-facing development plumbing. Full user-facing WYSIWYG mode remains blocked until the
 production mechanism reruns these gates and passes.
 
-## 9. Codex-ready next goal
-
-```text
-Goal: Phase 2 Spike A/B/C — prove WYSIWYG fold/reveal safety before production implementation.
-
-Read first:
-- agent.md §13 and §17
-- docs/wysiwyg-design.md
-- Packages/EditorKit/Sources/EditorKit/MarkdownEditorView.swift
-- Packages/EditorKit/Sources/EditorKit/MarkdownTextView.swift
-- Packages/EditorKit/Sources/EditorKit/MarkdownTextViewCoordinator.swift
-- Packages/EditorKit/Sources/EditorKit/MarkdownSyntaxParser.swift
-- Packages/EditorKit/Tests/EditorKitTests
-
-Constraints:
-- Do not ship production WYSIWYG UI in this PR.
-- Do not mutate source text for presentation.
-- Do not affect source-only or source+preview modes.
-- Keep folding visible-range first.
-- IME marked text correctness is non-negotiable.
-
-Deliverables:
-- A prototype fold/reveal range model for heading + emphasis + inline code.
-- Spike A results for Zhuyin/Pinyin marked text.
-- Spike B results for undo/redo.
-- Spike C results for selection/copy across folded bold/link ranges.
-- Tests or clearly documented manual evidence.
-- A go/no-go recommendation for production Phase 2 v1 implementation.
-```
-
 ## 10. Spike A/B/C/D result — 2026-06-26
 
 **Recommendation: GO for the next production PR, limited to an inline-first fold/reveal engine.** The
@@ -307,7 +277,7 @@ code, and list/quote marker styling.
 
 - Issue #37 is closed as completed by PR #38. The remaining work is tracked as follow-up native
   interaction gates, not as unfinished production-core scope.
-- `docs/codex-handoff.md` now marks PR #36 spikes and PR #38 production dev hook complete, with native
+- `14e1b24a:docs/codex-handoff.md` now marks PR #36 spikes and PR #38 production dev hook complete, with native
   interaction gates as the active Phase 2 goal.
 
 ### Native selection/caret evidence

@@ -1,6 +1,6 @@
 # M5 Stabilization Plan & Phase 2 Entry
 
-> Historical plan for M5 (MDX + polish, `agent.md` §14) and the current Phase 2 entry
+> Historical plan for M5 (MDX + polish, `14e1b24a:agent.md` §14) and the current Phase 2 entry
 > sequence. Status snapshot: **2026-06-26**.
 
 ## Current snapshot
@@ -26,7 +26,7 @@ WYSIWYG implementation.
 | Slice 2 — TSX highlighting | Vendored TSX grammar and MDX ESM/JSX injection highlighting | ✅ Merged PR #10 | Known multiline JSX limitation remains acceptable for M5 |
 | Slice 4 — App icon/accent | App icon, accent color, deterministic generator | ✅ Merged PR #11 | First-pass art; final brand sign-off remains subjective |
 | Slice 5 — Performance pass | Fixtures, PerformanceTests target, perf log, preview update optimization | ✅ Merged PR #15 | Infrastructure plus follow-up gates accepted |
-| Settings + themes | Settings panes and live editor/preview theme preferences from `agent.md` §11 | ✅ Merged PR #26; issue #16 closed | Custom JSON/user CSS are deferred by Decision Log |
+| Settings + themes | Settings panes and live editor/preview theme preferences from `14e1b24a:agent.md` §11 | ✅ Merged PR #26; issue #16 closed | Custom JSON/user CSS are deferred by Decision Log |
 | Security hardening | MDX sanitizer tightening, asset size/type guards, large image copy behavior | ✅ Merged PR #24 + PR #27 follow-up; issue #17 closed | No inline `style`, script-like elements dropped before sanitize, raster assets only up to 10 MiB, SVG/path rejected |
 | Final editor-input acceptance | Broken-MDX edit/recovery, MDX completion popup tag-context pass, and fenced-code completion suppression | ✅ PR #32 + PR #33 | M5 accepted after PR #33 |
 | Phase 2 design gate | WYSIWYG scope, open decisions, and spike plan | ✅ This PR | Spikes may begin; implementation remains blocked until spikes pass |
@@ -63,15 +63,6 @@ WYSIWYG implementation.
 - **Tables, Mermaid, math, images, and real MDX rendering stay deferred.** They should not block the inline-first core.
 - **The PR #30 workspace shell uses `HStack` intentionally.** Restoring adjustable/native sidebar behavior is post-M5 polish, not Phase 2 WYSIWYG scope.
 - **Public release hardening remains separate.** License, signing, hardened runtime, notarization, and release packaging are not solved by Phase 2.
-
-## Codex dispatch map
-
-Use `docs/codex-handoff.md` as the copy/paste source for Codex prompts.
-
-| Goal | Branch suggestion | Output |
-|---|---|---|
-| Phase 2 spikes | `phase2-wysiwyg-spikes` | Spike A/B/C evidence and go/no-go recommendation |
-| Phase 2 v1 implementation | blocked until spikes pass | Inline-first WYSIWYG production implementation |
 
 ## Beyond the design gate
 

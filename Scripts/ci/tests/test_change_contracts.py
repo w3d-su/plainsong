@@ -1,0 +1,44 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+
+spec = importlib.util.spec_from_file_location("change_contracts", Path(__file__).resolve().parents[1] / "change_contracts.py")
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
+
+
+def errors(before, after):
+    paths = before.keys() | after.keys()
+    return policy.violations(lambda path: before.get(path, ""), lambda path: after.get(path, ""),
+                             after.keys() - before.keys(), {p for p in paths if before.get(p) != after.get(p)})
+
+
+class ChangeContractsTests(unittest.TestCase):
+    def test_bridge_requires_both_endpoints_and_monotonic_version(self):
+        before = {policy.SWIFT: "public static let protocolVersion = 8\n",
+                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\n"}
+        self.assertTrue(errors(before, {**before, policy.SWIFT: before[policy.SWIFT] + "enum Change {}"}))
+        after = {key: text.replace("8", "9") for key, text in before.items()}
+        self.assertFalse(errors(before, after))
+        self.assertTrue(errors(before, {**after, policy.TYPESCRIPT: before[policy.TYPESCRIPT]}))
+
+    def test_existing_dependencies_and_changes_without_new_entries(self):
+        before = {"preview-src/package.json": '{"devDependencies":{"vitest":"1"}}'}
+        self.assertFalse(errors(before, {"preview-src/package.json": '{"devDependencies":{"vitest":"2"}}'}))
+        after = {**before, "Packages/EditorKit/Package.resolved": '{"pins":[{"identity":"new-lib"}]}'}
+        self.assertTrue(errors(before, after))
+        self.assertFalse(errors(before, {**after, "docs/decisions/2026-01-01-new-lib.md": "# Why"}))
+        manifest = '    .package(\n        url: "https://example.org/lib.git", exact: "1")'
+        self.assertTrue(errors({}, {"Packages/Core/Package.swift": manifest}))
+        self.assertFalse(errors({"Packages/Core/Package.swift": manifest},
+                                {"Packages/Core/Package.swift": manifest.replace('"1"', '"2"')}))
+
+    def test_archives_and_generated_projects(self):
+        for path, text in [("docs/decision-log.md", "| 2026-01-01 | new |"),
+                           ("docs/perf-log.md", "## New measurement"),
+                           ("App.xcodeproj/project.pbxproj", "data"),
+                           ("docs/perf/undated.md", "measurement")]:
+            with self.subTest(path=path):
+                self.assertTrue(errors({}, {path: text}))
+        self.assertFalse(errors({"docs/perf-log.md": "## Results"}, {"docs/perf-log.md": "## Corrected results"}))
