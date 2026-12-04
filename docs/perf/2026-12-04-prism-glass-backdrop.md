@@ -40,7 +40,9 @@ light moves a few points a second, so a frame every tenth of a second steps it b
 a pixel) but is too noisy to compare with the table.
 
 The app's own share is the result that bears on typing: the animations are committed once
-and interpolated b## Typing
+and interpolated by the window server, so the main thread does nothing per frame.
+
+## Typing
 
 `PerformanceTests/AppBackedEditorPerformanceTests/testHostedPrismGlassThemeTypingStaysUnderFrameBudget`
 mounts the 1 MiB fixture in the hosted editor twice per theme, alternating the order
