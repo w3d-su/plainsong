@@ -22,6 +22,12 @@ After observing A/B/C, we [registered a separate acceptance rule](focused-regist
 
 This prospective follow-up used the same task and the already observed A median as its comparator. It supports the deployed root pointer for this release task. It supplies no independent evidence for deleting other documents or for using this pointer on unrelated release tasks. The machine-readable policy remains available to normal release tooling.
 
+### Final binding root
+
+After review, the root was extended to **315 bytes** to make the project reference and its collaboration rules binding. The release document also reinstated the per-PR typing-regression veto. These changes were separately [registered](routing-registration.json) in `11239125` before testing, with exactly the same admission threshold as D. All three workers read the project reference and the release document. Scores were **0, 11, 12** (median **11/12**, median first request **3,981 tokens**). Both admitted policies passed all ten automatic probes. The third had the correct thresholds but omitted the required empty `where` objects for typing and highlighting. Its schema was invalid and it earned zero.
+
+The final root **missed** the prospective requirement that all three artifacts be valid. Its binding governance and human release criteria remain in force under the registered fallback. The [scorecard](routing-scorecard.json), [transcripts and judgments](routing-replicates.tar.gz) and [receipt hashes](routing-receipt-hashes.json) include the zero. A tooling regression covers both an incomplete metric set and an absent workload selector. The earlier 12/12/12 result belongs to the 164-byte version.
+
 ## Workspace identifier optimization
 
 Loading the full root increased the first model request by 34,772 tokens. The larger conditions missed the registered two-point promotion margin on this task.
@@ -67,7 +73,7 @@ The public trial covers tracked text. The originating checkout also has 49 priva
 | Windows own distinct state while the app shares per-file authority. | [Window partition tests](../../../AppTests/WindowStatePartitionAppTests.swift) enumerate and check the actual fields. The domain specification also records ownership rationale. |
 | Authorized edits, workspace search and document Find or Replace conform to their typed APIs. | Updated domain documents link to the [iOS authorization tests](../../../Packages/EditorKitIOS/Tests/EditorKitIOSTests/IOSAuthorizedEditTests.swift), [search types](../../../Packages/MarkdownCore/Sources/MarkdownCore/TextSearch.swift), [Find lifecycle tests](../../../Packages/EditorKit/Tests/EditorKitTests/EditorFindControllerLifecycleTests.swift) and [Replace fence tests](../../../AppTests/EditorReplaceHostedFenceGateTests.swift). |
 
-Codex and Claude share the 164-byte root. A symlink preserves the original filename used by the project generator and acceptance harness. Both project READMEs link to the [project reference](../../../project-reference.md), which preserves the original architecture, collaboration decisions and historical procedures outside the automatic root. Handoffs with unverified requirements or judgment calls retain their contents at their existing paths with historical status. The release specification preserves the original per-PR typing-regression veto.
+Codex and Claude share the 315-byte root. A symlink preserves the original filename used by the project generator and acceptance harness. The root makes the relevant requirements in the [project reference](../../../project-reference.md) binding, including §17 for implementation work. Both project READMEs link to that reference. Handoffs with unverified requirements or judgment calls retain their contents at their existing paths with historical status. The release specification preserves the original per-PR typing-regression veto.
 
 On December 4, 2026, `gh api repos/w3d-su/plainsong/rules/branches/main` returned rules for deletion, non-fast-forward updates, pull requests, required linear history and the `build-and-test` status check. The required approval count was zero. The root reserves the merge decision for the maintainer.
 
@@ -75,7 +81,7 @@ The PR classifier fetches a full depth-two checkout so it can read both versions
 
 The first revision (`e9769f60`) removed 301,148 bytes across previously tracked narrative paths. The subsequent review restored unverified requirements. For the current disposition, `python3 Scripts/context-eval/retention.py` locates every original M and J span using its source blob and complete line range. It accepts retargeted reference names and links. The check finds **12,115 spans in their original documents and 504 in the project reference**. The only two superseded spans are the English and Chinese README directions to load the entire root before every task. Those entries now link to the full reference. **Zero unaccounted M or J spans remain.** The estimate is conditional on the original machine classification. The raw line-diff ledger still counts redirections and relocation as edits. This retention check measures text availability. Executable migration remains partial.
 
-The encoder runs had no recurring correctness or performance failure. The release runs repeatedly missed admissible measurements or returned incomplete policies. CI probes the thresholds, sources and workloads of all five maintained rules. The compact trial predates the wording correction that explicitly restores the per-PR typing-regression veto. The five sampled metric rules and the deployed root are identical to the tested versions.
+The encoder runs had no recurring correctness or performance failure. The release runs repeatedly missed admissible measurements or returned incomplete policies. CI probes the thresholds, sources and workloads of all five maintained rules. The final routing trial includes the per-PR veto and the binding root.
 
 ## Repository validation
 
@@ -85,7 +91,7 @@ The 44 CI-tooling tests, 64 iOS-tooling tests, preview typecheck, all 279 previe
 
 ## Reproduction
 
-Run `python3 Scripts/context-eval/replay_archive.py` with each of `encoder`, `release` and `focused` from the repository for an offline check. These commands hash archive members, reconstruct each registered tree and replay the recorded messages and broker results. The encoder check verifies the archived score arithmetic and judge packets. Timing samples and provider responses describe the original run. Both release checks rebuild each policy and verify the complete scorecard. The published pilot archive preserves the excluded experiment separately.
+Run `python3 Scripts/context-eval/replay_archive.py` with each of `encoder`, `release`, `focused` and `routing` from the repository for an offline check. These commands hash archive members, reconstruct each registered tree and replay the recorded messages and broker results. The encoder check verifies the archived score arithmetic and judge packets. Timing samples and provider responses describe the original run. The release checks rebuild each policy and verify each scorecard. The published pilot archive preserves the excluded experiment separately.
 
 For fresh release-policy runs, use `python3 Scripts/context-eval/release_trial.py setup "$OUTPUT"` followed by `python3 Scripts/context-eval/release_trial.py run "$OUTPUT"`. Run IDs and new model responses vary. Tree identities and archives of the same receipt bytes are reproducible. Missing submissions receive zero under the revised encoder harness. The historical encoder scorecard follows its original registration. All nine encoder workers submitted.
 

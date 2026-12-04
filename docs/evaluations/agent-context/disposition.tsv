@@ -64,7 +64,7 @@ Scripts/ios/required-named-tests.txt	24206	24206	tool input		0	0	0	0	0
 Scripts/ios/required-preview-tests.txt	8758	8758	tool input		0	0	0	0	0
 Scripts/ios/required-test-resources.txt	316	316	tool input		0	0	0	0	0
 Scripts/performance-required-resources.txt	960	960	tool input		0	0	0	0	0
-agent.md	93107	164	instruction	ABC	0	297	454	50	137
+agent.md	93107	315	instruction	ABC	0	297	454	50	137
 docs/acceptance-matrix.md	6433	6451	specification	AB	0	22	1	13	27
 docs/auto-update-plan.md	17668	17761	specification	AB	0	26	96	29	59
 docs/ci-failure-evidence-validation.md	14692	14692	specification	AB	0	31	13	8	105

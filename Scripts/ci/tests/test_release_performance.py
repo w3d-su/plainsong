@@ -11,6 +11,13 @@ from release_policy import compile_policy, probe
 
 
 class ReleasePerformanceTests(unittest.TestCase):
+    def test_incomplete_policy_cannot_close_release_gates(self):
+        policy = json.loads((ROOT / "docs/release-performance.json").read_bytes())
+        for missing in ({"typing": policy["typing"]},
+                        {**policy, "typing": {key: value for key, value in policy["typing"].items() if key != "where"}}):
+            with self.subTest(metrics=list(missing)), self.assertRaises(ValueError):
+                compile_policy(missing)
+
     def test_published_release_contract(self):
         policy = compile_policy(json.loads((ROOT / "docs/release-performance.json").read_bytes()))
         checks, observations = probe(policy)
