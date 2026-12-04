@@ -7,10 +7,19 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Scripts/context-eval"))
-from release_policy import compile_policy, probe
+from release_policy import classify, compile_policy, probe
 
 
 class ReleasePerformanceTests(unittest.TestCase):
+    def test_missing_or_malformed_measurements_leave_gate_open(self):
+        policy = compile_policy(json.loads((ROOT / "docs/release-performance.json").read_bytes()))
+        for value in (None, False, True, "", -1, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                self.assertEqual(classify(policy["typing"], "screen", {}, value), "open")
+        self.assertEqual(classify(policy["typing"], "screen", {}, 0), "pass")
+        workload = {"sessions": 8, "webViews": 2, "settled": 1}
+        self.assertEqual(classify(policy["memory"], "hostRSS", workload, 90), "open")
+
     def test_incomplete_policy_cannot_close_release_gates(self):
         policy = json.loads((ROOT / "docs/release-performance.json").read_bytes())
         for missing in ({"typing": policy["typing"]},

@@ -5,13 +5,18 @@ import gzip
 import hashlib
 import io
 import json
+from pathlib import Path
 import tarfile
+import tempfile
 
 
 @contextmanager
 def compressed(path):
-    with path.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as stream:
-        yield stream
+    with tempfile.TemporaryDirectory(dir=path.parent) as temporary:
+        staged = Path(temporary) / path.name
+        with staged.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as stream:
+            yield stream
+        staged.replace(path)
 
 
 def bundle(path, files):
@@ -35,7 +40,7 @@ def trial_files(out, release=False):
         files["release-registration.json"] = out / "release-registration.json"
     else:
         names = ["wire.json", "audit.json", "worker.json", "probes.json", "packet.json", "judge.json"]
-        files["driver-as-tested.swift"] = out / jobs[0]["id"] / "build-input/main.swift"
+        files["driver-as-tested.swift"] = out / "baseline/build-input/main.swift"
         files["baseline/probe"] = out / "baseline/probe"
     for job in jobs:
         folder = out / job["id"]

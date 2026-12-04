@@ -9,8 +9,9 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
-from trial import ROOT, SPEC, chat, parse, write_json
+from trial import ROOT, SPEC, chat, parse, unpack_inputs, write_json
 
 
 REPORT = ROOT / "docs/evaluations/agent-context"
@@ -103,8 +104,8 @@ def fenced_claims(text):
                     yield first + offset, first + offset, line.strip(), "R"
 
 
-def enumerate_inputs():
-    records = subprocess.check_output(["git", "-C", ROOT, "ls-tree", "-rlz", BASE])
+def enumerate_inputs(store):
+    records = subprocess.check_output(["git", "-C", store, "ls-tree", "-rlz", BASE])
     files, claims = [], []
     for entry in records.rstrip(b"\0").split(b"\0"):
         header, raw = entry.split(b"\t", 1)
@@ -119,10 +120,16 @@ def enumerate_inputs():
         files.append([path, int(size), kind, blob.decode()])
         if kind in DATA_ROLES:
             continue
-        data = subprocess.check_output(["git", "-C", ROOT, "cat-file", "blob", blob])
+        data = subprocess.check_output(["git", "-C", store, "cat-file", "blob", blob])
         for first, last, text, decorative in spans(data.decode()):
             claims.append({"file": path, "lines": [first, last], "text": text,
                            "class": "E" if decorative else None})
+    for path, _, kind, blob in files:
+        if kind in DATA_ROLES:
+            continue
+        text = subprocess.check_output(["git", "-C", store, "cat-file", "blob", blob]).decode()
+        for first, last, phrase, label in fenced_claims(text):
+            claims.append({"file": path, "lines": [first, last], "text": phrase, "class": label})
     return files, claims
 
 
@@ -167,13 +174,10 @@ def main():
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     args.cache.mkdir(exist_ok=True, parents=True)
-    files, claims = enumerate_inputs()
-    for path, _, kind, blob in files:
-        if kind in DATA_ROLES:
-            continue
-        text = subprocess.check_output(["git", "-C", ROOT, "cat-file", "blob", blob]).decode()
-        for first, last, phrase, label in fenced_claims(text):
-            claims.append({"file": path, "lines": [first, last], "text": phrase, "class": label})
+    with tempfile.TemporaryDirectory() as temporary:
+        store = Path(temporary)
+        unpack_inputs(store)
+        files, claims = enumerate_inputs(store)
     with (REPORT / "files.tsv").open("w") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
         writer.writerows([["path", "bytes", "role", "baseline_blob"], *files])

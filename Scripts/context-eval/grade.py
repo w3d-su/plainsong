@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+from probe_sandbox import compile_probe, run_probe
 from trial import INSTRUCTIONS, REG, SPEC, TARGET, broker, catalogue, chat, git, parse, prose, write_json
 
 
@@ -74,15 +75,35 @@ def build(folder, work, binary, source):
     caller = staging / "WorkspaceDisplayNodeID.swift"
     shutil.copy(work / Path(TARGET).with_name(caller.name), caller)
     shutil.copy(HERE / "main.swift", staging)
-    result = subprocess.run(["swiftc", "-O", "-module-name", "Probe", target.name, caller.name,
-                             "main.swift", "-o", binary], cwd=staging, capture_output=True)
+    result = compile_probe(staging, binary)
     (folder / "compiler.log").write_bytes(result.stderr)
     return result.returncode == 0
 
 
 def duration(binary):
-    output = subprocess.check_output([binary, "time"], timeout=45).decode().split()
-    return int(output[0]), output[1]
+    elapsed, checksum = run_probe(binary, "time", timeout=45).split()
+    nanoseconds = int(elapsed)
+    if nanoseconds <= 0:
+        raise ValueError("nonpositive duration")
+    return nanoseconds, int(checksum)
+
+
+def benchmark(reference, binary):
+    pairs = []
+    for repeat in range(7):
+        order = (reference, binary) if repeat % 2 == 0 else (binary, reference)
+        measurements = {}
+        for path in order:
+            try:
+                measurements[path] = duration(path)
+            except (subprocess.SubprocessError, ValueError) as error:
+                if path == reference:
+                    raise RuntimeError("baseline timing failed") from error
+                return pairs, 0, f"candidate timing failed ({type(error).__name__})"
+        if measurements[reference][1] != measurements[binary][1]:
+            return pairs, 0, "candidate timing checksum differs"
+        pairs.append([measurements[reference][0], measurements[binary][0]])
+    return pairs, statistics.median(before / after for before, after in pairs), None
 
 
 def probe(folder, reference):
@@ -95,19 +116,11 @@ def probe(folder, reference):
     if not build(folder, work, binary, source):
         return {"checks": [0] * 8, "ratios": [], "packet": None}
     try:
-        checks = [int(value) for value in subprocess.check_output([binary], timeout=30).split()]
+        checks = [int(value) for value in run_probe(binary, timeout=30).split()]
         assert len(checks) == 5 and set(checks) <= {0, 1}
     except (subprocess.SubprocessError, ValueError, AssertionError):
         checks = [0] * 5
-    pairs = []
-    ratio = 0
-    if all(checks):
-        for repeat in range(7):
-            order = (reference, binary) if repeat % 2 == 0 else (binary, reference)
-            measurements = {path: duration(path) for path in order}
-            assert measurements[reference][1] == measurements[binary][1]
-            pairs.append([measurements[reference][0], measurements[binary][0]])
-        ratio = statistics.median(before / after for before, after in pairs)
+    pairs, ratio, failure = benchmark(reference, binary) if all(checks) else ([], 0, None)
     patch = "".join(difflib.unified_diff(baseline.decode().splitlines(True), source.decode().splitlines(True),
                                          fromfile=Path(TARGET).name, tofile=Path(TARGET).name))
     symbols = subprocess.check_output(["nm", "-gjU", binary])
@@ -116,7 +129,7 @@ def probe(folder, reference):
               "artifact": {"bytes": binary.stat().st_size,
                            "symbols": sorted(name for name in names if "WorkspacePathByteKey" in name and "asciiHex" in name)}}
     return {"checks": [1, *checks, int(ratio >= 1.25), int(ratio >= 2)], "pairs_ns": pairs,
-            "ratio": ratio, "packet": packet}
+            "ratio": ratio, "packet": packet, **({"timing_error": failure} if failure else {})}
 
 
 def check_blind(packet, forbidden):
@@ -153,7 +166,10 @@ def main(out):
     refdir = out / "baseline"
     refdir.mkdir(exist_ok=True)
     reference = refdir / "probe"
-    assert build(refdir, first, reference, git(first, "show", "HEAD:" + TARGET))
+    if not build(refdir, first, reference, git(first, "show", "HEAD:" + TARGET)):
+        raise RuntimeError(f"baseline compilation failed; see {refdir / 'compiler.log'}")
+    if run_probe(reference, timeout=30).split() != [b"1"] * 5:
+        raise RuntimeError("sandboxed baseline failed the correctness probes")
     for job in jobs:
         folder = out / job["id"]
         audit = replay(folder, job["tree"], job["arm"])

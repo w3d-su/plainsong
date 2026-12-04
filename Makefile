@@ -177,6 +177,7 @@ test-packages-tooling:
 
 # Needs `make generate` first when run on its own (see test-packages).
 test-packages-sandbox:
+	python3 -B -m unittest discover -s Scripts/ci/tests -p test_probe_sandbox.py
 	Scripts/check-export-sandbox-root.sh
 	Scripts/check-single-file-save-sandbox.sh
 

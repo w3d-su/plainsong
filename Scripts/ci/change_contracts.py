@@ -10,15 +10,39 @@ import subprocess
 SWIFT = "Packages/PreviewKit/Sources/PreviewKit/BridgeMessage.swift"
 SWIFT_SCHEMAS = {SWIFT, "Packages/PreviewKit/Sources/PreviewKit/ExportBridgeMessages.swift"}
 TYPESCRIPT = "preview-src/src/bridge.ts"
+VERSION_LINES = {
+    SWIFT: re.compile(r"^\s*public static let protocolVersion\s*=\s*(\d+)\s*$", re.M),
+    TYPESCRIPT: re.compile(r"^export const PROTOCOL_VERSION\s*=\s*(\d+);\s*$", re.M),
+}
+TS_TRANSPORT_BODY = re.compile(
+    r"^(export function postBridgeMessage\([^\n()]*\): void) \{\n(?:[ \t][^{}\n]*\n|\n)*\}$", re.M)
 
 
 def version(text, language):
-    pattern = (r"^\s*public static let protocolVersion\s*=\s*(\d+)\s*$" if language == SWIFT else
-               r"^export const PROTOCOL_VERSION\s*=\s*(\d+);\s*$")
-    values = re.findall(pattern, text, re.MULTILINE)
+    values = VERSION_LINES[language].findall(text)
     if len(values) != 1:
         raise ValueError(f"{language}: expected exactly one bridge version")
     return int(values[0])
+
+
+def bridge_violations(old, new, changed):
+    native = SWIFT_SCHEMAS.intersection(changed)
+    if not native and TYPESCRIPT not in changed:
+        return []
+    swift_version = version(new(SWIFT), SWIFT)
+    ts_after = TS_TRANSPORT_BODY.sub(r"\1 {}", new(TYPESCRIPT))
+    if swift_version != version(ts_after, TYPESCRIPT):
+        return ["the Swift and TypeScript bridge versions differ"]
+    ts_before = TS_TRANSPORT_BODY.sub(r"\1 {}", old(TYPESCRIPT))
+    if not native and ts_before == ts_after:
+        return []
+    swift_line = VERSION_LINES[SWIFT]
+    swift_shape = bool(native - {SWIFT}) or swift_line.sub("", old(SWIFT)) != swift_line.sub("", new(SWIFT))
+    ts_line = VERSION_LINES[TYPESCRIPT]
+    ts_shape = ts_line.sub("", ts_before) != ts_line.sub("", ts_after)
+    if not native or TYPESCRIPT not in changed or swift_version <= version(old(SWIFT), SWIFT) or swift_shape != ts_shape:
+        return ["mirror the bridge change in Swift and TypeScript and increment the protocol version"]
+    return []
 
 
 def dependencies(path, text):
@@ -50,12 +74,7 @@ def violations(old, new, added, changed):
             introduced.update(dependencies(path, new(path)) - dependencies(path, old(path)))
     if introduced and not any(re.fullmatch(r"docs/decisions/[^/]+\.md", path) for path in added):
         errors.append(f"add a decision record for the new dependencies: {', '.join(sorted(introduced))}")
-    if (SWIFT_SCHEMAS | {TYPESCRIPT}).intersection(changed):
-        current = version(new(SWIFT), SWIFT)
-        if current != version(new(TYPESCRIPT), TYPESCRIPT):
-            errors.append("the Swift and TypeScript bridge versions differ")
-        if SWIFT_SCHEMAS.intersection(changed) and (TYPESCRIPT not in changed or current <= version(old(SWIFT), SWIFT)):
-            errors.append("mirror the Swift bridge change in TypeScript and increment the protocol version")
+    errors.extend(bridge_violations(old, new, changed))
     return errors
 
 

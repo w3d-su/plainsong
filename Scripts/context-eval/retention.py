@@ -6,8 +6,9 @@ import gzip
 import json
 from pathlib import Path
 import re
+import tempfile
 
-from trial import REG, ROOT, git
+from trial import REG, ROOT, git, unpack_inputs
 
 
 REPORT = REG.parent
@@ -22,7 +23,7 @@ def comparable(text):
     return text.replace("`agent.md`", "agent.md")
 
 
-def verify():
+def verify(store):
     with (REPORT / "files.tsv").open() as stream:
         blobs = {row["path"]: row["baseline_blob"] for row in csv.DictReader(stream, delimiter="\t")}
     claims = defaultdict(list)
@@ -35,7 +36,7 @@ def verify():
     for source, rows in claims.items():
         path = ROOT / (REFERENCE if source == "agent.md" else source)
         current = path.read_bytes() if path.is_file() else b""
-        baseline = git(ROOT, "cat-file", "blob", blobs[source])
+        baseline = git(store, "cat-file", "blob", blobs[source])
         if current == baseline:
             counts["retained"] += len(rows)
             continue
@@ -54,6 +55,9 @@ def verify():
 
 
 if __name__ == "__main__":
-    totals, gaps = verify()
+    with tempfile.TemporaryDirectory() as temporary:
+        store = Path(temporary)
+        unpack_inputs(store)
+        totals, gaps = verify(store)
     print(json.dumps({"counts": totals, "unaccounted": gaps}, indent=2))
     raise SystemExit(bool(gaps))

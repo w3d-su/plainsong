@@ -68,7 +68,7 @@ The public trial covers tracked text. The originating checkout also has 49 priva
 | Former prose rule | Executable owner or evidence |
 | --- | --- |
 | Core packages cannot import UI or higher layers. WorkspaceCore cannot import Darwin or CoreServices. Production code cannot call `DispatchQueue.global`. | [Swift syntax check](../../../Scripts/check-source-boundaries.swift) visits imports and call syntax, including inactive branches. [The CI entry point](../../../Scripts/check-source-boundaries.sh) resolves the actual SwiftPM source membership of PreviewKitContracts. |
-| Both ends of the preview protocol use the same version and message names. A Swift bridge edit requires a mirrored edit and a higher version. | [Cross-language test](../../../preview-src/test/protocol.test.ts) compares the declarations directly. [PR change checks](../../../Scripts/ci/change_contracts.py) compare the base and merge-result trees. The existing build gate rebuilds the shipped preview. |
+| Both ends of the preview protocol use the same version and message names. Changes to either bridge definition require a mirrored edit and a higher version. | [Cross-language test](../../../preview-src/test/protocol.test.ts) compares the declarations directly. [PR change checks](../../../Scripts/ci/change_contracts.py) check for edits beyond the version declaration on both sides. The existing build gate rebuilds the shipped preview. |
 | New dependencies need a decision record. Measurements and decisions use dated files instead of extending the shared archives. Xcode projects are generated. | [Change checks](../../../Scripts/ci/change_contracts.py) and [negative controls](../../../Scripts/ci/tests/test_change_contracts.py) run through CI. Humans still assess the substance of a decision or measurement. |
 | Windows own distinct state while the app shares per-file authority. | [Window partition tests](../../../AppTests/WindowStatePartitionAppTests.swift) enumerate and check the actual fields. The domain specification also records ownership rationale. |
 | Authorized edits, workspace search and document Find or Replace conform to their typed APIs. | Updated domain documents link to the [iOS authorization tests](../../../Packages/EditorKitIOS/Tests/EditorKitIOSTests/IOSAuthorizedEditTests.swift), [search types](../../../Packages/MarkdownCore/Sources/MarkdownCore/TextSearch.swift), [Find lifecycle tests](../../../Packages/EditorKit/Tests/EditorKitTests/EditorFindControllerLifecycleTests.swift) and [Replace fence tests](../../../AppTests/EditorReplaceHostedFenceGateTests.swift). |
@@ -91,11 +91,15 @@ The 44 CI-tooling tests, 64 iOS-tooling tests, preview typecheck, all 279 previe
 
 ## Reproduction
 
+The [replay inputs](replay-inputs.gitpack) contain the complete registered baseline tree and the Git objects for the two deployments’ selected files. Each trial unpacks them into an empty local Git store. A squash merge or shallow checkout can replay the recorded trees offline. To regenerate the input pack from the original trial history, run `python3 Scripts/context-eval/pack_inputs.py > "$OUTPUT/replay-inputs.gitpack"`.
+
 Run `python3 Scripts/context-eval/replay_archive.py` with each of `encoder`, `release`, `focused` and `routing` from the repository for an offline check. These commands hash archive members, reconstruct each registered tree and replay the recorded messages and broker results. The encoder check verifies the archived score arithmetic and judge packets. Timing samples and provider responses describe the original run. The release checks rebuild each policy and verify each scorecard. The published pilot archive preserves the excluded experiment separately.
 
 For fresh release-policy runs, use `python3 Scripts/context-eval/release_trial.py setup "$OUTPUT"` followed by `python3 Scripts/context-eval/release_trial.py run "$OUTPUT"`. Run IDs and new model responses vary. Tree identities and archives of the same receipt bytes are reproducible. Missing submissions receive zero under the revised encoder harness. The historical encoder scorecard follows its original registration. All nine encoder workers submitted.
 
 Use a fresh output directory outside the worktree. Model runs require the two named models at the endpoint configured for the trial, a Swift compiler and Xcode command-line tools on macOS. The checked-in receipts support inspection without another model call.
+
+Fresh encoder grading compiles the three Swift inputs in a macOS sandbox with a private writable build directory. Correctness and timing launch each binary in a read-only sandbox with an empty environment. A candidate timing failure earns zero performance points and leaves its correctness points in the scorecard. A baseline failure stops grading. Offline replay reads the archived receipts without executing their binaries.
 
 ```sh
 python3 Scripts/context-eval/trial.py setup "$OUTPUT"

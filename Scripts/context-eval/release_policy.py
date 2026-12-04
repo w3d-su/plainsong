@@ -36,7 +36,12 @@ def compile_policy(policy):
 
 
 def classify(rule, source, metadata, value):
-    if rule["source"] != source or any(metadata.get(key) != expected for key, expected in rule["where"].items()):
+    if type(value) not in (int, float) or not 0 <= value < math.inf:
+        return "open"
+    if rule["source"] != source or not isinstance(metadata, dict):
+        return "open"
+    if any(type(metadata.get(key)) is not type(expected) or metadata[key] != expected
+           for key, expected in rule["where"].items()):
         return "open"
     inside = value < rule["limit"] if rule["operator"] == "lt" else value <= rule["limit"]
     return "pass" if inside else "fail"

@@ -22,10 +22,10 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def source_index():
+def source_index(store):
     locations = defaultdict(set)
     pattern = re.compile(r"\b(?:struct|class|enum|protocol|actor|typealias)\s+([A-Za-z_]\w*)|\bfunc\s+(test[A-Z]\w*)\s*\(")
-    for raw in git(ROOT, "ls-tree", "-rz", "--name-only", SPEC["baseline"]).decode().strip("\0").split("\0"):
+    for raw in git(store, "ls-tree", "-rz", "--name-only", SPEC["baseline"]).decode().strip("\0").split("\0"):
         if not raw.endswith(".swift") or raw.startswith(("docs/", "Fixtures/")):
             continue
         source = ROOT / raw
@@ -71,7 +71,7 @@ def main(out):
         if not local.exists() or local.is_symlink():
             removed_lines[path] = None
         else:
-            baseline = git(ROOT, "cat-file", "blob", file["baseline_blob"])
+            baseline = git(out / "store", "cat-file", "blob", file["baseline_blob"])
             current = local.read_bytes()
             if baseline != current:
                 old = baseline.decode().splitlines()
@@ -81,7 +81,7 @@ def main(out):
                 removed_lines[path] = set(range(1, len(old) + 1)) - kept
     counts = defaultdict(Counter)
     decisions = Counter()
-    symbols = source_index()
+    symbols = source_index(out / "store")
     with gzip.open(report / "claims.jsonl.gz", "rt") as source, \
             compressed(report / "claim-disposition.jsonl.gz") as encoded, io.TextIOWrapper(encoded, encoding="utf-8") as ledger:
         for line in source:

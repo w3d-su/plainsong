@@ -77,13 +77,21 @@ def parse(content):
     return json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip()))
 
 
+def unpack_inputs(store):
+    subprocess.run(["git", "init", "-q", store], check=True)
+    with REG.with_name("replay-inputs.gitpack").open("rb") as pack:
+        subprocess.run(["git", "-C", store, "index-pack", "--stdin"], stdin=pack,
+                       stdout=subprocess.DEVNULL, check=True)
+    (store / ".git/shallow").write_text(SPEC["baseline"] + "\n")
+
+
 def setup(out, allocation=None, focused=None):
     out.mkdir(parents=True, exist_ok=True)
     receipt = out / "registration.json"
     with receipt.open("xb") as stream:
         stream.write(REG.read_bytes())
     store = out / "store"
-    subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(ROOT), store], check=True)
+    unpack_inputs(store)
     base = SPEC["baseline"]
     paths = git(store, "ls-tree", "-rz", "--name-only", base).decode().strip("\0").split("\0")
     jobs = []
