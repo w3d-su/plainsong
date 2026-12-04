@@ -135,12 +135,12 @@ enum GlassBackdropSampler {
         tree.root.frame = bounds
         tree.layout(bounds: bounds, contentsScale: 1)
         for (index, (layer, orb)) in zip(tree.orbLayers, tree.motion.orbs).enumerated() {
-            layer.anchorPoint = tree.anchor(orb.drift[pose.orbKeyframes[index]])
+            layer.anchorPoint = tree.motion.anchor(orb.drift[pose.orbKeyframes[index]])
             layer.opacity = Float(orb.breathe.upperBound)
         }
         let arc = tree.motion.arc
         for layer in [tree.arcHalation, tree.arcSpectrum] {
-            layer.anchorPoint = tree.anchor(arc.drift[pose.arcKeyframe])
+            layer.anchorPoint = tree.motion.anchor(arc.drift[pose.arcKeyframe])
             layer.setAffineTransform(CGAffineTransform(scaleX: pose.arcScale, y: pose.arcScale))
             layer.opacity = Float(arc.breathe.upperBound)
         }

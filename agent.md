@@ -833,8 +833,9 @@ attempt without a Decision Log entry.
   lighten blend, as the material bounds its own tone) clips what shows through to at most
   0.28 gray in dark glass and at least 0.75 in light glass, so the text stays readable
   over any window or wallpaper. The light moves through repeating Core Animation
-  animations the window server runs (no main-thread work per frame, 10 fps preferred) and
-  holds its frame while the app is inactive or the window is hidden. Reduce Motion shows a
+  animations with one discrete frame every 100 ms. Glass windows reuse the grain image
+  and standard animation definitions. The window server presents the light and holds its
+  current frame while the app is inactive or the window is hidden. Reduce Motion shows a
   still frame, Reduce Transparency a solid veil without blur, light or grain, and Increase
   Contrast no backdrop with the standard colors. Every text color keeps 4.5:1 against the
   rendered glass over anything the limit lets through (`GlassContrastTests`); a palette

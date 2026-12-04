@@ -10,7 +10,7 @@ import QuartzCore
 /// whatever shows through from behind the window to `GlassPalette.blurLimit`.
 ///
 /// Every animation is a repeating `CAAnimation` committed once, so the window server
-/// interpolates it: the app's main thread does no work per frame, and typing never waits
+/// presents its sampled frames: the app's main thread does no work per frame, and typing never waits
 /// on the backdrop. Pausing sets the root layer's speed to zero, which freezes every
 /// animation below it in place; resuming continues from that frame.
 @MainActor
@@ -18,6 +18,7 @@ final class GlassLayerTree {
     static let driftKey = "plainsong.glass.drift"
     static let breatheKey = "plainsong.glass.breathe"
     static let swellKey = "plainsong.glass.swell"
+    private static let standardAnimations = GlassMotion.standard.lightAnimations()
 
     let root = CALayer()
     let limit = CALayer()
@@ -64,7 +65,7 @@ final class GlassLayerTree {
         sheen.startPoint = CGPoint(x: 0, y: 1)
         sheen.endPoint = CGPoint(x: 0.55, y: 0.35)
 
-        grainTile.contents = GlassGrain.makeTile()
+        grainTile.contents = GlassGrain.tile
         grainTile.contentsScale = 1
         grainTile.magnificationFilter = .linear
         grainRow.addSublayer(grainTile)
@@ -201,18 +202,13 @@ final class GlassLayerTree {
     /// The composition shown without motion: every layer at its first keyframe.
     private func placeStaticFrame() {
         for (layer, orb) in zip(orbLayers, motion.orbs) {
-            layer.anchorPoint = anchor(orb.drift.first ?? .zero)
+            layer.anchorPoint = motion.anchor(orb.drift.first ?? .zero)
             layer.opacity = Float(orb.breathe.upperBound)
         }
         for layer in [arcHalation, arcSpectrum] {
-            layer.anchorPoint = anchor(motion.arc.drift.first ?? .zero)
+            layer.anchorPoint = motion.anchor(motion.arc.drift.first ?? .zero)
             layer.opacity = Float(motion.arc.breathe.upperBound)
         }
-    }
-
-    /// A drift offset (top-leading, y down) as an anchor point in the unflipped layer.
-    func anchor(_ offset: CGVector) -> CGPoint {
-        CGPoint(x: 0.5 + offset.dx, y: 0.5 - offset.dy)
     }
 
     // MARK: - Motion
@@ -230,15 +226,13 @@ final class GlassLayerTree {
             }
             return
         }
-        for (layer, orb) in zip(orbLayers, motion.orbs) {
-            layer.add(drift(orb.drift, duration: orb.driftDuration), forKey: Self.driftKey)
-            layer.add(breathe(orb.breathe, duration: orb.breatheDuration), forKey: Self.breatheKey)
-        }
-        let arc = motion.arc
-        for layer in [arcHalation, arcSpectrum] {
-            layer.add(drift(arc.drift, duration: arc.driftDuration), forKey: Self.driftKey)
-            layer.add(breathe(arc.breathe, duration: arc.breatheDuration), forKey: Self.breatheKey)
-            layer.add(swell(arc.swell, duration: arc.swellDuration), forKey: Self.swellKey)
+        let animations = motion == .standard ? Self.standardAnimations : motion.lightAnimations()
+        for (layer, light) in zip(animatedLayers, animations) {
+            layer.add(light.drift, forKey: Self.driftKey)
+            layer.add(light.breathe, forKey: Self.breatheKey)
+            if let swell = light.swell {
+                layer.add(swell, forKey: Self.swellKey)
+            }
         }
     }
 
@@ -257,41 +251,6 @@ final class GlassLayerTree {
             root.beginTime = 0
             root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - pausedAt
         }
-    }
-
-    private func drift(_ offsets: [CGVector], duration: Double) -> CAAnimation {
-        let animation = CAKeyframeAnimation(keyPath: "anchorPoint")
-        animation.values = offsets.map { NSValue(point: anchor($0)) }
-        animation.calculationMode = .cubic
-        return repeating(animation, duration: duration)
-    }
-
-    private func breathe(_ range: ClosedRange<Double>, duration: Double) -> CAAnimation {
-        let animation = CABasicAnimation(keyPath: "opacity")
-        animation.fromValue = range.upperBound
-        animation.toValue = range.lowerBound
-        return repeating(animation, duration: duration)
-    }
-
-    private func swell(_ range: ClosedRange<Double>, duration: Double) -> CAAnimation {
-        let animation = CABasicAnimation(keyPath: "transform.scale")
-        animation.fromValue = range.lowerBound
-        animation.toValue = range.upperBound
-        return repeating(animation, duration: duration)
-    }
-
-    private func repeating(_ animation: CAPropertyAnimation, duration: Double) -> CAAnimation {
-        animation.duration = duration
-        animation.autoreverses = true
-        animation.repeatCount = .infinity
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        animation.isRemovedOnCompletion = false
-        animation.preferredFrameRateRange = CAFrameRateRange(
-            minimum: motion.minimumFrameRate,
-            maximum: motion.maximumFrameRate,
-            preferred: motion.preferredFrameRate
-        )
-        return animation
     }
 
     private func withoutImplicitAnimations(_ body: () -> Void) {

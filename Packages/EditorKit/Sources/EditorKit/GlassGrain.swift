@@ -15,6 +15,7 @@ enum GlassGrain {
     /// The strongest speck's alpha before the layer's own opacity.
     static let peakAlpha = 0.9
     static let seed: UInt64 = 0x5EED_F11A_6A1A
+    static let tile = makeTile()
 
     /// Premultiplied RGBA bytes of the tile.
     static func tileBytes(size: Int = tileSize, seed: UInt64 = seed) -> [UInt8] {

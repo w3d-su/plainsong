@@ -23,9 +23,12 @@ drives `ThemeBackdropBackground`, placed behind the whole document column (both 
 jump bar, the status bar and the inspector) and under the toolbar; switching between glass
 themes keeps the view and recolors it.
 
-Motion: every animation is a repeating `CAAnimation` committed once, so the window server
-interpolates it and the main thread does no per-frame work. Orbs drift at most 7% of their
-own size over 27 to 41 seconds and breathe between 72-80% and 100% opacity over 9.5 to 15.5
+Every animation is a repeating `CAKeyframeAnimation` committed once. EditorKit samples
+the eased Catmull–Rom drift, opacity and scale at 100 ms intervals. Glass windows reuse
+the same grain image and standard animation definitions. Each layer plays its own copy,
+so the window server holds each sample until the next key time and each window can pause
+independently. Orbs drift at most 7% of their own size over 27 to 41 seconds and breathe
+between 72-80% and 100% opacity over 9.5 to 15.5
 seconds; the arc drifts over 33 seconds, swells by 3% over 23.5 seconds and breathes
 between 70% and 100% over 18.5 seconds. Every period is different, autoreversing with
 ease-in-out, so nothing pulses in step. The preferred frame rate is 10 fps (6 to 12). At
@@ -33,7 +36,8 @@ its fastest the largest orb moves about 34 points a second in a 1280-point windo
 the light is so soft that a frame every tenth of a second changes a pixel by at most
 about one level in 8 bits. The light holds its frame (paused, not reset) while the app is
 inactive or the window is occluded or minimized. Frosted has no light and adds no animation.
-`docs/perf/2026-12-04-glass-theme-backdrop.md` has the measured cost.
+`docs/perf/2026-12-04-glass-theme-backdrop.md` records the original continuously
+interpolated animations. `docs/perf/2026-12-04-glass-discrete-frames.md` compares both implementations.
 
 ## The blur limit
 
