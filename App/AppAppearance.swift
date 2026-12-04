@@ -4,7 +4,7 @@ import Combine
 /// The appearance Plainsong asks AppKit for: the macOS setting, or always light or dark.
 ///
 /// It is applied app-wide through `NSApp.appearance`, so windows, Settings, the editor's
-/// dynamic colors, and the preview's `prefers-color-scheme` all follow it (14e1b24a:agent.md §11).
+/// dynamic colors, and the preview's `prefers-color-scheme` all follow it (project-reference.md §11).
 enum AppAppearance: String, CaseIterable, Identifiable {
     case system
     case light

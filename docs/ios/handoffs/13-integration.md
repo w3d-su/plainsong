@@ -1,6 +1,6 @@
 # 13 — C0、共同基準、整合與 release gate
 
-Historical implementation handoff at `14e1b24a`. Section references identify the [project reference](../../../project-reference.md).
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
 
 ## 任務與智力
 

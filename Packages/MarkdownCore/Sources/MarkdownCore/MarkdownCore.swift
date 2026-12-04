@@ -1,6 +1,6 @@
 import Foundation
 
-/// MarkdownCore is the pure-logic layer of Plainsong (14e1b24a:agent.md §4):
+/// MarkdownCore is the pure-logic layer of Plainsong (project-reference.md §4):
 /// document model, completion engine, table formatter, scroll-sync mapping.
 /// **This package must never import AppKit, SwiftUI, or WebKit.**
 public enum MarkdownCoreInfo {
@@ -8,7 +8,7 @@ public enum MarkdownCoreInfo {
 }
 
 /// The kind of file a document session edits. Drives editor grammar selection
-/// and the preview pipeline variant (14e1b24a:agent.md §6.2, §7.2).
+/// and the preview pipeline variant (project-reference.md §6.2, §7.2).
 public enum FileKind: String, CaseIterable, Codable, Sendable {
     case markdown
     case mdx

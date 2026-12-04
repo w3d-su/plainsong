@@ -30,7 +30,7 @@
 > WS2 alone was package and AppState orchestration only (not user-facing). WS3 owns sidebar
 > chrome, navigation integration, and user-visible search.
 
-Created 2026-07-10. This is a Phase 3 candidate from `14e1b24a:agent.md` section 14. It does not
+Created 2026-07-10. This is a Phase 3 candidate from `project-reference.md` section 14. It does not
 change the accepted M0-M5 or Experimental WYSIWYG status.
 
 ## 1. Outcome
@@ -990,7 +990,7 @@ either win or fail closed without replay. Bare non-empty UI text that never ran 
   The 2026-09-18 pass recorded the click→selection/scroll and off-main reader/matcher gates.
   The 2026-10-24 close-out records the serialized `make test` with `PlainsongUITests`, the
   owner's physical ⇧⌘F confirmation and re-run, and the hidden-sidebar ⇧⌘F behavior in the
-  Decision Log (`docs/decisions/2026-10-24-*.md`), the matrix, R20, and `14e1b24a:agent.md` §5.
+  Decision Log (`docs/decisions/2026-10-24-*.md`), the matrix, R20, and `project-reference.md` §5.
 
 ## 6. CI Validation Matrix
 

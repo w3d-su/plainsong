@@ -3,7 +3,7 @@ import MarkdownCore
 import UIKit
 import XCTest
 
-/// 14e1b24a:agent.md §12: the editor publishes native UTF-8 source, never the bridged
+/// project-reference.md §12: the editor publishes native UTF-8 source, never the bridged
 /// `NSTextStorage` string, so downstream `==` and `ExactSourceText` stay on the byte path.
 @MainActor
 final class IOSNativeSourcePublishTests: XCTestCase {

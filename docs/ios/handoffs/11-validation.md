@@ -1,6 +1,6 @@
 # 11 — iOS 驗收、生命週期與效能證據
 
-Historical implementation handoff at `14e1b24a`. Section references identify the [project reference](../../../project-reference.md).
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
 
 先讀 [協作總覽](../README.md)、[凍結契約 C0](../contracts.md) 和 `agent.md`；本 lane 驗證組裝後的行為，不接管模組實作。
 

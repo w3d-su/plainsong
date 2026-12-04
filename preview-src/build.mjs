@@ -1,4 +1,4 @@
-// Builds the preview bundle into App/Resources/preview/ (14e1b24a:agent.md §7.4).
+// Builds the preview bundle into App/Resources/preview/ (project-reference.md §7.4).
 // The output is COMMITTED so the app builds without Node installed.
 import { build } from "esbuild";
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

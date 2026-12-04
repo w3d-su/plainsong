@@ -1,6 +1,6 @@
 # 01 — M0 真機可行性驗證
 
-Historical implementation handoff at `14e1b24a`. Section references identify the [project reference](../../../project-reference.md).
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
 
 先讀 [協作總覽](../README.md)、[凍結契約 C0](../contracts.md) 和根目錄 `agent.md`。此任務是獨立原型與證據；目前 macOS 文件中的 iOS non-goal 由已核准的 iOS 計畫取代，其他架構規則仍有效。
 

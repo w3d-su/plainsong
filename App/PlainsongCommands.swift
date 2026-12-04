@@ -115,7 +115,7 @@ struct PlainsongCommands: Commands {
             .keyboardShortcut("f", modifiers: .command)
             .disabled(!snapshot.hasOpenDocument)
 
-            // Replace PR H: no global shortcut — ⌥⌘F stays Format Table (14e1b24a:agent.md §6.4).
+            // Replace PR H: no global shortcut — ⌥⌘F stays Format Table (project-reference.md §6.4).
             Button("Find and Replace…") {
                 EditorFindCommandDelivery.performShowFindAndReplace()
             }

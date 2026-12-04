@@ -3,7 +3,7 @@ import bundleJS from "../../App/Resources/preview/bundle.js?raw";
 import fontManifest from "../../App/Resources/preview/font-manifest.json?raw";
 import mermaidJS from "../../App/Resources/preview/mermaid.js?raw";
 
-// Checks the committed build output in App/Resources/preview (14e1b24a:agent.md §7.4).
+// Checks the committed build output in App/Resources/preview (project-reference.md §7.4).
 describe("committed preview bundle", () => {
   it("keeps Mermaid out of the start-up bundle", () => {
     // Every WebView parses bundle.js at start-up; Mermaid (~3.4 MB) loads on demand

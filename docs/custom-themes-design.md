@@ -82,7 +82,7 @@ Validation is a pure MarkdownCore function with table tests; App owns file I/O.
   is copied into the sandbox container's `Application Support/Plainsong/Themes/<id>.json`.
   No bookmark is kept; the original file is never read again.
 - Re-importing the same `id` asks to replace. **Reveal in Finder** and **Remove** act on
-  the container copy (Remove moves it to the Trash, `14e1b24a:agent.md` §5).
+  the container copy (Remove moves it to the Trash, `project-reference.md` §5).
 - At launch, an unreadable or invalid stored theme falls back to the built-in with a
   non-modal notice; the preference keeps the id so a fixed file is picked up again.
 - No live file watching in v1.
@@ -91,13 +91,13 @@ Validation is a pure MarkdownCore function with table tests; App owns file I/O.
 
 - **Editor:** `MarkdownSyntaxTheme` gains the chrome slots; a resolved theme supplies
   `NSColor(name:dynamicProvider:)` values so appearance switches need no reload. Applying
-  equal attributes must stay a no-op (`14e1b24a:agent.md` §6.2) so a theme change does not re-typeset
+  equal attributes must stay a no-op (`project-reference.md` §6.2) so a theme change does not re-typeset
   more than once.
 - **Preview:** a new bridge message `setThemeTokens {light, dark}` carries the validated
   maps; JS writes them as custom properties on a dedicated `<style id="theme-tokens">`
   scoped to `:root[data-theme=…]`. Built-in themes send empty maps. This is a bridge
   change: `BridgeMessage.swift` + `bridge.ts` + `PROTOCOL_VERSION` 9 + `make
-  preview-bundle` in one commit (`14e1b24a:agent.md` §17 rule 5).
+  preview-bundle` in one commit (`project-reference.md` §17 rule 5).
 - **Mermaid:** v1 keeps light/dark Mermaid themes chosen by the effective appearance;
   token-driven Mermaid `themeVariables` is a follow-up.
 - **Export:** HTML/PDF freeze the resolved token values, like built-ins (export-gates E3
@@ -154,7 +154,7 @@ Prerequisites before user CSS is implemented, each its own gate:
 | **T5 preview apply** | vitest + hosted: tokens apply per appearance, built-ins send empty maps, Mermaid still re-renders on appearance change |
 | **T6 export** | HTML/PDF freeze custom token values; E3 tests extended |
 | **T7 accessibility** | Contrast warning shown below 4.5:1; Settings controls keyboard/VoiceOver reachable (owner smoke) |
-| **T8 docs** | `14e1b24a:agent.md` §11, README, a file in `docs/decisions/`; ship two sample theme files in `docs/themes/` |
+| **T8 docs** | `project-reference.md` §11, README, a file in `docs/decisions/`; ship two sample theme files in `docs/themes/` |
 
 ## 7. PR plan
 

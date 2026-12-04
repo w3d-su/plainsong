@@ -1,7 +1,7 @@
 # Release Engineering Plan (R14)
 
 > **Status: P5 COMPLETE (2026-07-05); R14 CLOSED. Unsigned alpha cleared for public distribution. P1/P2 signing remain DEFERRED until Apple Developer Program membership.**
-> `14e1b24a:agent.md` §15 locks the direction: "Sign to Run Locally" for dev; hardened runtime +
+> `project-reference.md` §15 locks the direction: "Sign to Run Locally" for dev; hardened runtime +
 > notarization scripted later; direct distribution first, App Store optional. This document
 > turns that into ordered work packages with gates. Owner decisions are marked **[owner]**.
 

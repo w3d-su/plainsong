@@ -307,7 +307,7 @@ code, and list/quote marker styling.
 
 - Issue #37 is closed as completed by PR #38. The remaining work is tracked as follow-up native
   interaction gates, not as unfinished production-core scope.
-- `14e1b24a:docs/codex-handoff.md` now marks PR #36 spikes and PR #38 production dev hook complete, with native
+- `docs/codex-handoff.md` now marks PR #36 spikes and PR #38 production dev hook complete, with native
   interaction gates as the active Phase 2 goal.
 
 ### Native selection/caret evidence

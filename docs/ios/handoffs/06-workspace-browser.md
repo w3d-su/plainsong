@@ -1,6 +1,6 @@
 # 06 — iOS 工作區存取、檔案樹與最近開啟
 
-Historical implementation handoff at `14e1b24a`. Section references identify the [project reference](../../../project-reference.md).
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
 
 ## 任務與智力需求
 

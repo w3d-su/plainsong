@@ -1,6 +1,6 @@
 # 12 — iOS 建置、CI 與 unsigned IPA
 
-Historical implementation handoff at `14e1b24a`. Section references identify the [project reference](../../../project-reference.md).
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
 
 先讀 [協作總覽](../README.md)、[凍結契約 C0](../contracts.md)、`project-reference.md` §15–17、`project.yml` 和 `Makefile`。
 

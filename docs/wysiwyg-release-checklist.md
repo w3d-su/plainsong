@@ -13,7 +13,7 @@
 > 2026-07-06, and image-thumbnail gates I0–I10 joined that Experimental mode as of 2026-07-12.
 > Final stable/default promotion remains blocked by the explicit unchecked promotion gate below.
 
-Created 2026-06-26 as the deliverable for `14e1b24a:docs/codex-handoff.md` Goal 5, after the native
+Created 2026-06-26 as the deliverable for `docs/codex-handoff.md` Goal 5, after the native
 interaction gates (IME §12/§13, keyboard selection/copy/paste/accessibility §12, pointer/
 selection-edge §14 in `docs/wysiwyg-design.md`) passed for the attribute-only development hook.
 
@@ -253,7 +253,7 @@ for the dev hook.
 
 Today the App exposes a **binary** preview toggle: `AppState.isPreviewVisible` (⌘⇧P), persisted
 under `UserDefaults` key `Plainsong.preview.isVisible` (`App/AppState.swift`). WYSIWYG turns
-this into a **three-state** cycle per `14e1b24a:agent.md` §13.
+this into a **three-state** cycle per `project-reference.md` §13.
 
 ### D.1 `⌘⇧P` cycle
 
@@ -376,7 +376,7 @@ loader supplied only under the same App gates) and non-user-facing development h
 - `docs/wysiwyg-design.md` §10–§14 — spike results, production core, and native interaction gates.
 - `docs/risk-register.md` — R10 (selection/caret), R11 (copy policy), R12 (checklist-before-gates),
   R18 (zero-width mechanism distortion).
-- `14e1b24a:docs/codex-handoff.md` — Goals 4-8 and remaining release sign-off notes.
+- `docs/codex-handoff.md` — Goals 4-8 and remaining release sign-off notes.
 - `docs/image-thumbnail-gates.md` — I0-I10 image-thumbnail scope and evidence.
 - `Packages/EditorKit/Sources/EditorKit/WYSIWYGZeroWidthTextContentProjection.swift` — current
   zero-width mechanism.
@@ -384,4 +384,4 @@ loader supplied only under the same App gates) and non-user-facing development h
   `WYSIWYGNativeInteractionGateTests.swift`, `WYSIWYGActualIMEEventGateTests.swift`,
   `WYSIWYGIMESpikeTests.swift`, `WYSIWYGSelectionMappingSpikeTests.swift` — gate evidence.
 - `App/AppState.swift` — three-state layout mode, migration, Experimental gate, and fallback behavior.
-- `14e1b24a:agent.md` §13, §17, Decision Log — Phase 2 scope, layering, and decision history.
+- `project-reference.md` §13, §17, Decision Log — Phase 2 scope, layering, and decision history.

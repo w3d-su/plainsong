@@ -1,6 +1,6 @@
 # Codex Handoff — Phase 2 WYSIWYG Gate
 
-Historical implementation handoff at `14e1b24a`. Section references identify the [project reference](../project-reference.md).
+Historical implementation handoff. Section references identify the [project reference](../project-reference.md).
 
 Status snapshot: 2026-07-12.
 

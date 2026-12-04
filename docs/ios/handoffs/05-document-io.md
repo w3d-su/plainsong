@@ -1,6 +1,6 @@
 # 05 — iOS 文件 I/O、自動儲存、衝突與復原
 
-Historical implementation handoff at `14e1b24a`. Section references identify the [project reference](../../../project-reference.md).
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
 
 ## 任務與智力需求
 

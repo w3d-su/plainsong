@@ -14,6 +14,11 @@ from trial import REG, ROOT, git, unpack_inputs
 REPORT = REG.parent
 REFERENCE = "project-reference.md"
 ENTRY_POINTS = {"README.md": (68, 70), "README.zh-Hant.md": (65, 67)}
+# After the baseline the base branch replaced Prism Glass with the glass themes: it rewrote
+# these agent.md §11 paragraphs and replaced the two Prism Glass records with glass ones.
+GLASS_PARAGRAPHS = {(805, 823), (824, 833), (842, 853)}
+GLASS_RECORDS = {"docs/decisions/2026-12-04-prism-glass-theme.md": "docs/decisions/2026-12-04-glass-themes.md",
+                 "docs/perf/2026-12-04-prism-glass-backdrop.md": "docs/perf/2026-12-04-glass-theme-backdrop.md"}
 
 
 def comparable(text):
@@ -49,6 +54,9 @@ def verify(store):
                 counts["relocated" if source == "agent.md" else "retained"] += 1
             elif ENTRY_POINTS.get(source) == (first, last) and f"]({REFERENCE})".encode() in current:
                 counts["superseded mandatory full-root read"] += 1
+            elif ((source == "agent.md" and (first, last) in GLASS_PARAGRAPHS and b"glacier-glass" in current)
+                  or (not current and (ROOT / GLASS_RECORDS.get(source, "missing")).is_file())):
+                counts["rewritten for the glass themes"] += 1
             else:
                 missing.append((source, row["lines"], row["class"]))
     return dict(sorted(counts.items())), missing

@@ -1,6 +1,6 @@
 # Project reference
 
-Sections 1–17 govern changes wherever their requirements apply. Section 17 sets the collaboration rules for implementation work. Dated milestones and completed handoffs record what happened at that revision. The [root instructions](AGENTS.md) supersede the original blanket requirement to read this entire file before every task. The [release performance gates](docs/release-performance.md) define the current measurements and the per-PR typing-regression veto. The source text below is preserved from `14e1b24a`.
+Sections 1–17 govern changes wherever their requirements apply. Section 17 sets the collaboration rules for implementation work. Dated milestones and completed handoffs record what happened at that revision. The [root instructions](AGENTS.md) supersede the original blanket requirement to read this entire file before every task. The [release performance gates](docs/release-performance.md) define the current measurements and the per-PR typing-regression veto. The text below began as `agent.md` and is maintained in this file. A behavior change updates its section here in the same commit (§17.13).
 
 # agent.md — Plainsong (Native macOS Markdown/MDX Editor)
 
