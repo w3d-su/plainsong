@@ -73,8 +73,8 @@ extension PlainsongPreferences {
     /// so the open editor's chrome picks up the built-in colors. Highlight colors follow the
     /// same setting when AppKit resolves them; that path does not rebuild the theme per key.
     ///
-    /// Prism Glass falls back to the standard colors the same way, and the accommodations
-    /// also decide its backdrop (`themeBackdrop`), so they are recorded first.
+    /// The glass themes fall back to the standard colors the same way, and the accommodations
+    /// also decide their backdrop (`themeBackdrop`), so they are recorded first.
     func reapplyEditorThemeForAccessibilityChange(
         _ accessibility: EditorThemeAccessibility = .current
     ) {
@@ -89,11 +89,14 @@ extension PlainsongPreferences {
                 syntaxTheme: MarkdownSyntaxTheme.resolving(document),
                 notice: editorThemeFallbackNotice
             )
-        } else if contrastChanged, MarkdownEditorTheme(rawValue: editorThemeIdentifier) == .prismGlass {
+        } else if contrastChanged,
+                  let theme = MarkdownEditorTheme(rawValue: editorThemeIdentifier),
+                  theme.glass != nil
+        {
             applyEditorThemeSelection(
                 identifier: editorThemeIdentifier,
-                theme: .prismGlass,
-                syntaxTheme: .prismGlass,
+                theme: theme,
+                syntaxTheme: .builtIn(theme),
                 notice: editorThemeFallbackNotice
             )
         }
@@ -105,12 +108,15 @@ extension PlainsongPreferences {
         MarkdownEditorTheme(rawValue: editorThemeIdentifier)?.backdrop(for: themeAccessibility) ?? .none
     }
 
-    /// The theme the live preview renders with. While the editor theme draws a backdrop the
-    /// preview page is transparent over the same light, and follows the window's
-    /// appearance; otherwise it is the Preview setting. Export reads `previewTheme`, so a
-    /// saved or printed page never depends on the editor theme.
+    /// The theme the live preview renders with. While a glass theme draws its backdrop the
+    /// preview page is that theme, transparent over the same glass and following the
+    /// window's appearance; otherwise it is the Preview setting. Export reads `previewTheme`,
+    /// so a saved or printed page never depends on the editor theme.
     var livePreviewTheme: String {
-        themeBackdrop == .none ? previewTheme.rawValue : MarkdownEditorTheme.prismGlass.rawValue
+        guard themeBackdrop != .none, let theme = MarkdownEditorTheme(rawValue: editorThemeIdentifier) else {
+            return previewTheme.rawValue
+        }
+        return theme.rawValue
     }
 
     func dismissEditorThemeFallbackNotice() {
@@ -210,7 +216,7 @@ struct StoredEditorTheme {
         }
         let identifier = storedIdentifier ?? MarkdownEditorTheme.standard.rawValue
         if let builtIn = MarkdownEditorTheme(rawValue: identifier) {
-            // A theme imported under an id that a later release made built-in (`prism-glass`)
+            // A theme imported under an id that a later release made built-in (`frosted-glass`)
             // no longer loads; say so instead of switching the user's colors silently.
             let shadowsImport = catalog.invalidIdentifiers.contains(identifier)
             return StoredEditorTheme(

@@ -8,7 +8,7 @@ import Foundation
 /// middle it is a white speck, below it a black one, with alpha growing with the distance
 /// from the middle. White and black balance, so the grain textures the glass without
 /// lightening or darkening it, and it also dithers the banding of the soft gradients below.
-enum PrismGlassGrain {
+enum GlassGrain {
     /// Tile width and height, in pixels. Shown at one pixel per point, so each speck spans
     /// two device pixels on a Retina display: coarse enough to read as film, not as noise.
     static let tileSize = 192

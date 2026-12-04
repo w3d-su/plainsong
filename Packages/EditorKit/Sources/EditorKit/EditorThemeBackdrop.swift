@@ -27,8 +27,8 @@ public struct EditorThemeAccessibility: Equatable, Sendable {
 public enum EditorThemeBackdrop: Equatable, Sendable {
     /// The editor paints its own background; the preview keeps its own theme.
     case none
-    /// `PrismGlassBackdropView` behind a transparent editor and preview.
-    case prismGlass(PrismGlassBackdropView.Style)
+    /// `GlassBackdropView` showing this glass behind a transparent editor and preview.
+    case glass(GlassTheme, GlassBackdropView.Style)
 }
 
 public extension MarkdownEditorTheme {
@@ -38,8 +38,8 @@ public extension MarkdownEditorTheme {
     /// standard theme's, background included. Reduce Transparency keeps the glass but makes
     /// it solid. Reduce Motion keeps the light still.
     func backdrop(for accessibility: EditorThemeAccessibility) -> EditorThemeBackdrop {
-        guard self == .prismGlass, !accessibility.increaseContrast else { return .none }
-        return .prismGlass(PrismGlassBackdropView.Style(
+        guard let glass, !accessibility.increaseContrast else { return .none }
+        return .glass(glass, GlassBackdropView.Style(
             animates: !accessibility.reduceMotion,
             isOpaque: accessibility.reduceTransparency
         ))

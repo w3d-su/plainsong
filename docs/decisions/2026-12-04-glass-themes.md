@@ -1,0 +1,138 @@
+# Glass themes: three built-in editor themes over a blur of what is behind the window
+
+Plainsong gets three built-in editor themes that share one engine: Glacier Glass
+(`glacier-glass`), Dusk Glass (`dusk-glass`) and Frosted Glass (`frosted-glass`). Each is
+frosted glass with film grain over a blur of whatever is behind the window. Glacier adds
+slowly drifting cool light (blue, periwinkle and teal) under the glass, Dusk warm light
+(peach, rose and amber), and Frosted none. The editor and the live preview draw with
+transparent backgrounds over it, so the document column reads as one pane of glass. They
+replace Prism Glass (`prism-glass`), the rainbow theme this branch first proposed, which
+never shipped.
+
+EditorKit owns the effect. `GlassBackdropView` holds an `NSVisualEffectView`
+(`.behindWindow`, material `.hudWindow`, state `.active` so it stays clear while another
+app is active) under a layer-hosting view for `GlassLayerTree`: the blur limit, the glow
+(four light orbs, each blooming from a brighter core into a halation fringe, and a
+dispersed arc inside its own halation), a tinted veil, a sheen across the top-leading
+corner, and a static grain tile. `GlassPalette` has the six palettes (three themes, light
+and dark), `GlassMotion` the placement and timing, `GlassGrain` the seeded tile, and
+`MarkdownSyntaxTheme.glass(_:)` the text colors with a clear background.
+`MarkdownEditorTheme.backdrop(for:)` turns the theme and the accessibility settings into
+`EditorThemeBackdrop.glass(theme, style)`. In the App, `PlainsongPreferences.themeBackdrop`
+drives `ThemeBackdropBackground`, placed behind the whole document column (both panes, the
+jump bar, the status bar and the inspector) and under the toolbar; switching between glass
+themes keeps the view and recolors it.
+
+Motion: every animation is a repeating `CAAnimation` committed once, so the window server
+interpolates it and the main thread does no per-frame work. Orbs drift at most 7% of their
+own size over 27 to 41 seconds and breathe between 72-80% and 100% opacity over 9.5 to 15.5
+seconds; the arc drifts over 33 seconds, swells by 3% over 23.5 seconds and breathes
+between 70% and 100% over 18.5 seconds. Every period is different, autoreversing with
+ease-in-out, so nothing pulses in step. The preferred frame rate is 10 fps (6 to 12): the
+light moves a few points a second, so a frame every tenth of a second steps it by less
+than a pixel. The light holds its frame (paused, not reset) while the app is inactive or
+the window is occluded or minimized. Frosted has no light and adds no animation.
+`docs/perf/2026-12-04-glass-theme-backdrop.md` has the measured cost.
+
+## The blur limit
+
+What the material shows depends on what is behind the window, so the text colors alone
+cannot keep their contrast. Reading the material's layers in our own process on macOS 27
+gives its recipe: the blurred backdrop (radius 30, saturation 1.9 light and 1.6 dark), a
+fill (0.965 gray at 0.48 light, 0.157 gray at 0.40 dark), a tone layer (0.96 with the
+darken blend light, 0.08 with the lighten blend dark) and a 5% desktop tint. Over a black
+window the light material is about 0.44 gray; over a white page the dark material is about
+0.68 gray. Rendered over those, under the thin veils the owner chose, dark body text
+reached only 3.2:1 to 4.1:1 over a white browser page and dark accent colors 2.4:1 to
+3.8:1; light body text held (5.3:1 or more) over a black window, but light accent colors
+fell to 2.4:1 to 4.5:1.
+
+`GlassLayerTree.limit` bounds it the way the material bounds its own tone layer: a gray
+layer composited with the window server's darken blend in dark glass and lighten blend in
+light glass, by name (`"darkenBlendMode"`, `"lightenBlendMode"`) on
+`CALayer.compositingFilter`, so whatever shows through is clipped to at most 0.28 gray
+(dark) or at least 0.75 gray (light). Content within the limit shows through unchanged:
+in dark glass anything behind the window darker than about 36% gray (the material's own
+fill adds to it), in light glass anything lighter than about 55%. Brighter (dark) or
+darker (light) content flattens to the limit. The names are QuartzCore's own filter names,
+which AppKit's material uses in this process; `GlassBackdropViewTests` checks that the
+limit carries them. Were one ever not recognized, the limit would draw as an ordinary
+opaque gray: the glass would stop showing what is behind it but keep its text readable.
+
+Contrast is tested on what is drawn, without depending on the material or the macOS
+version: `GlassContrastTests` assumes what shows through may be anything from black to the
+limit (dark) or the limit to white (light), renders the glass without grain over both ends
+at four window shapes and sixteen drift poses at full brightness, and holds every text
+color to 4.5:1 on the glass and on the code and frontmatter backgrounds, body text to
+4.5:1 on the selection and other colors to 3:1, and the caret to 3:1. Meeting that at the
+chosen limits lightened ten of Glacier's and Dusk's dark text colors and darkened ten of
+their light ones by a few percent, and made the dark code and frontmatter backgrounds a
+darker tint of the veil instead of a lighter one; Frosted's colors already passed.
+
+## Accessibility
+
+Reduce Motion shows a still frame. Reduce Transparency hides the blur, the limit, the light
+and the grain and makes the veil solid. Increase Contrast removes the backdrop and every
+color falls back to the standard theme, through the same stored flag imported themes read.
+
+## Preview
+
+While a glass theme shows its backdrop, the live preview gets that theme's id
+(`PlainsongPreferences.livePreviewTheme`): a transparent page in the theme's colors, from a
+shared block for all three and a short block per theme for text, headings, links and
+rules. The `theme` field was already a free-form string, and an unknown value gets the
+light stylesheet with Mermaid following the system, so no bridge message or
+`PROTOCOL_VERSION` changed. `test/glass-themes.test.ts` checks each theme's stylesheet
+against the worst pixels the Swift test bounds for that theme. Export and Print still read
+`previewTheme`, so a saved page never depends on the editor theme. An imported theme
+cannot use a glass theme's id. One imported under such an id before this release no
+longer loads; when it was the selected theme, the built-in theme takes the selection and a
+notice says why the colors changed and that the theme needs a new id.
+
+A transparent stylesheet is not enough on macOS: `WKWebView` paints its own base
+background under every page (white, or `#1e1e1e` when the page's `color-scheme` resolves
+dark), and `underPageBackgroundColor = .clear`, which PreviewKit already sets, only colors
+the overscroll area. A probe on macOS 27 measured `isOpaque == true` and a solid snapshot
+pixel for a transparent body in both appearances. The macOS SDK has no public switch, so
+for the glass pages alone `PreviewController.setTheme` turns WebKit's `drawsBackground` key
+off (`PreviewPlatform.setDrawsBaseBackground`) and turns it back on for every other theme.
+This is the SPI that M2 replaced with `underPageBackgroundColor` for all pages; it returns
+here only for these themes, and only after `responds(to:)` finds WebKit's
+`_setDrawsBackground:`, so a WebKit without it cannot raise an unknown-key exception: the
+preview then stays opaque, where the theme's text is still readable (dark text on white,
+light text on `#1e1e1e`). `PreviewTransparentThemeTests` fails when WebKit stops answering
+the key.
+
+## Why
+
+The owner asked (2026-12-04) for a frosted-glass theme with film grain, prism-like color
+gradients and glow, and a background animation that does not draw attention. Reviewing
+test builds, they asked for colors less like a rainbow (three palettes: Glacier, Dusk and
+Pearl), for frosted glass that renders what is under the window, for the palettes over that
+blur, for more transparency, for fainter light, and finally to keep Glacier and Dusk over
+the blur and the blur alone (with Pearl's text colors) as three themes.
+
+## Alternatives
+
+- Keep Prism Glass's own opaque light under the glass: the owner chose glass that shows
+  what is behind the window.
+- Raise the veil until the text holds over any content: the dark veil would need about
+  0.6 with the light under it, close to the opacity the owner had found not see-through
+  enough, and it would dim dark content that is already readable.
+- A more opaque material, such as `.sidebar` or `.underWindowBackground` (fill 0.80 to
+  0.84): only a fifth of what is behind the window would show.
+- Measure what is behind the window and adapt: reading other windows needs the Screen
+  Recording permission.
+- A Core Image blend filter for the limit: `layerUsesCoreImageFilters` renders the layer
+  in the app's process, which does not see the behind-window backdrop, and costs main-thread
+  time.
+- SwiftUI `TimelineView` with `Canvas` or an animated `MeshGradient` for the light redraws
+  on the main thread every frame, against the §12 typing budget. A Metal view would add a
+  rendering stack and GPU work per frame for movement Core Animation already interpolates.
+- Moving grain: flicker reads as noise and draws the eye; static grain also dithers the
+  gradients' banding.
+- A bridge message carrying the palette to the preview (the deferred `setThemeTokens`,
+  `docs/custom-themes-design.md`) is not needed for built-in themes whose stylesheet ships
+  with the bundle. Exporting with these themes was rejected: transparent pages print and
+  share badly. An opaque preview would cut a solid block out of the glass in the two-pane
+  layout.

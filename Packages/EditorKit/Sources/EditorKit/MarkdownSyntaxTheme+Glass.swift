@@ -1,30 +1,40 @@
 import AppKit
 
 public extension MarkdownSyntaxTheme {
-    /// Prism Glass: text colors for frosted glass over prismatic light (`PrismGlassPalette`).
+    /// A glass theme's text colors (`GlassPalette`).
     ///
-    /// The background is clear, so the `PrismGlassBackdropView` the App places behind the
-    /// editor shows through it and through the gutter. Under Increase Contrast every slot,
-    /// the background included, is the standard theme's color, as for imported themes
+    /// The background is clear, so the `GlassBackdropView` the App places behind the editor
+    /// shows through it and through the gutter. Under Increase Contrast every slot, the
+    /// background included, is the standard theme's color, as for imported themes
     /// (agent.md §11); the App then shows no backdrop.
     ///
-    /// The colors are made once: equal attributes must stay identical objects so applying a
-    /// highlight skips unchanged runs (agent.md §6.2).
-    static var prismGlass: MarkdownSyntaxTheme {
-        PrismGlassSyntaxColors.theme
+    /// The colors are made once per theme: equal attributes must stay identical objects so
+    /// applying a highlight skips unchanged runs (agent.md §6.2).
+    static func glass(_ theme: GlassTheme) -> MarkdownSyntaxTheme {
+        GlassSyntaxColors.theme(theme)
     }
 }
 
-public extension PrismGlassPalette.Variant {
+public extension GlassPalette.Variant {
     /// Dark for every dark appearance, including the high-contrast one; light otherwise.
     init(appearance: NSAppearance) {
         self = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
     }
 }
 
-enum PrismGlassSyntaxColors {
+enum GlassSyntaxColors {
     /// Immutable after creation; `NSColor` is safe to read from any thread.
-    nonisolated(unsafe) static let theme = make()
+    nonisolated(unsafe) static let glacier = make(.glacier)
+    nonisolated(unsafe) static let dusk = make(.dusk)
+    nonisolated(unsafe) static let frosted = make(.frosted)
+
+    static func theme(_ theme: GlassTheme) -> MarkdownSyntaxTheme {
+        switch theme {
+        case .glacier: glacier
+        case .dusk: dusk
+        case .frosted: frosted
+        }
+    }
 
     /// Increase Contrast, from the flag preferences keep, as for imported themes. The
     /// provider never calls `NSWorkspace`, since AppKit may resolve a color on any thread.
@@ -32,8 +42,11 @@ enum PrismGlassSyntaxColors {
         EditorThemeDynamicColor.increaseContrast.withLock { $0 }
     }
 
-    private static func make() -> MarkdownSyntaxTheme {
+    private static func make(_ theme: GlassTheme) -> MarkdownSyntaxTheme {
         let standard = MarkdownSyntaxTheme.standard
+        func color(_ name: String, _ slot: KeyPath<GlassPalette.Text, GlassRGBA>, builtIn: NSColor) -> NSColor {
+            dynamicColor(theme, name, slot, builtIn: builtIn)
+        }
         return MarkdownSyntaxTheme(
             textColor: color("text", \.text, builtIn: standard.textColor),
             mutedColor: color("muted", \.muted, builtIn: standard.mutedColor),
@@ -53,7 +66,7 @@ enum PrismGlassSyntaxColors {
             tsxTagColor: color("tsxTag", \.tsxTag, builtIn: standard.tsxTagColor),
             tsxAttributeColor: color("tsxAttribute", \.tsxAttribute, builtIn: standard.tsxAttributeColor),
             tsxPunctuationColor: color("tsxPunctuation", \.tsxPunctuation, builtIn: standard.tsxPunctuationColor),
-            backgroundColor: NSColor(name: NSColor.Name("plainsong.prismGlass.background")) { _ in
+            backgroundColor: NSColor(name: NSColor.Name("plainsong.glass.\(theme.rawValue).background")) { _ in
                 usesBuiltInColors ? standard.backgroundColor : .clear
             },
             selectionColor: color("selection", \.selection, builtIn: standard.selectionColor),
@@ -63,22 +76,23 @@ enum PrismGlassSyntaxColors {
     }
 
     /// Both variants are made here, once: AppKit resolves the color on every draw.
-    private static func color(
+    private static func dynamicColor(
+        _ theme: GlassTheme,
         _ name: String,
-        _ slot: KeyPath<PrismGlassPalette.Text, PrismGlassRGBA>,
+        _ slot: KeyPath<GlassPalette.Text, GlassRGBA>,
         builtIn: NSColor
     ) -> NSColor {
-        let light = nsColor(PrismGlassPalette.light.text[keyPath: slot])
-        let dark = nsColor(PrismGlassPalette.dark.text[keyPath: slot])
-        return NSColor(name: NSColor.Name("plainsong.prismGlass.\(name)")) { appearance in
+        let light = nsColor(GlassPalette.palette(for: theme, variant: .light).text[keyPath: slot])
+        let dark = nsColor(GlassPalette.palette(for: theme, variant: .dark).text[keyPath: slot])
+        return NSColor(name: NSColor.Name("plainsong.glass.\(theme.rawValue).\(name)")) { appearance in
             if usesBuiltInColors {
                 return builtIn
             }
-            return PrismGlassPalette.Variant(appearance: appearance) == .dark ? dark : light
+            return GlassPalette.Variant(appearance: appearance) == .dark ? dark : light
         }
     }
 
-    private static func nsColor(_ rgba: PrismGlassRGBA) -> NSColor {
+    private static func nsColor(_ rgba: GlassRGBA) -> NSColor {
         NSColor(srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha)
     }
 }

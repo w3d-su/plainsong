@@ -800,29 +800,20 @@ input[type="checkbox"] {
   }
 }
 
-/* Prism Glass (agent.md \xA711). The editor theme's animated backdrop shows through a
-   transparent page, so the preview reads as the same pane of glass. Colors match the
-   editor's palette and keep 4.5:1 against the brightest (dark) and darkest (light)
-   light the backdrop renders (test/prism-glass-theme.test.ts). Export and Print freeze
-   the Preview setting instead, so this theme never reaches a saved page. */
-:root[data-theme="prism-glass"] {
+/* Glass themes (agent.md \xA711). The editor theme's backdrop, a blur of what is behind the
+   window under frosted glass, shows through a transparent page, so the preview reads as
+   the same pane of glass. Each theme's colors follow its editor palette and keep 4.5:1
+   against the brightest (dark) and darkest (light) pixel its backdrop renders
+   (test/glass-themes.test.ts). Export and Print freeze the Preview setting instead, so
+   these themes never reach a saved page. */
+:root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) {
   color-scheme: light dark;
   --preview-bg: transparent;
-  --preview-fg: #1e1b2e;
-  --preview-muted: #57536e;
-  --preview-heading: #4527a0;
-  --preview-border: rgba(69, 39, 160, 0.22);
-  --preview-separator: rgba(69, 39, 160, 0.14);
   --preview-code-bg: rgba(255, 255, 255, 0.55);
   --preview-stripe: rgba(255, 255, 255, 0.3);
-  --preview-accent: #09548f;
   --preview-caution-bg: rgba(255, 243, 200, 0.78);
   --preview-caution-border: #c99a00;
   --preview-caution-fg: #5c4300;
-  --preview-spectrum:
-    rgba(255, 107, 129, 0.6), rgba(255, 177, 92, 0.6), rgba(255, 232, 115, 0.6),
-    rgba(115, 242, 174, 0.6), rgba(98, 217, 255, 0.6), rgba(127, 140, 255, 0.6),
-    rgba(192, 123, 255, 0.6);
   --hl-keyword: #9b2393;
   --hl-string: #b0170f;
   --hl-number: #1c00cf;
@@ -837,47 +828,47 @@ input[type="checkbox"] {
   --hl-deletion-bg: rgba(255, 59, 48, 0.14);
 }
 
-:root[data-theme="prism-glass"] :is(h1, h2, h3, h4, h5, h6) {
+:root[data-theme="glacier-glass"] {
+  --preview-fg: #1a2030;
+  --preview-muted: #4c5669;
+  --preview-heading: #23408f;
+  --preview-border: rgba(35, 64, 143, 0.22);
+  --preview-separator: rgba(35, 64, 143, 0.14);
+  --preview-accent: #0a5a8a;
+}
+
+:root[data-theme="dusk-glass"] {
+  --preview-fg: #2a1e1c;
+  --preview-muted: #624f4a;
+  --preview-heading: #8a2e3b;
+  --preview-border: rgba(138, 46, 59, 0.22);
+  --preview-separator: rgba(138, 46, 59, 0.14);
+  --preview-accent: #8e380c;
+}
+
+:root[data-theme="frosted-glass"] {
+  --preview-fg: #1c1e23;
+  --preview-muted: #545862;
+  --preview-heading: #2b3445;
+  --preview-border: rgba(43, 52, 69, 0.2);
+  --preview-separator: rgba(43, 52, 69, 0.12);
+  --preview-accent: #1f5a85;
+}
+
+:root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) :is(h1, h2, h3, h4, h5, h6) {
   color: var(--preview-heading);
 }
 
-/* Dispersed light in place of the plain rules: a spectral hairline under the large
-   headings, across a thematic break, and down the edge of a quote. */
-:root[data-theme="prism-glass"] :is(h1, h2) {
-  background: linear-gradient(90deg, var(--preview-spectrum)) left bottom / 100% 1px no-repeat;
-  border-bottom-color: transparent;
-}
-
-:root[data-theme="prism-glass"] hr {
-  background: linear-gradient(90deg, transparent, var(--preview-spectrum), transparent);
-  border: 0;
-  height: 1px;
-}
-
-:root[data-theme="prism-glass"] blockquote {
-  border-image: linear-gradient(180deg, var(--preview-spectrum)) 1;
-}
-
-/* After the generic dark block, which also matches this theme and would otherwise
+/* After the generic dark block, which also matches these themes and would otherwise
    paint the page background. */
 @media (prefers-color-scheme: dark) {
-  :root[data-theme="prism-glass"] {
+  :root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) {
     --preview-bg: transparent;
-    --preview-fg: #eceaf6;
-    --preview-muted: #cecbe6;
-    --preview-heading: #e2d8ff;
-    --preview-border: rgba(226, 216, 255, 0.18);
-    --preview-separator: rgba(226, 216, 255, 0.12);
-    --preview-code-bg: rgba(255, 255, 255, 0.04);
-    --preview-stripe: rgba(255, 255, 255, 0.03);
-    --preview-accent: #93dcff;
+    --preview-code-bg: rgba(0, 0, 0, 0.18);
+    --preview-stripe: rgba(0, 0, 0, 0.12);
     --preview-caution-bg: rgba(80, 64, 0, 0.6);
     --preview-caution-border: #8a6d00;
     --preview-caution-fg: #f5d76e;
-    --preview-spectrum:
-      rgba(255, 77, 109, 0.5), rgba(255, 154, 60, 0.5), rgba(255, 228, 92, 0.5),
-      rgba(92, 255, 157, 0.5), rgba(77, 216, 255, 0.5), rgba(110, 123, 255, 0.5),
-      rgba(180, 92, 255, 0.5);
     --hl-keyword: #ffbadd;
     --hl-string: #ffbdb3;
     --hl-number: #f2e3a0;
@@ -890,6 +881,33 @@ input[type="checkbox"] {
     --hl-link: #b3cdff;
     --hl-addition-bg: rgba(48, 209, 88, 0.2);
     --hl-deletion-bg: rgba(255, 69, 58, 0.2);
+  }
+
+  :root[data-theme="glacier-glass"] {
+    --preview-fg: #e8edf7;
+    --preview-muted: #c5cde0;
+    --preview-heading: #cfddff;
+    --preview-border: rgba(207, 221, 255, 0.18);
+    --preview-separator: rgba(207, 221, 255, 0.12);
+    --preview-accent: #93dcff;
+  }
+
+  :root[data-theme="dusk-glass"] {
+    --preview-fg: #f4eae6;
+    --preview-muted: #decdc9;
+    --preview-heading: #ffd9c9;
+    --preview-border: rgba(255, 217, 201, 0.18);
+    --preview-separator: rgba(255, 217, 201, 0.12);
+    --preview-accent: #ffc58b;
+  }
+
+  :root[data-theme="frosted-glass"] {
+    --preview-fg: #ecedf1;
+    --preview-muted: #c4c7d0;
+    --preview-heading: #e4e7ef;
+    --preview-border: rgba(228, 231, 239, 0.18);
+    --preview-separator: rgba(228, 231, 239, 0.12);
+    --preview-accent: #a9c8f0;
   }
 }
 
@@ -1361,29 +1379,20 @@ input[type="checkbox"] {
   }
 }
 
-/* Prism Glass (agent.md \xA711). The editor theme's animated backdrop shows through a
-   transparent page, so the preview reads as the same pane of glass. Colors match the
-   editor's palette and keep 4.5:1 against the brightest (dark) and darkest (light)
-   light the backdrop renders (test/prism-glass-theme.test.ts). Export and Print freeze
-   the Preview setting instead, so this theme never reaches a saved page. */
-:root[data-theme="prism-glass"] {
+/* Glass themes (agent.md \xA711). The editor theme's backdrop, a blur of what is behind the
+   window under frosted glass, shows through a transparent page, so the preview reads as
+   the same pane of glass. Each theme's colors follow its editor palette and keep 4.5:1
+   against the brightest (dark) and darkest (light) pixel its backdrop renders
+   (test/glass-themes.test.ts). Export and Print freeze the Preview setting instead, so
+   these themes never reach a saved page. */
+:root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) {
   color-scheme: light dark;
   --preview-bg: transparent;
-  --preview-fg: #1e1b2e;
-  --preview-muted: #57536e;
-  --preview-heading: #4527a0;
-  --preview-border: rgba(69, 39, 160, 0.22);
-  --preview-separator: rgba(69, 39, 160, 0.14);
   --preview-code-bg: rgba(255, 255, 255, 0.55);
   --preview-stripe: rgba(255, 255, 255, 0.3);
-  --preview-accent: #09548f;
   --preview-caution-bg: rgba(255, 243, 200, 0.78);
   --preview-caution-border: #c99a00;
   --preview-caution-fg: #5c4300;
-  --preview-spectrum:
-    rgba(255, 107, 129, 0.6), rgba(255, 177, 92, 0.6), rgba(255, 232, 115, 0.6),
-    rgba(115, 242, 174, 0.6), rgba(98, 217, 255, 0.6), rgba(127, 140, 255, 0.6),
-    rgba(192, 123, 255, 0.6);
   --hl-keyword: #9b2393;
   --hl-string: #b0170f;
   --hl-number: #1c00cf;
@@ -1398,47 +1407,47 @@ input[type="checkbox"] {
   --hl-deletion-bg: rgba(255, 59, 48, 0.14);
 }
 
-:root[data-theme="prism-glass"] :is(h1, h2, h3, h4, h5, h6) {
+:root[data-theme="glacier-glass"] {
+  --preview-fg: #1a2030;
+  --preview-muted: #4c5669;
+  --preview-heading: #23408f;
+  --preview-border: rgba(35, 64, 143, 0.22);
+  --preview-separator: rgba(35, 64, 143, 0.14);
+  --preview-accent: #0a5a8a;
+}
+
+:root[data-theme="dusk-glass"] {
+  --preview-fg: #2a1e1c;
+  --preview-muted: #624f4a;
+  --preview-heading: #8a2e3b;
+  --preview-border: rgba(138, 46, 59, 0.22);
+  --preview-separator: rgba(138, 46, 59, 0.14);
+  --preview-accent: #8e380c;
+}
+
+:root[data-theme="frosted-glass"] {
+  --preview-fg: #1c1e23;
+  --preview-muted: #545862;
+  --preview-heading: #2b3445;
+  --preview-border: rgba(43, 52, 69, 0.2);
+  --preview-separator: rgba(43, 52, 69, 0.12);
+  --preview-accent: #1f5a85;
+}
+
+:root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) :is(h1, h2, h3, h4, h5, h6) {
   color: var(--preview-heading);
 }
 
-/* Dispersed light in place of the plain rules: a spectral hairline under the large
-   headings, across a thematic break, and down the edge of a quote. */
-:root[data-theme="prism-glass"] :is(h1, h2) {
-  background: linear-gradient(90deg, var(--preview-spectrum)) left bottom / 100% 1px no-repeat;
-  border-bottom-color: transparent;
-}
-
-:root[data-theme="prism-glass"] hr {
-  background: linear-gradient(90deg, transparent, var(--preview-spectrum), transparent);
-  border: 0;
-  height: 1px;
-}
-
-:root[data-theme="prism-glass"] blockquote {
-  border-image: linear-gradient(180deg, var(--preview-spectrum)) 1;
-}
-
-/* After the generic dark block, which also matches this theme and would otherwise
+/* After the generic dark block, which also matches these themes and would otherwise
    paint the page background. */
 @media (prefers-color-scheme: dark) {
-  :root[data-theme="prism-glass"] {
+  :root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) {
     --preview-bg: transparent;
-    --preview-fg: #eceaf6;
-    --preview-muted: #cecbe6;
-    --preview-heading: #e2d8ff;
-    --preview-border: rgba(226, 216, 255, 0.18);
-    --preview-separator: rgba(226, 216, 255, 0.12);
-    --preview-code-bg: rgba(255, 255, 255, 0.04);
-    --preview-stripe: rgba(255, 255, 255, 0.03);
-    --preview-accent: #93dcff;
+    --preview-code-bg: rgba(0, 0, 0, 0.18);
+    --preview-stripe: rgba(0, 0, 0, 0.12);
     --preview-caution-bg: rgba(80, 64, 0, 0.6);
     --preview-caution-border: #8a6d00;
     --preview-caution-fg: #f5d76e;
-    --preview-spectrum:
-      rgba(255, 77, 109, 0.5), rgba(255, 154, 60, 0.5), rgba(255, 228, 92, 0.5),
-      rgba(92, 255, 157, 0.5), rgba(77, 216, 255, 0.5), rgba(110, 123, 255, 0.5),
-      rgba(180, 92, 255, 0.5);
     --hl-keyword: #ffbadd;
     --hl-string: #ffbdb3;
     --hl-number: #f2e3a0;
@@ -1451,6 +1460,33 @@ input[type="checkbox"] {
     --hl-link: #b3cdff;
     --hl-addition-bg: rgba(48, 209, 88, 0.2);
     --hl-deletion-bg: rgba(255, 69, 58, 0.2);
+  }
+
+  :root[data-theme="glacier-glass"] {
+    --preview-fg: #e8edf7;
+    --preview-muted: #c5cde0;
+    --preview-heading: #cfddff;
+    --preview-border: rgba(207, 221, 255, 0.18);
+    --preview-separator: rgba(207, 221, 255, 0.12);
+    --preview-accent: #93dcff;
+  }
+
+  :root[data-theme="dusk-glass"] {
+    --preview-fg: #f4eae6;
+    --preview-muted: #decdc9;
+    --preview-heading: #ffd9c9;
+    --preview-border: rgba(255, 217, 201, 0.18);
+    --preview-separator: rgba(255, 217, 201, 0.12);
+    --preview-accent: #ffc58b;
+  }
+
+  :root[data-theme="frosted-glass"] {
+    --preview-fg: #ecedf1;
+    --preview-muted: #c4c7d0;
+    --preview-heading: #e4e7ef;
+    --preview-border: rgba(228, 231, 239, 0.18);
+    --preview-separator: rgba(228, 231, 239, 0.12);
+    --preview-accent: #a9c8f0;
   }
 }
 

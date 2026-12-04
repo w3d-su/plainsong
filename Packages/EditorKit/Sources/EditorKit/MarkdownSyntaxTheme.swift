@@ -3,8 +3,12 @@ import AppKit
 public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Sendable {
     case standard
     case graphite
-    /// Frosted glass over slowly moving prismatic light (`PrismGlassBackdropView`).
-    case prismGlass = "prism-glass"
+    /// Frosted glass with cool blue and teal light under it (`GlassBackdropView`).
+    case glacierGlass = "glacier-glass"
+    /// Frosted glass with warm peach and rose light under it.
+    case duskGlass = "dusk-glass"
+    /// Frosted glass over the blur of what is behind the window, with no light of its own.
+    case frostedGlass = "frosted-glass"
 
     public var id: String {
         rawValue
@@ -16,8 +20,26 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
             "Plainsong"
         case .graphite:
             "Graphite"
-        case .prismGlass:
-            "Prism Glass"
+        case .glacierGlass:
+            "Glacier Glass"
+        case .duskGlass:
+            "Dusk Glass"
+        case .frostedGlass:
+            "Frosted Glass"
+        }
+    }
+
+    /// The glass this theme draws behind the editor and the preview, if it is a glass theme.
+    public var glass: GlassTheme? {
+        switch self {
+        case .standard, .graphite:
+            nil
+        case .glacierGlass:
+            .glacier
+        case .duskGlass:
+            .dusk
+        case .frostedGlass:
+            .frosted
         }
     }
 }
@@ -109,8 +131,12 @@ public struct MarkdownSyntaxTheme {
             standard
         case .graphite:
             graphite
-        case .prismGlass:
-            prismGlass
+        case .glacierGlass:
+            glass(.glacier)
+        case .duskGlass:
+            glass(.dusk)
+        case .frostedGlass:
+            glass(.frosted)
         }
     }
 

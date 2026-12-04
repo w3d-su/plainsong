@@ -1,13 +1,13 @@
 import CoreGraphics
 
-/// Where the Prism Glass lights sit and how slowly they move. Shared by both palettes.
+/// Where the glass themes' light sits and how slowly it moves. Shared by every palette with a glow.
 ///
 /// Geometry is relative to the backdrop, so a resize rescales it without restarting the
 /// animations: positions are unit coordinates (origin top-leading, y down), sizes are
 /// fractions of the backdrop's longer side, and drift moves a layer's anchor point, which
 /// is measured in the layer's own (already relative) size. Every leg lasts tens of
 /// seconds and eases in and out, so the light breathes rather than moves.
-public struct PrismGlassMotion: Equatable, Sendable {
+public struct GlassMotion: Equatable, Sendable {
     public struct Orb: Equatable, Sendable {
         /// Center in unit coordinates, origin top-leading.
         public var center: CGPoint
@@ -52,8 +52,8 @@ public struct PrismGlassMotion: Equatable, Sendable {
     public var preferredFrameRate: Float
 }
 
-public extension PrismGlassMotion {
-    static let standard = PrismGlassMotion(
+public extension GlassMotion {
+    static let standard = GlassMotion(
         orbs: [
             Orb(
                 center: CGPoint(x: 0.16, y: 0.18),
