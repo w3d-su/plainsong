@@ -1,16 +1,59 @@
 # IOS-C0-v1 — 共用契約與變更規則
 
-本頁記錄 2026-10-08 的 IOS-C0-v1 契約。現行介面見 §9 的 Swift 宣告，整合結果與待驗收項目見[整合台帳](integration-ledger.md)。
+[套件邊界檢查](../../Scripts/check-source-boundaries.swift)與[授權編輯測試](../../Packages/EditorKitIOS/Tests/EditorKitIOSTests/IOSAuthorizedEditTests.swift)驗證現行實作。
+
+日期：2026-10-08。狀態：**C0 宣告已落實；provider／完整 App 尚未實作**。IOS-C0-v1 的唯一 Swift declarations 及所有權見 §9；基準／驗證狀態見 integration-ledger.md。初次凍結同時具體化 binding identity、focus、reload acknowledgement 與 observer ownership，不能將 specification 中的省略當成另一個可自行實作的 API。此後單一欄位、隔離或回傳語意變更都須由 13 升契約版本並通知所有 consumer。
 
 2026-10-26 review 僅清理 Swift 註解中的 lane 指派，未變更 declarations／語意；目前 full-file hashes 與原始凍結 inventory 的對照見 [review receipt](evidence/lane-13/review-20261026.md)。已發布的 `ios-c0-v1` tag 保持不變。
 
 ## 1. 層次與 manifest
 
-[套件依賴測試](../../Packages/EditorKit/Tests/EditorKitTests/EditorReplaceLayeringTests.swift)驗證各套件與 iOS target 的依賴。[原始碼分層檢查](../../Scripts/check-source-boundaries.swift)檢查可攜層的 framework imports。
+以下為 02／04／05 等 implementation lanes 落實後的目標依賴圖，不代表 C0 已有這些 provider。C0 實際 manifests：`SyntaxKit` 只依賴 `MarkdownCore`，尚未搬入 tree-sitter／grammars；`EditorKitIOS` 與 `WorkspaceKitIOS` 只編譯契約宣告，尚無 UIKit source engine 或 UIDocument store。`PreviewKitContracts` 是 portable declarations；完整 PreviewKit iOS host 也留待後續 lane。
+
+後續目標依賴：
+
+- `MarkdownCore`：Foundation／Combine、Yams；原始碼與 pure edit logic，沒有 UIKit／AppKit／WebKit。
+- `SyntaxKit` → MarkdownCore + 既有 pinned tree-sitter／grammars；沒有 UI attributed text。
+- `WorkspaceCore` → MarkdownCore；純模型／路徑，不做檔案 I/O，不匯入 Darwin／CoreServices。
+- `EditorKitIOS` → MarkdownCore + SyntaxKit；UIKit／SwiftUI 的 source engine。
+- `WorkspaceKitIOS` → MarkdownCore + WorkspaceCore + PreviewKitContracts；UIKit `UIDocument`／Foundation coordination；06 只依賴 preview 的純 reader/checker product，不反向依賴 UIKit/WebKit implementation。
+- `PreviewKitContracts` → MarkdownCore；C0 的 portable declarations，沒有 AppKit/UIKit/WebKit。
+- `PreviewKit` → MarkdownCore + PreviewKitContracts；WebKit + 每平台 view wrapper。它不反向依賴 WorkspaceKitIOS；資源讀取透過注入。
+- `AppIOS` → 上述 provider；authoring／images／views 消費介面，只有 13 擁有 production composition。
+- Mac 的 EditorKit／WorkspaceKit 依新純套件；Mac UI、FS authority／physical identity 繼續留在 Mac adapter。
+
+沿用現有 compiler language mode／strict concurrency，C0 不做 Swift 6 migration 或依賴升級。SPM 的最低 iOS 使用 `.iOS("26.0")` 宣告，保留原本 macOS 14；iOS-only target 不加入 Mac `swift test` loop。各 manifest 依 README 的所有權交接。`make test-portable-core` 單獨跑 SyntaxKit/WorkspaceCore 的 Mac pure regression；原 Mac package loop 保持四個既有 packages，UIKit-only packages 不在其中。
 
 ## 2. 文件、selection、write authority（13 宣告，04／05 實作）
 
-[文件識別與版本型別](../../Packages/MarkdownCore/Sources/MarkdownCore/IOSDocumentContracts.swift)和[編輯授權協定](../../Packages/EditorKitIOS/Sources/EditorKitIOS/Contracts.swift)定義交換資料。[授權測試](../../Packages/EditorKitIOS/Tests/EditorKitIOSTests/IOSAuthorizedEditTests.swift)涵蓋拒絕寫入的情況。
+以下純值放在 MarkdownCore 的新增 `IOSDocumentContracts.swift`；初版不修改既有 Mac session API。
+
+| 型別 | 必備欄位／語意 |
+|---|---|
+| `IOSDocumentIdentity` | `rawValue: UUID`；一個開啟 instance 的不透明身分，不由文字／path hash 推導 |
+| `IOSDocumentRevision` | `documentID: IOSDocumentIdentity`、`version: Int`；version 對應 DocumentSession，兩欄都要相等 |
+
+EditorKitIOS 的 frozen `Contracts.swift`（13 宣告）提供：
+
+| 型別 | 必備欄位／語意 |
+|---|---|
+| `IOSSourceEditorSnapshot` | `bindingID: UUID`、`isFocused: Bool`、`revision`、現有 `DocumentSnapshot`、UTF-16 `selection`／`visibleRange`、`selectionGeneration: UInt64`、`accessGeneration: UInt64`、`hasMarkedText`、`canWrite` |
+| `IOSAuthorizedEdit` | `bindingID: UUID`、`baseRevision`、`selectionGeneration`、`accessGeneration`、現有 `MarkdownEditResult`、`undoActionName: String`；proposal 不可直接發布 session 文字 |
+| `IOSEditOutcome` | `.applied(IOSDocumentRevision)` 或 `.refused(IOSEditRefusal)` |
+| `IOSEditRefusal` | binding／document／source changed、selection changed、access changed、marked text、read only、invalid range、busy、not focused、unavailable；失敗零修改／零 undo／零 selection side effect |
+
+固定最小 writer surface：
+
+```swift
+@MainActor
+public protocol IOSSourceEditorControlling: AnyObject {
+    func captureSnapshot() -> IOSSourceEditorSnapshot?
+    func apply(_ edit: IOSAuthorizedEdit) -> IOSEditOutcome
+    func reveal(_ range: NSRange, expected: IOSDocumentRevision) -> Bool
+    func undo()
+    func redo()
+}
+```
 
 `apply` 是同步 MainActor final check + 單次 native insertion，不在驗證與寫入中間 await。04 在原生 writer 完成後發布 session；08／09／10 不可先改 `DocumentSession.text`。reveal 只選取／捲動並遞增 selection generation，不製造 source edit；marked text 時拒絕侵入式動作。generation 防止 A→B→A 被錯認為未改動。`bindingID` 每次 attach 由 13 指派新的 UUID；舊安裝的 proposal 即使 document/version/generation 恰好相同也必須拒絕。04 同步驗證 scene command focus ownership；`isFocused` 不是單純 UITextView.isFirstResponder。13 經帶 expected document/binding 的 `setCommandFocus`／`updateCommandFocus` 維持 route，owned authoring form 可保留原 editor route；切到別的文件/scene 則失效，不能改投另一個 editor。
 
@@ -18,13 +61,22 @@
 
 ## 3. 共用 syntax（02 provider，04 consumer）
 
-[SyntaxKit 契約](../../Packages/SyntaxKit/Sources/SyntaxKit/Contracts.swift)定義帶版本的語法請求及解析結果。
+C0 在 SyntaxKit 宣告以下表面，02 落實 parser／純 fold extraction：
+
+- `MarkdownSyntaxToken`：保留 baseline parser 的全部 `Kind` 與絕對 UTF-16 `range: NSRange`。02 移動宣告而非複製另一個 enum；Mac 與 UIKit 顏色／font mapping 留各平台。
+- `SyntaxRequest`：`requestID: UUID`、`version: Int`、`source: String`、`fileKind: FileKind`、`visibleRange: NSRange`。
+- `SyntaxResult`：相同 `requestID`／`version`、`coveredRange: NSRange`、`tokens: [MarkdownSyntaxToken]`。
+- `MarkdownSyntaxTokenizing: Sendable`：`func tokens(for request: SyntaxRequest) async throws -> SyntaxResult`。
 
 provider 擁有 parser 隔離，off-main parse；consumer 還要檢查自己的 document identity／viewport／request generation。requestID／version 並不是 file authority。取消後已產生的结果仍須丟棄。Mac fold API 必須保留全既有 pure model／parser extension 語意及 tests；不能只抽 source tokens 然後讓 WYSIWYG 損壞。
 
 ## 4. 工作區 model 與 grant（03 values，06 provider）
 
-[WorkspaceCore 契約](../../Packages/WorkspaceCore/Sources/WorkspaceCore/Contracts.swift)定義 grant、entry 與 snapshot。
+WorkspaceCore 的 frozen provider models 使用以下名稱：
+
+- `IOSWorkspaceIdentity(rawValue: UUID)`：一次 root authority 的不透明身分。
+- `IOSFileLocation`：`workspaceID`、`accessGeneration`、`relativePath`、`fileURL`、可選的 opaque `resourceID`。單檔 grant 的 relativePath 僅代表該檔；不授權 parent／siblings。
+- `IOSWorkspaceEntry`／`IOSWorkspaceSnapshot`：entry opaque ID、root-relative path、kind、children／flat snapshot；snapshot 帶 workspaceID 與 generation。與現有 Mac tree 相容的資料抽取由 03 決定到最小 adapter，但不得讓 iOS 誤用 Mac inode／device authority。
 
 保留 path 的原始 Unicode／byte 拼法；拒絕 absolute path、越界 parent traversal 與 root 外 symlink。展示字串／Foundation canonical equality 不可以取代路徑授權。未知 provider 狀態不能直接視為檔案不存在。
 
@@ -56,13 +108,19 @@ WorkspaceKitIOS frozen `Contracts.swift` 中：
 
 ## 6. 預覽資源介面（07 宣告／消費，06 provider）
 
-[PreviewAssetReading](../../Packages/PreviewKit/Sources/PreviewKit/PreviewAssetReading.swift) 定義資源讀取介面。
+C0 reserved `Packages/PreviewKit/Sources/PreviewKit/PreviewAssetReading.swift`，13 凍結宣告；07 可新增 typed request/result helpers，但不能改 frozen表面而不升契約。
+
+```swift
+public protocol PreviewAssetReading: Sendable {
+    func read(_ request: PreviewAssetReadRequest) async throws -> PreviewAssetReadResult
+}
+```
 
 request 帶 requestID、resolved URL、allowedRoot URL、opaque root token、grant identity/access generation、10 MiB byte limit；result 原樣回傳 requestID 及完整 access context，另帶實際協調 URL、bytes；不能只比較 generation 而忘記 root/grant identity。UIKit／WorkspaceKitIOS 具體型別不滲進 PreviewKit。Mac default reader 維持既有 policy；App 注入 06 reader。
 
 07 的 handler 保留 MIME allowlist（PNG／JPEG／GIF／WebP）、size、path/symlink containment、CSP／remote-image policy，並在 read 後與每次發送前檢查 stopped task、current root token、grant generation。request A 開始後切到 root B，A bytes 不得送進 B。07 定義 checker seam，使不依賴 WorkspaceKitIOS 的 consumer 能詢問 grant 是否仍有效；C0 同時凍結該 checker declaration。
 
-[協定相容性測試](../../preview-src/test/protocol.test.ts)比對原生與預覽端的版本及訊息名稱。
+保留 bridge protocol 8 的既有 render／stale DOM／checkbox revision protection；無必要不改 wire shape。若必須改，07 先向 13 提案，Swift／TS／protocol bump／generated bundle 在同一已指定 ownership 的 PR 內完成。
 
 ## 7. Authoring 與圖片（08／09 consumer）
 
@@ -110,6 +168,22 @@ C0 要列出每個 protocol 的 actor、async／sync、取消、typed errors、i
 `IOSSaveAcknowledgement.revision` 是 captured document/version、`savedText` 是真正持久化的 bytes，location 帶 workspace/generation，operationID 供 store 排序。`saveCopy` receipt 指向 destination，不能拿來標記 original clean。只有 05 驗完原 resource、generation、operation order 後可用 `rebaseSavedText(to:)` 推進原保存基準；不以 receipt 到達時間判斷 live source。
 
 `IOSImageAssetRequest.destination` 是 Markdown document location。06 在 directory grant 中保存 document-parent-relative assets；`IOSStagedImageAsset.targetLocation` 是 root-relative I/O descriptor，`relativePath` 是已持久化 image leaf 相對 Markdown parent 的插入字串。stage return 前圖片必須存在，commit 只轉移 ownership；unknown cleanup 保留 typed receipt。
+
+### Frozen files（永久由 13 寫）
+
+- MarkdownCore `IOSDocumentContracts.swift` 與其 contract regression tests。
+- SyntaxKit `Contracts.swift`、`MarkdownSyntaxToken.swift`；Mac 的 token compatibility alias 交 02。
+- WorkspaceCore `Contracts.swift`；03 新增 builder/path/adapters，不能改這個 frozen surface。
+- EditorKitIOS `Contracts.swift`。
+- WorkspaceKitIOS `Contracts.swift`、`DocumentContracts.swift`、`ImageContracts.swift`；`Tests/WorkspaceKitIOSTests/Contracts/**` 是 C0 seam tests，05/06 各自的測試仍在 Documents/Recovery 和 Access/Workspace。
+- PreviewKit `PreviewAssetReading.swift`、`PreviewContracts.swift`、`PreviewContractExports.swift`（純 re-export）。C0 App 使用 `PreviewKitContracts` product；07 port 真實 PreviewKit 後，由 12 改正式 target dependency。
+- AppIOS State/FeatureContracts、App/Composition、AppIOSTests/Integration，以及中央 ledger/contract docs。
+
+C0 沒有 parser、UIDocument、grant、資源或圖片的成功 provider。App production composition 只提供 nil capabilities；private doubles 全部在 tests。C0 source directories 預先保留，SwiftPM default target 和 XcodeGen recursive App/AppIOSTests source rules 會自動納入 future implementation/tests；contract product 僅編譯已指定的 frozen files。
+
+
+中央 architecture regression `EditorReplaceLayeringTests.swift` 在 C0 由 13 獨占維護；既有 test 明示 later approved dependency PR 應和 Decision Log 一起更新精確清單。C0 納入四個新 manifests、兩個 iOS targets 與 scheme tests，保留 strict equality、全部第三方 pins、npm inventory、Replace mutation/import 禁令；另驗 iOS scaffold 不連結 Mac-only providers、pure packages 沒有 UI imports。02/12 需要後續架構清單修訂時提交給 13，不自行改這個中央 gate。
+
 
 stage 失敗若仍可能留下已持久化 leaf，必須回 `IOSAssetStageFailure.retained(receipt)` 或返回 staged asset 供 caller terminal cleanup；只在沒有 operation-owned leaf 留下時才能 throw CancellationError。source accepted 後的 image outcome 為 `inserted(revision, ownership: IOSAssetCommitOutcome)`，因此 commit ownership retained 不會被 UI 誤認為 source 未插入，更不能在這時 rollback 已被 source 引用的圖片。source 未插入且 cleanup indeterminate 才用 `IOSImageInsertionOutcome.retained`。
 

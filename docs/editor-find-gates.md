@@ -276,11 +276,34 @@ failing run.
 
 ### 6.1 MarkdownCore — find session
 
-[EditorFindSession](../Packages/MarkdownCore/Sources/MarkdownCore/EditorFindSession.swift) and its [navigation tests](../Packages/MarkdownCore/Tests/MarkdownCoreTests/EditorFindSessionTests.swift) define the retained matches and caret behavior.
+Pure value types over `TextSearchEngine` results, for example:
 
-### 6.2 EditorKit — search controller
+- query + options + engine results from `limit: retainedMatchCeiling + 1` →
+  retained matches (≤ 10_000) + `isTruncated` (true iff the engine returned 10_001)
+- session state: retained matches, current ordinal (1-based UI), last caret anchor
+  UTF-16, truncation flag
+- pure functions: `next(from:)`, `previous(from:)`, `ordinal(nearestTo:preferring:)`,
+  wrap-around at both ends, empty / oversized / newline / zero-match / truncated
+  handling
 
-[EditorFindController](../Packages/EditorKit/Sources/EditorKit/EditorFindController.swift) owns the search lifecycle. [Lifecycle tests](../Packages/EditorKit/Tests/EditorKitTests/EditorFindControllerLifecycleTests.swift) cover revision changes and superseded requests.
+No I/O, no actors, no AppKit.
+
+### 6.2 EditorKit — search controller (PR B)
+
+- Observe document text / revision (existing session publication, not
+  `objectWillChange` on every keystroke).
+- Debounce query changes; run
+  `TextSearchEngine.matches(..., limit: retainedMatchCeiling + 1)` off the main actor
+  (real `!Thread.isMainThread` flag); drop overflow hits per §5.1.
+- Fence completions by `(documentIdentity, sourceRevision, queryGeneration)`; supersession
+  drops stale results at apply time (engine work is not interruptible).
+- Emit navigation on **query** completion and on explicit next/previous/activate only —
+  **not** on edit or rebind (§5.1 table).
+- Rebind or clear the session on document-lifecycle transitions defined in F4/F4b
+  without auto-jump. PR B landed the controller half; merged PR #97 owns the App UI,
+  while hosted UI-visibility evidence remains separately open.
+- Optional highlight-all attribute application with the same preservation contract as
+  image markers (landed as F8 in merged #106).
 
 ### 6.3 App — find bar + menus (merged PR #97)
 
@@ -302,7 +325,7 @@ Add a `PerformanceTests` probe over `Fixtures/large-1mb.md`:
 4. Do not invent a budget; do not widen a budget to rescue a failing run.
 5. Wall-clock budgets are hard locally and informational on hosted CI under R15.
 6. Include a production-hosted live-query / find-open typing-latency sample. Close only
-   the contract it actually measures; keep the full [release](release-performance.md) keystroke-to-screen
+   the contract it actually measures; keep the full [release performance gates](release-performance.md) keystroke-to-screen
    criterion open without physical-input, child-layout, and compositor evidence.
 
 ## 7. PR split
@@ -461,7 +484,7 @@ interruption of in-flight engine work.
   process group and never performs path-wide cleanup. Closing this item requires a fresh
   exact-source six-run pack from those corrected bytes; this PR deliberately does not create or
   retrofit one.
-- [ ] Full [release](release-performance.md) &lt;16 ms **keystroke-to-screen** latency with find open is proven
+- [ ] Full [release performance gates](release-performance.md) &lt;16 ms **keystroke-to-screen** latency with find open is proven
   end-to-end. The current harness begins at programmatic `insertText` and stops at root
   update-transaction entry, so it cannot close this criterion. The retained raw samples
   also expose a real one-off synchronous O(n) preview-scroll line-index rebuild

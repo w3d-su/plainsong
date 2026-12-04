@@ -1,5 +1,7 @@
 # Window-Scoped State and Native Window Tabs — Gate Specification
 
+[WindowStatePartitionAppTests](../AppTests/WindowStatePartitionAppTests.swift) checks the current property ownership inventory.
+
 > **Status: Windows PRs B1 (#223), B2 (#224), and C (#230) implement §10's B and C rows.**
 > D1-0 (#236) records WD1, WD2, WD3, WD6 (LRU only), WD7, and WD8,
 > and splits D1 into D1a, D1b, and D1c. D1a implements W11 bullet 3: installed
@@ -174,7 +176,52 @@ and the LRU must see all of it. "Per file" is a key, not a separate owner.
 
 ### 3.2 Every `AppState` stored property
 
-[WindowStatePartitionAppTests](../AppTests/WindowStatePartitionAppTests.swift) checks every stored property against the [ownership inventory](../AppTests/WindowStatePartitionAppTestSupport.swift). The registry owns per-file state shared by windows.
+Re-verified against `282a798` for B1: every stored property `AppState` had there is listed
+(121; six were added after `e95ac36`). B1 stores Window rows in `WindowState`, Root rows in
+`WorkspaceRootContext`, and File and App-global rows in `AppDocumentRegistry`; `AppState`
+forwards each under its old name and access level. `WindowStatePartitionInventory`
+(`AppTests/WindowStatePartitionAppTestSupport.swift`) pins this table, and
+`WindowStatePartitionAppTests/testAppStateStoresOnlyItsContainers` fails if a stored property
+is added to `AppState` itself. Following the large-document opening change, 119 of
+the original properties remain in these containers. The original foreground and
+background statistics slots are now one task on each `DocumentSession`.
+
+| Properties | Scope | Reason |
+|---|---|---|
+| `currentDocument`, `documentChangeCancellable` | Window | The window's document and its publish forwarding. |
+| `layoutMode`, `wysiwygFallbackMessage` | Window | Per-window layout. New windows inherit the last persisted value (WD9). |
+| `editorFocusRequestID`, `editorNavigationCommand`, `editorNavigationChannel` (holds `editorNavigationGeneration`, now a computed property) | Window | They target that window's editor. |
+| `editorFindHost`: controller, `ui`, match highlight, selection cache, chrome focus, test overrides | Window, **except** `replaceAuthority.generation` | A Find session binds one installed editor. The generation is advanced by app-global fences too; one app-global monotonic counter supersedes plans at least as often as today. B1: the registry owns the `EditorReplaceAuthorityState` and injects it into the window's `EditorFindHost`. Its `onAdvance` holds one host's callback, so C must fan it out before a second host exists. C must also connect every new `WindowState` (and any new registry or root context) before it can receive input. An unconnected hook stops Debug builds through `UnwiredContainerHook`; in Release it stays a silent no-op, and a fence change would then not advance the generation. |
+| `workspaceRootURL` | Window (a reference into a root) | Which root the window shows. |
+| `workspaceTree`, `workspaceTreeRevealRequest` | Window, including the root node | `showAllFiles` filters the whole tree; reconcile and current-document disposition run per window (`App/AppState+WorkspaceReload.swift:284-302`). Only the scan snapshot is shared. |
+| `showAllFiles` | Window | A view filter. |
+| `workspaceSnapshot`, `workspaceSearchRootAuthority`, `workspaceInstalledCaptureGeneration`, `workspaceGeneration`, `workspaceReloadTask`, reload hooks (`workspaceReloadPost{Proof,Load,Prepare}Hook`) | Root | One scan, authority, and generation per root. |
+| `workspaceAccess`, `workspaceWatcher` | Root, reference-counted | One security scope and one FSEvents stream per root. |
+| `workspaceSearchState`, `workspaceSearchUI`, `workspaceSearchFocusKeyEpoch`, `workspaceSearchFocusKeyWindowCheck`, `workspaceSearchTask`, `workspaceSearchEditRefresh`, `workspaceSearchTaskToken`, `workspaceSearchQueryGeneration`, `workspaceSearchRefreshIntent`, `workspaceSearchPostActivationHook` | Window | Each window keeps its own query, results, and focus. The root generation invalidates results. |
+| `completionWorkspace`, `completionWorkspaceTask`, `completionWorkspaceBaseCache` | Window | Built from the root snapshot plus the window's current document. |
+| `presentedError` | Window | Operation failures go to their initiating window; background failures follow the notice routing below. |
+| `externalChangePrompt`, `missingFilePrompt`, `indeterminateFileWriteReconciliationPrompt` | Window projection of per-file state | Shown for the window's own document. The maps behind them are per file. |
+| `isSaving` | File | A save belongs to its session. Windows project it. Unpublished since #207. |
+| `autosaveTask`, `statisticsTask`, `sessionAutosaveTasks`, `sessionStatisticsTasks` | File | The foreground split assumes one current document (`App/AppState+Autosave.swift:23-62`). Merge into per-session tasks. |
+| `editorDocumentBindingIDs`, `editorDocumentBindingSessions`, `editorBindingInstallations`, `editorWriterInstallations`, `pendingEditorSourceInstallations`, `editorDocumentSourceSynchronizers`, `editorDocumentSourceFullComparisonCounts` | File | WS3B one-writer authority must see every installation in every window. |
+| `retiredEditorDocumentSessions`, `sessionLifecycleGenerations` | File | Retirement outlives windows. |
+| `deferredExternalChangeResolutions`, `externalResolutionIntentCaptures`, `externalReloadTasks`, `externalDiskInspectionTasks`, `pendingExternalReloadApplications`, `nextExternalReloadGeneration`, `externalDiskEventGenerations`, `lastKnownDiskHashes`, `lastKnownDiskModificationDates`, `pendingExternalTexts`, `pendingExternalFileVersions`, `detachedSessionURLs` (and, added after B1, `cleanDetachedSessionRecords`) | File | One disk truth per file. |
+| `anchoredSessionFileBindings`, `unanchoredManagedSessionOwnershipProofs`, `editorImageAssetDocumentAuthorities`, `indeterminateSessionWrites`, `indeterminateSessionWriteContexts` | File | Authority and quarantine belong to the file. |
+| `sessionCache`, `sessionPolicy` | App-global | One warm set and one LRU (WD6). |
+| `workspaceMutationWriteFences`, `workspaceMutationNamespaceDepth` | App-global | One namespace transaction app-wide in v1; the registry holds its affected-session fences and root identity. It fences relocation records, not every session under a root (`App/AppState+WorkspaceMutationPlanning.swift:190-206`). |
+| `workspaceMutationRefreshPending`, `workspaceMutationExternalRefreshPending`, `workspaceMutationRefreshRootAuthority` | Root | Each root retains its own deferred watcher/refresh intent, even while another root's transaction runs. Drain all queued roots (`App/AppState+WorkspaceNamespace.swift:64`). D1c services every pending root when the transaction ends. |
+| `workspaceImageAssetInsertionCount`, `editorImageAssetDiscardEventHandler` | Root | Root-owned image-placement fence/callback; namespace begin checks the root's count under the app-wide transaction lock (`App/AppState+WorkspaceNamespace.swift`). Quit tracks active placements in the registry until commit or discard finishes, including after the last window leaves the root. |
+| `indeterminateWorkspaceMutationSessions`, `workspaceMutationRecoveries`, `workspaceMutationOperationRecoveryRecords`, `workspaceMutationOperationRecoveryIDsWithUnpromotedText`, `workspaceMutationRecoveryIDBySession`, `workspaceMutationTextRecoveryContexts`, `workspaceMutationTextRecoverySessions`, `workspaceMutationTextRecoveryTasks`, `pendingWorkspaceMutationTextRecoveryRecords`, `pendingWorkspaceMutationOperationRecoveryRecords`, `workspaceMutationRecoveryLoadErrors`, `workspaceMutationOperationRecoveryLoadError`, `workspaceMutationTextRecoveryLoadError`, `workspaceMutationOperationRecoveryLoadFailed`, `workspaceMutationTextRecoveryLoadFailed`, `workspaceMutationReconciliationPrompt` | App-global | The durable stores are single files. One loader, one fence, one prompt. |
+| `fileWriteArtifactNotices`, `workspaceTrashCleanupNotices`, `recentItemURLs` | App-global | Registry stores notices with an initiating/home window ID and affected session/root. Show them there, else in a window showing that session/root, else the frontmost workspace window; queue if none. Recents are shared. |
+| `shouldRestoreLastOpenedFile`, `didAttemptRestore` | App-global | Restoration runs once per launch, not once per window (§6.4). |
+| `preferences`, `isWYSIWYGMechanismHealthy`, `userDefaults` | App-global | One settings source; its single `onChange` fans out to every window (`App/AppState.swift:125-127`). A mechanism failure is process-wide. |
+| `fileStore`, `coherentFileReader`, `externalReloadApplicationPreparer`, `lastOpenedFileStore`, `recentItemStore`, `directoryScanner`, `workspaceSearchStreamProvider`, `workspaceSearchLimits`, `workspaceSearchDebounceNanoseconds`, `fileOperations`, `workspaceMutationOperationRecoveryStore`, `workspaceMutationTextRecoveryStore`, `reportedTrashBookmarkAccess`, `editorImageThumbnailAdapter`, `anchoredFileSaveOverride` | App-global | Injected services and a test seam. |
+| `editorImageThumbnailRefreshProxy` | Root | It fans out by workspace-relative path. |
+| `workspaceSidebarHiddenWindows` | Window | Whether this window's split-view sidebar is hidden, so ⇧⌘F opens Search there (#216). B1 keeps the `NSWindow`-keyed table in the one `WindowState`; C reduces it to this window's flag. |
+| `registeredWindows` (B2) | App-global | Each connected `WindowState`, weakly. Every registry inventory includes each window's `shownSession` (§3.4 I2). `AppState.connect(_:)` adds a window after wiring its hooks. |
+| `menuEnablementDidChange` (C) | App-global | Save enablement only. Fences, quarantine, and the synchronous `isSaving` guard stay unpublished so they do not wake every window; this subject tells `MenuBarState` to re-read `canSave`. |
+| `saveAsPanelSessions` (Save As) | App-global | Sessions whose File › Save As panel is open. `canAutosave` refuses them in every window, so the focus-loss flush the panel triggers cannot write unsaved text over the original. Held only while the app-modal panel runs. |
+| `exportHTMLStatus`, `exportHTMLOperations` | Window | The Export as HTML…/Print banner and operation bookkeeping belong to the origin window, which fences publication when it closes. C decides whether `exportHTMLOperations.lastPrintInfo` (paper settings) stays per window. |
 
 Recovery-banner placement (`App/AppState+WorkspaceMutationRecoveryLoadFailure.swift:5-13`)
 has one home workspace window, initially the launch window; the registry retains the global
@@ -874,3 +921,16 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
 | Global fence clear or a single-root refresh drain loses protection/events. | I4 single transaction, root-specific queued refresh, W6. |
 | Memory/typing grows with windows; hosted activation is artificial. | W11/W12 budgets and counters, R16 helper diagnostics, W13 real activation. |
 | Overlapping roots break watcher and fence coverage. | Refuse under §4.3. |
+
+### 12.2 `agent.md` edits the implementation PRs must make
+
+| Section | Edit | PR |
+|---|---|---|
+| §3 | The `AppState.swift` layout comment ("open workspaces, recent items") describes the registry, root-context, and window-state split. | B1, B2 |
+| §4 | Key types gain `WindowState`, `AppDocumentRegistry`, `WorkspaceRootContext`, and `KeyWindowRouter`. Data-flow item 6 ("on window resign") becomes one app-global flush. | B1, B2, C |
+| §5 | Update the "Each workspace window has its own `AppState` façade" bullet: add WD1, WD2, and §4.3. State that the LRU is global (8 warm + installed). Add close and quit rules and per-window restoration. The PR that changes the behavior makes the edit: D1a the LRU, D1b scoped release, D1c the shared root. | D1a, D1b, D1c, D2, E |
+| §5 | Replace the "Tabs … deferred" bullet with native tabs per WD4. | F |
+| §6.4 | Add New Window ⇧⌘N and New Tab ⌘T. State that every menu command acts on the key window and never falls back to the main window. | C, D2, F |
+| §12 | Restate the memory row (§7.3). Measure typing with several windows open. | G |
+| §14 | Move "window tabs" out of Phase 3 candidates. | F |
+| §16 | UI tests use window-scoped selectors and include a dual-window smoke. | G |

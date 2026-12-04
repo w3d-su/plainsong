@@ -64,6 +64,8 @@ make bootstrap && make build
 
 建置與測試指令見 [Makefile](Makefile)，架構選擇的理由見[決策紀錄](docs/decisions/)。
 
+[專案參考文件](project-reference.md)保留架構、跨套件設計與協作決策。
+
 - [`docs/m5-plan.md`](docs/m5-plan.md) — M5 驗收歷程與 Phase 2 進入順序。
 - [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) — 里程碑門檻與佐證。
 - [`docs/risk-register.md`](docs/risk-register.md) — 目前的風險與因應措施。

@@ -67,6 +67,8 @@ Signed + notarized builds arrive when the release plan's P1/P2 resume
 
 Build and test targets live in the [Makefile](Makefile). The [decision records](docs/decisions/) explain architectural choices.
 
+The [project reference](project-reference.md) preserves the architecture, cross-package design and collaboration decisions.
+
 - [`docs/m5-plan.md`](docs/m5-plan.md) — M5 acceptance history and Phase 2 entry sequence.
 - [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) — milestone gates and evidence.
 - [`docs/risk-register.md`](docs/risk-register.md) — current risks and mitigations.

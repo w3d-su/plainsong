@@ -43,7 +43,7 @@ Tiers used below:
 | Independent windows | C (#230), D1-0 (#236), D1a (#238), D1b (#239) and D1c (#252) are merged. D2 is draft #246, up to date with `main` and green; it waits on the owner smoke for W0 bullets 1–4, W7 bullet 3 and W8 bullet 1 | `docs/window-state-gates.md` §10, §11 |
 | Export acceptance | HTML/PDF/Print shipped (PR F #138, PR G #147). E3 kitchen-sink output, E5 shared snapshot and the E9 regression bullet are checked (2026-11-17). The owner closed E9 typing isolation on 2026-11-28 with an exception for PDF's failed G2 first-keystroke clause. First-keystroke latency after idle remains open under §12. Remaining export checks include E6 fresh-panel URL and leaf-grant owner smoke, E7 PDF panel defaults, the real HTML panel, PDF failure/Print cancel feedback and keyboard/VoiceOver owner smoke, and E9 keyboard-only HTML and PDF/Print accessibility. | `docs/export-gates.md` §8 |
 | R17 sidebar stability | macOS 15 exact-head CI and owner macOS 27 F9/WS4A UI re-verification | `docs/risk-register.md` R17 |
-| Release performance budgets | Re-run all budgets on the Release configuration at the 1.0 candidate commit; new `docs/perf/` entry | [Release performance gates](release-performance.md), release plan P5 |
+| Release §12 budgets | Re-run all budgets on the Release configuration at the 1.0 candidate commit; new `docs/perf/` entry | [release performance gates](release-performance.md), release plan P5 |
 | In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. Open: U3's end-to-end gates U-G4–U-G8 on unsigned builds, starting with the first tagged release | `docs/auto-update-plan.md` §4, §5 |
 | Clean-machine install | The unsigned release DMG on a second Mac, through the documented Gatekeeper bypass: workspace, edit/save, offline preview | release plan P5 |
 | WYSIWYG promotion (V3) | Owner dogfood and actual-IME sign-off on a build of #213 (its ten-item checklist; IME and pointer are blocking), then fill #213's decision entry and the §D.4 evidence line and merge it | `docs/wysiwyg-release-checklist.md` §D.4, draft #213 |
@@ -130,6 +130,6 @@ items need the owner with physical hardware.
 - [ ] Remaining `docs/export-gates.md` boxes checked or moved to Deferred by the owner.
 - [ ] R17 re-verification done. (R21's accepted residual is already recorded: #231,
   2026-10-29.)
-- [ ] [Performance budgets](release-performance.md) re-measured on the Release configuration at the candidate commit.
+- [ ] §12 budgets re-measured on the Release configuration at the candidate commit.
 - [ ] Clean-machine install through the documented Gatekeeper bypass.
 - [ ] README (both languages) updated; WYSIWYG no longer labelled Experimental (#213).

@@ -64,6 +64,15 @@ WYSIWYG implementation.
 - **The PR #30 workspace shell uses `HStack` intentionally.** Restoring adjustable/native sidebar behavior is post-M5 polish, not Phase 2 WYSIWYG scope.
 - **Public release hardening remains separate.** License, signing, hardened runtime, notarization, and release packaging are not solved by Phase 2.
 
+## Codex dispatch map
+
+Use `docs/codex-handoff.md` as the copy/paste source for Codex prompts.
+
+| Goal | Branch suggestion | Output |
+|---|---|---|
+| Phase 2 spikes | `phase2-wysiwyg-spikes` | Spike A/B/C evidence and go/no-go recommendation |
+| Phase 2 v1 implementation | blocked until spikes pass | Inline-first WYSIWYG production implementation |
+
 ## Beyond the design gate
 
 After this design gate lands, the roadmap is:

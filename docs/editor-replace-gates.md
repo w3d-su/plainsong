@@ -694,11 +694,34 @@ claims no R0 mechanism change.
 
 ### 6.2 EditorKit — installed editor executor
 
-[Executor tests](../Packages/EditorKit/Tests/EditorKitTests/EditorReplaceExecutorTests.swift) exercise selection, write refusal and source mutation.
+EditorKit owns:
+
+- command delivery to the editor in the key window;
+- exact applied-selection and installed-source proof;
+- marked-text refusal for the editor;
+- WYSIWYG reveal/suspension and post-write presentation reapply;
+- synchronous writer activation and native mutation;
+- `breakUndoCoalescing`, R0-approved undo boundary, selection restoration, and
+  publication observation;
+- one Replace result / one Replace All result returned as plain values.
+
+The executor never accepts an App URL as mutation authority and never imports
+WorkspaceKit.
 
 ### 6.3 App — product state and authorization
 
-[Authorization tests](../AppTests/EditorReplaceAuthorizationAppTests.swift) exercise the App’s decisions. The [hosted fence tests](../AppTests/EditorReplaceHostedFenceGateTests.swift) drive the installed editor.
+App owns:
+
+- replacement row expansion/value, validation, progress, and accessibility;
+- Edit-menu items and existing key-window responder fallback;
+- query-field focus receipt and workspace-search arbitration;
+- exact current-session replacement authorization (§5.6);
+- monotonic action/authority lifecycle supersession for edit, selection,
+  rebind, reload, rekey, focus/window changes, fences, collapse, and close;
+- counter-only post-resolution rebind/recompute.
+
+App does not import STTextView, calculate replacement ranges, or assign source
+text.
 
 ### 6.4 Performance shape
 

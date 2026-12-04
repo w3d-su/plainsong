@@ -68,7 +68,21 @@ Ship a layout-independent export path for the current Markdown or MDX document:
 
 ## 2. Export baseline
 
-The E0 mechanism results in §8 record the evidence for paginated capture. The [native bridge](../Packages/PreviewKit/Sources/PreviewKit/BridgeMessage.swift) and [export messages](../Packages/PreviewKit/Sources/PreviewKit/ExportBridgeMessages.swift) define the current protocol.
+These statements describe the current `main` implementation. They are not export
+capabilities:
+
+| Observation | Evidence |
+|---|---|
+| `PreviewController` exposes its `webView` plus observe/render, scroll, theme, remote-image preference, and workspace-asset-root operations. There is no HTML, PDF, Print, or save-panel export path today. | `Packages/PreviewKit/Sources/PreviewKit/PreviewController.swift` |
+| A render-completion callback exists only as an internal observer. On a successful render, JS posts `renderComplete` after DOM patching, highlight.js, and awaited Mermaid rendering; Swift stale-drops older render IDs. The MDX-error branch also posts `renderComplete` while retaining stale last-good DOM, so this message alone is **not** a success or export-readiness signal. | `PreviewController.swift`; `preview-src/src/index.ts` |
+| The bridge is protocol **v5** with exactly **8** ordered messages: `ready`, `render`, `renderComplete`, `scrollToLine`, `previewScrolled`, `linkClicked`, `checkboxToggled`, and `setTheme`. | `BridgeMessage.swift`; `preview-src/src/bridge.ts` |
+| File menu commands live in `App/PlainsongCommands.swift`: New/Open/Open Recent use `CommandGroup(replacing: .newItem)` and Save uses `CommandGroup(replacing: .saveItem)`. There is no export or Print command there today. | `App/PlainsongCommands.swift` |
+| Preview-relative images are rewritten to `asset://`. Under the PR #24/#27 policy, resolution must stay inside the allowed root (including symlink containment), and only PNG, JPEG, GIF, or WebP assets of at most **10 MiB each** are served. SVG and other active/ambiguous formats are rejected. | `project-reference.md` §7.1 and Decision Log; `AssetURLSchemeHandler.swift`; `AssetURLResolver.swift` |
+
+The baseline does **not** establish that a hidden or zero-sized WebView can lay out a
+complete document, that `renderComplete` is sufficient for PDF capture, or that PDF
+generation returns usable bytes. E0 exists to answer those questions before production
+work.
 
 ## 3. Decisions Fixed by This Specification
 

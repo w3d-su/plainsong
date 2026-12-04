@@ -24,24 +24,24 @@
   },
   "claims": {
     "R": {
-      "retained": 6114,
-      "removed": 490,
-      "partly edited": 24
+      "retained": 6299,
+      "removed": 304,
+      "partly edited": 25
     },
     "M": {
-      "retained": 7461,
-      "removed": 2173,
-      "partly edited": 32
+      "retained": 9150,
+      "removed": 485,
+      "partly edited": 31
     },
     "J": {
-      "retained": 2697,
-      "removed": 252,
+      "retained": 2885,
+      "removed": 64,
       "partly edited": 6
     },
     "E": {
-      "removed": 815,
-      "retained": 11518,
-      "partly edited": 32
+      "removed": 170,
+      "retained": 12158,
+      "partly edited": 37
     }
   }
 }

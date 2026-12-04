@@ -362,7 +362,7 @@ checked:
   their completed sub-gates only in Experimental WYSIWYG; all remaining deferred constructs stay
   deferred, and reference links/autolinks plus ineligible/single-file images remain raw.
 - [x] **Docs** — `docs/wysiwyg-design.md`, `docs/risk-register.md` (R18 closed only when B13 +
-  A complete), `14e1b24a:docs/codex-handoff.md`, README/Settings copy, and `agent.md` Decision Log all
+  A complete), `docs/codex-handoff.md`, README/Settings copy, and `agent.md` Decision Log all
   synchronized with the shipped behavior.
 
 Until the stable-promotion gate is checked, the only valid WYSIWYG surfaces are the off-by-default

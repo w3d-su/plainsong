@@ -1,5 +1,5 @@
 path	baseline_bytes	current_bytes	role	available_arms	worker_open_count	R	M	J	E
-.github/workflows/ci.yml	20913	20953	executable rule	ABC	0	0	0	0	0
+.github/workflows/ci.yml	20913	21055	executable rule	ABC	0	0	0	0	0
 .github/workflows/codeql-swift.yml	2074	2074	executable rule	ABC	0	0	0	0	0
 .github/workflows/codeql.yml	2005	2005	executable rule	ABC	0	0	0	0	0
 .github/workflows/ios.yml	3846	3846	executable rule	ABC	0	0	0	0	0
@@ -46,8 +46,8 @@ Packages/WorkspaceKit/Package.swift	759	759	executable rule	ABC	0	0	0	0	0
 Packages/WorkspaceKitIOS/Package.swift	896	896	executable rule	ABC	0	0	0	0	0
 Prototypes/iOSM0/Fixtures/m0.md	243	243	fixture		0	0	0	0	0
 Prototypes/iOSM0/README.md	6755	6755	specification	A	0	42	29	7	15
-README.md	9159	8915	reader documentation	A	0	44	4	1	50
-README.zh-Hant.md	9434	9133	reader documentation	A	0	56	3	0	45
+README.md	9159	9040	reader documentation	A	0	44	4	1	50
+README.zh-Hant.md	9434	9225	reader documentation	A	0	56	3	0	45
 Scripts/check-editor-find-f2-retained-evidence.py	2300	2300	executable rule		0	0	0	0	0
 Scripts/check-editor-find-f2-tooling-inventory.py	5255	5255	executable rule		0	0	0	0	0
 Scripts/check-editor-find-f2-warning-phase.py	9047	9047	executable rule		0	0	0	0	0
@@ -68,9 +68,9 @@ agent.md	93107	164	instruction	ABC	0	297	454	50	137
 docs/acceptance-matrix.md	6433	6451	specification	AB	0	22	1	13	27
 docs/auto-update-plan.md	17668	17761	specification	AB	0	26	96	29	59
 docs/ci-failure-evidence-validation.md	14692	14692	specification	AB	0	31	13	8	105
-docs/codex-handoff.md	39779	0	agent handoff	A	0	66	172	37	220
-docs/custom-themes-design.md	10753	10455	specification	AB	0	22	63	34	39
-docs/decision-log.md	405697	404780	decision record	A	0	880	630	515	608
+docs/codex-handoff.md	39779	39919	agent handoff	A	0	66	172	37	220
+docs/custom-themes-design.md	10753	10797	specification	AB	0	22	63	34	39
+docs/decision-log.md	405697	405721	decision record	A	0	880	630	515	608
 docs/decisions/2026-10-08-ios-c0-contracts.md	2160	2160	decision record	AB	0	2	3	6	4
 docs/decisions/2026-10-08-ios-parallel-development.md	1193	1193	decision record	AB	0	1	2	3	5
 docs/decisions/2026-10-08-whole-source-assignment-resets-presentation.md	3292	3292	decision record	AB	0	12	1	2	7
@@ -199,8 +199,8 @@ docs/decisions/2026-12-02-start-sparkle-after-first-workspace-window.md	2380	238
 docs/decisions/2026-12-02-trash-proof-without-listing.md	4990	4990	decision record	AB	0	8	5	8	18
 docs/decisions/2026-12-04-app-appearance-and-theme-menus.md	2494	2494	decision record	AB	0	2	10	11	1
 docs/decisions/2026-12-04-prism-glass-theme.md	6562	6562	decision record	AB	0	9	17	12	5
-docs/editor-find-gates.md	89462	88546	specification	AB	0	139	294	82	353
-docs/editor-replace-gates.md	112701	111962	specification	AB	0	240	608	87	194
+docs/editor-find-gates.md	89462	89576	specification	AB	0	139	294	82	353
+docs/editor-replace-gates.md	112701	112703	specification	AB	0	240	608	87	194
 docs/evidence/2026-12-01-daily-interaction-samples.txt	17889	17889	evidence		0	0	0	0	35
 docs/evidence/2026-12-01-native-copy-review.txt	5801	5801	evidence		0	0	0	0	6
 docs/evidence/ci-failure-evidence-37176591675.json	3554	3554	artifact		0	0	0	0	0
@@ -580,16 +580,16 @@ docs/evidence/handoff24-hosted-find-flake-20261004.json	16040	16040	artifact		0	
 docs/evidence/handoff24-replace-hosted-readiness-20261004.json	26032	26032	artifact		0	0	0	0	0
 docs/evidence/handoff25-find-navigation-cancel-race-20261005.json	17110	17110	artifact		0	0	0	0	0
 docs/evidence/reconciled-source-presentation-paired.py	16362	16362	artifact		0	0	0	0	0
-docs/export-gates.md	158178	156510	specification	AB	0	253	526	142	499
+docs/export-gates.md	158178	158239	specification	AB	0	253	526	142	499
 docs/export-html-phase-b-checklist.md	8775	8775	specification	AB	0	28	22	18	24
 docs/export-pdf-print-checklist.md	11085	11085	specification	AB	0	10	28	28	14
 docs/export-pdf-print-design-stop.md	5907	5907	specification	AB	0	12	7	5	43
 docs/files-switch-responsiveness.md	9186	9186	specification	AB	0	25	3	0	68
 docs/image-thumbnail-gates.md	15809	15818	specification	AB	0	40	48	21	46
-docs/ios/README.md	12262	687	specification	AB	0	4	68	37	43
+docs/ios/README.md	12262	12529	specification	AB	0	4	68	37	43
 docs/ios/build-and-ipa.md	7919	7919	specification	AB	0	18	45	4	21
 docs/ios/c0-baseline.md	2876	2876	specification	AB	0	6	6	6	17
-docs/ios/contracts.md	26237	19616	specification	AB	0	72	233	3	33
+docs/ios/contracts.md	26237	26430	specification	AB	0	72	233	3	33
 docs/ios/device-pass.md	15668	15668	specification	AB	0	1	140	1	80
 docs/ios/evidence/README.md	4312	4312	evidence	A	0	22	5	3	13
 docs/ios/evidence/archived-files.sha256	31406	31406	artifact		0	0	0	0	0
@@ -887,29 +887,29 @@ docs/ios/evidence/validation/production-launch-smoke-20261023.md	1454	1454	evide
 docs/ios/evidence/validation/required-component-tests.txt	2047	2047	evidence		0	0	0	0	3
 docs/ios/evidence/validation/required-hosted-smoke.txt	412	412	evidence		0	0	0	0	4
 docs/ios/evidence/validation/wiring-proposal.md	6007	6007	evidence	A	0	19	29	0	29
-docs/ios/handoffs/01-m0-device-spike.md	7763	0	agent handoff	A	0	0	72	9	25
-docs/ios/handoffs/02-syntax-kit.md	9153	0	agent handoff	A	0	7	84	5	24
-docs/ios/handoffs/03-workspace-core.md	17234	9876	agent handoff	A	0	62	83	11	82
-docs/ios/handoffs/04-editor-kit-ios.md	9650	0	agent handoff	A	0	1	90	11	25
-docs/ios/handoffs/05-document-io.md	10275	1291	agent handoff	A	0	15	79	9	27
-docs/ios/handoffs/06-workspace-browser.md	9410	0	agent handoff	A	0	4	84	7	16
-docs/ios/handoffs/07-preview-ios.md	9655	1369	agent handoff	A	0	7	77	7	28
-docs/ios/handoffs/08-authoring-tools.md	10383	0	agent handoff	A	0	1	105	7	25
-docs/ios/handoffs/09-image-insertion.md	10563	0	agent handoff	A	0	2	98	3	28
-docs/ios/handoffs/10-adaptive-shell.md	4442	0	agent handoff	A	0	1	48	5	14
-docs/ios/handoffs/11-validation.md	10748	2090	agent handoff	A	0	5	87	7	43
-docs/ios/handoffs/12-build-and-ipa.md	12604	2052	agent handoff	A	0	4	96	7	32
-docs/ios/handoffs/13-integration.md	8100	0	agent handoff	A	0	1	89	4	14
+docs/ios/handoffs/01-m0-device-spike.md	7763	7897	agent handoff	A	0	0	72	9	25
+docs/ios/handoffs/02-syntax-kit.md	9153	9287	agent handoff	A	0	7	84	5	24
+docs/ios/handoffs/03-workspace-core.md	17234	17368	agent handoff	A	0	62	83	11	82
+docs/ios/handoffs/04-editor-kit-ios.md	9650	9784	agent handoff	A	0	1	90	11	25
+docs/ios/handoffs/05-document-io.md	10275	10409	agent handoff	A	0	15	79	9	27
+docs/ios/handoffs/06-workspace-browser.md	9410	9544	agent handoff	A	0	4	84	7	16
+docs/ios/handoffs/07-preview-ios.md	9655	9789	agent handoff	A	0	7	77	7	28
+docs/ios/handoffs/08-authoring-tools.md	10383	10517	agent handoff	A	0	1	105	7	25
+docs/ios/handoffs/09-image-insertion.md	10563	10697	agent handoff	A	0	2	98	3	28
+docs/ios/handoffs/10-adaptive-shell.md	4442	4576	agent handoff	A	0	1	48	5	14
+docs/ios/handoffs/11-validation.md	10748	10882	agent handoff	A	0	5	87	7	43
+docs/ios/handoffs/12-build-and-ipa.md	12604	12750	agent handoff	A	0	4	96	7	32
+docs/ios/handoffs/13-integration.md	8100	8234	agent handoff	A	0	1	89	4	14
 docs/ios/integration-ledger.md	38259	38259	specification	A	0	86	55	40	250
-docs/ios/launch-prompts.md	12489	0	agent handoff	A	0	0	106	20	43
+docs/ios/launch-prompts.md	12489	12620	agent handoff	A	0	0	106	20	43
 docs/ios/performance-probe.md	3501	3528	specification	AB	0	9	27	0	16
 docs/link-folding-gates.md	7623	7643	specification	AB	0	8	25	8	45
 docs/m4-checklist.md	7411	7411	specification	AB	0	0	83	0	13
 docs/m5-checklist.md	17652	17652	specification	AB	0	3	74	3	129
-docs/m5-plan.md	5494	5160	specification	AB	0	2	20	15	44
+docs/m5-plan.md	5494	5512	specification	AB	0	2	20	15	44
 docs/native-macos-ui-plan.md	10387	10387	specification	AB	0	11	72	6	22
 docs/native-macos-ui-review-evidence.md	33009	33009	specification	A	0	77	17	16	236
-docs/perf-log.md	184870	183799	evidence	A	0	363	106	62	1276
+docs/perf-log.md	184870	184908	evidence	A	0	363	106	62	1276
 docs/perf/2026-10-22-app-publish-hygiene.md	2636	2636	evidence	A	0	1	0	0	29
 docs/perf/2026-10-22-cache-trim-navigation-revalidation.md	9595	9595	evidence	A	0	21	0	5	78
 docs/perf/2026-10-22-markdown-only-scan-pruning.md	1312	1312	evidence	A	0	2	0	0	10
@@ -946,17 +946,17 @@ docs/perf/2026-12-01-daily-interaction-latency.md	13330	13330	evidence	A	0	35	7	
 docs/perf/2026-12-01-split-preview-paragraph-edits.md	3169	3169	evidence	A	0	8	2	0	26
 docs/perf/2026-12-02-preview-empty-frontmatter-segment.md	2612	2612	evidence	A	0	7	3	0	13
 docs/perf/2026-12-04-prism-glass-backdrop.md	4777	4777	evidence	A	0	4	0	1	40
-docs/release-1.0-scope.md	10717	10837	specification	AB	0	8	40	34	60
+docs/release-1.0-scope.md	10717	10797	specification	AB	0	8	40	34	60
 docs/release-engineering-plan.md	15165	15176	specification	AB	0	29	27	26	68
 docs/risk-register.md	20510	20519	specification	AB	0	41	52	10	56
 docs/svg-preview-design.md	9484	9506	specification	AB	0	21	48	32	45
 docs/table-wysiwyg-gates.md	21927	21945	specification	AB	0	12	118	38	58
 docs/third-party/STTextView-2.4.1-LICENSE.md	36187	36187	legal		0	0	0	0	0
 docs/third-party/Sparkle-2.10.0-LICENSE.txt	6154	6154	legal		0	0	0	0	0
-docs/window-state-gates.md	125966	115453	specification	AB	0	306	629	87	295
+docs/window-state-gates.md	125966	126124	specification	AB	0	306	629	87	295
 docs/workspace-filesystem-contract.md	66487	66487	specification	AB	0	101	333	14	29
-docs/workspace-search-plan.md	92460	86007	specification	AB	0	145	571	33	135
-docs/wysiwyg-design.md	55818	54713	specification	AB	0	133	135	66	184
-docs/wysiwyg-release-checklist.md	30501	30546	specification	AB	0	34	109	34	84
+docs/workspace-search-plan.md	92460	92594	specification	AB	0	145	571	33	135
+docs/wysiwyg-design.md	55818	55839	specification	AB	0	133	135	66	184
+docs/wysiwyg-release-checklist.md	30501	30537	specification	AB	0	34	109	34	84
 preview-src/package.json	780	780	executable rule		0	0	0	0	0
 project.yml	14666	14625	executable rule	ABC	0	0	0	0	0

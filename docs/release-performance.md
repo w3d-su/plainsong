@@ -1,6 +1,6 @@
 # Release performance gates
 
-Measure the Release build at the candidate revision and record the configuration, workload, samples and revision in a dated performance entry. A typing latency regression blocks release even if the candidate still fits the absolute budget. Compare the same workload on the baseline and the candidate. Missing evidence leaves a gate open.
+Measure the Release build at the candidate revision and record the configuration, workload, samples and revision in a dated performance entry. A typing latency regression blocks the PR even if the candidate still fits the absolute budget or adds a feature. Compare the same workload on the baseline and the candidate. Missing evidence leaves a gate open.
 
 | Metric | Acceptance measurement | Strict upper bound |
 | --- | --- | --- |
