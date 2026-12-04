@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// STTextView stays behind this view so App and lower layers never depend on concrete
 /// editor library types. The typing hot path moves plain `String` only; styling is
-/// lightly debounced, computed off the main thread, and applied in place (agent.md §12).
+/// lightly debounced, computed off the main thread, and applied in place (14e1b24a:agent.md §12).
 @MainActor
 public struct MarkdownEditorView: View {
     @Binding private var text: String

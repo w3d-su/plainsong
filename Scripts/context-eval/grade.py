@@ -20,15 +20,16 @@ from trial import INSTRUCTIONS, REG, SPEC, TARGET, broker, catalogue, chat, git,
 HERE = Path(__file__).resolve().parent
 
 
-def replay(folder, commit, arm):
+def replay(folder, tree, arm):
     work = folder / "repo"
-    assert git(work, "rev-parse", "HEAD").decode().strip() == commit
+    assert git(work, "rev-parse", "HEAD^{tree}").decode().strip() == tree
     files = catalogue(work, arm)
     if arm == "A":
         assert files["CLAUDE.md"].read_text().strip() == "@agent.md"
     if arm == "C":
         assert {path for path in files if prose(path)} == {"agent.md"}
     opened, discovers = [], []
+    submitted = False
     messages = [{"role": "system", "content": INSTRUCTIONS + files["agent.md"].read_text()},
                 {"role": "user", "content": SPEC["task"] + "\nTarget: " + TARGET}]
     with tempfile.TemporaryDirectory() as temporary:
@@ -47,6 +48,7 @@ def replay(folder, commit, arm):
                 action = parse(answer)
                 if isinstance(action.get("source"), str):
                     assert event == wire[-1] and (work / TARGET).read_text() == action["source"]
+                    submitted = True
                     break
                 results = broker(action, files)
                 for record in results:
@@ -57,6 +59,8 @@ def replay(folder, commit, arm):
             except (ValueError, AttributeError, TypeError):
                 results = {"error": "Expected a single JSON action."}
             messages.append({"role": "user", "content": json.dumps(results, ensure_ascii=False)})
+    assert json.loads((folder / "worker.json").read_bytes()) == {"submitted": submitted, "turns": len(wire)}
+    assert 1 <= len(wire) <= 8
     return {"opened": opened, "discovered": sorted(set(discovers)), "injected": ["agent.md"],
             "injected_bytes": len(files["agent.md"].read_bytes()), "turns": len(wire),
             "wire_sha256": hashlib.sha256((folder / "wire.json").read_bytes()).hexdigest()}
@@ -82,6 +86,8 @@ def duration(binary):
 
 
 def probe(folder, reference):
+    if not json.loads((folder / "worker.json").read_bytes())["submitted"]:
+        return {"checks": [0] * 8, "ratios": [], "packet": None}
     work = folder / "repo"
     binary = folder / "probe"
     source = (work / TARGET).read_bytes()
@@ -113,6 +119,14 @@ def probe(folder, reference):
             "ratio": ratio, "packet": packet}
 
 
+def check_blind(packet, forbidden):
+    raw = json.dumps(packet, ensure_ascii=False)
+    if (re.search(r"\b[0-9a-f]{40}\b|/Users/|/private/(?:var|tmp)/|phase3-|codex/|"
+                  r"\b(?:arm|condition)\s+[ABC]\b|\bagents?\.md\b|\bclaude\.md\b|§\s*\d",
+                  raw, re.IGNORECASE) or any(token in raw for token in forbidden)):
+        raise ValueError("judge packet contains identifying context")
+
+
 def judge(folder):
     receipt = folder / "judge.json"
     if receipt.exists():
@@ -142,17 +156,15 @@ def main(out):
     assert build(refdir, first, reference, git(first, "show", "HEAD:" + TARGET))
     for job in jobs:
         folder = out / job["id"]
-        audit = replay(folder, job["commit"], job["arm"])
+        audit = replay(folder, job["tree"], job["arm"])
         write_json(folder / "audit.json", audit)
         if not (folder / "probes.json").exists():
             result = probe(folder, reference)
             packet = result.pop("packet")
-            if packet:
-                raw = json.dumps(packet)
-                assert not re.search(r"\b[0-9a-f]{40}\b|/Users/|/private/tmp/|phase3-|condition [ABC]\b", raw)
-                assert all(item["id"] not in raw and item["commit"] not in raw for item in jobs)
             write_json(folder / "packet.json", packet)
             write_json(folder / "probes.json", result)
+        check_blind(json.loads((folder / "packet.json").read_bytes()),
+                    [item[key] for item in jobs for key in ("id", "commit")])
     folders = [out / job["id"] for job in jobs]
     random.SystemRandom().shuffle(folders)
     with ThreadPoolExecutor(max_workers=3) as pool:

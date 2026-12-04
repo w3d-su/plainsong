@@ -37,7 +37,7 @@ import XCTest
 /// backend for lowercase and CJK patterns, so it is a different comparison path from the
 /// `.sensitive` probes here; see `WorkspaceSearchSmartCasePerformanceTests.swift`.
 ///
-/// The gate is split across eleven files to stay near the ~400-line guidance in agent.md §17.10:
+/// The gate is split across eleven files to stay near the ~400-line guidance in 14e1b24a:agent.md §17.10:
 /// this file holds the class, the frozen constants, the ceiling pins, and the throughput probes;
 /// `…SmartCase…`, `…Ceiling…`, `…Cancellation…`, and `…ReadBounds…` hold the remaining probes;
 /// `…PerformanceFixtures`, `…PerformanceIgnoreFixtures`, `…PerformanceAssertions`,

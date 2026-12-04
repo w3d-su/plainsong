@@ -6,10 +6,10 @@ public extension MarkdownSyntaxTheme {
     /// The background is clear, so the `PrismGlassBackdropView` the App places behind the
     /// editor shows through it and through the gutter. Under Increase Contrast every slot,
     /// the background included, is the standard theme's color, as for imported themes
-    /// (agent.md §11); the App then shows no backdrop.
+    /// (14e1b24a:agent.md §11); the App then shows no backdrop.
     ///
     /// The colors are made once: equal attributes must stay identical objects so applying a
-    /// highlight skips unchanged runs (agent.md §6.2).
+    /// highlight skips unchanged runs (14e1b24a:agent.md §6.2).
     static var prismGlass: MarkdownSyntaxTheme {
         PrismGlassSyntaxColors.theme
     }

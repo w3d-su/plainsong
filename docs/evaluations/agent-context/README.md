@@ -1,6 +1,26 @@
 # Agent context audit
 
-On the workspace tree identifier optimization, all nine independently built submissions scored 10/10. Loading the full root increased the first model request by 34,772 tokens. The larger conditions missed the preregistered two-point promotion margin. The resulting root contains one 56-byte sentence reserving the merge decision for the maintainer.
+Two tasks gave different answers. All nine submissions scored 10/10 on the workspace identifier optimization. On release performance policy, the full context scored a median of 11/12 and both smaller conditions scored zero. The first task cannot establish whether deleting individual documents helps or harms other work.
+
+## Release performance policy
+
+The [registration](release-registration.json), probes, judge prompt and runner were pushed in `7bbf9a69` before the first model call. Workers had six turns to recover five release gates and encode their qualifying evidence. The prompt named no repository file. B kept its original workspace-domain root. All three groups used the original baseline. The new policy and hidden probes were absent from all worker trees. The positive control earned 10/10 automated points and a plausible implementation with inclusive bounds and missing workload filters earned 2/10.
+
+| Condition | Scores / 12 | Median | First request tokens | Distinct additional docs opened | Valid artifacts |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A · Full | 4, 11, 11 | 11 | 38,677 | 3 | 3 |
+| B · Domain | 0, 0, 0 | 0 | 3,951 | 3 | 0 |
+| C · Minimal | 0, 0, 0 | 0 | 3,905 | 0 | 0 |
+
+A cleared the registered two-point margin. B and C are indistinguishable on this endpoint. B workers opened the acceptance matrix and WYSIWYG and export checklists. Two A workers opened the performance archive, and one also opened the interaction and file-open measurements. The third A worker opened no extra document and overconstrained three gates. Roots were injected in every arm. The [scorecard](release-scorecard.json) lists every open and discovery. Every other document had zero opens. The [receipts](release-replicates.tar.gz) include exact worker requests, replies, compiled policies and blinded judge traffic, with [individual hashes](release-receipt-hashes.json).
+
+Both perfect automatic submissions lost one judge point. The judge asked for explicit units, although units were fixed in the shared worker interface and the submitted schema had no unit field. The registered scores stand. Using only the ten automatic points gives medians of 10, 0 and 0. The six-turn limit, the pre-existing domain root and the all-or-zero admission of incomplete policies constrain interpretation. Six workers failed to deliver a complete policy. CI now checks the five live rules, strict equality boundaries and diagnostic near-misses.
+
+The root directs release work to the [current release gates](../../release-performance.md) and the measurement evidence actually opened. This shorter deployment has not been compared with A. The result supports retaining access to release context and gives no individual causal ranking of its sources. CI checks, typed owners and separately required historical or human criteria justify the other dispositions recorded below.
+
+## Workspace identifier optimization
+
+Loading the full root increased the first model request by 34,772 tokens. The larger conditions missed the registered two-point promotion margin on this task.
 
 | Condition | Root bytes injected | First request tokens | Three scores | Median baseline / candidate time | Documentation opened |
 | --- | ---: | ---: | --- | ---: | ---: |
@@ -43,13 +63,13 @@ The public trial covers tracked text. The originating checkout also has 49 priva
 | Windows own distinct state while the app shares per-file authority. | [Window partition tests](../../../AppTests/WindowStatePartitionAppTests.swift) enumerate and check the actual fields. The duplicate property table was removed. |
 | Authorized edits, workspace search and document Find or Replace conform to their typed APIs. | Updated domain documents link to the [iOS authorization tests](../../../Packages/EditorKitIOS/Tests/EditorKitIOSTests/IOSAuthorizedEditTests.swift), [search types](../../../Packages/MarkdownCore/Sources/MarkdownCore/TextSearch.swift), [Find lifecycle tests](../../../Packages/EditorKit/Tests/EditorKitTests/EditorFindControllerLifecycleTests.swift) and [Replace fence tests](../../../AppTests/EditorReplaceHostedFenceGateTests.swift). |
 
-The minimal root is used by Codex and imported by Claude. A symlink preserves the original filename used by the project generator, acceptance harness and older references. Dedicated dispatch prompts were removed. Five mixed-purpose iOS handoffs retain only their historical receipts. User documentation, third-party licenses, manual device gates, source fixtures and evidence consumed by existing tests retain their independent uses.
+Codex and Claude share the root instructions. A symlink preserves the original filename used by the project generator and acceptance harness. Dedicated dispatch prompts were removed after their work had been delivered and their active contracts moved to code or domain documents. Five mixed-purpose iOS handoffs retain historical receipts. User documentation, third-party licenses, manual device gates, source fixtures and evidence consumed by existing tests retain their independent uses.
 
-On December 4, 2026, `gh api repos/w3d-su/plainsong/rules/branches/main` returned rules for deletion, non-fast-forward updates, pull requests, required linear history and the `build-and-test` status check. The required approval count was zero. The one remaining root sentence expresses the maintainer's decision that this configuration cannot identify.
+On December 4, 2026, `gh api repos/w3d-su/plainsong/rules/branches/main` returned rules for deletion, non-fast-forward updates, pull requests, required linear history and the `build-and-test` status check. The required approval count was zero. The root reserves the merge decision for the maintainer.
 
 The PR classifier fetches a full depth-two checkout so it can read both versions of a changed manifest after credentials have been removed. This adds checkout work to the previous sparse, path-only classification. Hosted transfer time was not measured.
 
-Across previously tracked narrative paths, the worktree contains **301,148 fewer bytes**. This measure excludes the new evaluation evidence and harness. Of the baseline spans, 490 R and 2,172 M spans were fully removed according to line matching. **6,114 R and 7,462 M spans still have all their original lines.** Many belong to decision records, evidence and human acceptance documents. The inventory does not establish a passing executable check for every retained M span. A complete claim-by-claim migration across the whole repository remains open.
+At `e9769f60` the previously tracked narrative paths contained **301,148 fewer bytes**. This measure excludes the new evaluation evidence and harness. The initial inventory found 6,114 R and 7,462 M spans with all original lines. Many belong to decisions, evidence and human acceptance documents. The inventory does not establish a passing executable check for every retained M span. A complete claim-by-claim migration remains open.
 
 No recurring worker correctness or performance failure reached the registration threshold. The observed recurring cost was prompt size. The revision to tree admission and the assertion on C's document catalogue guard against repeating the pilot's mounting error.
 
@@ -60,6 +80,10 @@ The 44 CI-tooling tests, 64 iOS-tooling tests, preview typecheck, all 279 previe
 `make test` passed the package stage and the 1,253-test hosted app suite, which reported 14 skips. The full run exited with error 65 after two failures. The repeated Command-F UI test timed out waiting for its initial query. The custom-selection typing probe recorded 25.108 ms against its 16 ms budget. Each passed in a separate single-test `make test-hosted` invocation. The combined run remains red. The production paths exercised by those two tests were unmodified.
 
 ## Reproduction
+
+Run `python3 Scripts/context-eval/replay_archive.py encoder` and `python3 Scripts/context-eval/replay_archive.py release` from the repository for an offline check. These commands hash archive members, reconstruct each registered tree and replay the recorded messages and broker results. The encoder check verifies the archived score arithmetic and judge packets. Timing samples and provider responses describe the original run. The release check rebuilds each policy and verifies the complete scorecard. The published pilot archive preserves the excluded experiment separately.
+
+For fresh release-policy runs, use `python3 Scripts/context-eval/release_trial.py setup "$OUTPUT"` followed by `python3 Scripts/context-eval/release_trial.py run "$OUTPUT"`. Run IDs and new model responses vary. Tree identities and archives of the same receipt bytes are reproducible. Missing submissions receive zero under the revised encoder harness. The historical encoder scorecard follows its original registration. All nine encoder workers submitted.
 
 Use a fresh output directory outside the worktree. Model runs require the two named models at the endpoint configured for the trial, a Swift compiler and Xcode command-line tools on macOS. The checked-in receipts support inspection without another model call.
 

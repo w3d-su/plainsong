@@ -5,7 +5,7 @@ import XCTest
 
 // Fixtures for the ignore-policy, progress-coalescing, and case-policy probes. Split from
 // `WorkspaceSearchPerformanceFixtures.swift` to keep each file near the ~400-line guidance
-// in agent.md §17.10.
+// in 14e1b24a:agent.md §17.10.
 
 extension WorkspaceSearchPerformanceTests {
     /// One matching file plus a `.gitignore` that names it and is deliberately far over the

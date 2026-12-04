@@ -120,7 +120,7 @@ final class EditorReplaceLayeringTests: XCTestCase {
 
     /// R2: no new Swift/npm dependency or project-target change. Pins the
     /// dependency declarations themselves; a later PR that adds one updates
-    /// this list together with its Decision Log row (`agent.md` §17.7).
+    /// this list together with its Decision Log row (`14e1b24a:agent.md` §17.7).
     func testNoProjectOrPackageDependencyChange() throws {
         XCTAssertEqual(try swiftPackageDeclarations(), [
             "EditorKit": [

@@ -47,7 +47,7 @@
 > covered by the owner IME smoke item that already blocks F6.
 
 Created 2026-07-27 as Phase 3 Goal 14 after WS3C/WS4A landed workspace search (⇧⌘F).
-See `14e1b24a:agent.md` §6.4 (shortcuts), §12 (performance), §17 (layering / collaboration),
+See the [release performance gates](release-performance.md), `14e1b24a:agent.md` §6.4 (shortcuts), §17 (layering / collaboration),
 `docs/workspace-search-plan.md` §4.1 (MarkdownCore search model) and §4.4 (App/editor
 navigation), and the Decision Log entry that freezes the engine choice.
 
@@ -302,7 +302,7 @@ Add a `PerformanceTests` probe over `Fixtures/large-1mb.md`:
 4. Do not invent a budget; do not widen a budget to rescue a failing run.
 5. Wall-clock budgets are hard locally and informational on hosted CI under R15.
 6. Include a production-hosted live-query / find-open typing-latency sample. Close only
-   the contract it actually measures; keep the full `14e1b24a:agent.md` §12 keystroke-to-screen
+   the contract it actually measures; keep the full [release](release-performance.md) keystroke-to-screen
    criterion open without physical-input, child-layout, and compositor evidence.
 
 ## 7. PR split
@@ -461,7 +461,7 @@ interruption of in-flight engine work.
   process group and never performs path-wide cleanup. Closing this item requires a fresh
   exact-source six-run pack from those corrected bytes; this PR deliberately does not create or
   retrofit one.
-- [ ] Full `14e1b24a:agent.md` §12 &lt;16 ms **keystroke-to-screen** latency with find open is proven
+- [ ] Full [release](release-performance.md) &lt;16 ms **keystroke-to-screen** latency with find open is proven
   end-to-end. The current harness begins at programmatic `insertText` and stops at root
   update-transaction entry, so it cannot close this criterion. The retained raw samples
   also expose a real one-off synchronous O(n) preview-scroll line-index rebuild

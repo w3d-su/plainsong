@@ -5,12 +5,14 @@ import csv
 import difflib
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
 import statistics
 import sys
-import tarfile
+
+from evidence import bundle, compressed, trial_files
 
 from trial import REG, ROOT, SPEC, catalogue, git, write_json
 from inventory import DATA_ROLES
@@ -45,30 +47,16 @@ def main(out):
     available = {}
     opened = Counter()
     costs = defaultdict(list)
-    manifest = {}
-    bundle = report / "replicates.tar.gz"
-    with tarfile.open(bundle, "w:gz") as archive:
-        for run in scores["runs"]:
-            folder = out / run["id"]
-            arm = run["arm"]
-            if arm not in available:
-                available[arm] = catalogue(folder / "repo", arm)
-            opened.update(set(run["opened"]))
-            wire = json.loads((folder / "wire.json").read_bytes())
-            costs[arm].append(wire[0]["response"]["usage"]["prompt_tokens"])
-            for name in ("wire.json", "worker.json", "audit.json", "packet.json",
-                         "judge-wire.json", "judge.json", "probes.json", "compiler.log", "probe"):
-                file = folder / name
-                if file.exists():
-                    target = f"{run['id']}/{name}"
-                    archive.add(file, arcname=target)
-                    manifest[target] = digest(file)
-        for name in ("allocation.json", "registration.json", "baseline/probe"):
-            archive.add(out / name, arcname=name)
-            manifest[name] = digest(out / name)
-        driver = out / scores["runs"][0]["id"] / "build-input/main.swift"
-        archive.add(driver, arcname="driver-as-tested.swift")
-        manifest["driver-as-tested.swift"] = digest(driver)
+    archive = report / "replicates.tar.gz"
+    manifest = bundle(archive, trial_files(out))
+    for run in scores["runs"]:
+        folder = out / run["id"]
+        arm = run["arm"]
+        if arm not in available:
+            available[arm] = catalogue(folder / "repo", arm)
+        opened.update(set(run["opened"]))
+        wire = json.loads((folder / "wire.json").read_bytes())
+        costs[arm].append(wire[0]["response"]["usage"]["prompt_tokens"])
     write_json(report / "receipt-hashes.json", manifest)
     with (report / "files.tsv").open() as stream:
         files = list(csv.DictReader(stream, delimiter="\t"))
@@ -95,7 +83,7 @@ def main(out):
     decisions = Counter()
     symbols = source_index()
     with gzip.open(report / "claims.jsonl.gz", "rt") as source, \
-            gzip.open(report / "claim-disposition.jsonl.gz", "wt") as ledger:
+            compressed(report / "claim-disposition.jsonl.gz") as encoded, io.TextIOWrapper(encoded, encoding="utf-8") as ledger:
         for line in source:
             row = json.loads(line)
             path, label = row["file"], row["class"]
@@ -126,7 +114,7 @@ def main(out):
                              "".join(arm for arm in "ABC" if path in available[arm]), opened[path],
                              *(counts[path][label] for label in "RMJE")])
     write_json(report / "totals.json", {
-        "baseline": SPEC["baseline"], "registration_sha256": digest(REG), "receipts_sha256": digest(bundle),
+        "baseline": SPEC["baseline"], "registration_sha256": digest(REG), "receipts_sha256": digest(archive),
         "files": len(files), "roles": Counter(file["role"] for file in files),
         "baseline_bytes": sum(int(file["bytes"]) for file in files),
         "first_request_prompt_tokens": {arm: statistics.median(values) for arm, values in costs.items()},

@@ -12,7 +12,7 @@ public enum EditorFindCommand: Equatable, Sendable {
 /// Sends find commands down the AppKit responder chain.
 ///
 /// Mirrors `EditorCommandDispatcher` for Format: the concrete editor type and its selectors
-/// stay behind EditorKit, so App never names `STTextView` (agent.md §6.1 — "App/ and
+/// stay behind EditorKit, so App never names `STTextView` (14e1b24a:agent.md §6.1 — "App/ and
 /// MarkdownCore/ must never import STTextView types").
 ///
 /// Unlike the Format dispatcher this reports delivery, because App owns a real fallback. The
@@ -38,7 +38,7 @@ public enum EditorFindCommandDispatcher {
     }
 
     /// An editor may take a find command only from its own window, or from a sheet or child
-    /// window of it (those resolve to their workspace window, AGENT.md §4).
+    /// window of it (those resolve to their workspace window, 14e1b24a:agent.md §4).
     static func isDeliverable(toEditorIn editorWindow: NSWindow?, keyWindow: NSWindow?) -> Bool {
         guard let editorWindow else {
             return false

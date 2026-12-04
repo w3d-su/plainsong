@@ -1,4 +1,4 @@
-// Values in one segment's HTML that depend on the segments before it (agent.md §7.2,
+// Values in one segment's HTML that depend on the segments before it (14e1b24a:agent.md §7.2,
 // docs/decisions/2026-10-24-preview-segmented-render.md). In segment mode the pipeline
 // writes a marker where such a value goes; assembly replaces each marker.
 //

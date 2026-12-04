@@ -464,7 +464,7 @@ input[type="checkbox"] {
   }
 }
 
-/* Prism Glass (agent.md §11). The editor theme's animated backdrop shows through a
+/* Prism Glass (14e1b24a:agent.md §11). The editor theme's animated backdrop shows through a
    transparent page, so the preview reads as the same pane of glass. Colors match the
    editor's palette and keep 4.5:1 against the brightest (dark) and darkest (light)
    light the backdrop renders (test/prism-glass-theme.test.ts). Export and Print freeze

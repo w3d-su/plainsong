@@ -64,9 +64,9 @@ Scripts/ios/required-named-tests.txt	24206	24206	tool input		0	0	0	0	0
 Scripts/ios/required-preview-tests.txt	8758	8758	tool input		0	0	0	0	0
 Scripts/ios/required-test-resources.txt	316	316	tool input		0	0	0	0	0
 Scripts/performance-required-resources.txt	960	960	tool input		0	0	0	0	0
-agent.md	93107	56	instruction	ABC	0	297	454	50	137
+agent.md	93107	164	instruction	ABC	0	297	454	50	137
 docs/acceptance-matrix.md	6433	6451	specification	AB	0	22	1	13	27
-docs/auto-update-plan.md	17668	17734	specification	AB	0	26	96	29	59
+docs/auto-update-plan.md	17668	17761	specification	AB	0	26	96	29	59
 docs/ci-failure-evidence-validation.md	14692	14692	specification	AB	0	31	13	8	105
 docs/codex-handoff.md	39779	0	agent handoff	A	0	66	172	37	220
 docs/custom-themes-design.md	10753	10455	specification	AB	0	22	63	34	39
@@ -199,7 +199,7 @@ docs/decisions/2026-12-02-start-sparkle-after-first-workspace-window.md	2380	238
 docs/decisions/2026-12-02-trash-proof-without-listing.md	4990	4990	decision record	AB	0	8	5	8	18
 docs/decisions/2026-12-04-app-appearance-and-theme-menus.md	2494	2494	decision record	AB	0	2	10	11	1
 docs/decisions/2026-12-04-prism-glass-theme.md	6562	6562	decision record	AB	0	9	17	12	5
-docs/editor-find-gates.md	89462	88491	specification	AB	0	139	294	82	353
+docs/editor-find-gates.md	89462	88546	specification	AB	0	139	294	82	353
 docs/editor-replace-gates.md	112701	111962	specification	AB	0	240	608	87	194
 docs/evidence/2026-12-01-daily-interaction-samples.txt	17889	17889	evidence		0	0	0	0	35
 docs/evidence/2026-12-01-native-copy-review.txt	5801	5801	evidence		0	0	0	0	6
@@ -902,7 +902,7 @@ docs/ios/handoffs/12-build-and-ipa.md	12604	2052	agent handoff	A	0	4	96	7	32
 docs/ios/handoffs/13-integration.md	8100	0	agent handoff	A	0	1	89	4	14
 docs/ios/integration-ledger.md	38259	38259	specification	A	0	86	55	40	250
 docs/ios/launch-prompts.md	12489	0	agent handoff	A	0	0	106	20	43
-docs/ios/performance-probe.md	3501	3512	specification	AB	0	9	27	0	16
+docs/ios/performance-probe.md	3501	3528	specification	AB	0	9	27	0	16
 docs/link-folding-gates.md	7623	7643	specification	AB	0	8	25	8	45
 docs/m4-checklist.md	7411	7411	specification	AB	0	0	83	0	13
 docs/m5-checklist.md	17652	17652	specification	AB	0	3	74	3	129
@@ -946,7 +946,7 @@ docs/perf/2026-12-01-daily-interaction-latency.md	13330	13330	evidence	A	0	35	7	
 docs/perf/2026-12-01-split-preview-paragraph-edits.md	3169	3169	evidence	A	0	8	2	0	26
 docs/perf/2026-12-02-preview-empty-frontmatter-segment.md	2612	2612	evidence	A	0	7	3	0	13
 docs/perf/2026-12-04-prism-glass-backdrop.md	4777	4777	evidence	A	0	4	0	1	40
-docs/release-1.0-scope.md	10717	10770	specification	AB	0	8	40	34	60
+docs/release-1.0-scope.md	10717	10837	specification	AB	0	8	40	34	60
 docs/release-engineering-plan.md	15165	15176	specification	AB	0	29	27	26	68
 docs/risk-register.md	20510	20519	specification	AB	0	41	52	10	56
 docs/svg-preview-design.md	9484	9506	specification	AB	0	21	48	32	45

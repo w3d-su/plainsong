@@ -34,6 +34,16 @@ class ChangeContractsTests(unittest.TestCase):
         self.assertFalse(errors({"Packages/Core/Package.swift": manifest},
                                 {"Packages/Core/Package.swift": manifest.replace('"1"', '"2"')}))
 
+    def test_export_payload_requires_mirror_and_bump_even_with_unchanged_envelope(self):
+        payload = "Packages/PreviewKit/Sources/PreviewKit/ExportBridgeMessages.swift"
+        before = {policy.SWIFT: "public static let protocolVersion = 8\n",
+                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\n", payload: "let html: String"}
+        modified = {**before, payload: "let body: String"}
+        self.assertTrue(errors(before, modified))
+        mirrored = {**modified, policy.TYPESCRIPT: before[policy.TYPESCRIPT] + "interface Export {body: string}\n"}
+        self.assertTrue(errors(before, mirrored))
+        self.assertFalse(errors(before, {key: value.replace("8", "9") for key, value in mirrored.items()}))
+
     def test_archives_and_generated_projects(self):
         for path, text in [("docs/decision-log.md", "| 2026-01-01 | new |"),
                            ("docs/perf-log.md", "## New measurement"),

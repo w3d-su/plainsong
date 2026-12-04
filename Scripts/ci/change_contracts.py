@@ -8,6 +8,7 @@ import subprocess
 
 
 SWIFT = "Packages/PreviewKit/Sources/PreviewKit/BridgeMessage.swift"
+SWIFT_SCHEMAS = {SWIFT, "Packages/PreviewKit/Sources/PreviewKit/ExportBridgeMessages.swift"}
 TYPESCRIPT = "preview-src/src/bridge.ts"
 
 
@@ -49,11 +50,11 @@ def violations(old, new, added, changed):
             introduced.update(dependencies(path, new(path)) - dependencies(path, old(path)))
     if introduced and not any(re.fullmatch(r"docs/decisions/[^/]+\.md", path) for path in added):
         errors.append(f"add a decision record for the new dependencies: {', '.join(sorted(introduced))}")
-    if {SWIFT, TYPESCRIPT}.intersection(changed):
+    if (SWIFT_SCHEMAS | {TYPESCRIPT}).intersection(changed):
         current = version(new(SWIFT), SWIFT)
         if current != version(new(TYPESCRIPT), TYPESCRIPT):
             errors.append("the Swift and TypeScript bridge versions differ")
-        if SWIFT in changed and (TYPESCRIPT not in changed or current <= version(old(SWIFT), SWIFT)):
+        if SWIFT_SCHEMAS.intersection(changed) and (TYPESCRIPT not in changed or current <= version(old(SWIFT), SWIFT)):
             errors.append("mirror the Swift bridge change in TypeScript and increment the protocol version")
     return errors
 

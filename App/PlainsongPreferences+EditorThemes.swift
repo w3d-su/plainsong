@@ -99,7 +99,7 @@ extension PlainsongPreferences {
         }
     }
 
-    /// What the window draws behind the editor and the preview (agent.md §11). Only a
+    /// What the window draws behind the editor and the preview (14e1b24a:agent.md §11). Only a
     /// built-in theme has a backdrop; imported themes are colors only.
     var themeBackdrop: EditorThemeBackdrop {
         MarkdownEditorTheme(rawValue: editorThemeIdentifier)?.backdrop(for: themeAccessibility) ?? .none

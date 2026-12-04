@@ -77,7 +77,7 @@ def parse(content):
     return json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip()))
 
 
-def setup(out):
+def setup(out, allocation=None):
     out.mkdir(parents=True, exist_ok=True)
     receipt = out / "registration.json"
     with receipt.open("xb") as stream:
@@ -106,8 +106,13 @@ def setup(out):
                      env={**os.environ, **identity}).decode().strip()
         changed = git(store, "diff", "--name-only", "-z", base, commit).decode().strip("\0")
         assert all(prose(p) and not shared_input(p) for p in changed.split("\0") if p)
-        for _ in range(3):
-            token = secrets.token_hex(8)
+        assigned = [job for job in allocation if job["arm"] == arm] if allocation is not None else None
+        if assigned is not None and (len(assigned) != 3 or any(job["tree"] != tree for job in assigned)):
+            raise ValueError("archived condition tree differs from the reconstructed tree")
+        for index in range(3):
+            token = assigned[index]["id"] if assigned is not None else secrets.token_hex(8)
+            if not re.fullmatch(r"[0-9a-f]{16}", token):
+                raise ValueError("invalid submission ID")
             work = out / token / "repo"
             work.parent.mkdir()
             git(store, "worktree", "add", "-q", "--detach", str(work), commit)

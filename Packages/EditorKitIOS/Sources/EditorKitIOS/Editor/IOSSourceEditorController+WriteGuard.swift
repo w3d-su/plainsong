@@ -3,7 +3,7 @@ import UIKit
 
 extension IOSSourceEditorController {
     /// The source as a native UTF-8 string, for anything that leaves the editor
-    /// (agent.md §12). The bridged storage string is the fallback only for text a native
+    /// (14e1b24a:agent.md §12). The bridged storage string is the fallback only for text a native
     /// string cannot hold exactly (an unpaired surrogate).
     func nativeSourceText() -> String {
         ExactSourceText.nativeCopy(of: textView.textStorage.mutableString) ?? plainText()

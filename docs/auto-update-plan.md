@@ -208,7 +208,7 @@ were deleted afterward.
   EdDSA key are all rejected.
 - [ ] **U-G7** A build whose `minimumSystemVersion` is higher than the running macOS is
   not offered; a `beta` item is offered only when the beta setting is on.
-- [ ] **U-G8** Typing latency and app host RSS (`14e1b24a:agent.md` §12) are unchanged with the
+- [ ] **U-G8** Typing latency and app host RSS ([release performance gates](release-performance.md)) are unchanged with the
   updater running. Record the result under `docs/perf/`.
 - [ ] **U-G9** Clean-machine pass: the owner installs a signed build N on a second Mac,
   publishes N+1, and the update installs with no Gatekeeper prompt.
