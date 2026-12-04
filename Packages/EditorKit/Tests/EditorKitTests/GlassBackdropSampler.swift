@@ -2,8 +2,9 @@ import AppKit
 @testable import EditorKit
 import XCTest
 
-/// Renders a glass theme's layers without the grain over what may show through them from
-/// behind the window, and collects the colors text sits on.
+/// Renders a glass theme's smooth layers over what may show through them from behind the
+/// window, and collects the colors text sits on. The film grain, the top layer, is left out
+/// of the render and applied to those colors as `GlassGrainModel`.
 ///
 /// The system material blurs whatever is behind the window, so a test cannot know what it
 /// shows. The blur limit clips it to black through the limit (dark glass) or the limit
@@ -17,21 +18,71 @@ import XCTest
 @MainActor
 enum GlassBackdropSampler {
     struct LuminanceRange {
-        var darkest: GlassRGBA
-        var brightest: GlassRGBA
+        /// Relative luminances.
+        var darkest: Double
+        var brightest: Double
 
-        /// The lowest WCAG contrast `foreground` has against any color in the range.
+        /// The lowest WCAG contrast `foreground` has against any luminance in the range.
         func minimumContrast(of foreground: GlassRGBA) -> Double {
             let text = foreground.relativeLuminance
-            let low = darkest.relativeLuminance
-            let high = brightest.relativeLuminance
-            if text >= high {
-                return (text + 0.05) / (high + 0.05)
+            if text >= brightest {
+                return (text + 0.05) / (brightest + 0.05)
             }
-            if text <= low {
-                return (low + 0.05) / (text + 0.05)
+            if text <= darkest {
+                return (darkest + 0.05) / (text + 0.05)
             }
             return 1
+        }
+    }
+
+    /// What text sits on: the smooth colors a theme renders, under its film grain.
+    struct Backdrop {
+        var colors: [GlassRGBA]
+        var grain: GlassGrainModel
+
+        struct Ranges {
+            /// With the grain averaged over its tile: the backdrop's luminance around a glyph.
+            var average: LuminanceRange
+            /// Under the single strongest dark speck and the single strongest light one.
+            var speck: LuminanceRange
+        }
+
+        /// The darkest and brightest the backdrop gets, with `overlay` (a text run's
+        /// background, such as inline code) composited over the grain.
+        func ranges(under overlay: GlassRGBA? = nil) throws -> Ranges {
+            _ = try XCTUnwrap(colors.first)
+            // Luminance is a sum over the three channels, and the grain and an overlay blend
+            // each channel on its own, so the tile's mean luminance over a color is the sum of
+            // three per-channel means. The render is 8-bit, so each channel has few levels.
+            var channelMeans: [[Int: Double]] = [[:], [:], [:]]
+            func channelMean(of color: GlassRGBA, channel: Int) -> Double {
+                let part = color.keeping(channel: channel)
+                let level = Int(((part.red + part.green + part.blue) * 255).rounded())
+                if let known = channelMeans[channel][level] {
+                    return known
+                }
+                let top = overlay?.keeping(channel: channel)
+                let value = grain.specks.reduce(0.0) { sum, speck in
+                    let grained = speck.color.keeping(channel: channel).composited(over: part)
+                    return sum + speck.share * (top?.composited(over: grained) ?? grained).relativeLuminance
+                }
+                channelMeans[channel][level] = value
+                return value
+            }
+            func luminance(of color: GlassRGBA, under speck: GlassRGBA) -> Double {
+                let grained = speck.composited(over: color)
+                return (overlay?.composited(over: grained) ?? grained).relativeLuminance
+            }
+            var average = LuminanceRange(darkest: .infinity, brightest: -.infinity)
+            var speck = average
+            for color in colors {
+                let mean = (0 ..< 3).reduce(0.0) { $0 + channelMean(of: color, channel: $1) }
+                average.darkest = min(average.darkest, mean)
+                average.brightest = max(average.brightest, mean)
+                speck.darkest = min(speck.darkest, luminance(of: color, under: grain.strongestDark))
+                speck.brightest = max(speck.brightest, luminance(of: color, under: grain.strongestLight))
+            }
+            return Ranges(average: average, speck: speck)
         }
     }
 
@@ -53,10 +104,16 @@ enum GlassBackdropSampler {
         }
     }
 
-    /// Every distinct color the backdrop renders over all surfaces, sizes and poses.
-    static func colors(of palette: GlassPalette, opaque: Bool = false) throws -> [GlassRGBA] {
+    /// Every distinct color the smooth layers render over all surfaces, sizes and poses,
+    /// with the grain the backdrop draws over them.
+    static func backdrop(of palette: GlassPalette, opaque: Bool = false) throws -> Backdrop {
         let tree = GlassLayerTree(palette: palette)
         tree.setOpaque(opaque)
+        // The model composites the grain over the rendered colors, as the top layer does.
+        XCTAssertIdentical(tree.root.sublayers?.last, tree.grainGrid)
+        let tile = try XCTUnwrap(tree.grainTile.contents) as AnyObject
+        XCTAssertTrue(tile === GlassGrain.tile, "the model reads the tile the layer shows")
+        let grain = GlassGrainModel(opacity: Double(tree.grainGrid.opacity))
         tree.grainGrid.isHidden = true
         // `render(in:)` draws no compositing filter; the surfaces already sit within the limit.
         tree.limit.isHidden = true
@@ -71,22 +128,14 @@ enum GlassBackdropSampler {
                 }
             }
         }
-        return packed.map { value in
+        let colors = packed.map { value in
             let alpha = Double(value & 0xFF) / 255
             func channel(_ shift: UInt32) -> Double {
                 min(1, Double((value >> shift) & 0xFF) / 255 / alpha)
             }
             return GlassRGBA(red: channel(24), green: channel(16), blue: channel(8), alpha: 1)
         }
-    }
-
-    /// The darkest and brightest of `colors`, with `overlay` (a text run's background, such
-    /// as inline code) composited over each.
-    static func range(of colors: [GlassRGBA], overlay: GlassRGBA? = nil) throws -> LuminanceRange {
-        let shown = overlay.map { overlay in colors.map { overlay.composited(over: $0) } } ?? colors
-        let darkest = try XCTUnwrap(shown.min { $0.relativeLuminance < $1.relativeLuminance })
-        let brightest = try XCTUnwrap(shown.max { $0.relativeLuminance < $1.relativeLuminance })
-        return LuminanceRange(darkest: darkest, brightest: brightest)
+        return Backdrop(colors: colors, grain: grain)
     }
 
     struct Pose {
@@ -168,5 +217,69 @@ enum GlassBackdropSampler {
                     | UInt32(words[index + 2]) << 8 | UInt32(words[index + 3])
             )
         }
+    }
+}
+
+/// The film grain as text meets it. The backdrop draws it last: a static tile of white and
+/// black specks, one point wide, under the grain layer's opacity.
+///
+/// There are as many light specks as dark, so averaged over the tile the grain pulls a
+/// pixel toward mid-gray: light glass gets a little darker and dark glass a little lighter.
+/// That average is the backdrop's luminance around a glyph. A single speck differs from it
+/// by much more, but only over its own point.
+struct GlassGrainModel {
+    struct Speck {
+        /// White or black, with the speck's alpha under the layer's opacity.
+        var color: GlassRGBA
+        /// The share of the tile's pixels that are this speck.
+        var share: Double
+    }
+
+    /// Every distinct speck of the tile, clear pixels included.
+    let specks: [Speck]
+
+    init(opacity: Double, bytes: [UInt8] = GlassGrain.tileBytes()) {
+        var counts: [UInt16: Int] = [:]
+        for pixel in stride(from: 0, to: bytes.count, by: 4) {
+            // Without opacity every pixel is the same clear speck.
+            let white: UInt16 = opacity > 0 && bytes[pixel] > 0 ? 0x100 : 0
+            let alpha: UInt16 = opacity > 0 ? UInt16(bytes[pixel + 3]) : 0
+            counts[white | alpha, default: 0] += 1
+        }
+        let pixelCount = Double(bytes.count / 4)
+        specks = counts.sorted { $0.key < $1.key }.map { key, count in
+            let value: Double = key & 0x100 == 0 ? 0 : 1
+            let alpha = Double(key & 0xFF) / 255 * opacity
+            return Speck(
+                color: GlassRGBA(red: value, green: value, blue: value, alpha: alpha),
+                share: Double(count) / pixelCount
+            )
+        }
+    }
+
+    var strongestDark: GlassRGBA {
+        strongest(value: 0)
+    }
+
+    var strongestLight: GlassRGBA {
+        strongest(value: 1)
+    }
+
+    private func strongest(value: Double) -> GlassRGBA {
+        specks.map(\.color).filter { $0.red == value }.max { $0.alpha < $1.alpha }
+            ?? GlassRGBA(red: value, green: value, blue: value, alpha: 0)
+    }
+}
+
+private extension GlassRGBA {
+    /// The color with every other channel at zero. Relative luminance is the sum of a
+    /// color's three such parts, and source-over keeps a zero channel at zero.
+    func keeping(channel: Int) -> GlassRGBA {
+        GlassRGBA(
+            red: channel == 0 ? red : 0,
+            green: channel == 1 ? green : 0,
+            blue: channel == 2 ? blue : 0,
+            alpha: alpha
+        )
     }
 }

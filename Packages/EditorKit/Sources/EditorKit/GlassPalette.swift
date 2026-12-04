@@ -21,7 +21,8 @@ public enum GlassTheme: String, CaseIterable, Sendable {
 /// `GlassContrastTests` assumes it may be anything the blur limit lets through, black to the
 /// limit (dark) or the limit to white (light). It renders the glow, veil and sheen over both
 /// ends in every drift pose and window shape, and holds each text color to 4.5:1 against
-/// the brightest (dark) or darkest (light) pixel.
+/// the brightest (dark) or darkest (light) pixel under the grain averaged over its tile,
+/// and to 3:1 under the single strongest speck.
 public struct GlassPalette: Equatable, Sendable {
     public enum Variant: Equatable, Sendable {
         case light

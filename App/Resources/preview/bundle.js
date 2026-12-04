@@ -885,7 +885,7 @@ input[type="checkbox"] {
 
   :root[data-theme="glacier-glass"] {
     --preview-fg: #e8edf7;
-    --preview-muted: #c5cde0;
+    --preview-muted: #c7cee1;
     --preview-heading: #cfddff;
     --preview-border: rgba(207, 221, 255, 0.18);
     --preview-separator: rgba(207, 221, 255, 0.12);
@@ -894,11 +894,11 @@ input[type="checkbox"] {
 
   :root[data-theme="dusk-glass"] {
     --preview-fg: #f4eae6;
-    --preview-muted: #decdc9;
+    --preview-muted: #dececa;
     --preview-heading: #ffd9c9;
     --preview-border: rgba(255, 217, 201, 0.18);
     --preview-separator: rgba(255, 217, 201, 0.12);
-    --preview-accent: #ffc58b;
+    --preview-accent: #ffc78e;
   }
 
   :root[data-theme="frosted-glass"] {
@@ -1464,7 +1464,7 @@ input[type="checkbox"] {
 
   :root[data-theme="glacier-glass"] {
     --preview-fg: #e8edf7;
-    --preview-muted: #c5cde0;
+    --preview-muted: #c7cee1;
     --preview-heading: #cfddff;
     --preview-border: rgba(207, 221, 255, 0.18);
     --preview-separator: rgba(207, 221, 255, 0.12);
@@ -1473,11 +1473,11 @@ input[type="checkbox"] {
 
   :root[data-theme="dusk-glass"] {
     --preview-fg: #f4eae6;
-    --preview-muted: #decdc9;
+    --preview-muted: #dececa;
     --preview-heading: #ffd9c9;
     --preview-border: rgba(255, 217, 201, 0.18);
     --preview-separator: rgba(255, 217, 201, 0.12);
-    --preview-accent: #ffc58b;
+    --preview-accent: #ffc78e;
   }
 
   :root[data-theme="frosted-glass"] {

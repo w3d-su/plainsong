@@ -838,8 +838,9 @@ attempt without a Decision Log entry.
   current frame while the app is inactive or the window is hidden. Reduce Motion shows a
   still frame, Reduce Transparency a solid veil without blur, light or grain, and Increase
   Contrast no backdrop with the standard colors. Every text color keeps 4.5:1 against the
-  rendered glass over anything the limit lets through (`GlassContrastTests`); a palette
-  or limit change must keep that test passing.
+  rendered glass, with its grain averaged, over anything the limit lets through, and 3:1
+  under the strongest grain speck (`GlassContrastTests`); a palette, grain or limit change
+  must keep that test passing.
 - **App appearance:** System / Light / Dark (`AppAppearance`, default System).
   `AppAppearanceController` sets `NSApp.appearance` (nil, `.aqua`, `.darkAqua`) when the
   scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
