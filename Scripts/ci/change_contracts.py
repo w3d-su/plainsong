@@ -62,7 +62,7 @@ def violations(old, new, added, changed):
         if any(part.endswith(".xcodeproj") for part in PurePosixPath(path).parts):
             errors.append(f"{path}: the Xcode project is generated from project.yml")
         if path.startswith(("docs/decisions/", "docs/perf/")) and path.endswith(".md"):
-            if not re.fullmatch(r"docs/(?:decisions|perf)/\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md", path):
+            if not re.fullmatch(r"docs/(?:decisions|perf)/\d{4}-\d{2}-\d{2}-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*\.md", path):
                 errors.append(f"{path}: use a dated file name for this record")
     for path, entries in [("docs/decision-log.md", r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|"),
                           ("docs/perf-log.md", r"^## ")]:

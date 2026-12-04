@@ -5,7 +5,7 @@ name: CI
 # not another pull request's). Docs-only pushes are filtered here. Pull requests
 # have no path filter: a filtered run never reports the required `build-and-test`
 # check, which would block the merge, so the `changes` job classifies them instead.
-# The `paths` entries are last-match-wins, and the two re-included docs paths are
+# The `paths` entries are last-match-wins, and the three re-included docs paths are
 # test inputs (see `changes`).
 on:
   pull_request:
@@ -16,6 +16,7 @@ on:
       - "!docs/**"
       - "docs/perf-log.md"
       - "docs/evidence/**"
+      - "docs/evaluations/**"
       - "!*.md"
       - "!LICENSE"
   workflow_dispatch:
@@ -50,9 +51,11 @@ permissions:
 # (codeql-swift.yml).
 jobs:
   # Docs-only fast path. A pull request counts as docs-only when every path it
-  # changes is under docs/ or is a top-level *.md or LICENSE file. Two docs paths
+  # changes is under docs/ or is a top-level *.md or LICENSE file. Three docs paths
   # are test inputs and still run everything: `make test-packages` reads
-  # docs/perf-log.md and docs/evidence/** (Scripts/editor_find_f2_evidence_tests).
+  # docs/perf-log.md and docs/evidence/** (Scripts/editor_find_f2_evidence_tests),
+  # and `make test-ci-tooling` replays docs/evaluations/**
+  # (Scripts/ci/tests/test_context_evaluation.py).
   # Deleting a top-level file also runs everything, because project.yml lists
   # agent.md. workflow_dispatch always runs the full suite.
   changes:
@@ -94,7 +97,7 @@ jobs:
           while IFS= read -r -d '' status && IFS= read -r -d '' path; do
             changed=$((changed + 1))
             case "$path" in
-              docs/perf-log.md | docs/evidence/*) verdict="test input" ;;
+              docs/perf-log.md | docs/evidence/* | docs/evaluations/*) verdict="test input" ;;
               docs/*) verdict=docs ;;
               */*) verdict=code ;;
               *.md | LICENSE) if [ "$status" = D ]; then verdict="deleted top-level file"; else verdict=docs; fi ;;

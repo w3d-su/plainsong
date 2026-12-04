@@ -71,3 +71,12 @@ class ChangeContractsTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(errors({}, {path: text}))
         self.assertFalse(errors({"docs/perf-log.md": "## Results"}, {"docs/perf-log.md": "## Corrected results"}))
+
+    def test_record_names_keep_the_dated_names_already_in_the_tree(self):
+        for name in ("2026-11-28-swiftformat-0.64.7.md", "2026-11-06-gpl-3.0-or-later-license.md",
+                     "2026-10-22-save-hashes-once-and-isSaving-is-not-published.md"):
+            with self.subTest(name=name):
+                self.assertFalse(errors({}, {"docs/decisions/" + name: "# Why"}))
+        for name in ("2026-11-28-.md", "2026-11-28-trailing-.md", "2026-1-2-short-date.md", "2026-11-28-two words.md"):
+            with self.subTest(name=name):
+                self.assertTrue(errors({}, {"docs/perf/" + name: "measurement"}))

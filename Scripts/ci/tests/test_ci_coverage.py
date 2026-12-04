@@ -20,6 +20,14 @@ class CICoverageTests(unittest.TestCase):
                         "Scripts/make-appcast.sh --self-test"):
             self.assertIn(command, CI)
 
+    # Tests read these docs paths, so a change to one is not a docs-only change: the pull
+    # request classifier and the push filter on main must both run the suite for it.
+    def test_docs_paths_read_by_tests_run_the_full_suite(self):
+        classified = re.search(r'(?m)^ +(.*)\) verdict="test input" ;;$', CI).group(1).split(" | ")
+        self.assertEqual(classified, ["docs/perf-log.md", "docs/evidence/*", "docs/evaluations/*"])
+        for path in ("docs/perf-log.md", "docs/evidence/**", "docs/evaluations/**"):
+            self.assertIn(f'      - "{path}"\n', CI)
+
     def test_hosted_runs_start_the_export_request_recorder(self):
         script = (ROOT / "Scripts/run-hosted-tests.sh").read_text()
         self.assertIn("export_html_network_proxy.py", script)
