@@ -463,3 +463,114 @@ input[type="checkbox"] {
     --hl-deletion-bg: rgba(255, 69, 58, 0.18);
   }
 }
+
+/* Glass themes (agent.md §11). The editor theme's backdrop, a blur of what is behind the
+   window under frosted glass, shows through a transparent page, so the preview reads as
+   the same pane of glass. Each theme's colors follow its editor palette and keep 4.5:1
+   against the brightest (dark) and darkest (light) pixel its backdrop renders
+   (test/glass-themes.test.ts). Export and Print freeze the Preview setting instead, so
+   these themes never reach a saved page. */
+:root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) {
+  color-scheme: light dark;
+  --preview-bg: transparent;
+  --preview-code-bg: rgba(255, 255, 255, 0.55);
+  --preview-stripe: rgba(255, 255, 255, 0.3);
+  --preview-caution-bg: rgba(255, 243, 200, 0.78);
+  --preview-caution-border: #c99a00;
+  --preview-caution-fg: #5c4300;
+  --hl-keyword: #9b2393;
+  --hl-string: #b0170f;
+  --hl-number: #1c00cf;
+  --hl-comment: #4f5d69;
+  --hl-type: #3900a0;
+  --hl-function: #6c36a9;
+  --hl-declaration: #0b5f92;
+  --hl-attribute: #6f5203;
+  --hl-preprocessor: #643820;
+  --hl-link: #0e0eff;
+  --hl-addition-bg: rgba(52, 199, 89, 0.18);
+  --hl-deletion-bg: rgba(255, 59, 48, 0.14);
+}
+
+:root[data-theme="glacier-glass"] {
+  --preview-fg: #1a2030;
+  --preview-muted: #4c5669;
+  --preview-heading: #23408f;
+  --preview-border: rgba(35, 64, 143, 0.22);
+  --preview-separator: rgba(35, 64, 143, 0.14);
+  --preview-accent: #0a5a8a;
+}
+
+:root[data-theme="dusk-glass"] {
+  --preview-fg: #2a1e1c;
+  --preview-muted: #624f4a;
+  --preview-heading: #8a2e3b;
+  --preview-border: rgba(138, 46, 59, 0.22);
+  --preview-separator: rgba(138, 46, 59, 0.14);
+  --preview-accent: #8e380c;
+}
+
+:root[data-theme="frosted-glass"] {
+  --preview-fg: #1c1e23;
+  --preview-muted: #545862;
+  --preview-heading: #2b3445;
+  --preview-border: rgba(43, 52, 69, 0.2);
+  --preview-separator: rgba(43, 52, 69, 0.12);
+  --preview-accent: #1f5a85;
+}
+
+:root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--preview-heading);
+}
+
+/* After the generic dark block, which also matches these themes and would otherwise
+   paint the page background. */
+@media (prefers-color-scheme: dark) {
+  :root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) {
+    --preview-bg: transparent;
+    --preview-code-bg: rgba(0, 0, 0, 0.18);
+    --preview-stripe: rgba(0, 0, 0, 0.12);
+    --preview-caution-bg: rgba(80, 64, 0, 0.6);
+    --preview-caution-border: #8a6d00;
+    --preview-caution-fg: #f5d76e;
+    --hl-keyword: #ffbadd;
+    --hl-string: #ffbdb3;
+    --hl-number: #f2e3a0;
+    --hl-comment: #cecbe6;
+    --hl-type: #e2cdff;
+    --hl-function: #dcc2ff;
+    --hl-declaration: #93e0f2;
+    --hl-attribute: #f5cfa6;
+    --hl-preprocessor: #ffc896;
+    --hl-link: #b3cdff;
+    --hl-addition-bg: rgba(48, 209, 88, 0.2);
+    --hl-deletion-bg: rgba(255, 69, 58, 0.2);
+  }
+
+  :root[data-theme="glacier-glass"] {
+    --preview-fg: #e8edf7;
+    --preview-muted: #c7cee1;
+    --preview-heading: #cfddff;
+    --preview-border: rgba(207, 221, 255, 0.18);
+    --preview-separator: rgba(207, 221, 255, 0.12);
+    --preview-accent: #93dcff;
+  }
+
+  :root[data-theme="dusk-glass"] {
+    --preview-fg: #f4eae6;
+    --preview-muted: #dececa;
+    --preview-heading: #ffd9c9;
+    --preview-border: rgba(255, 217, 201, 0.18);
+    --preview-separator: rgba(255, 217, 201, 0.12);
+    --preview-accent: #ffc78e;
+  }
+
+  :root[data-theme="frosted-glass"] {
+    --preview-fg: #ecedf1;
+    --preview-muted: #c4c7d0;
+    --preview-heading: #e4e7ef;
+    --preview-border: rgba(228, 231, 239, 0.18);
+    --preview-separator: rgba(228, 231, 239, 0.12);
+    --preview-accent: #a9c8f0;
+  }
+}

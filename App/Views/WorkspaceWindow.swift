@@ -203,6 +203,11 @@ private struct WorkspaceWindowContent: View {
             .onChange(of: appState.isPreviewVisible) { _, _ in publishInspectorLayout(width: proxy.size.width) }
             .onChange(of: appState.hasOpenDocument) { _, _ in publishInspectorLayout(width: proxy.size.width) }
         }
+        // Behind the panes, the inspector and the toolbar, like the window's own background.
+        .background {
+            ThemeBackdropBackground(backdrop: appState.preferences.themeBackdrop)
+                .ignoresSafeArea()
+        }
     }
 
     /// Records the column immediately and publishes visibility on the next turn, so a view

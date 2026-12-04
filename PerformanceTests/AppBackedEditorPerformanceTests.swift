@@ -170,6 +170,81 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
         assertFrameBudget(ordinaryLatency, label: "custom selection ordinary insertion")
     }
 
+    /// Glacier Glass, the glass theme with the most layers (blur, limit and moving light),
+    /// types over its backdrop with a clear editor background. The same insertions without
+    /// the theme are printed beside it as a same-run baseline.
+    func testHostedGlassThemeTypingStaysUnderFrameBudget() async throws {
+        let source = try Self.fixtureText("Fixtures/large-1mb.md")
+        XCTAssertGreaterThanOrEqual(source.utf8.count, 1_048_576)
+        var standard: [Double] = []
+        var glass: [Double] = []
+        for round in 0 ..< 2 {
+            // Alternate the order so neither theme always types into the warmer process.
+            for usesGlass in round == 0 ? [false, true] : [true, false] {
+                let latencies = try await ordinaryInsertionLatencies(in: source, glass: usesGlass)
+                if usesGlass {
+                    glass += latencies
+                } else {
+                    standard += latencies
+                }
+            }
+        }
+        print(String(
+            format: "THEME PERF hosted 1 MiB ordinary: standard %@ ms; glacier-glass %@ ms",
+            standard.map { String(format: "%.3f", $0) }.joined(separator: " "),
+            glass.map { String(format: "%.3f", $0) }.joined(separator: " ")
+        ))
+        for (index, latency) in glass.enumerated() {
+            assertFrameBudget(latency, label: "glacier glass ordinary insertion \(index + 1)")
+        }
+    }
+
+    private func ordinaryInsertionLatencies(in source: String, glass: Bool) async throws -> [Double] {
+        let appFixture = try await makeAppFixture(
+            source: source,
+            directoryPrefix: "AppBackedGlassThemeTyping",
+            fileName: "large.md",
+            syntaxTheme: glass ? .glass(.glacier) : nil,
+            backdrop: glass ? .glass(.glacier, .init()) : .none
+        )
+        defer { tearDownAppFixture(appFixture) }
+        let fixture = appFixture.editor
+        let backdrop = glass ? glassBackdrop(in: fixture.hostingView) : nil
+        if glass {
+            let backdrop = try XCTUnwrap(backdrop, "the glass is behind the editor")
+            // A test host in the background holds the light; type while it moves, the worst case.
+            backdrop.keepsMovingForTesting = true
+            XCTAssertTrue(backdrop.isMoving)
+        }
+        XCTAssertTrue(fixture.window.makeFirstResponder(fixture.textView))
+        fixture.textView.textSelection = NSRange(location: 0, length: 0)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        await settleScheduledSwiftUIUpdate(in: fixture)
+        var latencies: [Double] = []
+        for _ in 0 ..< 5 {
+            await latencies.append(measureHostedUpdate(in: fixture) {
+                fixture.textView.insertText("a", replacementRange: .notFound)
+            })
+        }
+        if let backdrop {
+            // Occlusion and activation notifications arrive while the insertions run.
+            XCTAssertTrue(backdrop.isMoving, "the light kept moving while the insertions were timed")
+        }
+        return latencies
+    }
+
+    private func glassBackdrop(in view: NSView) -> GlassBackdropView? {
+        if let backdrop = view as? GlassBackdropView {
+            return backdrop
+        }
+        for subview in view.subviews {
+            if let backdrop = glassBackdrop(in: subview) {
+                return backdrop
+            }
+        }
+        return nil
+    }
+
     func testHostedAppStateStaleIMEReplacementBoundariesPreserveExactUTF16() async throws {
         let scenarios: [(caretLocation: Int, expectedPrefix: String)] = [
             (1, "A\u{81FA}e\u{0301}\u{1F9EA}B"),
