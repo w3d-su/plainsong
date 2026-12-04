@@ -14,7 +14,11 @@ final class GlassBackdropViewTests: XCTestCase {
                 XCTAssertEqual(drift.keyPath, "anchorPoint")
                 let anchors = try XCTUnwrap(drift.values as? [NSValue])
                 XCTAssertEqual(anchors.first?.pointValue, try tree.motion.anchor(XCTUnwrap(orb.drift.first)))
-                XCTAssertEqual(anchors.last?.pointValue, try tree.motion.anchor(XCTUnwrap(orb.drift.last)))
+                // The last frame is one interval short of the leg's end, where the easing is flat.
+                let end = try tree.motion.anchor(XCTUnwrap(orb.drift.last))
+                let last = try XCTUnwrap(anchors.last).pointValue
+                XCTAssertEqual(last.x, end.x, accuracy: 0.0001)
+                XCTAssertEqual(last.y, end.y, accuracy: 0.0001)
                 XCTAssertEqual(drift.duration, orb.driftDuration)
                 assertRepeatsGently(drift)
                 let breathe = try XCTUnwrap(layer.animation(forKey: GlassLayerTree.breatheKey) as? CAKeyframeAnimation)
@@ -43,8 +47,12 @@ final class GlassBackdropViewTests: XCTestCase {
         let scale = try XCTUnwrap(motion.swell(0.97 ... 1.03, duration: 20).values as? [NSNumber])
         XCTAssertEqual(opacity[50].doubleValue, 0.96771, accuracy: 0.0001)
         XCTAssertEqual(scale[50].doubleValue, 0.97775, accuracy: 0.0001)
-        XCTAssertEqual(opacity.last?.doubleValue, 0.75)
-        XCTAssertEqual(scale.last?.doubleValue, 1.03)
+        // 20 s at 10 fps: frames 0 to 199, each shown until the next key time.
+        XCTAssertEqual(opacity.count, 200)
+        XCTAssertEqual(opacity.first?.doubleValue, 1)
+        XCTAssertEqual(scale.first?.doubleValue, 0.97)
+        XCTAssertEqual(try XCTUnwrap(opacity.last).doubleValue, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(scale.last).doubleValue, 1.03, accuracy: 0.0001)
     }
 
     func testBackdropsShareGrainAndKeepIndependentMotion() throws {
@@ -269,8 +277,11 @@ final class GlassBackdropViewTests: XCTestCase {
         }
         XCTAssertEqual(frames.calculationMode, .discrete, file: file, line: line)
         let count = Int((animation.duration * Double(GlassMotion.standard.preferredFrameRate)).rounded())
+        // Discrete mode: one more key time than values, from 0 to 1 (`CAKeyframeAnimation.keyTimes`).
         XCTAssertEqual(times.count, count + 1, file: file, line: line)
-        XCTAssertEqual(frames.values?.count, times.count, file: file, line: line)
+        XCTAssertEqual(frames.values?.count, count, file: file, line: line)
+        XCTAssertEqual(times.first?.doubleValue, 0, file: file, line: line)
+        XCTAssertEqual(times.last?.doubleValue, 1, file: file, line: line)
         XCTAssertTrue(times.enumerated().allSatisfy { index, time in
             abs(time.doubleValue * animation.duration - Double(index) / 10) < 0.000001
         }, file: file, line: line)

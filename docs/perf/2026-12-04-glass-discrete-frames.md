@@ -132,6 +132,15 @@ were below 0.002 of a layer's diameter in each anchor coordinate, 0.005 opacity 
 to one tick. `GlassBackdropViewTests` checks the sample spacing, cubic midpoint,
 intensity, repeat and pause behavior. `GlassContrastTests` covers the rendered palettes.
 
+The builds measured above gave each animation as many values as key times, a shape Core
+Animation's discrete mode does not define: it takes one more key time than values and
+says inappropriate key times are ignored. The animations now have key times at every
+100 ms from 0 to 1 and one value fewer, each shown until the next key time.
+`GlassBackdropViewTests` checks that shape and the sampled values. If the old key times
+were ignored, the old values would have been spaced evenly over the same duration: a frame
+every 99.0 ms (the 9.5 s breathe) to 99.8 ms (the 41 s drift) instead of 100 ms. The frame
+rate and the WindowServer CPU samples above were not re-measured with the corrected shape.
+
 ## Typing and test coverage
 
 On the build with shared frames and grain, the hosted editor loaded `Fixtures/large-1mb.md`

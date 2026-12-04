@@ -49,13 +49,18 @@ extension GlassMotion {
         }
     }
 
+    /// One leg as discrete frames. Core Animation's discrete mode takes one more key time
+    /// than values, from 0 to 1, and shows each value from its key time until the next, so
+    /// frame `index` is the curve at `index / frameCount` and lasts one frame interval.
+    /// The curve's end, at key time 1, is not a frame of its own: the leg turns back from
+    /// the last frame, which the easing leaves within 0.03% of the way to the end.
     private func animation(_ keyPath: String, duration: Double, value: (Double) -> NSValue) -> CAKeyframeAnimation {
         let frameCount = max(1, Int((duration * Double(preferredFrameRate)).rounded()))
         let times = (0 ... frameCount).map { Double($0) / Double(frameCount) }
         let animation = CAKeyframeAnimation(keyPath: keyPath)
         animation.calculationMode = .discrete
         animation.keyTimes = times.map { NSNumber(value: $0) }
-        animation.values = times.map { value(UnitCurve.easeInOut.value(at: $0)) }
+        animation.values = times.dropLast().map { value(UnitCurve.easeInOut.value(at: $0)) }
         animation.timingFunction = CAMediaTimingFunction(name: .linear)
         animation.duration = duration
         animation.autoreverses = true
