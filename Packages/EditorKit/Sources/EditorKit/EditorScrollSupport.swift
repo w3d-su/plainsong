@@ -93,7 +93,45 @@ private final class EditorScrollAttachment {
         guard let textView else { return }
 
         let offset = currentLineIndex().utf16Offset(forOneBasedLine: line)
-        textView.scrollRangeToVisible(NSRange(location: offset, length: 0))
+        let range = NSRange(location: offset, length: 0)
+        // Lays out around the target, which may be far outside the viewport.
+        textView.scrollRangeToVisible(range)
+        alignVisibleTop(of: textView, to: range)
+    }
+
+    /// The preview reports the line at its top edge, so the editor shows that line at its
+    /// top edge too. `scrollRangeToVisible` alone stops as soon as the line is anywhere on
+    /// screen (the bottom edge when scrolling down). Frames of text outside the laid-out
+    /// viewport are estimates, so the viewport is relocated to the line first.
+    private func alignVisibleTop(of textView: STTextView, to range: NSRange) {
+        guard let scrollView = textView.enclosingScrollView,
+              let textRange = NSTextRange(range, in: textView.textContentManager)
+        else {
+            return
+        }
+
+        let clipView = scrollView.contentView
+        let layoutManager = textView.textLayoutManager
+        // The first pass asks TextKit where the line belongs; later passes correct against
+        // the frame the line got once the viewport was laid out around it.
+        for pass in 0 ..< 4 {
+            let lineTop: CGFloat
+            if pass == 0 {
+                lineTop = layoutManager.textViewportLayoutController.relocateViewport(to: textRange.location)
+            } else if let frame = layoutManager.textSegmentFrame(in: textRange, type: .standard) {
+                lineTop = frame.minY
+            } else {
+                return
+            }
+            var bounds = clipView.bounds
+            bounds.origin.y += lineTop - textView.visibleRect.minY
+            let target = clipView.constrainBoundsRect(bounds).origin
+            guard pass == 0 || abs(target.y - clipView.bounds.origin.y) >= 0.5 else { return }
+            clipView.scroll(to: target)
+            scrollView.reflectScrolledClipView(clipView)
+            textView.needsLayout = true
+            textView.layoutSubtreeIfNeeded()
+        }
     }
 
     private func attachBoundsObserver(to textView: STTextView) {
