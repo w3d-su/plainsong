@@ -482,6 +482,9 @@ public extension PreviewController {
     func setTheme(_ theme: String) {
         guard theme != self.theme else { return }
         self.theme = theme
+        // Until the page switches stylesheets, the old theme's body still paints over the
+        // base background, so neither direction shows a frame of the wrong color.
+        PreviewPlatform.setDrawsBaseBackground(!PreviewPlatform.transparentPageThemes.contains(theme), in: webView)
         sendPreviewSettings()
     }
 

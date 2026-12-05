@@ -113,6 +113,11 @@ final class PreviewScrollDeliveryTests: XCTestCase {
         )
 
         XCTAssertEqual(deliveryResult, false)
+        // Poll the page only once it is ready. JavaScript sent earlier waits for the
+        // WebContent launch, about 2 s on the iOS simulator, and misses the 2 s reply deadline.
+        try await waitUntil("preview bridge ready") {
+            controller.isReady
+        }
         try await waitUntil("second document renders without stale navigation") {
             let text = try await PreviewHostedTestWait.javascript(
                 "document.body.innerText",

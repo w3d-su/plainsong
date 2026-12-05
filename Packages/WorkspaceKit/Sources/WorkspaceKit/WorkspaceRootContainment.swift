@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import WorkspaceCore
 
@@ -24,6 +25,11 @@ public enum WorkspaceRootContainment {
         }
         guard !path.utf8.contains(0) else {
             throw WorkspaceRootContainmentError.traversal(path)
+        }
+        if path.utf8.first != 0x2E, path.utf8.last != 0x2F, path.withCString({
+            strstr($0, "//") == nil && strstr($0, "/.") == nil
+        }) {
+            return path
         }
 
         var components: [Substring] = []

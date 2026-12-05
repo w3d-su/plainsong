@@ -12,7 +12,7 @@
 > (`docs/wysiwyg-promotion-audit.md`); I5 needs the owner's actual-IME rerun.
 
 Created 2026-07-06 after the link-folding sub-gate completed (PRs #65/#67/#68).
-See `agent.md` §13, `docs/wysiwyg-release-checklist.md` §A/§E, and the 2026-06-26
+See `project-reference.md` §13, `docs/wysiwyg-release-checklist.md` §A/§E, and the 2026-06-26
 zero-width-projection Decision Log entry.
 
 ## 1. Scope

@@ -1,5 +1,7 @@
 # 09 — 圖片插入與協調檔案交易
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力需求
 
 提供從 Photos／Files 插入圖片的 iOS 流程：先在授權資料夾協調保存圖片，再以原 native editor guarded route 插入相對 Markdown 路徑。處理保存期間的切檔、編輯、選取與权限變化，避免圖片存到錯目錄或舊命令改到新文件。

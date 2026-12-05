@@ -120,7 +120,7 @@ final class EditorReplaceLayeringTests: XCTestCase {
 
     /// R2: no new Swift/npm dependency or project-target change. Pins the
     /// dependency declarations themselves; a later PR that adds one updates
-    /// this list together with its Decision Log row (`agent.md` §17.7).
+    /// this list together with its Decision Log row (`project-reference.md` §17.7).
     func testNoProjectOrPackageDependencyChange() throws {
         XCTAssertEqual(try swiftPackageDeclarations(), [
             "EditorKit": [
@@ -129,7 +129,7 @@ final class EditorReplaceLayeringTests: XCTestCase {
                 #".package(url: "https://github.com/krzyzanowskim/STTextView.git", exact: "2.4.1")"#,
             ],
             "MarkdownCore": [
-                #".package(url: "https://github.com/jpsim/Yams.git", from: "6.2.2")"#,
+                #".package(url: "https://github.com/jpsim/Yams.git", exact: "6.2.2")"#,
             ],
             "PreviewKit": [#".package(path: "../MarkdownCore")"#],
             "WorkspaceKit": [

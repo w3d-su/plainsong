@@ -8,7 +8,7 @@ extension WorkspaceAnchoredFileSystem {
             descriptor: Int32,
             metadata: WorkspaceCoherentFileMetadata,
             permissions: mode_t,
-            expectedDigest: String?
+            expectedContent: OriginalContent?
         )
         case missing
     }
@@ -20,6 +20,7 @@ extension WorkspaceAnchoredFileSystem {
         let metadata: WorkspaceCoherentFileMetadata
         let expectedByteCount: Int64
         let expectedSHA256Digest: String
+        let expectedBytes: Data
     }
 
     struct ArtifactRemovalContext {
@@ -76,14 +77,15 @@ extension WorkspaceAnchoredFileSystem {
     struct ExistingWriteContext {
         let originalDescriptor: Int32
         let originalMetadata: WorkspaceCoherentFileMetadata
-        let expectedDigest: String?
+        let expectedContent: OriginalContent?
         let commit: WriteCommitContext
     }
 
     static func openWriteTarget(
         parentDescriptor: Int32,
         leaf: String,
-        expectation: WorkspaceNoFollowFileWriteExpectation
+        expectation: WorkspaceNoFollowFileWriteExpectation,
+        source: WriteSource
     ) throws -> WriteTarget {
         switch expectation {
         case let .existing(identity):
@@ -91,14 +93,14 @@ extension WorkspaceAnchoredFileSystem {
                 parentDescriptor: parentDescriptor,
                 leaf: leaf,
                 expectedIdentity: identity,
-                expectedDigest: nil
+                expectedContent: nil
             )
         case let .existingContent(identity, digest):
             return try openExistingWriteTarget(
                 parentDescriptor: parentDescriptor,
                 leaf: leaf,
                 expectedIdentity: identity,
-                expectedDigest: digest
+                expectedContent: source.originalContent(matching: digest)
             )
         case .missing:
             try validateMissingName(parentDescriptor: parentDescriptor, leaf: leaf)
@@ -109,7 +111,7 @@ extension WorkspaceAnchoredFileSystem {
                     parentDescriptor: parentDescriptor,
                     leaf: leaf,
                     requiresReadAccess: false,
-                    expectedDigest: nil
+                    expectedContent: nil
                 )
             } catch WorkspaceAnchoredFileSystemError.missing {
                 return .missing
@@ -121,13 +123,13 @@ extension WorkspaceAnchoredFileSystem {
         parentDescriptor: Int32,
         leaf: String,
         expectedIdentity: WorkspaceFileSystemIdentity,
-        expectedDigest: String?
+        expectedContent: OriginalContent?
     ) throws -> WriteTarget {
         let target = try existingWriteTarget(
             parentDescriptor: parentDescriptor,
             leaf: leaf,
-            requiresReadAccess: expectedDigest != nil,
-            expectedDigest: expectedDigest
+            requiresReadAccess: expectedContent != nil,
+            expectedContent: expectedContent
         )
         guard case let .existing(descriptor, metadata, _, _) = target else {
             throw WorkspaceAnchoredFileSystemError.missing
@@ -137,11 +139,11 @@ extension WorkspaceAnchoredFileSystem {
             throw WorkspaceAnchoredFileSystemError.changedIdentity
         }
         do {
-            if let expectedDigest {
+            if let expectedContent {
                 try validateExpectedContent(
                     descriptor: descriptor,
                     metadata: metadata,
-                    expectedDigest: expectedDigest
+                    expectedContent: expectedContent
                 )
             }
             try validateNameStillReferencesDescriptor(
@@ -160,7 +162,7 @@ extension WorkspaceAnchoredFileSystem {
         parentDescriptor: Int32,
         leaf: String,
         requiresReadAccess: Bool,
-        expectedDigest: String?
+        expectedContent: OriginalContent?
     ) throws -> WriteTarget {
         let descriptor = try openFile(
             parentDescriptor: parentDescriptor,
@@ -188,7 +190,7 @@ extension WorkspaceAnchoredFileSystem {
                 descriptor: descriptor,
                 metadata: metadata,
                 permissions: mode_t(status.st_mode & mode_t(0o777)),
-                expectedDigest: expectedDigest
+                expectedContent: expectedContent
             )
         } catch {
             Darwin.close(descriptor)
@@ -203,7 +205,7 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func prepareTemporaryWrite(
-        _ data: Data,
+        _ source: WriteSource,
         target: WriteTarget,
         staging: WriteStaging,
         hooks: Hooks
@@ -235,8 +237,8 @@ extension WorkspaceAnchoredFileSystem {
             }
             throw writeFailure(errorNumber: createError, otherwise: .unreadable)
         }
-        let expectedByteCount = Int64(data.count)
-        let expectedDigest = sha256Digest(data)
+        let (expectedBytes, expectedDigest) = source.snapshot()
+        let expectedByteCount = Int64(expectedBytes.count)
         let createdMetadata: WorkspaceCoherentFileMetadata
         do {
             createdMetadata = try regularFileMetadata(descriptor: descriptor)
@@ -257,7 +259,7 @@ extension WorkspaceAnchoredFileSystem {
             guard Darwin.ftruncate(descriptor, 0) == 0 else {
                 throw writeFailure(errorNumber: errno, otherwise: .unreadable)
             }
-            try writeAllBytes(data, descriptor: descriptor)
+            try writeAllBytes(expectedBytes, descriptor: descriptor)
             guard Darwin.fsync(descriptor) == 0 else {
                 throw writeFailure(errorNumber: errno, otherwise: .durabilityFailed)
             }
@@ -265,7 +267,8 @@ extension WorkspaceAnchoredFileSystem {
                 descriptor: descriptor,
                 identity: createdMetadata.identity,
                 expectedByteCount: expectedByteCount,
-                expectedDigest: expectedDigest
+                expectedDigest: expectedDigest,
+                expectedBytes: expectedBytes
             )
             if case let .existing(originalDescriptor, _, permissions, _) = target {
                 guard Darwin.fchmod(descriptor, permissions) == 0 else {
@@ -280,7 +283,8 @@ extension WorkspaceAnchoredFileSystem {
                 descriptor: descriptor,
                 identity: createdMetadata.identity,
                 expectedByteCount: expectedByteCount,
-                expectedDigest: expectedDigest
+                expectedDigest: expectedDigest,
+                expectedBytes: expectedBytes
             )
             try checkCancellation()
             let metadata = try regularFileMetadata(descriptor: descriptor)
@@ -291,7 +295,8 @@ extension WorkspaceAnchoredFileSystem {
                 location: artifactLocation,
                 metadata: metadata,
                 expectedByteCount: expectedByteCount,
-                expectedSHA256Digest: expectedDigest
+                expectedSHA256Digest: expectedDigest,
+                expectedBytes: expectedBytes
             )
         } catch {
             throw TemporaryPreparationError(
@@ -311,7 +316,8 @@ extension WorkspaceAnchoredFileSystem {
             descriptor: prepared.descriptor,
             identity: prepared.metadata.identity,
             expectedByteCount: prepared.expectedByteCount,
-            expectedDigest: prepared.expectedSHA256Digest
+            expectedDigest: prepared.expectedSHA256Digest,
+            expectedBytes: prepared.expectedBytes
         )
     }
 
@@ -319,7 +325,8 @@ extension WorkspaceAnchoredFileSystem {
         descriptor: Int32,
         identity: WorkspaceFileSystemIdentity,
         expectedByteCount: Int64,
-        expectedDigest: String
+        expectedDigest: String,
+        expectedBytes: Data? = nil
     ) throws {
         let before = try regularFileMetadata(descriptor: descriptor)
         guard before.identity == identity else {
@@ -328,12 +335,13 @@ extension WorkspaceAnchoredFileSystem {
         guard before.byteCount == expectedByteCount else {
             throw WorkspaceAnchoredFileSystemError.changedContent
         }
-        let digest = try sha256Digest(descriptor: descriptor)
+        let matches = try expectedBytes.map { try fileContentsMatch(descriptor: descriptor, bytes: $0) }
+            ?? (sha256Digest(descriptor: descriptor) == expectedDigest)
         let after = try regularFileMetadata(descriptor: descriptor)
         guard before == after else {
             throw WorkspaceAnchoredFileSystemError.unstable
         }
-        guard digest == expectedDigest else {
+        guard matches else {
             throw WorkspaceAnchoredFileSystemError.changedContent
         }
     }
@@ -345,15 +353,15 @@ extension WorkspaceAnchoredFileSystem {
     static func validateExpectedContent(
         descriptor: Int32,
         metadata: WorkspaceCoherentFileMetadata,
-        expectedDigest: String
+        expectedContent: OriginalContent
     ) throws {
         let before = try regularFileMetadata(descriptor: descriptor)
-        let digest = try sha256Digest(descriptor: descriptor)
+        let matches = try expectedContent.matches(descriptor: descriptor)
         let after = try regularFileMetadata(descriptor: descriptor)
         guard before == after, after == metadata else {
             throw WorkspaceAnchoredFileSystemError.unstable
         }
-        guard digest == expectedDigest else {
+        guard matches else {
             throw WorkspaceAnchoredFileSystemError.changedContent
         }
     }
@@ -361,7 +369,7 @@ extension WorkspaceAnchoredFileSystem {
     static func validateExpectedContentAfterSwap(
         descriptor: Int32,
         originalMetadata: WorkspaceCoherentFileMetadata,
-        expectedDigest: String
+        expectedContent: OriginalContent
     ) throws {
         let before = try regularFileMetadata(descriptor: descriptor)
         guard before.identity == originalMetadata.identity else {
@@ -370,10 +378,10 @@ extension WorkspaceAnchoredFileSystem {
         guard before.byteCount == originalMetadata.byteCount else {
             throw WorkspaceAnchoredFileSystemError.changedContent
         }
-        let digest = try sha256Digest(descriptor: descriptor)
+        let matches = try expectedContent.matches(descriptor: descriptor)
         let after = try regularFileMetadata(descriptor: descriptor)
         guard before == after else { throw WorkspaceAnchoredFileSystemError.unstable }
-        guard digest == expectedDigest else {
+        guard matches else {
             throw WorkspaceAnchoredFileSystemError.changedContent
         }
     }

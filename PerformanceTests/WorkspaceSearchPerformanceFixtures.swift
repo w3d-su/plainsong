@@ -5,7 +5,7 @@ import XCTest
 
 // Fixtures for the WS4B workspace-search performance gates: on-disk workspace shapes and
 // the builders that create them. Split out of `WorkspaceSearchPerformanceTests.swift` to
-// keep each file near the ~400-line guidance in agent.md §17.10.
+// keep each file near the ~400-line guidance in project-reference.md §17.10.
 
 // MARK: - Fixtures
 

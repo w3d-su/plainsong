@@ -1,7 +1,9 @@
 import Foundation
+import MarkdownCore
 
 public enum EditorImageAsset: Equatable, Sendable {
     case data(Data, suggestedFilename: String)
+    case tiff(Data, fallbackText: String? = nil)
     case file(URL)
 }
 
@@ -13,21 +15,34 @@ public enum EditorImageAsset: Equatable, Sendable {
 /// recovery data without touching an unproven namespace occupant.
 public struct EditorImageAssetInsertion: Sendable {
     public let relativePaths: [String]
+    let replacement: String
+    let onDocumentChanged: @MainActor @Sendable () -> Void
     private let validateBeforeCommitHandler: @MainActor @Sendable () async -> Bool
     private let terminal: EditorImageAssetInsertionTerminal
 
     public init(
         relativePaths: [String],
         validateBeforeCommit: @escaping @MainActor @Sendable () async -> Bool = { true },
+        onDocumentChanged: @escaping @MainActor @Sendable () -> Void = {},
         commit: @escaping @MainActor @Sendable () -> Void = {},
         discard: @escaping @MainActor @Sendable () async -> Void = {}
     ) {
         self.relativePaths = relativePaths
+        replacement = relativePaths.map { SmartPaste.imageInsertion(relativePath: $0) }.joined(separator: "\n")
+        self.onDocumentChanged = onDocumentChanged
         validateBeforeCommitHandler = validateBeforeCommit
         terminal = EditorImageAssetInsertionTerminal(
             commit: commit,
             discard: discard
         )
+    }
+
+    public init(fallbackText: String, onDocumentChanged: @escaping @MainActor @Sendable () -> Void = {}) {
+        relativePaths = []
+        replacement = fallbackText
+        self.onDocumentChanged = onDocumentChanged
+        validateBeforeCommitHandler = { true }
+        terminal = EditorImageAssetInsertionTerminal(commit: {}, discard: {})
     }
 
     @MainActor

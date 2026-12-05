@@ -53,7 +53,7 @@ public final class DocumentSession: ObservableObject {
 
     private(set) var statisticsTask: Task<Void, Never>?
 
-    private var savedText: String?
+    public private(set) var savedText: String?
     private var textChangeContinuations: [UUID: AsyncStream<DocumentTextChange>.Continuation] = [:]
 
     public var snapshot: DocumentSnapshot {
@@ -236,6 +236,12 @@ public final class DocumentSession: ObservableObject {
         if isDirty != newIsDirty {
             isDirty = newIsDirty
         }
+    }
+
+    /// A provider finished a write without confirming which bytes are durable.
+    public func invalidateSavedText() {
+        savedText = nil
+        if !isDirty { isDirty = true }
     }
 
     /// Retargets the session after an authority-safe filesystem relocation.

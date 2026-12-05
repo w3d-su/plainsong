@@ -47,7 +47,7 @@
 > covered by the owner IME smoke item that already blocks F6.
 
 Created 2026-07-27 as Phase 3 Goal 14 after WS3C/WS4A landed workspace search (⇧⌘F).
-See `agent.md` §6.4 (shortcuts), §12 (performance), §17 (layering / collaboration),
+See the [release performance gates](release-performance.md), `project-reference.md` §6.4 (shortcuts), §17 (layering / collaboration),
 `docs/workspace-search-plan.md` §4.1 (MarkdownCore search model) and §4.4 (App/editor
 navigation), and the Decision Log entry that freezes the engine choice.
 
@@ -58,7 +58,7 @@ Ship Typora-class in-document find for the focused editor pane:
 - `⌘F` shows or re-focuses a find bar owned by the focused editor in the key window
   (never closes the bar — see §5.1).
 - `⌘G` / `⇧⌘G` move to next / previous match with wrap-around at both ends
-  (Typora behavior; agent.md §17.12).
+  (Typora behavior; `project-reference.md` §17.12).
 - `⌘E` uses the current selection as the find pattern (when non-empty and valid).
 - Escape closes the find bar and returns focus to the editor.
 - Match counter shows current ordinal / total, with a distinct truncated state when
@@ -151,7 +151,7 @@ input are **not** F0 evidence (Decision Log 2026-07-22).
 
 Recorded in `agent.md` Decision Log in the same PR A commit as this file.
 
-## 4. Layering (agent.md §17 is law)
+## 4. Layering
 
 ```
 App  →  find bar UI, menu items, focus arbitration with ⇧⌘F
@@ -172,7 +172,7 @@ App  →  find bar UI, menu items, focus arbitration with ⇧⌘F
 
 | Command / control | Behavior |
 |---|---|
-| `⌘F` | **Show / re-focus** the find bar for the focused editor in the key window. **Closed →** open the bar, focus the owned query field, and select all retained query text (if any) so typing replaces it. **Already open →** keep the bar open, focus the query field, and select all existing query text — **never closes**. Escape (and F4b lifecycle closes) remain the only close paths. No-op when focus is not an editor that can find (sidebar, preview, no document). **Owner decision (not re-litigated):** agent.md §17.12 orders UX tiebreaks Typora first, macOS HIG second; both agree — macOS models find as distinct show/hide actions (`NSTextFinder.Action.showFindInterface` / `hideFindInterface`), with Edit ▸ Find ▸ Find… bound to *show*, not hide-on-repeat. The practical driver is the highest-frequency flow: search A, review matches, then search B is one keypress under re-focus and two if a second `⌘F` closed the bar. |
+| `⌘F` | **Show / re-focus** the find bar for the focused editor in the key window. **Closed →** open the bar, focus the owned query field, and select all retained query text (if any) so typing replaces it. **Already open →** keep the bar open, focus the query field, and select all existing query text — **never closes**. Escape (and F4b lifecycle closes) remain the only close paths. No-op when focus is not an editor that can find (sidebar, preview, no document). **Owner decision (not re-litigated):** `project-reference.md` §17.12 orders UX tiebreaks Typora first, macOS HIG second; both agree — macOS models find as distinct show/hide actions (`NSTextFinder.Action.showFindInterface` / `hideFindInterface`), with Edit ▸ Find ▸ Find… bound to *show*, not hide-on-repeat. The practical driver is the highest-frequency flow: search A, review matches, then search B is one keypress under re-focus and two if a second `⌘F` closed the bar. |
 | `⌘G` | Next match from current ordinal (or from caret anchor when no current match). Wraps last → first within the retained (possibly truncated) match list. |
 | `⇧⌘G` | Previous match. Wraps first → last within the retained list. |
 | `⌘E` | Use non-empty selection as the find pattern when it is a valid literal (≤ 256 UTF-16, no newlines); otherwise no-op without mutating the document. **PR C decision (macOS convention):** `⌘E` does **not** show or focus the find bar — it only sets the pattern so a following `⌘G` can jump with the bar still hidden. Never closes an open bar. Format ▸ Inline Code keeps the menu item but no longer claims `⌘E` (Decision Log). Evidence: `EditorFindUITests.testUseSelectionForFindSetsPatternWithoutShowingBar`. |
@@ -274,7 +274,7 @@ failing run.
 
 ## 6. Architecture sketch (non-binding names; capabilities are binding)
 
-### 6.1 MarkdownCore — find session (PR B)
+### 6.1 MarkdownCore — find session
 
 Pure value types over `TextSearchEngine` results, for example:
 
@@ -325,7 +325,7 @@ Add a `PerformanceTests` probe over `Fixtures/large-1mb.md`:
 4. Do not invent a budget; do not widen a budget to rescue a failing run.
 5. Wall-clock budgets are hard locally and informational on hosted CI under R15.
 6. Include a production-hosted live-query / find-open typing-latency sample. Close only
-   the contract it actually measures; keep the full agent.md §12 keystroke-to-screen
+   the contract it actually measures; keep the full [release performance gates](release-performance.md) keystroke-to-screen
    criterion open without physical-input, child-layout, and compositor evidence.
 
 ## 7. PR split
@@ -484,7 +484,7 @@ interruption of in-flight engine work.
   process group and never performs path-wide cleanup. Closing this item requires a fresh
   exact-source six-run pack from those corrected bytes; this PR deliberately does not create or
   retrofit one.
-- [ ] Full agent.md §12 &lt;16 ms **keystroke-to-screen** latency with find open is proven
+- [ ] Full [release performance gates](release-performance.md) &lt;16 ms **keystroke-to-screen** latency with find open is proven
   end-to-end. The current harness begins at programmatic `insertText` and stops at root
   update-transaction entry, so it cannot close this criterion. The retained raw samples
   also expose a real one-off synchronous O(n) preview-scroll line-index rebuild

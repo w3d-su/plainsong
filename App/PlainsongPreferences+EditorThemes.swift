@@ -72,14 +72,51 @@ extension PlainsongPreferences {
     /// Increase Contrast changes which built-in color a custom slot must inherit. Re-resolve
     /// so the open editor's chrome picks up the built-in colors. Highlight colors follow the
     /// same setting when AppKit resolves them; that path does not rebuild the theme per key.
-    func reapplyEditorThemeForAccessibilityChange() {
-        guard let document = selectedCustomEditorTheme else { return }
-        applyEditorThemeSelection(
-            identifier: editorThemeIdentifier,
-            theme: .standard,
-            syntaxTheme: MarkdownSyntaxTheme.resolving(document),
-            notice: editorThemeFallbackNotice
-        )
+    ///
+    /// The glass themes fall back to the standard colors the same way, and the accommodations
+    /// also decide their backdrop (`themeBackdrop`), so they are recorded first.
+    func reapplyEditorThemeForAccessibilityChange(
+        _ accessibility: EditorThemeAccessibility = .current
+    ) {
+        let contrastChanged = accessibility.increaseContrast != themeAccessibility.increaseContrast
+        // The colors read this flag when AppKit resolves them, so it must agree with the backdrop.
+        MarkdownSyntaxTheme.noteAccessibilityIncreaseContrast(accessibility.increaseContrast)
+        setThemeAccessibility(accessibility)
+        if let document = selectedCustomEditorTheme {
+            applyEditorThemeSelection(
+                identifier: editorThemeIdentifier,
+                theme: .standard,
+                syntaxTheme: MarkdownSyntaxTheme.resolving(document),
+                notice: editorThemeFallbackNotice
+            )
+        } else if contrastChanged,
+                  let theme = MarkdownEditorTheme(rawValue: editorThemeIdentifier),
+                  theme.glass != nil
+        {
+            applyEditorThemeSelection(
+                identifier: editorThemeIdentifier,
+                theme: theme,
+                syntaxTheme: .builtIn(theme),
+                notice: editorThemeFallbackNotice
+            )
+        }
+    }
+
+    /// What the window draws behind the editor and the preview (project-reference.md §11). Only a
+    /// built-in theme has a backdrop; imported themes are colors only.
+    var themeBackdrop: EditorThemeBackdrop {
+        MarkdownEditorTheme(rawValue: editorThemeIdentifier)?.backdrop(for: themeAccessibility) ?? .none
+    }
+
+    /// The theme the live preview renders with. While a glass theme draws its backdrop the
+    /// preview page is that theme, transparent over the same glass and following the
+    /// window's appearance; otherwise it is the Preview setting. Export reads `previewTheme`,
+    /// so a saved or printed page never depends on the editor theme.
+    var livePreviewTheme: String {
+        guard themeBackdrop != .none, let theme = MarkdownEditorTheme(rawValue: editorThemeIdentifier) else {
+            return previewTheme.rawValue
+        }
+        return theme.rawValue
     }
 
     func dismissEditorThemeFallbackNotice() {
@@ -152,6 +189,13 @@ extension PlainsongPreferences {
         """
     }
 
+    static func shadowedEditorThemeNotice(for theme: MarkdownEditorTheme) -> String {
+        """
+        \"\(theme.rawValue)\" is now the id of the built-in theme \(theme.displayName), so the \
+        theme imported under that id was not loaded. Import it again with another id to use it.
+        """
+    }
+
     private func themeData(at url: URL) throws -> Data {
         try editorThemeLibrary.readThemeFile(at: url)
     }
@@ -172,12 +216,15 @@ struct StoredEditorTheme {
         }
         let identifier = storedIdentifier ?? MarkdownEditorTheme.standard.rawValue
         if let builtIn = MarkdownEditorTheme(rawValue: identifier) {
+            // A theme imported under an id that a later release made built-in (`frosted-glass`)
+            // no longer loads; say so instead of switching the user's colors silently.
+            let shadowsImport = catalog.invalidIdentifiers.contains(identifier)
             return StoredEditorTheme(
                 themes: themes,
                 identifier: identifier,
                 theme: builtIn,
                 syntaxTheme: .builtIn(builtIn),
-                notice: nil
+                notice: shadowsImport ? PlainsongPreferences.shadowedEditorThemeNotice(for: builtIn) : nil
             )
         }
         if let custom = catalog.theme(identifier: identifier) {

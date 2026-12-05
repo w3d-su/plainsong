@@ -20,6 +20,9 @@ if [ -n "$phase" ]; then
     : "${XCODE_ARTIFACT_DIR:?XCODE_TEST_PHASE requires an evidence directory}"
     : "${XCODE_DERIVED_DATA:?XCODE_TEST_PHASE requires isolated DerivedData}"
 fi
+if [ "$phase" = build ]; then
+    args+=(COMPILER_INDEX_STORE_ENABLE=NO)
+fi
 if [ "$phase" = test ]; then
     xctestruns=("$XCODE_DERIVED_DATA"/Build/Products/*.xctestrun)
     if [ "${#xctestruns[@]}" -ne 1 ] || [ ! -f "${xctestruns[0]}" ]; then

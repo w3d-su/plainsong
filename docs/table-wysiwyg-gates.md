@@ -13,7 +13,7 @@
 > T11 is checked.
 
 Created 2026-11-06 after an owner report: in Experimental WYSIWYG a table such as
-`| 123|234|345|` / `| ----- | ----- | ---- |` shows as styled raw pipe text. See `agent.md`
+`| 123|234|345|` / `| ----- | ----- | ---- |` shows as styled raw pipe text. See `project-reference.md`
 §13, `docs/wysiwyg-release-checklist.md` §A/§C/§E, and
 `docs/decisions/2026-11-06-wysiwyg-table-rendering.md`.
 
@@ -269,5 +269,5 @@ reveals a construct's raw syntax when the caret touches it. For tables v1 combin
 
 T0–T11 checked with named automated and owner-run evidence. Then the
 `docs/wysiwyg-release-checklist.md` §E "Tables — stay raw" line becomes "included only in
-the WYSIWYG layout after T0–T11", `agent.md` §13 replaces "tables may initially stay raw"
+the WYSIWYG layout after T0–T11", `project-reference.md` §13 replaces "tables may initially stay raw"
 with the shipped policy, and a Decision Log entry records the inclusion.

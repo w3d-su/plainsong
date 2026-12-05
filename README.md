@@ -6,7 +6,8 @@ A native macOS Markdown/MDX editor, built with Swift (SwiftUI shell + AppKit/Tex
 editor core) — in the spirit of Typora, tuned for blog authoring workflows
 (Astro/Next.js content folders, YAML frontmatter, CJK-friendly).
 
-**Status: public alpha.** Builds are unsigned and published on
+**Status: public beta.** The `0.9.x` betas lead up to `1.0.0`; what 1.0 covers is in
+[`docs/release-1.0-scope.md`](docs/release-1.0-scope.md). Builds are unsigned and published on
 [GitHub Releases](https://github.com/w3d-su/plainsong/releases). Everything listed under
 Features is on `main`; a published build can lag behind it.
 
@@ -25,11 +26,15 @@ Features is on `main`; a published build can lag behind it.
 - **Images and links:** paste or drag an image to copy it into `assets/` and insert the
   link; paste a URL over selected text to make a link.
 - **Frontmatter inspector** (⌃⌘I) with typed controls for dates, tags, and drafts.
-- **Export** as self-contained HTML or PDF, and **Print** (⌘P).
-- **Themes:** two built-in editor themes, imported JSON color themes, and system, light,
-  and dark preview palettes.
-- **Private by default:** sandboxed, no telemetry, and the preview loads nothing from the
-  network unless you turn on **Allow remote images** in Settings.
+- **Export** as self-contained HTML or PDF, and **Print** (⌘P), from the File menu.
+- **Themes and appearance:** System, Light, or Dark for the whole app; built-in and
+  imported (JSON) editor color themes; Automatic, Light, and Dark preview palettes. Switch
+  from **View ▸ Appearance** and **View ▸ Editor Theme**, or in Settings.
+- **In-app updates** through Sparkle in release builds, verified with an EdDSA key (see
+  [Updates](#updates)).
+- **Private by default:** sandboxed, with no telemetry. The preview loads nothing from the
+  network unless you turn on **Allow remote images** in Settings, and update checks start
+  only after you allow them or choose **Check for Updates…**.
 
 Phase 2 WYSIWYG is a layout choice beside source-only and source+preview: pick it in the toolbar
 or cycle layouts from the **View** menu (`⌘⇧P`). Its release gates are in
@@ -40,14 +45,14 @@ inline links, and eligible local image thumbnails in folder workspaces; referenc
 ineligible/single-file images, fenced-code custom fragments, tables, Mermaid/math widgets, and real
 MDX rendering remain raw/deferred.
 
-## Installing (alpha)
+## Installing
 
 Download the latest DMG from [**GitHub Releases**](https://github.com/w3d-su/plainsong/releases)
 and verify it with the attached `.sha256` (`shasum -a 256 -c Plainsong-*.dmg.sha256`).
 
-Alpha builds are **unsigned** — there is no Apple Developer Program membership yet
-(owner decision, 2026-07-02), so Gatekeeper blocks the first launch of a downloaded
-build. Either:
+Builds are **unsigned**: Plainsong has no Apple Developer Program membership, and 1.0
+ships the same way (owner decision, 2026-11-10), so Gatekeeper blocks the first launch of
+a downloaded build. Either:
 
 - macOS: attempt to open the app once, then allow it via
   **System Settings ▸ Privacy & Security ▸ Open Anyway**, or
@@ -59,19 +64,35 @@ Or skip Gatekeeper entirely by building from source (Xcode 16+):
 make bootstrap && make build
 ```
 
-Signed + notarized builds arrive when the release plan's P1/P2 resume
-(see [`docs/release-engineering-plan.md`](docs/release-engineering-plan.md)).
+Signed and notarized builds wait for that membership (P1/P2 in
+[`docs/release-engineering-plan.md`](docs/release-engineering-plan.md)).
+
+## Updates
+
+Release builds after `v0.1.0-alpha.5` update in the app through
+[Sparkle](https://github.com/sparkle-project/Sparkle). Builds from source never check for
+updates.
+
+- On the second launch Plainsong asks whether to check for updates automatically.
+  **Plainsong ▸ Check for Updates…** checks at any time.
+- Automatic download and install is off by default (Settings ▸ General).
+- A prerelease (a tag such as `v0.9.0-beta.1`) is offered only while **Receive beta
+  updates** is on, so turn it on if you run beta builds.
+- alpha.1–alpha.5 have no updater, so install a newer release by hand once.
+- In `v0.9.0-beta.1` the launch that asks about automatic checks opens no window. Answer
+  the question, then click Plainsong in the Dock. Later builds open the window first.
+- Builds are unsigned: macOS may ask you to confirm opening Plainsong again after an
+  update.
 
 ## Development
 
-Everything an agent or human needs to work on this codebase lives in
-[`agent.md`](agent.md) — architecture, layering rules, milestone roadmap, and the
-[Decision Log](docs/decision-log.md) (linked from §18). Read `agent.md` before writing code.
+Build and test targets live in the [Makefile](Makefile). The [decision records](docs/decisions/) explain architectural choices.
 
-Useful planning and handoff docs:
+The [project reference](project-reference.md) preserves the architecture, cross-package design and collaboration decisions.
 
+- [`docs/release-1.0-scope.md`](docs/release-1.0-scope.md) — what 1.0 means and what is
+  still open.
 - [`docs/m5-plan.md`](docs/m5-plan.md) — M5 acceptance history and Phase 2 entry sequence.
-- [`docs/codex-handoff.md`](docs/codex-handoff.md) — Codex-ready goal/subagent prompts.
 - [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) — milestone gates and evidence.
 - [`docs/risk-register.md`](docs/risk-register.md) — current risks and mitigations.
 - [`docs/wysiwyg-design.md`](docs/wysiwyg-design.md) — approved Phase 2 WYSIWYG spike design.
@@ -92,7 +113,7 @@ with bundled KaTeX in both `.md` and `.mdx` previews; ` ```math ` fenced blocks 
 the same way. Use `\$` for literal dollar signs; `\(…\)` and `\[…\]` delimiters are not
 supported. Live fixture coverage: `Fixtures/math.md`.
 
-## Known limitations (alpha)
+## Known limitations
 
 - **Single-file mode and sibling images:** the sandbox grants access only to the file you
   opened, so relative `asset://` images next to it may not load. Open the containing folder
@@ -103,10 +124,9 @@ supported. Live fixture coverage: `Fixtures/math.md`.
   shown only as an image after a structural check. `data:` SVG, inline `<svg>`, and SVG
   in HTML/PDF export are not supported. Remote images are off by default, and enabling
   them allows `https:` images only; a remote SVG is left to WebKit and is not validated.
-- **Editor color themes** can be imported from Settings ▸ Editor. A theme is a JSON
-  palette (`#RRGGBB` or `#RRGGBBAA` only; text, caret, and background must be opaque).
-  Imported themes are listed separately from Plainsong and Graphite. The preview still
-  uses the built-in system, light, and dark palettes. User CSS and per-slot fonts are
+- **Imported themes color only the editor.** A theme is a JSON palette imported from
+  Settings ▸ Editor (`#RRGGBB` or `#RRGGBBAA` only; text, caret, and background must be
+  opaque). The preview keeps its built-in palettes. User CSS and per-slot fonts are
   not supported.
 - **WYSIWYG is inline-only** (headings, emphasis/strike, inline code,
   list/quote styling, inline `[text](url)` links, and thumbnails for local PNG/JPEG/GIF/WebP
@@ -116,15 +136,11 @@ supported. Live fixture coverage: `Fixtures/math.md`.
 - **Very large documents (about 1 MiB):** typing and scrolling work but are not instant.
   After each typing pause the preview re-renders only the blocks you changed; a document
   with link reference definitions or footnotes still re-renders whole.
+- **One window:** Plainsong works in a single workspace window, without window tabs. A
+  second, independent window is in progress
+  ([`docs/window-state-gates.md`](docs/window-state-gates.md)).
 - **Sidebar:** The sidebar is fixed-width on macOS 14–26. On macOS 27+ it is resizable
   (220–320 pt) and collapsible with ⌃⌘S.
-- **Updates:** releases after `v0.1.0-alpha.5` can update in the app through Sparkle.
-  alpha.1–alpha.5 have no updater, so install the next release by hand once. On the
-  second launch Plainsong asks whether to check for updates automatically; **Plainsong ▸
-  Check for Updates…** checks at any time. Automatic download and install is off by
-  default (Settings ▸ General). A prerelease (a tag such as `v0.9.0-beta.1`) is offered
-  only while **Receive beta updates** is on, so turn it on if you run beta builds. Builds
-  are unsigned: macOS may ask you to confirm opening Plainsong again after an update.
 
 ## License
 
@@ -151,5 +167,5 @@ bsdiff, sais-lite, and orlp/ed25519; those notices are in
 [`docs/third-party/Sparkle-2.10.0-LICENSE.txt`](docs/third-party/Sparkle-2.10.0-LICENSE.txt).
 
 Feedback and bug reports: [GitHub Issues](https://github.com/w3d-su/plainsong/issues).
-The app collects no telemetry; alpha builds are distributed as direct downloads
+The app collects no telemetry; builds are distributed as direct downloads
 (see [`docs/release-engineering-plan.md`](docs/release-engineering-plan.md)).

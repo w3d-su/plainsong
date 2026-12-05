@@ -7,6 +7,34 @@ import XCTest
 
 @MainActor
 final class AppBackedEditorPerformanceTests: XCTestCase {
+    func testLargeAutosaveMainActorDuration() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAINSONG_RUN_AUTOSAVE_PROBE"] == "1")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = try String(repeating: Self.fixtureText("Fixtures/large-1mb.md"), count: 10)
+        let url = root.appendingPathComponent("draft.md")
+        try Data(base.utf8).write(to: url)
+        let session = DocumentSession(text: base, url: url, fileKind: .markdown)
+        let state = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        for round in 0 ..< 5 {
+            for prepare in round.isMultiple(of: 2) ? [false, true] : [true, false] {
+                let next = base + "\n\(round) \(prepare)\n"
+                session.replaceText(next, refreshStatistics: false)
+                let prepared = prepare ? await PreparedAutosave.prepare(for: session) : nil
+                XCTAssertEqual(prepared?.content(for: session) != nil, prepare)
+                let start = ProcessInfo.processInfo.systemUptime
+                try state.save(session: session, preparedAutosave: prepared)
+                let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                XCTAssertFalse(session.isDirty)
+                XCTAssertEqual(try Data(contentsOf: url), Data(next.utf8))
+                if round > 0 {
+                    print(String(format: "AUTOSAVE main prepared=%d round=%d ms=%.2f", prepare ? 1 : 0, round, elapsed))
+                }
+            }
+        }
+    }
+
     func testAuthorizedDocumentPublicationInvariantsStayWithinFrameBudgetForOneMiBSource() throws {
         let persistedSource = try Self.fixtureText("Fixtures/large-1mb.md") + "\nA"
         XCTAssertGreaterThanOrEqual(persistedSource.utf8.count, 1_048_576)
@@ -140,6 +168,81 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
             ordinaryLatency
         ))
         assertFrameBudget(ordinaryLatency, label: "custom selection ordinary insertion")
+    }
+
+    /// Glacier Glass, the glass theme with the most layers (blur, limit and moving light),
+    /// types over its backdrop with a clear editor background. The same insertions without
+    /// the theme are printed beside it as a same-run baseline.
+    func testHostedGlassThemeTypingStaysUnderFrameBudget() async throws {
+        let source = try Self.fixtureText("Fixtures/large-1mb.md")
+        XCTAssertGreaterThanOrEqual(source.utf8.count, 1_048_576)
+        var standard: [Double] = []
+        var glass: [Double] = []
+        for round in 0 ..< 2 {
+            // Alternate the order so neither theme always types into the warmer process.
+            for usesGlass in round == 0 ? [false, true] : [true, false] {
+                let latencies = try await ordinaryInsertionLatencies(in: source, glass: usesGlass)
+                if usesGlass {
+                    glass += latencies
+                } else {
+                    standard += latencies
+                }
+            }
+        }
+        print(String(
+            format: "THEME PERF hosted 1 MiB ordinary: standard %@ ms; glacier-glass %@ ms",
+            standard.map { String(format: "%.3f", $0) }.joined(separator: " "),
+            glass.map { String(format: "%.3f", $0) }.joined(separator: " ")
+        ))
+        for (index, latency) in glass.enumerated() {
+            assertFrameBudget(latency, label: "glacier glass ordinary insertion \(index + 1)")
+        }
+    }
+
+    private func ordinaryInsertionLatencies(in source: String, glass: Bool) async throws -> [Double] {
+        let appFixture = try await makeAppFixture(
+            source: source,
+            directoryPrefix: "AppBackedGlassThemeTyping",
+            fileName: "large.md",
+            syntaxTheme: glass ? .glass(.glacier) : nil,
+            backdrop: glass ? .glass(.glacier, .init()) : .none
+        )
+        defer { tearDownAppFixture(appFixture) }
+        let fixture = appFixture.editor
+        let backdrop = glass ? glassBackdrop(in: fixture.hostingView) : nil
+        if glass {
+            let backdrop = try XCTUnwrap(backdrop, "the glass is behind the editor")
+            // A test host in the background holds the light; type while it moves, the worst case.
+            backdrop.keepsMovingForTesting = true
+            XCTAssertTrue(backdrop.isMoving)
+        }
+        XCTAssertTrue(fixture.window.makeFirstResponder(fixture.textView))
+        fixture.textView.textSelection = NSRange(location: 0, length: 0)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        await settleScheduledSwiftUIUpdate(in: fixture)
+        var latencies: [Double] = []
+        for _ in 0 ..< 5 {
+            await latencies.append(measureHostedUpdate(in: fixture) {
+                fixture.textView.insertText("a", replacementRange: .notFound)
+            })
+        }
+        if let backdrop {
+            // Occlusion and activation notifications arrive while the insertions run.
+            XCTAssertTrue(backdrop.isMoving, "the light kept moving while the insertions were timed")
+        }
+        return latencies
+    }
+
+    private func glassBackdrop(in view: NSView) -> GlassBackdropView? {
+        if let backdrop = view as? GlassBackdropView {
+            return backdrop
+        }
+        for subview in view.subviews {
+            if let backdrop = glassBackdrop(in: subview) {
+                return backdrop
+            }
+        }
+        return nil
     }
 
     func testHostedAppStateStaleIMEReplacementBoundariesPreserveExactUTF16() async throws {

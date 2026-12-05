@@ -7,11 +7,13 @@ extension IOSSourceEditorController {
             return .refused(refusal)
         }
         guard let installation else { return .refused(.unavailable) }
-        isMutating = true
-        beforeNativeMutation?(self)
-        isMutating = false
-        if let refusal = refusal(for: edit) {
-            return .refused(refusal)
+        if let beforeNativeMutation {
+            isMutating = true
+            beforeNativeMutation(self)
+            isMutating = false
+            if let refusal = refusal(for: edit) {
+                return .refused(refusal)
+            }
         }
         guard commit(edit.result, actionName: edit.undoActionName, exact: true) else {
             return .refused(.invalidRange)
@@ -131,7 +133,7 @@ extension IOSSourceEditorController {
         if edit.baseRevision.version != installation.session.version {
             return .sourceChanged
         }
-        if !ExactSourceFragment.matches(plainText(), installation.session.text) {
+        if !ExactSourceText.matches(storage: textView.textStorage.mutableString, source: installation.session.text) {
             return .sourceChanged
         }
         if edit.selectionGeneration != selectionGeneration {

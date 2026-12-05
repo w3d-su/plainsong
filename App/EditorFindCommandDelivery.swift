@@ -5,7 +5,7 @@ import EditorKit
 /// matching Format commands and the F0 `sendAction` proof path.
 ///
 /// The selectors and the concrete editor type live behind `EditorFindCommandDispatcher` in
-/// EditorKit (agent.md §6.1); App only consumes the delivered/not-delivered result.
+/// EditorKit (project-reference.md §6.1); App only consumes the delivered/not-delivered result.
 ///
 /// Falls back to the key window's façade whenever the editor is not on the responder path
 /// but the command is still eligible — the owned query field or its field editor holds

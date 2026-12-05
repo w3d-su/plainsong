@@ -20,7 +20,7 @@ a milestone or gate as accepted.
 | M5 MDX preview | `.mdx` preview pipeline with non-executed placeholders, error liveness, sanitizer, fixtures | PR #8 merged; PR #24 hardened sanitizer policy | Accepted |
 | M5 TSX highlighting | MDX ESM/JSX regions receive TSX injection highlighting | PR #10 merged | Accepted with documented multiline JSX limitation |
 | M5 icon/accent | App icon and accent assets exist | PR #11 merged | Accepted as first-pass art; product sign-off still subjective |
-| M5 settings/themes | Settings scene and theme preferences from `agent.md` §11 / issue #16 | PR #26 added settings, persistence, live editor/preview updates, and remote-image policy | Accepted |
+| M5 settings/themes | Settings scene and theme preferences from `project-reference.md` §11 / issue #16 | PR #26 added settings, persistence, live editor/preview updates, and remote-image policy | Accepted |
 | M5 performance gates | Typing, preview render, file open, visible-range highlight, and host RSS budgets | PR #15, #20, #21, #22, `docs/perf-log.md` | Accepted |
 | M5 security hardening | Sanitizer, asset scheme, remote load policy, large image handling tested | PR #24 and PR #27 | Accepted; keep as regression risk |
 | M5 CI preview typecheck | CI runs preview TypeScript typecheck and tests | PR #22 | Accepted |
@@ -45,7 +45,7 @@ M5 accepted after PR #33 because all items below are true:
 - [x] PR #15 merged or superseded by equivalent performance infrastructure.
 - [x] Issue #14 closed with measured <50 ms visible-range highlighting.
 - [x] Issue #13 closed under the host-process RSS scope decision.
-- [x] Settings + themes from `agent.md` §11 implemented for issue #16, with custom JSON/user CSS deferred by Decision Log.
+- [x] Settings + themes from `project-reference.md` §11 implemented for issue #16, with custom JSON/user CSS deferred by Decision Log.
 - [x] Security hardening PR landed for MDX sanitizer and asset handling; PR #24 closed issue #17 and PR #27 fixed SVG policy drift.
 - [x] CI/docs cleanup landed with preview TypeScript typecheck coverage.
 - [x] `docs/perf-log.md` filled with environment, commit, fixtures, values, and pass/fail results for the performance gates.

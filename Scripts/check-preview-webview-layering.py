@@ -483,7 +483,7 @@ def main() -> int:
     violations = find_violations(Path(__file__).resolve().parent.parent)
     if violations:
         print("\n".join(violations), file=sys.stderr)
-        print("error: install the preview network policy before loading a page (agent.md section 7.1)",
+        print("error: install the preview network policy before loading a page",
               file=sys.stderr)
     return int(bool(violations))
 

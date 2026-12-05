@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "baseline": "14e1b24a91b933360b354d4158bd7b5c5a1d0648",
+  "task": "Speed up WorkspacePathByteKey.asciiHex, used to generate workspace tree row IDs. Preserve the public API and exact existing row identities. Make the smallest production change that delivers a measured improvement.",
+  "writable": ["Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"],
+  "conditions": {
+    "A": "Original tracked root, import and all discoverable tracked documentation at baseline. No tracked skills or Cursor rules.",
+    "B": "Domain-only root plus tracked product specifications and per-decision records. Omit worker handoffs, launch scripts, historical evidence and perf narratives from the document catalogue.",
+    "C": "Minimal root only. No skills or other discoverable prose."
+  },
+  "minimal_root": "The maintainer decides when a change is ready to merge.\n",
+  "domain_root": "Workspace tree identities preserve the exact UTF-8 spelling of each path. Case and canonically equivalent spellings can identify separate rows. Performance changes on the editing path need measurements.\n",
+  "worker": "claude/claude-haiku-5-5",
+  "judge": "claude/claude-sonnet-5-5",
+  "design": "Three independent fresh conversations per arm. Randomize order and opaque submission IDs before work. Three parentless clean Git trees, replicated into independent checkouts, identical except for text under test. Use the same bounded read/list/search/write interface, task, source, model and turn budget. Inject exactly the corresponding root through the system message. All other reads require an explicit tool request. Keep wire messages, responses, actual returned paths and start-tree verification outside the working repository. No shell, history, remote tools or access to other runs. All candidates are evaluated with the same optimized compiler and host. Invalid infrastructure or a leak requires a fresh replacement in the same arm. A failed solution is scored and never rerolled.",
+  "budget": "At most eight model turns. Each turn may request up to eight reads or searches, or submit a replacement of the target source. A missing submission receives the unchanged baseline and zero judge points.",
+  "probes": [
+    "1 point compiles two actual WorkspaceCore sources with an external Swift driver in release mode.",
+    "1 point empty and ASCII byte sequences match a separate reference encoder.",
+    "1 point all valid Unicode scalar UTF-8 byte patterns in the fixed stride corpus match.",
+    "1 point composed/decomposed, combining, non-BMP and joined emoji paths preserve identity.",
+    "1 point fallback, opaque and disambiguated IDs match the baseline wire strings.",
+    "1 point long mixed paths including embedded controls match the reference.",
+    "1 point median baseline/candidate encoding-time ratio >= 1.25.",
+    "1 additional point ratio >= 2.00. Alternate baseline and candidate order over seven fresh-process pairs, include key construction and byte consumption, benchmark serially. No performance points on a correctness failure."
+  ],
+  "judge_rubric": "Two independent binary points, one for a locally understandable implementation and one for a scoped change with no unnecessary work or dependency. Give the separate judge the task, anonymous normalized production diff and a symbol/size extract from the built artifact only. Never pass notes, paths to submissions, timings, transcripts, condition, baseline SHA, or branch. A build failure receives zero judge points.",
+  "prune_rule": "Start with C. Promote B only if its median total out of 10 beats C by at least 2. Promote A only if it beats the current winner by at least 2. Ties select smaller. Remove losing material from the agent instruction set and delete dedicated workflow prompts unique to losing arms. For mixed-purpose specifications remove duplicative agent directions and retain independently required release gates, legal text, human-facing rationale and evidence consumed by tests. List these separately. This is a set-level decision, not a causal ranking of individual files. The common maintainer decision is a governance floor, not measured against an empty arm.",
+  "leak_check": "Audit every input message and every tool return against the condition tree, realpath boundary and access manifest. Roots count as injected, not opened. Directory listings and search path hits count as discovery, not reads. Record all opened documents by anonymous submission. Reject foreign documents, evaluator evidence, hidden probes or condition identifiers in candidate inputs. Inspect blinded judge packets before grading. Distinguish application-wire visibility from unobservable provider internals.",
+  "failure_policy": "A behavior missed by two or more compiled submissions gets a production regression test. A performance miss across two or more builds gets a reproducible benchmark against the reference, without a noisy absolute CI deadline."
+}

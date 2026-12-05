@@ -70,7 +70,7 @@ final class EditorFindSpikeTests: XCTestCase {
     }
 
     func testDispatcherRoutesEachCommandToItsEditorSelector() throws {
-        // App must not name `STTextView` (agent.md §6.1), so it sends these through
+        // App must not name `STTextView` (project-reference.md §6.1), so it sends these through
         // `EditorFindCommandDispatcher`. Prove each case reaches the matching hook.
         let frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         let scrollView = MarkdownSTTextView.scrollableTextView(frame: frame)

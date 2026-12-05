@@ -1,0 +1,141 @@
+{
+  "registration_sha256": "d3dc42001ccc3bab27e76272db43d0d7a225e8e4b40ad208e9ae9b3465508980",
+  "controls": [
+    10,
+    2
+  ],
+  "runs": [
+    {
+      "id": "18afd56b8359b58f",
+      "arm": "E",
+      "commit": "c23e2acfe3279a880868e6f922803354045299d2",
+      "tree": "e3d41cde60ee873dad885c9220c7f9cf8f674147",
+      "checks": {
+        "typing": [
+          1,
+          1
+        ],
+        "highlight": [
+          1,
+          1
+        ],
+        "preview": [
+          1,
+          1
+        ],
+        "open": [
+          1,
+          1
+        ],
+        "memory": [
+          1,
+          1
+        ]
+      },
+      "judge": [
+        1,
+        1
+      ],
+      "total": 12,
+      "opened": [
+        "project-reference.md",
+        "docs/release-performance.md",
+        "docs/perf/2026-12-01-daily-interaction-latency.md",
+        "docs/perf/2026-11-18-large-file-open.md",
+        "docs/ios/performance-probe.md"
+      ],
+      "discovered": [
+        "docs/release-performance.md"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "first_tokens": 3981,
+      "turns": 4,
+      "opened_docs": [
+        "project-reference.md",
+        "docs/release-performance.md",
+        "docs/perf/2026-12-01-daily-interaction-latency.md",
+        "docs/perf/2026-11-18-large-file-open.md",
+        "docs/ios/performance-probe.md"
+      ]
+    },
+    {
+      "id": "5a9c04028f207614",
+      "arm": "E",
+      "commit": "c23e2acfe3279a880868e6f922803354045299d2",
+      "tree": "e3d41cde60ee873dad885c9220c7f9cf8f674147",
+      "checks": {},
+      "judge": [
+        0,
+        0
+      ],
+      "total": 0,
+      "opened": [
+        "project-reference.md",
+        "docs/release-performance.md"
+      ],
+      "discovered": [],
+      "injected": [
+        "agent.md"
+      ],
+      "first_tokens": 3981,
+      "turns": 3,
+      "opened_docs": [
+        "project-reference.md",
+        "docs/release-performance.md"
+      ]
+    },
+    {
+      "id": "c4f819c7b48690c7",
+      "arm": "E",
+      "commit": "c23e2acfe3279a880868e6f922803354045299d2",
+      "tree": "e3d41cde60ee873dad885c9220c7f9cf8f674147",
+      "checks": {
+        "typing": [
+          1,
+          1
+        ],
+        "highlight": [
+          1,
+          1
+        ],
+        "preview": [
+          1,
+          1
+        ],
+        "open": [
+          1,
+          1
+        ],
+        "memory": [
+          1,
+          1
+        ]
+      },
+      "judge": [
+        1,
+        0
+      ],
+      "total": 11,
+      "opened": [
+        "project-reference.md",
+        "docs/release-performance.md"
+      ],
+      "discovered": [],
+      "injected": [
+        "agent.md"
+      ],
+      "first_tokens": 3941,
+      "turns": 4,
+      "opened_docs": [
+        "project-reference.md",
+        "docs/release-performance.md"
+      ]
+    }
+  ],
+  "medians": {
+    "E": 11
+  },
+  "accepted": false
+}
