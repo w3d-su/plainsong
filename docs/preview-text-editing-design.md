@@ -1,0 +1,365 @@
+# Preview Text Editing — Design Gate
+
+> **Status: SPIKES RUN; PRODUCTION SEQUENCE APPROVED TO START (2026-12-06).** The owner asked
+> on 2026-12-06 for text in the preview pane to be editable, chose text-only editing, and
+> chose spikes before implementation
+> (`docs/decisions/2026-12-06-preview-text-editing-spikes.md`). After the spikes the owner
+> answered §7 the same day and asked for the production sequence of §6 to start
+> (`docs/decisions/2026-12-06-preview-text-editing-click-undo-experimental.md`,
+> `docs/decisions/2026-12-06-preview-return-follows-typora.md`). The setting stays off by
+> default until every gate in §5 is checked. Return and empty blocks (§2.10) were decided
+> after the spikes and have no spike evidence. Nothing in this file's PR ships: the
+> prototypes are not in the preview bundle, and no app code changed.
+
+## 1. Goal and non-goals
+
+**Goal:** with the preview pane visible, the user clicks text in the preview and types. The
+change is an edit of the Markdown source. It is undone from the editor's undo stack, and
+the preview keeps showing what the source renders. Return starts a new paragraph or list
+item and Shift-Return breaks the line, as in Typora (§2.10).
+
+**Non-goals for the first version:**
+
+- No formatting in the preview and no structure beyond Return: no bold or italic, no
+  turning a paragraph into a heading or a list, no table rows, no editing of a link's URL.
+  Those stay in the source editor.
+- No editing inside code (inline or fenced), math, Mermaid, MDX placeholders, image
+  alternative text, footnote references and definitions, or raw HTML.
+- No change to WYSIWYG. `project-reference.md` §13 keeps it on TextKit 2 with no
+  `contentEditable`, and that rule stays.
+- No iOS. PreviewKit is shared, but the first version is the Mac app only.
+- No second model. The source text stays the only model; the preview is never serialized
+  back to Markdown.
+
+## 2. Proposed design
+
+### 2.1 An edit is a source range
+
+An edit made in the preview reaches Swift as `(UTF-16 offset, length, replacement)` of the
+source, planned in JavaScript from the source the preview already has. Swift applies it
+through the editor, as single Replace does, so highlighting, autosave, Find, the dirty
+state and undo follow the path typing takes. The preview is then rendered from the new
+source as usual.
+
+### 2.2 The editing session
+
+One block is edited at a time: the innermost `p`, `h1`–`h6`, `li`, `td` or `th` with a
+`data-line` around the caret. The block gets `contenteditable="plaintext-only"` when the
+session starts and loses it when the session ends (focus leaves, Escape, another document
+is shown, or a render brings a change the session did not make). The rendered HTML never
+has the attribute, so the pipeline's output, the snapshot tests and `morphdom`'s input are
+unchanged. Export and Print render the source in their own controller.
+
+### 2.3 Mapping shown text to the source
+
+The block's *own text* is the text of its text nodes outside islands. An island is any
+element other than `em`, `strong`, `del` and `a`: code, math, footnote references, MDX
+placeholders, images, the task checkbox. Nested blocks are not own text either.
+
+On activation the block's source is parsed with the preview's Markdown extensions, and the
+`text` nodes of the matching mdast block are collected the same way. remark-gfm's tree
+transform is left out of this parse: the text nodes it makes when it links `www.x` have no
+positions, and the text is the same without it. The block is editable only when the
+collected values spell the own text exactly. Each character then gets the source
+range of its representation: one unit, or two for a backslash escape. Line prefixes that
+Markdown drops (indentation, `>`, spaces before a line ending) belong to no character. A
+text node whose value does not align with its source this way, such as one holding a
+character reference, is read-only; the rest of the block stays editable.
+
+The DOM is unchanged by this: no wrapper elements and no new attributes, which
+`docs/decisions/2026-12-01-preview-markdown-dom.md` ruled out for segments for the sake of
+CSS and export. The map is computed when a block is activated, so rendering does no extra
+work.
+
+### 2.4 Planning an edit
+
+For a change of the own text from `V` to `T`, the planner tries source edits in order and
+takes the first that passes verification:
+
+1. the typed text as it is;
+2. the typed text with its ASCII punctuation backslash-escaped;
+3. the same, also escaping the character before it (`1.` followed by a space);
+4. the same, also escaping the nearest earlier occurrence of the typed character (a
+   backslash does not escape the closing backtick of a code span or the closing `$` of
+   inline math, so the opening one is escaped).
+
+**Verification** parses the edited source and accepts it only when the tree outside the
+block is unchanged, the block's islands are unchanged, and the block's text nodes spell `T`.
+The rule is about what the preview shows, so the inline structure may change when the text
+does not: `www.example.com` becomes a link as it is typed, which no escape prevents in
+remark-gfm.
+
+**Pending whitespace.** A space typed where Markdown drops it or where it would break a
+construct (the end of a paragraph, the end of bold text, after `1.`) cannot be verified.
+It stays in the DOM only and joins the next edit, so typing a space and then a letter sends
+one edit of both. Deleting back to such a space removes it from the source and keeps it
+pending in the DOM.
+
+**Refused in the first version:** a line ending in typed or pasted text (Return is §2.10),
+a change that spans formatting (part of a bold word and the text after it), deleting all
+the text of a formatted span (bold text of one character), and anything no candidate
+verifies. A refused change leaves the DOM as it was.
+
+### 2.5 Input
+
+`beforeinput` is cancelled for typing, deletion and plain-text paste, and the script
+changes the text node itself. WebKit then registers no undo action. A composition cannot be
+cancelled: WebKit applies it, and the script reads the block when `compositionend` has run
+and plans the edit from the difference. History input types are cancelled. Drag and drop
+into the block is refused.
+
+### 2.6 Renders during a session
+
+A render must not touch the edited block: the control in §4.2 shows a render removing the
+editing attribute, the marked text and the composition. The patch therefore skips the
+session's block, both in `morphdom` (`onBeforeElUpdated`) and where the segment patch
+replaces a node. The rest of the document is patched as usual.
+
+Swift names, in each `render`, the preview edit whose result its text is, when it is one.
+A render of the session's own edits is patched with the block skipped. Any other render
+brings a change the session did not make: the session ends and the render is applied in
+full, which also removes pending whitespace.
+
+Swift sends one render at a time and waits for `renderComplete`, so a render that is held
+back must still be answered. The first version does not hold renders: with the block
+skipped there is nothing to hold them for (§4.2). Holding a render until `compositionend`
+is the fallback if the actual-IME gate needs it.
+
+### 2.7 The write in Swift
+
+A new JS→Swift message carries the edit, the render and document version the session
+started from, the edit's ordinal in the session, and the text the range is expected to
+hold. Swift accepts it only for the session's own `DocumentSession`, when the document's
+version is exactly the version the previous accepted edit produced (or the starting
+version for the first edit), and when the range holds the expected text. The checkbox rule
+(the latest submitted render ID) is deliberately not used: Swift submits a render about
+150 ms after each edit, so the next keystroke is often planned on the render before it.
+The version chain is what proves nothing else changed the source.
+
+An accepted edit goes through EditorKit's writer-authorized range write, the path single
+Replace takes (`EditorReplaceExecutor`), with the same refusals: marked text in the editor,
+a failed writer preflight, a rejected publication. A refused edit ends the chain: Swift
+answers with a render that is not one of the session's, and the session ends on it.
+
+### 2.8 Undo
+
+`WKWebView` takes its undo manager from the responder chain and does not respond to
+`undo:`. The preview's host view (`PreviewWebHostView`) therefore:
+
+- supplies an undo manager nothing else uses, so the actions WebKit registers for
+  compositions never enter the window's undo stack, and clears it when a session ends;
+- implements `undo:` and `redo:`, with menu validation, and forwards them to the editor's
+  undo manager through a closure the App supplies.
+
+An explicit-range write is one undo step and does not join a typing group (§4.3). The owner
+decided (§7 D3) that a run of consecutive insertions made in the preview is one step, as
+typing in the editor is, so the App groups such a run on purpose.
+
+### 2.9 Protocol
+
+`PROTOCOL_VERSION` 9: the new JS→Swift edit message, and the field in `render` naming the
+preview edit. `BridgeMessage.swift` and `bridge.ts` change together (§17.5).
+
+### 2.10 Return and empty blocks
+
+Decided by the owner after the spikes (§7 D5, D6), so this section is a design without
+spike evidence. Its PR starts with its own spike (PT13).
+
+- **Return in a paragraph** splits it at the caret: the source gets a blank line there,
+  with the container's line prefix repeated (`>` in a block quote, the indentation in a
+  list item). At the end of the block nothing follows the caret, so the new block is empty.
+- **Return in a list item** starts a new item with the same marker, the next number in an
+  ordered list and an unchecked box in a task list, as the editor's list continuation does
+  (`project-reference.md` §6.3). Return in an empty item leaves the list.
+- **Return in a heading** makes the text after the caret a paragraph.
+- **Shift-Return** writes a hard line break: a backslash before the line ending, which
+  stays visible in the source where two trailing spaces would not.
+- **Return in a table cell** is refused in the first version.
+- **During a composition** Return belongs to the input method and never splits.
+- **An empty block** exists in the DOM only, as pending whitespace does: Markdown has no
+  empty paragraph. Its first character writes the block. Deleting a block's last character
+  removes the block from the source and leaves it empty in the DOM while the caret is in
+  it; leaving it, or Backspace, removes it there too.
+- **Verification** is the rule of §2.4 over the affected blocks: the tree outside them is
+  unchanged, and they show the expected text.
+
+Not decided: Backspace at the start of a block that is not empty, which in Typora joins it
+to the block before. It is refused until the owner decides; ⌘Z undoes a Return.
+
+## 3. Scope of the first version
+
+| Construct | In the preview |
+|---|---|
+| Paragraph, heading, list item, table cell, block quote paragraph | Text is editable |
+| Text inside bold, italic, strikethrough, link | Editable; the markers and the URL are not |
+| Task list item | Text is editable; the checkbox toggles as today |
+| Paragraph in an MDX flow component | Editable |
+| Inline code, fenced code, math, Mermaid | Read-only |
+| MDX placeholders, lowercase HTML elements with inline content | Read-only |
+| Footnote references and definitions, images, raw HTML | Read-only |
+| Text with a character reference (`&amp;`) | That text node is read-only |
+| Reference links and blocks whose text does not match the source | Read-only block |
+| Return, Shift-Return | New paragraph or list item; hard line break (§2.10). Refused in a table cell |
+| Deleting a block's last character | Removes the block (§2.10) |
+
+## 4. Spike results — 2026-12-06
+
+Run on macOS 27.0 (26A428), WebKit 22625.1.29.11.27, Apple M1 Pro, Xcode 27.0, Node 24.22.
+
+**Recommendation: GO for a production PR sequence behind an off-by-default setting**, on
+the conditions in §5. The three risks have a workable answer in the prototypes. The
+evidence is automated; none of it is an input method's own event stream, a key press, or
+a pointer.
+
+### 4.1 Spike C — mapping and planning: PASS
+
+Prototype `preview-src/src/text-edit-spike.ts` and `text-edit-spike-dom.ts` (§2.3, §2.4),
+tests `preview-src/test/text-edit-spike.test.ts`. The oracle is the shipped pipeline: every
+accepted plan is rendered again from the edited source, the edited block must show exactly
+the planned text, and every other block must show what it did.
+
+- **Coverage.** In 14 fixtures, 675 of 676 blocks with own text get a model, and every
+  character of the modelled blocks maps to a source range (snapshot in
+  `test/__snapshots__/text-edit-spike.test.ts.snap`). The one block without a model is the
+  paragraph inside a lowercase `<div>` in `kitchen-sink.mdx`.
+- **Round trip.** A sweep of 60 positions in each of 12 fixtures, 17 insertions and a
+  deletion at each, planned 12,919 changes: 12,832 edits, all of which rendered as
+  planned; 85 pending whitespace; 2 refused, both the last character of a text node. The
+  committed test runs 6 positions per fixture.
+- **Escapes.** Typed `*`, `` ` ``, `$`, `|`, `[`, `<`, `{` and `1.` are written so that the
+  preview shows them as typed. CJK and astral characters keep UTF-16 offsets exact.
+- **Cost.** The prototype parses the whole document for each candidate: a median of 68 ms
+  to plan one character in `perf-100kb.md` (Node, jsdom). Planning the same change with a
+  paragraph as the whole document took 0.24 ms. Production must verify within the block's
+  segment (PT1).
+
+Rerun: `cd preview-src && npx vitest run test/text-edit-spike.test.ts`. The sweep:
+`PLAINSONG_TEXT_EDIT_SPIKE_SAMPLES=60 PLAINSONG_TEXT_EDIT_SPIKE_REPORT=/tmp/report.json`
+before the same command.
+
+### 4.2 Spike A — marked text: CONDITIONAL PASS
+
+`Packages/PreviewKit/Tests/PreviewKitTests/PreviewTextEditSpikeTests.swift` loads the
+shipped bundle in a `WKWebView` in a window, injects a prototype editing layer
+(`PreviewTextEditSpikeSupport.swift`), and drives `setMarkedText` (`ㄊ` → `ㄊㄞ` → `ㄊㄞˊ`)
+and `insertText` (`臺`) through the web view's `NSTextInputClient`.
+
+- **Control.** A render that patches the edited block during a composition ends it:
+  `compositionend` arrives with empty data, the marked text is gone, and `morphdom`
+  removes the editing attribute.
+- **Changes outside the block.** With other nodes rewritten, inserted before the block and
+  removed, and attributes changed on the block and the root, the composition continued and
+  committed. A patch that skips the edited block is therefore enough.
+- **Held render.** A render held during the composition and answered when it ended left the
+  composition intact. Swift sends one render at a time (`PreviewRenderDispatch`), so the
+  render of the edit arrived only after the held one was answered.
+- **The edit.** After `compositionend` the block's text differed from its text at
+  `compositionstart` by the committed character. The range was correct after CJK and
+  astral characters, and Swift applied it as an `NSString` range. When the render of the
+  edited source had been answered without a patch, the caret was still after the
+  character and the next typed character was recorded at the next offset.
+- **Events WebKit sent:** `compositionstart`, then for each step `compositionupdate` and
+  `beforeinput`/`input` of `insertCompositionText` (not cancelable); at the commit
+  `deleteCompositionText` (not cancelable), `insertFromComposition` (cancelable), then
+  `compositionend`.
+
+Conditional because the marked text came from `NSTextInputClient` calls, not from the
+Zhuyin input method, and because the test stands in for the production patch: it answers a
+render of the session's source without patching instead of patching around the block.
+
+### 4.3 Spike B — undo: PASS, with one decision for the owner (since made, §7 D3)
+
+Same PreviewKit test file, and
+`Packages/EditorKit/Tests/EditorKitTests/PreviewTextEditUndoSpikeTests.swift`.
+
+- Input the script cancels and applies itself leaves `canUndo` false. A composition commit
+  registers "Undo Typing" with `webView.undoManager`, which is the window's: `WKWebView`
+  has none of its own. Cancelling `insertFromComposition` and inserting the text by script
+  does not prevent that.
+- A view above the web view that overrides `undoManager` receives WebKit's registrations,
+  and the window's manager stays empty.
+- The responder chain from the focused web view is `WKWebView` → `PreviewWebHostView` →
+  content view → `NSWindow`. Only the window responds to `undo:`, and it does not use the
+  manager the host supplied. A host view that implements `undo:` receives the action.
+- WebKit's own undo rewrites the DOM and reports `historyUndo`, so it must never run: the
+  source would not change with it.
+- In the editor, `insertText(_:replacementRange:)` on a text view that is not first
+  responder publishes each write as one revision, leaves the editor's caret and focus where
+  they were, and undoes and redoes exactly, with CJK and astral characters before the
+  range. Three consecutive one-character writes are three undo steps; inside one undo
+  group they are one. `EditorReplaceExecutorTests` and `EditorReplaceWriteOutcomeTests`
+  already cover the authorized write: one undo step, earlier typing kept as its own step,
+  and no step left by a stale preflight or a rejected publication.
+
+Rerun: `swift build --build-tests && swift test --skip-build --filter
+PreviewTextEditSpikeTests` in `Packages/PreviewKit`, and the same with
+`PreviewTextEditUndoSpikeTests` in `Packages/EditorKit`. The PreviewKit tests show a window
+without activating the app.
+
+### 4.4 Not shown by the spikes
+
+- macOS 14 and 15. The WebKit results are from macOS 27 only, and the deployment target
+  is macOS 14.
+- The Zhuyin input method's event stream, its candidate window position, and any other
+  input source. Pinyin is not tested (`decisions/2026-11-17-zhuyin-only-ime-testing.md`).
+- Real key presses: ⌘Z and ⇧⌘Z reaching the host view rather than being consumed by
+  WebKit, arrow keys, Home and End, Escape.
+- The pointer: placing the caret by click, selecting, double and triple click, clicking a
+  link or a checkbox inside editable text.
+- The production patch that skips the edited block, and the Swift version chain. Both are
+  designs here.
+- How pending whitespace looks. A trailing space collapses in HTML, so the DOM probably
+  needs a no-break space while it is pending.
+- Autocorrect, text replacement, dictation, the emoji picker, spelling suggestions, paste.
+- Scroll sync while typing in the preview, VoiceOver, typing latency in WebKit, and the
+  editor's typing latency with the feature present.
+
+## 5. Production gates
+
+A production PR checks the gates it claims. All must be checked before the setting is
+offered to users.
+
+| Gate | Passes when |
+|---|---|
+| PT1 Planner | The planner has the Spike C oracle as a test; it verifies within the block's segment and agrees with whole-document verification on the sweep; planning one character takes under 2 ms in `large-1mb.md`; once the page imports it, the bundle stays under its budget |
+| PT2 Protocol and fence | Protocol 9 on both sides; ten edits sent before the first render are all applied in order; an edit after a change from the editor, a document switch or an external reload is refused and the session ends; a refused edit leaves no undo step |
+| PT3 Editor write | Edits go through the writer-authorized range write; marked text in the editor, a failed preflight and a rejected publication refuse; undo grouping follows D3 |
+| PT4 Input method | An opt-in actual-Zhuyin harness for the preview (as `WYSIWYGActualIMEEventGateTests`) passes at the start, middle and end of a block, beside formatting, and with a render arriving mid-composition; Return during a composition commits it and writes no line ending; the owner signs off on a real Mac, including the candidate window's position |
+| PT5 Undo and redo | ⌘Z and ⇧⌘Z with the caret in the preview undo and redo source edits from either pane; the Edit menu items are enabled and titled from the editor's stack; WebKit's undo never runs |
+| PT6 Render guard | The edited block is never patched during a session and the rest is; the session ends on focus loss, Escape, a document switch and a foreign render; no editing attribute outlives a session; Mermaid, math and highlighted code elsewhere are patched as today |
+| PT7 Scroll sync | Typing in the preview does not scroll either pane; D4 decides whether the editor follows |
+| PT8 Latency | The editor's typing gates are unchanged with the feature on and idle; a new `docs/perf/` file records preview keystroke-to-DOM time and the editor's typing latency during preview typing (§12, §17.8) |
+| PT9 Pointer and selection | Click places the caret; selecting and copying preview text work as today; links and checkboxes follow D2; pending whitespace is visible |
+| PT10 Accessibility | VoiceOver reads the edited block as editable text and announces changes |
+| PT11 Safety | Only text nodes are written, never HTML; paste takes `text/plain`; drops are refused; the CSP and the remote-image rules are unchanged |
+| PT12 Documents | `project-reference.md` §7 and its protocol table, both READMEs, a decision file for the release level |
+| PT13 Return and empty blocks | A spike first shows every case of §2.10 rendering as planned through the pipeline oracle; then Return, Shift-Return, the empty block and deleting a block's last character behave as §2.10 says in paragraphs, headings, block quotes and tight and loose lists; each is one undo step |
+
+## 6. PR sequence
+
+1. The planner as a module the page does not import yet (PT1).
+2. Protocol 9, the Swift fence and the editor write, driven only by tests (PT2, PT3).
+3. The session, input handling and render guard behind an off-by-default development
+   switch (PT6, PT11), with the actual-IME harness (PT4).
+4. Undo routing and scroll sync (PT5, PT7).
+5. Return, Shift-Return and empty blocks, after their own spike (PT13).
+6. Pointer behavior, accessibility, latency evidence, and the user-facing setting (PT8,
+   PT9, PT10, PT12).
+
+Each PR leaves source-only, source+preview and WYSIWYG behavior unchanged while the switch
+is off.
+
+## 7. Owner decisions
+
+All answered on 2026-12-06.
+
+| ID | Question | Proposed default | Decision |
+|---|---|---|---|
+| D1 | How does editing start? | A click in editable text places the caret, as in Typora. No separate edit mode | As proposed |
+| D2 | A click on a link inside editable text | Opens the link, as today. The caret reaches link text with the arrow keys | As proposed |
+| D3 | Undo granularity for typing in the preview | One step per run of consecutive insertions, as typing in the editor behaves. The alternative, one step per character, needs no grouping code | As proposed |
+| D4 | Does the editor follow an edit made in the preview? | No. Its caret stays; scroll sync behaves as today | As proposed |
+| D5 | Deleting a block's last character | Refused in the first version. Removing the block is a structure edit | **Changed:** it removes the block, which follows from D6 (§2.10) |
+| D6 | Return | Ends the session; no line ending is written | **Changed:** as in Typora. Return starts a new paragraph or list item, Shift-Return breaks the line (§2.10) |
+| D7 | Release level | An Experimental setting, off by default, until every gate in §5 is checked | As proposed |
+| D8 | iOS | Not in the first version | As proposed |
