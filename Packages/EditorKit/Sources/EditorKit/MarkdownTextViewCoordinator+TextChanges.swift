@@ -179,7 +179,8 @@ extension MarkdownTextViewCoordinator {
             scheduleMarkedTextReplacementRangeCleanup(for: textView)
         }
         publishObservedSelection(textView.selectedRange())
-        scrollProxy?.emitVisibleLine(containingUTF16Offset: textView.selectedRange().location, in: textView)
+        // Scroll sync follows the visible top only. Also reporting the caret line sent the
+        // preview two targets per keystroke, and it showed both, one frame apart.
         reportVisibleRangeIfNeeded(in: textView)
         schedulePendingNavigationAfterInput(in: textView)
     }
