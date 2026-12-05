@@ -121,8 +121,9 @@ extension EditorFindHostedGateTests {
 
     private func waitForPreviewToShow(_ text: String, in controller: PreviewController) async throws {
         try await waitUntil("preview shows \(text)", timeout: 8) {
+            // The page may not have loaded yet.
             let body = try await controller.webView.evaluateJavaScriptReply(
-                "document.getElementById('preview-root').textContent"
+                "document.getElementById('preview-root')?.textContent ?? ''"
             ) as? String
             return body?.contains(text) == true
         }

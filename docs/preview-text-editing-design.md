@@ -407,7 +407,7 @@ unchanged.
   keystrokes are one undo step of the editor, the undo ends their chain, a range that does
   not hold the expected text is refused, and an edit does not reach the next document
   shown. These two tests have not run on the development Mac, whose disk was too full for
-  an app build; CI runs them.
+  an app build; CI runs them, with the rest of the hosted suite.
 
 ## 6. PR sequence
 
