@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 export const MESSAGE_NAMES = [
   "ready",
@@ -36,6 +36,8 @@ export interface RenderPayload {
   // v9: the text edit made in the preview whose result `text` is, when it is one. A render
   // without it carries a change the preview's edits did not make.
   textEdit?: TextEditReference | null;
+  // v10: whether text in the preview may be edited (`setTheme` carries it too).
+  textEditing?: boolean;
 }
 
 // An edit of a chain of text edits made in the preview: the render the chain started from,
@@ -87,6 +89,8 @@ export interface TextEditedPayload {
 export interface SetThemePayload {
   theme: string;
   allowRemoteImages: boolean;
+  // v10: whether text in the preview may be edited.
+  textEditing?: boolean;
 }
 
 export type ExportHTMLPhase = "discovery" | "finalization";

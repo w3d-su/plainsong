@@ -39,6 +39,21 @@ final class PreviewTextEditTests: XCTestCase {
         XCTAssertEqual(body?["textEdit"] as? [String: Int], ["renderID": base.renderID, "sequence": 3])
     }
 
+    func testARenderSubmittedDuringTheWriteIsNamedAfterTheEditBeingApplied() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        fixture.rendersDuringWrite = true
+        fixture.send(base, sequence: 1, offset: 5, replacement: "!")
+        let first = try fixture.completeNewestRender()
+        XCTAssertEqual(first.text, "Hello!")
+        XCTAssertEqual(first.textEdit, TextEditReference(renderID: base.renderID, sequence: 1))
+
+        fixture.send(base, sequence: 2, offset: 6, replacement: "?")
+        let second = try fixture.completeNewestRender()
+        XCTAssertEqual(second.textEdit, TextEditReference(renderID: base.renderID, sequence: 2))
+        XCTAssertEqual(fixture.session.text, "Hello!?")
+    }
+
     func testAnEditAfterAnotherChangeIsRefusedAndTheDocumentIsRenderedAgain() throws {
         let fixture = Fixture(testCase: self, text: "Hello")
         let base = try fixture.showDocument()
@@ -148,6 +163,8 @@ final class PreviewTextEditTests: XCTestCase {
         let harness: RenderDispatchHarness
         let session: DocumentSession
         var appRefuses = false
+        /// Renders from inside the write, before the controller sees it return.
+        var rendersDuringWrite = false
         private(set) var applied: [PreviewTextEdit] = []
 
         var controller: PreviewController {
@@ -164,6 +181,9 @@ final class PreviewTextEditTests: XCTestCase {
                     in: edit.range,
                     with: edit.replacement
                 ))
+                if rendersDuringWrite {
+                    controller.render(Self.change(of: session), for: session)
+                }
                 return true
             }
         }

@@ -21,6 +21,8 @@ struct PreviewTextEditState {
     weak var document: DocumentSession?
     /// The first render submitted for `document` since it was shown.
     var firstRenderID = 0
+    /// The document's version before the admitted edit the App is applying right now.
+    var applyingFromVersion: Int?
 }
 
 #if os(macOS)
@@ -52,8 +54,15 @@ extension PreviewController {
                 expected: payload.expected,
                 replacement: payload.replacement
             )
-            if onTextEdited(edit, session), session.version > versionBefore {
-                textEdits.chain.recordApplied(version: session.version)
+            textEdits.applyingFromVersion = versionBefore
+            let applied = onTextEdited(edit, session) && session.version > versionBefore
+            // A render submitted during the write has already recorded the edit.
+            let recorded = textEdits.applyingFromVersion == nil
+            textEdits.applyingFromVersion = nil
+            if applied {
+                if !recorded {
+                    textEdits.chain.recordApplied(version: session.version)
+                }
                 return
             }
         }
@@ -75,6 +84,12 @@ extension PreviewController {
     func textEditReference(forRender renderID: Int, version: Int, session: DocumentSession?) -> TextEditReference? {
         if session !== textEdits.document {
             textEdits = PreviewTextEditState(document: session, firstRenderID: renderID)
+        }
+        // The App may render from inside the write, before `handleTextEdited` sees it return.
+        // That render shows the edit being applied, and must carry its name.
+        if let before = textEdits.applyingFromVersion, version > before {
+            textEdits.chain.recordApplied(version: version)
+            textEdits.applyingFromVersion = nil
         }
         return session == nil ? nil : textEdits.chain.reference(forVersion: version)
     }

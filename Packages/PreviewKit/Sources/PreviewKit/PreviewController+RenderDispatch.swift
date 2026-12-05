@@ -101,7 +101,8 @@ extension PreviewController {
             allowRemoteImages: allowRemoteImages,
             baseDir: request.baseDir,
             assetRootID: request.assetRootID,
-            textEdit: request.textEdit
+            textEdit: request.textEdit,
+            textEditing: allowsTextEditing
         )
         let renderID = request.renderID
         sendRender(payload) { [weak self] delivered in
@@ -197,6 +198,7 @@ extension PreviewController {
             "assetRootID": payload.assetRootID,
             "theme": payload.theme,
             "allowRemoteImages": payload.allowRemoteImages,
+            "textEditing": payload.textEditing,
         ]
         if let baseDir = payload.baseDir {
             body["baseDir"] = baseDir

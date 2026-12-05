@@ -89,6 +89,8 @@ export class SegmentedRenderer {
   /** The definition-like lines of the text whose whole render was "required". */
   private requiredCandidates = "";
   private tail: Promise<void> = Promise.resolve();
+  /** The text and segments of the last render, when it was segmented. */
+  private placed: { text: string; segments: PlacedSegment[] } | undefined;
   /** Segments the last `render` call ran through the pipeline (cache misses). */
   renderedSegmentCount = 0;
   /** Segments the last `render` call assembled, or 0 after a whole-document render. */
@@ -140,7 +142,20 @@ export class SegmentedRenderer {
     if (segments === undefined) return this.renderWhole(text, candidates, slots);
     this.wholeNext = undefined;
     this.assembledSegmentCount = segments.length;
+    this.placed = { text, segments };
     return assemble(segments, slots);
+  }
+
+  /** The segment that has `line`, as its text and place in `text`, when the last render was
+   * of `text` and segmented. A segment parses on its own to what it is in the document. */
+  region(text: string, line: number): { source: string; offset: number; line: number } | undefined {
+    if (this.placed?.text !== text) return undefined;
+    const segments = this.placed.segments;
+    let index = segments.findIndex((segment) => segment.startLine > line) - 1;
+    if (index === -2) index = segments.length - 1;
+    if (index < 0) return undefined;
+    const { offset, startLine } = segments[index];
+    return { source: text.slice(offset, segments[index + 1]?.offset), offset, line: startLine };
   }
 
   /** The whole render, which also decides whether the next render may segment. It leaves the
@@ -149,6 +164,7 @@ export class SegmentedRenderer {
     // Stays set when the render throws: a document that does not parse renders whole until
     // it does, instead of parsing as segments and then again as a whole for its error.
     this.wholeNext = "failed";
+    this.placed = undefined;
     const { html, requiresWhole } = await renderWholeDocument(this.fileKind, text, slots);
     this.wholeNext = requiresWhole ? "required" : undefined;
     this.requiredCandidates = candidates;

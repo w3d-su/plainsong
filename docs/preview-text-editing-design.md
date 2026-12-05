@@ -409,12 +409,40 @@ unchanged.
   shown. These two tests have not run on the development Mac, whose disk was too full for
   an app build; CI runs them, with the rest of the hosted suite.
 
+### PT6 and PT11 record — 2026-12-06
+
+The session is in the page (`preview-src/src/text-edit-session.ts`), off unless the App
+turns it on. Protocol 10 adds `textEditing` to `render` and `setTheme`; the App sets it
+from the development switch `Plainsong.development.previewTextEditing`, which has no
+Settings control. With the switch off the page behaves as before.
+
+- **PT6.** `text-edit-guard.ts` names the edited block and the patch skips it. In
+  `test/text-edit-session.test.ts` (the events WebKit sends, in JSDOM) and
+  `PreviewTextEditSessionHostedTests` (typing and composing through the web view's
+  `NSTextInputClient` into the shipped page): a render of the chain's own edits leaves the
+  block, its text node and the caret alone while the chain goes on; any other render ends
+  the session and is shown in full; the session also ends on Escape, when the focus leaves
+  the block, when another block is pressed, and when the switch goes off; no editing
+  attribute outlives it. Still open in PT6: Mermaid, math and highlighted code elsewhere
+  during a session have no test of their own, and a document switch is covered only as
+  "any other render".
+- **PT11.** Only `Text.replaceData` writes to the page, and only inside the edited block.
+  Typing, deletion and paste are cancelled and applied by the script; paste takes the
+  event's plain text and puts lines on one line; a drop, Return, formatting and history
+  input are cancelled and do nothing. The CSP and the remote-image rules are untouched.
+- **A render from inside the write.** The hosted fixture renders as soon as it applies an
+  edit, before the controller sees the write return. Such a render now records the edit
+  and carries its name; before, it ended the session after every keystroke.
+
+Not in this PR: the actual-Zhuyin harness (PT4), which is the next one. The marked text in
+the hosted test comes from `NSTextInputClient` calls, as in the spike.
+
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).
 2. Protocol 9, the Swift fence and the editor write, driven only by tests (PT2, PT3).
 3. The session, input handling and render guard behind an off-by-default development
-   switch (PT6, PT11), with the actual-IME harness (PT4).
+   switch (PT6, PT11), then the actual-IME harness (PT4) as its own PR.
 4. Undo routing and scroll sync (PT5, PT7).
 5. Return, Shift-Return and empty blocks, after their own spike (PT13).
 6. Pointer behavior, accessibility, latency evidence, and the user-facing setting (PT8,
