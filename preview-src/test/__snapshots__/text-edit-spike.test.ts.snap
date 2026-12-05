@@ -1,0 +1,37 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`preview text edit spike: fixtures > renders every accepted random edit as planned 1`] = `
+{
+  "changelog-entry.mdx": "edit 107, pending 1, rejected 0",
+  "export-e0-markdown.md": "edit 108, pending 0, rejected 0",
+  "export-e0-mdx.mdx": "edit 108, pending 0, rejected 0",
+  "export-f-markdown.md": "edit 106, pending 1, rejected 0",
+  "export-f-mdx.mdx": "edit 107, pending 1, rejected 0",
+  "kitchen-sink.md": "edit 108, pending 0, rejected 0",
+  "kitchen-sink.mdx": "edit 107, pending 1, rejected 0",
+  "math-edge-cases.md": "edit 108, pending 0, rejected 0",
+  "math.md": "edit 107, pending 0, rejected 1",
+  "meeting-notes.md": "edit 108, pending 0, rejected 0",
+  "product-page.mdx": "edit 107, pending 1, rejected 0",
+  "release-checklist.md": "edit 108, pending 0, rejected 0",
+}
+`;
+
+exports[`preview text edit spike: fixtures > reports how much fixture text maps to source 1`] = `
+{
+  "changelog-entry.mdx": "blocks 12/12, characters 456/456",
+  "export-e0-markdown.md": "blocks 6/6, characters 241/241",
+  "export-e0-mdx.mdx": "blocks 4/4, characters 126/126",
+  "export-f-heavy.md": "blocks 192/192, characters 2126/2126",
+  "export-f-markdown.md": "blocks 8/8, characters 87/87",
+  "export-f-mdx.mdx": "blocks 8/8, characters 87/87",
+  "kitchen-sink.md": "blocks 52/52, characters 1297/1297",
+  "kitchen-sink.mdx": "blocks 26/27, characters 1232/1297",
+  "math-edge-cases.md": "blocks 6/6, characters 332/332",
+  "math.md": "blocks 4/4, characters 152/152",
+  "meeting-notes.md": "blocks 26/26, characters 753/753",
+  "perf-100kb.md": "blocks 309/309, characters 88052/88052",
+  "product-page.mdx": "blocks 6/6, characters 269/269",
+  "release-checklist.md": "blocks 16/16, characters 694/694",
+}
+`;
