@@ -17,45 +17,71 @@ final class CompletionSupportTests: XCTestCase {
         XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "#",
             emojiShortcodePrefixBeforeChange: immediateTriggerPrefix(),
+            linePrefixBeforeChange: immediateTriggerPrefix(),
             fileKind: .markdown
         ))
         XCTAssertFalse(didEvaluateImmediateTriggerPrefix)
         XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
-            replacementString: "`",
-            emojiShortcodePrefixBeforeChange: nil,
-            fileKind: .markdown
-        ))
-        XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "<",
             emojiShortcodePrefixBeforeChange: nil,
+            linePrefixBeforeChange: nil,
             fileKind: .mdx
         ))
         XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "<",
             emojiShortcodePrefixBeforeChange: nil,
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
+    }
+
+    func testCoordinatorOpensLanguageListOnFirstInfoCharacterNotThirdBacktick() async {
+        func completeCalls(typing typed: String, after source: String) async -> Int {
+            let textView = CompletionProbeTextView(frame: .zero)
+            textView.text = source
+            textView.textSelection = NSRange(location: source.utf16.count, length: 0)
+            let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: textView)
+            _ = coordinator.textView(
+                textView,
+                shouldChangeTextIn: Self.insertionTextRange(in: textView),
+                replacementString: typed
+            )
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            return textView.completeCallCount
+        }
+
+        let thirdBacktick = await completeCalls(typing: "`", after: "intro\n``")
+        let firstInfoCharacter = await completeCalls(typing: "s", after: "intro\n```")
+        let prose = await completeCalls(typing: "s", after: "intro\nword")
+
+        XCTAssertEqual(thirdBacktick, 0)
+        XCTAssertEqual(firstInfoCharacter, 1)
+        XCTAssertEqual(prose, 0)
     }
 
     func testEmojiCompletionRequiresColonPlusTwoCharacters() {
         XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: ":",
             emojiShortcodePrefixBeforeChange: nil,
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
         XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "s",
             emojiShortcodePrefixBeforeChange: "",
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
         XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "m",
             emojiShortcodePrefixBeforeChange: "s",
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
         XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "a",
             emojiShortcodePrefixBeforeChange: nil,
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
     }
@@ -71,6 +97,7 @@ final class CompletionSupportTests: XCTestCase {
         XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "m",
             emojiShortcodePrefixBeforeChange: emojiPrefix,
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
     }

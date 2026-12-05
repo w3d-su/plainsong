@@ -138,6 +138,17 @@ struct CompletionContext {
     let replacementRange: NSRange
 }
 
+/// A line prefix that opens a fence: indentation, a ``` or ~~~ marker, then the info
+/// string typed so far, which holds no whitespace.
+struct FenceInfoPrefix {
+    /// Both markers are three UTF-16 units; a longer run leaves its extra marker
+    /// characters in `query`, which then matches no language.
+    static let markerLength = 3
+
+    let leadingWhitespace: Int
+    let query: String
+}
+
 struct DestinationContext {
     let query: String
     let matchQuery: String

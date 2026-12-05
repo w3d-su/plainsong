@@ -15,6 +15,7 @@ enum AutoPairing {
         }
 
         guard let pair = pair(for: input, fileKind: fileKind) else { return nil }
+        guard !completesBacktickFence(input, in: text, selection: selection) else { return nil }
 
         if selection.length > 0 {
             let selected = MarkdownTextEditingSupport.substring(selection, in: text)
@@ -62,6 +63,15 @@ enum AutoPairing {
             string: "",
             selection: NSRange(location: selection.location + MarkdownTextEditingSupport.utf16Length(token), length: 0)
         )
+    }
+
+    /// A backtick typed straight after two others is the third of a code fence, or one more
+    /// on a longer fence. Pairing it would leave four, with one after the caret, so the
+    /// fence helper on Enter would not see a bare opening fence.
+    private static func completesBacktickFence(_ input: String, in text: String, selection: NSRange) -> Bool {
+        input == "`"
+            && selection.length == 0
+            && MarkdownTextEditingSupport.hasString("``", at: selection.location - 2, in: text)
     }
 
     private static func pair(for input: String, fileKind: FileKind) -> (open: String, close: String)? {
