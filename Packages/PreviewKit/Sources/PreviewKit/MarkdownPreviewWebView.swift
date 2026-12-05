@@ -52,7 +52,8 @@ import SwiftUI
         /// the window, whose own undo stack has none of the source's steps.
         override public func responds(to selector: Selector!) -> Bool {
             if selector == #selector(undo(_:)) || selector == #selector(redo(_:)) {
-                return routedUndoManager != nil
+                // AppKit asks on the main thread; older SDKs do not say so.
+                return MainActor.assumeIsolated { routedUndoManager != nil }
             }
             return super.responds(to: selector)
         }
