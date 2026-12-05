@@ -70,6 +70,40 @@ extension MarkdownTextViewCoordinator {
         }
     }
 
+    /// A replacement App asks for on another view's behalf (a preview checkbox). It takes
+    /// the Format command path, writer preflight and undo included, instead of a
+    /// whole-source assignment, which resets the layout and every presentation attribute.
+    /// The caret lands after the replacement: STTextView scrolls to the selection after
+    /// every edit, and an old caret off screen would pull both panes away from the click.
+    func performReplacement(
+        _ range: NSRange,
+        with replacement: String,
+        expecting expected: String,
+        in textView: STTextView
+    ) -> Bool {
+        guard !textView.hasMarkedText(),
+              !editingBehaviorGuard.isApplying,
+              let storage = MarkdownTextView.textStorage(of: textView),
+              range.location >= 0, NSMaxRange(range) <= storage.length,
+              storage.mutableString.substring(with: range) == expected
+        else {
+            return false
+        }
+
+        let written = NSRange(location: range.location, length: (replacement as NSString).length)
+        let applied = performPreflightedTextMutation(in: textView) {
+            EditingBehaviorsSupport.applyReplacement(
+                replacement,
+                replacementRange: range,
+                newSelection: NSRange(location: NSMaxRange(written), length: 0),
+                to: textView,
+                editingGuard: editingBehaviorGuard
+            )
+        }
+        return applied && NSMaxRange(written) <= storage.length
+            && storage.mutableString.substring(with: written) == replacement
+    }
+
     func textView(
         _ textView: STTextView,
         completionItemsAtLocation _: any NSTextLocation
