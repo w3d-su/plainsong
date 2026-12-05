@@ -455,6 +455,8 @@ replacement local to EditorKit.
   caret. `*` wraps a selection as italic (`*…*`) but does not auto-close at a bare
   caret so bullets and manually typed italics stay natural. Wrapping: with a selection,
   typing a pair character wraps the selection. Skip-over on closing char except for `*`.
+  A backtick typed at a bare caret straight after two backticks is not paired, so typing
+  three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
   cursor inside; language autocomplete fires after the opening fence. Inside an already
   open fence of either marker (`~~~` included, any indentation) nothing is inserted:
