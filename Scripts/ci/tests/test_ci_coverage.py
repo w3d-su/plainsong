@@ -75,7 +75,8 @@ class CICoverageTests(unittest.TestCase):
 
     def test_pull_request_ci_runs_tooling_and_bundle_checks(self):
         for command in ("make test-ci-tooling", "make test-ios-tooling", "make check-preview-bundle",
-                        "Scripts/make-appcast.sh --self-test", "python3 Scripts/ci/test-package-workspace-build.py"):
+                        "Scripts/make-appcast.sh --self-test", "python3 Scripts/ci/test-package-workspace-build.py",
+                        "python3 Scripts/ci/change_contracts.py HEAD^1 HEAD"):
             self.assertIn(command, CI)
 
     def test_hosted_runs_start_the_export_request_recorder(self):

@@ -17,7 +17,7 @@ func makePlainsongAppState(
     return AppState()
 }
 
-/// App entry point. Scenes only — state lives in `AppState` (agent.md §4).
+/// App entry point. Scenes only — state lives in `AppState` (project-reference.md §4).
 @main
 struct PlainsongApp: App {
     @Environment(\.scenePhase) private var scenePhase

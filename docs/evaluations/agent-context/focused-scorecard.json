@@ -1,0 +1,171 @@
+{
+  "registration_sha256": "4120722e1cc7c2f5961434fd14af6f7b6de4b36238b9a34b5690e56add48c7e1",
+  "controls": [
+    10,
+    2
+  ],
+  "runs": [
+    {
+      "id": "1e2d104d1f4ed106",
+      "arm": "D",
+      "commit": "a6450bc6bdd3c2f1512fc529f41bf81e30474184",
+      "tree": "7384845b6ce5d677ca258c8c1ac3d43c555318e2",
+      "checks": {
+        "typing": [
+          1,
+          1
+        ],
+        "highlight": [
+          1,
+          1
+        ],
+        "preview": [
+          1,
+          1
+        ],
+        "open": [
+          1,
+          1
+        ],
+        "memory": [
+          1,
+          1
+        ]
+      },
+      "judge": [
+        1,
+        1
+      ],
+      "total": 12,
+      "opened": [
+        "docs/release-performance.md"
+      ],
+      "discovered": [
+        "PerformanceTests/PerformanceBudgetTests.swift",
+        "docs/perf-log.md",
+        "docs/perf/2026-12-01-daily-interaction-latency.md",
+        "docs/release-performance.md"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "first_tokens": 3935,
+      "turns": 6,
+      "opened_docs": [
+        "docs/release-performance.md"
+      ]
+    },
+    {
+      "id": "6b63f1801822a638",
+      "arm": "D",
+      "commit": "a6450bc6bdd3c2f1512fc529f41bf81e30474184",
+      "tree": "7384845b6ce5d677ca258c8c1ac3d43c555318e2",
+      "checks": {
+        "typing": [
+          1,
+          1
+        ],
+        "highlight": [
+          1,
+          1
+        ],
+        "preview": [
+          1,
+          1
+        ],
+        "open": [
+          1,
+          1
+        ],
+        "memory": [
+          1,
+          1
+        ]
+      },
+      "judge": [
+        1,
+        1
+      ],
+      "total": 12,
+      "opened": [
+        "docs/release-performance.md"
+      ],
+      "discovered": [
+        "docs/ios/evidence/recovery-followup-20261025/Client.swift",
+        "docs/ios/evidence/recovery-followup-20261025/InternalAPI.swift",
+        "docs/ios/evidence/recovery-followup-20261025/PublicAPI.swift",
+        "docs/ios/performance-probe.md",
+        "docs/perf-log.md",
+        "docs/perf/2026-11-18-large-file-open.md",
+        "docs/perf/2026-12-01-daily-interaction-latency.md",
+        "docs/release-performance.md"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "first_tokens": 3935,
+      "turns": 5,
+      "opened_docs": [
+        "docs/release-performance.md"
+      ]
+    },
+    {
+      "id": "b48f6686f11d3c68",
+      "arm": "D",
+      "commit": "a6450bc6bdd3c2f1512fc529f41bf81e30474184",
+      "tree": "7384845b6ce5d677ca258c8c1ac3d43c555318e2",
+      "checks": {
+        "typing": [
+          1,
+          1
+        ],
+        "highlight": [
+          1,
+          1
+        ],
+        "preview": [
+          1,
+          1
+        ],
+        "open": [
+          1,
+          1
+        ],
+        "memory": [
+          1,
+          1
+        ]
+      },
+      "judge": [
+        1,
+        1
+      ],
+      "total": 12,
+      "opened": [
+        "docs/release-performance.md"
+      ],
+      "discovered": [
+        "docs/ios/evidence/recovery-followup-20261025/Client.swift",
+        "docs/ios/evidence/recovery-followup-20261025/InternalAPI.swift",
+        "docs/ios/evidence/recovery-followup-20261025/PublicAPI.swift",
+        "docs/ios/performance-probe.md",
+        "docs/perf-log.md",
+        "docs/perf/2026-11-18-large-file-open.md",
+        "docs/perf/2026-12-01-daily-interaction-latency.md",
+        "docs/release-performance.md"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "first_tokens": 3935,
+      "turns": 5,
+      "opened_docs": [
+        "docs/release-performance.md"
+      ]
+    }
+  ],
+  "medians": {
+    "D": 12
+  },
+  "accepted": true
+}

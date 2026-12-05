@@ -5,7 +5,7 @@
 > U-D2 follows from V5 and V4 (unsigned DMG). The owner adopted U-D4, U-D5, U-D6 and
 > U-D7 as proposed on 2026-11-10
 > (`docs/decisions/2026-11-10-auto-update-feed-secret-and-signed-feed.md`). Adding Sparkle is a new Swift dependency, so the
-> implementing PR carries a `docs/decisions/` entry (agent.md §2, §17.7). Sparkle facts
+> implementing PR carries a `docs/decisions/` entry (`project-reference.md` §2, §17.7). Sparkle facts
 > below come from sparkle-project.org documentation (sandboxing, publishing, programmatic
 > setup, customization), fetched 2026-10-29 and re-checked against Sparkle 2.10.0.
 >
@@ -55,7 +55,7 @@
 - Swift package `sparkle-project/Sparkle`, pinned by git revision
   `eef1a539a373c1f1a320624b1130fc5de7b2e100` (tag 2.10.0, at least two weeks old) in
   `project.yml` and linked only by the App target. MarkdownCore, EditorKit, PreviewKit
-  and WorkspaceKit never import it (agent.md §17.3).
+  and WorkspaceKit never import it (`project-reference.md` §17.3).
 - One `SPUStandardUpdaterController`, created only when `PLAINSONG_UPDATES_ENABLED`
   is YES. U1 tests of that path use a fake client and do not start Sparkle. Real
   Sparkle rejects the empty `SUPublicEDKey` and does not check a feed until U2 fills
@@ -104,7 +104,7 @@ Sparkle supports sandboxed apps through its XPC services:
 
 Sparkle installs by terminating the app and relaunching the new one. Termination must go
 through the normal `applicationShouldTerminate` path, so the app-global autosave flush
-(agent.md §4 step 6), recovery stores and window-state quit rules
+(`project-reference.md` §4 step 6), recovery stores and window-state quit rules
 (`docs/window-state-gates.md` §6.3) all run. An update must never bypass a refusal to
 quit, such as a save that cannot complete.
 
@@ -132,7 +132,7 @@ quit, such as a save that cannot complete.
    before pushing the next tag; a feed built earlier lacks that release, the check
    refuses it, and re-running the tag's Release workflow rebuilds it.
 4. `generate_appcast` takes each item's `sparkle:minimumSystemVersion` from the app's
-   `LSMinimumSystemVersion` (14.0, agent.md §1). A tag with a hyphen (`v0.9.0-beta.1`)
+   `LSMinimumSystemVersion` (14.0, `project-reference.md` §1). A tag with a hyphen (`v0.9.0-beta.1`)
    carries `<sparkle:channel>beta</sparkle:channel>` (U-D5), so only users who turned on
    Receive beta updates are offered it.
 5. While `SPARKLE_ED_PRIVATE_KEY` or the app's `SUPublicEDKey` is absent the tag job
@@ -208,7 +208,7 @@ were deleted afterward.
   EdDSA key are all rejected.
 - [ ] **U-G7** A build whose `minimumSystemVersion` is higher than the running macOS is
   not offered; a `beta` item is offered only when the beta setting is on.
-- [ ] **U-G8** Typing latency and app host RSS (agent.md §12) are unchanged with the
+- [ ] **U-G8** Typing latency and app host RSS ([release performance gates](release-performance.md)) are unchanged with the
   updater running. Record the result under `docs/perf/`.
 - [ ] **U-G9** Clean-machine pass: the owner installs a signed build N on a second Mac,
   publishes N+1, and the update installs with no Gatekeeper prompt.
@@ -231,7 +231,7 @@ were deleted afterward.
   works for unsigned builds today. It does not meet "auto-update", so it is only a
   fallback if Sparkle is rejected or U-D2 is decided against.
 - **Mac App Store.** The store updates the app, but it needs the Developer Program and
-  App Review, and agent.md §15 puts direct distribution first.
+  App Review, and `project-reference.md` §15 puts direct distribution first.
 - **Homebrew cask.** Useful as an extra channel; it updates only for Homebrew users, and
   only when they run `brew upgrade`.
 - **A custom installer.** It would repeat Sparkle's signature checking and sandbox

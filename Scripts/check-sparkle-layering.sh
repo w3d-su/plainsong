@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if git grep -n -w Sparkle -- Packages; then
-    echo "error: Packages must not reference Sparkle (agent.md §17.3)" >&2
+    echo "error: Packages must not reference Sparkle" >&2
     exit 1
 fi
 

@@ -253,7 +253,7 @@ for the dev hook.
 
 Today the App exposes a **binary** preview toggle: `AppState.isPreviewVisible` (⌘⇧P), persisted
 under `UserDefaults` key `Plainsong.preview.isVisible` (`App/AppState.swift`). WYSIWYG turns
-this into a **three-state** cycle per `agent.md` §13.
+this into a **three-state** cycle per `project-reference.md` §13.
 
 ### D.1 `⌘⇧P` cycle
 
@@ -384,4 +384,4 @@ loader supplied only under the same App gates) and non-user-facing development h
   `WYSIWYGNativeInteractionGateTests.swift`, `WYSIWYGActualIMEEventGateTests.swift`,
   `WYSIWYGIMESpikeTests.swift`, `WYSIWYGSelectionMappingSpikeTests.swift` — gate evidence.
 - `App/AppState.swift` — three-state layout mode, migration, Experimental gate, and fallback behavior.
-- `agent.md` §13, §17, Decision Log — Phase 2 scope, layering, and decision history.
+- `project-reference.md` §13, §17, Decision Log — Phase 2 scope, layering, and decision history.

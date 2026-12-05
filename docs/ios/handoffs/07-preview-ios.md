@@ -1,5 +1,7 @@
 # 07 — PreviewKit 跨平台與協調資源讀取
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力需求
 
 - **建議：L4 最高階推理。** 共享 WebKit lifecycle、render stale-drop、checkbox round-trip 與非同步資源讀取的 root／token race 都涉及安全與內容正確性；須讓 Mac 既有 preview／export tests 持續通過。

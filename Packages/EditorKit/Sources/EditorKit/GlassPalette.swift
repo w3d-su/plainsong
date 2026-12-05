@@ -1,6 +1,6 @@
 import Foundation
 
-/// The glass editor themes (agent.md §11): frosted glass over a blur of what is behind the
+/// The glass editor themes (project-reference.md §11): frosted glass over a blur of what is behind the
 /// window. Glacier and Dusk add slowly drifting colored light under the glass.
 public enum GlassTheme: String, CaseIterable, Sendable {
     /// Cool blue and teal light.

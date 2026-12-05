@@ -37,7 +37,8 @@ permissions:
 jobs:
   # Docs-only fast path. A change counts as docs-only when every path it
   # changes is prose. The shipped LICENSE, XcodeGen's agent.md, test manifests,
-  # performance log and retained evidence are build or test inputs.
+  # performance log and retained evidence are build or test inputs. The change
+  # contracts run on every pull request, docs-only included.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -45,15 +46,23 @@ jobs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
       # A pull_request checkout is GitHub's test merge commit, the tree every job
-      # below tests; depth 2 adds its first parent, the base branch tip. The diff
-      # below reads trees, never file contents, so a sparse checkout (which
-      # actions/checkout fetches blobless) skips downloading the repository.
+      # below tests; depth 2 adds its first parent, the base branch tip. It is a
+      # full checkout because the change contracts read both trees' file contents
+      # after checkout removes its credentials. A push only classifies its diff,
+      # which reads trees, never file contents, so its full-history fetch is a
+      # sparse checkout (which actions/checkout fetches blobless).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: ${{ github.event_name != 'workflow_dispatch' }}
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
-          sparse-checkout: Scripts/ci
+          sparse-checkout: ${{ github.event_name == 'push' && 'Scripts/ci' || '' }}
+
+      - name: Check change contracts
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          python3 Scripts/ci/change_contracts.py HEAD^1 HEAD
+          python3 -m unittest discover -s Scripts/ci/tests -p test_release_performance.py
 
       - name: Classify changed paths
         id: classify

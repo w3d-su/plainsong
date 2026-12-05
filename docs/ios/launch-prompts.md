@@ -1,5 +1,7 @@
 # 可直接貼給其他 agent 的啟動提示詞
 
+Historical implementation handoff. Section references identify the [project reference](../../project-reference.md).
+
 先派 **13（C0／整合）** 和 **01（獨立 M0）**。13 公布可抓取的 IOS_BASE_REF、精確 IOS_BASE_SHA 與檔案交接後，其餘線依 frozen interfaces 同步開發。M0 不阻擋獨立模組／doubles 的開發；完整 App production 接線仍等待 M0 真機通過。
 
 把 [總入口](README.md)、[共用契約](contracts.md)和該條 handoff 一起交給 agent。若 agent 不在同一台電腦，提供本文件包的 Git branch／PR 或上傳文件；不要只傳它無法存取的本機路徑。這些提示不授權 agent 發訊息到其他 chat、替 owner merge、操作簽名帳號或購買服務。

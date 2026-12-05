@@ -82,16 +82,12 @@ make bootstrap && make build
 
 ## 開發
 
-參與本專案所需的一切資訊（無論是 agent 還是人類）都在
-[`agent.md`](agent.md)——架構、分層規則與里程碑路線圖。決策以一則一檔的方式記錄在
-[`docs/decisions/`](docs/decisions/)，較早的決策封存於
-[`docs/decision-log.md`](docs/decision-log.md)（§18）。撰寫程式碼前請先閱讀 `agent.md`。
+建置與測試指令見 [Makefile](Makefile)，架構選擇的理由見[決策紀錄](docs/decisions/)。
 
-實用的規劃與交接文件：
+[專案參考文件](project-reference.md)保留架構、跨套件設計與協作決策。
 
 - [`docs/release-1.0-scope.md`](docs/release-1.0-scope.md) — 1.0 的定義與尚未完成的項目。
 - [`docs/m5-plan.md`](docs/m5-plan.md) — M5 驗收歷程與 Phase 2 進入順序。
-- [`docs/codex-handoff.md`](docs/codex-handoff.md) — 可直接給 Codex 使用的目標／子代理提示。
 - [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) — 里程碑門檻與佐證。
 - [`docs/risk-register.md`](docs/risk-register.md) — 目前的風險與因應措施。
 - [`docs/wysiwyg-design.md`](docs/wysiwyg-design.md) — 已核准的 Phase 2 WYSIWYG 先導設計。

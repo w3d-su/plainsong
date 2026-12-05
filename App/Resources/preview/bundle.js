@@ -800,7 +800,7 @@ input[type="checkbox"] {
   }
 }
 
-/* Glass themes (agent.md \xA711). The editor theme's backdrop, a blur of what is behind the
+/* Glass themes (project-reference.md \xA711). The editor theme's backdrop, a blur of what is behind the
    window under frosted glass, shows through a transparent page, so the preview reads as
    the same pane of glass. Each theme's colors follow its editor palette and keep 4.5:1
    against the brightest (dark) and darkest (light) pixel its backdrop renders
@@ -1379,7 +1379,7 @@ input[type="checkbox"] {
   }
 }
 
-/* Glass themes (agent.md \xA711). The editor theme's backdrop, a blur of what is behind the
+/* Glass themes (project-reference.md \xA711). The editor theme's backdrop, a blur of what is behind the
    window under frosted glass, shows through a transparent page, so the preview reads as
    the same pane of glass. Each theme's colors follow its editor palette and keep 4.5:1
    against the brightest (dark) and darkest (light) pixel its backdrop renders

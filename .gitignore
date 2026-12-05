@@ -34,3 +34,8 @@ AppIOS/Info.plist
 
 # Claude Code's local-only instructions, at any depth (never commit)
 CLAUDE.local.md
+
+# Agent context evaluation archives, restored on demand from the commit named in
+# docs/evaluations/agent-context/README.md (never commit them back)
+docs/evaluations/agent-context/*.gz
+docs/evaluations/agent-context/*.gitpack

@@ -5,7 +5,7 @@ import XCTest
 
 // Probes for the case policy the UI actually ships with (`.smart`). Split out of
 // `WorkspaceSearchPerformanceTests.swift` to keep each file near the ~400-line guidance
-// in agent.md §17.10.
+// in project-reference.md §17.10.
 
 extension WorkspaceSearchPerformanceTests {
     // MARK: - Default `.smart` case policy

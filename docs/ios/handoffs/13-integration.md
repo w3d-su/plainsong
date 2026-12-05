@@ -1,5 +1,7 @@
 # 13 — C0、共同基準、整合與 release gate
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力
 
 **L4 極高。** 要審核跨模組 source／revision／grant／native Undo 的 authority，維護依賴與單一檔案作者，判斷 mocking、CI 與真機各能證明什麼。此角色是整合者與 gate owner，不把某線的未實作 provider 當作產品功能。

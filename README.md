@@ -87,18 +87,13 @@ updates.
 
 ## Development
 
-Everything an agent or human needs to work on this codebase lives in
-[`agent.md`](agent.md) — architecture, layering rules, and the milestone roadmap.
-Decisions are one file each in [`docs/decisions/`](docs/decisions/); earlier ones are
-archived in [`docs/decision-log.md`](docs/decision-log.md) (§18). Read `agent.md` before
-writing code.
+Build and test targets live in the [Makefile](Makefile). The [decision records](docs/decisions/) explain architectural choices.
 
-Useful planning and handoff docs:
+The [project reference](project-reference.md) preserves the architecture, cross-package design and collaboration decisions.
 
 - [`docs/release-1.0-scope.md`](docs/release-1.0-scope.md) — what 1.0 means and what is
   still open.
 - [`docs/m5-plan.md`](docs/m5-plan.md) — M5 acceptance history and Phase 2 entry sequence.
-- [`docs/codex-handoff.md`](docs/codex-handoff.md) — Codex-ready goal/subagent prompts.
 - [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) — milestone gates and evidence.
 - [`docs/risk-register.md`](docs/risk-register.md) — current risks and mitigations.
 - [`docs/wysiwyg-design.md`](docs/wysiwyg-design.md) — approved Phase 2 WYSIWYG spike design.

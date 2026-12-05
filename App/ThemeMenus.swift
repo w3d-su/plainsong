@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// View ▸ Appearance and View ▸ Editor Theme: quick switches for the preferences that
-/// Settings › General and Settings › Editor edit (agent.md §11).
+/// Settings › General and Settings › Editor edit (project-reference.md §11).
 ///
 /// Its own observed view, so a preference publish refreshes these two submenus while the
 /// rest of the menu keeps observing only `MenuBarState`. Both are app-global settings, so

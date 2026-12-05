@@ -1,5 +1,7 @@
 # Codex Handoff — Phase 2 WYSIWYG Gate
 
+Historical implementation handoff. Section references identify the [project reference](../project-reference.md).
+
 Status snapshot: 2026-07-12.
 
 This document turns the current roadmap into Codex-ready work packages. It is intentionally
@@ -103,7 +105,7 @@ Branch:
 - Do not add the WYSIWYG mode to the user-facing ⌘⇧P cycle yet.
 
 Read first:
-- agent.md §13 and §17
+- project-reference.md §13 and §17
 - docs/wysiwyg-design.md
 - Packages/EditorKit/Sources/EditorKit/MarkdownEditorView.swift
 - Packages/EditorKit/Sources/EditorKit/MarkdownTextView.swift

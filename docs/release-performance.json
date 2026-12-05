@@ -1,0 +1,7 @@
+{
+  "typing": {"limit": 16, "operator": "lt", "source": "screen", "where": {}},
+  "highlight": {"limit": 50, "operator": "lt", "source": "visible", "where": {}},
+  "preview": {"limit": 100, "operator": "lt", "source": "render", "where": {"sizeKB": 100}},
+  "open": {"limit": 300, "operator": "lt", "source": "firstPaint", "where": {"sizeKB": 500}},
+  "memory": {"limit": 400, "operator": "lt", "source": "hostRSS", "where": {"sessions": 8, "webViews": 2, "settled": true}}
+}
