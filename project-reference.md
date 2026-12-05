@@ -446,6 +446,9 @@ replacement local to EditorKit.
 
 - **List continuation:** Enter inside `-`/`*`/`1.`/`- [ ]` list inserts next marker
   (renumbering ordered lists); Enter on an empty item removes the marker (exits list).
+  Both apply only with the caret at or after the end of the marker (and checkbox): before
+  or inside the marker, Enter is a plain newline, so no second marker lands in front of
+  the existing one.
   Tab / Shift-Tab indents/outdents list items, including every list item overlapped by
   a multi-line selection. An ordered marker has 1–9 digits (CommonMark §5.2); a longer
   number is paragraph text, which keeps the renumbering arithmetic far from `Int` overflow.
@@ -455,6 +458,8 @@ replacement local to EditorKit.
   caret. `*` wraps a selection as italic (`*…*`) but does not auto-close at a bare
   caret so bullets and manually typed italics stay natural. Wrapping: with a selection,
   typing a pair character wraps the selection. Skip-over on closing char except for `*`.
+  A backtick typed at a bare caret straight after two backticks is not paired, so typing
+  three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
   cursor inside; language autocomplete fires after the opening fence. Inside an already
   open fence of either marker (`~~~` included, any indentation) nothing is inserted:
@@ -478,7 +483,7 @@ replacement local to EditorKit.
 | Command | Shortcut | Behavior (toggle, selection-aware) |
 |---|---|---|
 | Bold | ⌘B | `**…**` |
-| Italic | ⌘I | `*…*` |
+| Italic | ⌘I | `*…*`; a `*` that is half of a `**` pair is bold, so Italic on `**word**` gives `***word***` and on `***word***` gives `**word**` |
 | Strikethrough | ⌃⌘X | `~~…~~` |
 | Inline code | (Format menu; ⌘E is Use Selection for Find) | `` `…` `` |
 | Use Selection for Find | ⌘E | set find pattern from selection; does not show bar |
