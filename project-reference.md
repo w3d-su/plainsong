@@ -461,7 +461,10 @@ replacement local to EditorKit.
   A backtick typed at a bare caret straight after two backticks is not paired, so typing
   three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
-  cursor inside; language autocomplete fires after the opening fence. Inside an already
+  cursor inside. Language autocomplete opens on the first info-string character typed
+  after the fence and narrows with each one, not on the bare fence, so Enter right after
+  ``` ``` ``` reaches this helper (⌃Space there still lists every language). With the list
+  open, Enter accepts a language and a second Enter closes the fence. Inside an already
   open fence of either marker (`~~~` included, any indentation) nothing is inserted:
   the typed line is code or the closing fence.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
@@ -523,7 +526,7 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Context | Trigger | Completions |
 |---|---|---|
 | Line start | typing `#`, `>`, `-` … | snippet list: headings, table skeleton, fenced block, task item, frontmatter block (only at file top) |
-| After ```` ``` ```` | fence info | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence |
+| After ```` ``` ```` | each info-string character (not the third `` ` ``) | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence |
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |

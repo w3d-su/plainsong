@@ -68,7 +68,8 @@ file inside a folder workspace so file switching and preview rendering are also 
 - [ ] At the start of a new empty Markdown file, type `#`.
 - [ ] Confirm completion suggestions include headings, quote/list/task snippets, a table, a fenced code block, and a frontmatter block.
 - [ ] Type `#` on a non-top line and confirm the frontmatter block is not suggested.
-- [ ] Type `` ``` `` and confirm language suggestions include `swift`, `ts`, `python`, and `mermaid`.
+- [ ] Type `` ``` `` and confirm no completion list opens; press Control-Space and confirm language suggestions include `swift`, `ts`, `python`, and `mermaid`.
+- [ ] Type `` ```s `` and confirm the language list opens and narrows as more letters are typed (`` ```sw `` keeps `swift`).
 - [ ] In a folder workspace, type `[post](` and confirm Markdown/MDX file paths and image paths are suggested.
 - [ ] Type `[section](#` in a document with headings and confirm current-file heading anchors are suggested.
 - [ ] Type `![](` and confirm only image paths are suggested.

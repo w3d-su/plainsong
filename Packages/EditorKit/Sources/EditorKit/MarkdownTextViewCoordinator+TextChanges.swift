@@ -75,6 +75,10 @@ extension MarkdownTextViewCoordinator {
                     in: textView,
                     selection: selection
                 ),
+                linePrefixBeforeChange: EditorCompletionSupport.linePrefixBeforeSelection(
+                    in: textView,
+                    selection: selection
+                ),
                 fileKind: fileKind
             )
         } ?? false
