@@ -19,6 +19,8 @@ extension EditorFindHostedGateTests {
         let source = session.text
         let insertion = (source as NSString).range(of: "Hello").upperBound
 
+        // The edits are typed in the preview, so it has the focus and keeps it.
+        XCTAssertTrue(hosted.window.makeFirstResponder(controller.webView))
         let base = try await settledRender(of: controller, session: session)
         for index in 0 ..< 10 {
             controller.receive(.textEdited(TextEditedPayload(
@@ -28,7 +30,10 @@ extension EditorFindHostedGateTests {
         }
         XCTAssertEqual(session.text, "# Title\n\nHello0123456789\n")
         XCTAssertTrue(session.isDirty)
-        XCTAssertFalse(hosted.window.firstResponder === editor, "The write does not move focus to the editor")
+        XCTAssertTrue(
+            hosted.window.firstResponder === controller.webView,
+            "The write does not move focus to the editor"
+        )
         try await waitForPreviewToShow("Hello0123456789", in: controller)
 
         editor.undoManager?.undo()
