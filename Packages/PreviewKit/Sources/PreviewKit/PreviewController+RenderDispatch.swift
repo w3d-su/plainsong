@@ -2,8 +2,8 @@ import Foundation
 import MarkdownCore
 @preconcurrency import WebKit
 
-/// One render waiting to be sent. Theme and remote-image policy are read when it is sent,
-/// so a `setTheme` that arrives while it waits is not undone by an older payload.
+/// One render waiting to be sent. Theme, remote-image policy and line breaks are read when it
+/// is sent, so a setting that changes while it waits is not undone by an older payload.
 struct PreviewRenderRequest {
     let change: DocumentTextChange
     let renderID: Int
@@ -40,6 +40,7 @@ struct PreviewRenderSubmission {
         let workspaceAssetRootURL: URL?
         let theme: String
         let allowRemoteImages: Bool
+        let lineBreaks: PreviewLineBreaks
     }
 
     weak var session: DocumentSession?
@@ -70,7 +71,8 @@ extension PreviewController {
                 ?? change.fileURL?.standardizedFileURL.absoluteString,
             workspaceAssetRootURL: workspaceAssetRootURL,
             theme: theme,
-            allowRemoteImages: allowRemoteImages
+            allowRemoteImages: allowRemoteImages,
+            lineBreaks: lineBreaks
         )
     }
 
@@ -99,7 +101,8 @@ extension PreviewController {
             theme: theme,
             allowRemoteImages: allowRemoteImages,
             baseDir: request.baseDir,
-            assetRootID: request.assetRootID
+            assetRootID: request.assetRootID,
+            lineBreaks: lineBreaks
         )
         let renderID = request.renderID
         sendRender(payload) { [weak self] delivered in
@@ -195,6 +198,7 @@ extension PreviewController {
             "assetRootID": payload.assetRootID,
             "theme": payload.theme,
             "allowRemoteImages": payload.allowRemoteImages,
+            "lineBreaks": payload.lineBreaks.rawValue,
         ]
         if let baseDir = payload.baseDir {
             body["baseDir"] = baseDir

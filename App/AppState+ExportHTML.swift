@@ -135,6 +135,7 @@ extension AppState {
                     preferences.previewTheme,
                     appearance: NSApplication.shared.effectiveAppearance
                 ),
+            lineBreaks: preferences.previewLineBreaks,
             product: product,
             window: window
         ))
@@ -302,6 +303,7 @@ extension AppState {
         // D1: forced off before the first render, whatever the live-preview preference is.
         controller.setAllowsRemoteImages(false)
         controller.setTheme(snapshot.theme.rawValue)
+        controller.setLineBreaks(snapshot.lineBreaks)
         controller.setWorkspaceAssetRoot(snapshot.workspaceRootURL)
         exportHTMLOperations.offscreenController = controller
     }
