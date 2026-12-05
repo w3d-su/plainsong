@@ -1,6 +1,33 @@
 @testable import MarkdownCore
 import XCTest
 
+final class MarkdownEditCommandTests: XCTestCase {
+    func testPlainTypingAndPastedFragmentsStayNative() {
+        for kind in [FileKind.markdown, .mdx] {
+            for text in ["a", "中", "😀", "", "[]", "<div", "\r\n"] {
+                XCTAssertNil(MarkdownEditCommand(typedText: text, fileKind: kind))
+            }
+        }
+    }
+
+    func testTypedCommandMappingAcrossNativeEditors() {
+        for kind in [FileKind.markdown, .mdx] {
+            for newline in ["\n", "\r", "\u{2028}", "\u{2029}"] {
+                XCTAssertEqual(MarkdownEditCommand(typedText: newline, fileKind: kind), .insertNewline(fileKind: kind))
+            }
+            XCTAssertEqual(MarkdownEditCommand(typedText: "\t", fileKind: kind), .insertTab(backwards: false))
+            XCTAssertEqual(MarkdownEditCommand(typedText: "\u{19}", fileKind: kind), .insertTab(backwards: true))
+            for input in ["*", "_", "`", "(", "[", "{", "\"", ")", "]", "}"] {
+                XCTAssertEqual(MarkdownEditCommand(typedText: input, fileKind: kind), .type(input, fileKind: kind))
+            }
+            for angle in ["<", ">"] {
+                XCTAssertEqual(MarkdownEditCommand(typedText: angle, fileKind: kind),
+                               kind == .mdx ? .type(angle, fileKind: kind) : nil)
+            }
+        }
+    }
+}
+
 final class MarkdownEditingTests: XCTestCase {
     func testListContinuationBehaviors() {
         assertEdit(

@@ -1,5 +1,4 @@
 import AppKit
-import MarkdownCore
 import SwiftUI
 
 /// AppKit-backed Search query field.
@@ -45,13 +44,11 @@ struct WorkspaceSearchQueryField: NSViewRepresentable {
         field.delegate = context.coordinator
         field.isEditable = isEnabled
         field.isSelectable = true
-        context.coordinator.field = field
         return field
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.text = $text
-        context.coordinator.field = field
         context.coordinator.onMoveDownToResults = onMoveDownToResults
         context.coordinator.onEscapeToEditor = onEscapeToEditor
         context.coordinator.onFocusTraversal = onFocusTraversal
@@ -68,12 +65,10 @@ struct WorkspaceSearchQueryField: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        var text: Binding<String>
+    final class Coordinator: SourceTextFieldCoordinator {
         var onMoveDownToResults: (() -> Void)?
         var onEscapeToEditor: (() -> Void)?
         var onFocusTraversal: (() -> Void)?
-        weak var field: NSTextField?
 
         init(
             text: Binding<String>,
@@ -81,40 +76,10 @@ struct WorkspaceSearchQueryField: NSViewRepresentable {
             onEscapeToEditor: (() -> Void)?,
             onFocusTraversal: (() -> Void)?
         ) {
-            self.text = text
             self.onMoveDownToResults = onMoveDownToResults
             self.onEscapeToEditor = onEscapeToEditor
             self.onFocusTraversal = onFocusTraversal
-        }
-
-        /// Never overwrites the field while its editor has marked text: that would drop the
-        /// composition.
-        func applyExternalText(_ newText: String, to field: NSTextField) {
-            guard !Self.hasMarkedText(field) else { return }
-            if !ExactSourceText.matches(field.stringValue, newText) {
-                field.stringValue = newText
-            }
-        }
-
-        /// A composing value is not a query: it is published once committed.
-        func controlTextDidChange(_ obj: Notification) {
-            guard let field = obj.object as? NSTextField, !Self.hasMarkedText(field) else { return }
-            publish(field.stringValue)
-        }
-
-        func controlTextDidEndEditing(_ obj: Notification) {
-            guard let field = obj.object as? NSTextField else { return }
-            publish(field.stringValue)
-        }
-
-        private func publish(_ value: String) {
-            if !ExactSourceText.matches(text.wrappedValue, value) {
-                text.wrappedValue = value
-            }
-        }
-
-        private static func hasMarkedText(_ field: NSTextField) -> Bool {
-            (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
+            super.init(text: text)
         }
 
         func control(
