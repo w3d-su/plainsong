@@ -68,6 +68,8 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var scrollProxy: EditorScrollProxy?
     var commandProxy: EditorCommandProxy?
     let editingBehaviorGuard = EditingBehaviorGuard()
+    /// The run the next source edit from outside the editor may continue.
+    var sourceEditTypingRun: EditorSourceEditTypingRun?
     var writerAuthorizedTextMutationDepth = 0
     weak var writerAuthorizedTextView: STTextView?
     var completionWorkspace: CompletionWorkspace = .empty

@@ -100,6 +100,9 @@ struct EditorWorkspace: View {
         controller.onCheckboxToggled = { line, checked, version, session in
             appState.setTaskCheckbox(line: line, checked: checked, version: version, in: session)
         }
+        controller.onTextEdited = { [weak controller] edit, session in
+            appState.applyPreviewTextEdit(edit, in: session, window: controller?.hostWindow)
+        }
         controller.onLinkClicked = { href in
             appState.openPreviewLink(href)
         }

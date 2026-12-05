@@ -1,0 +1,81 @@
+import Foundation
+import MarkdownCore
+
+/// A source edit the preview planned: a UTF-16 range of the document's source, the text
+/// that range holds, and what replaces it.
+public struct PreviewTextEdit: Equatable, Sendable {
+    public let range: NSRange
+    public let expected: String
+    public let replacement: String
+
+    public init(range: NSRange, expected: String, replacement: String) {
+        self.range = range
+        self.expected = expected
+        self.replacement = replacement
+    }
+}
+
+/// What the controller keeps about the text edits made in its preview.
+struct PreviewTextEditState {
+    var chain = PreviewTextEditChain()
+    weak var document: DocumentSession?
+    /// The first render submitted for `document` since it was shown.
+    var firstRenderID = 0
+}
+
+#if os(macOS)
+    import AppKit
+
+    public extension PreviewController {
+        /// The window the preview is shown in. A text edit goes to the editor mounted there.
+        var hostWindow: NSWindow? {
+            webView.window
+        }
+    }
+#endif
+
+extension PreviewController {
+    /// Applies an edit the preview planned, or refuses it and renders the document again so
+    /// the preview shows the source it has. iOS presents no `DocumentSession` here, and no
+    /// edit is applied there.
+    func handleTextEdited(_ payload: TextEditedPayload, session: DocumentSession?, nextRenderID: Int) {
+        guard let session else { return }
+        let versionBefore = session.version
+        let refusal = textEdits.chain.admit(
+            payload,
+            documentVersion: versionBefore,
+            renderIDs: textEdits.firstRenderID ..< nextRenderID
+        )
+        if refusal == nil, let onTextEdited {
+            let edit = PreviewTextEdit(
+                range: NSRange(location: payload.offset, length: payload.length),
+                expected: payload.expected,
+                replacement: payload.replacement
+            )
+            if onTextEdited(edit, session), session.version > versionBefore {
+                textEdits.chain.recordApplied(version: session.version)
+                return
+            }
+        }
+        textEdits.chain.recordRefused()
+        // The render carries no edit's name, which tells the preview its edits stopped.
+        _ = submitRender(
+            DocumentTextChange(
+                text: session.text,
+                version: session.version,
+                fileKind: session.fileKind,
+                fileURL: session.fileURL
+            ),
+            session: session
+        )
+    }
+
+    /// The chain's name for a render of `version`, and the start of a new chain when the
+    /// render shows another document.
+    func textEditReference(forRender renderID: Int, version: Int, session: DocumentSession?) -> TextEditReference? {
+        if session !== textEdits.document {
+            textEdits = PreviewTextEditState(document: session, firstRenderID: renderID)
+        }
+        return session == nil ? nil : textEdits.chain.reference(forVersion: version)
+    }
+}
