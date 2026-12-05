@@ -1,8 +1,6 @@
-// SPIKE: preview text editing, Spike C (docs/preview-text-editing-design.md).
-//
-// The preview's side of the mapping in text-edit-spike.ts: which elements hold editable
-// text, and which of their text nodes carry it. Nothing imports this file outside the
-// spike, so it is not in the bundle.
+// Preview text editing (docs/preview-text-editing-design.md §2.3): which preview elements
+// hold editable text, and which of their text nodes carry it. The page does not import
+// this yet.
 
 /** A preview block that can hold editable text: its tag, its `data-line`, and its index
  * among the elements with that tag group and line. */

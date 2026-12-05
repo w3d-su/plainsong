@@ -13,9 +13,9 @@ import meetingNotes from "../../Fixtures/meeting-notes.md?raw";
 import perf100 from "../../Fixtures/perf-100kb.md?raw";
 import productPage from "../../Fixtures/product-page.mdx?raw";
 import releaseChecklist from "../../Fixtures/release-checklist.md?raw";
+import large1mb from "../../Fixtures/large-1mb.md?raw";
 import type { PreviewFileKind } from "../src/bridge";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
-import { type BlockTextModel, type TextEditPlan, modelForBlock, parseSource, planTextEdit } from "../src/text-edit-spike";
 import {
   type BlockKey,
   blockForKey,
@@ -23,12 +23,21 @@ import {
   candidateBlocks,
   domOwnText,
   editableBlockFor,
-} from "../src/text-edit-spike-dom";
+} from "../src/text-edit-dom";
+import { type BlockTextModel, type TextEditPlan, modelForBlock, planTextEdit } from "../src/text-edit-plan";
+import {
+  type SourceRegion,
+  collectRuns,
+  documentScope,
+  parseSource,
+  scopeForBlock,
+} from "../src/text-edit-source";
 
-// SPIKE evidence for docs/preview-text-editing-design.md (Spike C). The oracle is the real
-// pipeline: an accepted plan is rendered again and must show exactly the planned text.
+// docs/preview-text-editing-design.md, gate PT1. The oracle is the shipped pipeline: an
+// accepted plan is rendered again from the edited document, the edited block must show
+// exactly the planned text, and every other block must show what it did.
 
-// The package has no Node types; only the sweep below reads the environment.
+// The package has no Node types; the sweep and the timing read the environment.
 declare const process: { env: Record<string, string | undefined> };
 
 async function preview(kind: PreviewFileKind, source: string): Promise<HTMLElement> {
@@ -37,33 +46,41 @@ async function preview(kind: PreviewFileKind, source: string): Promise<HTMLEleme
   return root;
 }
 
+function whole(source: string): SourceRegion {
+  return { source, offset: 0, line: 1 };
+}
+
 interface Block {
   key: BlockKey;
   model: BlockTextModel;
 }
 
-/** The model of the `index`-th block that shows `text`. */
-async function block(kind: PreviewFileKind, source: string, text: string, index = 0): Promise<Block> {
+/** The model of the first block that shows `text`, planned against its own scope. */
+async function block(kind: PreviewFileKind, source: string, text: string): Promise<Block> {
   const root = await preview(kind, source);
-  const element = candidateBlocks(root).filter((candidate) => domOwnText(candidate) === text)[index];
+  const element = candidateBlocks(root).find((candidate) => domOwnText(candidate) === text);
   expect(element, `no block shows ${JSON.stringify(text)}`).toBeDefined();
-  const key = blockKey(root, element)!;
-  const model = modelForBlock(kind, source, key, text);
+  const key = blockKey(root, element!)!;
+  const scope = scopeForBlock(kind, whole(source), key);
+  const model = scope && modelForBlock(scope, key, text);
   expect(model, `block ${JSON.stringify(text)} has no model`).toBeDefined();
   return { key, model: model! };
+}
+
+function applied(source: string, plan: Extract<TextEditPlan, { kind: "edit" }>): string {
+  return source.slice(0, plan.offset) + plan.replacement + source.slice(plan.offset + plan.length);
 }
 
 function ownTexts(root: Element): string[] {
   return candidateBlocks(root).map((element) => `${element.tagName}:${domOwnText(element)}`);
 }
 
-/** Renders the planned source and fails unless only the edited block's text changed, to
+/** Renders the edited document and fails unless only the edited block's text changed, to
  * the planned text. */
 async function expectRendersAsPlanned(kind: PreviewFileKind, before: string, key: BlockKey, plan: TextEditPlan): Promise<void> {
   if (plan.kind !== "edit") throw new Error(`not an edit: ${JSON.stringify(plan)}`);
-  expect(plan.source).toBe(before.slice(0, plan.offset) + plan.replacement + before.slice(plan.offset + plan.length));
   const previous = await preview(kind, before);
-  const next = await preview(kind, plan.source);
+  const next = await preview(kind, applied(before, plan));
   const edited = blockForKey(next, key)!;
   expect(domOwnText(edited)).toBe(plan.model.text);
   const expected = ownTexts(previous);
@@ -71,14 +88,32 @@ async function expectRendersAsPlanned(kind: PreviewFileKind, before: string, key
   expect(ownTexts(next)).toEqual(expected);
 }
 
-async function edit(kind: PreviewFileKind, source: string, text: string, target: string, caret: number, preferredRun?: number) {
-  const { key, model } = await block(kind, source, text);
-  const plan = planTextEdit(model, target, caret, preferredRun);
-  if (plan.kind === "edit") await expectRendersAsPlanned(kind, source, key, plan);
-  return plan;
+/** What a plan decides, without the model it carries. */
+function decision(plan: TextEditPlan) {
+  return plan.kind === "edit"
+    ? { kind: plan.kind, offset: plan.offset, length: plan.length, replacement: plan.replacement, pending: plan.pending }
+    : plan.kind === "pending" ? plan : { kind: plan.kind };
 }
 
-describe("preview text edit spike: source mapping", () => {
+/** Fails unless planning against the whole document decides what `plan` did. */
+function expectDocumentAgrees(kind: PreviewFileKind, source: string, block: Block, target: string, caret: number, plan: TextEditPlan, preferredRun?: number) {
+  const reference = modelForBlock(documentScope(kind, source), block.key, block.model.text);
+  expect(reference, "the document has a model where the scope has one").toBeDefined();
+  expect(decision(planTextEdit(reference!, target, caret, preferredRun))).toEqual(decision(plan));
+}
+
+/** Plans the change in the block that shows `text`, and checks an edit against the
+ * pipeline and against planning with the whole document. `source` is the edited document. */
+async function edit(kind: PreviewFileKind, source: string, text: string, target: string, caret: number, preferredRun?: number) {
+  const found = await block(kind, source, text);
+  const plan = planTextEdit(found.model, target, caret, preferredRun);
+  expectDocumentAgrees(kind, source, found, target, caret, plan, preferredRun);
+  if (plan.kind !== "edit") return plan;
+  await expectRendersAsPlanned(kind, source, found.key, plan);
+  return { ...plan, source: applied(source, plan) };
+}
+
+describe("preview text edit planning", () => {
   it("inserts and deletes inside a paragraph", async () => {
     expect(await edit("md", "Hello world\n", "Hello world", "HelloX world", 6))
       .toMatchObject({ kind: "edit", offset: 5, length: 0, replacement: "X", source: "HelloX world\n" });
@@ -129,7 +164,7 @@ describe("preview text edit spike: source mapping", () => {
     const first = await block("md", "Hello\n", "Hello");
     expect(planTextEdit(first.model, "Hello ", 6)).toEqual({ kind: "pending", pending: 1 });
     const typed = planTextEdit(first.model, "Hello w", 7);
-    expect(typed).toMatchObject({ kind: "edit", source: "Hello w\n", pending: 0 });
+    expect(typed).toMatchObject({ kind: "edit", offset: 5, length: 0, replacement: " w", pending: 0 });
     await expectRendersAsPlanned("md", "Hello\n", first.key, typed);
 
     // Deleting the word leaves its space pending rather than in the source.
@@ -152,10 +187,10 @@ describe("preview text edit spike: source mapping", () => {
     expect(await edit("md", "mail a@b.\n", "mail a@b.", "mail a@b.c", 10)).toMatchObject({ kind: "edit", source: "mail a@b.c\n" });
   });
 
-  it("refuses what the first version does not edit", async () => {
-    // A line ending.
+  it("refuses what it does not plan", async () => {
+    // A line ending: Return is planned on its own.
     expect(await edit("md", "ab\n", "ab", "a\nb", 2)).toMatchObject({ kind: "rejected" });
-    // The last character of a run.
+    // All the text of a formatted span.
     expect(await edit("md", "a **b** c\n", "a b c", "a  c", 2)).toMatchObject({ kind: "rejected" });
     // A change across formatting.
     expect(await edit("md", "a **b** c\n", "a b c", "aX c", 2)).toMatchObject({ kind: "rejected" });
@@ -171,6 +206,67 @@ describe("preview text edit spike: source mapping", () => {
     expect(editableBlockFor(root, paragraph.querySelector("code")!.firstChild!)).toBeUndefined();
     expect(editableBlockFor(root, paragraph.firstChild!)).toBe(paragraph);
     expect(await edit("md", "a `code` b\n", "a  b", "a  bX", 5)).toMatchObject({ kind: "edit", source: "a `code` bX\n" });
+  });
+});
+
+
+describe("preview text edit scope", () => {
+  it("is the lines of the top-level block around the edited block", async () => {
+    const source = "Intro\n\n  - one\n  - two **b**\n\nTail\n";
+    const root = await preview("md", source);
+    const item = candidateBlocks(root).find((element) => domOwnText(element) === "two b")!;
+    const scope = scopeForBlock("md", whole(source), blockKey(root, item)!)!;
+    // The list keeps the indentation of its first marker, or its second item would nest.
+    expect(scope).toMatchObject({ source: "  - one\n  - two **b**", offset: 7, line: 3, definitions: "" });
+    expect(await edit("md", source, "two b", "two bX", 6, 1)).toMatchObject({ source: "Intro\n\n  - one\n  - two **bX**\n\nTail\n" });
+  });
+
+  it("counts offsets and lines from the region's place in the document", async () => {
+    const before = "# Title\n\nFirst 臺灣\n\n";
+    const region: SourceRegion = { source: "Second\n\nThird *x*\n", offset: before.length, line: 5 };
+    const document = before + region.source;
+    const root = await preview("md", document);
+    const key = blockKey(root, candidateBlocks(root).find((element) => domOwnText(element) === "Third x")!)!;
+    expect(key.line).toBe(7);
+    const scope = scopeForBlock("md", region, key)!;
+    expect(scope).toMatchObject({ source: "Third *x*", offset: document.indexOf("Third"), line: 7 });
+    const plan = planTextEdit(modelForBlock(scope, key, "Third x")!, "Third x!", 8, 1);
+    expect(plan).toMatchObject({ kind: "edit", offset: document.indexOf("x") + 1, length: 0, replacement: "!" });
+    await expectRendersAsPlanned("md", document, key, plan);
+  });
+
+  it("carries the definitions that decide what a typed reference is", async () => {
+    const source = [
+      "[Ref]: https://e.com", "", "see [ref", "",
+      // A definition in a block quote, over two lines, and one with an escaped bracket.
+      "> [other]:", ">   /o", "", "and [other", "", "[a\\]b]: /ab", "", "or [a\\]b", "",
+      "more[^n", "", "[^n]: A note", "    in two lines.", "",
+    ].join("\n");
+    const first = await block("md", source, "see [ref");
+    expect(first.model.scope).toMatchObject({
+      source: "see [ref",
+      definitions: "[ref]: x\n\n[other]: x\n\n[a\\]b]: x\n\n[^n]: x",
+    });
+    // With the definition, `[ref]` would be a link to it; without, it is text as typed.
+    expect(await edit("md", source, "see [ref", "see [ref]", 9)).toMatchObject({ kind: "edit", replacement: "\\]" });
+    expect(await edit("md", "see [ref\n", "see [ref", "see [ref]", 9)).toMatchObject({ kind: "edit", replacement: "]" });
+    expect(await edit("md", source, "and [other", "and [other]", 11)).toMatchObject({ kind: "edit", replacement: "\\]" });
+    expect(await edit("md", source, "or [a]b", "or [a]b]", 8)).toMatchObject({ kind: "edit", replacement: "\\]" });
+    expect(await edit("md", source, "more[^n", "more[^n]", 8)).toMatchObject({ kind: "edit", replacement: "\\]" });
+  });
+
+  it("has no model for a block that shows a reference", async () => {
+    const source = "[ref]: https://e.com\n\nsee [ref] now\n";
+    const root = await preview("md", source);
+    const paragraph = root.querySelector("p")!;
+    expect(domOwnText(paragraph)).toBe("see ref now");
+    const key = blockKey(root, paragraph)!;
+    expect(modelForBlock(scopeForBlock("md", whole(source), key)!, key, "see ref now")).toBeUndefined();
+  });
+
+  it("is undefined for a block the region does not have", () => {
+    expect(scopeForBlock("md", whole("text\n"), { tag: "p", line: 3, ordinal: 0 })).toBeUndefined();
+    expect(scopeForBlock("mdx", whole("a {\n"), { tag: "p", line: 1, ordinal: 0 })).toBeUndefined();
   });
 });
 
@@ -201,12 +297,13 @@ async function modelledBlocks(kind: PreviewFileKind, source: string) {
   const tree = parseSource(kind, source);
   const models = elements.map((element) => {
     const key = blockKey(root, element)!;
-    return { key, model: modelForBlock(kind, source, key, domOwnText(element), tree) };
+    const scope = scopeForBlock(kind, whole(source), key, tree);
+    return { key, model: scope && modelForBlock(scope, key, domOwnText(element)) };
   });
-  return { root, elements, models };
+  return { elements, models };
 }
 
-describe("preview text edit spike: fixtures", () => {
+describe("preview text edit planning: fixtures", () => {
   // Blocks with text of their own (paragraphs, headings, list items, table cells) that get
   // a model, and the characters of that text that map to a source range. Code, math and
   // MDX placeholders are not a block's own text.
@@ -230,11 +327,11 @@ describe("preview text edit spike: fixtures", () => {
     expect(rows).toMatchSnapshot();
   }, 120_000);
 
-  // PLAINSONG_TEXT_EDIT_SPIKE_SAMPLES=<n> PLAINSONG_TEXT_EDIT_SPIKE_REPORT=<file> runs a
+  // PLAINSONG_TEXT_EDIT_SWEEP_SAMPLES=<n> PLAINSONG_TEXT_EDIT_SWEEP_REPORT=<file> runs a
   // larger sample and writes its counts, rejections and unmodelled blocks to the file.
-  it("renders every accepted random edit as planned", async () => {
-    const sweep = process.env.PLAINSONG_TEXT_EDIT_SPIKE_REPORT;
-    const samples = sweep ? Number(process.env.PLAINSONG_TEXT_EDIT_SPIKE_SAMPLES ?? 60) : 6;
+  it("renders every accepted random edit as planned, and plans it as the whole document does", async () => {
+    const sweep = process.env.PLAINSONG_TEXT_EDIT_SWEEP_REPORT;
+    const samples = sweep ? Number(process.env.PLAINSONG_TEXT_EDIT_SWEEP_SAMPLES ?? 60) : 6;
     const insertions = ["x", "臺", "*", "_", "`", "[", "]", "<", "$", "|", "{", "&", "#", " ", "~", "!", "\\"];
     const totals: Record<string, string> = {};
     const notes: string[] = [];
@@ -244,11 +341,12 @@ describe("preview text edit spike: fixtures", () => {
       for (const [index, entry] of models.entries()) {
         if (!entry.model) notes.push(`${name}: no model for <${elements[index].tagName.toLowerCase()}> ${JSON.stringify(domOwnText(elements[index]))}`);
       }
-      const usable = models.filter((entry): entry is { key: BlockKey; model: BlockTextModel } => entry.model !== undefined);
+      const usable = models.filter((entry): entry is Block => entry.model !== undefined);
       const random = generator(name.length * 7919);
       const counts = { edit: 0, pending: 0, rejected: 0 };
       for (let sample = 0; sample < samples && usable.length > 0; sample++) {
-        const { key, model } = usable[Math.floor(random() * usable.length)];
+        const found = usable[Math.floor(random() * usable.length)];
+        const { key, model } = found;
         const offset = Math.floor(random() * (model.text.length + 1));
         const targets = insertions.map((inserted) => ({
           target: model.text.slice(0, offset) + inserted + model.text.slice(offset),
@@ -258,6 +356,7 @@ describe("preview text edit spike: fixtures", () => {
         for (const { target, caret } of targets) {
           const plan = planTextEdit(model, target, caret);
           counts[plan.kind] += 1;
+          expectDocumentAgrees(kind, source, found, target, caret, plan);
           if (plan.kind === "edit") await expectRendersAsPlanned(kind, source, key, plan);
           if (plan.kind === "rejected") notes.push(`${name}: rejected ${JSON.stringify(model.text)} -> ${JSON.stringify(target)}`);
         }
@@ -266,34 +365,56 @@ describe("preview text edit spike: fixtures", () => {
     }
     if (sweep) {
       const { writeFileSync } = (await import("node:fs" as string)) as { writeFileSync(path: string, data: string): void };
-      writeFileSync(sweep, `${JSON.stringify({ samples, totals, notes, timing: await planTiming() }, null, 2)}\n`);
+      writeFileSync(sweep, `${JSON.stringify({ samples, totals, notes }, null, 2)}\n`);
     } else {
       expect(totals).toMatchSnapshot();
     }
   }, 900_000);
-});
 
-/** Median milliseconds to plan one typed character, by how much source the plan parses:
- * the 100 KB fixture as the spike does, and a paragraph of it alone as a block-scoped
- * verification would. */
-async function planTiming(): Promise<Record<string, number>> {
-  const median = (values: number[]) => [...values].sort((left, right) => left - right)[Math.floor(values.length / 2)];
-  const measure = async (source: string) => {
-    const { models } = await modelledBlocks("md", source);
-    const { model } = models.find((entry) => (entry.model?.text.length ?? 0) > 80) as { model: BlockTextModel };
+  // PT1: planning one typed character takes under 2 ms in the 1 MiB fixture. The region is
+  // one section of it, as a segment of the rendered document is. The time is a JSDOM
+  // number on whatever else the machine is doing, so it fails the test only off CI, as the
+  // Swift budgets do.
+  it("plans a typed character in the 1 MiB fixture within the budget", () => {
+    const start = large1mb.indexOf("## Section 00400\n");
+    const end = large1mb.indexOf("## Section 00401\n");
+    expect(start).toBeGreaterThan(300_000);
+    const region: SourceRegion = {
+      source: large1mb.slice(start, end),
+      offset: start,
+      line: large1mb.slice(0, start).split("\n").length,
+    };
+    const tree = parseSource("md", region.source);
+    const paragraph = (tree.children ?? []).find((node) => node.type === "paragraph")!;
+    const key: BlockKey = { tag: "p", line: region.line + paragraph.position!.start.line - 1, ordinal: 0 };
+    let text = "";
+    collectRuns(paragraph, (node) => {
+      text += node.value ?? "";
+    });
+    let model = modelForBlock(scopeForBlock("md", region, key, tree)!, key, text)!;
+    expect(model.text.length).toBeGreaterThan(80);
+
+    let document = large1mb;
     const durations: number[] = [];
-    for (let run = 0; run < 15; run++) {
-      const offset = 20 + run;
+    for (let typed = 0; typed < 40; typed++) {
+      const offset = 20 + typed;
       const started = performance.now();
       const plan = planTextEdit(model, `${model.text.slice(0, offset)}x${model.text.slice(offset)}`, offset + 1);
       durations.push(performance.now() - started);
-      expect(plan.kind).toBe("edit");
+      if (plan.kind !== "edit") throw new Error(`not an edit: ${JSON.stringify(plan)}`);
+      document = applied(document, plan);
+      model = plan.model;
     }
-    return Math.round(median(durations) * 100) / 100;
-  };
-  const paragraph = perf100.split("\n\n").find((block) => block.length > 200 && !block.startsWith("#") && !block.includes("```"))!;
-  return { "perf-100kb.md": await measure(perf100), "one paragraph": await measure(`${paragraph}\n`) };
-}
+    // The edits are ranges of the document, not of the region.
+    expect(document.length).toBe(large1mb.length + 40);
+    expect(document.slice(model.scope.offset, model.scope.offset + model.scope.source.length)).toBe(model.scope.source);
+    // The first plans warm the parser.
+    const settled = durations.slice(10).sort((left, right) => left - right);
+    const median = settled[Math.floor(settled.length / 2)];
+    console.log(`TEXT EDIT PLAN large-1mb.md median ${median.toFixed(3)} ms, slowest ${settled[settled.length - 1].toFixed(3)} ms`);
+    if (!process.env.CI) expect(median).toBeLessThan(2);
+  });
+});
 
 /** mulberry32: the samples are the same on every run. */
 function generator(seed: number): () => number {
