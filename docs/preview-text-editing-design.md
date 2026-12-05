@@ -437,6 +437,23 @@ Settings control. With the switch off the page behaves as before.
 Not in this PR: the actual-Zhuyin harness (PT4), which is the next one. The marked text in
 the hosted test comes from `NSTextInputClient` calls, as in the spike.
 
+### PT5 and PT7 record — 2026-12-06
+
+- **PT5.** While text editing is on, `PreviewWebHostView` returns an undo manager of its
+  own from `undoManager`, so what WebKit registers for a composition enters no stack that
+  is used, and it implements `undo:`, `redo:` and their validation, sending them to the
+  editor's undo manager (`EditorSourceEditDispatcher.undoManager(ofEditorIn:)`). With
+  editing off the view takes no part. `PreviewTextEditUndoRoutingTests` sends the actions
+  from the focused web view through the responder chain; the hosted App test does the
+  same in the production window, where a typed run is undone and redone as one step.
+  Open in PT5: a real ⌘Z key press (WebKit sees the key before the menu does), and what
+  the page does after the undo. The render of an undo is not one of the chain's, so the
+  editing session ends and the caret has to be placed again.
+- **PT7.** The preview takes the scroll owner token before each of its edits is written
+  (`EditorPreviewScrollCoordinator.previewWillEditText`), so a viewport change the write
+  causes in the editor is not sent back to the preview. This clause has no test of its
+  own yet, and whether the editor follows is D4: it does not.
+
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).

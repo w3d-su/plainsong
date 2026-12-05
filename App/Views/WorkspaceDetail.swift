@@ -101,7 +101,13 @@ struct EditorWorkspace: View {
             appState.setTaskCheckbox(line: line, checked: checked, version: version, in: session)
         }
         controller.onTextEdited = { [weak controller] edit, session in
-            appState.applyPreviewTextEdit(edit, in: session, window: controller?.hostWindow)
+            // The write can move the editor's viewport; that must not scroll the preview
+            // someone is typing in.
+            scrollCoordinator.previewWillEditText()
+            return appState.applyPreviewTextEdit(edit, in: session, window: controller?.hostWindow)
+        }
+        controller.textEditUndoManagerProvider = { [weak controller] in
+            controller?.hostWindow.flatMap(EditorSourceEditDispatcher.undoManager(ofEditorIn:))
         }
         controller.onLinkClicked = { href in
             appState.openPreviewLink(href)

@@ -11,16 +11,61 @@ import SwiftUI
         }
 
         public func makeNSView(context _: Context) -> PreviewWebHostView {
-            PreviewWebHostView(webView: controller.webView)
+            let view = PreviewWebHostView(webView: controller.webView)
+            view.undoRouting = controller
+            return view
         }
 
         public func updateNSView(_ nsView: PreviewWebHostView, context _: Context) {
             nsView.attach(webView: controller.webView)
+            nsView.undoRouting = controller
         }
+    }
+
+    /// Where undo asked for in the preview goes while its text can be edited
+    /// (`docs/preview-text-editing-design.md` §2.8).
+    @MainActor
+    protocol PreviewUndoRouting: AnyObject {
+        /// The undo stack source edits are steps of, or nil while text editing is off.
+        var textEditUndoManager: UndoManager? { get }
     }
 
     public final class PreviewWebHostView: NSView {
         private weak var hostedWebView: WKWebView?
+        weak var undoRouting: (any PreviewUndoRouting)?
+        /// What WebKit registers for a composition it applied. Nothing undoes from it: the
+        /// source would not change with the page.
+        private let webKitUndoSink = UndoManager()
+
+        private var routedUndoManager: UndoManager? {
+            undoRouting?.textEditUndoManager
+        }
+
+        /// `WKWebView` takes its undo manager from the responder chain.
+        override public var undoManager: UndoManager? {
+            guard routedUndoManager != nil else { return super.undoManager }
+            webKitUndoSink.removeAllActions()
+            return webKitUndoSink
+        }
+
+        /// The web view does not respond to `undo:`, so the action reaches this view before
+        /// the window, whose own undo stack has none of the source's steps.
+        override public func responds(to selector: Selector!) -> Bool {
+            if selector == #selector(undo(_:)) || selector == #selector(redo(_:)) {
+                return routedUndoManager != nil
+            }
+            return super.responds(to: selector)
+        }
+
+        @objc func undo(_: Any?) {
+            guard let manager = routedUndoManager, manager.canUndo else { return }
+            manager.undo()
+        }
+
+        @objc func redo(_: Any?) {
+            guard let manager = routedUndoManager, manager.canRedo else { return }
+            manager.redo()
+        }
 
         init(webView: WKWebView) {
             super.init(frame: .zero)
@@ -56,6 +101,16 @@ import SwiftUI
         override public func layout() {
             super.layout()
             hostedWebView?.frame = bounds
+        }
+    }
+
+    extension PreviewWebHostView: NSUserInterfaceValidations {
+        public func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+            guard let manager = routedUndoManager else { return false }
+            let isUndo = item.action == #selector(undo(_:))
+            guard isUndo || item.action == #selector(redo(_:)) else { return false }
+            (item as? NSMenuItem)?.title = isUndo ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
+            return isUndo ? manager.canUndo : manager.canRedo
         }
     }
 

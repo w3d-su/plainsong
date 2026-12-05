@@ -50,6 +50,33 @@ extension EditorFindHostedGateTests {
         XCTAssertFalse(editor.undoManager?.canUndo == true)
     }
 
+    /// Undo asked for while the preview has the focus reaches the editor's stack
+    /// (gate PT5), through the responder chain the Edit menu uses.
+    func testUndoAndRedoFromTheFocusedPreviewUndoSourceEdits() async throws {
+        let hosted = try await makePreviewTextEditHost()
+        let (controller, session) = (hosted.controller, hosted.session)
+        let source = session.text
+        let insertion = (source as NSString).range(of: "Hello").upperBound
+        controller.setTextEditingEnabled(true)
+        XCTAssertTrue(hosted.window.makeFirstResponder(controller.webView))
+
+        let base = try await settledRender(of: controller, session: session)
+        for (index, character) in ["a", "b"].enumerated() {
+            controller.receive(.textEdited(TextEditedPayload(
+                renderID: base.renderID, version: base.version, sequence: index + 1,
+                offset: insertion + index, length: 0, replacement: character, expected: ""
+            )))
+        }
+        XCTAssertEqual(session.text, "# Title\n\nHelloab\n")
+
+        let undo = Selector(("undo:"))
+        XCTAssertEqual(hosted.window.firstResponder?.tryToPerform(undo, with: nil), true)
+        XCTAssertEqual(session.text, source, "The typed run is undone as one step")
+        XCTAssertEqual(hosted.window.firstResponder?.tryToPerform(Selector(("redo:")), with: nil), true)
+        XCTAssertEqual(session.text, "# Title\n\nHelloab\n")
+        XCTAssertTrue(hosted.window.firstResponder === controller.webView)
+    }
+
     /// The range must hold what the preview expects, and an edit planned on one document
     /// does not reach the next one shown.
     func testPreviewTextEditsAreRefusedForAnotherRangeOrDocument() async throws {

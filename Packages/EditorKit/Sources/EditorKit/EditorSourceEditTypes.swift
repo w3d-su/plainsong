@@ -100,4 +100,10 @@ public enum EditorSourceEditDispatcher {
             in: textView
         ))
     }
+
+    /// The undo manager of the editor mounted in `window`: the stack source edits are
+    /// steps of. Undo asked for while the preview has the focus goes to it.
+    public static func undoManager(ofEditorIn window: NSWindow) -> UndoManager? {
+        EditorReplaceCommandDispatcher.installedEditor(in: window)?.undoManager
+    }
 }
