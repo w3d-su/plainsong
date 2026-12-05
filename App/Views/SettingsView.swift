@@ -44,6 +44,19 @@ private struct GeneralSettingsPane: View {
     var body: some View {
         Form {
             Section {
+                Picker("Appearance", selection: Binding(
+                    get: { preferences.appAppearance },
+                    set: { preferences.setAppAppearance($0) }
+                )) {
+                    ForEach(AppAppearance.allCases) { appearance in
+                        Text(appearance.displayName).tag(appearance)
+                    }
+                }
+            } footer: {
+                SettingsFooter("Light and Dark override macOS in every Plainsong window.")
+            }
+
+            Section {
                 LabeledContent("Default folder") {
                     HStack(spacing: 8) {
                         if let folderURL = preferences.defaultFolderURL {
@@ -152,18 +165,20 @@ private struct UpdateSettingsSection: View {
     }
 }
 
-/// Disabled builds keep the tuned height. The updates section sizes to its
-/// footer instead of a fixed 420pt frame that can clip the new copy.
+/// Disabled builds keep the tuned height. With updates the pane sizes to its content,
+/// at least 420pt. `fixedSize` goes outside the minimum frame: inside it, the Settings
+/// window took the frame's 420pt while the form stayed taller, so the updates footer
+/// was cut off with no scroll bar.
 private struct GeneralSettingsHeight: ViewModifier {
     var fitsContent: Bool
 
     func body(content: Content) -> some View {
         if fitsContent {
             content
-                .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 420, alignment: .top)
+                .fixedSize(horizontal: false, vertical: true)
         } else {
-            content.frame(height: 214)
+            content.frame(height: 304)
         }
     }
 }
@@ -265,6 +280,8 @@ private struct PreviewSettingsPane: View {
                         Text(theme.displayName).tag(theme)
                     }
                 }
+            } footer: {
+                SettingsFooter("Automatic follows the appearance chosen in General.")
             }
 
             Section {
@@ -279,7 +296,7 @@ private struct PreviewSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 196)
+        .frame(height: 214)
     }
 }
 

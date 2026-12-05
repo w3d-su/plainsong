@@ -8,7 +8,9 @@ extension IOSUIDocumentStore {
         switch event {
         case .externalChange:
             guard !entry.hasUnresolvedVersions else { return }
-            if entry.isClosing || entry.portClosed {
+            if entry.session == nil {
+                entry.hasDeferredExternalChange = true
+            } else if entry.isClosing || entry.portClosed {
                 // A notice does not authorize a read concurrent with provider close.
                 // Keep an independent barrier until close or its retained entry reads it.
                 entry.hasDeferredExternalChange = true
@@ -20,9 +22,16 @@ extension IOSUIDocumentStore {
         case .deleted:
             fenceUnavailable(entry, .access(.notFound))
         case let .writePermissionChanged(writable):
-            guard entry.allowsProviderWrite != writable else { return }
+            let changed = entry.allowsProviderWrite != writable
             entry.allowsProviderWrite = writable
-            guard entry.session != nil, !entry.fenced else { return }
+            if entry.session == nil {
+                entry.deferredOpeningWritableNotice = writable
+            }
+            if writable, entry.isUntouchedOpeningSnapshot {
+                if entry.externalToken == nil { startExternalRead(entry) }
+                return
+            }
+            guard changed, entry.session != nil, !entry.fenced else { return }
             if writable {
                 // Check external bytes before admitting another write.
                 handleFileEvent(.externalChange, entry: entry)
@@ -53,7 +62,10 @@ extension IOSUIDocumentStore {
         entry.explicitReloadOperationID = nil
     }
 
-    func fenceUnavailable(_ entry: IOSDocumentEntry, _ reason: IOSDocumentFailure) {
+    func fenceUnavailable(_ entry: IOSDocumentEntry, _ reason: IOSDocumentFailure,
+                          openingReadbackFailed: Bool = false)
+    {
+        entry.openingReadbackFailed = openingReadbackFailed
         if reason != .conflict { entry.cloudResolution?.cancel() }
         invalidateReloadProposals(entry)
         entry.fenced = true
@@ -80,30 +92,40 @@ extension IOSUIDocumentStore {
         let location = entry.location
         let lease = entry.lease
         let operationID = UUID()
+        weak var weakEntry = entry
         let task = Task { @MainActor in
-            defer { entry.externalReadTasks[token] = nil }
+            defer { weakEntry?.externalReadTasks[token] = nil }
             do {
                 // An already-issued provider write must finish before its own notice is read.
-                await entry.queue.drain()
-                guard entry.externalToken == token,
-                      self.guardCurrentAuthority(entry, generation: generation)
-                else { return }
+                if let entry = weakEntry {
+                    await entry.queue.drain()
+                }
+                let shouldRead = {
+                    guard let entry = weakEntry else { return false }
+                    return entry.externalToken == token
+                        && self.guardCurrentAuthority(entry, generation: generation)
+                }()
+                guard shouldRead else { return }
                 let read = try await self.coordinatedAccess.read(
                     location,
                     lease: lease,
                     operationID: operationID,
                     maximumByteCount: self.maximumExternalBytes
                 )
-                await self.completeExternalRead(
-                    entry: entry,
-                    token: token,
-                    capturedVersion: capturedVersion,
-                    generation: generation,
-                    identity: identity,
-                    read: read
-                )
+                if let entry = weakEntry {
+                    await self.completeExternalRead(
+                        entry: entry,
+                        token: token,
+                        capturedVersion: capturedVersion,
+                        generation: generation,
+                        identity: identity,
+                        read: read
+                    )
+                }
             } catch {
-                await self.failExternalRead(entry: entry, token: token, error: error)
+                if let entry = weakEntry {
+                    await self.failExternalRead(entry: entry, token: token, error: error)
+                }
             }
         }
         entry.externalReadTasks[token] = task
@@ -122,6 +144,14 @@ extension IOSUIDocumentStore {
         guard let externalText = IOSDocumentTextCodec.decode(read.data) else {
             await failExternalRead(entry: entry, token: token, error: IOSDocumentFailure.access(.unsupportedType))
             return
+        }
+        entry.awaitsOpeningVerification = false
+        if entry.isUntouchedOpeningSnapshot {
+            // A fresh read verified the original open. Keep the read token as a write
+            // barrier until these bytes match the session or the editor installs them.
+            entry.openingReadbackFailed = false
+            entry.fenced = false
+            entry.allowsProviderWrite = entry.filePort.canWrite
         }
         if matchesSelfWrite(entry, externalText) {
             finishExternalObservation(entry, token: token)
@@ -176,6 +206,17 @@ extension IOSUIDocumentStore {
               guardCurrentAuthority(entry, generation: entry.accessGeneration)
         else { return }
         let failure = (mapped(error) as? IOSDocumentFailure) ?? .unavailable
+        if failure.provesMissingFile {
+            // No file is a deletion, whatever the presenter has reported so far.
+            entry.openingReadbackFailed = false
+        } else if entry.awaitsOpeningVerification, !entry.fenced,
+                  entry.session?.version == 0, entry.session?.isDirty == false
+        {
+            // The open's own verification failed: like a failed opening readback, the snapshot
+            // stays untouched unless the session changed or a provider fence superseded it.
+            entry.openingReadbackFailed = true
+        }
+        entry.awaitsOpeningVerification = false
         // Unknown external bytes are not permission to resume overwriting the original.
         invalidateReloadProposals(entry)
         entry.fenced = true
@@ -234,6 +275,8 @@ extension IOSUIDocumentStore {
             entry.lastPersistedText = proposal.text
             entry.pendingProposal = nil
             entry.explicitReloadOperationID = nil
+            entry.openingReadbackFailed = false
+            entry.allowsProviderWrite = entry.filePort.canWrite
             entry.fenced = false
             refreshWritableState(entry)
             emitSnapshot(entry)

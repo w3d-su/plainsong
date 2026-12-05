@@ -1,5 +1,7 @@
 # 08 — 格式工具列、Frontmatter、尋找與單次取代
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力需求
 
 建立 iOS 寫作工具，重用 MarkdownCore 的格式、Frontmatter、literal Find 與單次 Replace 規劃；所有來源修改經已授權的 editor executor。首版沒有 workspace search、regex、Replace All 或 WYSIWYG。

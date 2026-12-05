@@ -1,5 +1,6 @@
 import Foundation
 import MarkdownCore
+import WorkspaceKit
 
 @MainActor
 extension AppState {
@@ -41,8 +42,15 @@ extension AppState {
                 else {
                     return
                 }
+                let prepared = await PreparedAutosave.prepare(for: session)
+                guard !Task.isCancelled, shownSession === session else { return }
                 autosaveTask = nil
-                autosaveIfNeeded()
+                guard session.isDirty, canAutosave(session: session) else { return }
+                do {
+                    try save(session: session, preparedAutosave: prepared)
+                } catch {
+                    present(error, title: "Autosave Failed")
+                }
             } catch {
                 return
             }
@@ -85,18 +93,20 @@ extension AppState {
             }
             // The scheduling window may have closed. The session outlives it in the registry,
             // so a surviving façade saves it.
-            guard let facade = self ?? KeyWindowRouter.shared.home(for: registry),
-                  let session,
+            guard let session,
                   !Task.isCancelled,
                   registry.sessionAutosaveTasks[sessionIdentity]?.token == token
             else {
                 return
             }
 
+            let prepared = await PreparedAutosave.prepare(for: session)
+            guard !Task.isCancelled, registry.sessionAutosaveTasks[sessionIdentity]?.token == token else { return }
             registry.sessionAutosaveTasks[sessionIdentity] = nil
-            guard session.isDirty, facade.canAutosave(session: session) else { return }
+            guard let facade = self ?? KeyWindowRouter.shared.home(for: registry),
+                  session.isDirty, facade.canAutosave(session: session) else { return }
             do {
-                try facade.save(session: session)
+                try facade.save(session: session, preparedAutosave: prepared)
             } catch {
                 facade.present(error, title: "Autosave Failed", for: session)
             }
@@ -119,24 +129,6 @@ extension AppState {
         let sessionIdentity = ObjectIdentifier(session)
         sessionAutosaveTasks[sessionIdentity]?.task.cancel()
         sessionAutosaveTasks[sessionIdentity] = nil
-    }
-
-    /// Synchronous by design: a background write can race an explicit ⌘S or a
-    /// terminate flush and land *older* content last. The write happens after 1 s of
-    /// idle, so it is off the typing hot path; a proper serialized background writer
-    /// can come with M3's file coordination if profiling ever shows this hitch.
-    private func autosaveIfNeeded() {
-        // The anchored writer now checks cooperative cancellation throughout the
-        // operation. Remove the handle before `save` cancels any pending autosave so
-        // the currently firing task does not cancel itself and abort its own write.
-        autosaveTask = nil
-        guard shownSession.isDirty, canAutosaveCurrentDocument else { return }
-
-        do {
-            try saveCurrentDocument()
-        } catch {
-            present(error, title: "Autosave Failed")
-        }
     }
 
     private var canAutosaveCurrentDocument: Bool {
@@ -174,6 +166,28 @@ extension AppState {
         registry.connectedWindows.contains { window in
             window.saveBlockingPromptURLs.contains { exactFileURLSpellingMatches($0, url) }
         }
+    }
+}
+
+@MainActor
+struct PreparedAutosave {
+    private let sessionIdentity: ObjectIdentifier
+    private let version: Int
+    private let content: WorkspacePreparedMarkdownSave
+
+    static func prepare(for session: DocumentSession) async -> Self? {
+        let text = session.text
+        guard session.isDirty, text.utf8.count >= 512 * 1024 else { return nil }
+        let saved = session.savedText
+        let version = session.version
+        let content = await Task.detached(priority: .utility) {
+            WorkspacePreparedMarkdownSave(text: text, previousText: saved)
+        }.value
+        return Self(sessionIdentity: ObjectIdentifier(session), version: version, content: content)
+    }
+
+    func content(for session: DocumentSession) -> WorkspacePreparedMarkdownSave? {
+        sessionIdentity == ObjectIdentifier(session) && version == session.version ? content : nil
     }
 }
 

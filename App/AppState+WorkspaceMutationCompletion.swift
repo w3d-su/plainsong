@@ -133,10 +133,32 @@ extension AppState {
             workspaceTrashCleanupNotices.append(notice)
             KeyWindowRouter.shared.routeNotice(notice.id, owner: self)
         }
+        let stagingDirectory = WorkspaceAnchoredItemTrasher.stagingDirectory(
+            containing: location
+        ) ?? location
         present(
-            WorkspaceMutationError.trashStagingCleanupRequired(location.fileURL),
+            WorkspaceMutationError.trashStagingCleanupRequired(stagingDirectory.fileURL),
             title: "Trash Cleanup Needs Attention",
             for: shownSession
         )
+    }
+
+    /// Drops the cleanup notices for a staging folder that recovery has since removed.
+    func forgetWorkspaceTrashCleanupNotices(
+        stagedAt stagedLocation: WorkspaceFileSystemLocation
+    ) {
+        let removedDirectory = WorkspaceAnchoredItemTrasher.stagingDirectory(
+            containing: stagedLocation
+        ) ?? stagedLocation
+        let forgotten = workspaceTrashCleanupNotices.filter { notice in
+            (WorkspaceAnchoredItemTrasher.stagingDirectory(containing: notice.stagingLocation)
+                ?? notice.stagingLocation) == removedDirectory
+        }
+        guard !forgotten.isEmpty else { return }
+        let forgottenIDs = Set(forgotten.map(\.id))
+        workspaceTrashCleanupNotices.removeAll { forgottenIDs.contains($0.id) }
+        for id in forgottenIDs {
+            KeyWindowRouter.shared.forgetNotice(id)
+        }
     }
 }

@@ -1,0 +1,8 @@
+{
+  "deployment": "c0247b82e836ba0cc9a6ce4db8d3aaa4060171ae",
+  "arm": "E",
+  "overlays": {"agent.md": "AGENTS.md", "docs/release-performance.md": "docs/release-performance.md", "project-reference.md": "project-reference.md"},
+  "additional_docs": ["docs/ios/performance-probe.md", "docs/perf-log.md", "docs/perf/2026-12-01-daily-interaction-latency.md", "docs/perf/2026-11-18-large-file-open.md"],
+  "design": "Final deployment acceptance after the review required a binding architecture and collaboration pointer and restored the per-PR typing veto. Hold the release task, models, broker, grader, scoring and workload probes fixed. Make the referenced full project policy available to all three fresh workers. Withhold the machine-readable answer. Preserve all scores, the original A/B/C decision and the separate D result. Commit and push before calling workers. This verifies release-task performance of the revised root, not the outcome of an architecture or collaboration task.",
+  "decision": "Same prospective acceptance rule as D: three valid artifacts, median at least 10/12 and at least two perfect automatic results. If it misses, report the miss and retain the binding requirements. Do not reroll."
+}

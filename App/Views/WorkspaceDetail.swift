@@ -208,7 +208,7 @@ private struct PreviewPane: View {
         }
         .onAppear {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
-            controller.setTheme(appState.preferences.previewTheme.rawValue)
+            controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             controller.render(session.currentTextChange, for: session)
@@ -221,15 +221,15 @@ private struct PreviewPane: View {
             controller.setPresentedDocumentIdentifier(identity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
-        .onChange(of: appState.preferences.previewTheme) { _, theme in
-            controller.setTheme(theme.rawValue)
+        .onChange(of: appState.preferences.livePreviewTheme) { _, theme in
+            controller.setTheme(theme)
         }
         .onChange(of: appState.preferences.allowsRemoteImages) { _, allowsRemoteImages in
             controller.setAllowsRemoteImages(allowsRemoteImages)
         }
         .task(id: ObjectIdentifier(session)) {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
-            controller.setTheme(appState.preferences.previewTheme.rawValue)
+            controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             await controller.observe(session)

@@ -599,22 +599,34 @@ terminal interval and commit a now-invalid relative image path or abandon cleanu
 
 Trash first rejects any affected dirty session or pending editor source before invoking the
 recycler. Before staging, App durably records a pending phase with the exact source-parent
-bookmark plus literal leaf, a mandatory expected-item bookmark, the root staging location, and
+bookmark plus literal leaf, a mandatory expected-item bookmark, the staged entry location, and
 the affected text/session bundle. WorkspaceKit then creates and verifies a Core Foundation
-file-reference URL for the exact selected identity, moves the exact selected lexical entry to a
-unique hidden root-level staging leaf, and fences autosave, observation, writer-to-disk, and image
-side effects for every affected session. The recycler receives the retained file reference through
-`FileManager.trashItem`, not a reconstructed mutable staging-path URL. Controlled tests prove that
+file-reference URL for the exact selected identity, creates a unique hidden root-level staging
+directory (`.plainsong-trash-<uuid>`, exclusive `mkdirat` through the retained root descriptor,
+identity captured and root synced), moves the exact selected lexical entry into it under its own
+literal leaf name, and fences autosave, observation, writer-to-disk, and image side effects for
+every affected session. The recycler names the Trash entry after that leaf, so the item reaches
+the Trash under its own name rather than a hidden staging name
+(`docs/decisions/2026-12-02-trash-staging-keeps-item-name.md`). The recycler receives the
+retained file reference through `FileManager.trashItem`, not a reconstructed mutable
+staging-path URL. Controlled tests prove that
 the reference continues to resolve the original object when the lexical staging path is replaced.
 The Foundation handoff is nevertheless opaque and Darwin exposes no expected-inode Trash syscall,
 so the final reference-resolution-to-namespace-mutation interval remains a platform residual rather
 than an identity-atomic guarantee. Completion is postflight-validated against the reported Trash
 result, source, and staging namespace. Before App/session cleanup, the returned Trash location must
 produce a bookmark that resolves to the exact expected identity and the journal advances to
-committed. Check Again re-resolves every parent/item/reported bookmark on each attempt;
+committed. `~/.Trash` permits lookup but refuses listing to the sandboxed App, so exact
+inspection there compares the entry's stored name (`getattrlistat` `ATTR_CMN_NAME`) instead of
+listing the Trash (`docs/decisions/2026-12-02-trash-proof-without-listing.md`). Check Again re-resolves every parent/item/reported bookmark on each attempt;
 present-but-unresolved locator data blocks release instead of falling back to a display URL. A
 failed or unproven handoff retains the exact staged recovery when known; an unexpected identity is
-never moved by an unsafe automatic reverse rename.
+never moved by an unsafe automatic reverse rename. Once the staged slot is proven empty, the
+staging directory is removed only while it is still the captured directory, and `rmdir` never
+removes a directory that gained an entry; a directory that cannot be removed is reported as Trash
+cleanup. After `mkdirat`, the identity capture and the cleanup ignore the Trash task's
+cancellation; an entry that cannot be identified as a directory then is never removed and is
+reported.
 
 The Trash fence does not block native editor publication. Input accepted while the asynchronous
 recycler is in flight stays in its existing `DocumentSession`. After a proven Trash commit,
@@ -657,8 +669,13 @@ while the root staging entry is proven clear; an item located outside, at retain
 behind an unresolved bookmark remains fenced. A relocation may restore the source
 authority or transactionally commit the proven destination across session cache, retirement,
 bindings, LRU, prompts, observation, writer activation, and image authority. Trash may restore a
-proven staging identity to the source or finish a proven recycler destination. Ambiguous
-source/destination pairs stay quarantined; “Keep Editor Copy” first persists exact editor source,
+proven staging identity to the source or finish a proven recycler destination. The restore uses
+the staging directory's own retained authority, captured with the identity and canonical place the
+workspace root's no-follow walk reaches, and then removes the emptied directory (never the source's
+parent, even when that is an earlier leftover staging folder); a journal from before
+2026-12-02 staged the entry at the root-level name itself and restores from the root
+unchanged. Ambiguous source/destination pairs stay quarantined; “Keep Editor Copy” first
+persists exact editor source,
 then converts only that session into detached missing-file recovery.
 
 Operation and text recovery are stored outside the workspace under Application Support as
@@ -840,7 +857,9 @@ directions without short-circuiting sibling sessions, an image namespace
 lease held through validation plus Markdown commit or cleanup, and Trash-in-flight typing observed
 past the production minimum autosave delay,
 file-reference
-Trash with a replaced staging path, retained failed-handoff recovery, multi-owner App relocation,
+Trash with a replaced staging path, the item's own name in a listing-refusing Trash, exclusive
+staging-directory creation and removal, restore from a staging directory, retained failed-handoff
+recovery, multi-owner App relocation,
 dirty and pending-source Trash refusal, input accepted during Trash, global operation/text
 recovery, multi-session fallback and newest-wins promotion, remove/reinstall fallback retention,
 reported Trash bookmark proof, corrupt-store global fencing and byte-preserving quarantine,

@@ -7,7 +7,7 @@
 > Experimental WYSIWYG mode.
 
 Created 2026-07-02 as planning follow-up after PR #51 (Experimental WYSIWYG dogfood polish)
-merged. See `agent.md` §13, `docs/wysiwyg-design.md`, and checklist §C.5/§E.
+merged. See `project-reference.md` §13, `docs/wysiwyg-design.md`, and checklist §C.5/§E.
 
 ## 1. Scope
 
@@ -52,7 +52,7 @@ Each gate needs a named test (or recorded manual evidence) before it is checked.
   `EditorTheme`); no synthetic characters are inserted (no attachments, no U+FFFC).
   Evidence: `WYSIWYGLinkFoldingGateTests.testL2FoldedLinkUsesThemeStylingWithoutSyntheticCharacters`.
 - [x] Pointer policy decided and recorded: plain click places the caret and reveals (Typora
-  behavior, per agent.md §17.12); a modifier (⌘-click) opening the URL is optional and, if
+  behavior, per `project-reference.md` §17.12); a modifier (⌘-click) opening the URL is optional and, if
   added, must not navigate the editor away or mutate source.
   Evidence: `agent.md` Decision Log 2026-07-06; v1 has no ⌘-click URL opening.
 

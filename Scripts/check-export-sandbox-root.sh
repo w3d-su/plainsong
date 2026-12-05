@@ -4,14 +4,26 @@
 set -euo pipefail
 repository="$(cd "$(dirname "$0")/.." && pwd)"
 package="$repository/Packages/WorkspaceKit"
-swift test --package-path "$package" --filter ExportArtifactWriterTests
-build_path="$(swift build --package-path "$package" --show-bin-path)"
+if [[ "${SHARED_PACKAGE_BUILD:-}" == 1 ]]; then
+    if [[ "${1:-}" != --use-tested-workspacekit ]]; then
+        python3 "$repository/Scripts/ci/package-workspace.py" test WorkspaceKit ExportArtifactWriterTests
+    fi
+    derived="${PACKAGE_TEST_OUTPUT:-$repository/build/ci-packages}/DerivedData"
+    scratch="$derived/SourcePackages"
+    build_path="$derived/Build/Products/Debug"
+else
+    if [[ "${1:-}" != --use-tested-workspacekit ]]; then
+        swift test --package-path "$package" --filter ExportArtifactWriterTests
+    fi
+    scratch="$package/.build"
+    build_path="$(swift build --package-path "$package" --show-bin-path)"
+fi
 probe_build="$(mktemp -d "${TMPDIR:-/tmp}/plainsong-export-sandbox-probe.XXXXXX")"
 trap 'rm -rf "$probe_build"' EXIT
 bundle="$probe_build/PlainsongExportRootProbe.app"
 mkdir -p "$bundle/Contents/MacOS"
 objects=()
-for module in WorkspaceKit WorkspaceCore MarkdownCore Yams CYaml; do
+for module in WorkspaceKit WorkspaceCore MarkdownCore SourceTextBuffers Yams CYaml; do
     if [[ -f "$build_path/$module.o" ]]; then
         objects+=("$build_path/$module.o")
     else
@@ -26,7 +38,8 @@ for module in WorkspaceKit WorkspaceCore MarkdownCore Yams CYaml; do
     fi
 done
 swiftc -I "$build_path" -I "$build_path/Modules" \
-    -I "$package/.build/checkouts/Yams/Sources/CYaml/include" \
+    -I "$repository/Packages/MarkdownCore/Sources/SourceTextBuffers/include" \
+    -I "$scratch/checkouts/Yams/Sources/CYaml/include" \
     "$repository/App/AppState+ExportAppPrivateRoot.swift" \
     "$repository/Scripts/export-sandbox-root-probe/ExportSandboxRootProbe.swift" \
     "${objects[@]}" -o "$bundle/Contents/MacOS/PlainsongExportRootProbe"

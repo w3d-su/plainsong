@@ -1,5 +1,5 @@
 # Plainsong Xcode project manifest (XcodeGen).
-# The .xcodeproj is GENERATED — edit this file, then run `make generate` (agent.md §15).
+# Generate the Xcode project with `make generate`.
 name: Plainsong
 options:
   bundleIdPrefix: app.plainsong

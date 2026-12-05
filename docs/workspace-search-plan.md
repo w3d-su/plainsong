@@ -1,5 +1,7 @@
 # Phase 3 Workspace Search Plan
 
+[TextSearch.swift](../Packages/MarkdownCore/Sources/MarkdownCore/TextSearch.swift) defines the current search types.
+
 > **Status: COMPLETE (2026-10-24). Every §7 Definition of Done box is checked.** WS1-WS4 landed
 > in PR #72 through #93 (literal matcher, WorkspaceKit orchestration, Files/Search sidebar, exact
 > navigation, active-search refresh, the WS4A XCUITest and the WS4B performance gates), and the
@@ -28,7 +30,7 @@
 > WS2 alone was package and AppState orchestration only (not user-facing). WS3 owns sidebar
 > chrome, navigation integration, and user-visible search.
 
-Created 2026-07-10. This is a Phase 3 candidate from `agent.md` section 14. It does not
+Created 2026-07-10. This is a Phase 3 candidate from `project-reference.md` section 14. It does not
 change the accepted M0-M5 or Experimental WYSIWYG status.
 
 ## 1. Outcome
@@ -134,7 +136,7 @@ coalesced progress, and one terminal event. More precisely, a successful request
 events. Invalid requests produce one validation event. Cancellation is silent and may
 produce only a prefix of the valid-request bound.
 
-## 3. Current Repository Constraints
+## 3. Workspace search constraints
 
 - `WorkspaceDirectoryScanner.snapshot(root:)` scans off the main actor, classifies
   workspace entries, and checks cancellation during enumeration. AppState retains the raw
@@ -988,7 +990,7 @@ either win or fail closed without replay. Bare non-empty UI text that never ran 
   The 2026-09-18 pass recorded the click→selection/scroll and off-main reader/matcher gates.
   The 2026-10-24 close-out records the serialized `make test` with `PlainsongUITests`, the
   owner's physical ⇧⌘F confirmation and re-run, and the hidden-sidebar ⇧⌘F behavior in the
-  Decision Log (`docs/decisions/2026-10-24-*.md`), the matrix, R20, and `agent.md` §5.
+  Decision Log (`docs/decisions/2026-10-24-*.md`), the matrix, R20, and `project-reference.md` §5.
 
 ## 6. CI Validation Matrix
 

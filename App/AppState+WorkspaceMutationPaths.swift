@@ -178,7 +178,7 @@ enum WorkspaceMutationError: LocalizedError {
         case .unavailableWorkspaceDirectory:
             "The selected workspace folder is no longer available. Refresh and try again."
         case let .trashStagingCleanupRequired(url):
-            "The item reached Trash, but Plainsong could not remove staging folder \(url.lastPathComponent)."
+            "Plainsong could not remove its hidden staging folder \(url.lastPathComponent) from the workspace."
         case let .unexpectedDestination(url):
             "The file operation completed at an unexpected location: \(url.path)."
         case let .operationFailed(failure, url):

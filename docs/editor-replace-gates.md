@@ -117,7 +117,7 @@
 > Check a gate only with named-test or owner-recorded evidence in the same
 > implementation commit.
 
-Created 2026-07-29 as the current-document Replace gate set. See `agent.md`
+Created 2026-07-29 as the current-document Replace gate set. See `project-reference.md`
 §6.1 (STTextView abstraction), §6.4 (shortcuts), §12 (performance), §13
 (WYSIWYG source canonicality), §17 (layering / collaboration), the 2026-07-27
 in-document Find Decision Log rows, `docs/editor-find-gates.md`, and
@@ -161,7 +161,7 @@ second search language or bypassing document authority:
 | Existing programmatic replacements use native `STTextView.insertText`, which re-enters the coordinator and publishes source. Multiple low-level inserts can share one activation, but each still publishes. | Source inspection does not prove that a 10,000-match batch is one coherent undo/publication. R0 must compare candidate batch mechanisms. |
 | Writer activation currently fences active/deferred external-resolution work, but it does not by itself cover every unresolved external prompt or `indeterminateSessionWrites` quarantine that blocks save/autosave. | Writer activation is necessary but not sufficient for Replace. App must provide a replacement-specific, commit-time authorization decision in addition to the WS3B preflight (R7). |
 | The existing Find bar owns an AppKit query field, case/whole-word controls, counter, next/previous, and App-owned key-window focus receipts. | Replace extends that bar and its focus domain. It does not introduce a global panel or reuse workspace-search focus tokens. |
-| `⌥⌘F` is already the locked Format Table shortcut (`agent.md` §6.4). | v1 adds no global Replace shortcut and does not steal `⌥⌘F`. |
+| `⌥⌘F` is already the locked Format Table shortcut (`project-reference.md` §6.4). | v1 adds no global Replace shortcut and does not steal `⌥⌘F`. |
 | The in-flight Find follow-up owns highlight-all, XCUITest, and the Find latency budget. | Replace implementation PRs wait for it to merge and extend its production surfaces rather than racing or duplicating them. |
 
 ## 3. Fixed engine, authority, and scope decisions
@@ -269,11 +269,11 @@ This gate covers the currently installed Markdown/MDX document only.
 No file enumeration, dirty-overlay fan-out, filesystem transaction, or
 multi-document undo is introduced here.
 
-App/ and MarkdownCore/ must not import STTextView types (`agent.md` §6.1).
+App/ and MarkdownCore/ must not import STTextView types (`project-reference.md` §6.1).
 Regex remains a separate gate because the current engine is literal-only and
 not synchronously cancel-safe for pathological regex work.
 
-## 4. Layering (`agent.md` §17 is law)
+## 4. Layering
 
 ```text
 App

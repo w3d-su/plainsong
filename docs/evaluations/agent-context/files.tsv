@@ -1,0 +1,962 @@
+path	bytes	role	baseline_blob
+.github/workflows/ci.yml	20913	executable rule	7613a77fa6d46855e03f34d81b9e03ec0fc2f5d8
+.github/workflows/codeql-swift.yml	2074	executable rule	99f9c0c658f9dbc166921bfed68fb51c054d528f
+.github/workflows/codeql.yml	2005	executable rule	179c25a3b649d611c3c18f3b9727c8c31f1536a8
+.github/workflows/ios.yml	3846	executable rule	5c90b22db6265958f30c945b2202fd2013e597af
+.github/workflows/publish-appcast.yml	3720	executable rule	a61b78d5b806eaa590be3178691b2d83bbab9f6f
+.github/workflows/release.yml	6868	executable rule	61e653f2ddc95aaebedce249b711b5c41bd34f99
+.gitignore	652	executable rule	717c25483fae98b023f77870df4da90f753515ee
+.swiftformat	885	executable rule	8c91632db1b551b82de79e4629144fa145ded28d
+.swiftlint.yml	485	executable rule	d595a205b91e6fbd0da2efa31f98cd84ce960804
+CLAUDE.md	10	instruction	70fdf1b540c63db5d8f896fe2cffea84b64e671f
+Fixtures/broken-frontmatter.md	154	fixture	2e233b5f63a2c9bbe08505647bcdb3e3a6161ec4
+Fixtures/changelog-entry.mdx	745	fixture	c4199a35d6107f499b0e995d60dc2cb2eec2ab85
+Fixtures/export-e0-markdown.md	278	fixture	7e5c2d75aaf0e46ff5f3df69684a67c970282774
+Fixtures/export-e0-mdx.mdx	248	fixture	c606f4fc781158a55c8d2bd327abc00bafdc11d2
+Fixtures/export-f-heavy.md	10545	fixture	d88b9a95d79e0a9311c4a28a9744138f5b303850
+Fixtures/export-f-markdown.md	464	fixture	41264a22ad1e69e54fcb44d76edc9721c06c7831
+Fixtures/export-f-mdx.mdx	526	fixture	f565dbc87b49df74c449650e4267f162982f919b
+Fixtures/kitchen-sink.md	3429	fixture	cd8ecee7597b46d4ed11ad83336cd26f0839b051
+Fixtures/kitchen-sink.mdx	2834	fixture	bb432fa5dc40c466650a0d75e6ba0fa99e8c2cab
+Fixtures/large-1mb.md	1048962	fixture	218653848952f14d8b98491568f81c9828984794
+Fixtures/math-dense-100kb.md	100155	fixture	d414a9030ebbec5e66d5aaa07addf293d8f87bf1
+Fixtures/math-edge-cases.md	421	fixture	89593118ca8a5653fe1ec9ad384b764067612ee5
+Fixtures/math.md	572	fixture	c3b824e7bcc63d4c11aea9f36cb5cc48ce5f6d9e
+Fixtures/mdx-syntax-error.mdx	608	fixture	f711986a7ecf0ddc956fa5c1aa3b5633cbf0609c
+Fixtures/meeting-notes.md	988	fixture	d710afbd10be00f92989b859494e182a9fdf6406
+Fixtures/perf-100kb.md	91486	fixture	999aa84dff6362f96de8d1359c26e52969a25f21
+Fixtures/perf-500kb.md	501935	fixture	7f63e721e90fd1047542decbfdbff9de8f0465e3
+Fixtures/product-page.mdx	999	fixture	ddf923ba61f87d60c2f23843d4eebb3b017dc8ae
+Fixtures/release-checklist.md	884	fixture	c6734fe87b57473177b22633fcfa32cfd3870196
+IOSAcceptanceTests/Package.swift	1137	executable rule	534b3d487ce826f8e7e61005e7693e30a4098daa
+IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt	3949	fixture	8c19618dba45fc6f36d4aa8c90e4458ec50319e6
+IOSAcceptanceTests/Resources/note.md	29	fixture	5f8e9d17047858e01e700da9a40e3f6ce34492b1
+LICENSE	35149	legal	f288702d2fa16d3cdf0035b15a9fcbc552cd88e7
+Makefile	14869	executable rule	4e0fd9e538b28b867cc37898395137abe826f088
+Packages/EditorKit/Package.swift	888	executable rule	d1024189aa2b79cc44fd4ea4972dace342a85914
+Packages/EditorKitIOS/Package.swift	713	executable rule	ba509517283d287c91252cae001c9cdb610d9221
+Packages/MarkdownCore/Package.swift	752	executable rule	653c212095c604a409a6ec058c1000c89076fe1a
+Packages/PreviewKit/Package.swift	1111	executable rule	82e843349c0cb909ccaa8e54c7559ae8976461a3
+Packages/SyntaxKit/Package.swift	1731	executable rule	3587133873166017e1467a5e95eee4c37a74b3fc
+Packages/SyntaxKit/Sources/TreeSitterTSXFixed/LICENSE	1080	legal	aa9f858db5722d9576104726471b11cc0e31f131
+Packages/SyntaxKit/Sources/TreeSitterTSXFixed/VENDORED.md	668	reader documentation	dabac81073cbcd9f0b5917fdcd2511eb1c7ef571
+Packages/SyntaxKit/Sources/TreeSitterYAMLFixed/LICENSE	1105	legal	262eb4627a5a69362c210c270c304e2341591585
+Packages/WorkspaceCore/Package.swift	660	executable rule	ae4aeb178f6256356c317da2769526b6248fd1bc
+Packages/WorkspaceKit/Package.swift	759	executable rule	68c0ae591256a3b9bba08078b4647541375f17c8
+Packages/WorkspaceKitIOS/Package.swift	896	executable rule	c586cbe52eb085a087c64c22a96954c9f2b639cf
+Prototypes/iOSM0/Fixtures/m0.md	243	fixture	ab6573b79d4a5e3f9937e34e93cec9e02b111dac
+Prototypes/iOSM0/README.md	6755	specification	916241f932385a36240d579f2078233249271274
+README.md	9159	reader documentation	3c8ca1be7fce7dd8e9aa16f6b018fdb28163847d
+README.zh-Hant.md	9434	reader documentation	ec0265b175810fa59ee25aff46afdeb1257d5a01
+Scripts/check-editor-find-f2-retained-evidence.py	2300	executable rule	ddeaccb6487e10916e686d8ee41b50034c2a9dd9
+Scripts/check-editor-find-f2-tooling-inventory.py	5255	executable rule	8f2ea84a725f4e5caef616270809e6690087cec9
+Scripts/check-editor-find-f2-warning-phase.py	9047	executable rule	9e37adebeb830152e62fc44bf0b0d29c69ea54b9
+Scripts/check-export-sandbox-root.sh	2418	executable rule	5b40873e957f7455d39d07aa4bba7f4602c464d2
+Scripts/check-preview-webview-layering.py	20811	executable rule	b07c838256888b8380ccf484cf600e653b0b5179
+Scripts/check-shipped-update-configuration.sh	11122	executable rule	ac61561be59824dd8f922f58959d029e14c8f5ea
+Scripts/check-single-file-save-sandbox.sh	4517	executable rule	9c16ddcbbb47232be013e44f84009e6bfe476d81
+Scripts/check-sparkle-layering.sh	1828	executable rule	4bf33fd73d922043b426e6f88fc1959b481d478a
+Scripts/check-xctestrun-bundles.py	2051	executable rule	66107357409ae9823d071c18a6cb18a16b551095
+Scripts/ci/check-appcast-feed.py	3729	executable rule	337324d23ad6246764d5c1ae562f53f9ccb4a8f3
+Scripts/ci/check-workflow-pins.py	2865	executable rule	d69ae9bc41f53f311400b38c15f60e36885a06d3
+Scripts/ios/required-app-resources.txt	399	tool input	6da4e49f223942b95ed8d2fc6df605f441df9dc1
+Scripts/ios/required-named-tests.txt	24206	tool input	842df46c16dc249dd2673fe60c70eab4bf91e771
+Scripts/ios/required-preview-tests.txt	8758	tool input	cdfdf889115784b675b4f9302c2e51bed780e9bd
+Scripts/ios/required-test-resources.txt	316	tool input	a7f2cf1469cc05b14b0d972d7323fff8fcf50656
+Scripts/performance-required-resources.txt	960	tool input	a828475469f687c263c277c6dc9461a7349a88f5
+agent.md	93107	instruction	0d94e8e50d87cb73e353aec2128896492b70477d
+docs/acceptance-matrix.md	6433	specification	37d2eede9827aee61abf6052252cc165e9a6fac5
+docs/auto-update-plan.md	17668	specification	f05560a0c681f2a8415d67ca23f8a13ba96cc7a8
+docs/ci-failure-evidence-validation.md	14692	specification	be695db3a3a3af2cc3c2590c96f50c19c738b16d
+docs/codex-handoff.md	39779	agent handoff	1b01531e44603a8f695bb283d79dc54190780a95
+docs/custom-themes-design.md	10753	specification	1460e0e8aad7f2c0c94793b52a108c921c94c37a
+docs/decision-log.md	405697	decision record	2c4fb50d407c8c2f1d4ded4a36cb336c544cdf24
+docs/decisions/2026-10-08-ios-c0-contracts.md	2160	decision record	f0bdadb9ad743702af71cb5837c728c976cd1908
+docs/decisions/2026-10-08-ios-parallel-development.md	1193	decision record	01d97d62cfff6c146265b9c20bb0cc4418773b6f
+docs/decisions/2026-10-08-whole-source-assignment-resets-presentation.md	3292	decision record	23672397a3cc532d5ba84dade6d1089f7ee85bf9
+docs/decisions/2026-10-09-ios-extraction-inventories.md	1054	decision record	42819e48410596cfef628e1fa5999c2e6e76e7ec
+docs/decisions/2026-10-13-hardlink-syscall-observation.md	1241	decision record	83c5810b1fbe89e7d547011722dfb39e926205ba
+docs/decisions/2026-10-13-ios-review-aggregate-boundaries.md	1575	decision record	9afe6aa6666766b2c314830fd482d247ff737075
+docs/decisions/2026-10-13-ios-simulator-outcomes.md	1328	decision record	ebada7deb708ec00bc2775e0bf3b4588a4cff2ab
+docs/decisions/2026-10-16-ios-acceptance-host-and-provenance.md	1853	decision record	439acb70793403d46529c7b80b7d2b5405df9864
+docs/decisions/2026-10-16-ios-admission-issuance.md	1077	decision record	646f07b9e7dbeff0c55ebb582239a921414d1b1c
+docs/decisions/2026-10-16-ios-phase-a-single-writer.md	1241	decision record	219c0d65da7f6e9bbd633adf1de020b68ddbbbc3
+docs/decisions/2026-10-18-ios-preview-app-host.md	1316	decision record	c4a1da3fe19c1d957342564917a3e147526f06d4
+docs/decisions/2026-10-18-ios-preview-composition-prerequisite.md	1142	decision record	8e8c501413e42daa9b8041d79379efac807555b4
+docs/decisions/2026-10-18-single-file-save-item-replacement.md	2786	decision record	c4bec49a5f5854e0f2ee24d41f0facf690d4cda5
+docs/decisions/2026-10-20-decision-log-entries-are-files.md	1591	decision record	2ca7c52149a0e2a33b4f200e1f9a1efe18249e87
+docs/decisions/2026-10-20-docs-only-prs-skip-test-jobs.md	2371	decision record	d1a0c6eda0a19bd0aee00d105e79a4f617f23940
+docs/decisions/2026-10-20-scroll-sync-top-line-from-visible-edge.md	1663	decision record	ce922a64ad9ae4185206607c622b5afe1b114891
+docs/decisions/2026-10-21-editorkit-line-number-gutter.md	4459	decision record	4cffca0d03a11675163513aa1c22a2b8a1cb1387
+docs/decisions/2026-10-21-export-isolation-test-baseline.md	1659	decision record	f588b1daa485f3a8093bf38ff8a5a8016f2b8f5b
+docs/decisions/2026-10-21-ios-main-integration.md	2408	decision record	f12bca00aadc91cb7d988535615a85935b6d3d4b
+docs/decisions/2026-10-22-completion-and-inspector-refresh-reuse-unchanged-inputs.md	2272	decision record	3a4d6f70b8b961f7c0065734540b0c1b0dde9eb0
+docs/decisions/2026-10-22-edit-driven-search-refresh-waits-for-a-pause.md	2044	decision record	d3cf4c40650310c7c86f1eb7e5f0c5e14ba2d4fe
+docs/decisions/2026-10-22-h22-raw-logs-live-in-history.md	1641	decision record	be47261a2afae5df915f7ea4cfc0b94f7e8650fb
+docs/decisions/2026-10-22-ios-evidence-archive.md	1393	decision record	9fff65520825140912e3edf658a99cdc9225aa2b
+docs/decisions/2026-10-22-markdown-only-scan-skips-ignored-directories.md	2288	decision record	55be93973774b3a57e3cbdfd6227e2a2a780a41f
+docs/decisions/2026-10-22-mermaid-loads-on-first-diagram.md	2205	decision record	8d3d503c2dfd9a3d4ecabe1bdc39af626b6858a5
+docs/decisions/2026-10-22-one-markdown-fence-scanner.md	2926	decision record	1358e2791759e93d4b6d434e99a4264943b597be
+docs/decisions/2026-10-22-perf-log-entries-are-files.md	2503	decision record	08422548fd0279c124e30e1bce8047c865015d74
+docs/decisions/2026-10-22-preview-reanchor-without-pixel-drift.md	4346	decision record	52bf448c0e54f657fc3d581b93f4cb92c2ac2581
+docs/decisions/2026-10-22-preview-render-single-flight.md	4663	decision record	486e081e9e54be7f9781f0be7e743addb66cac70
+docs/decisions/2026-10-22-preview-webview-lifecycle.md	3222	decision record	f0cca86ee77f0a018b5af4589a6fbb3512d7428f
+docs/decisions/2026-10-22-release-strips-symbols-keeps-dsym.md	2229	decision record	c351c73a9daced2cd1b591e69d77029650f13c48
+docs/decisions/2026-10-22-revalidate-cache-trim-navigation.md	3884	decision record	53e821c302a6a30a57288b066bfed3d24b45b905
+docs/decisions/2026-10-22-save-hashes-once-and-isSaving-is-not-published.md	1643	decision record	b46b6b48259c752d0000b4d2cb31428da481c660
+docs/decisions/2026-10-23-ios-composition-review-fixes.md	2606	decision record	90efedd7d52636a6f9e30d60a00b8e16d3def6cd
+docs/decisions/2026-10-23-ios-conflict-save-copy-ui.md	3771	decision record	33a549c80a0e4596168137af6607777b76731a99
+docs/decisions/2026-10-23-ios-main-production-integration.md	1806	decision record	90c15e8f8b4f20b705197d7712dca7b4a558a997
+docs/decisions/2026-10-23-ios-production-document-composition.md	4174	decision record	e149e51758f05ddb0edaa74004585d9814367a1c
+docs/decisions/2026-10-23-ios-recent-access-ui.md	3224	decision record	19a0c4621762ff22c97905d765b31984e0a66fa7
+docs/decisions/2026-10-23-ios-recovery-list-and-new-file-restore.md	3930	decision record	976a7b7dd145086fe988809114df7ce87d22a74d
+docs/decisions/2026-10-23-preview-initial-readiness-watchdog.md	4427	decision record	90acbb415fdbda9c18f1fa10789fcdf05446537e
+docs/decisions/2026-10-24-preview-segmented-render.md	8926	decision record	265d2d9ffec58335f3714f1c3aadc5615fda1c93
+docs/decisions/2026-10-24-shortcut-reveals-hidden-sidebar.md	2400	decision record	a62b9a458912c2a3f8e2877a6720256009c0826e
+docs/decisions/2026-10-24-workspace-search-complete.md	2529	decision record	882f35cdd5ab54cf572f502e713cf3bbe150cf18
+docs/decisions/2026-10-24-wysiwyg-click-hit-tests-the-viewport.md	5868	decision record	1c1cd76fa61474fe4a97ae81d8528db814fc5cd9
+docs/decisions/2026-10-25-ios-conflict-copy-production-wiring.md	2192	decision record	1e2a7a59d4f923c7beb0666fdf3eb6db46c87bb6
+docs/decisions/2026-10-25-ios-disconnect-provider-deadline.md	1163	decision record	e1101a2c97f4ee5f4a30889f0d2f21f2a12faf77
+docs/decisions/2026-10-25-ios-grant-adoption-reentrancy.md	1485	decision record	a6f38934cc1492a0de929a86e4bd638f80e670fb
+docs/decisions/2026-10-25-ios-initial-preview-retry-scope.md	3087	decision record	17bcfd353de72d975bb4675b9dad857dcf3e7ee3
+docs/decisions/2026-10-25-ios-link-and-pending-file-review.md	1080	decision record	e280573bfa99575d8e784824d3724183fde0f74a
+docs/decisions/2026-10-25-ios-preview-wait-diagnostics.md	1237	decision record	0f4da28ea7766ad6a2e36c414addd0856e3db276
+docs/decisions/2026-10-25-ios-recent-metadata-and-destinations.md	1682	decision record	067f81d6d009e4e956c447bf9321d6d03305a7e1
+docs/decisions/2026-10-25-ios-recent-navigation-drain.md	2615	decision record	7bb34d2b43d3476e00ca06d8984bf2eec5656552
+docs/decisions/2026-10-25-ios-recents-production-presentation.md	2210	decision record	d60b1d3cff6bfdcac459fff1ac1cd317dc8262ed
+docs/decisions/2026-10-25-ios-recovery-review-failures-and-presentation.md	3519	decision record	bd91c7d516d8b402bd0eaa38f433db026adac103
+docs/decisions/2026-10-25-ios-save-writable-admission.md	2017	decision record	3a9219c2be872862a20d15a261006da3e9deb5af
+docs/decisions/2026-10-25-ios-unavailable-source-copy.md	2046	decision record	518cfc862c939a89ce63e20787cb277b24595fdf
+docs/decisions/2026-10-26-ios-recent-pending-file-retry.md	2481	decision record	94955544820a461228bef156cc20d950040c7c16
+docs/decisions/2026-10-26-ios-review-retry-and-close-delivery.md	1972	decision record	31d5a3ff7362c060306be4f6ab275ddf60d0607f
+docs/decisions/2026-10-26-pr221-reload-admission-and-candidate-staging.md	2992	decision record	cddcd00b8990a8a3172b41ddcdc3bf2b2a797ce1
+docs/decisions/2026-10-26-pr221-retained-close-and-rollback.md	2390	decision record	e3a1c98bb6b9411a0d3652122b9bb8ac788c0e92
+docs/decisions/2026-10-27-cache-trim-selection-test-baseline.md	1334	decision record	4a7830f361cbad30ffd73b2689b853767172eef0
+docs/decisions/2026-10-27-windows-b1-state-partition.md	5938	decision record	247ed94eabdf3edca41a7bf2bce024fbd4d40da1
+docs/decisions/2026-10-27-windows-b2-registry-enumeration.md	5149	decision record	f839b5dd54cbbb426e3d43237a4cca3cea501215
+docs/decisions/2026-10-28-ios-photo-picker-and-store-metadata.md	1658	decision record	b5e9a873b2064a364cd3c879101c020a51fcb84b
+docs/decisions/2026-10-28-windows-wd4-tabs-in-scope.md	1023	decision record	9988ed990b3e152e4e02ded6bbfa7ade984ba71c
+docs/decisions/2026-10-28-windows-wd9-per-window-layout-and-find.md	804	decision record	f4adbb47ecb708ce33185570e60be793008ba28d
+docs/decisions/2026-10-29-editor-custom-themes.md	4915	decision record	032cbcbe51cf24461163d49155fc759b1e808f7b
+docs/decisions/2026-10-29-ios-export-grant-authority.md	2454	decision record	dec32b4a8e3f3797549c0dd88aaaa0f597e4aa82
+docs/decisions/2026-10-29-ios-review-follow-up.md	2102	decision record	6f680cb59030b090ff1dbebbc70f12457cf0809c
+docs/decisions/2026-10-29-ios-review6-test-and-resource-gates.md	1804	decision record	11d47f6b073a1b024475df3ba7c31f5e26f53579
+docs/decisions/2026-10-29-ios-search-review3.md	2234	decision record	647e2f305edd74d412ed6dfff38b42552d3616eb
+docs/decisions/2026-10-29-remote-image-network-block.md	9528	decision record	7ebfbdc122360f5577d9e8d6656a3682a1e8ce3c
+docs/decisions/2026-10-29-sparkle-auto-update.md	7729	decision record	bbda7dab62af36b4c3608c4935c880b6a118d4d9
+docs/decisions/2026-10-29-svg-image-mode.md	4791	decision record	9edcd9b655541b6d8044739b7174f0e0dcd24791
+docs/decisions/2026-10-29-windows-c-facade-routing.md	5750	decision record	50f392b17552295caabd2e2c3bd916e9336e60cb
+docs/decisions/2026-10-29-windows-claimed-scene-attach-wait.md	2104	decision record	8dc217b36b965f5dfeca303604a68663beab4977
+docs/decisions/2026-10-29-windows-no-window-file-commands.md	1763	decision record	427bf8669156711618bb8717170d486abd64abe8
+docs/decisions/2026-10-29-windows-reopen-queue-retry.md	2075	decision record	b5aee3d1085e46acb4fd33953074c4781afda822
+docs/decisions/2026-10-29-windows-wd1-focus-existing-window.md	1085	decision record	5d410395b65ed5f710e460af17afbc822af16661
+docs/decisions/2026-10-29-windows-wd2-shared-root-context.md	1553	decision record	8468f53d8ef0a60a23ace489b8f6408c09178f14
+docs/decisions/2026-10-29-windows-wd3-command-n-stays-new-file.md	856	decision record	4dad451f30924424e3d349555f80515adf626359
+docs/decisions/2026-10-29-windows-wd6-global-lru-of-warm-and-installed.md	1336	decision record	d58b69dc69f175f06b3b647c04a44f985d886bd5
+docs/decisions/2026-10-29-windows-wd7-external-open-reuses-an-empty-window.md	1152	decision record	3b8d2502849f9aea45ed4f0c6ab1a87cf7363d97
+docs/decisions/2026-10-29-windows-wd8-hybrid-blocked-close.md	1261	decision record	10ff48de646ac4c359245e0a7924886f23b87a22
+docs/decisions/2026-10-30-windows-root-authority-retention.md	4435	decision record	8c7a8145d7d92b262cb73b5403e038414da3717b
+docs/decisions/2026-10-30-windows-shared-root-lifecycle.md	3201	decision record	5ad8e09170f65ae7dfa590db34eca850cf9df41c
+docs/decisions/2026-11-02-ci-one-hosted-build-and-main-runs.md	5104	decision record	b29ac9f22cc8f5067ad82fb65b91c206580692c8
+docs/decisions/2026-11-06-file-save-as-reuses-save-copy.md	2423	decision record	da60f97385ac68d46b54620bc5630291550671ad
+docs/decisions/2026-11-06-gpl-3.0-or-later-license.md	3701	decision record	bd7c08aa53858718787dd3c67a840311a97d64b0
+docs/decisions/2026-11-06-ios-document-lifecycle.md	1619	decision record	9326e73da4af7dca3c3f883a110060ad97577ebe
+docs/decisions/2026-11-06-refuse-saves-on-volumes-without-atomic-rename.md	5366	decision record	e7378063a4e22e90e68a13c3075e9737bd87dc3a
+docs/decisions/2026-11-06-save-keeps-file-metadata-and-umask-mode.md	3211	decision record	87db08d787a90f47528801b462d6663d6be98688
+docs/decisions/2026-11-06-transient-reads-and-clean-detached-documents.md	3282	decision record	d5d6a8c03c85a55ff2606931952de83caf1241ad
+docs/decisions/2026-11-06-watcher-maximum-delay-and-ignored-path-filter.md	2577	decision record	b5e52384c3a14e535a9405144b7170e9edfdeedd
+docs/decisions/2026-11-06-whole-word-segmentation-for-unspaced-scripts.md	2531	decision record	234e121d0f2479e727a1535d7b5f1a9cf3823938
+docs/decisions/2026-11-06-wysiwyg-line-end-fold-hanging-space.md	4203	decision record	a9fd2aaa3e5836a646e79f823f2ce2fbf96f1c5b
+docs/decisions/2026-11-06-wysiwyg-table-rendering.md	3528	decision record	7f0aed1a5bb6bfa74cb06f48f4751ee9510992ae
+docs/decisions/2026-11-10-auto-update-feed-secret-and-signed-feed.md	2803	decision record	62ab2dee07a5597731ea034043048d421d5a4033
+docs/decisions/2026-11-10-auto-update-u2-feed-pipeline.md	5641	decision record	b90efe24020d1c075e73e145962bacd53849f7fa
+docs/decisions/2026-11-10-auto-update-u2b-release-builds-update.md	1982	decision record	bab9629f765c957630e3c61f62d8cc87c5675d25
+docs/decisions/2026-11-10-codeql-advanced-setup-swift-weekly.md	2716	decision record	c3d164e88846169bab7bef27f3def232c8cea825
+docs/decisions/2026-11-10-release-1.0-scope.md	2361	decision record	1cedc5bfa70dc80f558636c2d2fb0d9a45ec8830
+docs/decisions/2026-11-11-hosted-fixtures-settle-fsevents-before-opening.md	4404	decision record	3d509827a15635d110275f0b9f253d6051ebaf3f
+docs/decisions/2026-11-11-release-1.0-scope-v3-wysiwyg.md	1694	decision record	8b655e14f7c7b15b6818f7ca51087769dd777477
+docs/decisions/2026-11-12-release-marketing-version-from-tag.md	4356	decision record	7548c75cc020fd07dc23c27844f7deed1ce51f0c
+docs/decisions/2026-11-13-ci-four-shards-and-serial-main.md	5893	decision record	7cb4beddc4e205f8cd41c9a80271601a3cfb4f60
+docs/decisions/2026-11-15-ci-packages-build-then-test-lanes.md	10293	decision record	2b6736fd5b4617b8b43e9b0ae711590c37ea814f
+docs/decisions/2026-11-15-ios-first-real-ui-walk-fixes.md	7065	decision record	da0741af73602ae9cc325c8d4486f6069849b404
+docs/decisions/2026-11-15-ios-performance-probe.md	3595	decision record	7e015c6f5fc78125e6a3055fe8cd01f0dda87217
+docs/decisions/2026-11-15-ios-preview-invalid-transition-is-a-masked-timeout.md	3749	decision record	1f7392faca0b9ae9c236dff9ca01f8b738103db7
+docs/decisions/2026-11-17-zhuyin-only-ime-testing.md	2409	decision record	c504a414115f4f02a76f2859f3d5330ff9887aa0
+docs/decisions/2026-11-18-ios-opening-readback-and-closed-writers.md	4255	decision record	e32c07ccd0f7b99bd55379fde83cd56942050e1f
+docs/decisions/2026-11-18-yaml-comment-scanner.md	880	decision record	d2fd3d3e0eb6ee019a2d81286a3dcfd90abff020
+docs/decisions/2026-11-20-swift-tools-6-language-mode-v5.md	1000	decision record	f81627fe30b23ae37f879669db55a26991ae6b8a
+docs/decisions/2026-11-21-pinned-build-inputs.md	2534	decision record	ec654721d52e12c2179e3d2cd0e43795e35d06c6
+docs/decisions/2026-11-21-swift6-clean-modules.md	1815	decision record	42aaa78ac2dd28f9833017aebac3d0280db07dee
+docs/decisions/2026-11-24-swift6-macos-app.md	1016	decision record	147d68f5c0fb5e777c0a06b0d8965bffacc5b0ab
+docs/decisions/2026-11-25-swift6-default-language-mode.md	1155	decision record	11fd61f68e6b84390e13bf8aeca7d8ff67a68a99
+docs/decisions/2026-11-28-export-e9-typing-owner-acceptance.md	1942	decision record	9bd717acdc8c5be4ea10067b0eb6f6f6c085051d
+docs/decisions/2026-11-28-frontmatter-fence-column-zero.md	2215	decision record	c7b8558856aa3599addeb617491e78133282db68
+docs/decisions/2026-11-28-preview-math-fragments.md	1788	decision record	973fdafa571f0e432edef05672bea375a8bde00d
+docs/decisions/2026-11-28-swiftformat-0.64.7.md	4541	decision record	3a726015b8f25f7ecff068457df6e1b6d318c5be
+docs/decisions/2026-11-29-export-refuses-volume-roots.md	3150	decision record	bed8c732ea9297b788222fc3c65bddc11336a994
+docs/decisions/2026-12-01-preview-markdown-dom.md	1622	decision record	e719edeade595517e3c6604b3fb4516acb66777b
+docs/decisions/2026-12-02-start-sparkle-after-first-workspace-window.md	2380	decision record	56d93e131d5a5609bd2f470e62ea627e108b1dc8
+docs/decisions/2026-12-02-trash-proof-without-listing.md	4990	decision record	40f0dcaae47d82c96c02db2328e7bdb1a0c7d500
+docs/decisions/2026-12-04-app-appearance-and-theme-menus.md	2494	decision record	ce365bf1dfc2e8e95a3759224b43663ad011c8f3
+docs/decisions/2026-12-04-prism-glass-theme.md	6562	decision record	481d840b951f4843c809637c1e965c7a86a7a4b6
+docs/editor-find-gates.md	89462	specification	7492d957703beabf84cd7b5391bf6e184b902180
+docs/editor-replace-gates.md	112701	specification	68f4a19811d98d1437baabb1ab22e1a3d5e991af
+docs/evidence/2026-12-01-daily-interaction-samples.txt	17889	evidence	74e6a31c8143f8b556861b87e4aef555b3373e07
+docs/evidence/2026-12-01-native-copy-review.txt	5801	evidence	8d1265707cc815406a85338f0d0d06b4394cd879
+docs/evidence/ci-failure-evidence-37176591675.json	3554	artifact	4e9f4ead5fff155767e9c6fe95bd7e2083155618
+docs/evidence/editor-custom-themes-20261029/typing-ab.json	53720	artifact	e7cb7fbbfd1324b3b416d647731937523499dfaf
+docs/evidence/editor-find-f2-c871ddf-retained-pack/SHA256SUMS	14976	artifact	bc5072b578a45711158e2ff0065b6a7a8189402e
+docs/evidence/editor-find-f2-c871ddf-retained-pack/manifest.json	4541	artifact	eaa988c0009c8aff662bbe61750b203d15b3898d
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/build-editor-find-f2-retained-pack.py	322	artifact	85843d2d2ed9680636904f1c10738654e0e8e402
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/capture-editor-find-f2-authoritative-run.sh	550	artifact	3601799e019e003c431a0ffae417abf0916aa070
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/check-editor-find-f2-retained-evidence.py	305	artifact	c4e5486f4851b3b889a0ca42b221b6acd3b2d8ac
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor-find-f2-capture/common.sh	5106	artifact	81c9d41c1dc12c5f2a2e8b5b905268431ab9c508
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor-find-f2-capture/monitor.sh	4960	artifact	a4af19b4ff28c5b2672ebb4563c4e441b64cc6db
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor-find-f2-capture/processes.sh	4120	artifact	650b04e431754dcf7228a98003675dfa4fb1094b
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor-find-f2-capture/run.sh	10611	artifact	246ac5c60f440ab30bf37bf0eb98a635dc551782
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor-find-f2-evidence/schema.json	2505	artifact	d49fee4e3655c02e4f6846638be66e3ad18e1916
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor-find-f2-evidence/schema_check.py	2227	artifact	e1f6fbb61c989c7286df944bbca8f6e92d53fe8e
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/__init__.py	105	artifact	dca3cd6210322f694fa4b2929448e50d2ab93982
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/artifact_hash.py	2625	artifact	c79afd74f948a0d5071ef98ac01e8a9f63e59475
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/builder.py	7928	artifact	400d1e9560511f9f15659e733c0e8818e6b2b5f2
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/builder_cli.py	1923	artifact	e7f87284a01b01d1edca4b47a21c51f40457443b
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/builder_inputs.py	8778	artifact	ada49af3ba2c1bdb607e86402fdca5f2b5a12bc5
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/builder_io.py	8568	artifact	328d6c981ee5d01acab5b23babe0717364077a98
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/builder_summary.py	2074	artifact	fdc3737d780048465cce8d070951f2c70cb85dc3
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/cli.py	1530	artifact	32b80ae33d657944e8aa99739f737c6d2530b892
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/errors.py	234	artifact	50f1b442e326073b895fb142572ed8558d410577
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/logs.py	5601	artifact	b5aa056021f780eaada342bc6ef2991552d8c825
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/monitor.py	6923	artifact	9fbcb1ded6891f8aabd9137f3ca01e7c72650ccd
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/pack.py	14398	artifact	bc624fdac74e777c69d8b17d91b2ee4fd810a330
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/schema.py	5026	artifact	6779716a4c3376daf4df44c102f2a10c1c872460
+docs/evidence/editor-find-f2-c871ddf-retained-pack/reference/editor_find_f2_evidence/strict_io.py	5661	artifact	dec02536ae55e70a39ff6f0d74ca7995be08413d
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/competition-monitor.log	0	artifact	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/competition-monitor.log.sha256	80	artifact	bdd0a2cdc7d79239d9a7bc61042f6249c0103f7f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/competition-monitor.samples.txt	9300	evidence	f3db26ec733c2737e373c5fdb16062a5ae450f58
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/competition-monitor.samples.txt.sha256	83	artifact	d30b2653d09678dac9609cb702201ca5057f4501
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/competition-monitor.status.txt	709	evidence	8f2aecf7b9292d16d589fb72052621b1fc230012
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/competition-monitor.status.txt.sha256	82	artifact	73d996fb67db8c9573002ef02600d3d4b62dfe75
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/evidence-manifest.txt	1135	evidence	7009f2228b5725788c631872ee4b875812062c0c
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/full-artifact-provenance.json	2990	artifact	d9ef4d45c72269e323ad1290324905f33fb48fb1
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/outer.log	23369	artifact	74364580b2de4b21fb999475fdcb96cc078a3d08
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/outer.log.sha256	84	artifact	283d1fca0d4e23626e6547efc8324a11954bd111
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/outer.status.txt	246	evidence	6675cfd5a4ab39f8feef97117a6d6dab81646637
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/postflight.txt	329	evidence	884a5ef25f9dc4c8e5be27af8b4a812784c15b85
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/postflight.txt.sha256	82	artifact	97bb3b71971e911221ed0ff926eeb0845d1a4948
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/preflight.txt	327	evidence	3b76ae8d6244d25da74c0950fe1176c3f543e28d
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/preflight.txt.sha256	82	artifact	c6c45c69380dbd28215c4b5767a70d37c4068a56
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/raw.log	20879	artifact	a515e3b50694227aea37ad13311376ff4c4deaf1
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/raw.log.sha256	84	artifact	5ea1323df14423417a4b436b2b1e8380b7ffb8ff
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/warning-check.txt	1427	evidence	7d67b15b26e18eb7fe56b7f89cade09c81ba2101
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/warning-check.txt.sha256	83	artifact	2dd970addce253a9f957e6c802a07d458cfbdc89
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-1/xcresult-summary.json	954	artifact	6903e970a3aa02c9e6f6c8dec2baa054ca6e1a81
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/competition-monitor.log	0	artifact	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/competition-monitor.log.sha256	80	artifact	bdd0a2cdc7d79239d9a7bc61042f6249c0103f7f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/competition-monitor.samples.txt	8551	evidence	6bbe1d4e9d2eafa192c2ca34d4d7b93f2479497b
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/competition-monitor.samples.txt.sha256	83	artifact	f5178764b06bab7f112c42f425316e649ab7b94a
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/competition-monitor.status.txt	709	evidence	b7d0fc366da07915db419aaf8a953aa3b380a297
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/competition-monitor.status.txt.sha256	82	artifact	f1ceaf703334a740e13a9a66d7b8b6213b74da23
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/evidence-manifest.txt	1135	evidence	6b244afef2f4adb5b46662fcd5a2be2a894944c8
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/full-artifact-provenance.json	2990	artifact	5333602ca7ce683afca7d8238da994caee299a78
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/outer.log	23369	artifact	3c52cf9cc25c42881ba741eb591949942d40b63e
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/outer.log.sha256	84	artifact	c48bdf4639d94682024507464d76e64116c4edab
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/outer.status.txt	246	evidence	6675cfd5a4ab39f8feef97117a6d6dab81646637
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/postflight.txt	329	evidence	a906e420af96be538b257d5ca7d3f1061a9292f4
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/postflight.txt.sha256	82	artifact	a5ec2f7aea9f212ec02d53972332af78cff2572d
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/preflight.txt	328	evidence	04151d5fcbca7268544405c593c2ece8bcf0aca3
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/preflight.txt.sha256	82	artifact	abfa9e29d261f95bd1f2faadd1ede3758d5e1761
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/raw.log	20879	artifact	961739f35fc0ddd34e4d5eb2af6fd1372961e3d0
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/raw.log.sha256	84	artifact	1dd10b7a7eaf1a5187877a904f154f2342b19d21
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/warning-check.txt	1427	evidence	4fe2cf6d85d7805f3c0f8bec72df1f5149c1fcde
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/warning-check.txt.sha256	83	artifact	b4232c65d2a9fb2eb89378e9c2ec9ee014a22e79
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-2/xcresult-summary.json	954	artifact	b55cb4ffbe57c9553ac3ec822edeb6b01604f4ea
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/competition-monitor.log	0	artifact	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/competition-monitor.log.sha256	80	artifact	bdd0a2cdc7d79239d9a7bc61042f6249c0103f7f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/competition-monitor.samples.txt	8230	evidence	1d32399a8a59150fad8a7f5df7f33e5a80874739
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/competition-monitor.samples.txt.sha256	83	artifact	1c59290390892735032ee9e33262a23ad2fc9b98
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/competition-monitor.status.txt	709	evidence	d726c1f010c98256d4508c1ca6c542f764593dc8
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/competition-monitor.status.txt.sha256	82	artifact	6608ba1d30dbcf9f0f854eb334dd6a97ad27ec37
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/evidence-manifest.txt	1135	evidence	369de2dfd11497a8095f98c6fbdf8b416d686574
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/full-artifact-provenance.json	2990	artifact	1b9c0f9b8d077bd81ec17f813889e52b41372fcd
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/outer.log	23369	artifact	963d89235f2fa37acb53cbd1ae7953779c886e63
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/outer.log.sha256	84	artifact	4ba536ce2ab047acc5bd3a9cff55724e40a5127e
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/outer.status.txt	246	evidence	6675cfd5a4ab39f8feef97117a6d6dab81646637
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/postflight.txt	328	evidence	afa0a51e7e5766ad0ee6749eaa1705d9db206766
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/postflight.txt.sha256	82	artifact	163c7e071200ac5e4167a4974dcca0f1808d8a77
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/preflight.txt	328	evidence	6922b8f10ceacf411c8722aa6c6fdcdf20f381f6
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/preflight.txt.sha256	82	artifact	918f49227b24f2117abe3b371e11ae2776003ce2
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/raw.log	20879	artifact	1f10b0bfeae779285b5fdcd98c61bbd88f402656
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/raw.log.sha256	84	artifact	5176b35d303073f04002a1e99617b4f262b38f1f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/warning-check.txt	1427	evidence	807c385436d7bf0044ac43525239afabdc5d1e0d
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/warning-check.txt.sha256	83	artifact	70be4b187c3ad7ebd0253754c631b6ecf4c1627f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/debug-3/xcresult-summary.json	953	artifact	13bfd1dd34440ea285bd5e6e7815b1e22bf4d17f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/competition-monitor.log	0	artifact	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/competition-monitor.log.sha256	80	artifact	bdd0a2cdc7d79239d9a7bc61042f6249c0103f7f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/competition-monitor.samples.txt	6411	evidence	e30088398e1e468ad91dbd43c05af66a8dafa6b3
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/competition-monitor.samples.txt.sha256	83	artifact	11998a656ae3d3917363db074673ab2b91380a8e
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/competition-monitor.status.txt	713	evidence	79c40dbfa8a255666c945c98aaaee5214c603eec
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/competition-monitor.status.txt.sha256	82	artifact	68595ffeb247ce14fba2f5195ed74579c72dfc7f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/evidence-manifest.txt	1147	evidence	4cad008c8230a91510223a890c972c5ee74c3e0b
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/full-artifact-provenance.json	3027	artifact	b599e2b9ee381adab9d981b2583f0bde55ffe07a
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/outer.log	24269	artifact	89f85492ace4a7f15ad3e66d548aa5e02d65c861
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/outer.log.sha256	84	artifact	8e1b5ed08798353a4d01d160a10787ec71adf150
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/outer.status.txt	246	evidence	6675cfd5a4ab39f8feef97117a6d6dab81646637
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/postflight.txt	328	evidence	aef011ac6061ba1200b7b2bb53002f870dd4f444
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/postflight.txt.sha256	82	artifact	d8347f7b40d7b7e3e4944e523914ca342df9d247
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/preflight.txt	327	evidence	f0dc09ca97c4d67b617e208d55c84bcbc4bd7c44
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/preflight.txt.sha256	82	artifact	00af2cf3fb46eb5f2d12e71f4b7e65371a5200e8
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/raw.log	21773	artifact	71be5122fd3b49ff9df3220a6c9ee9a2818893b3
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/raw.log.sha256	84	artifact	c92b2c85307ee5571c0f0c4297f7ef7e2ebff536
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/warning-check.txt	1431	evidence	8e02ba6d681654b42d6b68b605a3d7dbf12414e5
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/warning-check.txt.sha256	83	artifact	cee0c6d863f2effaca31a94d14c2aaab1be02761
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-1/xcresult-summary.json	971	artifact	d7fd447376aa6a83a394953761d55f075fcfafe0
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/competition-monitor.log	0	artifact	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/competition-monitor.log.sha256	80	artifact	bdd0a2cdc7d79239d9a7bc61042f6249c0103f7f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/competition-monitor.samples.txt	6304	evidence	f63d7ea34ba56ee4a26f8e85fcbc7ab12ecd2a4e
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/competition-monitor.samples.txt.sha256	83	artifact	41d065ea1370f980d7814fee282144cade8de1fd
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/competition-monitor.status.txt	713	evidence	d520e1de326000aa3c407f19c9ed53bba7d65349
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/competition-monitor.status.txt.sha256	82	artifact	1d6c74201bbbc6607fc0a6580f6ac9090c16daa2
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/evidence-manifest.txt	1147	evidence	8ebbeafff72d6a315ec38f19deee970e511823f7
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/full-artifact-provenance.json	3027	artifact	8732e857ed5e43f7fb82ef959ecc69943f2feaca
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/outer.log	23530	artifact	c1a9c770e2d9cb4ad1eee72b4ca3abbb67c093d1
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/outer.log.sha256	84	artifact	b4cb4d284e831b6f6265e8c8a4cf35a0c3966ab9
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/outer.status.txt	246	evidence	6675cfd5a4ab39f8feef97117a6d6dab81646637
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/postflight.txt	328	evidence	527662623bb1f80037a7845454a81d5ff79a0528
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/postflight.txt.sha256	82	artifact	31aef57059e7190acb8fa5ad051bd1cf6a750a3c
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/preflight.txt	327	evidence	b30592ca00c4c31d3089146119bade66330f9905
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/preflight.txt.sha256	82	artifact	6e8a133a40b750bf064e2b9c540035fdc541d9d6
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/raw.log	21034	artifact	6cd6b32861b276e60bbeb1172b7f1e228aa7d639
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/raw.log.sha256	84	artifact	e45b2b7cc7550452d8e25a2aa8d55e2eb08ceddf
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/warning-check.txt	1431	evidence	59adb6600576ac86af5a5f014c729cec89d1dee5
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/warning-check.txt.sha256	83	artifact	addd7d5f0136357e9a3959a86c7f990988c4b460
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-2/xcresult-summary.json	971	artifact	077acd851268427f74e155037c8cd199933fa893
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/competition-monitor.log	0	artifact	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/competition-monitor.log.sha256	80	artifact	bdd0a2cdc7d79239d9a7bc61042f6249c0103f7f
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/competition-monitor.samples.txt	6090	evidence	fa4edd3bc86024043a7b9ae6a6b7a6419aef228a
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/competition-monitor.samples.txt.sha256	83	artifact	99d39ce3f9a2f2051ca0a773d2e5003bcf257983
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/competition-monitor.status.txt	713	evidence	9604fdb18decef7ded6f875351181068e95da177
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/competition-monitor.status.txt.sha256	82	artifact	bc19b3defb67560fb4844cb01c6f3aa279bf91d2
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/evidence-manifest.txt	1147	evidence	5d937d651f957ab33a60be7ec02aa6be95bb3b55
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/full-artifact-provenance.json	3027	artifact	f62e6612a0cfc12633cd49610e9b5dfbcac441d0
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/outer.log	23530	artifact	40bf96c39cba315308f0b01c46793462d2eebb92
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/outer.log.sha256	84	artifact	db94af9dd2f6f99a20309203ada5087e15d8a31e
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/outer.status.txt	246	evidence	6675cfd5a4ab39f8feef97117a6d6dab81646637
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/postflight.txt	328	evidence	db51a43067ea6093899ff90f7dc52c72ff51eff0
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/postflight.txt.sha256	82	artifact	9d7afdaea7d927a8991855f693fa534a198b4354
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/preflight.txt	327	evidence	8dae180885e102dc12b9bbb486bfa3aabaf5b233
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/preflight.txt.sha256	82	artifact	ee3dfd95566ea133727319b61c47fb6ab51819cd
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/raw.log	21034	artifact	6758c950ce0d4279ec243c710fbb1efbdb392619
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/raw.log.sha256	84	artifact	dad2da999abf0facdb598f32df3fb4861fa40e45
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/warning-check.txt	1431	evidence	51a330aff1f7ae696fb13c4dfac428897d2a8f81
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/warning-check.txt.sha256	83	artifact	4c71c47e62d21729a4c31f7bb766db784f7da4f6
+docs/evidence/editor-find-f2-c871ddf-retained-pack/runs/release-3/xcresult-summary.json	970	artifact	5264ba0e848effbe745bfa0adbb6b952dd7671f1
+docs/evidence/editor-highlight-schedule-20261001-typing-initial.json	13010	artifact	2daccf8f5b64f86a5cac9129434f4fc33d0f8e99
+docs/evidence/editor-highlight-schedule-20261001-typing.json	13980	artifact	ce4c8cd88aa6961a9c16ec0a99726b3fd2043f0d
+docs/evidence/editor-highlight-schedule-paired.py	12618	artifact	faccd924932aee1d111212fff25cb1ef829353ee
+docs/evidence/editor-replace-f-restack-20261001.json	1936	artifact	aae50c0a9920b7a81debc038cde3ff43e01d97a2
+docs/evidence/editor-replace-g-20261005.json	16120	artifact	d3f9f3d393ef7fb15fa73898a7ae59112393330a
+docs/evidence/editor-replace-g-review-fixes-20261005.json	15811	artifact	62bba5b33b5b011ead418fa7dd4d18d5cf0ec4c0
+docs/evidence/editor-replace-h-20261006.json	31955	artifact	f67ba8d1b0d3b1ab1432506a20d5acf97657d25a
+docs/evidence/editor-replace-r5-20260930-typing.json	7929	artifact	28ce0f3b2c7de5e5849bde0e0c6fc96673b5775b
+docs/evidence/export-e9-typing-analysis.py	3479	artifact	3e837c603341602038f924342a1d90fb0b5e941d
+docs/evidence/export-g-design-stop-20261004/expanded-table-control.pdf	16337	artifact	d803cbc9952f73e1c7475c40d298274dfc55757d
+docs/evidence/export-g-design-stop-20261004/original-clipped-table.pdf	24696	artifact	fad9b9016145b8205793bbd1a5d5b6f72bcedda5
+docs/evidence/export-g-design-stop-20261004/result.json	1175	artifact	12cd4ffbc51211987dbc447884c472724a704ee4
+docs/evidence/gutter-slow-run-20261022/README.md	4882	evidence	9316dc71aadb8609d7ca480ab3c33199298b9cd6
+docs/evidence/h22-e9-debug-admission.log	115	artifact	cbf566e13f844d275fb9bf06b29e3f4b1ffb8c21
+docs/evidence/h22-e9-paired-20261004/run1/Debug-build-20261004-150201-17158/end.json	513	artifact	41fb05dbd30785fa034a7ae23cd2f5c7da5f70dd
+docs/evidence/h22-e9-paired-20261004/run1/Debug-build-20261004-150201-17158/start.json	786	artifact	3b7be6beb603a799f79dbd54a0e1aeb81f4e3359
+docs/evidence/h22-e9-paired-20261004/run1/Release-build-20261004-150354-18063/start.json	715	artifact	ac37fa771df885ebefdf69c152ffff3ae7f33911
+docs/evidence/h22-e9-paired-20261004/run1/Release-build-20261004-150424-18132/start.json	635	artifact	b89eb83dbdf79a9cc326e3a3f00d325bef7c78d3
+docs/evidence/h22-e9-paired-20261004/run1/Release-build-20261004-150455-18171/start.json	635	artifact	7095d52f4a0193948b233506a19bf3af521f71d3
+docs/evidence/h22-e9-paired-20261004/run1/Release-build-20261004-150525-18233/start.json	769	artifact	755056109d830e0c5622acc94570748ed7a99651
+docs/evidence/h22-e9-paired-20261004/run1/Release-build-20261004-150555-18249/start.json	642	artifact	a771667d2ba69bc6c2b56aecc0fca11bc84b3647
+docs/evidence/h22-e9-paired-20261004/run1/Release-build-20261004-150625-18265/end.json	604	artifact	953ac76bf42aa5f92806ab4bf9ddc5725d181e08
+docs/evidence/h22-e9-paired-20261004/run1/Release-build-20261004-150625-18265/start.json	512	artifact	9628c4b6dc9a63212b014bc5b5285fc1a9ab05f4
+docs/evidence/h22-e9-paired-20261004/run1/evidence.json	7208	artifact	7079517618a2e8a74b89277f552dce12f1849e96
+docs/evidence/h22-e9-paired-20261004/run2/Debug-build-20261004-193320-20080/end.json	657	artifact	d2a05cdc2b332ec5917f02e361bcfc48aae3f2fb
+docs/evidence/h22-e9-paired-20261004/run2/Debug-build-20261004-193320-20080/start.json	793	artifact	848b0ffd9d0cb5ec606b4ff3e269bfbaa6b8fd52
+docs/evidence/h22-e9-paired-20261004/run2/Release-build-20261004-193320-20103/end.json	625	artifact	505f35352a545d567f54231be9df63163a20a119
+docs/evidence/h22-e9-paired-20261004/run2/Release-build-20261004-193320-20103/start.json	808	artifact	fac45a143e0e83476ea0011b2c45da97c8191d7c
+docs/evidence/h22-e9-paired-20261004/run2/evidence.json	2864	artifact	7a38bcf76cd5583125cb413a7b608cae81082c64
+docs/evidence/h22-e9-paired-20261004/run3/Debug-build-20261004-193627-20558/start.json	829	artifact	75188b8e723e4743ad3b26a55eebc1690af47bea
+docs/evidence/h22-e9-paired-20261004/run3/Debug-build-20261004-193657-20581/start.json	774	artifact	18b94303de02091e0a75fcb91e224bdec5df7ad7
+docs/evidence/h22-e9-paired-20261004/run3/Debug-build-20261004-193727-20605/start.json	698	artifact	a02873cab5d177ef90c02e45fd152429e1227208
+docs/evidence/h22-e9-paired-20261004/run3/Debug-build-20261004-193758-20651/start.json	797	artifact	ee973e032ff53c6d9ab00d1ac74c146a54413a1a
+docs/evidence/h22-e9-paired-20261004/run3/Debug-build-20261004-193828-20696/start.json	831	artifact	57d29f4011c6a79cbe2074e577661a531cdd039a
+docs/evidence/h22-e9-paired-20261004/run3/evidence.json	700	artifact	9639ef8250b2c1dcc5d663aaf09ae708743c991d
+docs/evidence/h22-e9-paired-20261004/run4/Debug-build-20261004-193911-20784/end.json	560	artifact	fd1dc0d1ed3b99b14f47e9e3d0b37ea3353c7e4e
+docs/evidence/h22-e9-paired-20261004/run4/Debug-build-20261004-193911-20784/start.json	888	artifact	a3cd373ed2cc246bb8b346987510cfc1e3e319c5
+docs/evidence/h22-e9-paired-20261004/run4/Release-build-20261004-193918-20944/end.json	718	artifact	f4da535c8f70a6d0056e5be5c440db6b8d7e2163
+docs/evidence/h22-e9-paired-20261004/run4/Release-build-20261004-193918-20944/start.json	557	artifact	9c1788e14d49a38a51c5fdf323a13afde09074e9
+docs/evidence/h22-e9-paired-20261004/run4/evidence.json	2720	artifact	a4dffd393d25165df7b3983add42bfe05b645b94
+docs/evidence/h22-e9-paired-20261004/run5/Debug-build-20261004-194218-21126/end.json	658	artifact	77223d416a55f998dab059842157bb4a1597161d
+docs/evidence/h22-e9-paired-20261004/run5/Debug-build-20261004-194218-21126/start.json	826	artifact	fc98025f149d4a34251d98c25ab5887be281fbd0
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194232-21462/end.json	540	artifact	32150f2584cc2e89dfb508cd09290f3997efcc0e
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194232-21462/start.json	877	artifact	3d45d9009b68e6dda50715cb5324f7cc028a7a5d
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194307-21724/end.json	563	artifact	90b729beca3065292363064a04f9f5c226738912
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194307-21724/start.json	826	artifact	522ae26f428c6443b8e44edfc7f392ec49ac404c
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194344-21962/end.json	672	artifact	26e20c001fb085a77f68c4b91805fae73cb2691e
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194344-21962/start.json	827	artifact	05e7e97597a1b1ba8b3393e7d24e7ee465c93bef
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194424-22225/end.json	670	artifact	d0d53e3ce872f5aed667c74df465d9a03b1239d0
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194424-22225/start.json	864	artifact	7ca92464dd27e79498a4182d16c0604f712d66ef
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194504-22464/end.json	675	artifact	6ca1ab1c4ef94650ee59da71c96f438d29ce869a
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194504-22464/start.json	823	artifact	dbc6e236816474d4ed21a05eacc870c9fcf662bb
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194545-22705/end.json	523	artifact	104402c6b3acf58ec8258f7ce257422f2ea6fa27
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194545-22705/start.json	888	artifact	86482981404b39cb3e8501c6a2acb07731d5b204
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194621-22978/end.json	609	artifact	944e1095081c78d2555fed1a424c60b35720ee4b
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194621-22978/start.json	891	artifact	78d99eec414f5e0cc43b79568bc7714c337af503
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194656-23223/end.json	467	artifact	53271278b364f11f528d7ff55edfd9b3719d1368
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194656-23223/start.json	800	artifact	ee6082913f66fd0f515f9c31e4fada65677ef822
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194732-23464/end.json	603	artifact	891dc8869ad3d356737669ed2fe0f0b0318eb362
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194732-23464/start.json	801	artifact	ed7e95f95f7e661a4295b3246ef5f0ef64972003
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194807-23727/end.json	527	artifact	c135eecaa48956be1b4d2699b97656671a5710e5
+docs/evidence/h22-e9-paired-20261004/run5/Debug-export-20261004-194807-23727/start.json	826	artifact	93507e93b158aca913fa2919bbce6c1eeb03f22e
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194226-21318/end.json	553	artifact	813c59d673131cc3498d65cd4ff88158aa3b8a84
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194226-21318/start.json	715	artifact	e6f58f7b9cfee7f2c69039d21dc6f95d4fdee389
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194304-21672/end.json	553	artifact	a7800c3aa71dfdf4ca5c2903427b49d091cb45aa
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194304-21672/start.json	823	artifact	e3cb3775476c0cdfbdb3aa9174af5e4db9ed52e5
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194341-21908/end.json	554	artifact	d0725ae540eec701d3bf05f412bcce906fa03990
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194341-21908/start.json	827	artifact	14e66180a681cdd5bcc99f92707d4ecb021418ce
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194421-22173/end.json	572	artifact	dc9f25b16f23f9a48aaa5f7fe22a96a23aa66db6
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194421-22173/start.json	827	artifact	5c306edbd8456b4e38711693a89c3058015bb023
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194501-22412/end.json	550	artifact	3f5a39cafb6abd4ef39c409ad03debd7b92b8417
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194501-22412/start.json	796	artifact	be043ba852914651c28182b322ffe7b2e6205eb5
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194542-22652/end.json	592	artifact	bf31152f6a2a5722c109fb583d4b4dd65906949e
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194542-22652/start.json	824	artifact	26277d02881aa17d1f416f2cc7fecbe4ff72b8ea
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194618-22926/end.json	609	artifact	d5178ac6dc9ad1df9326bdd651864fdb9b7e6a41
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194618-22926/start.json	891	artifact	ea6e7104a4968379a69cd77a6c99588e3d24acc1
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194653-23171/end.json	610	artifact	87637c9b058d2029282b98e3d978ebb24907ddaf
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194653-23171/start.json	826	artifact	2f43f793f10c7e8c845bf83c7429248f1f896066
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194729-23412/end.json	611	artifact	567de971f9dac3e8f66a9f7a6b3bebdbd3950906
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194729-23412/start.json	798	artifact	65bb0c19f0a14bb7d1a768826781640ce1cc220d
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194804-23675/end.json	594	artifact	4ebed31d64ca8cd47b94131edf1cec62e37e4059
+docs/evidence/h22-e9-paired-20261004/run5/Debug-plain-20261004-194804-23675/start.json	917	artifact	d1b3de8dcc26a15e8b3dcb2d6425abd34dd71cd7
+docs/evidence/h22-e9-paired-20261004/run5/Release-build-20261004-194219-21150/end.json	387	artifact	f70898a02414decce174d7ea3887d2a74ce262d7
+docs/evidence/h22-e9-paired-20261004/run5/Release-build-20261004-194219-21150/start.json	827	artifact	09a204d5be7167ab027ee754bb96d9e25ff7a418
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194251-21596/end.json	548	artifact	644d9e43e301fbdd412542ffec2a0cd528b1af9d
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194251-21596/start.json	711	artifact	db122276af26275a4bd0f66a792fa2c02618f8e1
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194326-21842/end.json	633	artifact	1a733704c50136e96a890e5a93e406e993c79f28
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194326-21842/start.json	832	artifact	356ef67987c87c4b129d2a18658e5fcdfa6d1a5f
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194408-22107/end.json	570	artifact	8d4e5b2ad30a03491cfd87d417b40f03bec28576
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194408-22107/start.json	706	artifact	03cf80a473b275e9ec8c47ddc4f521e193c7d55b
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194447-22346/end.json	570	artifact	4aedd88e697e343489a86e0548325d5057c7dda7
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194447-22346/start.json	773	artifact	b3498790f3069ee9756531da26e5fbe0e6413a07
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194527-22585/end.json	583	artifact	6ae1c72c07665f92bf79ec38acf799e805f531fc
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194527-22585/start.json	878	artifact	7b012aa43106d01114b0a4735e8c2bc6bc12fe82
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194603-22860/end.json	607	artifact	ff0d01006219aaf09e1f3856920df652857bc15d
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194603-22860/start.json	582	artifact	e420016d9040039693741144e3926187c7f6b467
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194639-23099/end.json	606	artifact	834c7c05745dded9c21bb199026b90afb6416a36
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194639-23099/start.json	685	artifact	5eff97318e1e4a327c3a18f134f1b1267d9366a5
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194714-23344/end.json	606	artifact	f9f6ea8c0f183e53717ef0b2069a71ef5dc330ff
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194714-23344/start.json	685	artifact	3c53a568311a58558740ecd74b7f53657862583f
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194750-23585/end.json	591	artifact	8fc0a3dd8af7d3d93bc6774f024d7d17a988a3f8
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194750-23585/start.json	772	artifact	6b0ae2bc66047b00918cd4090df4f6bbd36109d6
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194825-23846/end.json	528	artifact	b36142780fddd2e329932cac9b8e747708a57808
+docs/evidence/h22-e9-paired-20261004/run5/Release-export-20261004-194825-23846/start.json	826	artifact	b6c1df059b1328e9d7b54d2549cdf1440eb85830
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194247-21541/end.json	387	artifact	6a85e4bbc6e05312dea7a01e79de0d34587465d2
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194247-21541/start.json	765	artifact	c270c0b98c257f8ee46125e75d6659dbd1519853
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194323-21790/end.json	379	artifact	cd0569629a21a1487cd0bb81c79f7535fdebc225
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194323-21790/start.json	820	artifact	48a36c1ddd6782206408934e1ee5dcb85977e223
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194405-22052/end.json	381	artifact	b9f971cbd1f14ee8c0adff25506de5168e074f5d
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194405-22052/start.json	897	artifact	12591a418bda8986b001aa83ab6c345c31371f99
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194444-22291/end.json	469	artifact	c1e77f620cad6462836a4e255f8b52036576ab22
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194444-22291/start.json	913	artifact	8b1ec57f35d9697f4089ee44a8934a6d860ca102
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194524-22530/end.json	483	artifact	b3d2d7149be4d77a8d287a68569a1abbf3911d73
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194524-22530/start.json	945	artifact	8410d641ca79d60db1c243386d075dbba4a65f91
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194600-22805/end.json	375	artifact	55a28fdce5e713c76956defb183c11f95e06d94a
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194600-22805/start.json	850	artifact	88640d7925d85835b783d61f2a5bfb72248ad41b
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194636-23044/end.json	478	artifact	c2dcba7d199961cb63cf2fbe6fd8569f4beb788d
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194636-23044/start.json	893	artifact	0ce2f024ebb5f80fb5f442f0db0a04e3f89e9088
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194711-23289/end.json	388	artifact	7264317d9c3bb36e474fcaa7331960f53e18649d
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194711-23289/start.json	702	artifact	83ee8cd0ec148a933e54ad467dd26b89c6fb618d
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194747-23530/end.json	447	artifact	f8254c6e0e6566766af11ff30fd7426bf4b6a8ab
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194747-23530/start.json	796	artifact	75b881015dc4b45fb6666004b9a1aa69b3b038af
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194822-23794/end.json	594	artifact	876cdbbd79df4275bae38cbc9218e57a63568f3d
+docs/evidence/h22-e9-paired-20261004/run5/Release-plain-20261004-194822-23794/start.json	826	artifact	5df7bd4a73951126a7d30474cd46046345a13b28
+docs/evidence/h22-e9-paired-20261004/run5/evidence.json	149714	artifact	96d8d082d883f105a17a1bef6c8cb088ef1e71f2
+docs/evidence/h22-e9-release-admission.log	115	artifact	cbf566e13f844d275fb9bf06b29e3f4b1ffb8c21
+docs/evidence/h22-idle-admission.log	1026	artifact	3c023ed80aa64d48bba6acb6515b86dee7b61504
+docs/evidence/h22-log-whitespace-normalization-20261004.json	5784	artifact	0a77073486a90791c5182b16a756c55686b80b4b
+docs/evidence/h22-paired-20261004/run1/admission.jsonl	9712	artifact	66231123d4853c4c28952323ef47eb33b60b8dac
+docs/evidence/h22-paired-20261004/run1/evidence.json	20589	artifact	528fcebc2f93cc85e12041c06ada0fc1316d540b
+docs/evidence/h22-paired-20261004/run1/fix-0-build-for-testing.json	1548	artifact	f7e23b61f14ab93a61e9efd131b0749fa6aad393
+docs/evidence/h22-paired-20261004/run1/main-0-build-for-testing.json	1422	artifact	9228e86c9f86201995f03786546877f35c46228e
+docs/evidence/h22-paired-20261004/run1/main-fix-1-test-without-building.json	1445	artifact	b68ad3a1f504637ca0e945d4b6679e8d0defff9b
+docs/evidence/h22-paired-20261004/run1/stack-0-build-for-testing.json	1347	artifact	892579fafe807e961a0ebbcbddc3cb98d3c869f1
+docs/evidence/h22-paired-20261004/run2/admission.jsonl	3988	artifact	cc5c6daf56a219105aa00e80bff01aa1670f75f7
+docs/evidence/h22-paired-20261004/run2/evidence.json	16276	artifact	d841345844ede5bcfb673db5a6058e8292316c78
+docs/evidence/h22-paired-20261004/run2/fix-0-build-for-testing.json	1266	artifact	bffbbaf4d2d29eed2af73f12b44bc962a3855ed4
+docs/evidence/h22-paired-20261004/run2/fix-fix-1-test-without-building.json	1491	artifact	4d24b14245064c5ccb5d5892a4906e42627dc0f9
+docs/evidence/h22-paired-20261004/run2/main-0-build-for-testing.json	1324	artifact	d9dc02043a2419482e051f6653348868e8aa456d
+docs/evidence/h22-paired-20261004/run2/main-fix-1-test-without-building.json	3293	artifact	a690f863e1374d2bbe520883b325ef89a8ba4b16
+docs/evidence/h22-paired-20261004/run2/stack-0-build-for-testing.json	1297	artifact	3da00c052eac597d4599a8d7054d59e2009b307f
+docs/evidence/h22-paired-20261004/run3/admission.jsonl	10169	artifact	23be9042bfa698a60f1e652486bda47898a1a9d8
+docs/evidence/h22-paired-20261004/run3/evidence.json	42117	artifact	fe1489a14828ecdff9b6ab4ee4b25d02d66b66c1
+docs/evidence/h22-paired-20261004/run3/fix-0-build-for-testing.json	1392	artifact	1323dd2a57396840d34c5d0b1369987ef917f06b
+docs/evidence/h22-paired-20261004/run3/fix-fix-1-test-without-building.json	2807	artifact	c4b2652b1fcd5f16cfe7175d372bfb73840d8f75
+docs/evidence/h22-paired-20261004/run3/fix-fix-2-test-without-building.json	3279	artifact	d335d25acaf656825ae3150b3cbad34d180509a7
+docs/evidence/h22-paired-20261004/run3/main-0-build-for-testing.json	1389	artifact	8714dd5d48c26eb4f82924f135894b56223d0546
+docs/evidence/h22-paired-20261004/run3/main-fix-1-test-without-building.json	2738	artifact	a39004c2cce400f56f7a58edd51bfb2d5e75f58f
+docs/evidence/h22-paired-20261004/run3/main-fix-2-test-without-building.json	2921	artifact	e711d93b8f16ac7d67506b34e79d3e868b682a31
+docs/evidence/h22-paired-20261004/run3/main-fix-3-test-without-building.json	2718	artifact	2e408d24b7db4146074b5c4bf3ea74cb7a67fce9
+docs/evidence/h22-paired-20261004/run3/stack-0-build-for-testing.json	1615	artifact	9a0c5dc70ea80689135855a4131690c458c0ed61
+docs/evidence/h22-paired-20261004/run4/admission.jsonl	5706	artifact	8f4c98eaa1498cd84589a8744057471560453186
+docs/evidence/h22-paired-20261004/run4/evidence.json	10725	artifact	7b2e4ed6dbfca5f54a0f2272ed8bc2bf098525a9
+docs/evidence/h22-paired-20261004/run4/main-0-build-for-testing.json	1665	artifact	166e375990eb213bae33f17bb9a3fe8ced85e40f
+docs/evidence/h22-paired-20261004/run5/admission.jsonl	42570	artifact	10d2261f8e4f8df84670a7226f5ae10c82a366f0
+docs/evidence/h22-paired-20261004/run5/evidence.json	235591	artifact	0349f1995732d45729dcabcdac86c4ce0587b203
+docs/evidence/h22-paired-20261004/run5/fix-0-build-for-testing.json	1524	artifact	c58048272b57ff239067763c7c4cfdb1670a8d8b
+docs/evidence/h22-paired-20261004/run5/fix-fix-1-test-without-building.json	2876	artifact	7ca4c00b48a5cf4c8043bf9a88d920af83d63e72
+docs/evidence/h22-paired-20261004/run5/fix-fix-10-test-without-building.json	3150	artifact	0fbd79a136275b1842aa4e97ccabd93fa93efda0
+docs/evidence/h22-paired-20261004/run5/fix-fix-2-test-without-building.json	3150	artifact	a92005b69a4253d88c35f9bb5168e749c6123e78
+docs/evidence/h22-paired-20261004/run5/fix-fix-3-test-without-building.json	3073	artifact	8ccfb4cd6d2cb93a4080463904ab0d870a975d77
+docs/evidence/h22-paired-20261004/run5/fix-fix-4-test-without-building.json	3083	artifact	b6aa1eee8c668e7c09c56414133f1bca0e2e9cab
+docs/evidence/h22-paired-20261004/run5/fix-fix-5-test-without-building.json	3095	artifact	79d15865b75ff2cf850ea67328cdd191aa772c17
+docs/evidence/h22-paired-20261004/run5/fix-fix-6-test-without-building.json	3020	artifact	b0c6eb3ccf21f033f8e57067af1c44d0a5335003
+docs/evidence/h22-paired-20261004/run5/fix-fix-7-test-without-building.json	3124	artifact	73fbf74310b46fbe1813108328120cf44654a151
+docs/evidence/h22-paired-20261004/run5/fix-fix-8-test-without-building.json	3815	artifact	ac89d7a8dc8bdde87a40cd49ce34db24dd5ff51d
+docs/evidence/h22-paired-20261004/run5/fix-fix-9-test-without-building.json	3234	artifact	87697d5b560f96ba36c8ec1467898f2bd25a43f1
+docs/evidence/h22-paired-20261004/run5/main-0-build-for-testing.json	1656	artifact	5146da7c9b420b5b0a6d65837f48d6ebe86d9643
+docs/evidence/h22-paired-20261004/run5/main-fix-1-test-without-building.json	2880	artifact	31528c9b5aad2f3fe418ab6ef60f473bf52f6d38
+docs/evidence/h22-paired-20261004/run5/main-fix-10-test-without-building.json	3213	artifact	e96012f2009375ead5eb807e257bc1fc26809400
+docs/evidence/h22-paired-20261004/run5/main-fix-2-test-without-building.json	3772	artifact	7344345bedba894e2ccb87a99eb10ec21eea5ad5
+docs/evidence/h22-paired-20261004/run5/main-fix-3-test-without-building.json	3100	artifact	d9c2bfc5af24f34ebd4ad0281f489450a937503c
+docs/evidence/h22-paired-20261004/run5/main-fix-4-test-without-building.json	3695	artifact	8452115033d07cb81c84cdec6cd9344729cdbcc3
+docs/evidence/h22-paired-20261004/run5/main-fix-5-test-without-building.json	3047	artifact	7f752575377d9ed159535901143fad03f8b47bca
+docs/evidence/h22-paired-20261004/run5/main-fix-6-test-without-building.json	3140	artifact	86ef082b2f179c0e06cdccc41918c4d647e83d5b
+docs/evidence/h22-paired-20261004/run5/main-fix-7-test-without-building.json	3079	artifact	2038a32ff9c70e0e1d979f6b5a90599f36577b02
+docs/evidence/h22-paired-20261004/run5/main-fix-8-test-without-building.json	3055	artifact	e31b1d1616e86b81e5af17dbfd9a6e530e9f523d
+docs/evidence/h22-paired-20261004/run5/main-fix-9-test-without-building.json	3095	artifact	f0c10481e4cef56a8baba7a211e23a6332d24946
+docs/evidence/h22-paired-20261004/run5/main-stack-1-test-without-building.json	3237	artifact	2b1ab235f61d3ea6110ac69482ed3c269bd62c2f
+docs/evidence/h22-paired-20261004/run5/main-stack-10-test-without-building.json	3098	artifact	cacee13173feb8e0820f11d9c5a87a5adc91c5a8
+docs/evidence/h22-paired-20261004/run5/main-stack-2-test-without-building.json	3118	artifact	b781003bab206a3c9f7c2bd1f631f0aabf7223d8
+docs/evidence/h22-paired-20261004/run5/main-stack-3-test-without-building.json	3214	artifact	f3ec779293747ee704bc4820d3ceb35108095c46
+docs/evidence/h22-paired-20261004/run5/main-stack-4-test-without-building.json	3037	artifact	47594a425d5eed778d4090b815dbd9df777a6e20
+docs/evidence/h22-paired-20261004/run5/main-stack-5-test-without-building.json	3163	artifact	ca33bcc36dac186da200baa9ae618c53c9d170af
+docs/evidence/h22-paired-20261004/run5/main-stack-6-test-without-building.json	3054	artifact	fc70b102f397bbae759795f73061e9a5f597be44
+docs/evidence/h22-paired-20261004/run5/main-stack-7-test-without-building.json	3090	artifact	0ac140fd755fcc0fff7baf4c819433c87a488766
+docs/evidence/h22-paired-20261004/run5/main-stack-8-test-without-building.json	3179	artifact	40a0d3929e0ed010c49e6ff58e07c8f1dd5e1c96
+docs/evidence/h22-paired-20261004/run5/main-stack-9-test-without-building.json	3050	artifact	bdf682477eb2028da4a0fea339cdc279ffcc6b9d
+docs/evidence/h22-paired-20261004/run5/stack-0-build-for-testing.json	1606	artifact	0ef7cce371d23d2f91b93706e487a0bc1e3c1af6
+docs/evidence/h22-paired-20261004/run5/stack-stack-1-test-without-building.json	3039	artifact	731fc5c32b3d7e44fc312e0a771f13494cd982e9
+docs/evidence/h22-paired-20261004/run5/stack-stack-10-test-without-building.json	3073	artifact	df51c06461bd8c3d3e288802a301e18130e5047f
+docs/evidence/h22-paired-20261004/run5/stack-stack-2-test-without-building.json	3210	artifact	d0fefeb252e3f994112dcbc226a3d58e508bfe49
+docs/evidence/h22-paired-20261004/run5/stack-stack-3-test-without-building.json	3111	artifact	1f086eb7a570bbebf63c97913154678261327ed2
+docs/evidence/h22-paired-20261004/run5/stack-stack-4-test-without-building.json	3763	artifact	57ffdfa2a6a7f3719aef39732a154033d0ccd67d
+docs/evidence/h22-paired-20261004/run5/stack-stack-5-test-without-building.json	3255	artifact	df972bb56f2561d6db8f7cec3c568473e794c8f3
+docs/evidence/h22-paired-20261004/run5/stack-stack-6-test-without-building.json	3179	artifact	acc6cbd5ca7dec7d96970eca5ce7c4767c084e71
+docs/evidence/h22-paired-20261004/run5/stack-stack-7-test-without-building.json	4489	artifact	4af19331620577a1b73224db0fa165bcafedd0bf
+docs/evidence/h22-paired-20261004/run5/stack-stack-8-test-without-building.json	3253	artifact	cc2208177f3f5df6ad532a719ba63a0d3badd151
+docs/evidence/h22-paired-20261004/run5/stack-stack-9-test-without-building.json	3199	artifact	13f90ee4deb32ffb11be72a4faf257c8f76d8d8f
+docs/evidence/h22-post23-e9-debug-admission.log	115	artifact	45a730866155e0b85bff5e54e9f2dace849944b4
+docs/evidence/h22-post23-e9-release-admission.log	115	artifact	788d2e5d280d5bd5f34b77006e3e858c6852c30d
+docs/evidence/h22-post23-idle-admission.log	999	artifact	00ac67a0364157d2d92fae42c79f9874355b4775
+docs/evidence/h22-retry3-e9-debug-admission.log	116	artifact	99050f59c616a870021a13fe0f8242149c71ca5a
+docs/evidence/h22-retry3-e9-release-admission.log	116	artifact	405cf9b449841931e963bc2b18cb3c9527e67323
+docs/evidence/h22-retry3-idle-admission.log	1032	artifact	9865f2316bd1442f20178431e6b300a6aefa408b
+docs/evidence/h22-retry4-e9-debug-admission.log	143	artifact	2f4e7e6e2bdb86e5edd6af775fe2c2c0476e458e
+docs/evidence/h22-retry4-e9-release-admission.log	143	artifact	2f4e7e6e2bdb86e5edd6af775fe2c2c0476e458e
+docs/evidence/h22-retry4-idle-admission.log	1010	artifact	eae1151389effd375129bc982183ffbe947de150
+docs/evidence/handoff21-reconciled-presentation-20261005-paired.json	136867	artifact	0a94721c954ec19909693ce72d89090064ae3f42
+docs/evidence/handoff22-20261004-admission.json	371	artifact	0f9aa6b9d045b97633f2c53ae1b5b77ba0dba7a9
+docs/evidence/handoff22-pr136-20261004-paired-final.json	87407	artifact	06f70ac80242a2fffd0313a49b057fce093bbdd0
+docs/evidence/handoff22-pr136-20261004-paired.json	126394	artifact	866fc8a0db3c5f4a6ebd9a62c8a4c97a7fcca8dc
+docs/evidence/handoff22-pr136-20261004-post23-admission.json	827	artifact	71e1e7e23fe0f6a7934f27d76358243d04c0743c
+docs/evidence/handoff22-pr136-20261004-retry3.json	675	artifact	2bf0602beaac2ea74ddc33d0eb01369a236cad53
+docs/evidence/handoff22-pr136-20261004-retry4.json	666	artifact	468ea14a96a8d410656348458d8bca4bbb3e71c3
+docs/evidence/handoff22-pr137-20261004-admission.json	371	artifact	14342114a950b0bd553f70dd61a80023cfc2f770
+docs/evidence/handoff22-pr137-20261004-paired-final.json	88524	artifact	0b715f1dd24f1daf6edf0bec907d23287174f516
+docs/evidence/handoff22-pr137-20261004-paired.json	121391	artifact	db55d6a2c737b4a81d641fce0b008f8ffa1725b5
+docs/evidence/handoff22-pr137-20261004-post23-admission.json	914	artifact	56d4d9476085994d8fe84f0279aa9e3a8bb734c2
+docs/evidence/handoff22-pr137-20261004-retry3.json	736	artifact	c469dba3599ec0378b7dee1d2e27a7b8cb00c3a2
+docs/evidence/handoff22-pr137-20261004-retry4.json	666	artifact	f060969634dc129cabfcd84fddabf6e4e18587ed
+docs/evidence/handoff22-pr138-20261004-admission.json	390	artifact	eaf3a0d732c2167f9bcefff3a4b4fcb6d98fa31a
+docs/evidence/handoff22-pr138-20261004-paired-final.json	151199	artifact	fd5ccbbf338a6b1a1072a30984a0fcc8e9cb6ac5
+docs/evidence/handoff22-pr138-20261004-post23-admission.json	917	artifact	673bb465a715c1ea2c36f3c20dd09697a8e8e521
+docs/evidence/handoff22-pr138-20261004-retry3.json	802	artifact	4424c0eb0cfc1dfdd223939e904b6d25d3e844ab
+docs/evidence/handoff22-pr138-20261004-retry4.json	631	artifact	4a6850876e18ac7677571ced4cc1dda5c154e966
+docs/evidence/handoff24-hosted-find-flake-20261004.json	16040	artifact	c5effa2beff939ade730ef64ac96533843577ace
+docs/evidence/handoff24-replace-hosted-readiness-20261004.json	26032	artifact	e5508a8b5233e25e77053aa166fb627ec0a1e078
+docs/evidence/handoff25-find-navigation-cancel-race-20261005.json	17110	artifact	b62299af63dcfe773ad1ef917bd0caaf32ea6ae4
+docs/evidence/reconciled-source-presentation-paired.py	16362	artifact	da8717e7d1a630184fc28b289a997bfdf80f6ade
+docs/export-gates.md	158178	specification	dd6994c0ec17c22a3a3d6a58a2086e92df6f680d
+docs/export-html-phase-b-checklist.md	8775	specification	04601127a226b974d4abeed034dc491730e2d58f
+docs/export-pdf-print-checklist.md	11085	specification	5caab72d33c55fd777f3ff753a5ad8e356bcd62b
+docs/export-pdf-print-design-stop.md	5907	specification	71f151af02aa6c0d0ae1b2ca5d32fdc7234809d2
+docs/files-switch-responsiveness.md	9186	specification	74a6d11e458397c24d0c389d5e066b497dd5b086
+docs/image-thumbnail-gates.md	15809	specification	2b90af766523c8e28e24d276d23d364b38a778e8
+docs/ios/README.md	12262	specification	6bc19ed87562579eac75f25bacd9543fa6126c16
+docs/ios/build-and-ipa.md	7919	specification	55abc55dd1f1a4d45bd873cc5a810e2e8100bc23
+docs/ios/c0-baseline.md	2876	specification	083a2605efa237a5fedd12276b8e5aba016d4864
+docs/ios/contracts.md	26237	specification	6d9678963c403a9d51e16c51e9f0ea6b0abe7970
+docs/ios/device-pass.md	15668	specification	f40f9b7b5ee2bbd3f303480cd2de5f67a6465c1c
+docs/ios/evidence/README.md	4312	evidence	dff9c473fedc616d1e1301f4e89d17ec371a081f
+docs/ios/evidence/archived-files.sha256	31406	artifact	59a6c724384955e06256b09e1f7967fd230074d1
+docs/ios/evidence/conflict-copy-ui-20261023/README.md	6416	evidence	67659d5eaa850fb17fa54f39d4a2f9a80f7813c8
+docs/ios/evidence/conflict-copy-ui-20261023/failed-native-20261025.json	2084	artifact	1586fa4930fb20f26920c0a0f1bad956a9dd6620
+docs/ios/evidence/conflict-copy-ui-20261023/native-20261025.json	3425	artifact	db4e610f88701b3a716d6f9c067e4a7029edcd84
+docs/ios/evidence/conflict-copy-ui-20261023/required-named-tests.txt	1950	evidence	7432773f55fa111bb5abdd64157fd321ccd5c895
+docs/ios/evidence/followup-review-20261025/README.md	3941	evidence	143e3e257fff9c2798242b40ab10319b2398f526
+docs/ios/evidence/lane-02/README.md	5530	evidence	18796a827320e591142fe897381aece58ecaa399
+docs/ios/evidence/lane-02/c0-inventory-patch.md	1881	evidence	f98a33c72714f8344b9ac33195720a00e0ffa45a
+docs/ios/evidence/lane-02/ios-compile.md	1903	evidence	d51ec5b5b3e0e2bd431a8a2e5252da01bc2ac9fb
+docs/ios/evidence/lane-02/pre-move-baseline.json	192692	artifact	5408b1c14434f915981fd764e279579dee9882e7
+docs/ios/evidence/lane-04/device-acceptance.md	1631	evidence	99df5e45ee21569c1af7f72fa104d5868f597c5a
+docs/ios/evidence/lane-04/race-trace.md	2674	evidence	3233a8dc8711564f0aaa90a96fc7a23e36eefbb2
+docs/ios/evidence/lane-04/receipt.md	5742	evidence	65ffb5bcc01ecaa1a5ff30ae9b7f3424b97bdbdb
+docs/ios/evidence/lane-05/device-acceptance.md	1276	evidence	b5418ae1f51d07b96019630a20fb8c90b9d73e6c
+docs/ios/evidence/lane-05/native-guard-receipt.md	7720	evidence	8a837ef6c3eb0ba4413352942698b296f2000de3
+docs/ios/evidence/lane-05/races.md	3617	evidence	da2a19b52cc1d5a4ba509f0b355c6ee43c3c45f1
+docs/ios/evidence/lane-05/receipt.md	7519	evidence	fda6fb6fe410272d0b27f24b1ed75b98cc943c3f
+docs/ios/evidence/lane-05/review-fixes.md	7796	evidence	777499a2e053164a946109d2b869780484cb657d
+docs/ios/evidence/lane-06/device-acceptance.md	2443	evidence	3ec42401610d401febc47471b1d3d81d51a28e01
+docs/ios/evidence/lane-06/receipt.md	33189	evidence	55062899206f74a66fb6031ac7cfec5cb28b7226
+docs/ios/evidence/lane-07/ready-repair-20261015/README.md	7740	evidence	1efcc44cfc4cae856d1da47a60bac05655811e2f
+docs/ios/evidence/lane-07/ready-root-cause-20261021/README.md	9909	evidence	8981a4a4517b194b0a0f66bc684d88bc84a335f9
+docs/ios/evidence/lane-07/verification.md	5029	evidence	ebe6ecd0ba0b8f217e5cc21e27f96f9cc440c7c3
+docs/ios/evidence/lane-08/README.md	6712	evidence	98c863f54730ef8927d7d49d382c4de5a2507441
+docs/ios/evidence/lane-08/acceptance-review-fixes.md	5750	evidence	b64d6f12856dbca64a97933ba403d110068d1758
+docs/ios/evidence/lane-08/c0-dependency-request.md	4360	evidence	a1464a30490a534a2258dc298610cedeb6f80c20
+docs/ios/evidence/lane-08/exact-source-delivery-review.md	4116	evidence	73c2dd1069f847a8cc9da724d59b1d56c1595d33
+docs/ios/evidence/lane-08/named-test-design.md	14286	evidence	69a1facb3983d133b27ba2d3bf9298ad47d71e3d
+docs/ios/evidence/lane-08/source-investigation.md	13471	evidence	a727617dfb866e8af5ea1c04620f25351911d15c
+docs/ios/evidence/lane-09/README.md	5023	evidence	f2c811c2b85059ebc4620487cfcd54ce2ba029d7
+docs/ios/evidence/lane-09/acceptance-review-fixes.md	10446	evidence	29a0210488200ddaa351282e4684526a92056e63
+docs/ios/evidence/lane-09/named-tests.md	3763	evidence	640c1ec4297d95320b5a0307b3f6f9487b20ecd3
+docs/ios/evidence/lane-09/transaction.md	5341	evidence	d6814f65862f01707ad440c65dd4f950cb9c63de
+docs/ios/evidence/lane-10/README.md	6542	evidence	0fc6e01193c809929d5399eaf710f5b85d1d4d58
+docs/ios/evidence/lane-10/shell-design.md	10107	evidence	4a02479e9107a34b8b4774f0a4dd2c1a5fd1ac94
+docs/ios/evidence/lane-10/source-investigation.md	9020	evidence	e8e1b6ddaef340c53539ba048d2987a3f300265c
+docs/ios/evidence/lane-10/test-plan.md	7381	evidence	e87e8bcbfde52d52975a9f550cb1bb3435247aeb
+docs/ios/evidence/lane-10/wiring-requests.md	5441	evidence	cb71a70e8a70aa4769d9eef409e0e14fa9239e67
+docs/ios/evidence/lane-12/README.md	4185	evidence	70846205c747110093d80e5f492b6e1689f0acd1
+docs/ios/evidence/lane-12/acceptance-wiring-20261015.md	12303	evidence	75b606212922c436ebdc9dec1671592c11161c06
+docs/ios/evidence/lane-12/build-design.md	7580	evidence	0f6b36b656b1fc6ec2adabca3307c6e249f5fece
+docs/ios/evidence/lane-12/build-run-index.md	5294	evidence	7b1a9252d1ea8f705ed0d38b50b8d245cf91cea6
+docs/ios/evidence/lane-12/drafts/README.md	912	evidence	dae2e269e38d92f0719f2c2020c8ce1e48c55a7f
+docs/ios/evidence/lane-12/preview-host-20261019.md	1961	evidence	2dc3f55b6bb39f59c44e518796fa5d9602c72cd2
+docs/ios/evidence/lane-12/review-fixes-20261013/README.md	6917	evidence	7587b0dd9ab3b8be4cabcac626f69818e07c3b51
+docs/ios/evidence/lane-12/test-plan.md	3647	evidence	a37dcad5ce687beccffaa3d00f243b4ba4849caf
+docs/ios/evidence/lane-12/toolchain-preflight.md	4343	evidence	89d28573e2d2b2bdf2e75f9ad4c87b1d6026be50
+docs/ios/evidence/lane-12/wiring-requests.md	4237	evidence	0f8e9f30d8f91dc1fc2b7283973a85023d9026e1
+docs/ios/evidence/lane-13/c0-verification.md	6027	evidence	5de84d53df1f62567a49944ea5b8c4402e45a4c7
+docs/ios/evidence/lane-13/frozen-contracts.json	8375	artifact	2eca73dd91ecc05ae18143472cbdc05753763196
+docs/ios/evidence/lane-13/phase-a-20261016.md	17018	evidence	385fe540a72ecbe48a0f9c7f4813117a6097190e
+docs/ios/evidence/lane-13/review-20261018.md	4038	evidence	820a87737784b3d045e745e6ed53fdcbfa600852
+docs/ios/evidence/lane-13/review-20261026.json	15978	artifact	4e3a87829d989b1474e8397ead588eca0a9287f4
+docs/ios/evidence/lane-13/review-20261026.md	2242	evidence	ee1016e7a0a239bacd8b05dd69531ed5e3c860c9
+docs/ios/evidence/m0/api-sources.md	2383	evidence	6b9d43b16b55504594cf3553445e59d631561e99
+docs/ios/evidence/m0/final-check-output.md	515	evidence	f0358e5f56f534d107a2967ddeafa584cd57ad61
+docs/ios/evidence/m0/fixture-fix-20261022/README.md	7212	evidence	103617522b6ce8c0ef3d177eb6a6e7628d71dada
+docs/ios/evidence/m0/fixture-fix-20261022/SHA256SUMS	782	artifact	8c6c31c27cb8310bbc198080a9b38bd1ea18a734
+docs/ios/evidence/m0/fixture-fix-20261022/build-receipt.json	1140	artifact	f9b01b9fff1a99320bc5f3e74886bd3c776a0830
+docs/ios/evidence/m0/fixture-fix-20261022/iPad-simulator-gate.json	4267	artifact	f79b72f1b88129004114a743978c2546150211fa
+docs/ios/evidence/m0/fixture-fix-20261022/iPhone-simulator-gate.json	4265	artifact	84df352b450213cae3798d38b163b23cb9689ff5
+docs/ios/evidence/m0/fixture-fix-20261022/negative-controls.json	9718	artifact	1e20d8bbdcc4c008af21a29aab19a5453c9348b7
+docs/ios/evidence/m0/fixture-fix-20261022/owner-observation.json	737	artifact	87df5f03081c952abb893f09b18089a951ff02ff
+docs/ios/evidence/m0/fixture-fix-20261022/prototype-source.json	1952	artifact	14ab78b189789bccb7d029956b61a552a5f41cb9
+docs/ios/evidence/m0/fixture-fix-20261022/required-hosted-tests.txt	1244	evidence	ec1cee6e08c064596d6ec93411d5a4592207b111
+docs/ios/evidence/m0/fixture-fix-20261022/summary.json	12756	artifact	2ff35abb3976c69f8cb28c6fc2f0202203f40e38
+docs/ios/evidence/m0/historical-before-round2-ipa-receipt.json	278	artifact	44850b09025c67b61e9fe8f8ea5a035e6ff2931b
+docs/ios/evidence/m0/historical-before-round2-results.md	9537	evidence	2496d6cdd3547312f4e8ef0d56a7f096aae09a40
+docs/ios/evidence/m0/historical-before-round2-runs.json	20255	artifact	288dbedf169089b1966a69db1491b6c808e329cc
+docs/ios/evidence/m0/ipa-receipt.json	679	artifact	d695338c73f84d628772b9436b698cb038521a19
+docs/ios/evidence/m0/main-sync-20261023/README.md	2505	evidence	de9e1ac0c9381b6225ced7575c2129320fb3a8d6
+docs/ios/evidence/m0/main-sync-20261023/merge-verification.json	1966	artifact	7863777c6f8354dfe705b297673797250da266a3
+docs/ios/evidence/m0/manual-checklist.md	6633	evidence	2c62594361d3fb6716077152781282046e0b35e4
+docs/ios/evidence/m0/owner-result-template.json	922	artifact	be40dd9679a1478df981f2ffb7820d07e7b75a4c
+docs/ios/evidence/m0/owner-retest-20261023/README.md	2826	evidence	419f69f13bb0d31abe1c68a5030212f2c51fb00c
+docs/ios/evidence/m0/owner-retest-20261023/SHA256SUMS	496	artifact	19f5d2818f3bfb7e1b9b4b92e8966ab1db065aa0
+docs/ios/evidence/m0/owner-retest-20261023/owner-followup-20261023-iphone14pro.json	4154	artifact	279be992af6c09ec72f0b62cdc2d4e8d6a2a4191
+docs/ios/evidence/m0/owner-retest-20261023/owner-followup-20261023-iphone14pro.md	1532	evidence	5c4fc3ac56160c794f9baf29f1ebef4c256c45ab
+docs/ios/evidence/m0/owner-retest-20261023/owner-retest-20261023-iphone14pro.json	2492	artifact	a8d8c456ddacfc93f00be38d0e701547f493a643
+docs/ios/evidence/m0/owner-retest-20261023/owner-retest-20261023-iphone14pro.md	1034	evidence	73752e4b240ea1ffdaa3100697367f989c80639d
+docs/ios/evidence/m0/results.md	1324	evidence	aaa223ab0ec6e19c94f83e60417a063d62373e92
+docs/ios/evidence/m0/review-20261026.md	2916	evidence	f4c1fdd46fd6c66c0bcf13394e7bb37e06ffb25e
+docs/ios/evidence/m0/runs.json	7295	artifact	188954389bceccd0ef75ef1353114bfd0d13269c
+docs/ios/evidence/m0/runtime-20261022/README.md	4968	evidence	58a7bcad056e8c273e406128d310311ad176419f
+docs/ios/evidence/m0/runtime-20261022/SHA256SUMS	687	artifact	a101face7aab1992eb0ee2fb0765f0ac53b72496
+docs/ios/evidence/m0/runtime-20261022/build-receipt.json	1056	artifact	6eacf86285473d158ff04814031c7d2a784ac02c
+docs/ios/evidence/m0/runtime-20261022/iPad-simulator-gate.json	3707	artifact	aa3f94a085bb3c139c7d2090172295578f7495eb
+docs/ios/evidence/m0/runtime-20261022/iPhone-simulator-gate.json	3705	artifact	2a3e333eb1427d894d845eb1a93235cd7a88b452
+docs/ios/evidence/m0/runtime-20261022/owner-install.md	5380	evidence	1bf8678a8970d1d4c10469134dc622398a421062
+docs/ios/evidence/m0/runtime-20261022/prototype-source.json	1851	artifact	9a5bf90acba0d7a782c9b066212276ade01163a7
+docs/ios/evidence/m0/runtime-20261022/required-hosted-tests.txt	1006	evidence	e1c07796de66e06e74dc78bcce0b30f0bfce47c9
+docs/ios/evidence/m0/runtime-20261022/summary.json	11956	artifact	5cf750732e1709b451e64e64af29c3e20c5283d4
+docs/ios/evidence/main-finish-20261026/README.md	5059	evidence	8772e75ca280c8c99140f3cf60a04696ef0c48e6
+docs/ios/evidence/main-finish-20261026/exact-source-review-565a7b15.md	5834	evidence	323febf951c09d3b887fe018177ca2988a771f11
+docs/ios/evidence/main-finish-20261026/ipa-independent.json	4851	artifact	d6dc7c35d8543c2b4ece125d2e579601b210a0e7
+docs/ios/evidence/main-finish-20261026/native-receipt.json	15753	artifact	12fc1405857042d148cd1ee6e9f4a4dd39def7c8
+docs/ios/evidence/main-finish-20261026/preservation-final.json	7019	artifact	e4362c9ca417f5fd730574c48b6130d2cca4b80b
+docs/ios/evidence/main-integration-20261021/README.md	7959	evidence	5a76cfc4ca2edab3740244cbe8aa72cb49db30d0
+docs/ios/evidence/main-integration-20261021/SHA256SUMS	917	artifact	a21c7e9c97a17242ba8451ee270463822d791a14
+docs/ios/evidence/main-integration-20261021/first-controller-gate.json	251	artifact	92a10409d88a23dc3a46ee166631a32b7020a68b
+docs/ios/evidence/main-integration-20261021/mac-fixture-controls.json	1681	artifact	948a00b4da9dd0ac06dab993d2af59d6ad5e05ac
+docs/ios/evidence/main-integration-20261021/mac-fixture-source.json.gz	45305	artifact	918a99d5dd5a4fb6933606b7de11e16aafd98afb
+docs/ios/evidence/main-integration-20261021/mac-replace-readiness-controls.json	4178	artifact	a520bb137231fc75462b5f998123617a1f94471e
+docs/ios/evidence/main-integration-20261021/mac-replace-readiness-source.json.gz	45202	artifact	ca15a565eba0ca7e04b41b10352b21cf29a64389
+docs/ios/evidence/main-integration-20261021/modules-gate.json	33634	artifact	8564959a472b2f053d3cf0cd614def44b476ff6a
+docs/ios/evidence/main-integration-20261021/native-source.json	158661	artifact	4a0feb4f6bd7258e684e77cc2b106989f873d432
+docs/ios/evidence/main-integration-20261021/preview-gate.json	21738	artifact	1e6aef5c52925b7344547789d5ccc2da562c1648
+docs/ios/evidence/main-integration-20261021/retained-text-compression.json	779	artifact	395048a9c05e724cf5541b3fdc16511d2b13b6ba
+docs/ios/evidence/main-integration-20261021/verification.json	8783	artifact	3f19844208582ea86dab8d1906d5627a9bd5ce57
+docs/ios/evidence/main-production-20261023/README.md	4080	evidence	65e340ea28a275c5aad029e7dd21af15953a0e37
+docs/ios/evidence/main-production-20261023/authority-review.md	14831	evidence	4f1c1eaca5ed29dfc43f578d8c9ca99fec45ac4d
+docs/ios/evidence/main-production-20261023/candidate-receipt.json	15458	artifact	869d0e5b2e21b7aa599b2c7a670025f5a743582b
+docs/ios/evidence/main-production-20261023/integration-static.json	115871	artifact	dcd94eb93340e048c76de121e4f8f591a3f6c3fb
+docs/ios/evidence/main-production-20261023/launch-gate.json	257	artifact	3349c42e966f089024b423ab58f31183d8bd1428
+docs/ios/evidence/main-production-20261023/launch-ipad-gate.json	257	artifact	3349c42e966f089024b423ab58f31183d8bd1428
+docs/ios/evidence/main-production-20261023/mac-receipt.json	23218	artifact	ba97c2c4cd44dc618e2f0d3ef24529899331b222
+docs/ios/evidence/main-production-20261023/modules-gate.json	50539	artifact	b52a7f7ba53e1dedddfce7c646c78eae5233df7e
+docs/ios/evidence/main-production-20261023/preview-gate.json	26210	artifact	cb3f8a243423dcb7296d5ca499460163c6175598
+docs/ios/evidence/main-production-20261023/preview-repeat-gate.json	26210	artifact	cb3f8a243423dcb7296d5ca499460163c6175598
+docs/ios/evidence/pr221-followup-20261026/README.md	3508	evidence	58b128d46cda1549b8f4c5611325daeaa4d4725d
+docs/ios/evidence/pr221-followup-20261026/checksums.json	8158	artifact	04d8c1b283f9228be0df15d312246d972d3f28ca
+docs/ios/evidence/pr221-followup-20261026/format.log.gz	243	artifact	e6cae56ddfe9174d6f330689103daf52e7bc3751
+docs/ios/evidence/pr221-followup-20261026/historical-m0/ipa-receipt.json	654	artifact	ab7b77a625c6eeaeb4e06f05911d7eabdebe79e9
+docs/ios/evidence/pr221-followup-20261026/historical-m0/results.md	1909	evidence	f3e140dc05f3fbfc98a4b93afb389eb55d7e13d8
+docs/ios/evidence/pr221-followup-20261026/historical-m0/runs.json	6522	artifact	95f646b0d5045b3835cabd853408333caeb544b4
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/admission.json.gz	429	artifact	52f501485622c9cbca15097cdbeaaf8237416162
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/build-for-testing.log.gz	72778	artifact	298d2c46eac310b9ca0ca822f6ca371ca355dfe8
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/named-tests.txt.gz	10552	artifact	99df9fe1e2bfa9b69a9efd25e32f9bca528b888e
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/preflight.json.gz	248	artifact	4c5f6ebe405e6464414166fbe9e04471344dcc43
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/required-tests.txt.gz	4558	artifact	11aa24e598515d9729164d831bba969d82168448
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/resources.json.gz	648	artifact	8c160dead02aea0feb27d0605bf2196318a586d2
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/source.json.gz	40214	artifact	da8cbd53a7b1f6810b226809205f278eb37a8e7c
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/test-gate.json.gz	13171	artifact	ccb4ae218d1515e6c4d330f0c05a502b089041b2
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/test-results.json.gz	28750	artifact	624191c5e5f1eec51ff5442ab8f0128a83503061
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/test.json.gz	519	artifact	4950493dd32928ac2d61daecdb31d6a7ac9343b5
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/test.log.gz	24942	artifact	4e9ec6db1b868219c7a73a8263d9ab9ead542e22
+docs/ios/evidence/pr221-followup-20261026/historical-native/a86c7631038c/xcresulttool.err.gz	20	artifact	86e43ea3218b5890302b754bbf8927f94e79f7ee
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/admission.json.gz	429	artifact	bc1b4cc5b8ce1d4e5914a332f578370696e8c909
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/build-for-testing.log.gz	72251	artifact	a9f01aef53ef784b2312a119aba87c3519e1a508
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/named-tests.txt.gz	12148	artifact	59f9f21b1b1a64114e2a967760523eb035aa696f
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/preflight.json.gz	249	artifact	482841774886f73fb62c8aa117bad69dde05b6f2
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/required-tests.txt.gz	6230	artifact	f4e9770184de252ddce5db6e364825d03110b953
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/resources.json.gz	650	artifact	ce44a1044f510cfc6d93968f2a282c638ff306c0
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/source.json.gz	41594	artifact	6025a1354c1c47697ec4c47e065538ad6b700f24
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/test-gate.json.gz	17557	artifact	f6376b33b2162f938741297b789c16591f7ac67a
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/test-results.json.gz	32952	artifact	3e3d70114e38771618b08d884a5094a9ce46b616
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/test.json.gz	520	artifact	fa0f3cb385c72cae9d07cb8c6e54009a5da6f82f
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/test.log.gz	28310	artifact	42a1ae7b9950002a815c59f16594d857e241537f
+docs/ios/evidence/pr221-followup-20261026/historical-native/a95e929fc53d/xcresulttool.err.gz	20	artifact	86e43ea3218b5890302b754bbf8927f94e79f7ee
+docs/ios/evidence/pr221-followup-20261026/m0/ipa-manifest.json.gz	1462	artifact	45eeda222fa074e88af729828f14aeb12715a22d
+docs/ios/evidence/pr221-followup-20261026/m0/ipa.log.gz	8439	artifact	010e5425e9d229e453b08e2e6881017fcdd28c50
+docs/ios/evidence/pr221-followup-20261026/m0/named-tests.txt.gz	959	artifact	ef9516e856a002f4a804ffc7801a20ba8ab80f54
+docs/ios/evidence/pr221-followup-20261026/m0/required-tests.txt.gz	965	artifact	d9c31192533f32e5130636b1302012050b60f231
+docs/ios/evidence/pr221-followup-20261026/m0/test-gate.json.gz	1184	artifact	436d970a0f258914d91039de65acadeeebe0fc0b
+docs/ios/evidence/pr221-followup-20261026/m0/test-manifest.json.gz	1464	artifact	5ea860f9d0d141abd4cbf69957b2206375a72134
+docs/ios/evidence/pr221-followup-20261026/m0/test-results.json.gz	2664	artifact	ea0718c62da963e37994ba8eea61a9a7c8449a0f
+docs/ios/evidence/pr221-followup-20261026/m0/test.log.gz	13258	artifact	7e952417d12115b02379ded7fece97961cd82330
+docs/ios/evidence/pr221-followup-20261026/m0/xcresulttool.err.gz	20	artifact	86e43ea3218b5890302b754bbf8927f94e79f7ee
+docs/ios/evidence/pr221-followup-20261026/main-m0-receipt.json	7295	artifact	188954389bceccd0ef75ef1353114bfd0d13269c
+docs/ios/evidence/pr221-followup-20261026/native-runner.log.gz	740	artifact	632a635590067a8d35e3fe63f304ffac49422156
+docs/ios/evidence/pr221-followup-20261026/native/admission.json.gz	429	artifact	bc1b4cc5b8ce1d4e5914a332f578370696e8c909
+docs/ios/evidence/pr221-followup-20261026/native/build-for-testing.log.gz	74129	artifact	b05cbf658f305aff56c4957e6d0d23f9048fc17d
+docs/ios/evidence/pr221-followup-20261026/native/named-tests.txt.gz	12148	artifact	59f9f21b1b1a64114e2a967760523eb035aa696f
+docs/ios/evidence/pr221-followup-20261026/native/preflight.json.gz	248	artifact	33dfb6eb2d31aaa08d986a51e9dd09152cbcd3f8
+docs/ios/evidence/pr221-followup-20261026/native/required-tests.txt.gz	6230	artifact	f4e9770184de252ddce5db6e364825d03110b953
+docs/ios/evidence/pr221-followup-20261026/native/resources.json.gz	649	artifact	e60d4485452e27ecacdb2829d0381db5e91ed318
+docs/ios/evidence/pr221-followup-20261026/native/source.json.gz	41595	artifact	8c41847169ca84b07a3b1392637098107ba30c2c
+docs/ios/evidence/pr221-followup-20261026/native/test-gate.json.gz	17557	artifact	f6376b33b2162f938741297b789c16591f7ac67a
+docs/ios/evidence/pr221-followup-20261026/native/test-results.json.gz	32863	artifact	686e6d0145f52e0647e74ad8e68f4fef40894bfa
+docs/ios/evidence/pr221-followup-20261026/native/test.json.gz	519	artifact	22dabcd64dda4d8a724dc0a5690bc55959ff0bcf
+docs/ios/evidence/pr221-followup-20261026/native/test.log.gz	28427	artifact	e548d5d8449b4cd6699c815a55869fcdb54ff70f
+docs/ios/evidence/pr221-followup-20261026/native/xcresulttool.err.gz	20	artifact	86e43ea3218b5890302b754bbf8927f94e79f7ee
+docs/ios/evidence/pr221-followup-20261026/negative/reload/probe.json.gz	1472	artifact	cfb846f3e2beb627e733795bdf23d0183c40a5a0
+docs/ios/evidence/pr221-followup-20261026/negative/reload/run.log.gz	7781	artifact	7db3d6d01e41db9981d25eb5271e7251ce0e949e
+docs/ios/evidence/pr221-followup-20261026/negative/reload/source.json.gz	41594	artifact	de123998f610c2c3c6ad634e9a62ab104877d5d4
+docs/ios/evidence/pr221-followup-20261026/negative/reload/test-results.json.gz	1078	artifact	c81ef4fdef6289d2f0c2a9d61e4fe27617ebf56a
+docs/ios/evidence/pr221-followup-20261026/negative/reload/xcresulttool.err.gz	20	artifact	86e43ea3218b5890302b754bbf8927f94e79f7ee
+docs/ios/evidence/pr221-followup-20261026/negative/rollback/probe.json.gz	1126	artifact	1605bdb30400b1246cc3682ac49d0c1e4a5b534b
+docs/ios/evidence/pr221-followup-20261026/negative/rollback/run.log.gz	5797	artifact	f9075afa94dd6c6f5250bf8431824f8d5fbef771
+docs/ios/evidence/pr221-followup-20261026/negative/rollback/source.json.gz	1345	artifact	b30312bf5f454435c0fd39ce9c35771be6e074ab
+docs/ios/evidence/pr221-followup-20261026/negative/rollback/test-results.json.gz	692	artifact	7cc594a54adde03eaba66bd839dbd9480af39ff9
+docs/ios/evidence/pr221-followup-20261026/negative/rollback/xcresulttool.err.gz	20	artifact	86e43ea3218b5890302b754bbf8927f94e79f7ee
+docs/ios/evidence/pr221-followup-20261026/packager.log.gz	54	artifact	a1bd557b076892f243cb1e36a8569a0e0e3a82c1
+docs/ios/evidence/pr221-followup-20261026/restored-m0/run.json.gz	612	artifact	ec2a62817b1c8c3789c315584291222c09e7e0ce
+docs/ios/evidence/pr221-followup-20261026/restored-m0/run.log.gz	5741	artifact	a7b161bdff9f00e068410c0da3b7af96e0fbe9ee
+docs/ios/evidence/pr221-followup-20261026/restored-m0/test-results.json.gz	672	artifact	d23b9a5fd0b5e9cff34360767fa94c9eb8669851
+docs/ios/evidence/pr221-followup-20261026/restored-m0/xcresulttool.err.gz	20	artifact	86e43ea3218b5890302b754bbf8927f94e79f7ee
+docs/ios/evidence/pr221-followup-20261026/restored-native/run.json.gz	638	artifact	49eb2523c2b3d687f45fe387f4e4636453613040
+docs/ios/evidence/pr221-followup-20261026/restored-native/run.log.gz	6738	artifact	74c182fa240d8a9b5879daca306cf2d1bb5ddc65
+docs/ios/evidence/pr221-followup-20261026/restored-native/test-results.json.gz	798	artifact	277e86ffb903995b3d4dd64f4805bda09c6dfcc7
+docs/ios/evidence/pr221-followup-20261026/restored-native/xcresulttool.err.gz	20	artifact	86e43ea3218b5890302b754bbf8927f94e79f7ee
+docs/ios/evidence/pr221-followup-20261026/summary.json	17816	artifact	0099a58f1aff1c86a7cc4f15d28551fab6939ae8
+docs/ios/evidence/pr221-followup-20261026/swiftlint-final.log.gz	15364	artifact	9ce57520dc91f9fba333ca2cd94d1e2b81ad9db1
+docs/ios/evidence/pr221-followup-20261026/swiftlint-passing.log.gz	15339	artifact	6c7b27765e50904c744f2d32a016341f6b94a706
+docs/ios/evidence/pr221-followup-20261026/swiftlint.log.gz	15135	artifact	855774d2bdaac25a2f3317e3d78aadd0012332b8
+docs/ios/evidence/pr221-followup-20261026/tooling-first-failure.log.gz	1465	artifact	14c15ffe7420fe741aee28477892fcbc7499e117
+docs/ios/evidence/pr221-followup-20261026/tooling.log.gz	1206	artifact	fbd349e2aa308c5df4dcc0078c5463e309c383a5
+docs/ios/evidence/pr221-race-fixes-20261026/README.md	3754	evidence	b9aa9519663d62446d9c5cc459c9b29a7592e0cf
+docs/ios/evidence/pr221-race-fixes-20261026/checksums.json	4819	artifact	cd6ed4a82057f255007a65cac1eac340b42a5ebb
+docs/ios/evidence/pr221-race-fixes-20261026/historical-m0/ipa-receipt.json	514	artifact	f4d853dcdce6ca05bc099748b13659b0cdb98b62
+docs/ios/evidence/pr221-race-fixes-20261026/historical-m0/results.md	1799	evidence	3776c63a3eb9acca9838a2e51d04a9f89fd3a77e
+docs/ios/evidence/pr221-race-fixes-20261026/historical-m0/runs.json	6448	artifact	4ba42ab0270499a6339e87d3d17cf8a8c4382012
+docs/ios/evidence/pr221-race-fixes-20261026/m0/ipa-manifest.json.gz	1409	artifact	90c1aaeae824bcc062544de520af33eb5e8acf1b
+docs/ios/evidence/pr221-race-fixes-20261026/m0/ipa.log.gz	8506	artifact	e6e13a646e0dc4ea0d4ca46ba834b2a327867e62
+docs/ios/evidence/pr221-race-fixes-20261026/m0/named-tests.txt.gz	887	artifact	8920575372642b27c4b2f7ac0f2bab17884fd681
+docs/ios/evidence/pr221-race-fixes-20261026/m0/required-tests.txt.gz	888	artifact	b07f4ccf33900c6699ed2354fcb782033231d579
+docs/ios/evidence/pr221-race-fixes-20261026/m0/test-gate.json.gz	1102	artifact	54d38a65896323ca518caf67b1999f7ee137be3f
+docs/ios/evidence/pr221-race-fixes-20261026/m0/test-manifest.json.gz	1412	artifact	93a2b9c5eb858e8344d28e93e9dbeb2c8379ef7b
+docs/ios/evidence/pr221-race-fixes-20261026/m0/test-results.json.gz	2512	artifact	2cba7f5cf5760990fccafd13ba00b1b9fcd59ab9
+docs/ios/evidence/pr221-race-fixes-20261026/m0/test.log.gz	12817	artifact	4f286f7990d8b28615f0344d115bc1f5abbdfd88
+docs/ios/evidence/pr221-race-fixes-20261026/main-m0-receipt.json	6522	artifact	95f646b0d5045b3835cabd853408333caeb544b4
+docs/ios/evidence/pr221-race-fixes-20261026/native-runner.log.gz	706	artifact	af42bf48dc1d85c7c27d4a652a4f9e31962bbcd2
+docs/ios/evidence/pr221-race-fixes-20261026/native/admission.json.gz	427	artifact	9cd6c5b1dbf9812a30af3cf3998a0d40d8d10b16
+docs/ios/evidence/pr221-race-fixes-20261026/native/build-for-testing.log.gz	70576	artifact	964b73220045a8870af1e03c9bc0ae8943f4fb64
+docs/ios/evidence/pr221-race-fixes-20261026/native/named-tests.txt.gz	10517	artifact	b71baa033b8f3ab570485cc976804fabc559963c
+docs/ios/evidence/pr221-race-fixes-20261026/native/preflight.json.gz	249	artifact	804e4fc4603d54afe656e5ce60a47c4595eb274a
+docs/ios/evidence/pr221-race-fixes-20261026/native/required-tests.txt.gz	4456	artifact	60a1567c2cd248bc60fd261c3720eec8cca04d7d
+docs/ios/evidence/pr221-race-fixes-20261026/native/resources.json.gz	645	artifact	4dcc010d4804f02725d8f17ff774e5fa6db8d232
+docs/ios/evidence/pr221-race-fixes-20261026/native/source.json.gz	41107	artifact	5303622f7baff4e21209fbeeeaadafacaa829080
+docs/ios/evidence/pr221-race-fixes-20261026/native/test-gate.json.gz	13113	artifact	748d6e20810ea3d634baefed37b90cfd890456f7
+docs/ios/evidence/pr221-race-fixes-20261026/native/test-results.json.gz	29320	artifact	ba217ddd1f9df5b05b31f190b3148b58080ba4c8
+docs/ios/evidence/pr221-race-fixes-20261026/native/test.json.gz	520	artifact	24f39f4a42e57c61545d834731fff8d05706fee8
+docs/ios/evidence/pr221-race-fixes-20261026/native/test.log.gz	24781	artifact	6c582480461f83ddfb9949766ed7f8cdadb60434
+docs/ios/evidence/pr221-race-fixes-20261026/native/xcresulttool.err.gz	20	artifact	0239669d57f6148035ad2dc4a6d54ae7db678e85
+docs/ios/evidence/pr221-race-fixes-20261026/negative-runner.log.gz	150	artifact	3ceb42deb608bdf42545a9d5d279340cee15b217
+docs/ios/evidence/pr221-race-fixes-20261026/negative/candidate-staging/probe.json.gz	1044	artifact	2f7d553cb565f21b10d64356cead6be37bbc607b
+docs/ios/evidence/pr221-race-fixes-20261026/negative/candidate-staging/run.log.gz	5388	artifact	2932ef8e913759681dcc1f6e5b7d5ccc7fe834b6
+docs/ios/evidence/pr221-race-fixes-20261026/negative/candidate-staging/source.json.gz	41106	artifact	ffdf0b437f95047096d69e2a9d314230b5169ca7
+docs/ios/evidence/pr221-race-fixes-20261026/negative/candidate-staging/test-results.json.gz	755	artifact	04f4b9d1cf09b4ac191301c6d000fd2f5152e63b
+docs/ios/evidence/pr221-race-fixes-20261026/negative/candidate-staging/xcresulttool.err.gz	20	artifact	0239669d57f6148035ad2dc4a6d54ae7db678e85
+docs/ios/evidence/pr221-race-fixes-20261026/negative/reload-admission/probe.json.gz	984	artifact	6e62ad27ac8384e2090923d5eb0d7da953dc84ed
+docs/ios/evidence/pr221-race-fixes-20261026/negative/reload-admission/run.log.gz	6918	artifact	465f5170d357a0bca2c59e8f22d22a2594b0d19b
+docs/ios/evidence/pr221-race-fixes-20261026/negative/reload-admission/source.json.gz	41109	artifact	7a507faab467db5abb4d5f385afbdf9c4a647cd1
+docs/ios/evidence/pr221-race-fixes-20261026/negative/reload-admission/test-results.json.gz	712	artifact	e39165cb67dc656c7afa476a00afd9a617d9783a
+docs/ios/evidence/pr221-race-fixes-20261026/negative/reload-admission/xcresulttool.err.gz	20	artifact	0239669d57f6148035ad2dc4a6d54ae7db678e85
+docs/ios/evidence/pr221-race-fixes-20261026/negative/root-notice-namespace/probe.json.gz	973	artifact	985027e99ca58c3b370baaf08870f348d7112033
+docs/ios/evidence/pr221-race-fixes-20261026/negative/root-notice-namespace/run.log.gz	6553	artifact	77bf830c8d0f610ad41e1b9bfbada77754a2b676
+docs/ios/evidence/pr221-race-fixes-20261026/negative/root-notice-namespace/source.json.gz	41102	artifact	256bbba28a24543a26952cad4293cb23437608f4
+docs/ios/evidence/pr221-race-fixes-20261026/negative/root-notice-namespace/test-results.json.gz	713	artifact	e3ef00d18a36bec9f052f83963f092701472e13e
+docs/ios/evidence/pr221-race-fixes-20261026/negative/root-notice-namespace/xcresulttool.err.gz	20	artifact	0239669d57f6148035ad2dc4a6d54ae7db678e85
+docs/ios/evidence/pr221-race-fixes-20261026/packager.log.gz	54	artifact	81d200ce4899f7e9275c2260cfeddd806ee0f47c
+docs/ios/evidence/pr221-race-fixes-20261026/summary.json	18580	artifact	8e56a9e79c92e7f898585c7acea3df288ed065fa
+docs/ios/evidence/pr221-race-fixes-20261026/swiftlint-sandbox-failure.log.gz	7595	artifact	3e5e2c493af66a76f8076159e71c61088928aa58
+docs/ios/evidence/pr221-race-fixes-20261026/swiftlint.log.gz	7429	artifact	6d497fd79e38f3ea9d75adc81c49db3f6501a792
+docs/ios/evidence/pr221-race-fixes-20261026/tooling.log.gz	1210	artifact	830f91cda7c97a84916cc0a7ae4e32d446036989
+docs/ios/evidence/production-composition-20261023/README.md	5397	evidence	3e05a136f95882c76f1d6bdd8ee3acdebd379c69
+docs/ios/evidence/production-composition-20261023/native-module-c18e41a.json	2739	artifact	d7f9bdd139c181dca37a4a4ea92231651bfec30e
+docs/ios/evidence/recent-access-ui-20261023/README.md	12851	evidence	4415e744d6080cc962bdc662f0d22ec03cef26a3
+docs/ios/evidence/recent-access-ui-20261023/required-tests.txt	2547	evidence	b61a4337a4b5146529d5c1f90b1158b4dbb3f5ec
+docs/ios/evidence/recovery-followup-20261025/Client.swift	95	artifact	af6586914db4ff1a293604deb935b21cd40e86bf
+docs/ios/evidence/recovery-followup-20261025/InternalAPI.swift	114	artifact	b233eddf5c9233d11fd2030f235a00ef5e3d422b
+docs/ios/evidence/recovery-followup-20261025/PublicAPI.swift	121	artifact	416b7540374392138f8a3b945b96e7ac2da65865
+docs/ios/evidence/recovery-followup-20261025/README.md	1977	evidence	7e3e8c6c96d34903a87ea471a7f9097dc75c3525
+docs/ios/evidence/recovery-followup-20261025/receipt.json	1119	artifact	25fa180c809ff204693d2439eec10892d493d4c2
+docs/ios/evidence/recovery-ui-20261023/README.md	5357	evidence	e6b4d3916446123bb53e4c7c69aed95b5fd564c5
+docs/ios/evidence/recovery-ui-20261023/native-20261025.json	3405	artifact	4905c7cbfc535ccf23c0e7364d8a340e3a1c99fd
+docs/ios/evidence/review-20261013/README.md	15756	evidence	3d4b6614ca4f697e788080b7c0a1c6eefd286322
+docs/ios/evidence/review-20261013/mac-ci-hardlink.md	7469	evidence	1224c64c780bd00b2ec550d8b03fc6ffd4804205
+docs/ios/evidence/review-20261013/preview-native/README.md	8172	evidence	21cd1f1b1fcbed830788c40262d78261d5b39f21
+docs/ios/evidence/review-batch-20261026.md	3658	evidence	fe2f81b685241e0e7f9c0dae76d054cb9401a736
+docs/ios/evidence/review-fixes-20261025/README.md	14472	evidence	9caa9ea30d1f4d115a73fb95d7c3aff4f4217360
+docs/ios/evidence/review-round2-20261026/README.md	4826	evidence	72dc4cc46ab7f3c3fed1ae74df3e924aa819e29c
+docs/ios/evidence/review-round2-20261026/checksums.json	2439	artifact	1c6b1a9279d58c8e5fa944e6cb334b0b61301590
+docs/ios/evidence/review-round2-20261026/completed-functional-cases.json	486	artifact	21e98d2289b352ba382dcc7250a06eae282028c8
+docs/ios/evidence/review-round2-20261026/format.log.gz	191	artifact	55630ed723482fad25385113e611c69de4a42ced
+docs/ios/evidence/review-round2-20261026/m0/ipa_manifest-manifest.json.gz	1305	artifact	9cfbd835eee301fd4c256ea4968c2aac0599a7ee
+docs/ios/evidence/review-round2-20261026/m0/summary-summary.json.gz	550	artifact	7889da296c3a809a6a7a87ebe4139dd408686e1b
+docs/ios/evidence/review-round2-20261026/m0/test_log-run.log.gz	12742	artifact	0db70400b16f74ce7d81ed0385c6728d8c89c022
+docs/ios/evidence/review-round2-20261026/m0/test_manifest-manifest.json.gz	1304	artifact	d874c05fb722d690cad7ffde08240618ce33495c
+docs/ios/evidence/review-round2-20261026/main-m0-receipt.json	6315	artifact	beeeb47aa919721df39b6defc12fbdc8336165fa
+docs/ios/evidence/review-round2-20261026/native-runner.log.gz	740	artifact	cf2b3530fbee3b45a9d8e5aa95de8eb64411e814
+docs/ios/evidence/review-round2-20261026/native/admission.json.gz	427	artifact	854717743b941e29c0c74c2081c407d60ad7115d
+docs/ios/evidence/review-round2-20261026/native/build-for-testing.log.gz	74278	artifact	f8e1f7e1b3deab4d25e9bb16244a851584490f84
+docs/ios/evidence/review-round2-20261026/native/named-tests.txt.gz	10250	artifact	f58ce90b13b4c0cdb105b653e28b4c9f6c3ad259
+docs/ios/evidence/review-round2-20261026/native/preflight.json.gz	248	artifact	924e67012eed20af38388816fb165ba3e2a8c8d5
+docs/ios/evidence/review-round2-20261026/native/required-tests.txt.gz	4124	artifact	e3a5d578b9e4939a7580fd5b7ec536b3434dc383
+docs/ios/evidence/review-round2-20261026/native/resources.json.gz	646	artifact	e91598d7363ee1698524647cd0d0bb2779cd6328
+docs/ios/evidence/review-round2-20261026/native/source.json.gz	40853	artifact	c32bd0d0bd2d87cd99659b560f1a85c0d4e0035b
+docs/ios/evidence/review-round2-20261026/native/test-gate.json.gz	12628	artifact	783a02dad21f7bf269aed73efcd9230c883bf261
+docs/ios/evidence/review-round2-20261026/native/test-results.json.gz	28431	artifact	6c066cb3a976e36b625c4a25bfe564b8a3930e03
+docs/ios/evidence/review-round2-20261026/native/test.json.gz	519	artifact	c089b1985e4b53998210509eca8681139a502eed
+docs/ios/evidence/review-round2-20261026/native/test.log.gz	24244	artifact	86abe39760ca4c277337938d7f9812910d1e958f
+docs/ios/evidence/review-round2-20261026/native/xcresulttool.err.gz	20	artifact	0239669d57f6148035ad2dc4a6d54ae7db678e85
+docs/ios/evidence/review-round2-20261026/negative-close.log.gz	29193	artifact	382558e395aae6fa9e556895260ea12be95ce823
+docs/ios/evidence/review-round2-20261026/post-case-diagnostic-interruption.json	2256	artifact	639a80c1b03c38d6608789e015fd92a0c87b4d75
+docs/ios/evidence/review-round2-20261026/swiftlint.log.gz	7486	artifact	448101cf1b920c0b78e6513a36fe296bab59033c
+docs/ios/evidence/review-round2-20261026/tooling.log.gz	1209	artifact	1398ab001d782a56111f1352cb0351e9a7b238f9
+docs/ios/evidence/review164-20261026.md	3327	evidence	c358a4487713971a6d5d387b041453572ffba45c
+docs/ios/evidence/validation/README.md	10079	evidence	36a98159d9c8351b6486564585e9ab8a4b530005
+docs/ios/evidence/validation/bounded-wait-race/README.md	2764	evidence	2f5e2211548422c992ddb43e10032a41393cdcc8
+docs/ios/evidence/validation/manual-matrix.md	4917	evidence	0f148a488812f237f995979d6e7b646707d0cb7b
+docs/ios/evidence/validation/production-launch-smoke-20261023.md	1454	evidence	785ba80ff51f44bdde972496abc123cfa0c30c25
+docs/ios/evidence/validation/required-component-tests.txt	2047	evidence	d1e6e043cb1cb83d3cfaeb33c779120e5ed677f3
+docs/ios/evidence/validation/required-hosted-smoke.txt	412	evidence	9f7eb8d2125fefa2b25c160128ca91af12faa923
+docs/ios/evidence/validation/wiring-proposal.md	6007	evidence	cd66b1f6ad95753ec81fd203617eae453a7c1176
+docs/ios/handoffs/01-m0-device-spike.md	7763	agent handoff	90030b9f74c7f80e91f08ac39fc7d68c3a2adc5e
+docs/ios/handoffs/02-syntax-kit.md	9153	agent handoff	5ac2813d2a4ac7e01ba012a39ad6c891f326b394
+docs/ios/handoffs/03-workspace-core.md	17234	agent handoff	4197e89adaab01fa983f2d9eeba84ad5bbef8e4c
+docs/ios/handoffs/04-editor-kit-ios.md	9650	agent handoff	ccd66b8d32850cd6f0f4177bab74ad99e82cdac2
+docs/ios/handoffs/05-document-io.md	10275	agent handoff	8ff14b3eb3bacebdaa69c93db8d47c5fa937a302
+docs/ios/handoffs/06-workspace-browser.md	9410	agent handoff	9427276ff131f22f962c71ceb0c377cb821cbf87
+docs/ios/handoffs/07-preview-ios.md	9655	agent handoff	aeba59d0dabcdca5404f57aa55c37beb8856b08f
+docs/ios/handoffs/08-authoring-tools.md	10383	agent handoff	73a6c416b085df95818e608bc6266ebb8e9fabc8
+docs/ios/handoffs/09-image-insertion.md	10563	agent handoff	429074e0cf7cfed625370938ffb996e04cef37cb
+docs/ios/handoffs/10-adaptive-shell.md	4442	agent handoff	73ab14df7fdd9f87f17a9f337f580b87dfb83b74
+docs/ios/handoffs/11-validation.md	10748	agent handoff	54adec0326fd2ed7d481bd548bc0e837158a45ff
+docs/ios/handoffs/12-build-and-ipa.md	12604	agent handoff	00b49f424b90c7ec72f7ae366eda9ddab0f49357
+docs/ios/handoffs/13-integration.md	8100	agent handoff	827b7956bf8a0132a10d90f3a5d8017c833d69ac
+docs/ios/integration-ledger.md	38259	specification	0e50722c3f10f46499560aa953fed08f448fc9dc
+docs/ios/launch-prompts.md	12489	agent handoff	d59a85f2c0a0d690fc06240fe960750ed9df61c8
+docs/ios/performance-probe.md	3501	specification	b124a1a95e2c223d6399b7e515912452c79b90cc
+docs/link-folding-gates.md	7623	specification	e647ecdfd401b7d716771c50322853e14782328a
+docs/m4-checklist.md	7411	specification	9d9dd34ae80f262d886848a9b44dff8cabce893e
+docs/m5-checklist.md	17652	specification	f134d593bc807c33a8372ebdee29b6dfd163866c
+docs/m5-plan.md	5494	specification	92345ef069bdf9676d7bb4e22e189f8e1ae6a050
+docs/native-macos-ui-plan.md	10387	specification	b7f89ca742f30da73e7cc50ea20d88418c6602cc
+docs/native-macos-ui-review-evidence.md	33009	specification	e7c03fc340dee894ab6e8e499e6bf0e50a20349c
+docs/perf-log.md	184870	evidence	226d120b8e6b5e1fd2c14c1ebd29c4b574f603eb
+docs/perf/2026-10-22-app-publish-hygiene.md	2636	evidence	14e06413d5533fb7103a38942aab6bfd0771d20f
+docs/perf/2026-10-22-cache-trim-navigation-revalidation.md	9595	evidence	57238759472bb0a27e4cee06761439a6501c1159
+docs/perf/2026-10-22-markdown-only-scan-pruning.md	1312	evidence	9a0e12231489c4caca2e3025e77c05ecc041091a
+docs/perf/2026-10-22-one-fence-scanner.md	2264	evidence	c6b450ac69d62a6064123bd269d4e196bbb45008
+docs/perf/2026-10-22-preview-render-single-flight.md	3565	evidence	a0492e954b4fa955a7bd3def1404e4627e8381c4
+docs/perf/2026-10-22-preview-webview-lifecycle.md	1533	evidence	62c63a29f467d71c1fc4169c034219d29eda2c9f
+docs/perf/2026-10-24-preview-segmented-render.md	6771	evidence	339c52a5f106e7d6968198a52944bcf3f1c2140f
+docs/perf/2026-10-24-ws4b-recheck.md	2702	evidence	85d83b2ba1e71b189d4b6837017e1193b2426c8b
+docs/perf/2026-10-24-wysiwyg-click-viewport-hit-test.md	9135	evidence	e06e717f2f7d4ff3c89f4461c05fd85f381eae34
+docs/perf/2026-10-27-windows-b1-typing-ab.md	4275	evidence	e9723d80de4a2b557315544149ed9bc6663c7329
+docs/perf/2026-10-27-windows-b2-typing-ab.md	3621	evidence	3940bad2d66acb2f4fa4eb548d94e43f5b660358
+docs/perf/2026-10-29-editor-custom-themes.md	10560	evidence	5fd926dbd1c76c07de48415f90223f61977da65d
+docs/perf/2026-10-29-leased-export-payload-retention.md	3732	evidence	bf0155b4acfc59ae34c07fc466b9d3e2494b090a
+docs/perf/2026-10-29-windows-c-typing-ab.md	3699	evidence	b1d6bbf22f5ed7ca6146e37d8351f72970fd4d09
+docs/perf/2026-10-30-windows-d1c-typing-ab.md	4983	evidence	85901451d81f8ed622aaa2b1d2af1fbf8992e963
+docs/perf/2026-11-18-export-e9-typing-isolation.md	21786	evidence	94e4628bcee3d8f7e77929f7db3d77793287dadd
+docs/perf/2026-11-18-ios-edit-statistics.md	12778	evidence	15b9a29e52ed0bd53d86e2c981575362ffaf084e
+docs/perf/2026-11-18-keystroke-native-copy.md	5096	evidence	280bdf2619fb3873238bd1aab0d0926891be942f
+docs/perf/2026-11-18-large-file-open.md	4586	evidence	138651ae550a9e91ac037c8d65b4e0e59c06202c
+docs/perf/2026-11-20-appstate-typing-redraw.md	6558	evidence	cc70606db0bd8570744b0af4bc6c94ca3f22143d
+docs/perf/2026-11-20-highlight-service-contention.md	7859	evidence	bf5c634b27003f8775e918e09c30efcd955ea84c
+docs/perf/2026-11-21-ime-discard-check.md	1489	evidence	3a6059a8bc7ae2ce029f9c4924aee71b709366c6
+docs/perf/2026-11-21-ios-replace-all-main-actor.md	4250	evidence	9da2a82a58ef139812cf8ab6f499847b61a7f563
+docs/perf/2026-11-21-workspace-scan-syscalls-per-entry.md	5253	evidence	c364aedc4448b761c7318684c3880ef606294015
+docs/perf/2026-11-23-ios-publish-native-copy.md	12454	evidence	8e655edef5cad42cb8ea61c074a30b53bc76e2e3
+docs/perf/2026-11-28-editor-coordinator-lint-refactor.md	1931	evidence	3afbc0738fe70b71a99774913af9850c34ac4829
+docs/perf/2026-11-28-export-e9-typing-rerun.md	7713	evidence	cdce7fa3e8c35bdabea8ac50b799c4aa1a4b3a39
+docs/perf/2026-11-28-idle-first-keystroke.md	23553	evidence	6b4b0f8956ef39050a7f4cec5da02a798130c907
+docs/perf/2026-11-28-math-preview.md	4950	evidence	94a6835cc335d34a98ab0c24fe80889613114b93
+docs/perf/2026-11-28-workspace-tree-reconcile.md	6764	evidence	a866cefe93f3e98c7643e1562555b5152dc41848
+docs/perf/2026-11-30-indented-frontmatter-highlighting.md	5464	evidence	76e7e4e136fd8dd96b27117df2561fc13fe0a836
+docs/perf/2026-12-01-autosave-and-directory-scan.md	3963	evidence	ac7208e670db94448d839c63be44c357f81e771b
+docs/perf/2026-12-01-daily-interaction-latency.md	13330	evidence	903b930f37ba0f8bd42575e2749cc2f7f8d1ba3a
+docs/perf/2026-12-01-split-preview-paragraph-edits.md	3169	evidence	3500e215aed354c426529de79244605dd05dcaac
+docs/perf/2026-12-02-preview-empty-frontmatter-segment.md	2612	evidence	8d07f3c18b939a870f9ef0ccebbf3f45d98b6471
+docs/perf/2026-12-04-prism-glass-backdrop.md	4777	evidence	2d73ecf787b7548b138ef48ea00b63e3e573cadd
+docs/release-1.0-scope.md	10717	specification	0bb1b86ae8527d59677b74b51a2b9da1efd59846
+docs/release-engineering-plan.md	15165	specification	1962235cbea82507b95215260e8cdc940dd66ac0
+docs/risk-register.md	20510	specification	21516ec42f8bfb412a6b6d142fb5f4280fcaee5d
+docs/svg-preview-design.md	9484	specification	3354e6b81a92fb307c9b8deb7569babd345c8e7a
+docs/table-wysiwyg-gates.md	21927	specification	95260d1bd68cab7265a95baebc52b71d4ad6c52a
+docs/third-party/STTextView-2.4.1-LICENSE.md	36187	legal	1b36bc031daa1beb1420da931bde70205e79b29a
+docs/third-party/Sparkle-2.10.0-LICENSE.txt	6154	legal	abe6e04c37e0b94e3a25078b6fd4abdafc299af4
+docs/window-state-gates.md	125966	specification	c6709d5ff613f7061215af6ac79533228e2f336c
+docs/workspace-filesystem-contract.md	66487	specification	7f24b2f42750bdc10b27051c5c164fb59a5f6030
+docs/workspace-search-plan.md	92460	specification	ef59226d779825c1754b5584705a8ebe2d980cf3
+docs/wysiwyg-design.md	55818	specification	b4eee206286ddf52193f107bef2573f79ee66aba
+docs/wysiwyg-release-checklist.md	30501	specification	b7af02853c7d8073e982a72730ba4a78bc0a38bb
+preview-src/package.json	780	executable rule	f5737da65f84c15e19dfdd2f39e85ac109bc12ec
+project.yml	14666	executable rule	beb25135a60b44589e0b6aab8e8e60df8f66ffb1

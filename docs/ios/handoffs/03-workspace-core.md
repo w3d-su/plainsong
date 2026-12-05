@@ -1,5 +1,7 @@
 # 03 — WorkspaceCore：跨平台檔案樹與路徑模型
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力需求
 
 - **建議：L3 高階推理。** 需要把純模型與 macOS 檔案權限證明分離，同時保持既有檔案樹、搜尋、重新命名及搬移呼叫端的語義；直接搬檔很容易遺失 `mutationExpectation` 或改變 Unicode 路徑身分。

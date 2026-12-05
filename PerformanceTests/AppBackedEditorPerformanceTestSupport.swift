@@ -42,7 +42,7 @@ extension AppBackedEditorPerformanceTests {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    func makeHostedFixture(editor: MarkdownEditorView) async throws -> Fixture {
+    func makeHostedFixture(editor: some View) async throws -> Fixture {
         let frame = NSRect(x: 0, y: 0, width: 800, height: 240)
         let hostingController = NSHostingController(rootView: editor.frame(
             width: frame.width,
@@ -72,7 +72,8 @@ extension AppBackedEditorPerformanceTests {
         directoryPrefix: String,
         fileName: String,
         syntaxTheme: MarkdownSyntaxTheme? = nil,
-        customTheme: CustomThemeDocument? = nil
+        customTheme: CustomThemeDocument? = nil,
+        backdrop: EditorThemeBackdrop = .none
     ) async throws -> AppFixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(directoryPrefix)-\(UUID().uuidString)")
@@ -103,8 +104,16 @@ extension AppBackedEditorPerformanceTests {
             onDocumentBindingLifecycle: binding.onLifecycle,
             documentSourceContract: binding.sourceContract
         )
-        return try await AppFixture(
-            editor: makeHostedFixture(editor: editor),
+        // Only a theme with a backdrop changes the hierarchy every other test measures.
+        let hosted: Fixture = if backdrop == .none {
+            try await makeHostedFixture(editor: editor)
+        } else {
+            try await makeHostedFixture(
+                editor: editor.background { ThemeBackdropBackground(backdrop: backdrop) }
+            )
+        }
+        return AppFixture(
+            editor: hosted,
             appState: appState,
             session: session,
             rootURL: rootURL,

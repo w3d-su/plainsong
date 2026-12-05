@@ -108,7 +108,7 @@ struct IOSPerformanceDocument: Codable, Equatable {
     var caretUTF16Offset: Int
 }
 
-/// Budgets from agent.md §12. A comparison is reported only for a metric that has samples.
+/// Budgets from docs/release-performance.md. A comparison is reported only for a metric that has samples.
 struct IOSPerformanceBudgetResult: Codable, Equatable {
     let metric: String
     let budgetMilliseconds: Double

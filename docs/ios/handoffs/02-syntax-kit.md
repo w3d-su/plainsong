@@ -1,5 +1,7 @@
 # 02 — 共用 SyntaxKit 與 Mac 相容層
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力需求
 
 把目前 EditorKit 裡的純語法解析抽成 `SyntaxKit`，同時供 Mac 與 iOS 使用；維持 Mac 原有語義 token、可視範圍、fold plan、link/image region 與樣式結果。iOS 首版只消費 source-mode token，不啟用 WYSIWYG。

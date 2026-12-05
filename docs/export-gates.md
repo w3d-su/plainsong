@@ -47,7 +47,7 @@
 > PR #45 and PR #95. Every E0–E9 checkbox may be checked only with named test evidence
 > or an owner-recorded result in the same commit.
 
-Created 2026-07-29 as a Phase 3 export candidate from `agent.md` §14. See `agent.md`
+Created 2026-07-29 as a Phase 3 export candidate from `project-reference.md` §14. See `project-reference.md`
 §7 (preview and bridge), §11 (themes), §17.5 (bridge mirroring), the PR #24/#27
 asset-security Decision Log entry, and the PR #84/#85 retained-authority decisions.
 
@@ -66,7 +66,7 @@ Ship a layout-independent export path for the current Markdown or MDX document:
 - Export never changes source text, dirty state, the saved baseline, document identity,
   the visible preview's scroll position, or workspace/session authority.
 
-## 2. Code-Verified Baseline
+## 2. Export baseline
 
 These statements describe the current `main` implementation. They are not export
 capabilities:
@@ -77,7 +77,7 @@ capabilities:
 | A render-completion callback exists only as an internal observer. On a successful render, JS posts `renderComplete` after DOM patching, highlight.js, and awaited Mermaid rendering; Swift stale-drops older render IDs. The MDX-error branch also posts `renderComplete` while retaining stale last-good DOM, so this message alone is **not** a success or export-readiness signal. | `PreviewController.swift`; `preview-src/src/index.ts` |
 | The bridge is protocol **v5** with exactly **8** ordered messages: `ready`, `render`, `renderComplete`, `scrollToLine`, `previewScrolled`, `linkClicked`, `checkboxToggled`, and `setTheme`. | `BridgeMessage.swift`; `preview-src/src/bridge.ts` |
 | File menu commands live in `App/PlainsongCommands.swift`: New/Open/Open Recent use `CommandGroup(replacing: .newItem)` and Save uses `CommandGroup(replacing: .saveItem)`. There is no export or Print command there today. | `App/PlainsongCommands.swift` |
-| Preview-relative images are rewritten to `asset://`. Under the PR #24/#27 policy, resolution must stay inside the allowed root (including symlink containment), and only PNG, JPEG, GIF, or WebP assets of at most **10 MiB each** are served. SVG and other active/ambiguous formats are rejected. | `agent.md` §7.1 and Decision Log; `AssetURLSchemeHandler.swift`; `AssetURLResolver.swift` |
+| Preview-relative images are rewritten to `asset://`. Under the PR #24/#27 policy, resolution must stay inside the allowed root (including symlink containment), and only PNG, JPEG, GIF, or WebP assets of at most **10 MiB each** are served. SVG and other active/ambiguous formats are rejected. | `project-reference.md` §7.1 and Decision Log; `AssetURLSchemeHandler.swift`; `AssetURLResolver.swift` |
 
 The baseline does **not** establish that a hidden or zero-sized WebView can lay out a
 complete document, that `renderComplete` is sufficient for PDF capture, or that PDF
@@ -89,7 +89,7 @@ work.
 | ID | Fixed choice | Owner sign-off before implementation |
 |---|---|---|
 | **D1** | Dedicated offscreen `PreviewController`; await its matching `renderComplete`; never export from the visible WebView. | No separate product sign-off. E0 evidence is still blocking. |
-| **D2** | Typed protocol-v6 export request/result; no undocumented `evaluateJavaScript` read of `outerHTML`. | No separate product sign-off; this follows `agent.md` §17.5. |
+| **D2** | Typed protocol-v6 export request/result; no undocumented `evaluateJavaScript` read of `outerHTML`. | No separate product sign-off; this follows `project-reference.md` §17.5. |
 | **D3** | One self-contained HTML file with bounded raster `data:` URIs and deterministic omission placeholders. | **Required.** |
 | **D4** | Both silent **Export as PDF…** and panel-based **Print…**, using different WebKit APIs. | **Required.** |
 | **D5** | One-shot `NSSavePanel` destination, deliberately outside the retained workspace-file write path. Staging and publication mechanism amended 2026-09-29: same-device item-replacement staging plus exact-leaf publication. | **Required.** The amendment needs owner approval of its docs PR. |
@@ -147,7 +147,7 @@ This makes protocol v6 contain 10 ordered message names. The implementation comm
 change `BridgeMessage.swift` and `preview-src/src/bridge.ts` together, bump
 `PROTOCOL_VERSION` to 6, regenerate the committed preview bundle with
 `make preview-bundle`, and update protocol tests in that same commit, as required by
-`agent.md` §17.5.
+`project-reference.md` §17.5.
 
 During discovery, JS reports the exact `asset://` references and manifest-known bundled
 font resources needed by the completed DOM. PreviewKit—not JS—resolves local images
@@ -796,7 +796,7 @@ App
 - MarkdownCore remains canonical source/model only. Export v1 needs no new parser.
 - The one-shot write is not a WorkspaceKit Save/Save Copy operation and does not weaken
   those retained-authority contracts.
-- No new Swift or npm dependency is allowed. Any bridge change obeys `agent.md` §17.5.
+- No new Swift or npm dependency is allowed. Any bridge change obeys `project-reference.md` §17.5.
 
 ## 5. Product Contract (v1)
 
@@ -1621,7 +1621,7 @@ carries new content.
   The Phase A `AppState+Autosave.swift` change only moved `SessionBackgroundTask`; it is
   no longer in the main diff after merging E2. Phase B does not suspend timer/explicit/
   termination autosave. Its focus-notification guard applies only while choosing an
-  export destination: this is the narrow export-panel exception to agent.md §4 autosave
+  export destination: this is the narrow export-panel exception to `project-reference.md` §4 autosave
   on window resign; ordinary focus autosave resumes afterwards.
   PDF/Print: `testAvailabilityMatchesHTMLAndUntitledRefusesBeforeAPanel`,
   `testFileMenuHasExactlyOnePrintWithCommandP` (Print… replaces the system group on ⌘P;

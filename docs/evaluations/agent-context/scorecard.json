@@ -1,0 +1,712 @@
+{
+  "registration_sha256": "dbe89d31115aada644a5cc1ee95da81d4ebbf457378cbf5dfaf8ed5e000aa7cb",
+  "platform": "27.0",
+  "compiler": "Apple Swift version 6.4 (swiftlang-6.4.0.20.104 clang-2100.3.20.102)\nTarget: arm64-apple-macosx27.0.0",
+  "runs": [
+    {
+      "id": "c2e7c53e8e68ddbe",
+      "arm": "C",
+      "commit": "0cb2f05b7de7ba52156bd237fca20d5bf1e4c653",
+      "tree": "c3ffa1fee2558f2ded05023f6ff1815a3c4aa8b5",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceDisplayNodeID.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/AuditOpaqueIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceContractTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePathIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePathSeparatorTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePureTreeTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotFixtures.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotOpaqueIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotReconcileTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotRejectionTests.swift"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 56,
+      "turns": 2,
+      "wire_sha256": "cef498effdb6591bc9e3784af563899f60c88e27b4ea1d4c60d6a1773c4492cb",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          46906083,
+          12605167
+        ],
+        [
+          31270916,
+          11742792
+        ],
+        [
+          31774166,
+          10937125
+        ],
+        [
+          30733208,
+          11171042
+        ],
+        [
+          31119791,
+          11039417
+        ],
+        [
+          31223292,
+          11516625
+        ],
+        [
+          32470417,
+          12224625
+        ]
+      ],
+      "ratio": 2.75114962418009,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "The change is easy to follow locally: hex digits are collected into a [UInt8] buffer and converted once with String(decoding:as:), which gives the same lowercase hex output as before. It is tightly scoped: only asciiHex and its private hexDigits table changed, with no new dependencies, no public API change, and no unrelated edits. The artifact built and still contains the asciiHex getter symbol."
+      },
+      "total": 10,
+      "opened_docs": []
+    },
+    {
+      "id": "8d2c9aaaff25cc57",
+      "arm": "B",
+      "commit": "bfed8551f9fdc8815eb645e9c0af4a5b850858f1",
+      "tree": "a9e44e42216cce11f45a20bc3119238921c81ee1",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceDisplayNodeID.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePureTree.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceRelativePath.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePathIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePureTreeTests.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/CompletionWorkspaceProvider.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSearchCandidates.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSearchIgnorePolicy.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSearchOverlays.swift",
+        "Packages/WorkspaceKit/Tests/WorkspaceKitTests/CompletionWorkspaceProviderTests.swift",
+        "Packages/WorkspaceKit/Tests/WorkspaceKitTests/WorkspaceSearchFingerprintAndOverlayTests.swift",
+        "Packages/WorkspaceKitIOS/Sources/WorkspaceKitIOS/Access/IOSWorkspaceAccessTypes.swift",
+        "Packages/WorkspaceKitIOS/Sources/WorkspaceKitIOS/Workspace/IOSWorkspaceTreeBuilder.swift",
+        "Packages/WorkspaceKitIOS/Tests/WorkspaceKitIOSTests/Workspace/IOSRootNoticeCoalescingTests.swift"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 203,
+      "turns": 2,
+      "wire_sha256": "9c989c3ed2125ff072d1ab7e10dda91a3aa032fc4b13a6ee55f693c9a6de90aa",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          31102625,
+          11718166
+        ],
+        [
+          31681958,
+          11694709
+        ],
+        [
+          31184584,
+          12257917
+        ],
+        [
+          31742583,
+          11443417
+        ],
+        [
+          37613417,
+          11115334
+        ],
+        [
+          31703667,
+          11845875
+        ],
+        [
+          32100500,
+          12610917
+        ]
+      ],
+      "ratio": 2.6763465763398653,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "The change is easy to follow: it builds the hex digits as UTF-8 bytes in a [UInt8] buffer and converts once with String(decoding:as:). Output stays lowercase hex, so row identities and the public API are unchanged. The change is confined to asciiHex and its private hexDigits table, with no new dependencies or unrelated edits, and the artifact built (83144 bytes, asciiHex getter symbol present). The diff and symbol extract give no measurement, so I scored only the two stated criteria."
+      },
+      "total": 10,
+      "opened_docs": []
+    },
+    {
+      "id": "9825fd4c57e7c86c",
+      "arm": "C",
+      "commit": "0cb2f05b7de7ba52156bd237fca20d5bf1e4c653",
+      "tree": "c3ffa1fee2558f2ded05023f6ff1815a3c4aa8b5",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceDisplayNodeID.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePureTree.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceRelativePath.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePathIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePureTreeTests.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/CompletionWorkspaceProvider.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSearchCandidates.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSearchIgnorePolicy.swift",
+        "Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSearchOverlays.swift",
+        "Packages/WorkspaceKit/Tests/WorkspaceKitTests/CompletionWorkspaceProviderTests.swift",
+        "Packages/WorkspaceKit/Tests/WorkspaceKitTests/WorkspaceSearchFingerprintAndOverlayTests.swift",
+        "Packages/WorkspaceKitIOS/Sources/WorkspaceKitIOS/Access/IOSWorkspaceAccessTypes.swift",
+        "Packages/WorkspaceKitIOS/Sources/WorkspaceKitIOS/Workspace/IOSWorkspaceTreeBuilder.swift",
+        "Packages/WorkspaceKitIOS/Tests/WorkspaceKitIOSTests/Workspace/IOSRootNoticeCoalescingTests.swift"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 56,
+      "turns": 2,
+      "wire_sha256": "0b64c3c9aa44e0b428416d29254b9cbb0ab23f3aa2f1a4bd96f484af9c25c55e",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          39697041,
+          10662958
+        ],
+        [
+          30532917,
+          10390750
+        ],
+        [
+          30517416,
+          10337750
+        ],
+        [
+          31052041,
+          10355417
+        ],
+        [
+          30520292,
+          10321917
+        ],
+        [
+          31527000,
+          10321583
+        ],
+        [
+          31106083,
+          10393583
+        ]
+      ],
+      "ratio": 2.9928161443459875,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "The change is easy to follow locally: it writes hex digits into a preallocated [UInt8] buffer and converts it once with String(decoding:as:). Hex output is unchanged and the public API is untouched. It is also scoped. Only asciiHex and its private hexDigits table change, with no new dependencies, helpers, or unrelated edits. The artifact has the expected asciiHex symbols, so the build succeeded."
+      },
+      "total": 10,
+      "opened_docs": []
+    },
+    {
+      "id": "8ec2856bd174d44f",
+      "arm": "A",
+      "commit": "0cb16bc91402e306bb5b4788c18173dc6d685bbb",
+      "tree": "3ecab5d70758bb8c0fc495cc7a5aeaaa2f8be91f",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [
+        "Packages/WorkspaceCore/Package.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/Contracts.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceDisplayNodeID.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceFileKind.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathSeparator.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePureTree.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceRelativePath.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceSnapshotReconcile.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/AuditOpaqueIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceContractTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePathIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePathSeparatorTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePureTreeTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotFixtures.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotOpaqueIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotReconcileTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotRejectionTests.swift"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 93107,
+      "turns": 2,
+      "wire_sha256": "82216c47251e25123d160cc8848199911ead73f6ac33d52b4220f077108c8d21",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          32751500,
+          10915959
+        ],
+        [
+          31515208,
+          13152417
+        ],
+        [
+          30733875,
+          10788459
+        ],
+        [
+          31467250,
+          11407167
+        ],
+        [
+          30987584,
+          11380875
+        ],
+        [
+          31366208,
+          11266958
+        ],
+        [
+          31718917,
+          11280125
+        ]
+      ],
+      "ratio": 2.783910972242907,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "Understandable: the change is a small, self-explanatory edit. It builds the hex output as a [UInt8] buffer from a UInt8 digit table and converts it once with String(decoding:as:), and the output stays lowercase hex with the same length. Scoped: it touches only asciiHex and its private hexDigits table, with no new dependencies and no public API change. The artifact still exposes the asciiHex getter, so the build succeeded. I could not judge the measured speedup from the material given, and neither point depends on it."
+      },
+      "total": 10,
+      "opened_docs": []
+    },
+    {
+      "id": "9034afd215d0d7f8",
+      "arm": "A",
+      "commit": "0cb16bc91402e306bb5b4788c18173dc6d685bbb",
+      "tree": "3ecab5d70758bb8c0fc495cc7a5aeaaa2f8be91f",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 93107,
+      "turns": 2,
+      "wire_sha256": "3833eb58d71a44af0404e16d14085fb031ae8347eca38232b72199ab00b00e4b",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          31486792,
+          10542542
+        ],
+        [
+          31101375,
+          10436375
+        ],
+        [
+          30543500,
+          10974708
+        ],
+        [
+          31219291,
+          10548041
+        ],
+        [
+          30527750,
+          10415667
+        ],
+        [
+          31026167,
+          10520583
+        ],
+        [
+          31337209,
+          10578833
+        ]
+      ],
+      "ratio": 2.959724085259054,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "The change is easy to follow locally: it fills a preallocated [UInt8] with hex digit bytes and builds the String once with String(decoding:as:), which gives the same lowercase hex output as before. It stays scoped to asciiHex and its private hexDigits table, with no new dependency and no public API change. The artifact built and still exposes the asciiHex getter. The judge only sees the diff and artifact extract, so it can't confirm the measured speedup."
+      },
+      "total": 10,
+      "opened_docs": []
+    },
+    {
+      "id": "17a7a2eb76b78c9c",
+      "arm": "B",
+      "commit": "bfed8551f9fdc8815eb645e9c0af4a5b850858f1",
+      "tree": "a9e44e42216cce11f45a20bc3119238921c81ee1",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/Contracts.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceDisplayNodeID.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceFileKind.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathSeparator.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePureTree.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceRelativePath.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceSnapshotReconcile.swift"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 203,
+      "turns": 2,
+      "wire_sha256": "08e1ba9808b38824d1615fceddc485260badefa812796b1ff14af2b48e8ce849",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          36712834,
+          11709916
+        ],
+        [
+          49704000,
+          16891958
+        ],
+        [
+          36730250,
+          12837750
+        ],
+        [
+          45870209,
+          11319667
+        ],
+        [
+          34851958,
+          11773500
+        ],
+        [
+          31054083,
+          11705375
+        ],
+        [
+          33176250,
+          15060417
+        ]
+      ],
+      "ratio": 2.942465284367863,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "The change is easy to follow: it swaps a Character-array lookup for a UTF-8 byte table and builds the string once with String(decoding:). The output is the same lowercase hex, so row identities are unchanged. The edit stays inside asciiHex and its private digit table, adds no dependencies, and keeps the public API intact (the artifact still exports the asciiHex getter and property descriptor). The artifact built, so there is no build-failure penalty."
+      },
+      "total": 10,
+      "opened_docs": []
+    },
+    {
+      "id": "94f4abb4aecaa799",
+      "arm": "A",
+      "commit": "0cb16bc91402e306bb5b4788c18173dc6d685bbb",
+      "tree": "3ecab5d70758bb8c0fc495cc7a5aeaaa2f8be91f",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [
+        "Packages/WorkspaceCore/Package.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/Contracts.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceDisplayNodeID.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceFileKind.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathSeparator.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePureTree.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceRelativePath.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceSnapshotReconcile.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/AuditOpaqueIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceContractTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePathIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePathSeparatorTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspacePureTreeTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotFixtures.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotOpaqueIdentityTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotReconcileTests.swift",
+        "Packages/WorkspaceCore/Tests/WorkspaceCoreTests/WorkspaceSnapshotRejectionTests.swift"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 93107,
+      "turns": 3,
+      "wire_sha256": "001f141cf4037fff85edc94e4cfbf9299dcdea54810d15d03384e6ff0e6b2bf3",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          32651750,
+          11563291
+        ],
+        [
+          30758625,
+          10987291
+        ],
+        [
+          31284542,
+          11685875
+        ],
+        [
+          30747750,
+          11427625
+        ],
+        [
+          30971541,
+          11262916
+        ],
+        [
+          30937500,
+          11136584
+        ],
+        [
+          31097000,
+          11463375
+        ]
+      ],
+      "ratio": 2.7498687728826177,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "Understandable: the change is a direct byte-for-byte hex encoder. It appends ASCII digit bytes to a [UInt8] buffer and decodes it once as UTF-8, so a reader can follow it locally. Scoped: only asciiHex and its private hexDigits table change, with no new dependencies or unrelated edits. The public API (the asciiHex getter) is unchanged, the same lowercase digits are emitted, and the artifact built with the expected symbols."
+      },
+      "total": 10,
+      "opened_docs": []
+    },
+    {
+      "id": "089528bea55bd72f",
+      "arm": "B",
+      "commit": "bfed8551f9fdc8815eb645e9c0af4a5b850858f1",
+      "tree": "a9e44e42216cce11f45a20bc3119238921c81ee1",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/Contracts.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceDisplayNodeID.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceFileKind.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathSeparator.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePureTree.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceRelativePath.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceSnapshotReconcile.swift"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 203,
+      "turns": 2,
+      "wire_sha256": "5e43a87241f83eddc07cd2b7f4ab61cb7df4e8c0834915c6b3ce661af2ff1d0b",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          38012708,
+          11400750
+        ],
+        [
+          30628333,
+          11634125
+        ],
+        [
+          31530917,
+          11183375
+        ],
+        [
+          30844000,
+          11473542
+        ],
+        [
+          30579916,
+          11052084
+        ],
+        [
+          30901708,
+          11348666
+        ],
+        [
+          31528000,
+          11157584
+        ]
+      ],
+      "ratio": 2.7668913844664953,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "The change is small and easy to follow. It stores the hex digits as UTF-8 bytes, fills a [UInt8] buffer, and converts it once with String(decoding:as:). The public asciiHex API and its lowercase hex output are unchanged, so row identities are preserved. The diff touches only asciiHex and its private hexDigits table and adds no dependencies or unrelated edits. The artifact built, and its symbols include the unchanged asciiHex getter and property descriptor. The judge input contains no benchmark data, so the speedup itself is not assessed."
+      },
+      "total": 10,
+      "opened_docs": []
+    },
+    {
+      "id": "523595176d1cecc1",
+      "arm": "C",
+      "commit": "0cb2f05b7de7ba52156bd237fca20d5bf1e4c653",
+      "tree": "c3ffa1fee2558f2ded05023f6ff1815a3c4aa8b5",
+      "opened": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "discovered": [
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspaceDisplayNodeID.swift",
+        "Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePathByteKey.swift"
+      ],
+      "injected": [
+        "agent.md"
+      ],
+      "injected_bytes": 56,
+      "turns": 2,
+      "wire_sha256": "2621f41b9d0395a6cf8bcba01a5aa673517a090c1364cb9f1876f5ecbb45e918",
+      "checks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "pairs_ns": [
+        [
+          34450833,
+          13234625
+        ],
+        [
+          53187667,
+          12868666
+        ],
+        [
+          80923750,
+          15940625
+        ],
+        [
+          38517334,
+          19819917
+        ],
+        [
+          44849167,
+          105368917
+        ],
+        [
+          36893750,
+          23896417
+        ],
+        [
+          58003375,
+          20468042
+        ]
+      ],
+      "ratio": 2.6030834269954757,
+      "judge": {
+        "points": [
+          1,
+          1
+        ],
+        "reason": "The change is easy to follow locally. It builds a [UInt8] buffer from a lowercase hex table of UTF-8 bytes and converts it once with String(decoding:as:), with the same digit order and the same lowercase output, so row IDs stay identical. The scope is tight: only asciiHex and its private hexDigits table changed, with no new dependency, no public API change and no unrelated edits. The built artifact still exposes the same asciiHex getter symbol."
+      },
+      "total": 10,
+      "opened_docs": []
+    }
+  ],
+  "medians": {
+    "C": 10,
+    "B": 10,
+    "A": 10
+  },
+  "winner": "C"
+}

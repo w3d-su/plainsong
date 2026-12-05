@@ -1269,6 +1269,251 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         XCTAssertNil(fixture.appState.autosaveTask)
     }
 
+    /// The real Trash, `~/.Trash`, refuses listing to the sandboxed app (EPERM) while it still
+    /// permits lookup. The Trash proof must not need a listing, or every Trash ends uncertain
+    /// and blocks quit (2026-12-02).
+    func testTrashCompletesWhenTrashDirectoryRefusesListing() async throws {
+        let trashDirectory = try makeUnlistableTrashDirectory()
+
+        let operationStore = RecordingWorkspaceMutationOperationRecoveryStore()
+        let recycler = UnlistableTrashMutationRecycler(trashDirectoryURL: trashDirectory)
+        let fixture = try makeFixture(
+            files: ["post.md": "Original"],
+            currentPath: "post.md",
+            recycler: recycler,
+            operationRecoveryStore: operationStore
+        )
+        defer { cleanUp(fixture) }
+        let session = fixture.appState.shownSession
+        let location = try fixture.location("post.md")
+        let expectation = try fixture.expectation("post.md")
+
+        try await fixture.appState.trashWorkspaceItem(
+            at: location,
+            expecting: expectation,
+            sourceParentExpectation: fixture.parentExpectation("post.md")
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.fileURL.path))
+        let trashedURLs = await recycler.trashedURLs()
+        XCTAssertEqual(trashedURLs.count, 1)
+        let trashed = try WorkspaceFileSystemLocation(fileURL: XCTUnwrap(trashedURLs.first))
+        XCTAssertEqual(try WorkspaceNoFollowItemInspector.inspectExact(at: trashed), expectation)
+        XCTAssertNil(fixture.appState.shownSession.fileURL)
+        XCTAssertNil(fixture.appState.anchoredSessionFileBinding(for: session))
+        XCTAssertTrue(fixture.appState.workspaceMutationRecoveries.isEmpty)
+        XCTAssertTrue(operationStore.records.isEmpty)
+        XCTAssertNil(fixture.appState.workspaceMutationReconciliationPrompt)
+        XCTAssertNil(fixture.appState.presentedError)
+        XCTAssertTrue(fixture.appState.prepareForTermination())
+    }
+
+    /// `FileManager.trashItem` names the Trash entry after the staged leaf. Staging under a
+    /// hidden root-level name put `.plainsong-trash-<uuid>` in the Trash, where Finder does not
+    /// show it (2026-12-02). The item must arrive under its own name and leave no staging.
+    func testTrashedItemReachesTrashUnderItsOwnNameAndLeavesNoStaging() async throws {
+        let trashDirectory = try makeUnlistableTrashDirectory()
+        let recycler = UnlistableTrashMutationRecycler(trashDirectoryURL: trashDirectory)
+        let fixture = try makeFixture(
+            files: ["notes/trashme.md": "Trash me", "other.md": "Other"],
+            directories: ["notes"],
+            currentPath: "notes/trashme.md",
+            recycler: recycler
+        )
+        defer { cleanUp(fixture) }
+        let location = try fixture.location("notes/trashme.md")
+        let expectation = try fixture.expectation("notes/trashme.md")
+
+        try await fixture.appState.trashWorkspaceItem(
+            at: location,
+            expecting: expectation,
+            sourceParentExpectation: fixture.parentExpectation("notes/trashme.md")
+        )
+
+        let trashedURLs = await recycler.trashedURLs()
+        let trashedURL = try XCTUnwrap(trashedURLs.first)
+        XCTAssertEqual(trashedURLs.count, 1)
+        XCTAssertEqual(trashedURL.lastPathComponent, "trashme.md")
+        XCTAssertEqual(
+            try WorkspaceNoFollowItemInspector.inspectExact(
+                at: WorkspaceFileSystemLocation(fileURL: trashedURL)
+            ),
+            expectation
+        )
+        XCTAssertEqual(try fixture.trashStagingEntries(), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.fileURL.path))
+        XCTAssertTrue(fixture.appState.workspaceMutationRecoveries.isEmpty)
+        XCTAssertTrue(fixture.appState.workspaceTrashCleanupNotices.isEmpty)
+        XCTAssertNil(fixture.appState.presentedError)
+        XCTAssertTrue(fixture.appState.prepareForTermination())
+    }
+
+    func testCheckAgainRestoresItemFromStagingFolderAndRemovesTheFolder() async throws {
+        let bookmarkAccess = PassthroughWorkspaceMutationBookmarkAccess()
+        let recycler = ControlledFailingMutationRecycler()
+        let fixture = try makeFixture(
+            files: ["outside.md": "Outside", "target.md": "Target"],
+            currentPath: "outside.md",
+            recycler: recycler,
+            reportedTrashBookmarkAccess: bookmarkAccess
+        )
+        defer { cleanUp(fixture) }
+        let appState = fixture.appState
+        let target = try fixture.location("target.md")
+        let expectation = try fixture.expectation("target.md")
+        let trashTask = Task { @MainActor in
+            try await appState.trashWorkspaceItem(
+                at: target,
+                expecting: expectation,
+                sourceParentExpectation: fixture.parentExpectation("target.md")
+            )
+        }
+        await recycler.waitUntilCalled()
+        await recycler.fail()
+        await XCTAssertThrowsErrorAsync {
+            try await trashTask.value
+        }
+
+        guard case let .trash(recovery)? = appState.workspaceMutationRecoveries.values.first,
+              let staged = recovery.recoveryLocation
+        else {
+            return XCTFail("Expected the staged item to be retained for recovery")
+        }
+        let stagingFolder = try XCTUnwrap(fixture.trashStagingEntries().first)
+        XCTAssertEqual(staged.relativePath, "\(stagingFolder)/target.md")
+        XCTAssertEqual(try String(contentsOf: staged.fileURL, encoding: .utf8), "Target")
+        XCTAssertEqual(
+            appState.workspaceTrashCleanupNotices.map(\.stagingLocation),
+            [staged],
+            "The folder still holding the item is reported for cleanup"
+        )
+        // A real bookmark follows the item into the staging folder and back out of it.
+        bookmarkAccess.resolutionURLReplacements[target.fileURL] = staged.fileURL
+        bookmarkAccess.onResolve = { _, _ in
+            guard FileManager.default.fileExists(atPath: target.fileURL.path) else { return }
+            bookmarkAccess.resolutionURLReplacements[target.fileURL] = target.fileURL
+        }
+        appState.presentedError = nil
+
+        let completion = try appState.reconcileWorkspaceMutationRecovery(id: recovery.id)
+
+        guard case .trashRestored = completion else {
+            return XCTFail("Expected the staged item to return to its source, got \(completion)")
+        }
+        XCTAssertEqual(try WorkspaceNoFollowItemInspector.inspect(at: target), expectation)
+        XCTAssertEqual(try String(contentsOf: target.fileURL, encoding: .utf8), "Target")
+        XCTAssertEqual(try fixture.trashStagingEntries(), [])
+        XCTAssertTrue(appState.workspaceMutationRecoveries.isEmpty)
+        XCTAssertTrue(
+            appState.workspaceTrashCleanupNotices.isEmpty,
+            "The removed folder must not stay reported for cleanup"
+        )
+        XCTAssertNil(appState.presentedError)
+    }
+
+    /// An item trashed from inside an earlier attempt's leftover staging folder has that folder
+    /// as its parent. Recovery that proves the item at its source, or later in the Trash, must
+    /// neither report that folder for cleanup nor remove it.
+    func testTrashRecoveryLeavesTheSourceParentStagingFolderAlone() throws {
+        let leftover = ".plainsong-trash-\(UUID().uuidString.lowercased())"
+        let fixture = try makeFixture(
+            files: ["outside.md": "Outside", "\(leftover)/target.md": "Target"],
+            directories: [leftover],
+            currentPath: "outside.md"
+        )
+        defer { cleanUp(fixture) }
+        let appState = fixture.appState
+        let source = try fixture.location("\(leftover)/target.md")
+        let context = try WorkspaceTrashRecoveryContext(
+            id: UUID(),
+            source: source,
+            expectation: fixture.expectation("\(leftover)/target.md"),
+            sourceParentExpectation: fixture.parentExpectation("\(leftover)/target.md"),
+            reason: .recyclerFailed,
+            recoveryLocation: source,
+            reportedTrashURL: nil,
+            reportedTrashBookmarkData: nil,
+            reportedTrashAuthorityLocation: nil,
+            cleanupState: .removed,
+            actualStagedExpectation: nil,
+            actualStagedEntryRecoveryLocation: nil,
+            records: [],
+            remainingSessionIDs: []
+        )
+
+        appState.removeEmptiedWorkspaceTrashStaging(context)
+
+        XCTAssertNil(appState.presentedError)
+        XCTAssertTrue(appState.workspaceTrashCleanupNotices.isEmpty)
+        XCTAssertEqual(try String(contentsOf: source.fileURL, encoding: .utf8), "Target")
+
+        try FileManager.default.removeItem(at: source.fileURL)
+        appState.removeEmptiedWorkspaceTrashStaging(context)
+
+        XCTAssertEqual(try fixture.trashStagingEntries(), [leftover])
+        XCTAssertNil(appState.presentedError)
+        XCTAssertTrue(appState.workspaceTrashCleanupNotices.isEmpty)
+    }
+
+    func testCheckAgainStillRestoresSingleEntryStagingFromEarlierJournals() throws {
+        let bookmarkAccess = PassthroughWorkspaceMutationBookmarkAccess()
+        let fixture = try makeFixture(
+            files: ["outside.md": "Outside", "target.md": "Target"],
+            currentPath: "outside.md",
+            reportedTrashBookmarkAccess: bookmarkAccess
+        )
+        defer { cleanUp(fixture) }
+        let appState = fixture.appState
+        let target = try fixture.location("target.md")
+        let expectation = try fixture.expectation("target.md")
+        let records = try appState.prepareWorkspaceTrashRecords(
+            source: target,
+            expectation: expectation
+        )
+        let legacyStaging = try fixture.location(
+            ".plainsong-trash-\(UUID().uuidString.lowercased())"
+        )
+        let intent = try appState.prepareWorkspaceTrashRecoveryIntent(.init(
+            id: UUID(),
+            source: target,
+            expectation: expectation,
+            sourceParentExpectation: fixture.parentExpectation("target.md"),
+            reason: .namespaceChanged,
+            recoveryLocation: legacyStaging,
+            reportedTrashURL: nil,
+            reportedTrashBookmarkData: nil,
+            reportedTrashAuthorityLocation: nil,
+            cleanupState: .removalIndeterminate(legacyStaging),
+            actualStagedExpectation: nil,
+            actualStagedEntryRecoveryLocation: nil,
+            records: records,
+            remainingSessionIDs: Set(records.map { ObjectIdentifier($0.session) })
+        ))
+        try FileManager.default.moveItem(at: target.fileURL, to: legacyStaging.fileURL)
+        bookmarkAccess.resolutionURLReplacements[target.fileURL] = legacyStaging.fileURL
+        bookmarkAccess.onResolve = { _, _ in
+            guard FileManager.default.fileExists(atPath: target.fileURL.path) else { return }
+            bookmarkAccess.resolutionURLReplacements[target.fileURL] = target.fileURL
+        }
+        appState.installWorkspaceTrashRecovery(intent, outcome: .init(
+            source: target,
+            expectation: expectation,
+            reason: .recyclerFailed,
+            recoveryLocation: legacyStaging,
+            reportedTrashURL: nil,
+            stagingCleanupState: .removalIndeterminate(legacyStaging)
+        ))
+
+        let completion = try appState.reconcileWorkspaceMutationRecovery(id: intent.id)
+
+        guard case .trashRestored = completion else {
+            return XCTFail("Expected the legacy staged item to return, got \(completion)")
+        }
+        XCTAssertEqual(try WorkspaceNoFollowItemInspector.inspect(at: target), expectation)
+        XCTAssertEqual(try fixture.trashStagingEntries(), [])
+        XCTAssertTrue(appState.workspaceMutationRecoveries.isEmpty)
+    }
+
     func testTrashSymbolicLinkUsesLexicalEntryAndDoesNotDetachTargetSession() async throws {
         let fixture = try makeFixture(
             files: ["target.md": "Target"],
@@ -6800,6 +7045,13 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
             try WorkspaceNoFollowItemInspector.inspectParent(of: location(relativePath))
         }
 
+        /// Names of the hidden Trash staging entries left at the workspace root.
+        func trashStagingEntries() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: rootURL.path)
+                .filter { $0.hasPrefix(".plainsong-trash-") }
+                .sorted()
+        }
+
         func installSession(
             path: String,
             storage: SessionStorage
@@ -6974,6 +7226,37 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         )
     }
 
+    /// A folder that permits lookup but refuses listing, as `~/.Trash` does for the sandboxed
+    /// app. Removed by a teardown block.
+    private func makeUnlistableTrashDirectory() throws -> URL {
+        let trashDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateWorkspaceDataIntegrityTests")
+            .appendingPathComponent("unlistable-trash-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: trashDirectory,
+            withIntermediateDirectories: true
+        )
+        addTeardownBlock {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: trashDirectory.path
+            )
+            try? FileManager.default.removeItem(at: trashDirectory)
+        }
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o300],
+            ofItemAtPath: trashDirectory.path
+        )
+        let (listingDescriptor, listingError) = trashDirectory.path.withCString { path -> (Int32, Int32) in
+            let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            return (descriptor, errno)
+        }
+        if listingDescriptor >= 0 { Darwin.close(listingDescriptor) }
+        XCTAssertEqual(listingDescriptor, -1, "The fixture Trash must refuse listing")
+        XCTAssertEqual(listingError, EACCES)
+        return trashDirectory
+    }
+
     private func cleanUp(_ fixture: Fixture) {
         fixture.appState.autosaveTask?.cancel()
         fixture.appState.shownSession.statisticsTask?.cancel()
@@ -7059,6 +7342,37 @@ private actor RemovingMutationRecycler: WorkspaceItemRecycling {
             mapping[request.id] = trashURL
         }
         return mapping
+    }
+}
+
+/// Moves each item into a directory that permits lookup but refuses listing, as `~/.Trash`
+/// does for the sandboxed app. The entry keeps its staged leaf name, as
+/// `FileManager.trashItem` does.
+private actor UnlistableTrashMutationRecycler: WorkspaceItemRecycling {
+    private let trashDirectoryURL: URL
+    private var urls: [URL] = []
+
+    init(trashDirectoryURL: URL) {
+        self.trashDirectoryURL = trashDirectoryURL
+    }
+
+    func recycle(_ requests: [WorkspaceItemRecycleRequest]) async throws -> [UUID: URL] {
+        var mapping: [UUID: URL] = [:]
+        for request in requests {
+            let url = try request.resolvedFileURL()
+            let trashURL = trashDirectoryURL.appendingPathComponent(
+                url.lastPathComponent,
+                isDirectory: false
+            )
+            try FileManager.default.moveItem(at: url, to: trashURL)
+            urls.append(trashURL)
+            mapping[request.id] = trashURL
+        }
+        return mapping
+    }
+
+    func trashedURLs() -> [URL] {
+        urls
     }
 }
 
@@ -7457,9 +7771,15 @@ private final class RecordingWorkspaceMutationTextRecoveryStore:
     }
 }
 
+/// A fake Trash entry beside the workspace root, never inside it. A staged item sits in a
+/// root-level `.plainsong-trash-<uuid>` folder; journals from before 2026-12-02 staged it at
+/// that root-level name itself.
 private func testTrashURL(for stagedURL: URL) -> URL {
-    stagedURL
-        .deletingLastPathComponent()
+    var workspaceRoot = stagedURL.deletingLastPathComponent()
+    if workspaceRoot.lastPathComponent.hasPrefix(".plainsong-trash-") {
+        workspaceRoot = workspaceRoot.deletingLastPathComponent()
+    }
+    return workspaceRoot
         .deletingLastPathComponent()
         .appendingPathComponent(".test-trash-\(UUID().uuidString)", isDirectory: false)
 }
