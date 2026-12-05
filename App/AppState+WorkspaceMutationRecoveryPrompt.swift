@@ -146,6 +146,7 @@ extension AppState {
                 refreshWorkspaceMutationReconciliationPrompt()
                 return
             }
+            guard !focusOtherWindowShowing(session) else { return }
             showRecoverySession(session)
         case .stopTracking:
             guard recovery.remainingSessions.isEmpty else {
@@ -172,6 +173,7 @@ extension AppState {
         case .stopTracking:
             stopTrackingWorkspaceMutationTextRecovery(for: session)
         case .keepEditorCopy, .showEditorCopy:
+            guard !focusOtherWindowShowing(session) else { return }
             showRecoverySession(session)
         }
     }
@@ -217,7 +219,10 @@ extension AppState {
             return
         }
         if let recovery = nextWorkspaceMutationRecovery() {
-            if let nextSession = recovery.remainingSessions.first {
+            // WD1: a recovery copy another window already shows stays there.
+            if let nextSession = recovery.remainingSessions.first,
+               otherWindowShowingFile(location: nil, fileURL: nil, identity: nil, session: nextSession) == nil
+            {
                 showRecoverySession(nextSession)
             } else {
                 refreshWorkspaceMutationReconciliationPrompt()
@@ -225,6 +230,12 @@ extension AppState {
             return
         }
         if let nextSession = nextWorkspaceMutationTextRecoverySession() {
+            // WD1: a recovery copy another window already shows stays there.
+            guard otherWindowShowingFile(location: nil, fileURL: nil, identity: nil, session: nextSession) == nil
+            else {
+                refreshWorkspaceMutationReconciliationPrompt()
+                return
+            }
             showRecoverySession(nextSession)
             return
         }

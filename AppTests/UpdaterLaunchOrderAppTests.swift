@@ -84,11 +84,11 @@ final class UpdaterLaunchOrderAppTests: XCTestCase {
         let currentToken = try XCTUnwrap(current.ownerClaimToken)
         XCTAssertNotEqual(currentToken, retiredToken)
 
-        let sibling = WindowFacadeHolder(owner: owner)
-        XCTAssertNil(sibling.ownerClaimToken)
-        XCTAssertFalse(WindowOpenAdmission.admits(sibling.facade.windowState))
-        KeyWindowRouter.shared.attach(makeWindow(), to: sibling.facade)
-        XCTAssertEqual(client.startCount, 0, "a refused sibling closes itself and is no launch window")
+        // Since D2 every scene is admitted; only a façade built to refuse file operations is not.
+        let refused = owner.makeSiblingFacade(admitsFileOperations: false)
+        XCTAssertFalse(WindowOpenAdmission.admits(refused.windowState))
+        KeyWindowRouter.shared.attach(makeWindow(), to: refused)
+        XCTAssertEqual(client.startCount, 0, "a refused façade closes itself and is no launch window")
 
         KeyWindowRouter.shared.attach(makeWindow(), to: owner, ownerClaimToken: retiredToken)
         XCTAssertEqual(client.startCount, 0, "the expired scene's late window is closed")
