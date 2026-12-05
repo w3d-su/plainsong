@@ -18,7 +18,9 @@ address.
 `routeOpen` is the §5.2 "Same rule as Open". File › Open…, Open Recent, the empty state, a
 preview link to a file outside the root, and New File's save panel start in the window that
 received the command. Finder, the Dock, and `open -a` start in the frontmost workspace
-window by AppKit z-order (`openExternalFile`). WD1 runs first, across every window, this one
+window by AppKit z-order (`openExternalFile`). Each such event arrives in a scene SwiftUI
+makes for it, which is the open's new window or closes as it attaches
+(`docs/decisions/2026-12-06-windows-d2-external-event-scene.md`). WD1 runs first, across every window, this one
 included. Then an empty window (no document and no root) takes the open, and any other
 window asks for a new window (WD7). So Open… in a window that shows a document opens a new
 window, as Typora and TextEdit do. An overlapping root is refused before a window appears,
@@ -37,7 +39,8 @@ request and attaches later closes while still empty. A scene SwiftUI creates onl
 expiry took nothing, so it stays as an ordinary empty window; the expired open is reported
 in the requesting window and never runs there
 (`testANewWindowThatNeverOpensIsReportedInTheRequestingWindow`). Closing such a scene was
-not done because nothing tells it apart from a scene the user asked for (a Dock reopen).
+not done because nothing tells it apart from a scene the user asked for (a Dock reopen). An
+external event's scene is told apart: it receives the URL before its window attaches.
 
 Only the home window restores at launch: a window that New Window or a WD7 open creates
 never restores (§6.1). Until E decides restoration (WD5), only the app-owned window sets
@@ -64,4 +67,5 @@ persist the presented values for restoration, which is E's decision under WD5); 
 external event to a new scene by making busy windows stop accepting it in
 `handlesExternalEvents` (rejected: SwiftUI's choice between scenes is unverified on macOS 14,
 and the new scene would still have to apply WD1 and close itself when the file is already
-shown); keeping Open… in the key window (rejected: §5.2 applies the Open rule to menu Open).
+shown; SwiftUI turned out to make that scene anyway once close interception wraps the
+delegate, and the 2026-12-06 decision handles it); keeping Open… in the key window (rejected: §5.2 applies the Open rule to menu Open).

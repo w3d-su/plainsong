@@ -1,6 +1,18 @@
 import AppKit
 import Foundation
 
+/// The scene SwiftUI made for one Finder, Dock, or `open -a` event, before its window
+/// attached. `KeyWindowRouter.attach` replaces each workspace window's delegate
+/// (`WindowCloseInterceptor`), and SwiftUI then no longer delivers an external event to an
+/// open window: it makes a scene for the event and calls that scene's `onOpenURL` before the
+/// scene's window exists (`docs/decisions/2026-12-06-windows-d2-external-event-scene.md`).
+/// It is passed only through synchronous calls.
+struct ExternalEventScene {
+    let facade: AppState
+    /// The scene's owner claim token; nil for a sibling.
+    let ownerClaimToken: UUID?
+}
+
 /// File › New Window (WD3) and WD7's "otherwise a new window" (`docs/window-state-gates.md`
 /// §5.2, §6.1).
 ///
@@ -10,6 +22,9 @@ import Foundation
 /// attaches, expires, so a lost open can never run in an unrelated window later. A scene whose
 /// window attaches only after its open expired closes that window while it is still empty: the
 /// requesting window already reported the open, and no blank window is left behind (W8).
+///
+/// An external event's scene is WD7's new window (`adopt`) or, when another window takes the
+/// open, closes as it attaches while still empty (`closeWhenAttached`).
 @MainActor
 final class WorkspaceWindowRequests {
     static let shared = WorkspaceWindowRequests()
@@ -24,19 +39,33 @@ final class WorkspaceWindowRequests {
         let onExpire: (() -> Void)?
     }
 
+    /// A sibling façade belongs to one scene. The app-owned façade is shown by every scene
+    /// that claims it, so its claim token tells those scenes apart: a released claim's scene
+    /// can neither run nor close anything in the next owner scene.
+    private struct SceneKey: Hashable {
+        let facade: ObjectIdentifier
+        let ownerClaimToken: UUID?
+
+        init(_ facade: AppState, _ ownerClaimToken: UUID?) {
+            self.facade = ObjectIdentifier(facade)
+            self.ownerClaimToken = ownerClaimToken
+        }
+    }
+
     private struct Claim {
         weak var facade: AppState?
         let request: Request
     }
 
-    private var waiting: [Request] = []
-    private var claims: [ObjectIdentifier: Claim] = [:]
-    /// Scenes whose open expired before their window attached.
-    private var expiredOpens: [ObjectIdentifier: ExpiredOpen] = [:]
-
-    private struct ExpiredOpen {
+    private struct BlankScene {
         weak var facade: AppState?
     }
+
+    private var waiting: [Request] = []
+    private var claims: [SceneKey: Claim] = [:]
+    /// Scenes whose window closes as it attaches while still empty: their open expired, or
+    /// their external event opened in another window.
+    private var blankScenes: [SceneKey: BlankScene] = [:]
 
     private init() {}
 
@@ -72,21 +101,54 @@ final class WorkspaceWindowRequests {
     }
 
     /// A new workspace scene takes the oldest waiting request for its registry.
-    func claimNextRequest(for facade: AppState) {
+    func claimNextRequest(for facade: AppState, ownerClaimToken: UUID?) {
         waiting.removeAll { $0.registry == nil }
         guard let index = waiting.firstIndex(where: { $0.registry === facade.registry }) else { return }
-        claims[ObjectIdentifier(facade)] = Claim(facade: facade, request: waiting.remove(at: index))
+        claims[SceneKey(facade, ownerClaimToken)] = Claim(facade: facade, request: waiting.remove(at: index))
     }
 
-    /// `facade`'s window attached: run the request it took, once.
-    func noteAttached(_ facade: AppState) {
-        let identifier = ObjectIdentifier(facade)
-        if let expired = expiredOpens.removeValue(forKey: identifier), expired.facade === facade {
-            closeLateWindow(of: facade)
+    /// WD7's new window for an external open is the event's own scene: no other scene is
+    /// requested, and the open has the same three-second expiry as `openNewWindow`. Returns
+    /// false when the scene already holds a request (a second URL, or a New Window it took)
+    /// or its window has attached; the caller then asks for a new window.
+    func adopt(
+        _ scene: ExternalEventScene,
+        then action: @escaping (AppState) -> Void,
+        ifItNeverOpens onExpire: @escaping () -> Void
+    ) -> Bool {
+        let key = SceneKey(scene.facade, scene.ownerClaimToken)
+        guard claims[key]?.facade !== scene.facade,
+              !KeyWindowRouter.shared.hasAttachedWindow(scene.facade)
+        else {
+            return false
+        }
+        blankScenes[key] = nil
+        let request = Request(registry: scene.facade.registry, action: action, onExpire: onExpire)
+        claims[key] = Claim(facade: scene.facade, request: request)
+        expire(request.id)
+        return true
+    }
+
+    /// The event's open went to another window (an empty frontmost window, WD1, a refusal), so
+    /// this scene's window closes as it attaches while still empty, with no deadline. A scene
+    /// that took a New Window or WD7 request was asked for: it keeps the request and stays.
+    func closeWhenAttached(_ scene: ExternalEventScene) {
+        blankScenes = blankScenes.filter { $0.value.facade != nil }
+        let key = SceneKey(scene.facade, scene.ownerClaimToken)
+        guard claims[key]?.facade !== scene.facade else { return }
+        blankScenes[key] = BlankScene(facade: scene.facade)
+    }
+
+    /// `facade`'s window attached. `ownerClaimToken` is its scene's claim token, nil for a
+    /// sibling. A blank scene's window closes; otherwise the request the scene took runs, once.
+    func noteAttached(_ facade: AppState, ownerClaimToken: UUID?) {
+        let key = SceneKey(facade, ownerClaimToken)
+        if let blank = blankScenes.removeValue(forKey: key), blank.facade === facade {
+            closeBlankWindow(of: facade)
             return
         }
-        guard let claim = claims[identifier], claim.facade === facade else { return }
-        claims[identifier] = nil
+        guard let claim = claims[key], claim.facade === facade else { return }
+        claims[key] = nil
         claim.request.action?(facade)
     }
 
@@ -98,7 +160,7 @@ final class WorkspaceWindowRequests {
         func resetForTesting() {
             waiting.removeAll()
             claims.removeAll()
-            expiredOpens.removeAll()
+            blankScenes.removeAll()
         }
 
         /// Runs the three-second expiry now for every request still waiting or claimed.
@@ -120,15 +182,16 @@ final class WorkspaceWindowRequests {
     private func expireNow(_ id: UUID) {
         // A claim whose scene went away before its window attached never ran either, so it
         // stays until its own expiry reports it.
-        let claim = claims.values.first { $0.request.id == id }
-        let request = waiting.first { $0.id == id } ?? claim?.request
+        let claimed = claims.first { $0.value.request.id == id }
+        let request = waiting.first { $0.id == id } ?? claimed?.value.request
         waiting.removeAll { $0.id == id }
         claims = claims.filter { $0.value.request.id != id }
-        expiredOpens = expiredOpens.filter { $0.value.facade != nil }
+        blankScenes = blankScenes.filter { $0.value.facade != nil }
         // File › New Window has no action: its late window is still the window that was asked
-        // for. A late window for an open would be blank, so it closes when it attaches.
-        if let facade = claim?.facade, request?.action != nil {
-            expiredOpens[ObjectIdentifier(facade)] = ExpiredOpen(facade: facade)
+        // for. A late window for an open would be blank, so it closes when it attaches. The
+        // scene's own key keeps that from closing a later scene of the app-owned façade.
+        if let claimed, let facade = claimed.value.facade, request?.action != nil {
+            blankScenes[claimed.key] = BlankScene(facade: facade)
         }
         // The open never ran: say so where it was asked for, instead of leaving it silent.
         request?.onExpire?()
@@ -136,7 +199,7 @@ final class WorkspaceWindowRequests {
 
     /// Deferred: `noteAttached` runs while SwiftUI reports the hosting window. The window
     /// stays if something opened in it meanwhile.
-    private func closeLateWindow(of facade: AppState) {
+    private func closeBlankWindow(of facade: AppState) {
         Task { @MainActor [weak facade] in
             guard let facade, facade.isEmptyWorkspaceWindow else { return }
             KeyWindowRouter.shared.closeAttachedWindow(of: facade, skippingCloseChecks: true)

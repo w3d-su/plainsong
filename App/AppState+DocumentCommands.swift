@@ -65,13 +65,24 @@ extension AppState {
 
     /// Finder Open With, a Dock drop, `open -a`, and `onOpenURL` (§5.2): the frontmost
     /// workspace window by AppKit z-order receives the request, even before activation.
-    func openExternalFile(_ url: URL) {
+    /// `eventScene` is the scene SwiftUI made for the event (`WindowFacadeHolder.openExternalURL`):
+    /// it becomes the open's new window (WD7), or closes as it attaches when another window
+    /// takes the open.
+    func openExternalFile(_ url: URL, from eventScene: ExternalEventScene? = nil) {
         let target = KeyWindowRouter.shared.facadeForExternalOpen(fallback: self)
-        guard target === self else {
+        guard target !== self else {
+            // No other workspace window (launch, or an open with every window closed): the
+            // event's scene takes the open itself.
+            routeOpen(url)
+            return
+        }
+        guard let eventScene else {
             target.openExternalFile(url)
             return
         }
-        routeOpen(url)
+        // Marked before routing; adopting the scene as the open's new window clears the mark.
+        WorkspaceWindowRequests.shared.closeWhenAttached(eventScene)
+        target.routeOpen(url, eventScene: eventScene)
     }
 
     func save() {

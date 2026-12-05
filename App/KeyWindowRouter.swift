@@ -173,7 +173,11 @@ final class KeyWindowRouter: ObservableObject {
             return
         }
         WorkspaceSceneReopener.shared.noteAttached(facade)
-        WorkspaceWindowRequests.shared.noteAttached(facade)
+        // Hosted roots attach the owner without a token: they are its current scene.
+        WorkspaceWindowRequests.shared.noteAttached(
+            facade,
+            ownerClaimToken: ownerClaimToken ?? claimedOwners[identifier]?.token
+        )
     }
 
     func isHome(_ facade: AppState) -> Bool {
@@ -399,7 +403,8 @@ final class KeyWindowRouter: ObservableObject {
         facades[ObjectIdentifier(facade)]?.facade === facade
     }
 
-    private func isCurrentOwnerClaim(_ token: UUID, facade: AppState) -> Bool {
+    /// False for a retired scene, whose window `attach` closes.
+    func isCurrentOwnerClaim(_ token: UUID, facade: AppState) -> Bool {
         guard let claim = claimedOwners[ObjectIdentifier(facade)], claim.facade === facade else {
             return false
         }

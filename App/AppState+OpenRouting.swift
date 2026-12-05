@@ -10,8 +10,9 @@ extension AppState {
     /// Opens `url` for a request this window received: File › Open…, Open Recent, the empty
     /// state, a preview link to a file outside this window's root, or New File's save panel.
     /// Finder, the Dock, and `open -a` arrive through `openExternalFile`, which first picks
-    /// the frontmost workspace window by z-order.
-    func routeOpen(_ url: URL) {
+    /// the frontmost workspace window by z-order and passes the scene SwiftUI made for the
+    /// event: when the open needs a new window, that scene is it.
+    func routeOpen(_ url: URL, eventScene: ExternalEventScene? = nil) {
         do {
             try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
             let isDirectory = try SecurityScopedAccess.withAccess(to: url) {
@@ -54,20 +55,29 @@ extension AppState {
                     return
                 }
             }
-            WorkspaceWindowRequests.shared.openNewWindow(
-                on: registry,
-                then: { [weak self] facade in
-                    facade.performInRequestedWindow(origin: self, errorTitle: "Could Not Open File") {
-                        try facade.openInThisWindow(url)
-                    }
-                },
-                ifItNeverOpens: { [weak self] in
-                    self?.present(AppStateError.newWindowDidNotOpen(url), title: "Could Not Open File")
-                }
-            )
+            openInNewWindow(url, eventScene: eventScene)
         } catch {
             present(error, title: "Could Not Open File")
         }
+    }
+
+    /// WD7's new window: the event's own scene when `adopt` takes the open, otherwise a window
+    /// requested from SwiftUI.
+    private func openInNewWindow(_ url: URL, eventScene: ExternalEventScene?) {
+        let open: (AppState) -> Void = { [weak self] facade in
+            facade.performInRequestedWindow(origin: self, errorTitle: "Could Not Open File") {
+                try facade.openInThisWindow(url)
+            }
+        }
+        let reportLostWindow: () -> Void = { [weak self] in
+            self?.present(AppStateError.newWindowDidNotOpen(url), title: "Could Not Open File")
+        }
+        if let eventScene,
+           WorkspaceWindowRequests.shared.adopt(eventScene, then: open, ifItNeverOpens: reportLostWindow)
+        {
+            return
+        }
+        WorkspaceWindowRequests.shared.openNewWindow(on: registry, then: open, ifItNeverOpens: reportLostWindow)
     }
 
     /// Opens `url` in this window. A single file inside a root another window has open opens
@@ -95,8 +105,9 @@ extension AppState {
     }
 
     /// Runs `open` in the new window a `routeOpen` or New File requested. If it fails there, the
-    /// new window closes and the error appears in the window the request came from, so no blank
-    /// window is left behind (WD7).
+    /// new window closes and the error appears in the window the request came from (for an
+    /// external event, the frontmost window it started from), so no blank window is left
+    /// behind (WD7).
     func performInRequestedWindow(origin: AppState?, errorTitle: String, _ open: () throws -> Void) {
         do {
             try open()

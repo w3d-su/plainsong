@@ -11,15 +11,18 @@
 > and 9) and transfers writer ownership across windows (W4 bullets 3–4).
 > D2 implements WD1 focus, File › New Window, the §5.2 Open rule (WD7, W6 bullet 8b), and
 > the §6.2 close lifecycle (WD8), and admits every scene. Its W0 owner smoke on the guarded
-> build is still to be recorded before it merges.
+> build passed on `main` at `2c421fec` (2026-12-05). Close interception wraps each window's
+> delegate, so SwiftUI makes a scene for every Finder, Dock, or `open -a` event; that scene
+> is WD7's new window or closes as it attaches while still empty
+> (`docs/decisions/2026-12-06-windows-d2-external-event-scene.md`).
 > Each workspace window has its own `AppState` façade over a `WindowState` and a
 > `WorkspaceRootContext`. Those façades share one `AppDocumentRegistry`. `KeyWindowRouter`
 > resolves the key façade. Native tabbing stays off until F. A scene gets the app-owned
 > façade whenever no open scene shows it; every other scene gets its own admitted façade.
-> Checked: all W1 bullets, all W2 bullets but 4, all W3 bullets, all W4 bullets, all W5
-> bullets, all W6 bullets, W7 bullets 1, 2, 4, and 5, W8 bullet 2, and W11 bullet 3.
-> W0's hosted probes are recorded; its owner-smoke boxes, W7 bullet 3, and W8 bullet 1's
-> Finder and Dock smoke stay open for the owner. WD5 and
+> Checked: W0 bullets 1–4, all W1 bullets, all W2 bullets but 4, all W3 bullets, all W4
+> bullets, all W5 bullets, all W6 bullets, W7 bullets 1–5, W8 bullet 2, and W11 bullet 3.
+> W8 bullet 1's Finder and Dock smoke failed on `15000173` and stays open for a rerun on
+> the fix. W0 bullet 5 stays with F. WD5 and
 > WD6's residency and budget half stay open. §12.2 assigns later `agent.md`
 > edits; §9 assigns owner-decision deadlines. Check gates only with named-test or
 > owner-recorded evidence in the implementation commit.
@@ -369,7 +372,7 @@ is left behind.
 
 | Entry point | Today | Target |
 |---|---|---|
-| Finder Open With, Dock drop, `open -a` (`onOpenURL`) | `App/PlainsongApp.swift:52-54`; SwiftUI may also create a scene (W0) | Same rule as Open. |
+| Finder Open With, Dock drop, `open -a` (`onOpenURL`) | `WindowFacadeHolder.openExternalURL` (`App/WindowFacadeRoot.swift`); SwiftUI makes a scene for each event because close interception wraps window delegates (W0, probe D) | Same rule as Open; the event's scene is the new window, or closes as it attaches. |
 | File › Open… ⌘O, empty-state Open (PR L removed toolbar Open) | `App/AppState+DocumentCommands.swift:39-68` | Same rule as Open. The panel is window-modal for the active window, or app-modal when there is none. |
 | Open Recent | `App/PlainsongCommands.swift:34-44` | Same rule as Open. |
 | Sidebar click | `App/AppState+WorkspaceSelection.swift:35-110` (#201) | Same window. WD1 focus if the file is current elsewhere. |
@@ -406,6 +409,8 @@ which Plainsong removed by replacing `.newItem` (`App/PlainsongCommands.swift:21
 
 Close interception is a W0 prerequisite: SwiftUI owns the window delegate, so safely
 vetoing/deferring `windowShouldClose` needs a probe before relying on it (WD8).
+Wrapping the delegate also stops SwiftUI from sending external events to that window: it
+makes a scene for each event instead (W0 probe D, §5.2).
 In order (closing a tab is closing a window):
 
 1. **Preflight/refuse:** pending editor source or marked text, an in-flight save or external
@@ -712,10 +717,10 @@ recorded in the closing commit.
 D2 owns the remaining owner smoke for bullets 1–4 on the guarded build, before removing
 C's fallback. W8 then verifies D2's routing to an existing or new window under WD1/WD7.
 
-- [ ] Inventory second-window paths on the shipped build: tab-bar "+", Show Tab Bar, Merge All Windows, Finder Open With, Dock drop, and onOpenURL-created scenes. Include system-provided menu shortcuts in the ⇧⌘N/⌘T collision check. *Owner smoke.*
-- [ ] Chosen external-open mechanism delivers every Finder/Dock open to exactly one existing window, with no blank scene. C records the hosted probe; D2 records the remaining owner smoke. *Hosted probe + owner smoke.*
-- [ ] **PR C guard:** tabbing disallowed until F; every first-bullet creation path disabled/routed to the existing window. If a second WindowState still appears, every file/root open there refuses until D2. *Named hosted tests + owner smoke covering each path.*
-- [ ] With SwiftUI owning the delegate, the chosen `windowShouldClose` interception safely vetoes/defers close without breaking scene teardown. Owner smoke before D2 relies on it. *Hosted probe + owner smoke.*
+- [x] Inventory second-window paths on the shipped build: tab-bar "+", Show Tab Bar, Merge All Windows, Finder Open With, Dock drop, and onOpenURL-created scenes. Include system-provided menu shortcuts in the ⇧⌘N/⌘T collision check. *Owner smoke.*
+- [x] Chosen external-open mechanism delivers every Finder/Dock open to exactly one existing window, with no blank scene. C records the hosted probe; D2 records the remaining owner smoke. *Hosted probe + owner smoke.*
+- [x] **PR C guard:** tabbing disallowed until F; every first-bullet creation path disabled/routed to the existing window. If a second WindowState still appears, every file/root open there refuses until D2. *Named hosted tests + owner smoke covering each path.*
+- [x] With SwiftUI owning the delegate, the chosen `windowShouldClose` interception safely vetoes/defers close without breaking scene teardown. Owner smoke before D2 relies on it. *Hosted probe + owner smoke.*
 - [ ] WindowState identity survives tab merge/move and `openWindow`; command creation gives a fresh state, and New Tab ⌘T joins the key window's group. Close before F relies on it. *Hosted probe + owner smoke.*
 - Evidence: B1 re-ran the §2.1 code inventory at its head. No `handlesExternalEvents`, `openWindow`, `tabbingMode`, `allowsAutomaticWindowTabbing`, `newWindowForTab`, focused-value, restoration, or `applicationShouldTerminateAfterLastWindowClosed` use exists outside PR L's `@SceneStorage`. `CommandGroup(replacing: .newItem)` still removes New Window. Bullet 1 still needs the owner smoke on a shipped build. Bullet 5 stays open until F.
 - Evidence (C, hosted only): boxes above stay open because each one still needs owner smoke.
@@ -727,6 +732,8 @@ C's fallback. W8 then verifies D2's routing to an existing or new window under W
   - Owner smoke also checks New File, Open, and Open Recent after closing the only workspace window, and a refused Quit in that state. `testFileCommandBeforeTheFirstSceneWaitsForItsWindow`, `testFileCommandWithSeveralWindowsAndNoKeyWindowDoesNotGuess`, and `testQuitRefusalForAClosedSessionUsesAnAttachedHome` cover the launch queue, ambiguous routing, and an attached error target without claiming those native SwiftUI paths are smoke-tested.
   - D2, hosted: `WindowMenuCommandsAppTests/testRecordMenuShortcuts` reads the test host's real menu bar and records every key equivalent; no shortcut is shared, and ⌘T is unused, which F needs. `testFileMenuHasNewFileAndNewWindowAndNoItemSharesNewWindowsShortcut` pins ⌘N New File, ⇧⌘N New Window with no other holder, and ⌘W Close. Replacing the save group had removed the system Close item; D2 restores it. These do not replace bullet 1's owner smoke on a shipped build, which still covers the tab-bar "+", Show Tab Bar, Merge All Windows, Finder Open With, a Dock drop, and `onOpenURL` scenes.
   - D2: the owner smoke for bullets 1–4 runs on a guarded build (C's fallback still in place, so `main` or the D1c head) and is recorded in D2 before it merges. D2 removes the fallback in its own commit, so its PR stays a draft until that record lands.
+  - Owner smoke, 2026-12-05, `main` at `2c421fec` on macOS 27.0 (26A428), a Debug copy re-signed with its own bundle ID. Bullet 1: the Window menu has no Show Tab Bar or Merge All Windows, no tab bar or "+" appears, and no menu item, system ones included, uses ⇧⌘N or ⌘T. Bullets 2 and 3: with a root open, Finder Open With, a Dock drop, and `open -a` each left exactly one window. Bullet 3: after the only window closed, New File, Open…, and Open Recent each brought one window back and ran there, and a Quit refused for a detached document with unsaved text showed "Could Not Quit" in a window. Bullet 4: a window closed with its close button reopened from the Dock.
+  - D2, external-event mechanism (macOS 27.0, 26A428). Probe apps with one `WindowGroup` whose view prefers `"*"`: (A) `open -a` reaches the open window's `onOpenURL` and makes no scene; (B) `application(_:open:)` and `onOpenURL` both run; (C) with two windows the frontmost receives it; (D) once each window's delegate is wrapped by a forwarding object, as `WindowCloseInterceptor` does, every event makes a new scene whose `onOpenURL` runs before its window exists. A traced Debug build of `984535f7` matched D (holder, then `onOpenURL` ~180 ms later, then attach ~250 ms after). On `main` C's fallback closed that scene; D2 admitted it, which caused the W8 bullet 1 smoke failures. `WindowExternalEventSceneAppTests` and `WindowExternalEventSceneLifecycleAppTests` cover the fix (`docs/decisions/2026-12-06-windows-d2-external-event-scene.md`).
   - Claimed-scene follow-up: `WindowFacadeReopenQueueAppTests/testLaunchWaitsForTheClaimedOwnersWindowToAttach` and `testFileCommandDuringDockReopenWaitsForTheClaimedOwner` hold attachment until after launch completion or a File command and verify that no extra scene is requested. `testClaimedOwnerCanRetryAfterItsAttachWaitExpires` covers the bounded wait, retry, and reset after attachment. `testExpiredClaimReopensOntoTheOwnerAndIgnoresTheOldScene` and `testLateRetiredSceneCannotReplaceTheAttachedOwner` release an unattached claim on expiry and reject the retired scene's window in either order. These are controlled lifecycle tests; native Dock/Finder owner smoke stays open. See `docs/decisions/2026-10-29-windows-claimed-scene-attach-wait.md`.
 
 ### W1 — Behavior-neutral partition (B1/B2)
@@ -873,7 +880,7 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
 
 - [x] A dirty, savable document is saved; it stays warm unless eligible for last-root retirement. *Named hosted tests.*
 - [x] Every transient/quarantine state in §6.2 refuses/defers close without loss. Stable blocked sessions close only with registry retention proof; prompts, text, authority, and protection survive adoption into another window. Last-root release obeys the same rule. *Named hosted tests.*
-- [ ] Closing the last window leaves the app running. *Owner smoke.*
+- [x] Closing the last window leaves the app running. *Owner smoke.*
 - [x] The installation is revoked, the writer released, and the LRU reconciled; a failed eviction candidate is still retained (§5). *Named hosted test.*
 - [x] The preview controller is invalidated and released (its weak reference becomes `nil`). *Named hosted test.*
 - [ ] A user close removes the restoration record; a quit does not. *Named hosted test (E, after WD5).*
@@ -885,7 +892,7 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
   - Bullet 5: `EditorFindHostedGateTests/testClosingAWindowInvalidatesAndReleasesItsPreview` mounts two windows, closes one, sees its controller invalidated and unregistered, then released with its views.
   - Mounted close: `EditorFindHostedGateTests/testClosedMountedWindowsStayEmptyTargetsForTheNextOpen` closes two production windows (a shared-root detach, then the last-root release). Each façade's blank stays an empty WD7 target after the close, after SwiftUI tears the views down, and after a reconnect, and the export ownership walk still passes. Before the fix the closing window's editor bound the blank once more (`DocumentEditor` now binds only a document with a file), so a reopened window sent the next open to another new window and Save Copy and export refused the leftover blank.
   - The app-owned façade: `testClosingTheOwnersWindowLetsTheNextSceneReuseItEmpty` and `WindowFacadeLifecycleAppTests/testClosingTheOwnersWindowLetsTheNextSceneReuseTheOwner` reopen it empty and admitted; showing the file again adopts the warm session and restores its prompt.
-  - Bullet 3 stays open for the owner smoke.
+  - Bullet 3, owner smoke on `15000173` (2026-12-05): after ⌘W closed every window the app kept running, and a Dock click reopened one empty window. Two windows on one root also edited, saved with ⌘S, and closed with ⌘W independently, and ⌘W saved a window's unsaved text first.
 
 ### W8 — External-open and ⌘N routing
 
@@ -893,6 +900,8 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
 - [x] ⌘N creates a file in the key window's root. ⇧⌘N opens an empty window that does not restore. *Named hosted test.*
 - Evidence (D2), `WindowOpenRoutingAppTests` with simulated scenes (the opener builds `WindowFacadeHolder`s and attaches their windows):
   - Bullet 1, hosted half: `testFinderOpenReusesAnEmptyFrontmostWindow`, `testFinderOpenWithANonEmptyFrontmostWindowOpensANewWindow`, `testOpenRecentFromANonEmptyKeyWindowOpensANewWindow`, `testOpeningAnOpenRootAgainOpensANewWindowOnTheSharedContext`, `testAnOverlappingRootIsRefusedBeforeAWindowAppears`, `testAFolderInsideThisWindowsOwnRootOpensHere`, `testAFailedOpenInTheNewWindowClosesItAndReportsInTheRequestingWindow`, `testANewWindowThatNeverOpensIsReportedInTheRequestingWindow`, `WindowLateSceneAppTests` (a window that attaches after its open expired closes while still empty; a late File › New Window stays), and `testARequestRunsOnlyInASceneOfItsRegistry`, plus the W4 and W6 bullet 8b tests. The Finder and Dock owner smoke stays open, so the box stays open.
+  - Bullet 1, external events: `WindowExternalEventSceneAppTests` deliver each URL to a new scene before its window attaches, as SwiftUI does: an empty frontmost window takes the open and the event's window closes (`testAnEmptyFrontmostWindowTakesTheEventAndTheEventSceneCloses`); beside a document the event's scene is the new window and no other scene is requested (`testABusyFrontmostWindowOpensTheEventInItsOwnScene`, `testAFolderOpensInTheEventSceneBesideABusyWindow`, `testAFileInsideAnOpenRootOpensAnchoredInTheEventScene`); WD1 and refusals close it (`testAFileAnotherWindowShowsComesForwardAndTheEventSceneCloses`, `testAFileInsideAnOpenRootReusesAnEmptyFrontmostWindowAndTheEventSceneCloses`, `testAnUnsupportedFileIsRefusedInTheFrontmostWindowAndTheEventSceneCloses`, `testAnOverlappingRootIsRefusedInTheFrontmostWindowAndTheEventSceneCloses`); and `testTheReportedFiveStepSequenceLeavesOneWindowPerOpenAndNoBlankWindow` replays the smoke's trace. `WindowExternalEventSceneLifecycleAppTests` covers failed and expired opens, a second URL, launch, a closed owner window, claim tokens, and a scene that holds a New Window request; `WindowLateSceneAppTests/testAnExpiredOpenOnTheOwnerDoesNotCloseALaterOwnerScene` pins the token keys.
+  - Bullet 1, owner smoke on `15000173` (2026-12-05): failed every Finder, Dock, and `open -a` row. Each event left a blank extra window, and later events then picked that window as the empty frontmost target (W0, probe D). Rerun the rows on the fix head; the box stays open until they pass.
   - Bullet 2: `testNewFileInTheKeyWindowsRootCreatesTheFileThere` and `testNewWindowOpensAnEmptyAdmittedWindowThatDoesNotRestore`. `testOnlyTheAppOwnedWindowIsRestorable` keeps `isRestorable` false on every other window until E (WD5), so a relaunch cannot bring those windows back empty.
 
 ### W9 — Restoration
@@ -945,6 +954,7 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
 | Risk | Mitigation |
 |---|---|
 | Scene creation, restoration, tab merge, New Tab grouping, or close interception differs by macOS version. | W0/W9 mechanism evidence before reliance; C creation guards fail closed. |
+| An OS delivers an external event to its scene after the scene's window attached (probed on macOS 27.0 only). | Such a URL takes today's frontmost-window routing; record the delivery order in the macOS 14 VM smoke W9 needs. |
 | B1/B2 overlap Replace/Find and Export command streams. | Coordinate §10 surfaces; separate forwarding from enumeration/security review. |
 | Missed cross-window owner or overbroad retirement/pruning. | I2 grep audit and W3/W6 root-scope fixtures; security review B1–D2. |
 | Global fence clear or a single-root refresh drain loses protection/events. | I4 single transaction, root-specific queued refresh, W6. |

@@ -391,7 +391,10 @@ revision.
   a tracked façade alone does not establish that a scene exists.
 - An open that needs a new window (WD7) expires after three seconds and is reported in the
   window that asked. If that scene's window attaches later it closes while still empty, so
-  no blank window is left; a late File › New Window stays.
+  no blank window is left; a late File › New Window stays. Finder, the Dock, and `open -a`
+  arrive in a scene SwiftUI makes for each event, because close interception wraps window
+  delegates: that scene is the open's new window, or closes as it appears when another
+  window takes the open.
 - Tabs: native window tabs (`NSWindow.tabbingMode`) deferred; Phase 1 uses sidebar
   selection to switch the single editor pane (like Typora). Files selections defer out of
   the native List update, read and verify the file off the main actor, and commit only the

@@ -94,6 +94,33 @@ final class WindowLateSceneAppTests: XCTestCase {
         XCTAssertTrue(KeyWindowRouter.shared.hasAttachedWindow(late))
     }
 
+    /// Every scene that claims the owner shares its façade. An open that expired in one owner
+    /// scene must not close the next owner scene (a Dock reopen) once the first claim is gone.
+    func testAnExpiredOpenOnTheOwnerDoesNotCloseALaterOwnerScene() async throws {
+        let sibling = makeScene()
+        KeyWindowRouter.shared.attach(makeWindow(), to: sibling.facade)
+        try sibling.facade.open(url: write("A.md", "alpha"), rememberAsLastOpened: false, preserveWorkspace: false)
+        let ownerWindow = try XCTUnwrap(windows.first)
+        ownerWindow.orderFront(nil)
+        ownerWindow.performClose(nil)
+        XCTAssertFalse(KeyWindowRouter.shared.hasAttachedWindow(primary))
+
+        try sibling.facade.routeOpen(write("B.md", "beta"))
+        let first = makeScene()
+        XCTAssertTrue(first.facade === primary, "the request went to a scene of the app-owned façade")
+        WorkspaceWindowRequests.shared.expireAllForTesting()
+        XCTAssertEqual(sibling.facade.presentedError?.title, "Could Not Open File")
+        KeyWindowRouter.shared.releaseUnattachedClaim(primary)
+
+        let reopened = makeScene()
+        XCTAssertTrue(reopened.facade === primary)
+        KeyWindowRouter.shared.attach(makeWindow(), to: primary, ownerClaimToken: reopened.ownerClaimToken)
+        await settle()
+
+        XCTAssertTrue(KeyWindowRouter.shared.hasAttachedWindow(primary), "the reopened window stays")
+        XCTAssertTrue(primary.isEmptyWorkspaceWindow, "the expired open never runs there")
+    }
+
     // MARK: - Fixture
 
     private func makeScene() -> WindowFacadeHolder {
