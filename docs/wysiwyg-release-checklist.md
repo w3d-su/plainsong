@@ -334,7 +334,8 @@ turned this into a **three-state** cycle per `project-reference.md` §13.
   `1c777b12` with the test-window fix); the
   click-layout fix #214 (pointer gates reran green on the merged branch, 2026-10-26); owner dogfood and actual-IME sign-off
   (`docs/wysiwyg-dogfood-checklist.md`) **<maintainer: date and record link>**; Decision Log
-  `docs/decisions/YYYY-MM-DD-wysiwyg-leaves-experimental.md`. The switch defaults on, the
+  `docs/decisions/2026-12-05-wysiwyg-leaves-experimental.md` (renamed with the approval
+  date at sign-off). The switch defaults on, the
   first-launch layout is unchanged (`WYSIWYGPromotionAppStateTests` covers the default layout
   choice and the kept opt-out), and Settings, the View menu, the toolbar, the fallback banner
   and both READMEs drop the Experimental label (read from `App/` and the READMEs; no test

@@ -1,7 +1,9 @@
 # WYSIWYG leaves Experimental and becomes a normal layout choice, on by default
 
-> **Draft, pending the maintainer's sign-off.** Rename this file with the approval date
-> and fill in the dogfood evidence before the PR merges.
+> **Draft, pending the maintainer's sign-off.** The file name carries the date the branch
+> last merged `main` (2026-12-05), because CI's change contracts accept only dated decision
+> records. Rename it with the approval date and fill in the dogfood evidence before the PR
+> merges.
 
 Approved: YYYY-MM-DD by <maintainer>, after the dogfood sign-off in
 `docs/wysiwyg-dogfood-checklist.md` (record: <link>).
