@@ -1,5 +1,6 @@
 @testable import EditorKit
 import STTextView
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -46,6 +47,34 @@ final class EditorVisibleTopTests: XCTestCase {
         }
 
         XCTAssertEqual(lines.last, expected)
+    }
+
+    /// Scroll sync follows the visible top only. The caret line also went out, so the
+    /// preview got two targets per keystroke and showed both, one frame apart.
+    func testSelectionChangeDoesNotReportTheCaretLine() throws {
+        let (_, textView) = try makeTextView()
+        let source = textView.text ?? ""
+        let coordinator = MarkdownTextViewCoordinator(
+            text: .constant(source),
+            selection: .constant(NSRange(location: 0, length: 0))
+        )
+        let proxy = EditorScrollProxy()
+        var lines: [Int] = []
+        proxy.onScrollIntent = { intent in
+            if case let .viewportChanged(line) = intent { lines.append(line) }
+        }
+        coordinator.attachScrollProxy(proxy, to: textView)
+        lines.removeAll()
+
+        // Line 10 is on screen, so the viewport stays where it is.
+        let caret = (source as NSString).range(of: "Line 10 of").location
+        textView.textSelection = NSRange(location: caret, length: 0)
+        coordinator.textViewDidChangeSelection(Notification(
+            name: STTextView.didChangeSelectionNotification,
+            object: textView
+        ))
+
+        XCTAssertFalse(lines.contains(10), "\(lines)")
     }
 
     private func makeTextView() throws -> (scrollView: NSScrollView, textView: MarkdownSTTextView) {
