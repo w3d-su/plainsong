@@ -7,8 +7,8 @@ import XCTest
 /// native viewport, which STTextView 2.4 (#180) extends up to half a screen above the
 /// visible area, padded by `EditorHighlightViewport.padded`. This gate takes that request
 /// range from a laid-out 1200 x 800 editor on the 1 MB fixture, then times the shipped
-/// link-folding highlight and attribute apply over it, against the same agent.md §12 50 ms
-/// highlight budget.
+/// link-folding highlight and attribute apply over it, against the same
+/// `project-reference.md` §12 50 ms highlight budget.
 ///
 /// The range comes from the presented layout, not the raw one. The windowed editor has the
 /// app's chrome (`MarkdownTextView.makeNSView`: line-number gutter, 1.25 line height), and

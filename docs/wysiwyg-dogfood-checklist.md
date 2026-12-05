@@ -1,10 +1,10 @@
 # WYSIWYG Stable-Promotion Dogfood Checklist
 
 > **Owner-run. Not started.** `docs/wysiwyg-release-checklist.md` D.4 needs this checklist
-> signed off before WYSIWYG leaves Experimental. Agents cannot supply it: agent.md §13
-> makes IME correctness non-negotiable, and these checks need physical input, a real IME,
-> VoiceOver and real documents. The automated re-verification is
-> `docs/wysiwyg-promotion-audit.md`.
+> signed off before WYSIWYG leaves Experimental. Agents cannot supply it:
+> `project-reference.md` §13 makes IME correctness non-negotiable, and these checks need
+> physical input, a real IME, VoiceOver and real documents. The automated re-verification
+> is `docs/wysiwyg-promotion-audit.md`.
 
 Run the checks on a build of the promotion branch. It includes the click-layout fix
 (#214, merged into the branch on 2026-10-26). Use it for real writing, not only these steps.

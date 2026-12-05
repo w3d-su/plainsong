@@ -35,12 +35,12 @@ one more press returns to source + preview. Downgrading to an earlier alpha whil
 is the stored layout and the switch was never touched shows that build's fallback banner
 and opens source only, because that build defaults the switch off; text is unchanged.
 
-Alternatives: making WYSIWYG the first-launch layout was not chosen: agent.md §13 keeps
-WYSIWYG as one stop in a three-mode cycle with the two-pane mode available forever, and
-changing what a new user sees first is a separate product decision the dogfood can inform
-(one line in `AppState.restoreLayoutMode`). Removing the Settings switch was rejected
-because D.3 requires a kill switch. A new key that ignores old values was rejected because
-it would turn WYSIWYG back on for people who had turned it off. Renaming the Swift
+Alternatives: making WYSIWYG the first-launch layout was not chosen: `project-reference.md`
+§13 keeps WYSIWYG as one stop in a three-mode cycle with the two-pane mode available
+forever, and changing what a new user sees first is a separate product decision the dogfood
+can inform (one line in `AppState.restoreLayoutMode`). Removing the Settings switch was
+rejected because D.3 requires a kill switch. A new key that ignores old values was rejected
+because it would turn WYSIWYG back on for people who had turned it off. Renaming the Swift
 identifiers (`experimentalWYSIWYGEnabled`, `isExperimentalWYSIWYGAvailable`) and the
 EditorKit `_development*` parameters is left to a follow-up to keep this change small.
 
