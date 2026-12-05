@@ -338,7 +338,10 @@ function handlePreviewScroll(): void {
   const position = scrollIndex.positionAtTop(window.scrollY + scrollAnchorOffset);
   const top = position === undefined ? undefined : scrollIndex.topForLine(position);
   scrollAnchor = position === undefined || top === undefined ? undefined : { position, top, offset: window.scrollY - top };
-  const topVisibleLine = scrollIndex.lineAtTop(window.scrollY + 16);
+  // The first anchor sits below the page padding, and may not be source line 1 (front
+  // matter, leading blank lines), but a preview at its start shows the document start.
+  const atStart = window.scrollY <= 0 && scrollIndex.lineAtTop(Number.POSITIVE_INFINITY) !== undefined;
+  const topVisibleLine = atStart ? 1 : scrollIndex.lineAtTop(window.scrollY + 16);
   if (topVisibleLine === undefined) return;
 
   setScrollOwner("preview");

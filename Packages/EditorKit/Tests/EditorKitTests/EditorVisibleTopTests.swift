@@ -63,6 +63,21 @@ final class EditorVisibleTopTests: XCTestCase {
         }
     }
 
+    func testPreviewScrollBackToTheFirstLineReachesTheDocumentStart() throws {
+        let (scrollView, textView) = try makeTextView()
+        let proxy = EditorScrollProxy()
+        proxy.attach(to: textView)
+
+        for line in [5999, 1, 40, 1] {
+            proxy.scrollToLine(line)
+            textView.layoutSubtreeIfNeeded()
+        }
+
+        XCTAssertEqual(scrollView.contentView.bounds.minY, 0, accuracy: 0.5)
+        let top = try XCTUnwrap(EditorVisibleTop.utf16Offset(in: textView))
+        XCTAssertEqual(try lineNumber(textView, top), 1)
+    }
+
     func testPreviewScrollNearTheDocumentEndStopsAtTheLastScreen() throws {
         let (scrollView, textView) = try makeTextView()
         let proxy = EditorScrollProxy()
