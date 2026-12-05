@@ -49,43 +49,14 @@ public struct MarkdownTableRowStructure: Equatable, Sendable {
     /// Parses `line` (without its terminator), which starts at `lineStart` in the document.
     /// Returns nil when the line has no unescaped pipe.
     public init?(line: String, lineStart: Int) {
-        let storage = line as NSString
-        let pipes = Self.unescapedPipePositions(in: storage)
-        guard let firstPipe = pipes.first, let lastPipe = pipes.last else { return nil }
-
-        // Outer pipes are optional. Virtual boundaries keep the edge cells and their
-        // original UTF-16 source ranges when either pipe is omitted.
-        var boundaries = pipes
-        let leading = Self.isWhitespace(storage.substring(to: firstPipe))
-        let trailing = Self.isWhitespace(storage.substring(from: lastPipe + 1))
-        if !leading {
-            boundaries.insert(-1, at: 0)
+        guard lineStart >= 0, let layout = Layout(line), layout.storage.length <= Int.max - lineStart else {
+            return nil
         }
-        if !trailing {
-            boundaries.append(storage.length)
-        }
-        guard boundaries.count >= 2 else { return nil }
-
-        var cells: [Cell] = []
-        cells.reserveCapacity(boundaries.count - 1)
-        for index in 0 ..< boundaries.count - 1 {
-            let start = boundaries[index] + 1
-            let end = boundaries[index + 1]
-            let rawRange = NSRange(location: start, length: max(0, end - start))
-            let rawText = storage.substring(with: rawRange)
-            let content = Self.trimmedContentRange(rawRange, in: storage)
-            cells.append(Cell(
-                rawRange: NSRange(location: rawRange.location + lineStart, length: rawRange.length),
-                contentRange: NSRange(location: content.location + lineStart, length: content.length),
-                trimmedText: MarkdownTextEditingSupport.trimSpaces(rawText)
-            ))
-        }
-
-        lineRange = NSRange(location: lineStart, length: storage.length)
-        pipeOffsets = pipes.map { $0 + lineStart }
-        hasLeadingPipe = leading
-        hasTrailingPipe = trailing
-        self.cells = cells
+        lineRange = NSRange(location: lineStart, length: layout.storage.length)
+        pipeOffsets = layout.pipes.map { $0 + lineStart }
+        hasLeadingPipe = layout.leading
+        hasTrailingPipe = layout.trailing
+        cells = layout.cells(at: lineStart)
     }
 
     /// Whether every cell is a delimiter cell, as in the row under a table's header.
@@ -94,10 +65,10 @@ public struct MarkdownTableRowStructure: Equatable, Sendable {
     }
 
     static func isDelimiterCell(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        return trimmed.contains("-") && trimmed.allSatisfy { character in
-            character == "-" || character == ":" || character == " "
-        }
+        var body = text.trimmingCharacters(in: .whitespaces)[...]
+        if body.first == ":" { body.removeFirst() }
+        if body.last == ":" { body.removeLast() }
+        return !body.isEmpty && body.allSatisfy { $0 == "-" }
     }
 
     static func alignment(ofDelimiterCell text: String) -> Alignment {
@@ -114,17 +85,56 @@ public struct MarkdownTableRowStructure: Equatable, Sendable {
         }
     }
 
-    private static func unescapedPipePositions(in storage: NSString) -> [Int] {
-        var positions: [Int] = []
-        var backslashCount = 0
-        for index in 0 ..< storage.length {
-            let unit = storage.character(at: index)
-            if unit == 124, backslashCount.isMultiple(of: 2) {
-                positions.append(index)
+    struct Layout {
+        let storage: NSString
+        let pipes: [Int]
+        let leading: Bool
+        let trailing: Bool
+        let count: Int
+
+        init?(_ line: String) {
+            guard line.utf8.contains(124) else { return nil }
+            var pipes: [Int] = []
+            var escaped = false
+            var firstContent: Int?
+            var lastContent: Int?
+            for (index, unit) in line.utf16.enumerated() {
+                if unit == 124, !escaped { pipes.append(index) }
+                if unit != 32, unit != 9 {
+                    if firstContent == nil { firstContent = index }
+                    lastContent = index
+                }
+                escaped = unit == 92 && !escaped
             }
-            backslashCount = unit == 92 ? backslashCount + 1 : 0
+            guard !pipes.isEmpty else { return nil }
+            leading = pipes.first == firstContent
+            trailing = pipes.last == lastContent
+            count = pipes.count + 1 - (leading ? 1 : 0) - (trailing ? 1 : 0)
+            guard count > 0 else { return nil }
+            self.pipes = pipes
+            storage = line as NSString
         }
-        return positions
+
+        func cells(at lineStart: Int) -> [Cell] {
+            (0 ..< count).map { column in
+                let raw = rawRange(of: column)
+                return Cell(rawRange: NSRange(location: lineStart + raw.location, length: raw.length),
+                            contentRange: contentRange(of: column, at: lineStart),
+                            trimmedText: MarkdownTextEditingSupport.trimSpaces(storage.substring(with: raw)))
+            }
+        }
+
+        func contentRange(of column: Int, at lineStart: Int) -> NSRange {
+            let content = trimmedContentRange(rawRange(of: column), in: storage)
+            return NSRange(location: lineStart + content.location, length: content.length)
+        }
+
+        private func rawRange(of column: Int) -> NSRange {
+            let boundary = column + (leading ? 1 : 0)
+            let start = boundary == 0 ? 0 : pipes[boundary - 1] + 1
+            let end = boundary == pipes.count ? storage.length : pipes[boundary]
+            return NSRange(location: start, length: end - start)
+        }
     }
 
     private static func trimmedContentRange(_ range: NSRange, in storage: NSString) -> NSRange {
@@ -141,10 +151,6 @@ public struct MarkdownTableRowStructure: Equatable, Sendable {
             end = range.location + 1
         }
         return NSRange(location: start, length: max(0, end - start))
-    }
-
-    private static func isWhitespace(_ string: String) -> Bool {
-        string.allSatisfy { $0 == " " || $0 == "\t" }
     }
 
     private static func isSpace(_ unit: unichar) -> Bool {

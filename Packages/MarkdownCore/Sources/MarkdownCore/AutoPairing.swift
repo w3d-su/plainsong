@@ -3,64 +3,28 @@ import Foundation
 enum AutoPairing {
     static func handleTyping(
         _ input: String,
-        in text: String,
+        in storage: @autoclosure () -> NSString,
         selection: NSRange,
         fileKind: FileKind
     ) -> MarkdownEditResult? {
         guard MarkdownTextEditingSupport.utf16Length(input) == 1 else { return nil }
         guard input != "*" || selection.length > 0 else { return nil }
 
-        if let skip = skipOverClosing(input, in: text, selection: selection, fileKind: fileKind) {
-            return skip
+        if selection.length == 0, isClosing(input, fileKind: fileKind) {
+            let source = storage()
+            if selection.location < source.length, source.character(at: selection.location) == input.utf16.first {
+                return MarkdownTextEditingSupport.replacement(
+                    range: selection, string: "", selection: NSRange(location: selection.location + 1, length: 0)
+                )
+            }
         }
 
         guard let pair = pair(for: input, fileKind: fileKind) else { return nil }
-
-        if selection.length > 0 {
-            let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-            let replacement = pair.open + selected + pair.close
-            return MarkdownTextEditingSupport.replacement(
-                range: selection,
-                string: replacement,
-                selection: NSRange(
-                    location: selection.location + MarkdownTextEditingSupport.utf16Length(pair.open),
-                    length: selection.length
-                )
-            )
-        }
-
-        let replacement = pair.open + pair.close
+        let selected = selection.length > 0 ? storage().substring(with: selection) : ""
         return MarkdownTextEditingSupport.replacement(
             range: selection,
-            string: replacement,
-            selection: NSRange(
-                location: selection.location + MarkdownTextEditingSupport.utf16Length(pair.open),
-                length: 0
-            )
-        )
-    }
-
-    private static func skipOverClosing(
-        _ input: String,
-        in text: String,
-        selection: NSRange,
-        fileKind: FileKind
-    ) -> MarkdownEditResult? {
-        guard selection.length == 0 else { return nil }
-
-        let closings = closingTokens(for: input, fileKind: fileKind)
-        guard let token = closings.first(where: { MarkdownTextEditingSupport.hasString(
-            $0,
-            at: selection.location,
-            in: text
-        ) }) else {
-            return nil
-        }
-
-        return MarkdownTextEditingSupport.replacement(
-            range: selection,
-            string: "",
-            selection: NSRange(location: selection.location + MarkdownTextEditingSupport.utf16Length(token), length: 0)
+            string: pair.open + selected + pair.close,
+            selection: NSRange(location: selection.location + 1, length: selection.length)
         )
     }
 
@@ -87,24 +51,11 @@ enum AutoPairing {
         }
     }
 
-    private static func closingTokens(for input: String, fileKind: FileKind) -> [String] {
+    private static func isClosing(_ input: String, fileKind: FileKind) -> Bool {
         switch input {
-        case "_":
-            ["_"]
-        case "`":
-            ["`"]
-        case ")":
-            [")"]
-        case "]":
-            ["]"]
-        case "}":
-            ["}"]
-        case "\"":
-            ["\""]
-        case ">" where fileKind == .mdx:
-            [">"]
-        default:
-            []
+        case "_", "`", ")", "]", "}", "\"": true
+        case ">": fileKind == .mdx
+        default: false
         }
     }
 }

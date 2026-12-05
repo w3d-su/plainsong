@@ -2472,7 +2472,8 @@ private final class OperationStoreFixture {
     let store: WorkspaceMutationOperationRecoveryStore
 
     init(createDirectory: Bool = true) throws {
-        containerURL = FileManager.default.temporaryDirectory
+        let temporaryRoot = try WorkspaceFileSystemRootAuthority(rootURL: FileManager.default.temporaryDirectory)
+        containerURL = temporaryRoot.canonicalRootURL
             .appendingPathComponent("WorkspaceMutationOperationRecoveryStoreTests")
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         directoryURL = containerURL.appendingPathComponent("Recovery", isDirectory: true)
