@@ -31,11 +31,10 @@ enum MathEditing {
 
         // Inline math stays on one line; multi-line selections are a safe no-op.
         let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-        guard !selected.contains("\n"), !selected.contains("\r") else { return nil }
         // Math text has no backslash escapes: any `$` inside the selection
         // closes the formula early, and an odd trailing `\` run leaves `$…\$`
         // as a KaTeX error. Refuse rather than write something that is not a formula.
-        guard !selected.contains("$"),
+        guard !selected.utf8.contains(where: { $0 == 0x0A || $0 == 0x0D || $0 == 0x24 }),
               !isEscaped(at: NSMaxRange(selection), in: text as NSString)
         else { return nil }
 
@@ -70,11 +69,9 @@ enum MathEditing {
         let selected = MarkdownTextEditingSupport.substring(selection, in: text)
         let trimmed = selected.trimmingCharacters(in: .newlines)
         let inner = trimmed.isEmpty ? "x" : trimmed
-        let prefix = leadingParagraphBreaks(before: insertionRange.location, in: text)
-        let suffix = trailingParagraphBreaks(
-            after: insertionRange.location + insertionRange.length,
-            in: text
-        )
+        let storage = text as NSString
+        let prefix = paragraphPadding(adjacentTo: insertionRange.location, in: storage, before: true)
+        let suffix = paragraphPadding(adjacentTo: NSMaxRange(insertionRange), in: storage, before: false)
         let replacement = "\(prefix)$$\n\(inner)\n$$\(suffix)"
         let innerStart = insertionRange.location + MarkdownTextEditingSupport.utf16Length(prefix) + 3
         return MarkdownTextEditingSupport.replacement(
@@ -121,58 +118,17 @@ enum MathEditing {
 
     /// A $$ block needs a paragraph break on each side. Count the line terminators
     /// already adjacent (CRLF counts once) and supply only the missing ones.
-    private static func leadingParagraphBreaks(before location: Int, in text: String) -> String {
-        guard location > 0 else { return "" }
-        switch lineBreakCount(before: location, in: text) {
-        case 0: return "\n\n"
-        case 1: return "\n"
-        default: return ""
+    private static func paragraphPadding(adjacentTo location: Int, in storage: NSString, before: Bool) -> String {
+        func unit(_ distance: Int) -> unichar? {
+            let index = before ? location - 1 - distance : location + distance
+            guard index >= 0, index < storage.length else { return nil }
+            return storage.character(at: index)
         }
-    }
-
-    private static func trailingParagraphBreaks(after location: Int, in text: String) -> String {
-        let storage = text as NSString
-        guard location < storage.length else { return "" }
-        switch lineBreakCount(after: location, in: text) {
-        case 0: return "\n\n"
-        case 1: return "\n"
-        default: return ""
-        }
-    }
-
-    private static func lineBreakCount(before location: Int, in text: String) -> Int {
-        let storage = text as NSString
-        var count = 0
-        var index = location
-        while index > 0 {
-            let unit = storage.character(at: index - 1)
-            if unit == 10, index >= 2, storage.character(at: index - 2) == 13 {
-                index -= 2
-            } else if unit == 10 || unit == 13 {
-                index -= 1
-            } else {
-                break
-            }
-            count += 1
-        }
-        return count
-    }
-
-    private static func lineBreakCount(after location: Int, in text: String) -> Int {
-        let storage = text as NSString
-        var count = 0
-        var index = location
-        while index < storage.length {
-            let unit = storage.character(at: index)
-            if unit == 13, index + 1 < storage.length, storage.character(at: index + 1) == 10 {
-                index += 2
-            } else if unit == 10 || unit == 13 {
-                index += 1
-            } else {
-                break
-            }
-            count += 1
-        }
-        return count
+        guard let adjacent = unit(0) else { return "" }
+        guard adjacent == 10 || adjacent == 13 else { return "\n\n" }
+        let second = unit(1)
+        let isPair = before ? adjacent == 10 && second == 13 : adjacent == 13 && second == 10
+        let next = isPair ? unit(2) : second
+        return next == 10 || next == 13 ? "" : "\n"
     }
 }
