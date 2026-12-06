@@ -67,12 +67,14 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         assertEdit(
             .insertNewline(fileKind: .markdown),
             from: "```swift<caret>\n\n```js\nx\n```",
-            to: "```swift\n<caret>\n```\n\n```js\nx\n```"
+            to: "```swift\n<caret>\n```\n\n```js\nx\n```",
+            afterTypingFence: true
         )
         assertEdit(
             .insertNewline(fileKind: .markdown),
             from: "```<caret>\n\n```\nx\n```",
-            to: "```\n<caret>\n```\n\n```\nx\n```"
+            to: "```\n<caret>\n```\n\n```\nx\n```",
+            afterTypingFence: true
         )
     }
 
@@ -81,6 +83,9 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
             "```swift<caret>\nlet a = 1\n```",
             "```<caret>\nlet a = 1\n```",
             "```swift<caret>\nlet a = 1\n```\n\n```js\nx\n```",
+            "```swift<caret>\nlet a = 1\n```\n\n```js\nx",
+            "```<caret>\nlet a = 1\n```\n\n```\nx",
+            "```swift<caret>\nlet a = 1\n```\n\n~~~js\nx",
             "```sw<caret>ift",
             "```a`b<caret>",
             "````<caret>",
@@ -159,6 +164,8 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
 
     func testItalicOnBoldTextAddsItalicInsteadOfReplacingBold() {
         assertEdit(.format(.italic), from: "**[[word]]**", to: "***[[word]]***")
+        assertEdit(.format(.italic), from: "*[[*word*]]*", to: "**[[*word*]]**")
+        assertEdit(.format(.italic), from: "*[[*word**]]", to: "**[[*word**]]*")
         assertEdit(.format(.italic), from: "[[**word**]]", to: "*[[**word**]]*")
         assertEdit(.format(.italic), from: "a **[[中文]]** b", to: "a ***[[中文]]*** b")
     }
@@ -167,6 +174,7 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         assertEdit(.format(.italic), from: "*[[word]]*", to: "[[word]]")
         assertEdit(.format(.italic), from: "[[*word*]]", to: "[[word]]")
         assertEdit(.format(.italic), from: "***[[word]]***", to: "**[[word]]**")
+        assertEdit(.format(.italic), from: "**[[*word*]]**", to: "**[[word]]**")
         assertEdit(.format(.italic), from: "[[***word***]]", to: "[[**word**]]")
         assertEdit(.format(.italic), from: "[[**]]", to: "[[]]")
     }
@@ -181,12 +189,15 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         _ command: MarkdownEditCommand,
         from rawInput: String,
         to rawExpected: String,
+        afterTypingFence: Bool = false,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
         let input = MarkedText(rawInput)
         let expected = MarkedText(rawExpected)
-        guard let edit = MarkdownEditing.apply(command, to: input.text, selection: input.selection) else {
+        guard let edit = MarkdownEditing.apply(
+            command, to: input.text, selection: input.selection, afterTypingFence: afterTypingFence
+        ) else {
             XCTFail("Expected edit", file: file, line: line)
             return
         }

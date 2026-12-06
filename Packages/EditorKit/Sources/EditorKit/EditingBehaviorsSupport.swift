@@ -371,7 +371,10 @@ enum EditingBehaviorsSupport {
         fileKind: FileKind
     ) -> MarkdownEditResult? {
         let text = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        return MarkdownEditing.apply(command, to: text, selection: selection, fileKind: fileKind)
+        return MarkdownEditing.apply(
+            command, to: text, selection: selection, fileKind: fileKind,
+            afterTypingFence: (textView as? MarkdownSTTextView)?.typedFenceOpener.ends(at: selection) ?? false
+        )
     }
 
     private static func proposal(

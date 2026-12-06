@@ -1,7 +1,42 @@
 import Foundation
 
+public struct TypedFenceOpener {
+    private var infoRange: NSRange?
+
+    public init() {}
+
+    public func ends(at selection: NSRange) -> Bool {
+        guard let infoRange else { return false }
+        return selection.length == 0 && NSMaxRange(infoRange) == selection.location
+    }
+
+    public mutating func selectionDidChange(to selection: NSRange) {
+        if !ends(at: selection) { infoRange = nil }
+    }
+
+    public mutating func trackReplacement(
+        in range: NSRange,
+        with replacement: String,
+        storage: @autoclosure () -> NSString?
+    ) {
+        if replacement == "`", range.length == 0, range.location >= 2,
+           let storage = storage(), range.location <= storage.length,
+           storage.character(at: range.location - 1) == 0x60, storage.character(at: range.location - 2) == 0x60
+        {
+            infoRange = NSRange(location: range.location + 1, length: 0)
+        } else if let info = infoRange,
+                  range.location >= info.location, NSMaxRange(range) == NSMaxRange(info),
+                  !replacement.contains(where: \.isNewline)
+        {
+            infoRange = NSRange(location: info.location, length: info.length - range.length + replacement.utf16.count)
+        } else {
+            infoRange = nil
+        }
+    }
+}
+
 enum CodeFenceEditing {
-    static func handleEnter(in text: String, selection: NSRange) -> MarkdownEditResult? {
+    static func handleEnter(in text: String, selection: NSRange, afterTypingFence: Bool) -> MarkdownEditResult? {
         guard selection.length == 0 else { return nil }
 
         let line = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
@@ -26,7 +61,8 @@ enum CodeFenceEditing {
               MarkdownFenceScanner.openingFenceNeedsClosing(
                   in: text,
                   lineStart: line.range.location,
-                  indentation: .anyWhitespace
+                  indentation: .anyWhitespace,
+                  afterTypingFence: afterTypingFence
               )
         else {
             return nil

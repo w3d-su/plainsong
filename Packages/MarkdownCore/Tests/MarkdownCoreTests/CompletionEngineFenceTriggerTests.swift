@@ -28,8 +28,19 @@ final class CompletionEngineFenceTriggerTests: XCTestCase {
 
     func testInfoCharacterNarrowsTheLanguageList() {
         let results = completions(from: "intro\n\n```sw<caret>")
-        XCTAssertEqual(results.map(\.label), ["swift"])
+        XCTAssertEqual(results.map(\.label), ["sw", "swift"])
         XCTAssertEqual(results.first?.replacementRange, NSRange(location: 10, length: 2))
+    }
+
+    func testEnterKeepsTypedIdentifierEvenAfterUsingAnotherLanguage() {
+        let workspace = CompletionWorkspace(recentlyUsedCompletionIDs: ["language:tsx", "language:css"])
+        for query in ["c", "cs", "md", "m", "r", "d", "h", "ml", "tex", "ex", "py", "ts", "TS", "sW"] {
+            let text = "```" + query
+            let rows = CompletionEngine().complete(text: text, cursor: text.utf16.count, workspace: workspace)
+            XCTAssertEqual(rows.first?.insertText, query, query)
+            XCTAssertEqual(rows.filter { $0.insertText == query }.count, 1, query)
+        }
+        XCTAssertTrue(completions(from: "```custom-id<caret>").isEmpty)
     }
 
     private func completions(from marked: String) -> [Completion] {

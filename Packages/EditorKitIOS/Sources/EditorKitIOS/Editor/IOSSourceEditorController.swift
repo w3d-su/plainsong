@@ -35,6 +35,7 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
     var observations: [IOSSourceEditorObservation] = []
     var selectionGeneration: UInt64 = 0
     var lastSelection = NSRange(location: 0, length: 0)
+    var typedFenceOpener = TypedFenceOpener()
     var isCommandFocused = false
     var isMutating = false
     var isReconciling = false
@@ -348,13 +349,18 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
         let previousLength = edited.length - storage.changeInLength
         let source = storage.string as NSString
         guard edited.location != NSNotFound, previousLength >= 0, NSMaxRange(edited) <= source.length else {
+            typedFenceOpener = TypedFenceOpener()
             lineIndex = IOSSourceLineIndex(utf16: source)
             return
         }
-        let applied = lineIndex.replaceCharacters(
-            in: NSRange(location: edited.location, length: previousLength),
-            with: source.substring(with: edited)
-        )
+        let range = NSRange(location: edited.location, length: previousLength)
+        let replacement = source.substring(with: edited)
+        if isReconciling {
+            typedFenceOpener = TypedFenceOpener()
+        } else {
+            typedFenceOpener.trackReplacement(in: range, with: replacement, storage: source)
+        }
+        let applied = lineIndex.replaceCharacters(in: range, with: replacement)
         if !applied || lineIndex.textUTF16Count != source.length {
             lineIndex = IOSSourceLineIndex(utf16: source)
         }

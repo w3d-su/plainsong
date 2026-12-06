@@ -148,6 +148,36 @@ final class CompletionSupportTests: XCTestCase {
         XCTAssertFalse(editingGuard.isApplying)
     }
 
+    func testLanguageRowFromBeforeAnotherKeystrokeCannotReplaceTheNewQuery() throws {
+        let view = MarkdownSTTextView(frame: .zero)
+        view.text = "```s"
+        view.textSelection = NSRange(location: 4, length: 0)
+        let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: view)
+        let row = try XCTUnwrap(CompletionEngine().complete(text: "```s", cursor: 4, workspace: .empty)
+            .first { $0.label == "swift" })
+        view.insertText("w", replacementRange: view.selectedRange())
+        coordinator.textView(view, insertCompletionItem: MarkdownCompletionItem(completion: row))
+        XCTAssertEqual(Self.text(in: view), "```sw")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 5, length: 0))
+    }
+
+    func testNewlyTypedFenceBeforeBareBlockIsForgottenAfterMovingTheCaret() {
+        let view = MarkdownSTTextView(frame: .zero)
+        view.text = "\n```\ncode\n```"
+        view.textSelection = NSRange(location: 0, length: 0)
+        let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: view)
+        view.textDelegate = coordinator
+        for key in ["`", "`", "`", "j", "s"] {
+            view.insertText(key, replacementRange: view.selectedRange())
+        }
+        XCTAssertTrue(view.typedFenceOpener.ends(at: view.selectedRange()))
+        view.textSelection = NSRange(location: 0, length: 0)
+        view.textSelection = NSRange(location: 5, length: 0)
+        XCTAssertFalse(view.typedFenceOpener.ends(at: view.selectedRange()))
+        view.insertText("\n", replacementRange: view.selectedRange())
+        XCTAssertEqual(Self.text(in: view), "```js\n\n```\ncode\n```")
+    }
+
     func testRecentCompletionIDsMoveSelectedItemToFrontAndStayBounded() {
         let existing = (0 ..< 25).map { "filePath:post-\($0).md" }
 
@@ -223,7 +253,7 @@ final class CompletionSupportTests: XCTestCase {
             completionItemsAtLocation: Self.textLocation(in: textView)
         )
 
-        XCTAssertNil(items)
+        XCTAssertEqual(items?.count, 0)
     }
 
     private static func text(in textView: STTextView) -> String {

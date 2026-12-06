@@ -16,6 +16,7 @@ public extension IOSSourceEditorController {
         guard textView === self.textView else { return }
         noteMarkedTextTransition()
         let range = textView.selectedRange
+        typedFenceOpener.selectionDidChange(to: range)
         if isMutating || isReconciling || isAdjustingSelection {
             lastSelection = range
             return

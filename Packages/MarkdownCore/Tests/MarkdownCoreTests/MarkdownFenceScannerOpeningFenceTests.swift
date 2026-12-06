@@ -13,13 +13,15 @@ final class MarkdownFenceScannerOpeningFenceTests: XCTestCase {
                 MarkdownFenceScanner.openingFenceNeedsClosing(
                     in: units,
                     lineStart: lineStart,
-                    indentation: testCase.indentation
+                    indentation: testCase.indentation,
+                    afterTypingFence: testCase.afterTypingFence
                 )
             }, string: { source in
                 MarkdownFenceScanner.openingFenceNeedsClosing(
                     in: source,
                     lineStart: lineStart,
-                    indentation: testCase.indentation
+                    indentation: testCase.indentation,
+                    afterTypingFence: testCase.afterTypingFence
                 )
             }) {
                 XCTAssertEqual(needsClosing, testCase.expected, "\(testCase.name) [\(variant)]")
@@ -40,17 +42,20 @@ extension MarkdownFenceScannerOpeningFenceTests {
         /// Source with `‸` at the start of the line Enter is pressed on.
         let marked: String
         var indentation: MarkdownFenceScanner.Indentation = .commonMark
+        let afterTypingFence: Bool
         let expected: Bool
 
         init(
             _ name: String,
             _ marked: String,
             indentation: MarkdownFenceScanner.Indentation = .commonMark,
+            afterTypingFence: Bool = false,
             _ expected: Bool
         ) {
             self.name = name
             self.marked = marked
             self.indentation = indentation
+            self.afterTypingFence = afterTypingFence
             self.expected = expected
         }
     }
@@ -66,14 +71,18 @@ extension MarkdownFenceScannerOpeningFenceTests {
             "‸```swift\nlet a = 1\n```\n\n```js\nx\n```\n\n```\ny\n```",
             false
         ),
-        Case("new fence above a labelled block", "‸```swift\n\npara\n\n```js\nx\n```", true),
-        Case("new fence above a bare block", "‸```swift\n\npara\n\n```\nx\n```", true),
+        Case("closed block before an unclosed bare block", "‸```swift\n\npara\n\n```\nx\n```", false),
+        Case("closed block before an unclosed labelled block", "‸```swift\r\n😀\r\n```\r\n```js", false),
+        Case("closed block containing labelled fence text", "‸```md\n```js\nx\n```", false),
+        Case("new fence above a labelled block", "‸```swift\n\npara\n\n```js\nx\n```", afterTypingFence: true, true),
+        Case("new fence above a bare block", "‸```swift\n\npara\n\n```\nx\n```", afterTypingFence: true, true),
         Case(
             "new fence above a bare block and a labelled block",
             "‸```swift\n\n```\nx\n```\n\n```js\ny\n```",
+            afterTypingFence: true,
             true
         ),
-        Case("new fence above a longer labelled block", "‸```swift\n\n````js\nx\n````", true),
+        Case("new fence above a longer labelled block", "‸```swift\n\n````js\nx\n````", afterTypingFence: true, true),
         Case("new fence above a tilde block", "‸```swift\n\n~~~\nx\n~~~", true),
         Case("shorter fences inside a longer block", "‸````markdown\n```js\nx\n```\n````", false),
         Case("backtick fences inside a tilde block", "‸~~~\n```js\nx\n```\n~~~", false),

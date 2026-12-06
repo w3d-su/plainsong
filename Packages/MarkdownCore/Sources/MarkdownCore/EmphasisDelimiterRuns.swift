@@ -8,37 +8,28 @@ enum EmphasisDelimiterRuns {
     /// For a selection that begins and ends with `delimiter`: whether those are a pair the
     /// command may remove.
     static func isOwnPair(_ delimiter: String, inside selection: NSRange, in text: String) -> Bool {
-        let leading = length(of: delimiter, in: text, from: selection.location, step: 1)
-        let trailing = length(of: delimiter, in: text, from: selection.location + selection.length - 1, step: -1)
-        // A selection of nothing but delimiters is an empty pair and is still removed.
-        return leading >= selection.length || carriesOwnDelimiter(delimiter, leading, trailing)
+        guard delimiter == "*", selection.length != 2 else { return true }
+        return carriesItalic(in: text, first: selection.location, last: NSMaxRange(selection) - 1)
     }
 
     /// For a selection with `delimiter` directly before and after it: whether those are a
     /// pair the command may remove.
     static func isOwnPair(_ delimiter: String, around selection: NSRange, in text: String) -> Bool {
-        carriesOwnDelimiter(
-            delimiter,
-            length(of: delimiter, in: text, from: selection.location - 1, step: -1),
-            length(of: delimiter, in: text, from: selection.location + selection.length, step: 1)
-        )
+        delimiter != "*" || carriesItalic(in: text, first: selection.location - 1, last: NSMaxRange(selection))
     }
 
-    private static func carriesOwnDelimiter(_ delimiter: String, _ firstRun: Int, _ secondRun: Int) -> Bool {
-        guard delimiter == "*" else { return true }
-        return min(firstRun, secondRun) != 2
-    }
-
-    /// The number of consecutive copies of a one-unit `delimiter` from `location`, walking
-    /// by `step` (1 forwards, -1 backwards). Longer delimiters have no runs to tell apart.
-    private static func length(of delimiter: String, in text: String, from location: Int, step: Int) -> Int {
-        guard MarkdownTextEditingSupport.utf16Length(delimiter) == 1 else { return 0 }
-        var count = 0
-        var cursor = location
-        while MarkdownTextEditingSupport.hasString(delimiter, at: cursor, in: text) {
-            count += 1
-            cursor += step
+    private static func carriesItalic(in text: String, first: Int, last: Int) -> Bool {
+        let storage = text as NSString
+        func isStar(at index: Int) -> Bool {
+            index >= 0 && index < storage.length && storage.character(at: index) == 0x2A
         }
-        return count
+        func run(at location: Int) -> Int {
+            var count = 1
+            for step in [-1, 1] where isStar(at: location + step) {
+                count += isStar(at: location + 2 * step) ? 2 : 1
+            }
+            return count
+        }
+        return min(run(at: first), run(at: last)) != 2
     }
 }

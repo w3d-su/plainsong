@@ -44,12 +44,13 @@ public enum MarkdownEditing {
         _ command: MarkdownEditCommand,
         to text: String,
         selection: NSRange,
-        fileKind: FileKind = .markdown
+        fileKind: FileKind = .markdown,
+        afterTypingFence: Bool = false
     ) -> MarkdownEditResult? {
         switch command {
         case let .insertNewline(fileKind):
             TableEditing.handleEnter(in: text, selection: selection)
-                ?? CodeFenceEditing.handleEnter(in: text, selection: selection)
+                ?? CodeFenceEditing.handleEnter(in: text, selection: selection, afterTypingFence: afterTypingFence)
                 ?? ListEditing.handleEnter(in: text, selection: selection, fileKind: fileKind)
         case let .insertTab(backwards):
             TableEditing.handleTab(in: text, selection: selection, backwards: backwards)
