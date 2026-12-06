@@ -38,7 +38,11 @@ export interface EditScope extends SourceRegion {
    * or `[^x]` in the scope is a reference depends on them, so every parse of the scope has
    * them after it. */
   definitions: string;
+  /** The line ending the document uses here. An edit that adds a line adds this one. */
+  eol: string;
 }
+
+const lineEnding = /\r\n|\r|\n/;
 
 /**
  * Drops the tree transforms of the Markdown extensions registered so far. remark-gfm has
@@ -71,19 +75,22 @@ export function parseScope(scope: EditScope): SourceNode {
 /** The whole document as one scope. Planning against it parses the document for every
  * candidate edit: it is the reference `scopeForBlock` is tested against. */
 export function documentScope(fileKind: PreviewFileKind, document: string): EditScope {
-  return { fileKind, source: document, offset: 0, line: 1, definitions: "" };
+  return { fileKind, source: document, offset: 0, line: 1, definitions: "", eol: lineEnding.exec(document)?.[0] ?? "\n" };
 }
 
 /**
  * The scope of the block `key` names: the lines of the top-level block around it in
  * `region`, and the region's other definitions. Undefined when the region does not parse
  * or has no such block. `parsed` is the region's tree, for a caller that already has it.
+ * `neighbours` adds that many top-level blocks on each side: an edit that joins or removes
+ * a block is checked against what is next to it.
  */
 export function scopeForBlock(
   fileKind: PreviewFileKind,
   region: SourceRegion,
   key: BlockKey,
   parsed?: SourceNode,
+  neighbours = 0,
 ): EditScope | undefined {
   let tree: SourceNode;
   try {
@@ -91,10 +98,15 @@ export function scopeForBlock(
   } catch {
     return undefined;
   }
-  const top = (tree.children ?? []).find((child) => findSourceBlock(child, key, region.line) !== undefined);
-  const from = top?.position?.start.offset;
-  const to = top?.position?.end.offset;
-  if (!top?.position || from === undefined || to === undefined) return undefined;
+  const children = tree.children ?? [];
+  const index = children.findIndex((child) => findSourceBlock(child, key, region.line) !== undefined);
+  if (index < 0) return undefined;
+  const first = children[Math.max(0, index - neighbours)];
+  const last = children[Math.min(children.length - 1, index + neighbours)];
+  const inScope = new Set(children.slice(children.indexOf(first), children.indexOf(last) + 1));
+  const from = first.position?.start.offset;
+  const to = last.position?.end.offset;
+  if (!first.position || from === undefined || to === undefined) return undefined;
 
   // Whole lines: a list keeps the indentation its first marker has in the document.
   const start = region.source.lastIndexOf("\n", from - 1) + 1;
@@ -104,7 +116,7 @@ export function scopeForBlock(
   // The identifier is the label as written, normalized, so it is a label again.
   const definitions: string[] = [];
   const visit = (node: SourceNode) => {
-    if (node === top) return;
+    if (inScope.has(node)) return;
     if (node.type === "definition") definitions.push(`[${String(node.identifier)}]: x`);
     if (node.type === "footnoteDefinition") definitions.push(`[^${String(node.identifier)}]: x`);
     (node.children ?? []).forEach(visit);
@@ -114,8 +126,10 @@ export function scopeForBlock(
     fileKind,
     source: region.source.slice(start, end),
     offset: region.offset + start,
-    line: region.line + top.position.start.line - 1,
+    line: region.line + first.position.start.line - 1,
     definitions: definitions.join("\n\n"),
+    // The ending of the scope's last line, or the first there is when it is the last line.
+    eol: (lineEnding.exec(region.source.slice(to)) ?? lineEnding.exec(region.source))?.[0] ?? "\n",
   };
 }
 
@@ -154,6 +168,10 @@ export function collectRuns(block: SourceNode, add: (node: SourceNode) => void):
 
 /** What a block shows besides its own text: inline code, math, images, references. */
 export function islands(block: SourceNode): string {
+  return islandList(block).join(",");
+}
+
+export function islandList(block: SourceNode): string[] {
   const found: string[] = [];
   const visit = (node: SourceNode) => {
     for (const child of node.children ?? []) {
@@ -163,7 +181,11 @@ export function islands(block: SourceNode): string {
     }
   };
   visit(block);
-  return found.join(",");
+  return found;
+}
+
+export function isFormatting(node: SourceNode): boolean {
+  return transparentSourceTypes.has(node.type);
 }
 
 function isTransparent(block: SourceNode, parent: SourceNode, child: SourceNode): boolean {
@@ -173,13 +195,34 @@ function isTransparent(block: SourceNode, parent: SourceNode, child: SourceNode)
 
 const withoutPositions = (key: string, value: unknown) => (key === "position" || key === "data" ? undefined : value);
 
+/** A node's own fields: its type and what it says besides its children. */
+export function nodeFields(node: SourceNode): string {
+  return Object.keys(node)
+    .filter((key) => key !== "position" && key !== "children" && key !== "data")
+    .sort()
+    .map((key) => `${key}:${JSON.stringify(node[key], withoutPositions)}`)
+    .join(",");
+}
+
 /** The tree without positions, and without the content of `opaque`. */
 export function signature(node: SourceNode, opaque?: SourceNode): string {
   if (node === opaque) return "{opaque}";
-  const fields = Object.keys(node)
-    .filter((key) => key !== "position" && key !== "children" && key !== "data")
-    .sort()
-    .map((key) => `${key}:${JSON.stringify(node[key], withoutPositions)}`);
   const children = (node.children ?? []).map((child) => signature(child, opaque));
-  return `{${fields.join(",")}[${children.join(",")}]}`;
+  return `{${nodeFields(node)}[${children.join(",")}]}`;
+}
+
+/**
+ * The tree without positions, for an edit that changes which blocks there are. The nodes
+ * in `opaque` are left out with their content, and neighbouring ones count as one: a block
+ * and the two blocks it was split into leave the same outline. The nodes in `omitted` are
+ * left out without a trace.
+ */
+export function outline(node: SourceNode, opaque: Set<SourceNode>, omitted?: Set<SourceNode>): string {
+  const children: string[] = [];
+  for (const child of node.children ?? []) {
+    if (omitted?.has(child)) continue;
+    if (!opaque.has(child)) children.push(outline(child, opaque, omitted));
+    else if (children[children.length - 1] !== "{opaque}") children.push("{opaque}");
+  }
+  return `{${nodeFields(node)}[${children.join(",")}]}`;
 }
