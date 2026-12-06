@@ -684,7 +684,7 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Direction | Message | Payload |
 |---|---|---|
 | JS→Swift | `ready` | `{protocolVersion}` |
-| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages}`; `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
+| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, textEdit?}`; `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` and `textEdited` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders; `textEdit` (protocol v9, omitted when absent) names the chain edit whose result the text is (see `textEdited`) |
 | JS→Swift | `renderComplete` | `{renderID, version, blockCount}` |
 | Swift→JS | `scrollToLine` | `{line, animated}` |
 | JS→Swift | `previewScrolled` | `{topVisibleLine}` (only while preview owns scroll) |

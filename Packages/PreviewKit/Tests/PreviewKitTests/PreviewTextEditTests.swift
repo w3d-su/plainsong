@@ -73,8 +73,11 @@ final class PreviewTextEditTests: XCTestCase {
         XCTAssertNil(resync.textEdit)
 
         fixture.appRefuses = false
+        let rendersSent = fixture.harness.sentRenders.count
         fixture.send(base, sequence: 2, offset: 5, replacement: "?")
         XCTAssertEqual(fixture.session.text, "Hello", "The chain's later edits were planned on a refused one")
+        XCTAssertNil(fixture.controller.renderDispatch.inFlightRenderID, "The refusal already rendered it again")
+        XCTAssertEqual(fixture.harness.sentRenders.count, rendersSent)
     }
 
     func testAnEditFromADocumentShownEarlierIsRefused() throws {
@@ -83,12 +86,16 @@ final class PreviewTextEditTests: XCTestCase {
         let other = DocumentSession(text: "Hello")
         fixture.controller.render(Fixture.change(of: other), for: other)
         _ = try fixture.completeNewestRender()
+        let rendersSent = fixture.harness.sentRenders.count
 
         // Same text and version as the document the edit was planned on, but another one.
         fixture.send(base, sequence: 1, offset: 5, replacement: "!")
         XCTAssertEqual(other.text, "Hello")
         XCTAssertEqual(fixture.session.text, "Hello")
         XCTAssertTrue(fixture.applied.isEmpty)
+        // The shown document's own render already replaced the DOM the edit was made in.
+        XCTAssertNil(fixture.controller.renderDispatch.inFlightRenderID)
+        XCTAssertEqual(fixture.harness.sentRenders.count, rendersSent)
     }
 
     func testEditsOutOfOrderOrOutOfRangeAreRefused() throws {
@@ -107,6 +114,12 @@ final class PreviewTextEditTests: XCTestCase {
             replacement: "!"
         )
         try fixture.send(fixture.completeNewestRender(), sequence: 1, offset: -1, replacement: "!")
+        // A range whose end is past `Int.max` is refused before anything reads it.
+        let newest = try fixture.completeNewestRender()
+        fixture.controller.receive(.textEdited(TextEditedPayload(
+            renderID: newest.renderID, version: newest.version, sequence: 1,
+            offset: 1 << 62, length: 1 << 62, replacement: "!", expected: ""
+        )))
         XCTAssertEqual(fixture.session.text, "Hello")
         XCTAssertTrue(fixture.applied.isEmpty)
     }
