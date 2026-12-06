@@ -1,8 +1,6 @@
-// SPIKE: preview text editing, Spike C (docs/preview-text-editing-design.md).
-//
-// The preview's side of the mapping in text-edit-spike.ts: which elements hold editable
-// text, and which of their text nodes carry it. Nothing imports this file outside the
-// spike, so it is not in the bundle.
+// Preview text editing (docs/preview-text-editing-design.md §2.3): which preview elements
+// hold editable text, and which of their text nodes carry it. The page does not import
+// this yet.
 
 /** A preview block that can hold editable text: its tag, its `data-line`, and its index
  * among the elements with that tag group and line. */
@@ -38,17 +36,21 @@ function sameTypeSelector(tag: string, line: number): string {
     .join(",");
 }
 
+/** The section remark-rehype puts footnote definitions in. They are read-only (§3). */
+const footnotesSelector = "section[data-footnotes]";
+
 /** Every element that can hold editable text. */
 export function candidateBlocks(root: Element): Element[] {
-  return Array.from(root.querySelectorAll(blockSelector));
+  return Array.from(root.querySelectorAll(blockSelector)).filter((element) => !element.closest(footnotesSelector));
 }
 
-/** The innermost editable block around `node`, or undefined when it is in an island. */
+/** The innermost editable block around `node`, or undefined when it is in an island or in
+ * a footnote definition. */
 export function editableBlockFor(root: Element, node: Node): Element | undefined {
   let element = node instanceof Element ? node : node.parentElement;
   while (element && element !== root) {
     const tag = element.tagName.toLowerCase();
-    if (element.matches(blockSelector)) return element;
+    if (element.matches(blockSelector)) return element.closest(footnotesSelector) ? undefined : element;
     if (!isTransparent(element, tag)) return undefined;
     element = element.parentElement;
   }

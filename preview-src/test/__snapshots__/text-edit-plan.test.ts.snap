@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`preview text edit spike: fixtures > renders every accepted random edit as planned 1`] = `
+exports[`preview text edit planning: fixtures > renders every accepted random edit as planned, and plans it as the whole document does 1`] = `
 {
   "changelog-entry.mdx": "edit 107, pending 1, rejected 0",
   "export-e0-markdown.md": "edit 108, pending 0, rejected 0",
@@ -17,7 +17,7 @@ exports[`preview text edit spike: fixtures > renders every accepted random edit 
 }
 `;
 
-exports[`preview text edit spike: fixtures > reports how much fixture text maps to source 1`] = `
+exports[`preview text edit planning: fixtures > reports how much fixture text maps to source 1`] = `
 {
   "changelog-entry.mdx": "blocks 12/12, characters 456/456",
   "export-e0-markdown.md": "blocks 6/6, characters 241/241",
