@@ -31,3 +31,7 @@ Alternatives: treating every tracked facade as an incoming scene would strand an
 owner that was initialized without a scene. Waiting on a claim forever would
 restore the stuck queue. Adding another yield or an arbitrary delay would still
 make duplicate-scene prevention depend on callback timing.
+
+Since 2026-12-06, `WorkspaceWindowRequests` keys its claims and close marks by façade and
+owner claim token, so a released claim's scene can neither run nor close anything in the next
+scene of the app-owned façade (`docs/decisions/2026-12-06-windows-d2-external-event-scene.md`).
