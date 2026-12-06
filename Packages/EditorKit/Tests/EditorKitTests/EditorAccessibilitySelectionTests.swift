@@ -31,6 +31,13 @@ final class EditorAccessibilitySelectionTests: XCTestCase {
         assertIgnored(NSRange(location: 0, length: Int.max))
     }
 
+    func testNegativeComponentsLeaveTheSelectionUnchanged() {
+        // A bridged `NSUInteger` with bit 63 set arrives as a negative `Int`.
+        assertIgnored(NSRange(location: -1, length: 0))
+        assertIgnored(NSRange(location: 0, length: -1))
+        assertIgnored(NSRange(location: 5, length: -1))
+    }
+
     func testCaretAtTheDocumentEndIsApplied() {
         let textView = makeTextView()
 
@@ -61,10 +68,19 @@ final class EditorAccessibilitySelectionTests: XCTestCase {
 
     func testEmptyDocumentAcceptsOnlyTheCaretAtZero() {
         let textView = makeTextView(source: "", selection: NSRange(location: 0, length: 0))
+        // `{0, 0}` is the only selection an empty document has, so start from no selection
+        // at all; otherwise accepting `{0, 0}` would look the same as ignoring it.
+        textView.textLayoutManager.textSelections = []
+        XCTAssertEqual(textView.selectedRange().location, NSNotFound)
 
-        textView.setAccessibilitySelectedTextRange(NSRange(location: NSNotFound, length: 0))
-        textView.setAccessibilitySelectedTextRange(NSRange(location: 1, length: 0))
-        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 0))
+        for rejected in [
+            NSRange(location: NSNotFound, length: 0),
+            NSRange(location: 1, length: 0),
+            NSRange(location: 0, length: 1),
+        ] {
+            textView.setAccessibilitySelectedTextRange(rejected)
+            XCTAssertEqual(textView.selectedRange().location, NSNotFound, "\(rejected)")
+        }
 
         textView.setAccessibilitySelectedTextRange(NSRange(location: 0, length: 0))
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 0))
