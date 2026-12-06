@@ -9,7 +9,9 @@ import {
   collectRuns,
   findSourceBlock,
   islands,
+  ownTree,
   parseScope,
+  positionBase,
   signature,
 } from "./text-edit-source";
 
@@ -67,18 +69,19 @@ export function modelForBlock(scope: EditScope, key: BlockKey, ownText: string):
 function modelIn(scope: EditScope, tree: SourceNode, key: BlockKey, ownText: string): BlockTextModel | undefined {
   const block = findSourceBlock(tree, key, scope.line);
   if (!block) return undefined;
+  const base = positionBase(scope.source);
   const runs: TextRun[] = [];
   let text = "";
   collectRuns(block, (node) => {
     const value = node.value ?? "";
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
-    const aligned = from === undefined || to === undefined ? undefined : alignRun(value, scope.source, from, to);
+    const aligned = from === undefined || to === undefined ? undefined : alignRun(value, scope.source, from + base, to + base);
     runs.push({ node, textStart: text.length, textEnd: text.length + value.length, charStart: aligned?.start, charEnd: aligned?.end });
     text += value;
   });
   if (text !== ownText) return undefined;
-  return { scope, key, text, runs, outside: signature(tree, block), islands: islands(block) };
+  return { scope, key, text, runs, outside: signature(ownTree(tree, scope), block), islands: islands(block) };
 }
 
 const asciiPunctuation = /[!-/:-@[-`{-~]/;

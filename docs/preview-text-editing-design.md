@@ -55,7 +55,8 @@ unchanged. Export and Print render the source in their own controller.
 
 The block's *own text* is the text of its text nodes outside islands. An island is any
 element other than `em`, `strong`, `del` and `a`: code, math, footnote references, MDX
-placeholders, images, the task checkbox. Nested blocks are not own text either.
+placeholders, images, the task checkbox. Nested blocks are not own text either. Blocks in
+the footnotes section are not editable at all (§3), in the DOM or in the mdast.
 
 On activation the block's source is parsed with the preview's Markdown extensions, and the
 `text` nodes of the matching mdast block are collected the same way. remark-gfm's tree
@@ -90,14 +91,24 @@ The rule is about what the preview shows, so the inline structure may change whe
 does not: `www.example.com` becomes a link as it is typed, which no escape prevents in
 remark-gfm.
 
-**Scope.** What is parsed is the block's scope, not the document: the lines of the
-top-level block the edited block is in (the whole list for a list item, the whole table for
-a cell), followed by a definition for each link and footnote identifier the document
-defines elsewhere, because they decide whether a typed `[x]` or `[^x]` is a reference. The
-scope is found once, when the block is activated, from the document or from a segment of
-it; a segment has no definitions, since a document with any renders whole. An edit that
-would reach past the scope first changes what the scope's own block is, and that is
-refused.
+**Scope.** What is parsed is the block's scope, not the document: the top-level block the
+edited block is in (the whole list for a list item, the whole table for a cell). When the
+scope has a `[` before a `]`, a definition follows for each link and footnote identifier
+the document defines elsewhere, because they decide whether a typed `[x]` or `[^x]` is a
+reference. The scope is found once, when the block is activated, from the document or from
+a segment of it; a segment has no definitions, since a document with any renders whole.
+Where the scope starts and ends keeps its lines parsing as they do in the document, before
+and after an edit:
+
+- It starts with the top-level blocks before the edited block's back to a blank line,
+  where a segment can start too. A block's first line can change the block just above it:
+  it can become the title of a link definition without one, or the delimiter row of a
+  table whose header row is a definition (`x|-` with the `x` deleted).
+- Then the indentation of that first line, which a list's markers are measured from, and
+  the line ending before it, so that nothing at the scope's start is read as the start of
+  a document: a parser drops U+FEFF there, and an edit can bring one there.
+- It ends after the spaces that follow its last block, not at the end of that line: in MDX
+  another block can share it (`</A><B>`).
 
 **Pending whitespace.** A space typed where Markdown drops it or where it would break a
 construct (the end of a paragraph, the end of bold text, after `1.`) cannot be verified.
@@ -366,11 +377,29 @@ and the bundle clause of PT1 stays open until it does.
   rendered as planned. Definitions and footnotes have their own cases: with a definition
   elsewhere (also one inside a block quote, or with an escaped bracket in its label) a
   typed `[ref]` is escaped, and without one it is written as typed.
+- **Where a scope first parsed differently.** Two reviews of the planner PR found scopes
+  that the document parses differently; each now has a test that plans it both ways and
+  renders it, and the scope's start and end are as §2.4 now says. A block directly under
+  another one: under a link definition without a title a typed closing `"` made the
+  paragraph that definition's title, and the preview showed nothing; under one with a
+  title, deleting the `x` of `x|-` made the definition a table header; under indented
+  code, `2)` was escaped though it starts no list there. Also CR-only line endings (the
+  scope was the whole document and could name the wrong paragraph); a definition whose
+  label normalizing changed (`[ ^a]` was written as a footnote label, `[a\ ]` as one whose
+  bracket is escaped); two MDX flow tags on one line; and U+FEFF at the start of a line or
+  of the document, or typed there. Blocks in footnote definitions had models; they are
+  now read-only, as §3 says.
 - **Time.** Planning a typed character in a paragraph of `large-1mb.md`, with one section
   of the fixture as the region: a median of 0.36 to 0.46 ms in three runs of that test
   alone, and 0.24 to 0.28 ms when the rest of the file had run first (Node 24.22, JSDOM,
   Apple M1 Pro), against the 2 ms of PT1. This is not a WebKit number; PT8 has that. The
   test fails on the median only off CI.
+- **Definitions.** A document with definitions renders whole, so its scopes carry them.
+  With 500 definitions elsewhere, a typed character in a paragraph without a `[` before a
+  `]` plans in 0.16 to 0.24 ms: its scope is parsed without them. In a paragraph with a
+  link, every candidate still parses all 500: 20 to 36 ms at a load average of 30 to 50,
+  and the same as before this rule in a run that alternated the two. That case is
+  outside PT1's measure; only identifiers the scope could name would make it cheaper.
 
 Rerun: `cd preview-src && npx vitest run test/text-edit-plan.test.ts`. The sweep:
 `PLAINSONG_TEXT_EDIT_SWEEP_SAMPLES=60 PLAINSONG_TEXT_EDIT_SWEEP_REPORT=/tmp/report.json`

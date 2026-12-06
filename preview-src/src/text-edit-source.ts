@@ -31,12 +31,13 @@ export interface SourceRegion {
   line: number;
 }
 
-/** What one block is planned against: the lines of the top-level block it is in. */
+/** What one block is planned against: the top-level block it is in, with the top-level
+ * blocks before it back to a blank line (`scopeForBlock`). */
 export interface EditScope extends SourceRegion {
   fileKind: PreviewFileKind;
   /** A definition for each identifier the region defines outside `source`. Whether `[x]`
-   * or `[^x]` in the scope is a reference depends on them, so every parse of the scope has
-   * them after it. */
+   * or `[^x]` in the scope is a reference depends on them, so `parseScope` puts them after
+   * any source that could hold a reference. */
   definitions: string;
 }
 
@@ -63,9 +64,25 @@ export function parseSource(fileKind: PreviewFileKind, source: string): SourceNo
   return parsers[fileKind].parse(source) as unknown as SourceNode;
 }
 
-/** The tree of a scope: its blocks, then its definitions. */
+/** The tree of a scope: its blocks, then its definitions when the scope has a `[` before a
+ * `]`, which every reference needs. `ownTree` leaves the definitions out again. */
 export function parseScope(scope: EditScope): SourceNode {
-  return parseSource(scope.fileKind, scope.definitions ? `${scope.source}\n\n${scope.definitions}` : scope.source);
+  const open = scope.source.indexOf("[");
+  const mayReference = open >= 0 && scope.source.indexOf("]", open) >= 0;
+  return parseSource(scope.fileKind, scope.definitions && mayReference ? `${scope.source}\n\n${scope.definitions}` : scope.source);
+}
+
+/** The part of a scope's tree that is the scope's source, without the definitions
+ * `parseScope` may add after it. */
+export function ownTree(tree: SourceNode, scope: EditScope): SourceNode {
+  const end = scope.source.length - positionBase(scope.source);
+  return { ...tree, children: (tree.children ?? []).filter((child) => (child.position?.start.offset ?? 0) < end) };
+}
+
+/** The offset in `source` that offset 0 of its tree is: micromark drops a U+FEFF that starts
+ * its input and does not count it. */
+export function positionBase(source: string): number {
+  return source.charCodeAt(0) === 0xfeff ? 1 : 0;
 }
 
 /** The whole document as one scope. Planning against it parses the document for every
@@ -75,9 +92,10 @@ export function documentScope(fileKind: PreviewFileKind, document: string): Edit
 }
 
 /**
- * The scope of the block `key` names: the lines of the top-level block around it in
- * `region`, and the region's other definitions. Undefined when the region does not parse
- * or has no such block. `parsed` is the region's tree, for a caller that already has it.
+ * The scope of the block `key` names: the top-level block around it in `region` with the
+ * blocks before it back to a blank line, and the region's other definitions. Undefined when
+ * the region does not parse or has no such block. `parsed` is the region's tree, for a
+ * caller that already has it.
  */
 export function scopeForBlock(
   fileKind: PreviewFileKind,
@@ -91,41 +109,97 @@ export function scopeForBlock(
   } catch {
     return undefined;
   }
-  const top = (tree.children ?? []).find((child) => findSourceBlock(child, key, region.line) !== undefined);
-  const from = top?.position?.start.offset;
-  const to = top?.position?.end.offset;
-  if (!top?.position || from === undefined || to === undefined) return undefined;
+  const children = tree.children ?? [];
+  const block = findSourceBlock(tree, key, region.line);
+  const index = block ? children.findIndex((child) => contains(child, block)) : -1;
+  if (index < 0) return undefined;
+  const top = children[index];
+  // A block's first line can change the block just above it when no blank line is between
+  // them (`x|-` under a link definition makes the definition a table header), so the scope
+  // starts with the blocks back to a blank line, where a segment can start too.
+  let firstIndex = index;
+  while (firstIndex > 0 && follows(children[firstIndex - 1], children[firstIndex])) firstIndex -= 1;
+  const first = children[firstIndex];
 
-  // Whole lines: a list keeps the indentation its first marker has in the document.
-  const start = region.source.lastIndexOf("\n", from - 1) + 1;
-  const lineEnd = region.source.indexOf("\n", to);
-  const end = lineEnd < 0 ? region.source.length : lineEnd;
+  const source = region.source;
+  const base = positionBase(source);
+  let start = first.position!.start.offset! + base;
+  let end = top.position!.end.offset! + base;
+  let line = region.line + first.position!.start.line - 1;
+  // From the indentation of the first line, which a list's markers are measured from, to
+  // the spaces after the last. Not the rest of the last line: in MDX another block can
+  // share it (`</A><B>`).
+  while (start > 0 && (source[start - 1] === " " || source[start - 1] === "\t")) start -= 1;
+  while (end < source.length && (source[end] === " " || source[end] === "\t")) end += 1;
+  // Then the line ending before the first line, so that nothing at the scope's start is
+  // read as the start of a document: a parser drops U+FEFF there, and an edit can bring
+  // one there. At the start of the region the scope keeps the region's own U+FEFF.
+  if (start > 0) {
+    if (source[start - 1] === "\n" || source[start - 1] === "\r") {
+      start -= 1;
+      line -= 1;
+    } else if (start === base) {
+      start = 0;
+    } else {
+      return undefined;
+    }
+  }
+
   // Only that an identifier is defined matters to the scope, not what it is defined as.
-  // The identifier is the label as written, normalized, so it is a label again.
-  const definitions: string[] = [];
+  const definitions = new Set<string>();
   const visit = (node: SourceNode) => {
-    if (node === top) return;
-    if (node.type === "definition") definitions.push(`[${String(node.identifier)}]: x`);
-    if (node.type === "footnoteDefinition") definitions.push(`[^${String(node.identifier)}]: x`);
+    const from = node.position?.start.offset;
+    const to = node.position?.end.offset;
+    if (from !== undefined && to !== undefined && from + base >= start && to + base <= end) return;
+    if (node.type === "definition") definitions.add(`[${definitionLabel(String(node.identifier))}]: x`);
+    if (node.type === "footnoteDefinition") definitions.add(`[^${String(node.identifier)}]: x`);
     (node.children ?? []).forEach(visit);
   };
   visit(tree);
   return {
     fileKind,
-    source: region.source.slice(start, end),
+    source: source.slice(start, end),
     offset: region.offset + start,
-    line: region.line + top.position.start.line - 1,
-    definitions: definitions.join("\n\n"),
+    line,
+    definitions: Array.from(definitions).join("\n\n"),
   };
 }
 
+/** Whether `next` starts on the line `previous` ends on or on the line after it. */
+function follows(previous: SourceNode, next: SourceNode): boolean {
+  const end = previous.position?.end.line;
+  const start = next.position?.start.line;
+  return end !== undefined && start !== undefined && end >= start - 1;
+}
+
+function contains(outer: SourceNode, inner: SourceNode): boolean {
+  const from = outer.position?.start.offset;
+  const to = outer.position?.end.offset;
+  const innerFrom = inner.position?.start.offset;
+  const innerTo = inner.position?.end.offset;
+  return from !== undefined && to !== undefined && innerFrom !== undefined && innerTo !== undefined && from <= innerFrom && innerTo <= to;
+}
+
+/**
+ * A link definition's identifier as a label that defines it again. The identifier is the
+ * label as written, normalized, so it is a label already, except where normalizing trimmed
+ * whitespace: before a `^`, which would start a footnote label, and after a backslash, which
+ * would escape the closing bracket. A space goes back there.
+ */
+function definitionLabel(identifier: string): string {
+  const label = identifier.startsWith("^") ? ` ${identifier}` : identifier;
+  return /(?:^|[^\\])(?:\\\\)*\\$/.test(label) ? `${label} ` : label;
+}
+
 /** The node of the block `key` names under `node`, whose positions count lines from
- * `firstLine` of the document. */
+ * `firstLine` of the document. Blocks in footnote definitions are read-only (§3) and are
+ * never found. */
 export function findSourceBlock(node: SourceNode, key: BlockKey, firstLine: number): SourceNode | undefined {
   const type = sourceTypeForTag[key.tag];
   let remaining = key.ordinal;
   let found: SourceNode | undefined;
   const visit = (candidate: SourceNode): boolean => {
+    if (candidate.type === "footnoteDefinition") return false;
     if (candidate.type === type && candidate.position && candidate.position.start.line + firstLine - 1 === key.line) {
       if (remaining === 0) {
         found = candidate;
