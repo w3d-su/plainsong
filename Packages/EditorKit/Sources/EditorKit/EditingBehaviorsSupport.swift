@@ -19,12 +19,23 @@ public final class EditorCommandProxy: ObservableObject {
     private weak var textView: STTextView?
     private var fileKind: FileKind = .markdown
     private var performCommand: ((MarkdownEditCommand) -> Void)?
+    private var performReplacement: ((NSRange, String, String) -> Bool)?
 
     public init() {}
 
     public func perform(_ command: MarkdownEditCommand) {
         guard textView != nil else { return }
         performCommand?(command)
+    }
+
+    /// Replaces `range` in the attached editor as a native, undoable edit, the way a Format
+    /// command does, if the editor still holds `expected` there. The caret moves to the end
+    /// of the replacement. Returns false when no editor is attached or the editor refused,
+    /// so the caller can fall back.
+    @discardableResult
+    public func replace(_ range: NSRange, with replacement: String, expecting expected: String) -> Bool {
+        guard textView != nil else { return false }
+        return performReplacement?(range, replacement, expected) ?? false
     }
 
     public func update(fileKind: FileKind) {
@@ -42,10 +53,15 @@ public final class EditorCommandProxy: ObservableObject {
         EditorCommandResponderRegistry.attach(to: textView, performCommand: performCommand)
     }
 
+    func attachReplacement(_ performReplacement: @escaping (NSRange, String, String) -> Bool) {
+        self.performReplacement = performReplacement
+    }
+
     func detach(from textView: STTextView) {
         if self.textView === textView {
             self.textView = nil
             performCommand = nil
+            performReplacement = nil
             EditorCommandResponderRegistry.detach(from: textView)
         }
     }

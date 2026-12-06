@@ -1,3 +1,4 @@
+import EditorKit
 import MarkdownCore
 @testable import Plainsong
 @testable import PreviewKit
@@ -95,6 +96,20 @@ final class PreviewIntegrationTests: XCTestCase {
         appState.setTaskCheckbox(line: 1, checked: true, version: original.version, in: original)
         XCTAssertEqual(reopened.text, "- [ ] new")
         XCTAssertFalse(reopened.isDirty)
+    }
+
+    /// A proxy with no editor attached refuses the native edit; the click must still land.
+    func testCheckboxFallsBackToWholeTextWithoutAMountedEditor() {
+        let session = DocumentSession(text: "- [ ] one\n- [ ] two", fileKind: .markdown)
+        let appState = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        appState.setTaskCheckbox(
+            line: 2,
+            checked: true,
+            version: session.version,
+            in: session,
+            editor: EditorCommandProxy()
+        )
+        XCTAssertEqual(session.text, "- [ ] one\n- [x] two")
     }
 
     private func waitUntil(

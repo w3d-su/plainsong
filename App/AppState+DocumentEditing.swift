@@ -62,15 +62,34 @@ extension AppState {
         }
     }
 
-    func setTaskCheckbox(line: Int, checked: Bool, version: Int, in session: DocumentSession) {
-        guard session === shownSession, version == session.version else { return }
+    /// A preview checkbox click. With an editor attached it is a native one-character edit
+    /// there, undoable like typing; a whole-text replacement reset the editor's layout and
+    /// flashed it. Without an editor, or if the editor refuses, the whole text is replaced.
+    func setTaskCheckbox(
+        line: Int,
+        checked: Bool,
+        version: Int,
+        in session: DocumentSession,
+        editor: EditorCommandProxy? = nil
+    ) {
+        guard session === shownSession, version == session.version,
+              !isExternalSourceMutationFenced(for: session)
+        else { return }
         guard let lineRange = shownSession.text.rangeOfOneBasedLine(line) else { return }
 
         let lineText = String(shownSession.text[lineRange])
         guard let checkboxRange = Self.taskCheckboxStateRange(in: lineText) else { return }
 
+        let currentState = String(lineText[checkboxRange])
         let desiredState = checked ? "x" : " "
-        guard String(lineText[checkboxRange]) != desiredState else { return }
+        guard currentState != desiredState else { return }
+
+        if let editor {
+            let lineStart = NSRange(lineRange, in: shownSession.text).location
+            let stateRange = NSRange(checkboxRange, in: lineText)
+            let editorRange = NSRange(location: lineStart + stateRange.location, length: stateRange.length)
+            if editor.replace(editorRange, with: desiredState, expecting: currentState) { return }
+        }
 
         var updatedLine = lineText
         updatedLine.replaceSubrange(checkboxRange, with: desiredState)

@@ -67,6 +67,10 @@ extension MarkdownTextViewCoordinator {
             guard let self, let textView else { return }
             performCommand(command, in: textView)
         }
+        proxy?.attachReplacement { [weak self, weak textView] range, replacement, expected in
+            guard let self, let textView else { return false }
+            return performReplacement(range, with: replacement, expecting: expected, in: textView)
+        }
     }
 
     func detachCommandProxy(from textView: STTextView) {
