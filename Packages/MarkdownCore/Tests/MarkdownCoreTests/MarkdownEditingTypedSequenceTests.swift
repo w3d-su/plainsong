@@ -18,6 +18,86 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         XCTAssertEqual(document.selection, NSRange(location: 4, length: 0))
     }
 
+    /// The manual check of #344: ```sw, Enter on `swift` in the language list, then a
+    /// second Enter. The list's Enter replaces the query; the second reaches the helper.
+    func testAcceptingAFenceLanguageThenEnterBuildsAClosedFence() {
+        var document = TypedDocument()
+        for key in ["`", "`", "`", "s", "w"] {
+            document.type(key)
+        }
+        XCTAssertEqual(document.text, "```sw")
+
+        let languages = CompletionEngine().complete(
+            text: document.text,
+            cursor: document.selection.location,
+            workspace: CompletionWorkspace()
+        )
+        guard let swift = languages.first(where: { $0.label == "swift" }) else {
+            XCTFail("Expected swift in \(languages.map(\.label))")
+            return
+        }
+        document.accept(swift)
+        XCTAssertEqual(document.text, "```swift")
+
+        document.pressEnter()
+        XCTAssertEqual(document.text, "```swift\n\n```")
+        XCTAssertEqual(document.selection, NSRange(location: 9, length: 0))
+    }
+
+    func testEnterAfterALabelledOpeningFenceClosesIt() {
+        assertEdit(.insertNewline(fileKind: .markdown), from: "```swift<caret>", to: "```swift\n<caret>\n```")
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "``` swift title=\"a.swift\"  <caret>",
+            to: "``` swift title=\"a.swift\"  \n<caret>\n```"
+        )
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "- item\n    ```swift<caret>",
+            to: "- item\n    ```swift\n    <caret>\n    ```"
+        )
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "intro\r\n```swift<caret>",
+            to: "intro\r\n```swift\r\n<caret>\r\n```"
+        )
+    }
+
+    func testEnterAfterANewOpeningFenceAboveExistingBlocksClosesIt() {
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "```swift<caret>\n\n```js\nx\n```",
+            to: "```swift\n<caret>\n```\n\n```js\nx\n```"
+        )
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "```<caret>\n\n```\nx\n```",
+            to: "```\n<caret>\n```\n\n```\nx\n```"
+        )
+    }
+
+    func testEnterOnTheOpeningLineOfAClosedBlockIsLeftToTheTextView() {
+        for raw in [
+            "```swift<caret>\nlet a = 1\n```",
+            "```<caret>\nlet a = 1\n```",
+            "```swift<caret>\nlet a = 1\n```\n\n```js\nx\n```",
+            "```sw<caret>ift",
+            "```a`b<caret>",
+            "````<caret>",
+            "````swift<caret>",
+        ] {
+            let input = MarkedText(raw)
+            XCTAssertNil(
+                MarkdownEditing.apply(
+                    .insertNewline(fileKind: .markdown),
+                    to: input.text,
+                    selection: input.selection
+                ),
+                raw
+            )
+        }
+    }
+
     func testBacktickAfterTwoBackticksIsNotPaired() {
         for text in ["``", "```", "intro\n``", "- item\n    ``"] {
             XCTAssertNil(
@@ -130,6 +210,17 @@ private struct TypedDocument {
 
     mutating func pressEnter() {
         perform(.insertNewline(fileKind: .markdown), fallback: "\n")
+    }
+
+    /// What the editor does when the completion list takes Enter on `completion`.
+    mutating func accept(_ completion: Completion) {
+        let storage = NSMutableString(string: text)
+        storage.replaceCharacters(in: completion.replacementRange, with: completion.insertText)
+        selection = NSRange(
+            location: completion.replacementRange.location + (completion.insertText as NSString).length,
+            length: 0
+        )
+        text = storage as String
     }
 
     private mutating func perform(_ command: MarkdownEditCommand, fallback: String) {

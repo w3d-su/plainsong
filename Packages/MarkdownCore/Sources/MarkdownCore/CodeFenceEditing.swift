@@ -13,15 +13,21 @@ enum CodeFenceEditing {
         let indentRange = NSRange(location: 0, length: indentLength)
         let indent = (line.text as NSString).substring(with: indentRange)
 
-        guard MarkdownTextEditingSupport.trimSpaces(beforeCursor) == "```",
+        // ``` alone or with an info string, such as the language the completion list just
+        // put there. A backtick after the marker makes it inline code (or a longer
+        // marker), not this helper's fence.
+        let opener = MarkdownTextEditingSupport.trimSpaces(beforeCursor)
+        guard opener.hasPrefix("```"),
+              !opener.dropFirst(3).contains("`"),
               MarkdownTextEditingSupport.isBlank(afterCursor),
-              // Inside any open fence this line is code or a closing fence, never a
-              // new block. Any indentation counts so list-item fences still close.
-              MarkdownFenceScanner.openFence(
+              // Inside any open fence this line is code or a closing fence, never a new
+              // block, and the opening line of a block that is already closed needs no
+              // second closing fence. Any indentation counts so list-item fences close.
+              MarkdownFenceScanner.openingFenceNeedsClosing(
                   in: text,
-                  before: line.range.location,
+                  lineStart: line.range.location,
                   indentation: .anyWhitespace
-              ) == nil
+              )
         else {
             return nil
         }

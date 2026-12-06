@@ -183,6 +183,41 @@ struct MarkdownFenceLineScan {
         return false
     }
 
+    /// Consumes every remaining line and reports whether they leave fenced code
+    /// unbalanced: a fence still open at the end of the source, or a fence whose content
+    /// holds a line that can only be another block's opening fence (a run of the fence's
+    /// own marker, at least as long, followed by an info string).
+    ///
+    /// An opening fence typed above existing code blocks leaves one or the other: its
+    /// block runs to the end, closes on a later block's bare opening fence and leaves that
+    /// block's closing fence open, or takes a later block's labelled opening fence as
+    /// content. The lines of a block that was already there read as balanced.
+    mutating func consumeRemainingLinesLeavesFenceUnbalanced() -> Bool {
+        while position < units.count {
+            let lineStart = position
+            guard let line = readFenceLine() else {
+                continue
+            }
+
+            if let open = openFence {
+                guard line.marker == open.marker, line.length >= open.length else {
+                    continue
+                }
+                if line.restIsBlank {
+                    openFence = nil
+                } else if line.marker == 0x7E || !line.restHasBacktick {
+                    return true
+                }
+                continue
+            }
+
+            if line.marker == 0x7E || !line.restHasBacktick {
+                openFence = OpenFence(marker: line.marker, length: line.length, lineStart: lineStart)
+            }
+        }
+        return openFence != nil
+    }
+
     private struct FenceLine {
         let marker: UInt16
         let length: Int

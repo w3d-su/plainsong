@@ -461,12 +461,18 @@ replacement local to EditorKit.
   A backtick typed at a bare caret straight after two backticks is not paired, so typing
   three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
-  cursor inside. Language autocomplete opens on the first info-string character typed
-  after the fence and narrows with each one, not on the bare fence, so Enter right after
-  ``` ``` ``` reaches this helper (⌃Space there still lists every language). With the list
-  open, Enter accepts a language and a second Enter closes the fence. Inside an already
-  open fence of either marker (`~~~` included, any indentation) nothing is inserted:
-  the typed line is code or the closing fence.
+  cursor inside; so does Enter at the end of ``` ``` ``` followed by an info string without
+  a backtick (```` ```swift ````). Language autocomplete opens on the first info-string
+  character typed after the fence and narrows with each one, not on the bare fence, so
+  Enter right after ``` ``` ``` reaches this helper (⌃Space there still lists every
+  language). With the list open, Enter accepts a language and a second Enter closes the
+  fence. Inside an already open fence of either marker (`~~~` included, any indentation)
+  nothing is inserted: the typed line is code or the closing fence. Nothing is inserted
+  either when the line opens a block that is already closed: from that line to the end,
+  every fence closes and no fence's content holds a run of its own marker, at least as
+  long, followed by an info string. An opener typed above existing blocks fails that test
+  (its block runs to the end, closes on a later block's opening fence, or swallows a later
+  labelled opener), so it still gets its closing fence.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
   image from clipboard saves it to `assets/` (configurable, relative to the file) and
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF

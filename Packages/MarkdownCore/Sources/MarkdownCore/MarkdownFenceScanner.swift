@@ -93,6 +93,26 @@ public enum MarkdownFenceScanner {
         }
     }
 
+    /// Whether Enter after the opening fence on the line starting at UTF-16 `lineStart`
+    /// should add a closing fence. That line must open a fence outside fenced code and
+    /// outside the frontmatter, and the lines from it to the end of the source must not
+    /// already read as balanced code blocks: a fence still open at the end, or a fence
+    /// whose content holds another block's opening fence, means the opener is new. Enter
+    /// on the opening line of a block that is already closed gets no second closing fence.
+    public static func openingFenceNeedsClosing(
+        in source: String,
+        lineStart: Int,
+        indentation: Indentation = .commonMark
+    ) -> Bool {
+        guard !source.isEmpty, lineStart >= 0 else {
+            return false
+        }
+
+        return withScanUnits(of: source) { units in
+            openingFenceNeedsClosing(in: units, lineStart: lineStart, indentation: indentation)
+        }
+    }
+
     /// The UTF-16 range of the leading `---`/`+++` frontmatter block through its closing
     /// line's terminator, or `nil` when the first line opens no closed block.
     public static func frontmatterRange(in source: String) -> NSRange? {
@@ -147,6 +167,29 @@ extension MarkdownFenceScanner {
             scan.consumeLine()
         }
         return scan.openFence.map { units.publicFence($0) }
+    }
+
+    static func openingFenceNeedsClosing(
+        in units: MarkdownFenceScanUnits,
+        lineStart: Int,
+        indentation: Indentation
+    ) -> Bool {
+        var scan = MarkdownFenceLineScan(units: units, indentation: indentation)
+        // A line start follows a one-unit terminator, so this is the line's own first unit.
+        let openingLine = units.unitLimit(beforeUTF16Offset: lineStart)
+        while scan.position < openingLine, scan.position < units.count {
+            scan.consumeLine()
+        }
+        // A position past the line means it sits inside the frontmatter.
+        guard scan.openFence == nil, scan.position == openingLine, openingLine < units.count else {
+            return false
+        }
+
+        scan.consumeLine()
+        guard scan.openFence?.lineStart == openingLine else {
+            return false
+        }
+        return scan.consumeRemainingLinesLeavesFenceUnbalanced()
     }
 
     static func frontmatterRange(in units: MarkdownFenceScanUnits) -> NSRange? {
