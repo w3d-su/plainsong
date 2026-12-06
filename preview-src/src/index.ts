@@ -1,6 +1,7 @@
 import {
   type BridgeMessage,
   PROTOCOL_VERSION,
+  type RenderPayload,
   postBridgeMessage,
 } from "./bridge";
 import {
@@ -226,6 +227,8 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
   resetExportHTMLSession();
   latestRenderID = payload.renderID;
   applyPreviewSettings(payload.theme, payload.allowRemoteImages, payload.textEditing);
+  // The page already shows later edits made in it. Their render follows.
+  if (textEdits.isSuperseded(payload)) return completeRender(payload);
 
   let next: PreviewRender;
   const slots = new PreviewMathSlots();
@@ -238,18 +241,12 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
 
     textEdits.renderFailed();
     showMdxErrorBanner(error);
-    postBridgeMessage({
-      name: "renderComplete",
-      payload: {
-        renderID: payload.renderID,
-        version: payload.version,
-        blockCount: previewRoot.querySelectorAll("[data-line]").length,
-      },
-    });
-    return;
+    return completeRender(payload);
   }
 
   if (payload.renderID < latestRenderID) return;
+  // An edit made in the page while the pipeline ran.
+  if (textEdits.isSuperseded(payload)) return completeRender(payload);
 
   // Not `payload.allowRemoteImages`: a `setTheme` received while the pipeline was suspended
   // carries the newer setting.
@@ -258,6 +255,7 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
     nextRoot.id = "preview-root";
     nextRoot.innerHTML = html;
     rewriteImageSources(nextRoot, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
+    textEdits.willPatch(nextRoot);
     return nextRoot;
   };
 
@@ -289,7 +287,10 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
   textEdits.didRender(payload);
   await mermaidPatch;
   if (payload.renderID < latestRenderID) return;
+  completeRender(payload);
+}
 
+function completeRender(payload: RenderPayload): void {
   postBridgeMessage({
     name: "renderComplete",
     payload: {

@@ -126,9 +126,17 @@ session's block, both in `morphdom` (`onBeforeElUpdated`) and where the segment 
 replaces a node. The rest of the document is patched as usual.
 
 Swift names, in each `render`, the preview edit whose result its text is, when it is one.
-A render of the session's own edits is patched with the block skipped. Any other render
-brings a change the session did not make: the session ends and the render is applied in
-full, which also removes pending whitespace.
+Three cases follow from the name:
+
+- **The chain's last edit**, with the text the page believes the source to be. It is
+  patched with the block skipped. The patch pairs elements by `id` before position, and a
+  heading's `id` changes with its text, so before the patch the block and the element the
+  render has for it are given one `id`, and the block takes that element's attributes.
+- **An earlier edit of the chain.** The page already shows more than this render, and the
+  render of the last edit follows, so it is answered and not shown. Patching it would take
+  a block edited since back to an earlier text until that last render arrived.
+- **Any other render** brings a change the page did not make: the session ends and the
+  render is applied in full, which also removes pending whitespace.
 
 Swift sends one render at a time and waits for `renderComplete`, so a render that is held
 back must still be answered. The first version does not hold renders: with the block
@@ -453,6 +461,24 @@ the hosted test comes from `NSTextInputClient` calls, as in the spike.
   (`EditorPreviewScrollCoordinator.previewWillEditText`), so a viewport change the write
   causes in the editor is not sent back to the preview. This clause has no test of its
   own yet, and whether the editor follows is D4: it does not.
+
+### PT6 addition — 2026-12-06 (pairing the block, and renders the page is ahead of)
+
+Two faults of the session as first merged into its branch (#352), found while designing
+Return:
+
+- **Typing in a heading ended the session.** `morphdom` pairs elements by `id`, and the
+  heading's slug changed with its text, so the render of the edit replaced the heading the
+  caret was in. The block and its rendered element now share an `id` for the patch.
+  `test/text-edit-session.test.ts` covers the whole-document patch and the segment patch;
+  `PreviewTextEditSessionHostedTests` types in a heading in WebKit.
+- **A render of an earlier edit was patched.** With the caret moved to another block, it
+  took the first block back to an earlier text for a moment. Such a render is now answered
+  with `renderComplete` and not run through the pipeline at all, which also saves a render
+  for each keystroke typed faster than Swift renders.
+
+The segment patch (a document of several segments) had no test with a session before; it
+has one now.
 
 ### PT4 record — 2026-12-06 (the harness; the gate is open)
 
