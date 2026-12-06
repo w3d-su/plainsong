@@ -174,10 +174,12 @@ answers with a render that is not one of the session's, and the session ends on 
 `WKWebView` takes its undo manager from the responder chain and does not respond to
 `undo:`. The preview's host view (`PreviewWebHostView`) therefore:
 
-- supplies an undo manager nothing else uses, so the actions WebKit registers for
-  compositions never enter the window's undo stack, and clears it when a session ends;
+- supplies an undo manager nothing else uses, with registration off, so the actions
+  WebKit registers for compositions are dropped and never enter the window's undo stack;
 - implements `undo:` and `redo:`, with menu validation, and forwards them to the editor's
-  undo manager through a closure the App supplies.
+  undo manager through a closure the App supplies. It reaches the editor's stack only
+  where an edit would be delivered: an editor showing the shown session, with its
+  document installed and no marked text. Elsewhere the items are disabled.
 
 An explicit-range write is one undo step and does not join a typing group (§4.3). The owner
 decided (§7 D3) that a run of consecutive insertions made in the preview is one step, as
@@ -453,6 +455,32 @@ Settings control. With the switch off the page behaves as before.
 
 Not in this PR: the actual-Zhuyin harness (PT4), which is the next one. The marked text in
 the hosted test comes from `NSTextInputClient` calls, as in the spike.
+
+### PT5 and PT7 record — 2026-12-06
+
+- **PT5.** While text editing is on, `PreviewWebHostView` returns an undo manager of its
+  own from `undoManager`, with registration off, so what WebKit registers for a
+  composition is dropped, and it implements `undo:`, `redo:` and their validation,
+  sending them to the editor's undo manager
+  (`EditorSourceEditDispatcher.undoManager(ofEditorIn:installations:)`, nil where `send`
+  would not deliver). With editing off the view takes no part.
+  `PreviewTextEditUndoRoutingTests` sends the actions from the focused web view through
+  the responder chain, and covers the dropped registrations, a group WebKit opens, and
+  undo with no editor's stack (disabled; the window's stack is not used). The hosted App
+  tests do the same in the production window: a typed run is undone and redone as one
+  step with the menu items titled from the editor's stack, and an edit typed in the
+  editor is undone from the focused preview.
+  Open in PT5: a real ⌘Z key press (WebKit sees the key before the menu does), and what
+  the page does after the undo. The render of an undo is not one of the chain's, so the
+  editing session ends and the caret has to be placed again.
+- **PT7.** The preview takes the scroll owner token before each of its edits is written
+  (`EditorPreviewScrollCoordinator.previewWillEditText`), so a viewport change the write
+  causes in the editor is not sent back to the preview; whether the editor follows is
+  D4: it does not. `EditorPreviewScrollCoordinatorTests` covers the claim and its decay.
+  Open in PT7: a hosted test that the write of an off-screen edit moves neither pane, a
+  viewport change the editor reports after the 100 ms decay, and whether an undo asked
+  for in the preview takes the token too (it does not yet: a viewport change the undo
+  causes in the editor is sent to the preview as any other is).
 
 ## 6. PR sequence
 
