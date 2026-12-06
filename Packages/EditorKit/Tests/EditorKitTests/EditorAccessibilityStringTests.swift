@@ -31,6 +31,8 @@ final class EditorAccessibilityStringTests: XCTestCase {
         assertNoText(NSRange(location: 8, length: 10))
         assertNoText(NSRange(location: 10, length: 2))
         assertNoText(NSRange(location: 0, length: Int.max))
+        // `location + length` overflows here without an `NSNotFound` location.
+        assertNoText(NSRange(location: 1, length: Int.max))
     }
 
     func testNegativeComponentsReturnNil() {
@@ -66,13 +68,20 @@ final class EditorAccessibilityStringTests: XCTestCase {
 
     func testDocumentLengthIsCountedInUTF16Units() {
         // "😀" is two UTF-16 units, so the document is 4 units long, not 3 characters.
-        let textView = makeTextView(source: "a😀b")
+        let emojiSource = "a😀b"
+        let textView = makeTextView(source: emojiSource)
 
-        XCTAssertEqual(textView.accessibilityString(for: NSRange(location: 1, length: 2)), "😀")
-        XCTAssertEqual(textView.accessibilityString(for: NSRange(location: 1, length: 3)), "😀b")
+        for (range, expected) in [
+            (NSRange(location: 1, length: 2), "😀"),
+            (NSRange(location: 1, length: 3), "😀b"),
+        ] {
+            XCTAssertEqual(textView.accessibilityString(for: range), expected, "\(range)")
+            XCTAssertEqual(textView.accessibilityAttributedString(for: range)?.string, expected, "\(range)")
+        }
         XCTAssertEqual(textView.accessibilityString(for: NSRange(location: 4, length: 0)), "")
-        XCTAssertNil(textView.accessibilityString(for: NSRange(location: 1, length: 4)))
-        XCTAssertNil(textView.accessibilityString(for: NSRange(location: 5, length: 0)))
+        XCTAssertNil(textView.accessibilityAttributedString(for: NSRange(location: 4, length: 0)))
+        assertNoText(NSRange(location: 1, length: 4), source: emojiSource)
+        assertNoText(NSRange(location: 5, length: 0), source: emojiSource)
     }
 
     func testEmptyDocumentAnswersOnlyTheEmptyRangeAtZero() {
