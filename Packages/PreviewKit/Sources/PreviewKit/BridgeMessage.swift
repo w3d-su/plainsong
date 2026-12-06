@@ -2,7 +2,7 @@ import Foundation
 import MarkdownCore
 
 public enum PreviewBridge {
-    public static let protocolVersion = 8
+    public static let protocolVersion = 9
 }
 
 public enum BridgeMessageName: String, CaseIterable, Codable, Sendable {
@@ -13,6 +13,7 @@ public enum BridgeMessageName: String, CaseIterable, Codable, Sendable {
     case previewScrolled
     case linkClicked
     case checkboxToggled
+    case textEdited
     case setTheme
     case exportHTML
     case exportHTMLResult
@@ -54,6 +55,9 @@ public struct RenderPayload: Codable, Equatable, Sendable {
     public let assetRootID: String
     public let theme: String
     public let allowRemoteImages: Bool
+    /// v9: the text edit made in the preview whose result `text` is, when it is one. A
+    /// render without it carries a change the preview's edits did not make.
+    public let textEdit: TextEditReference?
 
     public init(
         renderID: Int,
@@ -63,7 +67,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         baseDir: String?,
         theme: String,
         allowRemoteImages: Bool,
-        assetRootID: String = ""
+        assetRootID: String = "",
+        textEdit: TextEditReference? = nil
     ) {
         self.renderID = renderID
         self.version = version
@@ -73,6 +78,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         self.assetRootID = assetRootID
         self.theme = theme
         self.allowRemoteImages = allowRemoteImages
+        self.textEdit = textEdit
     }
 
     public init(
@@ -81,7 +87,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         theme: String,
         allowRemoteImages: Bool,
         baseDir: String? = nil,
-        assetRootID: String = ""
+        assetRootID: String = "",
+        textEdit: TextEditReference? = nil
     ) {
         self.init(
             renderID: renderID,
@@ -91,8 +98,21 @@ public struct RenderPayload: Codable, Equatable, Sendable {
             baseDir: baseDir,
             theme: theme,
             allowRemoteImages: allowRemoteImages,
-            assetRootID: assetRootID
+            assetRootID: assetRootID,
+            textEdit: textEdit
         )
+    }
+}
+
+/// An edit of a chain of text edits made in the preview: the render the chain started
+/// from, and the edit's 1-based place in it. `sequence` 0 is the chain's starting text.
+public struct TextEditReference: Codable, Equatable, Sendable {
+    public let renderID: Int
+    public let sequence: Int
+
+    public init(renderID: Int, sequence: Int) {
+        self.renderID = renderID
+        self.sequence = sequence
     }
 }
 
@@ -148,6 +168,37 @@ public struct CheckboxToggledPayload: Codable, Equatable, Sendable {
     }
 }
 
+/// v9: one edit of the source, planned in the preview. `renderID` and `version` name the
+/// render the chain of edits started from. `offset` and `length` are a UTF-16 range of
+/// the source after the chain's earlier edits, and `expected` is the text that range holds.
+public struct TextEditedPayload: Codable, Equatable, Sendable {
+    public let renderID: Int
+    public let version: Int
+    public let sequence: Int
+    public let offset: Int
+    public let length: Int
+    public let replacement: String
+    public let expected: String
+
+    public init(
+        renderID: Int,
+        version: Int,
+        sequence: Int,
+        offset: Int,
+        length: Int,
+        replacement: String,
+        expected: String
+    ) {
+        self.renderID = renderID
+        self.version = version
+        self.sequence = sequence
+        self.offset = offset
+        self.length = length
+        self.replacement = replacement
+        self.expected = expected
+    }
+}
+
 public struct SetThemePayload: Codable, Equatable, Sendable {
     public let theme: String
     public let allowRemoteImages: Bool
@@ -166,6 +217,7 @@ public enum BridgeMessage: Equatable, Sendable {
     case previewScrolled(PreviewScrolledPayload)
     case linkClicked(LinkClickedPayload)
     case checkboxToggled(CheckboxToggledPayload)
+    case textEdited(TextEditedPayload)
     case setTheme(SetThemePayload)
     /// v6 discovery/finalization includes an optional parsed frontmatter documentTitle.
     case exportHTML(ExportHTMLPayload)
@@ -187,6 +239,8 @@ public enum BridgeMessage: Equatable, Sendable {
             .linkClicked
         case .checkboxToggled:
             .checkboxToggled
+        case .textEdited:
+            .textEdited
         case .setTheme:
             .setTheme
         case .exportHTML:
@@ -203,6 +257,7 @@ extension BridgeMessage: Codable {
         case payload
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let name = try container.decode(BridgeMessageName.self, forKey: .name)
@@ -222,6 +277,8 @@ extension BridgeMessage: Codable {
             self = try .linkClicked(container.decode(LinkClickedPayload.self, forKey: .payload))
         case .checkboxToggled:
             self = try .checkboxToggled(container.decode(CheckboxToggledPayload.self, forKey: .payload))
+        case .textEdited:
+            self = try .textEdited(container.decode(TextEditedPayload.self, forKey: .payload))
         case .setTheme:
             self = try .setTheme(container.decode(SetThemePayload.self, forKey: .payload))
         case .exportHTML:
@@ -231,6 +288,7 @@ extension BridgeMessage: Codable {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(name, forKey: .name)
@@ -249,6 +307,8 @@ extension BridgeMessage: Codable {
         case let .linkClicked(payload):
             try container.encode(payload, forKey: .payload)
         case let .checkboxToggled(payload):
+            try container.encode(payload, forKey: .payload)
+        case let .textEdited(payload):
             try container.encode(payload, forKey: .payload)
         case let .setTheme(payload):
             try container.encode(payload, forKey: .payload)

@@ -1,0 +1,245 @@
+import AppKit
+@testable import EditorKit
+import MarkdownCore
+import XCTest
+
+/// Source edits planned outside the editor (`docs/preview-text-editing-design.md` §2.7,
+/// gate PT3): the writer-authorized range write an edit made in the preview takes, its
+/// refusals, and the undo step of a typed run.
+@MainActor
+final class EditorSourceEditExecutorTests: XCTestCase {
+    private typealias Fixture = EditorReplaceBatchSpikeSupport.Fixture
+
+    override func tearDown() async throws {
+        EditorFindControllerTestSupport.tearDownWindows()
+    }
+
+    func testAReplacementIsAppliedPublishedAndOneUndoStep() throws {
+        let fixture = try makeFixture("# 嗨🎉 world\n")
+        let world = ("# 嗨🎉 world\n" as NSString).range(of: "world")
+        XCTAssertEqual(perform(fixture, world, expected: "world", replacement: "世界"), .applied(revision: 1))
+        XCTAssertEqual(fixture.model.source, "# 嗨🎉 世界\n")
+        XCTAssertEqual(fixture.textView.selectedRange(), NSRange(location: 0, length: 0), "The editor's caret stays")
+
+        XCTAssertEqual(undoAll(fixture), 1)
+        XCTAssertEqual(fixture.model.source, "# 嗨🎉 world\n")
+        fixture.textView.undoManager?.redo()
+        XCTAssertEqual(fixture.model.source, "# 嗨🎉 世界\n")
+    }
+
+    func testConsecutiveInsertionsAreOneUndoStep() throws {
+        let fixture = try makeFixture("Hello\n")
+        for (index, character) in ["臺", "北", "!"].enumerated() {
+            let outcome = perform(
+                fixture,
+                NSRange(location: 5 + index, length: 0),
+                expected: "",
+                replacement: character
+            )
+            XCTAssertEqual(outcome, .applied(revision: index + 1))
+        }
+        XCTAssertEqual(fixture.model.source, "Hello臺北!\n")
+
+        XCTAssertEqual(undoAll(fixture), 1, "A typed run is one step, as typing in the editor is")
+        XCTAssertEqual(fixture.model.source, "Hello\n")
+        XCTAssertFalse(fixture.model.isDirty)
+        fixture.textView.undoManager?.redo()
+        XCTAssertEqual(fixture.model.source, "Hello臺北!\n")
+        XCTAssertEqual(undoAll(fixture), 1)
+        XCTAssertEqual(fixture.model.source, "Hello\n")
+    }
+
+    func testDeletingBackIntoARunAndEscapingItsLastCharacterStayInTheRun() throws {
+        let fixture = try makeFixture("Hello\n")
+        _ = perform(fixture, NSRange(location: 5, length: 0), expected: "", replacement: " 1")
+        _ = perform(fixture, NSRange(location: 7, length: 0), expected: "", replacement: ".")
+        // The planner escapes the period when the next character would make a list of it.
+        _ = perform(fixture, NSRange(location: 7, length: 1), expected: ".", replacement: "\\. x")
+        _ = perform(fixture, NSRange(location: 10, length: 1), expected: "x", replacement: "")
+        XCTAssertEqual(fixture.model.source, "Hello 1\\. \n")
+
+        XCTAssertEqual(undoAll(fixture), 1)
+        XCTAssertEqual(fixture.model.source, "Hello\n")
+    }
+
+    func testARunEndsWhereTheNextWriteIsNotAtItsEnd() throws {
+        let fixture = try makeFixture("Hello\n")
+        _ = perform(fixture, NSRange(location: 5, length: 0), expected: "", replacement: "a")
+        _ = perform(fixture, NSRange(location: 0, length: 0), expected: "", replacement: "X")
+        _ = perform(fixture, NSRange(location: 1, length: 0), expected: "", replacement: "Y")
+        // Deleting text the run did not type is a step of its own, and ends the run.
+        _ = perform(fixture, NSRange(location: 2, length: 1), expected: "H", replacement: "")
+        _ = perform(fixture, NSRange(location: 2, length: 0), expected: "", replacement: "h")
+        XCTAssertEqual(fixture.model.source, "XYhelloa\n")
+
+        let undoManager = try XCTUnwrap(fixture.textView.undoManager)
+        undoManager.undo()
+        XCTAssertEqual(fixture.model.source, "XYelloa\n")
+        undoManager.undo()
+        XCTAssertEqual(fixture.model.source, "XYHelloa\n")
+        undoManager.undo()
+        XCTAssertEqual(fixture.model.source, "Helloa\n")
+        undoManager.undo()
+        XCTAssertEqual(fixture.model.source, "Hello\n")
+        XCTAssertFalse(undoManager.canUndo)
+    }
+
+    func testTypingInTheEditorEndsTheRun() throws {
+        let fixture = try makeFixture("Hello\n")
+        _ = perform(fixture, NSRange(location: 5, length: 0), expected: "", replacement: "a")
+        fixture.textView.insertText("!", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(fixture.model.source, "!Helloa\n")
+        // At the run's end as the run knew it, but after a change the run did not make.
+        _ = perform(fixture, NSRange(location: 7, length: 0), expected: "", replacement: "b")
+        XCTAssertEqual(fixture.model.source, "!Helloab\n")
+
+        let undoManager = try XCTUnwrap(fixture.textView.undoManager)
+        undoManager.undo()
+        XCTAssertEqual(fixture.model.source, "!Helloa\n")
+        undoManager.undo()
+        XCTAssertEqual(fixture.model.source, "Helloa\n")
+        undoManager.undo()
+        XCTAssertEqual(fixture.model.source, "Hello\n")
+    }
+
+    func testStaleOrMismatchedRequestsChangeNothing() throws {
+        let fixture = try makeFixture("café\n")
+        let end = NSRange(location: 4, length: 0)
+        XCTAssertEqual(perform(fixture, end, expected: "", replacement: "!", revision: 3), .refused(.staleRevision))
+        XCTAssertEqual(
+            perform(fixture, end, expected: "", replacement: "!", identity: EditorDocumentIdentity(rawValue: "other")),
+            .refused(.staleIdentity)
+        )
+        XCTAssertEqual(
+            perform(fixture, NSRange(location: 9, length: 0), expected: "", replacement: "!"),
+            .refused(.rangeMismatch)
+        )
+        // Canonically equal is not equal: the range must hold exactly these UTF-16 units.
+        XCTAssertEqual(
+            perform(fixture, NSRange(location: 3, length: 1), expected: "e\u{301}", replacement: "e"),
+            .refused(.rangeMismatch)
+        )
+        XCTAssertEqual(
+            perform(fixture, end, expected: "", replacement: "!", authorization: .refused()),
+            .refused(.unauthorized)
+        )
+
+        XCTAssertEqual(fixture.model.source, "café\n")
+        XCTAssertEqual(fixture.model.revision, 0)
+        XCTAssertEqual(fixture.model.writerActivations, 0, "A refused request never asks for the writer")
+        XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
+    }
+
+    func testMarkedTextInTheEditorRefuses() throws {
+        let fixture = try makeFixture("Hello\n")
+        fixture.textView.setMarkedText(
+            "ㄊ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: 5, length: 0)
+        )
+        XCTAssertTrue(fixture.textView.hasMarkedText())
+        XCTAssertEqual(
+            perform(fixture, NSRange(location: 0, length: 0), expected: "", replacement: "!"),
+            .refused(.markedText)
+        )
+    }
+
+    func testARejectedPublicationLeavesNoUndoStepAndNoRun() throws {
+        let fixture = try makeFixture("Hello\n")
+        _ = perform(fixture, NSRange(location: 5, length: 0), expected: "", replacement: "a")
+        fixture.model.rejectsPublications = true
+        XCTAssertEqual(
+            perform(fixture, NSRange(location: 6, length: 0), expected: "", replacement: "b"),
+            .refused(.writeNotApplied)
+        )
+        XCTAssertEqual(
+            perform(fixture, NSRange(location: 0, length: 1), expected: "H", replacement: "J"),
+            .refused(.writeNotApplied)
+        )
+        XCTAssertEqual(fixture.model.source, "Helloa\n")
+        XCTAssertEqual(EditorReplaceBatchSpikeSupport.viewText(in: fixture.textView), "Helloa\n")
+
+        fixture.model.rejectsPublications = false
+        XCTAssertEqual(undoAll(fixture), 1, "Only the applied insertion is undone")
+        XCTAssertEqual(fixture.model.source, "Hello\n")
+    }
+
+    func testARejectedWriterActivationRefuses() throws {
+        let fixture = try makeFixture("Hello\n")
+        fixture.model.rejectsWriterActivations = true
+        XCTAssertEqual(
+            perform(fixture, NSRange(location: 5, length: 0), expected: "", replacement: "a"),
+            .refused(.writerPreflightFailed)
+        )
+        XCTAssertEqual(fixture.model.source, "Hello\n")
+        XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
+    }
+
+    func testTheDispatcherReachesTheWindowsInstalledEditorWithoutFocus() throws {
+        let fixture = try makeFixture("Hello\n")
+        // The App's editor carries this identifier; the test fixture's does not.
+        fixture.textView.setAccessibilityIdentifier(EditorAccessibility.textViewIdentifier)
+        let installation = try XCTUnwrap(fixture.coordinator.currentDocumentBindingInstallation)
+        let request = EditorSourceEditRequest(
+            documentIdentity: fixture.coordinator.currentDocumentIdentity,
+            sourceRevision: 0,
+            range: NSRange(location: 5, length: 0),
+            expected: "",
+            replacement: "!"
+        )
+        let unknown = EditorSourceEditCommand(request: request, authorization: .allowed(), installations: [])
+        XCTAssertEqual(EditorSourceEditDispatcher.send(unknown, toEditorIn: fixture.window), .editorNotInstalled)
+        let empty = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        empty.isReleasedWhenClosed = false
+        let command = EditorSourceEditCommand(
+            request: request,
+            authorization: .allowed(),
+            installations: [installation]
+        )
+        XCTAssertEqual(EditorSourceEditDispatcher.send(command, toEditorIn: empty), .noEditorInWindow)
+
+        XCTAssertEqual(
+            EditorSourceEditDispatcher.send(command, toEditorIn: fixture.window),
+            .delivered(.applied(revision: 1))
+        )
+        XCTAssertEqual(fixture.model.source, "Hello!\n")
+        XCTAssertFalse(fixture.window.firstResponder === fixture.textView)
+    }
+
+    private func makeFixture(_ source: String) throws -> Fixture {
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: source)
+        XCTAssertTrue(fixture.window.makeFirstResponder(nil))
+        return fixture
+    }
+
+    private func perform(
+        _ fixture: Fixture,
+        _ range: NSRange,
+        expected: String,
+        replacement: String,
+        revision: Int? = nil,
+        identity: EditorDocumentIdentity? = nil,
+        authorization: EditorReplaceAuthorization = .allowed()
+    ) -> EditorSourceEditOutcome {
+        fixture.coordinator.performSourceEdit(
+            EditorSourceEditRequest(
+                documentIdentity: identity ?? fixture.coordinator.currentDocumentIdentity,
+                sourceRevision: revision ?? fixture.model.revision,
+                range: range,
+                expected: expected,
+                replacement: replacement
+            ),
+            authorization: authorization,
+            in: fixture.textView
+        )
+    }
+
+    private func undoAll(_ fixture: Fixture) -> Int {
+        var steps = 0
+        while fixture.textView.undoManager?.canUndo == true, steps < 10 {
+            fixture.textView.undoManager?.undo()
+            steps += 1
+        }
+        return steps
+    }
+}
