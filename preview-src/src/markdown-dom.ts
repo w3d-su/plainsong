@@ -1,6 +1,7 @@
 import morphdom from "morphdom";
 import { shouldUpdatePreviewElement } from "./mermaid-renderer";
 import { type MarkdownDOMSegment, markdownRangeHTML } from "./segmented-render";
+import { previewNodeKey } from "./text-edit-guard";
 
 export function patchMarkdownSegments(
   root: HTMLElement,
@@ -37,7 +38,7 @@ export function patchMarkdownSegments(
       } else {
         const sibling: ChildNode | null = live.nextSibling;
         if (live.nodeName === node.nodeName) {
-          morphdom(live, node, { onBeforeElUpdated: shouldUpdatePreviewElement });
+          morphdom(live, node, { getNodeKey: previewNodeKey, onBeforeElUpdated: shouldUpdatePreviewElement });
         } else {
           live.replaceWith(node);
         }

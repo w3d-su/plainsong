@@ -43,9 +43,9 @@ struct PreviewTextEditState {
 #endif
 
 extension PreviewController {
-    /// Applies an edit the preview planned, or refuses it and renders the document again so
-    /// the preview shows the source it has. iOS presents no `DocumentSession` here, and no
-    /// edit is applied there.
+    /// Applies an edit the preview planned, or refuses it. The refusal that ends a chain
+    /// renders the document again so the preview shows the source it has. iOS presents no
+    /// `DocumentSession` here, and no edit is applied there.
     func handleTextEdited(_ payload: TextEditedPayload, session: DocumentSession?, nextRenderID: Int) {
         guard let session else { return }
         let versionBefore = session.version
@@ -54,6 +54,11 @@ extension PreviewController {
             documentVersion: versionBefore,
             renderIDs: textEdits.firstRenderID ..< nextRenderID
         )
+        // Nothing to render again: the edit names no render of the shown document, whose own
+        // render is already submitted, or its chain's refusal already rendered it again.
+        if refusal == .unknownRender || refusal == .chainRefused {
+            return
+        }
         if refusal == nil, let onTextEdited {
             let edit = PreviewTextEdit(
                 range: NSRange(location: payload.offset, length: payload.length),

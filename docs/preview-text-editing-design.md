@@ -103,31 +103,47 @@ refused.
 construct (the end of a paragraph, the end of bold text, after `1.`) cannot be verified.
 It stays in the DOM only and joins the next edit, so typing a space and then a letter sends
 one edit of both. Deleting back to such a space removes it from the source and keeps it
-pending in the DOM.
+pending in the DOM, and deleting it then removes it from the DOM. A change elsewhere in
+the block drops it, since the caret has left it, and a change between two pending spaces
+drops the one after the caret. A refused change leaves it in place.
 
 **Refused in the first version:** a line ending in typed or pasted text (Return is §2.10),
 a change that spans formatting (part of a bold word and the text after it), deleting all
-the text of a formatted span (bold text of one character), and anything no candidate
+the text of a formatted span (bold text of one character), a change in or across an island
+or a nested block (the arrow keys can move the caret there), and anything no candidate
 verifies. A refused change leaves the DOM as it was.
 
 ### 2.5 Input
 
 `beforeinput` is cancelled for typing, deletion and plain-text paste, and the script
 changes the text node itself. WebKit then registers no undo action. A composition cannot be
-cancelled: WebKit applies it, and the script reads the block when `compositionend` has run
-and plans the edit from the difference. History input types are cancelled. Drag and drop
-into the block is refused.
+cancelled: WebKit applies it, and the script reads the block when `compositionend` has run,
+takes the difference back out of the text node WebKit put it in, and applies it as typing
+there would be. Input, a press in the block, a new composition or the end of the session
+that comes before that reads it first; input is then placed in the text the read left. A
+composition that changed an island or a nested block is refused, and the block it found is
+put back. A session that ends during a composition drops the marked text: the input method
+has not committed it, and the source does not have it. History input types are cancelled. Drag
+and drop into the block is refused.
+
+The page shows an accepted change in the text node of the run the source edit changed, so
+that text typed where plain text meets bold text has the formatting the source gives it.
 
 ### 2.6 Renders during a session
 
 A render must not touch the edited block: the control in §4.2 shows a render removing the
 editing attribute, the marked text and the composition. The patch therefore skips the
-session's block, both in `morphdom` (`onBeforeElUpdated`) and where the segment patch
-replaces a node. The rest of the document is patched as usual.
+session's block in `morphdom` (`onBeforeElUpdated`), except for a heading's `id`, which
+follows the text rendered. While a heading is edited, `morphdom` matches headings by their
+place rather than their `id`: `morphdom` replaces an element whose key changed without
+asking. Where the
+segment patch replaces the block's element because its tag changed, the session ends. The
+rest of the document is patched as usual.
 
 Swift names, in each `render`, the preview edit whose result its text is, when it is one.
-A render of the session's own edits is patched with the block skipped. Any other render
-brings a change the session did not make: the session ends and the render is applied in
+A render of the session's own edits is patched with the block skipped. Any other render,
+even of the same text (another document, or the editor's change and its undo), brings a
+change the session did not make: the session ends and the render is applied in
 full, which also removes pending whitespace.
 
 Swift sends one render at a time and waits for `renderComplete`, so a render that is held
@@ -392,10 +408,11 @@ unchanged.
 - **PT2.** `PreviewTextEditChain` and `PreviewController+TextEdits.swift`, tested in
   `PreviewTextEditTests`: ten edits sent before any render of them are applied in order; a
   render of a version the chain made carries that edit's name; an edit after another
-  change, from a document shown earlier, out of order, or refused by the App is refused,
-  the chain ends, and the document is rendered again without a name; a first edit from
-  that render starts a new chain. What PT2 says about the session ending is the preview's
-  side and belongs to the session's PR.
+  change, out of order, or refused by the App is refused, the chain ends, and the
+  document is rendered again without a name, once per chain; a first edit from that render
+  starts a new chain. An edit from a document shown earlier is refused without a render:
+  the shown document's own render already replaced it. What PT2 says about the session
+  ending is the preview's side and belongs to the session's PR.
 - **PT3.** `EditorSourceEditDispatcher` and `performSourceEdit`, tested in
   `EditorSourceEditExecutorTests`: the write is the writer-authorized range write a single
   Replace takes; a stale revision or identity, a range that does not hold the expected

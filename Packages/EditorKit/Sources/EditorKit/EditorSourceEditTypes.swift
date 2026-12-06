@@ -34,7 +34,9 @@ public enum EditorSourceEditRefusal: Equatable, Sendable, Error {
     /// The range is outside the source or does not hold the expected text.
     case rangeMismatch
     case unauthorized
-    /// Experimental WYSIWYG folds part of the range (`EditorReplaceRefusal`).
+    /// Experimental WYSIWYG folds part of the range (`EditorReplaceRefusal`). Its proof
+    /// covers non-empty ranges only, so under WYSIWYG presentation every insertion is
+    /// refused. The preview, which sends these edits, is never shown beside it.
     case rangeNotRevealed
     case writerPreflightFailed
     /// The native insertion was refused, or its publication was rejected and restored.
