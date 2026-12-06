@@ -170,6 +170,9 @@ describe("preview text edit session", () => {
     text.data = "Hello臺";
     caret(text, 6);
     paragraph.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "臺" }));
+    // A Return that reaches the page before the composition is read is cancelled.
+    expect(input(paragraph, "insertParagraph")).toBe(true);
+    expect(input(paragraph, "insertText", "x")).toBe(true);
     await vi.waitFor(() => expect(edits()).toEqual([expect.objectContaining({ offset: 5, length: 0, replacement: "臺" })]));
     expect(paragraph.textContent).toBe("Hello臺");
   });
