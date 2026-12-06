@@ -2,6 +2,34 @@
 import XCTest
 
 final class ExactSourceReconciliationTests: XCTestCase {
+    func testRepeatedBoundaryInsideSingleGapMakesInsertionAndDeletionAmbiguous() {
+        for (short, long) in [("abZ!", "abxxbZ!"), ("abZ!", "abxZxZ!")] {
+            for (base, proposal) in [(short, long), (long, short)] {
+                let current = String(base.dropLast()) + "?"
+                XCTAssertNil(ExactSourceText.reconciling(base: base, current: current, proposed: proposal))
+            }
+        }
+    }
+
+    func testSingleGapHonorsExistingAlignmentBudget() {
+        let prefix = String(repeating: "a", count: 1000)
+        let suffix = String(repeating: "z", count: 1000)
+        let base = prefix + suffix + "!"
+        let current = prefix + suffix + "?"
+        for count in [999, 1000] {
+            let inserted = prefix + String(repeating: "x", count: count) + suffix
+            let result = ExactSourceText.reconciling(base: base, current: current, proposed: inserted + "!")
+            XCTAssertEqual(result, count == 999 ? inserted + "?" : nil)
+        }
+    }
+
+    func testAmbiguousMiddleAlignmentRefusesAProposalWithUniquelyMatchedEnds() {
+        XCTAssertNil(ExactSourceText.reconciling(base: "left-ab-right!", current: "left-ab-right?",
+                                                 proposed: "left-ba-right!"))
+        XCTAssertEqual(ExactSourceText.reconciling(base: "left-a1b2-right!", current: "left-a1b2-right?",
+                                                   proposed: "left-X1Y2-right!"), "left-X1Y2-right?")
+    }
+
     func testNonOverlappingPrefixAndMarkedTextEditsAreBothPreservedExactlyOnce() {
         let base = "body: "
         let current = "remote body: "

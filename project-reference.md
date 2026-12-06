@@ -197,6 +197,10 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
 ### Concurrency rules
 
 - UI mutation on `@MainActor` only.
+- When another window has advanced a document, the editor can publish a stale edit only if
+  the retained UTF-16 offsets are unique within the reconciliation budget and the edits are
+  compatible. Current-revision publications take the direct path.
+  [Source reconciliation decision](docs/decisions/2026-12-06-source-reconciliation.md)
 - tree-sitter parsing and highlight query execution off main thread (`MarkdownHighlightService`
   handles this; do not block it).
 - Preview render requests are single-flight: one render is in JavaScript at a time and the
