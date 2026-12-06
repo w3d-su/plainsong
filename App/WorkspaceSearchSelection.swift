@@ -2,12 +2,6 @@ import Foundation
 
 // MARK: - Keyboard selection (pure, no AppKit/SwiftUI)
 
-/// Focus surface for workspace search keyboard routing (WS3C PR C).
-enum WorkspaceSearchFocusSurface: Equatable {
-    case queryField
-    case results
-}
-
 /// Navigation actions for the results list. Movement does not wrap.
 enum WorkspaceSearchSelectionAction: Equatable {
     case selectFirst

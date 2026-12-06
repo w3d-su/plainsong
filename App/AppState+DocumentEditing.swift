@@ -611,7 +611,9 @@ extension AppState {
     }
 
     private static func taskCheckboxStateRange(in line: String) -> Range<String.Index>? {
-        let pattern = #"^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]"#
+        // A task inside block quotes (`> - [ ] task`) renders a checkbox too, so any run of
+        // quote markers may come before the list marker.
+        let pattern = #"^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[([ xX])\]"#
         guard let expression = try? NSRegularExpression(pattern: pattern) else { return nil }
         let fullRange = NSRange(line.startIndex ..< line.endIndex, in: line)
         guard let match = expression.firstMatch(in: line, range: fullRange) else { return nil }
@@ -633,6 +635,10 @@ private struct PreparedWorkspaceSearchActivation {
 }
 
 private extension String {
+    /// The line the preview calls `requestedLine`. The preview's parser ends a line at LF,
+    /// CR or CRLF only, so the other characters `Character.isNewline` accepts (U+2028,
+    /// U+2029, U+0085, vertical tab, form feed) must not be counted here: after one of them
+    /// the two sides would disagree by a line and a checkbox would write to the wrong one.
     func rangeOfOneBasedLine(_ requestedLine: Int) -> Range<String.Index>? {
         guard requestedLine > 0 else { return nil }
 
@@ -640,14 +646,18 @@ private extension String {
         var lineStart = startIndex
 
         while currentLine < requestedLine {
-            guard let newline = self[lineStart...].firstIndex(where: \.isNewline) else {
+            guard let newline = self[lineStart...].firstIndex(where: Self.isPreviewLineEnding) else {
                 return nil
             }
             lineStart = index(after: newline)
             currentLine += 1
         }
 
-        let lineEnd = self[lineStart...].firstIndex(where: \.isNewline) ?? endIndex
+        let lineEnd = self[lineStart...].firstIndex(where: Self.isPreviewLineEnding) ?? endIndex
         return lineStart ..< lineEnd
+    }
+
+    private static func isPreviewLineEnding(_ character: Character) -> Bool {
+        character == "\n" || character == "\r" || character == "\r\n"
     }
 }

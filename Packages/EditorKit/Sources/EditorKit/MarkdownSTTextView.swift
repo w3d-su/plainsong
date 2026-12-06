@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import MarkdownCore
 import STTextView
 import UniformTypeIdentifiers
 
@@ -13,6 +14,7 @@ final class MarkdownSTTextView: STTextView {
     private var isMarkedTextReplacementRangeConfirmed = false
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
     var replacePresentationSnapshot: EditorReplacePresentationSnapshot?
+    var typedFenceOpener = TypedFenceOpener()
     private var previousTextContentStorageDelegate: NSTextContentStorageDelegate?
     /// Source lines for scroll sync and line numbers, edited in place as the text changes.
     private(set) lazy var lineIndexCache = EditorLineIndexCache(textView: self)

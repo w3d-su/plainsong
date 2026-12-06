@@ -121,6 +121,12 @@ supported. Live fixture coverage: `Fixtures/math.md`.
   as a workspace to grant directory scope.
 - **MDX components render as placeholder cards** (imports as chips, JSX as component
   cards); components are not executed.
+- **Raw HTML in `.md` files is not rendered.** The preview and HTML/PDF export drop HTML
+  written in Markdown: inline tags such as `<kbd>`, `<sub>` and `<br>` disappear and leave
+  their text, and HTML blocks such as `<details>`, `<p align="center">` and
+  `<img width="200">` are omitted (Markdown between a block's opening and closing lines
+  still renders). The source file is never changed. `.mdx` files render lowercase HTML
+  elements through a sanitizer.
 - **Preview images** are PNG/JPEG/GIF/WebP up to 10 MiB, plus workspace SVG up to 1 MiB
   shown only as an image after a structural check. `data:` SVG, inline `<svg>`, and SVG
   in HTML/PDF export are not supported. Remote images are off by default, and enabling

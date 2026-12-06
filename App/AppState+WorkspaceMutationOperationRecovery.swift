@@ -1016,25 +1016,6 @@ extension AppState {
         return context
     }
 
-    /// Write-ahead authority for an expected-item recovery rename. The bookmark is resolved and
-    /// exact-identity checked before it is persisted, so a crash after the rename cannot leave
-    /// the journal with only a stale root-relative staging path.
-    func prepareWorkspaceTrashExpectedItemRecoveryAuthority(
-        _ installedContext: WorkspaceTrashRecoveryContext,
-        at itemLocation: WorkspaceFileSystemLocation
-    ) throws -> WorkspaceTrashRecoveryContext {
-        let authority = try captureWorkspaceMutationItemBookmarkAuthority(
-            at: itemLocation.fileURL,
-            expecting: installedContext.expectation
-        )
-        var context = installedContext
-        context.expectedItemBookmarkData = authority.bookmarkData
-        context.expectedItemDisplayURL = authority.displayURL
-        context.expectedItemAuthorityLocation = authority.location
-        try persistWorkspaceMutationRecoveryUpdate(.trash(context))
-        return context
-    }
-
     /// Persists the post-recycler phase before App/session state is committed. A reported URL
     /// is never accepted as authority on its own: the journal advances only after the returned
     /// bookmark resolves back to the exact trashed item identity.
@@ -1630,13 +1611,6 @@ extension AppState {
             }
             return try parentAuthority.location(relativePath: leafName)
         }
-    }
-
-    func standaloneReportedTrashLocation(
-        at fileURL: URL,
-        expecting expectation: WorkspaceItemMutationExpectation
-    ) -> WorkspaceFileSystemLocation? {
-        standaloneWorkspaceMutationLocation(at: fileURL, expecting: expectation)
     }
 
     func mergeAndPromoteBundledWorkspaceMutationTextRecoveryRecords(

@@ -29,10 +29,27 @@ file inside a folder workspace so file switching and preview rendering are also 
 
 ## Code Fence Helper
 
+On 2026-12-06 the Debug Mac app at `65d93ef` and the local #344 follow-up both passed
+PR steps 1, 6, 7 and 8 with keyboard events. Enter on a bare opener placed the caret
+inside a closed fence. Accepting `swift` and pressing Enter again did the same. The
+selected language and “Language” label were readable in both appearances. Enter on an
+existing opener added one newline, and a new opener above a labelled block closed
+independently. The follow-up also preserved a later unclosed block and a subsequent
+bare block. On this Mac, Control-Space is assigned to input-source switching. With
+system shortcuts temporarily suspended for that keystroke, both builds listed all 18
+language IDs.
+
+On `65d93ef`, Enter changed `c` to `css`. After choosing `tsx` with ↓ and Enter,
+typing `ts` and pressing Enter also inserted `tsx`. On the follow-up the same
+keyboard sequences preserved `c` and `ts`.
+
 - [ ] Type `` ``` `` at the start of a line and press Enter.
 - [ ] Confirm Plainsong inserts a blank inner line plus a closing `` ``` `` fence and places the caret inside.
 - [ ] In an existing fenced block, place the caret after the closing `` ``` `` and press Enter.
 - [ ] Confirm only a normal newline is inserted; no extra closing fence appears.
+- [ ] Type `` ```swift `` (dismiss the language list with Escape) and press Enter; confirm the fence closes with the caret inside.
+- [ ] Place the caret at the end of an existing block's `` ```swift `` opening line and press Enter. Repeat with an unclosed block later in the document. Each press inserts one newline.
+- [ ] Above an existing labelled code block, type `` ```js `` on a new line and press Enter; confirm the new fence closes and the block below keeps its own fences.
 
 ## Checkbox Toggle
 
@@ -68,7 +85,11 @@ file inside a folder workspace so file switching and preview rendering are also 
 - [ ] At the start of a new empty Markdown file, type `#`.
 - [ ] Confirm completion suggestions include headings, quote/list/task snippets, a table, a fenced code block, and a frontmatter block.
 - [ ] Type `#` on a non-top line and confirm the frontmatter block is not suggested.
-- [ ] Type `` ``` `` and confirm language suggestions include `swift`, `ts`, `python`, and `mermaid`.
+- [ ] Type `` ``` `` and confirm no completion list opens; press Control-Space and confirm language suggestions include `swift`, `ts`, `python`, and `mermaid`.
+- [ ] Type `` ```s `` and confirm the language list opens and narrows as more letters are typed (`` ```sw `` keeps `swift`).
+- [ ] With View > Appearance set to Light and then Dark, confirm the selected row of the list shows its language and "Language" in readable text.
+- [ ] After `` ```sw ``, press ↓ to select `swift`, then press Enter twice. Confirm `` ```swift ``, a blank line with the caret, and a closing `` ``` ``.
+- [ ] Accept `tsx`, then type `` ```ts `` on a new opener and press Enter. Confirm `ts` stays `ts`. Repeat with `c`, `md` and `tex`.
 - [ ] In a folder workspace, type `[post](` and confirm Markdown/MDX file paths and image paths are suggested.
 - [ ] Type `[section](#` in a document with headings and confirm current-file heading anchors are suggested.
 - [ ] Type `![](` and confirm only image paths are suggested.

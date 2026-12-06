@@ -2,7 +2,8 @@
 import XCTest
 
 /// Editing helpers driven the way a person reaches them: typing a code fence one backtick
-/// at a time.
+/// at a time, pressing Enter with the caret in front of a list marker, and Italic on text
+/// that is already bold.
 final class MarkdownEditingTypedSequenceTests: XCTestCase {
     func testTypingThreeBackticksThenEnterBuildsAClosedFence() {
         var document = TypedDocument()
@@ -15,6 +16,91 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         document.pressEnter()
         XCTAssertEqual(document.text, "```\n\n```")
         XCTAssertEqual(document.selection, NSRange(location: 4, length: 0))
+    }
+
+    /// The manual check of #344: ```sw, Enter on `swift` in the language list, then a
+    /// second Enter. The list's Enter replaces the query; the second reaches the helper.
+    func testAcceptingAFenceLanguageThenEnterBuildsAClosedFence() {
+        var document = TypedDocument()
+        for key in ["`", "`", "`", "s", "w"] {
+            document.type(key)
+        }
+        XCTAssertEqual(document.text, "```sw")
+
+        let languages = CompletionEngine().complete(
+            text: document.text,
+            cursor: document.selection.location,
+            workspace: CompletionWorkspace()
+        )
+        guard let swift = languages.first(where: { $0.label == "swift" }) else {
+            XCTFail("Expected swift in \(languages.map(\.label))")
+            return
+        }
+        document.accept(swift)
+        XCTAssertEqual(document.text, "```swift")
+
+        document.pressEnter()
+        XCTAssertEqual(document.text, "```swift\n\n```")
+        XCTAssertEqual(document.selection, NSRange(location: 9, length: 0))
+    }
+
+    func testEnterAfterALabelledOpeningFenceClosesIt() {
+        assertEdit(.insertNewline(fileKind: .markdown), from: "```swift<caret>", to: "```swift\n<caret>\n```")
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "``` swift title=\"a.swift\"  <caret>",
+            to: "``` swift title=\"a.swift\"  \n<caret>\n```"
+        )
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "- item\n    ```swift<caret>",
+            to: "- item\n    ```swift\n    <caret>\n    ```"
+        )
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "intro\r\n```swift<caret>",
+            to: "intro\r\n```swift\r\n<caret>\r\n```"
+        )
+    }
+
+    func testEnterAfterANewOpeningFenceAboveExistingBlocksClosesIt() {
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "```swift<caret>\n\n```js\nx\n```",
+            to: "```swift\n<caret>\n```\n\n```js\nx\n```",
+            afterTypingFence: true
+        )
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "```<caret>\n\n```\nx\n```",
+            to: "```\n<caret>\n```\n\n```\nx\n```",
+            afterTypingFence: true
+        )
+    }
+
+    func testEnterOnTheOpeningLineOfAClosedBlockIsLeftToTheTextView() {
+        for raw in [
+            "```swift<caret>\nlet a = 1\n```",
+            "```<caret>\nlet a = 1\n```",
+            "```swift<caret>\nlet a = 1\n```\n\n```js\nx\n```",
+            "```swift<caret>\nlet a = 1\n```\n\n```js\nx",
+            "```<caret>\nlet a = 1\n```\n\n```\nx",
+            "```swift<caret>\nlet a = 1\n```\n\n~~~js\nx",
+            "```sw<caret>ift",
+            "```a`b<caret>",
+            "````<caret>",
+            "````swift<caret>",
+        ] {
+            let input = MarkedText(raw)
+            XCTAssertNil(
+                MarkdownEditing.apply(
+                    .insertNewline(fileKind: .markdown),
+                    to: input.text,
+                    selection: input.selection
+                ),
+                raw
+            )
+        }
     }
 
     func testBacktickAfterTwoBackticksIsNotPaired() {
@@ -36,16 +122,82 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         assertEdit(.type("`", fileKind: .markdown), from: "``[[code]]", to: "```[[code]]`")
     }
 
+    func testEnterBeforeOrInsideAListMarkerIsLeftToTheTextView() {
+        for raw in [
+            "<caret>- item",
+            "-<caret> item",
+            "    <caret>- item",
+            "<caret>1. one\n2. two",
+            "1<caret>. one\n2. two",
+            "- [<caret> ] todo",
+            "<caret>- ",
+        ] {
+            let input = MarkedText(raw)
+            XCTAssertNil(
+                MarkdownEditing.apply(
+                    .insertNewline(fileKind: .markdown),
+                    to: input.text,
+                    selection: input.selection
+                ),
+                raw
+            )
+        }
+    }
+
+    func testEnterAtTheStartOfListItemContentStillContinuesTheList() {
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "- <caret>item",
+            to: "- \n- <caret>item"
+        )
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "1. <caret>one\n2. two",
+            to: "1. \n2. <caret>one\n3. two"
+        )
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "- [x] <caret>done",
+            to: "- [x] \n- [ ] <caret>done"
+        )
+    }
+
+    func testItalicOnBoldTextAddsItalicInsteadOfReplacingBold() {
+        assertEdit(.format(.italic), from: "**[[word]]**", to: "***[[word]]***")
+        assertEdit(.format(.italic), from: "*[[*word*]]*", to: "**[[*word*]]**")
+        assertEdit(.format(.italic), from: "*[[*word**]]", to: "**[[*word**]]*")
+        assertEdit(.format(.italic), from: "[[**word**]]", to: "*[[**word**]]*")
+        assertEdit(.format(.italic), from: "a **[[中文]]** b", to: "a ***[[中文]]*** b")
+    }
+
+    func testItalicStillTogglesOffItalicAndBoldItalic() {
+        assertEdit(.format(.italic), from: "*[[word]]*", to: "[[word]]")
+        assertEdit(.format(.italic), from: "[[*word*]]", to: "[[word]]")
+        assertEdit(.format(.italic), from: "***[[word]]***", to: "**[[word]]**")
+        assertEdit(.format(.italic), from: "**[[*word*]]**", to: "**[[word]]**")
+        assertEdit(.format(.italic), from: "[[***word***]]", to: "[[**word**]]")
+        assertEdit(.format(.italic), from: "[[**]]", to: "[[]]")
+    }
+
+    func testBoldIsUnchangedNextToItalicDelimiters() {
+        assertEdit(.format(.bold), from: "*[[word]]*", to: "***[[word]]***")
+        assertEdit(.format(.bold), from: "***[[word]]***", to: "*[[word]]*")
+        assertEdit(.format(.bold), from: "[[**word**]]", to: "[[word]]")
+    }
+
     private func assertEdit(
         _ command: MarkdownEditCommand,
         from rawInput: String,
         to rawExpected: String,
+        afterTypingFence: Bool = false,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
         let input = MarkedText(rawInput)
         let expected = MarkedText(rawExpected)
-        guard let edit = MarkdownEditing.apply(command, to: input.text, selection: input.selection) else {
+        guard let edit = MarkdownEditing.apply(
+            command, to: input.text, selection: input.selection, afterTypingFence: afterTypingFence
+        ) else {
             XCTFail("Expected edit", file: file, line: line)
             return
         }
@@ -69,6 +221,17 @@ private struct TypedDocument {
 
     mutating func pressEnter() {
         perform(.insertNewline(fileKind: .markdown), fallback: "\n")
+    }
+
+    /// What the editor does when the completion list takes Enter on `completion`.
+    mutating func accept(_ completion: Completion) {
+        let storage = NSMutableString(string: text)
+        storage.replaceCharacters(in: completion.replacementRange, with: completion.insertText)
+        selection = NSRange(
+            location: completion.replacementRange.location + (completion.insertText as NSString).length,
+            length: 0
+        )
+        text = storage as String
     }
 
     private mutating func perform(_ command: MarkdownEditCommand, fallback: String) {
