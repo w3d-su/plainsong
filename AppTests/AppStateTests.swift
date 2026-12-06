@@ -17053,9 +17053,9 @@ final class WorkspaceSearchAppStateTests: XCTestCase {
             snapshot: workspaceSnapshot,
             options: .init(showAllFiles: false)
         )
-        if let fileURL = shownSession.fileURL?.standardizedFileURL {
-            appState.registry.sessionCache[fileURL] = shownSession
+        if let fileURL = shownSession.fileURL {
             let location = try rootAuthority.canonicalizedLocation(forFileURL: fileURL)
+            appState.registry.setWarmSession(shownSession, at: location.fileURL)
             try appState.activateAnchoredFileSession(at: location)
         }
         return Fixture(appState: appState, rootURL: rootURL, snapshot: workspaceSnapshot)

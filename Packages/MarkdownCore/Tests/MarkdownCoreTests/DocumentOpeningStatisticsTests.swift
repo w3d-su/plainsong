@@ -12,13 +12,15 @@ final class DocumentOpeningStatisticsTests: XCTestCase {
         XCTAssertEqual(session.availableStatistics, TextStatistics(text: "small"))
     }
 
-    func testLargeOpenCanRelocateBeforeCountsArrive() async {
-        let ready = expectation(description: "initial counts published")
-        let session = DocumentSession(opening: source, url: url, fileKind: .markdown) { _ in ready.fulfill() }
+    func testLargeOpenCanRelocateBeforeCountsArrive() async throws {
+        var readyCount = 0
+        let session = DocumentSession(opening: source, url: url, fileKind: .markdown) { _ in readyCount += 1 }
+        let task = try XCTUnwrap(session.statisticsTask)
         XCTAssertNil(session.snapshot.availableStatistics)
         XCTAssertEqual(session.text, source)
         session.relocate(to: url.deletingLastPathComponent().appendingPathComponent("moved.mdx"))
-        await fulfillment(of: [ready], timeout: 5)
+        await task.value
+        XCTAssertEqual(readyCount, 1)
         XCTAssertEqual(session.snapshot.availableStatistics, TextStatistics(text: source))
         XCTAssertEqual(session.fileKind, .mdx)
         XCTAssertEqual(session.version, 1)
@@ -46,15 +48,17 @@ final class DocumentOpeningStatisticsTests: XCTestCase {
         session.scheduleStatisticsRefreshAfterEdit { _ in XCTFail("A superseded count reported ready") }
         let first = try XCTUnwrap(session.statisticsTask)
         session.replaceText("甲乙", refreshStatistics: false)
-        let ready = expectation(description: "latest edit counted")
+        var readyCount = 0
         session.scheduleStatisticsRefreshAfterEdit { counted in
             XCTAssertTrue(counted === session)
             XCTAssertEqual(counted.availableStatistics, TextStatistics(text: "甲乙"))
-            ready.fulfill()
+            readyCount += 1
         }
         XCTAssertTrue(first.isCancelled)
-        await fulfillment(of: [ready], timeout: 5)
+        let latest = try XCTUnwrap(session.statisticsTask)
+        await latest.value
         await first.value
+        XCTAssertEqual(readyCount, 1)
         XCTAssertNil(session.statisticsTask)
     }
 
@@ -69,17 +73,21 @@ final class DocumentOpeningStatisticsTests: XCTestCase {
         XCTAssertEqual(session.version, 1)
     }
 
-    func testImmediateEditAndSecondOpenKeepIndependentCounts() async {
+    func testImmediateEditAndSecondOpenKeepIndependentCounts() async throws {
         let first = DocumentSession(opening: source, url: url, fileKind: .markdown) { _ in
             XCTFail("The cancelled initial count reached the edited session")
         }
+        let superseded = try XCTUnwrap(first.statisticsTask)
         XCTAssertNil(first.availableStatistics)
         first.replaceTextFromAuthorizedEditor("edited", refreshStatistics: false)
         first.applyStatistics(TextStatistics(text: first.text))
-        let ready = expectation(description: "second document counted")
+        var readyCount = 0
         let otherSource = String(source.reversed())
-        let second = DocumentSession(opening: otherSource, url: url, fileKind: .markdown) { _ in ready.fulfill() }
-        await fulfillment(of: [ready], timeout: 5)
+        let second = DocumentSession(opening: otherSource, url: url, fileKind: .markdown) { _ in readyCount += 1 }
+        let latest = try XCTUnwrap(second.statisticsTask)
+        await latest.value
+        await superseded.value
+        XCTAssertEqual(readyCount, 1)
         XCTAssertEqual(first.availableStatistics, TextStatistics(text: "edited"))
         XCTAssertTrue(first.isDirty)
         XCTAssertEqual(second.availableStatistics, TextStatistics(text: otherSource))
