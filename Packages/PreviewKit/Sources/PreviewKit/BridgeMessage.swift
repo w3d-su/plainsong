@@ -2,7 +2,7 @@ import Foundation
 import MarkdownCore
 
 public enum PreviewBridge {
-    public static let protocolVersion = 9
+    public static let protocolVersion = 10
 }
 
 public enum BridgeMessageName: String, CaseIterable, Codable, Sendable {
@@ -58,6 +58,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
     /// v9: the text edit made in the preview whose result `text` is, when it is one. A
     /// render without it carries a change the preview's edits did not make.
     public let textEdit: TextEditReference?
+    /// v10: whether text in the preview may be edited (`setTheme` carries it too).
+    public let textEditing: Bool
 
     public init(
         renderID: Int,
@@ -68,7 +70,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         theme: String,
         allowRemoteImages: Bool,
         assetRootID: String = "",
-        textEdit: TextEditReference? = nil
+        textEdit: TextEditReference? = nil,
+        textEditing: Bool = false
     ) {
         self.renderID = renderID
         self.version = version
@@ -79,6 +82,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         self.theme = theme
         self.allowRemoteImages = allowRemoteImages
         self.textEdit = textEdit
+        self.textEditing = textEditing
     }
 
     public init(
@@ -88,7 +92,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         allowRemoteImages: Bool,
         baseDir: String? = nil,
         assetRootID: String = "",
-        textEdit: TextEditReference? = nil
+        textEdit: TextEditReference? = nil,
+        textEditing: Bool = false
     ) {
         self.init(
             renderID: renderID,
@@ -99,7 +104,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
             theme: theme,
             allowRemoteImages: allowRemoteImages,
             assetRootID: assetRootID,
-            textEdit: textEdit
+            textEdit: textEdit,
+            textEditing: textEditing
         )
     }
 }
@@ -202,10 +208,13 @@ public struct TextEditedPayload: Codable, Equatable, Sendable {
 public struct SetThemePayload: Codable, Equatable, Sendable {
     public let theme: String
     public let allowRemoteImages: Bool
+    /// v10: whether text in the preview may be edited.
+    public let textEditing: Bool
 
-    public init(theme: String, allowRemoteImages: Bool) {
+    public init(theme: String, allowRemoteImages: Bool, textEditing: Bool = false) {
         self.theme = theme
         self.allowRemoteImages = allowRemoteImages
+        self.textEditing = textEditing
     }
 }
 

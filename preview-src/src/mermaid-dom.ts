@@ -9,6 +9,7 @@ import {
   shouldUpdatePreviewChildren,
   shouldUpdatePreviewElement,
 } from "./mermaid-renderer";
+import { previewNodeKey } from "./text-edit-guard";
 
 export type PreparedMermaidBlocks = ReadonlyArray<
   MermaidBlockDescriptor | undefined
@@ -26,6 +27,7 @@ export function patchPreviewRoot(
 
   morphdom(liveRoot, nextRoot, {
     childrenOnly: true,
+    getNodeKey: previewNodeKey,
     onBeforeElUpdated: shouldUpdatePreviewElement,
     onBeforeElChildrenUpdated(live, next) {
       return math.updateChildren(live, next) && shouldUpdatePreviewChildren(live, next);
