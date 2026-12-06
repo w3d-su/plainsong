@@ -52,6 +52,36 @@ final class PreviewRenderDispatchTests: XCTestCase {
         XCTAssertEqual(harness.sentRenders.last?.allowRemoteImages, true)
     }
 
+    func testPendingRenderReadsTheLineBreaksWhenItIsSent() {
+        let harness = RenderDispatchHarness(testCase: self)
+        harness.markReady()
+        let first = harness.controller.renderForTesting(change("one\ntwo", version: 1))
+        XCTAssertEqual(harness.sentRenders.last?.lineBreaks, .standard)
+        _ = harness.controller.renderForTesting(change("one\ntwo!", version: 2))
+        harness.controller.setLineBreaks(.preserve)
+
+        harness.complete(first)
+        XCTAssertEqual(harness.sentRenders.last?.lineBreaks, .preserve)
+    }
+
+    func testChangedLineBreaksRenderTheSameSessionAgain() {
+        let harness = RenderDispatchHarness(testCase: self)
+        harness.markReady()
+        let session = DocumentSession(text: "one\ntwo")
+        harness.controller.render(session.currentTextChange, for: session)
+        harness.complete(harness.sentRenderIDs[0])
+
+        harness.controller.setLineBreaks(.standard)
+        harness.controller.render(session.currentTextChange, for: session)
+        XCTAssertEqual(harness.sentRenderIDs.count, 1, "An unchanged setting is not a new presentation")
+
+        harness.controller.setLineBreaks(.preserve)
+        harness.controller.render(session.currentTextChange, for: session)
+        XCTAssertEqual(harness.sentRenderIDs.count, 2)
+        XCTAssertEqual(harness.sentRenders.last?.lineBreaks, .preserve)
+        XCTAssertEqual(harness.sentRenders.last?.text, "one\ntwo")
+    }
+
     func testUnchangedPreviewSettingsSendNothing() {
         let harness = RenderDispatchHarness(testCase: self)
         harness.markReady()
@@ -185,24 +215,31 @@ final class PreviewRenderDispatchTests: XCTestCase {
 
     func testRenderMessageBodyIsTheCodableMessage() throws {
         for baseDir in [nil, "content/posts"] as [String?] {
-            let payload = RenderPayload(
-                renderID: 12,
-                version: 3,
-                fileKind: .mdx,
-                text: "# Title \"quoted\" \\ </script> \u{2028} 🎉",
-                baseDir: baseDir,
-                theme: "dark",
-                allowRemoteImages: true,
-                assetRootID: "root-a"
-            )
-            let encoded = try JSONEncoder().encode(BridgeMessage.render(payload))
-            let expected = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? NSDictionary)
-            let body = PreviewController.renderMessageBody(payload)
-            XCTAssertEqual(body as NSDictionary, expected)
-            let fields = try XCTUnwrap(body["payload"] as? [String: Any])
-            let flag = try XCTUnwrap(fields["allowRemoteImages"] as? NSNumber)
-            XCTAssertEqual(CFGetTypeID(flag), CFBooleanGetTypeID())
+            for lineBreaks in PreviewLineBreaks.allCases {
+                try assertRenderMessageBodyIsTheCodableMessage(RenderPayload(
+                    renderID: 12,
+                    version: 3,
+                    fileKind: .mdx,
+                    text: "# Title \"quoted\" \\ </script> \u{2028} 🎉",
+                    baseDir: baseDir,
+                    theme: "dark",
+                    allowRemoteImages: true,
+                    assetRootID: "root-a",
+                    lineBreaks: lineBreaks
+                ))
+            }
         }
+    }
+
+    private func assertRenderMessageBodyIsTheCodableMessage(_ payload: RenderPayload) throws {
+        let encoded = try JSONEncoder().encode(BridgeMessage.render(payload))
+        let expected = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? NSDictionary)
+        let body = PreviewController.renderMessageBody(payload)
+        XCTAssertEqual(body as NSDictionary, expected)
+        let fields = try XCTUnwrap(body["payload"] as? [String: Any])
+        let flag = try XCTUnwrap(fields["allowRemoteImages"] as? NSNumber)
+        XCTAssertEqual(CFGetTypeID(flag), CFBooleanGetTypeID())
+        XCTAssertEqual(fields["lineBreaks"] as? String, payload.lineBreaks.rawValue)
     }
 
     func testAssetContextIsCachedPerFileAndWorkspaceRoot() {
