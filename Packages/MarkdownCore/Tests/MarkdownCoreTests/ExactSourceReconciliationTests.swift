@@ -2,6 +2,28 @@
 import XCTest
 
 final class ExactSourceReconciliationTests: XCTestCase {
+    func testRepeatedBoundaryCanChangeWhichSourceUnitSurvivesAReplacement() {
+        for (left, right) in [
+            ("ABxyCD!", "ABwBzCD!"),
+            ("ABx1yCD!", "ABwB1zCD!"),
+            ("ABx1yCD!", "ABw1CzCD!"),
+        ] {
+            for (base, proposal) in [(left, right), (right, left)] {
+                XCTAssertNil(ExactSourceText.reconciling(base: base, current: String(base.dropLast()) + "?",
+                                                         proposed: proposal))
+            }
+        }
+    }
+
+    func testForwardMergeAppliesAnInsertionAtEachEndOfAReplacementAndSharedEditOnce() {
+        let base = "AXBYCZ"
+        XCTAssertEqual(ExactSourceText.reconciling(base: base, current: "A1XB2YC!",
+                                                   proposed: "AxBYC!"), "A1xB2YC!")
+        XCTAssertEqual(ExactSourceText.reconciling(base: base, current: "A1XB2YC!",
+                                                   proposed: "AXbYC!"), "A1Xb2YC!")
+        XCTAssertNil(ExactSourceText.reconciling(base: base, current: "A1XB2YC!", proposed: "AXBTYC!"))
+    }
+
     func testRepeatedBoundaryInsideSingleGapMakesInsertionAndDeletionAmbiguous() {
         for (short, long) in [("abZ!", "abxxbZ!"), ("abZ!", "abxZxZ!")] {
             for (base, proposal) in [(short, long), (long, short)] {
@@ -20,6 +42,20 @@ final class ExactSourceReconciliationTests: XCTestCase {
             let inserted = prefix + String(repeating: "x", count: count) + suffix
             let result = ExactSourceText.reconciling(base: base, current: current, proposed: inserted + "!")
             XCTAssertEqual(result, count == 999 ? inserted + "?" : nil)
+        }
+    }
+
+    func testReplacementAroundOneRetainedUnitHonorsTheAlignmentBudget() {
+        let prefix = String(repeating: "p", count: 1200)
+        let suffix = String(repeating: "s", count: 1200)
+        for count in [446, 447] {
+            func changed(_ unit: String) -> String {
+                prefix + String(repeating: unit, count: count / 2) + "M" +
+                    String(repeating: unit, count: count - count / 2) + suffix
+            }
+            let base = changed("a"), proposal = changed("x")
+            let merged = ExactSourceText.reconciling(base: base + "!", current: base + "?", proposed: proposal + "!")
+            XCTAssertEqual(merged, count == 446 ? proposal + "?" : nil)
         }
     }
 
