@@ -15,6 +15,14 @@ starts a new step. Undo is last in, first out, so when the run's action runs eve
 change has been undone and the run's range holds its text again. The removal is a native
 replacement, which registers its own redo.
 
+A change that registers no undo breaks that order: a Reload, or another document installed
+in the same editor, which outlives its documents. The run therefore keeps the text it
+inserted, and its action removes the range only in the document the run was typed in, with
+no composition in the editor, and while the range holds exactly that text; otherwise it
+does nothing. Only a write that the observed source proves applied joins or starts a run,
+and a run starts only when the undo manager records its action. A run deleted back to
+nothing takes its action back, so the next undo reaches the change before the run.
+
 Alternatives: an undo group left open across the run's writes (anything else that
 registers undo meanwhile, such as typing in the editor or a Replace, would join the
 group, and every such path would have to close it first). Batching a run into one edit in

@@ -406,10 +406,11 @@ unchanged.
 - **PT2.** `PreviewTextEditChain` and `PreviewController+TextEdits.swift`, tested in
   `PreviewTextEditTests`: ten edits sent before any render of them are applied in order; a
   render of a version the chain made carries that edit's name; an edit after another
-  change, from a document shown earlier, out of order, or refused by the App is refused,
-  the chain ends, and the document is rendered again without a name; a first edit from
-  that render starts a new chain. What PT2 says about the session ending is the preview's
-  side and belongs to the session's PR.
+  change, out of order, or refused by the App is refused, the chain ends, and the
+  document is rendered again without a name, once per chain; a first edit from that render
+  starts a new chain. An edit from a document shown earlier is refused without a render:
+  the shown document's own render already replaced it. What PT2 says about the session
+  ending is the preview's side and belongs to the session's PR.
 - **PT3.** `EditorSourceEditDispatcher` and `performSourceEdit`, tested in
   `EditorSourceEditExecutorTests`: the write is the writer-authorized range write a single
   Replace takes; a stale revision or identity, a range that does not hold the expected

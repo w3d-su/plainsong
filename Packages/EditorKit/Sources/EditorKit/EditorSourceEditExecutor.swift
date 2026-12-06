@@ -9,14 +9,19 @@ import STTextView
 /// with an explicit range is a step of its own. A run's writes therefore register no native
 /// undo. The run registers one action, when its first write is applied, that removes
 /// everything the run has inserted by then. Undo is last in, first out: when that action
-/// runs, every later change has been undone, so the run's range holds its text again.
+/// runs, every later undoable change has been undone, so the run's range holds its text
+/// again. A change that registers no undo breaks that (a Reload, or another document
+/// installed in the same view), so the action removes the range only while it still holds
+/// exactly the run's text, in the document the run was typed in.
 @MainActor
 final class EditorSourceEditTypingRun {
     private weak var textView: STTextView?
+    private weak var undoManager: UndoManager?
     /// The document the run was typed in. The coordinator outlives its documents.
     private let installation: EditorDocumentBindingInstallation?
     let start: Int
-    private(set) var end: Int
+    /// What the run has inserted: the text `start..<end` holds after its last write.
+    private let text: NSMutableString
     /// The source revision after the run's last write. A write planned on another revision
     /// follows a change the run did not make, and starts a new run.
     private(set) var revision: Int
@@ -26,14 +31,22 @@ final class EditorSourceEditTypingRun {
         textView: STTextView,
         installation: EditorDocumentBindingInstallation?,
         start: Int,
-        end: Int,
+        text: String,
         revision: Int
     ) {
         self.textView = textView
         self.installation = installation
         self.start = start
-        self.end = end
+        self.text = NSMutableString(string: text)
         self.revision = revision
+    }
+
+    var end: Int {
+        start + text.length
+    }
+
+    var isEmpty: Bool {
+        text.length == 0
     }
 
     /// Whether a write that replaces `range` continues the run: it replaces nothing but the
@@ -44,11 +57,16 @@ final class EditorSourceEditTypingRun {
         in installation: EditorDocumentBindingInstallation?
     ) -> Bool {
         isOpen && installation == self.installation && preWriteRevision == revision
-            && range.location >= start && NSMaxRange(range) == end
+            && range.location >= start && range.location <= end && range.length == end - range.location
     }
 
-    func extend(replacing range: NSRange, withLength length: Int, revision: Int) {
-        end = range.location + length
+    /// Records an applied write that continues the run. It changes only the run's end, so
+    /// this costs the write's length, not the run's or the document's.
+    func extend(replacing range: NSRange, with replacement: String, revision: Int) {
+        text.replaceCharacters(
+            in: NSRange(location: range.location - start, length: range.length),
+            with: replacement
+        )
         self.revision = revision
     }
 
@@ -56,8 +74,11 @@ final class EditorSourceEditTypingRun {
         isOpen = false
     }
 
-    func registerUndo() {
-        guard let undoManager = textView?.undoManager, undoManager.isUndoRegistrationEnabled else { return }
+    /// Registers the run's one undo action. Returns false when the undo manager records
+    /// nothing now: no action then removes the run's text, so no later write may join it.
+    func registerUndo() -> Bool {
+        guard let undoManager = textView?.undoManager, undoManager.isUndoRegistrationEnabled else { return false }
+        self.undoManager = undoManager
         // The undo manager does not retain its target, so the handler holds the run.
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { [self] _ in
@@ -66,14 +87,42 @@ final class EditorSourceEditTypingRun {
             }
         }
         undoManager.endUndoGrouping()
+        return true
+    }
+
+    /// Takes back the undo action of a run whose text was all deleted again. It has nothing
+    /// left to remove, and the next undo must reach the change before the run.
+    func discard() {
+        isOpen = false
+        undoManager?.removeAllActions(withTarget: self)
     }
 
     /// Removes the run's text as a native replacement, which registers its own redo.
     private func undo() {
         isOpen = false
-        guard let textView, end > start else { return }
-        textView.replaceCharacters(in: NSRange(location: start, length: end - start), with: "")
+        guard let textView, !textView.hasMarkedText(),
+              (textView.textDelegate as? MarkdownTextViewCoordinator)?.currentDocumentBindingInstallation
+              == installation,
+              let storage = MarkdownTextView.textStorage(of: textView)
+        else { return }
+        let range = NSRange(location: start, length: text.length)
+        guard range.length > 0, range.location <= storage.length,
+              range.length <= storage.length - range.location,
+              ExactSourceText.matches((storage.string as NSString).substring(with: range), text as String)
+        else { return }
+        textView.replaceCharacters(in: range, with: "")
     }
+}
+
+/// The one native write of a source edit, for the typing run to record once the observed
+/// source proves the write applied.
+private struct EditorSourceEditWrite {
+    let preWriteRevision: Int
+    let installation: EditorDocumentBindingInstallation?
+    /// The open run the write continues.
+    let continuedRun: EditorSourceEditTypingRun?
+    /// An insertion that starts a run if it is applied.
+    let startsRun: Bool
 }
 
 @MainActor
@@ -100,8 +149,7 @@ extension MarkdownTextViewCoordinator {
             return .refused(.staleRevision)
         }
         let text = source as NSString
-        guard request.range.location >= 0, request.range.length >= 0,
-              NSMaxRange(request.range) <= text.length,
+        guard Self.isSourceRange(request.range, within: text.length),
               ExactSourceText.matches(text.substring(with: request.range), request.expected)
         else {
             return .refused(.rangeMismatch)
@@ -114,25 +162,38 @@ extension MarkdownTextViewCoordinator {
         }
 
         let planned = text.replacingCharacters(in: request.range, with: request.replacement)
+        var write: EditorSourceEditWrite?
         let opened = performPreflightedTextMutation(in: textView) {
-            insertSourceEdit(request, preWriteSource: source, preWriteRevision: snapshot.revision, in: textView)
+            // As in Replace: preflight can advance the revision of an unchanged source.
+            write = currentInstalledSourceSnapshot.map {
+                insertSourceEdit(request, preWriteSource: source, preWriteRevision: $0.revision, in: textView)
+            }
         }
-        guard opened else {
+        guard opened, let write else {
             return .refused(.writerPreflightFailed)
         }
         guard let observed = currentInstalledSourceSnapshot else {
-            sourceEditTypingRun = nil
+            endSourceEditTypingRun()
             return .unverifiedWrite
         }
-        if observed.revision > snapshot.revision, ExactSourceText.matches(observed.source, planned) {
+        if observed.revision > write.preWriteRevision, ExactSourceText.matches(observed.source, planned) {
+            recordSourceEditTypingRun(write, request: request, revision: observed.revision, in: textView)
             return .applied(revision: observed.revision)
         }
-        sourceEditTypingRun?.close()
-        sourceEditTypingRun = nil
-        if observed.revision == snapshot.revision, ExactSourceText.matches(observed.source, source) {
+        // Only an applied write belongs to a run: a refused or rejected one changed nothing,
+        // and where an unverified one put its text is not known.
+        endSourceEditTypingRun()
+        if observed.revision == write.preWriteRevision, ExactSourceText.matches(observed.source, source) {
             return .refused(.writeNotApplied)
         }
         return .unverifiedWrite
+    }
+
+    /// Whether `range` lies in a source of `length` UTF-16 units. A range read from the
+    /// bridge can lie near `Int.max`, where `NSMaxRange`'s unsigned sum wraps negative.
+    private static func isSourceRange(_ range: NSRange, within length: Int) -> Bool {
+        range.location >= 0 && range.length >= 0
+            && range.location <= length && range.length <= length - range.location
     }
 
     /// The one native edit, inside the writer-authorized closure. An insertion, or a change
@@ -143,18 +204,23 @@ extension MarkdownTextViewCoordinator {
         preWriteSource: String,
         preWriteRevision: Int,
         in textView: STTextView
-    ) {
+    ) -> EditorSourceEditWrite {
         editingBehaviorGuard.isApplying = true
         defer { editingBehaviorGuard.isApplying = false }
-        let length = (request.replacement as NSString).length
         let installation = currentDocumentBindingInstallation
         let continued = sourceEditTypingRun.flatMap {
             $0.isContinued(by: request.range, atRevision: preWriteRevision, in: installation) ? $0 : nil
         }
-        let startsRun = continued == nil && request.range.length == 0 && length > 0
-        guard continued != nil || startsRun else {
-            sourceEditTypingRun?.close()
-            sourceEditTypingRun = nil
+        if continued == nil {
+            endSourceEditTypingRun()
+        }
+        let write = EditorSourceEditWrite(
+            preWriteRevision: preWriteRevision,
+            installation: installation,
+            continuedRun: continued,
+            startsRun: continued == nil && request.range.length == 0 && !request.replacement.isEmpty
+        )
+        guard continued != nil || write.startsRun else {
             textView.breakUndoCoalescing()
             // A write whose publication is rejected leaves no undo step.
             EditorReplaceRejectedWriteUndo(
@@ -166,7 +232,7 @@ extension MarkdownTextViewCoordinator {
                 textView.insertText(request.replacement, replacementRange: request.range)
             }
             textView.breakUndoCoalescing()
-            return
+            return write
         }
 
         textView.breakUndoCoalescing()
@@ -179,23 +245,36 @@ extension MarkdownTextViewCoordinator {
         if registersUndo {
             undoManager?.enableUndoRegistration()
         }
-        // Only an applied write belongs to a run: a refused or rejected one changed nothing.
-        guard let revision = currentInstalledSourceSnapshot?.revision, revision > preWriteRevision else {
-            return
-        }
-        if let continued {
-            continued.extend(replacing: request.range, withLength: length, revision: revision)
-        } else {
-            sourceEditTypingRun?.close()
+        return write
+    }
+
+    /// Records an applied write in the run it continues or starts.
+    private func recordSourceEditTypingRun(
+        _ write: EditorSourceEditWrite,
+        request: EditorSourceEditRequest,
+        revision: Int,
+        in textView: STTextView
+    ) {
+        if let run = write.continuedRun {
+            run.extend(replacing: request.range, with: request.replacement, revision: revision)
+            if run.isEmpty {
+                run.discard()
+                sourceEditTypingRun = nil
+            }
+        } else if write.startsRun {
             let run = EditorSourceEditTypingRun(
                 textView: textView,
-                installation: installation,
+                installation: write.installation,
                 start: request.range.location,
-                end: request.range.location + length,
+                text: request.replacement,
                 revision: revision
             )
-            sourceEditTypingRun = run
-            run.registerUndo()
+            sourceEditTypingRun = run.registerUndo() ? run : nil
         }
+    }
+
+    private func endSourceEditTypingRun() {
+        sourceEditTypingRun?.close()
+        sourceEditTypingRun = nil
     }
 }
