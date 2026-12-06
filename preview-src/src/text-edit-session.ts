@@ -42,6 +42,7 @@ const insertions = new Set(["insertText", "insertReplacementText", "insertFromPa
 // Everything else is refused: Return and formatting are not text edits, and history
 // belongs to the editor's undo stack.
 const deletions = /^delete(Content|Word|SoftLine|HardLine|EntireSoftLine|ByCut)/;
+const compositionInput = /Composition/;
 const noBreakSpace = "\u00A0";
 
 export class TextEditSession {
@@ -151,8 +152,10 @@ export class TextEditSession {
     const active = this.active;
     if (!active || !active.block.contains(event.target as Node)) return;
     // A composition cannot be cancelled. WebKit applies it, and `compositionEnd` reads it.
-    if (active.composingFrom !== undefined || event.isComposing) return;
+    if (event.isComposing || compositionInput.test(event.inputType)) return;
     event.preventDefault();
+    // Between the end of a composition and its reading, nothing else may change the block.
+    if (active.composingFrom !== undefined) return;
     const change = this.changeFor(event, active);
     if (!change) return;
     const current = this.text(active);
