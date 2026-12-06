@@ -252,8 +252,7 @@ enum EditingBehaviorsSupport {
             return .allowNativeInput
         }
         guard let replacementString,
-              needsMarkdownEvaluation(for: replacementString, fileKind: fileKind),
-              let command = command(for: replacementString, fileKind: fileKind),
+              let command = MarkdownEditCommand(typedText: replacementString, fileKind: fileKind),
               let selection = nsRange(for: affectedRange, in: textView)
         else {
             return .allowNativeInput
@@ -336,44 +335,21 @@ enum EditingBehaviorsSupport {
         apply(edit, to: textView, editingGuard: editingGuard, restoresSelectionOnRedo: false)
     }
 
-    static func needsMarkdownEvaluation(for replacementString: String, fileKind: FileKind) -> Bool {
-        switch replacementString {
-        case "\n", "\r", "\u{2028}", "\u{2029}", "\t", "\u{19}":
-            true
-        case "*", "_", "`", "(", "[", "{", "\"", ")", "]", "}":
-            true
-        case "<" where fileKind == .mdx:
-            true
-        case ">" where fileKind == .mdx:
-            true
-        default:
-            false
-        }
-    }
-
-    private static func command(for replacementString: String, fileKind: FileKind) -> MarkdownEditCommand? {
-        switch replacementString {
-        case "\n", "\r", "\u{2028}", "\u{2029}":
-            .insertNewline(fileKind: fileKind)
-        case "\t":
-            .insertTab(backwards: false)
-        case "\u{19}":
-            .insertTab(backwards: true)
-        default:
-            .type(replacementString, fileKind: fileKind)
-        }
-    }
-
     private static func edit(
         for command: MarkdownEditCommand,
         textView: STTextView,
         selection: NSRange,
         fileKind: FileKind
     ) -> MarkdownEditResult? {
-        let text = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
+        let afterTypingFence = (textView as? MarkdownSTTextView)?.typedFenceOpener.ends(at: selection) ?? false
+        if let storage = MarkdownTextView.textStorage(of: textView) {
+            return MarkdownEditing.apply(
+                command, in: storage, selection: selection, fileKind: fileKind, afterTypingFence: afterTypingFence
+            )
+        }
         return MarkdownEditing.apply(
-            command, to: text, selection: selection, fileKind: fileKind,
-            afterTypingFence: (textView as? MarkdownSTTextView)?.typedFenceOpener.ends(at: selection) ?? false
+            command, to: textView.text ?? "", selection: selection, fileKind: fileKind,
+            afterTypingFence: afterTypingFence
         )
     }
 

@@ -43,15 +43,13 @@ struct MarkdownFenceScanUnits {
         return count >= 1 && utf16![0] == 0xFEFF ? 1 : 0
     }
 
-    /// Index of the first unit equal to the ASCII `value` at or after `start`, or `count`.
-    func firstIndex(of value: UInt8, from start: Int) -> Int {
-        guard start < count else {
-            return count
-        }
+    /// Index of the first matching ASCII unit in `start ..< end`, or `end`.
+    func firstIndex(of value: UInt8, from start: Int, before end: Int) -> Int {
+        guard start < end else { return end }
 
         if let utf8 {
-            guard let found = memchr(utf8 + start, Int32(value), count - start) else {
-                return count
+            guard let found = memchr(utf8 + start, Int32(value), end - start) else {
+                return end
             }
             return UnsafeRawPointer(utf8).distance(to: UnsafeRawPointer(found))
         }
@@ -59,11 +57,11 @@ struct MarkdownFenceScanUnits {
         // Search the UTF-16 bytes for the low byte, then confirm the whole unit: a match
         // can be either byte of an unrelated unit such as U+4E0A.
         let bytes = UnsafeRawPointer(utf16!)
-        let byteCount = count * 2
+        let byteCount = end * 2
         var byteOffset = start * 2
         while byteOffset < byteCount {
             guard let found = memchr(bytes + byteOffset, Int32(value), byteCount - byteOffset) else {
-                return count
+                return end
             }
             let unitIndex = bytes.distance(to: UnsafeRawPointer(found)) / 2
             if utf16![unitIndex] == UInt16(value) {
@@ -71,7 +69,12 @@ struct MarkdownFenceScanUnits {
             }
             byteOffset = (unitIndex + 1) * 2
         }
-        return count
+        return end
+    }
+
+    func stringIndex(at unit: Int, in text: String) -> String.Index {
+        if source != nil { return text.utf8.index(text.startIndex, offsetBy: unit) }
+        return text.utf16.index(text.startIndex, offsetBy: unit)
     }
 
     /// The unit bound such that lines starting before it are exactly the lines starting
@@ -125,16 +128,22 @@ struct MarkdownFenceLineScan {
         let lineStart: Int
     }
 
-    /// A closed leading frontmatter block, in unit indexes.
+    /// The closing delimiter has an empty range at EOF when the opener is unmatched.
     struct Frontmatter {
         /// `-` or `+`.
         let marker: UInt16
+        let openingEnd: Int
         /// First unit of the line after the opening fence line.
         let contentStart: Int
         /// First unit of the closing fence line.
         let closingLineStart: Int
+        let closingEnd: Int
         /// Just past the closing fence line's terminator, or the end of the source.
         let end: Int
+
+        var isClosed: Bool {
+            closingLineStart < closingEnd
+        }
     }
 
     let units: MarkdownFenceScanUnits
@@ -144,7 +153,7 @@ struct MarkdownFenceLineScan {
     private(set) var position = 0
     private(set) var openFence: OpenFence?
     /// The leading frontmatter block, or `nil` when the first line opens no closed block.
-    private(set) var frontmatter: Frontmatter?
+    let frontmatter: Frontmatter?
     /// Unit index just past the leading frontmatter block, or 0 when there is none.
     var frontmatterEnd: Int {
         frontmatter?.end ?? 0
@@ -157,7 +166,8 @@ struct MarkdownFenceLineScan {
     init(units: MarkdownFenceScanUnits, indentation: MarkdownFenceScanner.Indentation) {
         self.units = units
         isCommonMark = indentation == .commonMark
-        frontmatter = scanFrontmatter()
+        let block = units.leadingFrontmatter()
+        frontmatter = block?.isClosed == true ? block : nil
         position = frontmatterEnd
     }
 
@@ -231,7 +241,7 @@ struct MarkdownFenceLineScan {
     private mutating func readFenceLine() -> FenceLine? {
         let count = units.count
         guard let runStart = fenceRunStart(at: position) else {
-            position = fullLineEnd(terminatorAt: nextTerminator(from: position))
+            position = units.fullLineEnd(terminatorAt: nextTerminator(from: position))
             return nil
         }
 
@@ -242,7 +252,7 @@ struct MarkdownFenceLineScan {
         }
         let length = index - runStart
         guard length >= 3 else {
-            position = fullLineEnd(terminatorAt: nextTerminator(from: index))
+            position = units.fullLineEnd(terminatorAt: nextTerminator(from: index))
             return nil
         }
 
@@ -261,7 +271,7 @@ struct MarkdownFenceLineScan {
             }
             index += 1
         }
-        position = fullLineEnd(terminatorAt: index)
+        position = units.fullLineEnd(terminatorAt: index)
         return FenceLine(marker: marker, length: length, restIsBlank: restIsBlank, restHasBacktick: restHasBacktick)
     }
 
@@ -288,82 +298,63 @@ struct MarkdownFenceLineScan {
 
     private mutating func nextTerminator(from start: Int) -> Int {
         if nextLineFeed < start {
-            nextLineFeed = units.firstIndex(of: 0x0A, from: start)
+            nextLineFeed = units.firstIndex(of: 0x0A, from: start, before: units.count)
         }
         if nextCarriageReturn < start {
-            nextCarriageReturn = units.firstIndex(of: 0x0D, from: start)
+            nextCarriageReturn = units.firstIndex(of: 0x0D, from: start, before: units.count)
         }
         return min(nextLineFeed, nextCarriageReturn)
     }
+}
 
-    private func fullLineEnd(terminatorAt terminator: Int) -> Int {
-        let count = units.count
+extension MarkdownFenceScanUnits {
+    func fullLineEnd(terminatorAt terminator: Int) -> Int {
         guard terminator < count else {
             return count
         }
-        if terminator + 1 < count, units[terminator] == 0x0D, units[terminator + 1] == 0x0A {
+        if terminator + 1 < count, self[terminator] == 0x0D, self[terminator + 1] == 0x0A {
             return terminator + 2
         }
         return terminator + 1
     }
 
-    /// The leading `---`/`+++` block through its closing line, or `nil`.
-    private mutating func scanFrontmatter() -> Frontmatter? {
-        let openerStart = units.byteOrderMarkLength
-        // Most documents open with neither marker: skip the terminator searches, which
-        // cover the whole source when it has no CR.
-        guard openerStart < units.count, units[openerStart] == 0x2D || units[openerStart] == 0x2B else {
+    func leadingFrontmatter() -> MarkdownFenceLineScan.Frontmatter? {
+        let start = byteOrderMarkLength
+        guard start < count else { return nil }
+        let marker = self[start]
+        guard marker == 0x2D || marker == 0x2B, let openingEnd = delimiterEnd(at: start, marker: marker) else {
             return nil
         }
-        let firstTerminator = nextTerminator(from: openerStart)
-        guard let marker = frontmatterMarker(from: openerStart, to: firstTerminator) else {
-            return nil
-        }
-
-        let contentStart = fullLineEnd(terminatorAt: firstTerminator)
+        let contentStart = fullLineEnd(terminatorAt: openingEnd)
         var lineStart = contentStart
-        while lineStart < units.count {
-            let terminator = nextTerminator(from: lineStart)
-            if frontmatterMarker(from: lineStart, to: terminator) == marker {
-                return Frontmatter(
-                    marker: marker,
-                    contentStart: contentStart,
-                    closingLineStart: lineStart,
-                    end: fullLineEnd(terminatorAt: terminator)
-                )
+        while lineStart < count {
+            if let closingEnd = delimiterEnd(at: lineStart, marker: marker) {
+                return .init(marker: marker, openingEnd: openingEnd, contentStart: contentStart,
+                             closingLineStart: lineStart, closingEnd: closingEnd,
+                             end: fullLineEnd(terminatorAt: closingEnd))
             }
-            lineStart = fullLineEnd(terminatorAt: terminator)
+            var cursor = lineStart
+            repeat {
+                let end = cursor + min(count - cursor, 256)
+                let lf = firstIndex(of: 0x0A, from: cursor, before: end)
+                cursor = firstIndex(of: 0x0D, from: cursor, before: lf)
+                if cursor < end { break }
+            } while cursor < count
+            lineStart = fullLineEnd(terminatorAt: cursor)
         }
-        // An unclosed frontmatter search restarts at the first line.
-        nextLineFeed = -1
-        nextCarriageReturn = -1
-        return nil
+        return .init(marker: marker, openingEnd: openingEnd, contentStart: contentStart,
+                     closingLineStart: count, closingEnd: count, end: count)
     }
 
-    /// `-` or `+` when the line `[start, end)` begins with exactly three of them,
-    /// followed only by spaces and tabs. Leading whitespace is significant: the inspector
-    /// recognizes `---` and `+++`, and the preview `---`, only at the start of the line.
-    private func frontmatterMarker(from start: Int, to end: Int) -> UInt16? {
-        var index = start
-        guard index + 3 <= end else {
-            return nil
-        }
-
-        let marker = units[index]
-        guard marker == 0x2D || marker == 0x2B,
-              units[index + 1] == marker,
-              units[index + 2] == marker
+    private func delimiterEnd(at start: Int, marker: UInt16) -> Int? {
+        guard count - start >= 3, self[start] == marker, self[start + 1] == marker, self[start + 2] == marker
         else {
             return nil
         }
-
-        index += 3
-        while index < end {
-            guard units[index] == 0x20 || units[index] == 0x09 else {
-                return nil
-            }
+        var index = start + 3
+        while index < count, self[index] == 0x20 || self[index] == 0x09 {
             index += 1
         }
-        return marker
+        return index == count || self[index] == 0x0A || self[index] == 0x0D ? index : nil
     }
 }

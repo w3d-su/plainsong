@@ -37,10 +37,7 @@ extension IOSSourceEditorController {
         else {
             return false
         }
-        let length = textView.textStorage.length
-        guard IOSTextRanges.contains(range, length: length) || (range.length == 0 && range.location <= length) else {
-            return false
-        }
+        guard range.fits(inUTF16Length: textView.textStorage.length) else { return false }
         isAdjustingSelection = true
         textView.selectedRange = range
         textView.scrollRangeToVisible(range)
@@ -67,7 +64,7 @@ extension IOSSourceEditorController {
         let selection = textView.selectedRange
         guard let result = MarkdownEditing.apply(
             .insertTab(backwards: true),
-            to: plainText(),
+            in: textView.textStorage,
             selection: selection,
             fileKind: installation.session.fileKind
         ) else {
@@ -93,11 +90,10 @@ extension IOSSourceEditorController {
             return false
         }
         let fileKind = installation.session.fileKind
-        guard IOSEditorBehavior.needsEvaluation(text, fileKind: fileKind),
-              let command = IOSEditorBehavior.command(for: text, fileKind: fileKind),
+        guard let command = MarkdownEditCommand(typedText: text, fileKind: fileKind),
               let result = MarkdownEditing.apply(
                   command,
-                  to: plainText(),
+                  in: textView.textStorage,
                   selection: range,
                   fileKind: fileKind,
                   afterTypingFence: typedFenceOpener.ends(at: range)
@@ -105,7 +101,7 @@ extension IOSSourceEditorController {
         else {
             return false
         }
-        _ = commit(result, actionName: IOSEditorBehavior.undoActionName(for: command))
+        _ = commit(result, actionName: command.undoActionName)
         publishCurrentText()
         consumeSelectionEpoch()
         scheduleHighlight()
@@ -170,7 +166,7 @@ extension IOSSourceEditorController {
 
     private func commit(_ result: MarkdownEditResult, actionName: String, exact: Bool = false) -> Bool {
         if result.replacementString.isEmpty, result.replacementRange.length == 0 {
-            guard isValidSelection(result.newSelection, length: textView.textStorage.length) else {
+            guard result.newSelection.fits(inUTF16Length: textView.textStorage.length) else {
                 return false
             }
             isAdjustingSelection = true
@@ -194,14 +190,10 @@ extension IOSSourceEditorController {
 
     private func isValid(_ result: MarkdownEditResult) -> Bool {
         let length = textView.textStorage.length
-        guard IOSTextRanges.contains(result.replacementRange, length: length) else { return false }
+        guard result.replacementRange.fits(inUTF16Length: length) else { return false }
         let replacementLength = IOSTextRanges.utf16Length(of: result.replacementString)
         let nextLength = length - result.replacementRange.length + replacementLength
-        return isValidSelection(result.newSelection, length: nextLength)
-    }
-
-    private func isValidSelection(_ range: NSRange, length: Int) -> Bool {
-        range.location >= 0 && range.length >= 0 && NSMaxRange(range) <= length
+        return result.newSelection.fits(inUTF16Length: nextLength)
     }
 
     func canUseHistory() -> Bool {
@@ -216,7 +208,7 @@ extension IOSSourceEditorController {
             return
         }
         let current = nativeSourceText()
-        guard !ExactSourceFragment.matches(current, installation.session.text) else { return }
+        guard !ExactSourceText.matches(current, installation.session.text) else { return }
         installation.session.replaceTextFromAuthorizedEditor(current, refreshStatistics: false)
         scheduleStatisticsRefresh(for: installation.session)
     }
