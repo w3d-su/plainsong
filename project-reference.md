@@ -542,6 +542,10 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 Ranking: prefix match > fuzzy; recently used boosted. Max 50 items. Never block typing —
 compute async, cancel stale requests.
 
+Row labels keep their normal colors on the selected row: STTextView fills that row white in
+the light appearance and translucent in the dark one, so AppKit's emphasized (white) label
+style for a selected row would leave it looking empty.
+
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
 and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
 siblings, no digest); a typing pause recomputes only heading anchors and MDX component

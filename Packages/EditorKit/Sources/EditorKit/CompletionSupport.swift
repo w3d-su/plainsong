@@ -25,11 +25,11 @@ final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
 
-        let label = NSTextField(labelWithString: labelText)
+        let label = CompletionRowLabel(labelWithString: labelText)
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.lineBreakMode = .byTruncatingMiddle
 
-        let detail = NSTextField(labelWithString: detailText)
+        let detail = CompletionRowLabel(labelWithString: detailText)
         detail.font = .systemFont(ofSize: 11)
         detail.textColor = .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingTail
@@ -40,6 +40,26 @@ final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
         detail.setContentHuggingPriority(.required, for: .horizontal)
         row.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
         return row
+    }
+}
+
+/// A completion row label that always draws in the normal background style.
+///
+/// AppKit gives the controls of a selected row in the key window the emphasized style,
+/// which draws label colors white for an accent-colored selection. STTextView draws its
+/// own selection instead, white in the light appearance, so the selected row's labels
+/// vanished there while accessibility still read them.
+final class CompletionRowLabel: NSTextField {
+    override static var cellClass: AnyClass? {
+        get { CompletionRowLabelCell.self }
+        set {}
+    }
+}
+
+final class CompletionRowLabelCell: NSTextFieldCell {
+    override var backgroundStyle: NSView.BackgroundStyle {
+        get { .normal }
+        set {}
     }
 }
 

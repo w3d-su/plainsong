@@ -73,6 +73,7 @@ file inside a folder workspace so file switching and preview rendering are also 
 - [ ] Type `#` on a non-top line and confirm the frontmatter block is not suggested.
 - [ ] Type `` ``` `` and confirm no completion list opens; press Control-Space and confirm language suggestions include `swift`, `ts`, `python`, and `mermaid`.
 - [ ] Type `` ```s `` and confirm the language list opens and narrows as more letters are typed (`` ```sw `` keeps `swift`).
+- [ ] With View > Appearance set to Light and then Dark, confirm the selected row of the list shows its language and "Language" in readable text.
 - [ ] With `swift` selected after `` ```sw ``, press Enter, then Enter again; confirm `` ```swift ``, a blank line with the caret, and a closing `` ``` ``.
 - [ ] In a folder workspace, type `[post](` and confirm Markdown/MDX file paths and image paths are suggested.
 - [ ] Type `[section](#` in a document with headings and confirm current-file heading anchors are suggested.
