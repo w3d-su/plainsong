@@ -55,113 +55,136 @@ enum MathInsertionContext {
 
     // MARK: - Lines
 
-    private static func nextLine(after line: MarkdownLine, in text: String) -> MarkdownLine? {
-        guard line.fullEndLocation > line.endLocation else { return nil }
-        return MarkdownTextEditingSupport.line(containing: line.fullEndLocation, in: text)
-    }
-
     private static func isMDXModuleLine(_ line: MarkdownLine) -> Bool {
         line.text.hasPrefix("import ") || line.text.hasPrefix("export ")
     }
 
     // MARK: - Frontmatter, fences, and `$$` blocks
 
-    private enum OpenRegionKind {
-        case fence(marker: unichar, length: Int)
-        case dollarBlock
-    }
-
     private struct OpenRegion {
-        let kind: OpenRegionKind
+        let marker: unichar
+        let length: Int
         let isFormula: Bool
         let start: Int
         let innerStart: Int
+
+        func innerRange(before closingLine: Int, in units: MarkdownFenceScanUnits) -> NSRange {
+            var end = closingLine
+            if end > innerStart {
+                end -= 1
+                if units[end] == 10, end > innerStart, units[end - 1] == 13 { end -= 1 }
+            }
+            let first = units.utf16Offset(ofUnit: innerStart)
+            return NSRange(location: first, length: units.utf16Offset(ofUnit: end) - first)
+        }
+    }
+
+    private struct BlockLine {
+        let range: Range<Int>
+        let run: Range<Int>
+        let symbol: unichar
+
+        init(at marker: Int, in units: MarkdownFenceScanUnits) {
+            var start = marker
+            while start > 0, units[start - 1] != 10, units[start - 1] != 13 {
+                start -= 1
+            }
+            symbol = units[marker]
+            var runEnd = marker + 2
+            while runEnd < units.count, units[runEnd] == symbol {
+                runEnd += 1
+            }
+            var end = runEnd
+            while end < units.count, units[end] != 10, units[end] != 13 {
+                end += 1
+            }
+            range = start ..< end
+            run = marker ..< runEnd
+        }
+
+        func hasValidPrefix(in units: MarkdownFenceScanUnits, text: String) -> Bool {
+            let indent = range.lowerBound ..< run.lowerBound
+            if symbol == dollar {
+                guard run.count == 2, indent.count < 4 || indent.prefix(4).contains(where: { units[$0] != 32 })
+                else { return false }
+                return string(in: range, units: units, text: text).trimmingCharacters(in: .whitespaces) == "$$"
+            }
+            return run.count >= 3 && indent.count <= 3 && indent.allSatisfy { units[$0] == 32 }
+        }
+
+        var remainder: Range<Int> {
+            run.upperBound ..< range.upperBound
+        }
     }
 
     private static func blockVerdict(in text: String, start: Int, end: Int) -> MathInsertionVerdict? {
-        var next: MarkdownLine? = MarkdownTextEditingSupport.line(containing: 0, in: text)
-        if let frontmatter = MarkdownFenceScanner.frontmatter(in: text) {
-            let closing = MarkdownTextEditingSupport.line(containing: NSMaxRange(frontmatter.contentRange), in: text)
-            if start <= closing.endLocation { return .refused }
-            next = nextLine(after: closing, in: text)
+        MarkdownFenceScanner.withScanUnits(of: text) { units in
+            blockVerdict(in: units, text: text, start: start, end: end)
         }
+    }
 
+    private static func blockVerdict(
+        in units: MarkdownFenceScanUnits, text: String, start: Int, end: Int
+    ) -> MathInsertionVerdict? {
+        var cursor = 0
+        if let block = units.leadingFrontmatter(), block.isClosed {
+            if start <= units.utf16Offset(ofUnit: block.closingEnd) { return .refused }
+            cursor = block.end
+        }
+        let lastLine = MarkdownTextEditingSupport.line(containing: end, in: text)
+        let selectionEnd = units.unitLimit(beforeUTF16Offset: lastLine.fullEndLocation)
+        let selectionStart = units.unitLimit(beforeUTF16Offset: start)
         var openRegion: OpenRegion?
-        var previousContentEnd = 0
-        while let line = next {
+        while let marker = nextBlockMarker(
+            in: units,
+            from: cursor,
+            before: openRegion == nil ? selectionEnd : units.count
+        ) {
+            let line = BlockLine(at: marker, in: units)
+            let lineEnd = line.range.upperBound
+            cursor = units.fullLineEnd(terminatorAt: lineEnd)
+            guard line.hasValidPrefix(in: units, text: text) else { continue }
             if let region = openRegion {
-                if closes(region, line: line) {
-                    let outer = NSRange(location: region.start, length: line.endLocation - region.start)
-                    let inner = NSRange(
-                        location: region.innerStart,
-                        length: max(0, previousContentEnd - region.innerStart)
-                    )
-                    if start <= NSMaxRange(outer), end >= outer.location {
-                        let contained = start >= outer.location && end <= NSMaxRange(outer)
-                        return contained && region.isFormula ? .existingFormula(inner: inner) : .refused
-                    }
-                    openRegion = nil
-                } else {
-                    previousContentEnd = line.endLocation
+                guard line.symbol == region.marker, line.run.count >= region.length,
+                      line.symbol == dollar || line.remainder.allSatisfy({ units[$0] == 32 || units[$0] == 9 })
+                else { continue }
+                if selectionStart <= lineEnd {
+                    guard region.isFormula, start >= units.utf16Offset(ofUnit: region.start),
+                          end <= units.utf16Offset(ofUnit: lineEnd) else { return .refused }
+                    return .existingFormula(inner: region.innerRange(before: line.range.lowerBound, in: units))
                 }
+                openRegion = nil
             } else {
-                if line.range.location > end { return nil }
-                if let opened = opener(for: line) {
-                    openRegion = opened
-                    previousContentEnd = line.fullEndLocation
-                }
+                if line.symbol == backtick,
+                   units.firstIndex(of: 0x60, from: line.run.upperBound, before: lineEnd) != lineEnd { continue }
+                let info = string(in: line.remainder, units: units, text: text).trimmingCharacters(in: .whitespaces)
+                let word = info.split(whereSeparator: { $0 == " " || $0 == "\t" }).first
+                openRegion = OpenRegion(marker: line.symbol, length: line.run.count,
+                                        isFormula: line.symbol == dollar || word?.lowercased() == "math",
+                                        start: line.range.lowerBound, innerStart: cursor)
             }
-            next = nextLine(after: line, in: text)
         }
         // An unclosed fence or `$$` block runs to the end of the document.
-        if let region = openRegion, end >= region.start { return .refused }
-        return nil
+        return openRegion == nil ? nil : .refused
     }
 
-    private static func opener(for line: MarkdownLine) -> OpenRegion? {
-        let units = Array(line.text.utf16)
-        let indent = leadingSpaces(units)
-        guard indent <= 3, indent < units.count else { return nil }
-        let marker = units[indent]
-        let start = line.range.location
-        if marker == backtick || marker == tilde {
-            let run = runLength(units, at: indent, of: marker)
-            guard run >= 3 else { return nil }
-            let info = String(decoding: units[(indent + run)...], as: UTF16.self)
-                .trimmingCharacters(in: .whitespaces)
-            if marker == backtick, info.contains("`") { return nil }
-            let word = info.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map { String($0) } ?? ""
-            return OpenRegion(
-                kind: .fence(marker: marker, length: run),
-                isFormula: word.lowercased() == "math",
-                start: start,
-                innerStart: line.fullEndLocation
-            )
-        }
-        if isDollarBlockLine(units) {
-            return OpenRegion(kind: .dollarBlock, isFormula: true, start: start, innerStart: line.fullEndLocation)
+    private static func nextBlockMarker(in units: MarkdownFenceScanUnits, from start: Int, before end: Int) -> Int? {
+        var cursor = start
+        while cursor < end {
+            let chunkEnd = cursor + min(1024, end - cursor)
+            let dollar = units.firstIndex(of: 0x24, from: cursor, before: chunkEnd)
+            let backtick = units.firstIndex(of: 0x60, from: cursor, before: dollar)
+            let marker = units.firstIndex(of: 0x7E, from: cursor, before: backtick)
+            if marker < chunkEnd, marker + 1 < end, units[marker + 1] == units[marker] { return marker }
+            cursor = marker == chunkEnd ? chunkEnd : marker + 1
         }
         return nil
     }
 
-    private static func closes(_ region: OpenRegion, line: MarkdownLine) -> Bool {
-        let units = Array(line.text.utf16)
-        switch region.kind {
-        case .dollarBlock:
-            return isDollarBlockLine(units)
-        case let .fence(marker, length):
-            let indent = leadingSpaces(units)
-            guard indent <= 3, indent < units.count, units[indent] == marker else { return false }
-            let run = runLength(units, at: indent, of: marker)
-            guard run >= length else { return false }
-            return units[(indent + run)...].allSatisfy { $0 == 32 || $0 == 9 }
-        }
-    }
-
-    private static func isDollarBlockLine(_ units: [unichar]) -> Bool {
-        let indent = leadingSpaces(units)
-        guard indent <= 3 else { return false }
-        return String(decoding: units[indent...], as: UTF16.self).trimmingCharacters(in: .whitespaces) == "$$"
+    private static func string(in range: Range<Int>, units: MarkdownFenceScanUnits, text: String) -> String {
+        let start = units.stringIndex(at: range.lowerBound, in: text)
+        let end = units.stringIndex(at: range.upperBound, in: text)
+        return String(decoding: text.utf16[start ..< end], as: UTF16.self)
     }
 
     // MARK: - Inline code and `$…$` spans
@@ -272,7 +295,6 @@ enum MathInsertionContext {
     }
 
     private static let backtick: unichar = 0x60
-    private static let tilde: unichar = 0x7E
     private static let dollar: unichar = 0x24
     private static let backslash: unichar = 0x5C
 }
