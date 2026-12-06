@@ -10,7 +10,7 @@ echo "Hosted replay directory $work"
 mkdir "$work/source"
 git -C "$repo" archive "$pin" | tar -x -C "$work/source"
 cd "$work/source"
-cp "$evidence/StalePublicationProbe.swift" "$evidence/DisplayedGlyphProbe.swift" PerformanceTests/
+cp "$evidence/StalePublicationProbe.swift" PerformanceTests/
 Scripts/generate-project.sh
 derived="$work/derived"
 mkdir -p "$derived"
