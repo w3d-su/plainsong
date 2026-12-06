@@ -26,16 +26,30 @@ import SwiftUI
     /// (`docs/preview-text-editing-design.md` §2.8).
     @MainActor
     protocol PreviewUndoRouting: AnyObject {
-        /// The undo stack source edits are steps of, or nil while text editing is off.
+        /// Whether the preview's text can be edited. While it can, undo asked for in the
+        /// preview is the editor's, and what WebKit registers enters no stack that is used.
+        var allowsTextEditing: Bool { get }
+        /// The undo stack source edits are steps of, or nil while text editing is off or no
+        /// editor shows the preview's document.
         var textEditUndoManager: UndoManager? { get }
     }
 
     public final class PreviewWebHostView: NSView {
         private weak var hostedWebView: WKWebView?
         weak var undoRouting: (any PreviewUndoRouting)?
-        /// What WebKit registers for a composition it applied. Nothing undoes from it: the
-        /// source would not change with the page.
-        private let webKitUndoSink = UndoManager()
+        /// What WebKit registers for a composition it applied goes here. Registration is
+        /// off, so each one is dropped: undoing it would change the page without the source.
+        /// Never cleared, because it never holds anything, and an undo group WebKit opens on
+        /// it still closes.
+        private let webKitUndoSink: UndoManager = {
+            let manager = UndoManager()
+            manager.disableUndoRegistration()
+            return manager
+        }()
+
+        private var routesUndo: Bool {
+            undoRouting?.allowsTextEditing == true
+        }
 
         private var routedUndoManager: UndoManager? {
             undoRouting?.textEditUndoManager
@@ -43,17 +57,17 @@ import SwiftUI
 
         /// `WKWebView` takes its undo manager from the responder chain.
         override public var undoManager: UndoManager? {
-            guard routedUndoManager != nil else { return super.undoManager }
-            webKitUndoSink.removeAllActions()
-            return webKitUndoSink
+            routesUndo ? webKitUndoSink : super.undoManager
         }
 
         /// The web view does not respond to `undo:`, so the action reaches this view before
         /// the window, whose own undo stack has none of the source's steps.
         override public func responds(to selector: Selector!) -> Bool {
             if selector == #selector(undo(_:)) || selector == #selector(redo(_:)) {
-                // AppKit asks on the main thread; older SDKs do not say so.
-                return MainActor.assumeIsolated { routedUndoManager != nil }
+                // AppKit asks on the main thread; older SDKs do not say so. The routing
+                // cannot be read anywhere else, so there the view takes no part.
+                guard Thread.isMainThread else { return false }
+                return MainActor.assumeIsolated { routesUndo }
             }
             return super.responds(to: selector)
         }
@@ -107,9 +121,11 @@ import SwiftUI
 
     extension PreviewWebHostView: NSUserInterfaceValidations {
         public func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-            guard let manager = routedUndoManager else { return false }
             let isUndo = item.action == #selector(undo(_:))
-            guard isUndo || item.action == #selector(redo(_:)) else { return false }
+            // `NSView` validates nothing, so an action this view inherits stays enabled.
+            guard isUndo || item.action == #selector(redo(_:)) else { return true }
+            // With no editor's stack the empty sink titles the items plainly and disables them.
+            let manager = routedUndoManager ?? webKitUndoSink
             (item as? NSMenuItem)?.title = isUndo ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
             return isUndo ? manager.canUndo : manager.canRedo
         }
