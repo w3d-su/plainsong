@@ -185,31 +185,57 @@ together (§17.5); the table is in `project-reference.md` §7.3.
 
 ### 2.10 Return and empty blocks
 
-Decided by the owner after the spikes (§7 D5, D6), so this section is a design without
-spike evidence. Its PR starts with its own spike (PT13).
+Decided by the owner after the spikes (§7 D5, D6, D9). The source side is planned in
+`preview-src/src/text-edit-structure.ts` and checked by the pipeline (§5, PT13 record).
 
-- **Return in a paragraph** splits it at the caret: the source gets a blank line there,
-  with the container's line prefix repeated (`>` in a block quote, the indentation in a
-  list item). At the end of the block nothing follows the caret, so the new block is empty.
-- **Return in a list item** starts a new item with the same marker, the next number in an
-  ordered list and an unchecked box in a task list, as the editor's list continuation does
-  (`project-reference.md` §6.3). Return in an empty item leaves the list.
-- **Return in a heading** makes the text after the caret a paragraph.
+A plan here changes which blocks there are, so its check is wider than §2.4's: the edited
+source must parse to the blocks the plan was to make, each with the text it is to show,
+the block's islands must all be there, and the rest of the scope's tree must be what it
+was. A plan that fails is refused and the key does nothing.
+
+- **Return in the middle of a block** splits it at the caret. A paragraph becomes two,
+  with a blank line between and the line prefix of what it is in repeated (`>` in a block
+  quote). A heading becomes a heading and a paragraph. A list item becomes two items: the
+  new one has the same marker, the next number in an ordered list (the items after it are
+  numbered on, as the editor's list continuation does, `project-reference.md` §6.3), and
+  an unchecked box in a task list. Blanks at the cut go. Formatting the caret is inside
+  ends before the cut and starts again after it (`**a b**` becomes `**a**` and `**b**`);
+  at the edge of formatting the cut is outside it. Text that would start another block
+  after the cut (`# `, `- `, `1. `, `> `) is escaped. New lines get the document's line
+  ending.
+- **Return at the end of a block** writes nothing: the page gets an empty block, a
+  paragraph after a paragraph or heading and an item after an item. Markdown has no empty
+  paragraph. The block's first text writes it.
+- **Return in an empty item at the end of its list** leaves the list: the empty item
+  becomes an empty paragraph after the list.
+- **Return at the start of a block does nothing.** Typora puts an empty paragraph above.
+  That paragraph would be in the page only, and not the one the caret is in.
 - **Shift-Return** writes a hard line break: a backslash before the line ending, which
-  stays visible in the source where two trailing spaces would not.
-- **Return in a table cell** is refused in the first version.
+  stays visible in the source where two trailing spaces would not, then the line prefix.
+  At the end of a block a break has nothing to come before, so it waits in the page and
+  is written with the text typed after it.
+- **Backspace at the start of a paragraph** joins it to the paragraph or heading before
+  it, which is the inverse of Return.
+- **A block left without text.** A paragraph goes from the source, with the blank line
+  before it, and stays in the page while the caret is in it; its next text writes it
+  back. A heading or a list item keeps its marker in the source (`## `, `- `), as in
+  Typora, and Backspace in it then removes the marker too. Where the marker cannot stay
+  without text (the box of a task item is text unless something follows it) the item goes
+  whole and is written back with its marker.
 - **During a composition** Return belongs to the input method and never splits.
-- **An empty block** exists in the DOM only, as pending whitespace does: Markdown has no
-  empty paragraph. Its first character writes the block. Deleting a block's last character
-  removes the block from the source and leaves it empty in the DOM while the caret is in
-  it; leaving it, or Backspace, removes it there too.
-- **Verification** is the rule of §2.4 over the affected blocks: the tree outside them is
-  unchanged, and they show the expected text.
 
-- **Backspace at the start of a block** that is not empty follows Typora (§7 D9): at the
-  start of a paragraph it joins the paragraph to the one before it, which is the inverse of
-  Return. What Typora does at the start of a list item and of a heading is recorded in
-  this section's spike before it is designed.
+Refused in the first version, so the key does nothing:
+
+- Return and Shift-Return in a table cell; Shift-Return in a heading.
+- Return in a list item that has more than one paragraph or a list inside it, in a
+  heading with a closing sequence of `#`, and in a setext heading.
+- Backspace at the start of a heading or a list item. In Typora it changes what the
+  block is. Typora's exact behavior there has to be recorded from the app before this is
+  designed; it could not be driven from the shell this was written in.
+- Backspace at the start of a paragraph whose block before is not a paragraph or a
+  heading, and of a paragraph with soft-wrapped lines before a heading.
+- Any plan that would change what is around the block: removing the paragraph between
+  two lists would make one list of them.
 
 ## 3. Scope of the first version
 
@@ -225,7 +251,7 @@ spike evidence. Its PR starts with its own spike (PT13).
 | Text with a character reference (`&amp;`) | That text node is read-only |
 | Reference links and blocks whose text does not match the source | Read-only block |
 | Return, Shift-Return | New paragraph or list item; hard line break (§2.10). Refused in a table cell |
-| Deleting a block's last character | Removes the block (§2.10) |
+| Deleting a block's last character | Removes the paragraph; a heading or list item keeps its marker (§2.10) |
 
 ## 4. Spike results — 2026-12-06
 
@@ -480,6 +506,36 @@ Return:
 The segment patch (a document of several segments) had no test with a session before; it
 has one now.
 
+### PT13 record, part 1 — 2026-12-06 (the plans; the page does not use them yet)
+
+`text-edit-structure.ts` plans the source edits of §2.10 and `text-edit-blocks.ts` has
+what they need to know about the source (units, line prefixes, cuts, markers). The page
+does not import them. This is the spike PT13 asks for, kept as the module and its tests,
+as the planner of PT1 was.
+
+- **Cases.** `test/text-edit-structure.test.ts` has each case of §2.10 with the source it
+  must produce: splits of paragraphs, headings and items (tight, loose, ordered, task,
+  nested, in a block quote, soft-wrapped), formatting ended and started again, escapes
+  after the cut, CRLF, MDX, the first text of an empty block, leaving a list, the hard
+  break, the join, and a block left without text. Every accepted plan is rendered by the
+  shipped pipeline, which must show the planned blocks.
+- **Sweep.** `test/text-edit-structure-sweep.test.ts` plans every operation at sampled
+  blocks and carets of 12 fixtures and renders each accepted plan: the blocks it was to
+  change must show what was planned and every other block what it showed before. With
+  250 samples of each fixture: 2,243 splits, 2,558 first texts of an empty block, 3,190
+  line breaks, 616 joins, 2,441 removals each written back again, and 1,072 dropped
+  markers, all as planned. The committed run samples 5.
+- **Refusals in the sweep** are those of §2.10 and no others were found: 2,541 breaks in
+  headings and table cells, 1,056 Returns in blocks that are not split, 1,934 joins of
+  what is not a paragraph. 120 Returns and 43 breaks found no edit: the caret was at the
+  start of the block, or inside a bare URL.
+
+Rerun the sweep: `PLAINSONG_TEXT_EDIT_SWEEP_SAMPLES=250 npx vitest run
+test/text-edit-structure-sweep.test.ts --reporter=verbose`.
+
+Not done here: the page's side of all of it (the keys, the empty block in the page, the
+caret), which is the next PR, and each edit being one undo step.
+
 ### PT4 record — 2026-12-06 (the harness; the gate is open)
 
 `PreviewTextEditActualIMETests` is the opt-in harness: it selects the enabled Zhuyin input
@@ -512,7 +568,8 @@ cancelled now.
 3. The session, input handling and render guard behind an off-by-default development
    switch (PT6, PT11), then the actual-IME harness (PT4) as its own PR.
 4. Undo routing and scroll sync (PT5, PT7).
-5. Return, Shift-Return and empty blocks, after their own spike (PT13).
+5. Return, Shift-Return and empty blocks (PT13): the plans first, as a module the page
+   does not import, then the page's side.
 6. Pointer behavior, accessibility, latency evidence, and the user-facing setting (PT8,
    PT9, PT10, PT12).
 
