@@ -374,7 +374,7 @@ public final class PreviewController: NSObject, ObservableObject {
         }
     }
 
-    func sendPreviewSettings() {
+    private func sendPreviewSettings() {
         guard isReady else { return }
         send(.setTheme(SetThemePayload(
             theme: theme,
