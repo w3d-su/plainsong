@@ -134,9 +134,11 @@ final class EditorCommandProxyReplacementTests: XCTestCase {
     }
 
     /// App rejected the publication and the editor restored its source: not reported as
-    /// applied, so App falls back to its own replacement.
-    func testRejectedPublicationIsNotReportedAsApplied() throws {
+    /// applied, so App falls back to its own replacement, and no undo step is left for it
+    /// to follow (the single Replace contract).
+    func testRejectedPublicationIsNotReportedAsAppliedAndLeavesNoUndoStep() throws {
         let editor = try makeEditor()
+        let undoManager = try XCTUnwrap(editor.textView.undoManager)
         editor.model.rejectsPublications = true
 
         XCTAssertFalse(editor.proxy.replace(request(in: editor)))
@@ -144,6 +146,28 @@ final class EditorCommandProxyReplacementTests: XCTestCase {
         XCTAssertEqual(viewText(editor), source)
         XCTAssertEqual(editor.model.source, source)
         XCTAssertEqual(editor.model.revision, 0)
+        XCTAssertFalse(undoManager.canUndo)
+        XCTAssertFalse(undoManager.canRedo)
+        XCTAssertTrue(undoManager.isUndoRegistrationEnabled)
+    }
+
+    /// After a rejected click, the next Undo reaches the typing before it.
+    func testRejectedPublicationKeepsPriorUndoHistory() throws {
+        let end = (source as NSString).length
+        let editor = try makeEditor(selection: NSRange(location: end, length: 0))
+        let undoManager = try XCTUnwrap(editor.textView.undoManager)
+        try typeKey("a", keyCode: 0, in: editor.textView)
+        XCTAssertEqual(editor.model.source, source + "a")
+        editor.model.rejectsPublications = true
+
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+        XCTAssertEqual(viewText(editor), source + "a")
+
+        editor.model.rejectsPublications = false
+        undoManager.undo()
+        XCTAssertEqual(viewText(editor), source)
+        XCTAssertEqual(editor.model.source, source)
+        XCTAssertFalse(undoManager.canUndo)
     }
 
     func testDetachedProxyRefusesSoTheCallerFallsBack() throws {

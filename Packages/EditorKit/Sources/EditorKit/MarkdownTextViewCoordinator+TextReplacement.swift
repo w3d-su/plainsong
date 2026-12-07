@@ -25,16 +25,28 @@ extension MarkdownTextViewCoordinator {
         )
         var preWriteRevision: Int?
         let opened = performPreflightedTextMutation(in: textView) {
-            preWriteRevision = currentInstalledSourceSnapshot?.revision
+            guard let snapshot = currentInstalledSourceSnapshot else { return }
+            preWriteRevision = snapshot.revision
             // A click is its own undo step, apart from any typing before or after it.
             textView.breakUndoCoalescing()
-            EditingBehaviorsSupport.applyReplacement(
-                request.replacement,
-                replacementRange: request.range,
-                newSelection: NSRange(location: NSMaxRange(written), length: 0),
-                to: textView,
-                editingGuard: editingBehaviorGuard
-            )
+            // A rejected publication is restored inside the change notification, before
+            // STTextView registers the insert's undo group: without the guard that group
+            // stays as a no-op step, and App's fallback write would follow it. The native
+            // text equals this snapshot (checked above), so no copy of the view is needed.
+            EditorReplaceRejectedWriteUndo(
+                textView: textView,
+                coordinator: self,
+                preWriteSource: snapshot.source,
+                preWriteRevision: snapshot.revision
+            ).guarding {
+                EditingBehaviorsSupport.applyReplacement(
+                    request.replacement,
+                    replacementRange: request.range,
+                    newSelection: NSRange(location: NSMaxRange(written), length: 0),
+                    to: textView,
+                    editingGuard: editingBehaviorGuard
+                )
+            }
             textView.breakUndoCoalescing()
         }
         // Native insertion can be refused, and a rejected publication restores the old
