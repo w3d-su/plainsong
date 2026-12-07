@@ -82,6 +82,25 @@ final class PreviewRenderDispatchTests: XCTestCase {
         XCTAssertEqual(harness.sentRenders.last?.text, "one\ntwo")
     }
 
+    func testASubmissionRecordsTheLineBreaksItWasSentWith() {
+        let harness = RenderDispatchHarness(testCase: self)
+        harness.markReady()
+        let session = DocumentSession(text: "one\ntwo")
+        harness.controller.render(session.currentTextChange, for: session)
+        session.replaceText("one\ntwo!")
+        harness.controller.render(session.currentTextChange, for: session)
+        harness.controller.setLineBreaks(.preserve)
+
+        harness.complete(harness.sentRenderIDs[0])
+        XCTAssertEqual(harness.sentRenders.last?.lineBreaks, .preserve, "The queued render reads the new setting")
+        harness.complete(harness.sentRenderIDs[1])
+
+        harness.controller.setLineBreaks(.standard)
+        harness.controller.render(session.currentTextChange, for: session)
+        XCTAssertEqual(harness.sentRenderIDs.count, 3, "The DOM shows preserved breaks, so this is no duplicate")
+        XCTAssertEqual(harness.sentRenders.last?.lineBreaks, .standard)
+    }
+
     func testUnchangedPreviewSettingsSendNothing() {
         let harness = RenderDispatchHarness(testCase: self)
         harness.markReady()

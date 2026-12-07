@@ -204,7 +204,9 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   `renderComplete` or after a 2 s watchdog (a throwing md pipeline or a stale-dropped render
   posts nothing). Stale `renderComplete` responses still free the slot but are otherwise
   ignored. A session render whose (session, version, file, presented document, asset root,
-  theme, remote-image policy) equals the last submission is dropped as a duplicate.
+  theme, remote-image policy, line breaks) equals the last submission is dropped as a
+  duplicate. A queued render reads the last three when it is sent, and the submission
+  records the values it was sent with, so the key always names what the DOM shows.
 - Editor highlight requests restart through `EditorHighlightScheduler`: each request cancels
   the executing request and replaces the pending revision in the caller's turn. One runner
   waits for cancelled work to return before starting the latest request, so at most one

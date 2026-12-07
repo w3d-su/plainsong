@@ -38,14 +38,15 @@ struct PreviewRenderSubmission {
         let fileURL: URL?
         let documentIdentifier: String?
         let workspaceAssetRootURL: URL?
-        let theme: String
-        let allowRemoteImages: Bool
-        let lineBreaks: PreviewLineBreaks
+        /// The settings a render reads when it is sent, which may be later than its submission.
+        var theme: String
+        var allowRemoteImages: Bool
+        var lineBreaks: PreviewLineBreaks
     }
 
     weak var session: DocumentSession?
     let renderID: Int
-    let key: Key
+    var key: Key
 }
 
 extension PreviewController {
@@ -94,6 +95,7 @@ extension PreviewController {
         renderDispatch.lastSent = request
         renderDispatch.inFlightSentUptime = renderTimingObserver.map { _ in ProcessInfo.processInfo.systemUptime }
         startRenderWatchdog(for: request.renderID)
+        recordSentSettings(for: request.renderID)
 
         let payload = RenderPayload(
             change: request.change,
@@ -145,6 +147,16 @@ extension PreviewController {
         let pending = keepingPending ? renderDispatch.pending : nil
         renderDispatch = PreviewRenderDispatch(pending: pending)
         lastSubmittedRender = nil
+    }
+
+    /// A pending render reads the settings when it is sent. Line breaks change the rendered
+    /// HTML and send no message of their own, so a submission still holding the values from
+    /// when it was queued would match a later render for settings the DOM no longer shows.
+    private func recordSentSettings(for renderID: Int) {
+        guard lastSubmittedRender?.renderID == renderID else { return }
+        lastSubmittedRender?.key.theme = theme
+        lastSubmittedRender?.key.allowRemoteImages = allowRemoteImages
+        lastSubmittedRender?.key.lineBreaks = lineBreaks
     }
 
     /// JavaScript never saw the render, so no `renderComplete` will come and the DOM does
