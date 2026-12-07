@@ -148,6 +148,11 @@ describe("preview text edit planning", () => {
     const source = "a **b** c\n";
     expect(await edit("md", source, "a b c", "a bX c", 4, 1)).toMatchObject({ kind: "edit", source: "a **bX** c\n" });
     expect(await edit("md", source, "a b c", "a bX c", 4, 2)).toMatchObject({ kind: "edit", source: "a **b**X c\n" });
+    // Punctuation too. As typed, a `*` after `b` closes the bold and shows after it.
+    expect(await edit("md", source, "a b c", "a b* c", 4, 1)).toMatchObject({ kind: "edit", source: "a **b\\*** c\n" });
+    expect(await edit("md", source, "a b c", "a b* c", 4, 2)).toMatchObject({ kind: "edit", source: "a **b*** c\n" });
+    // A `[` typed at the start of a link's text would start the text before the link.
+    expect(await edit("md", "[d](https://e.com)\n", "d", "[d", 1, 0)).toMatchObject({ kind: "edit", source: "[\\[d](https://e.com)\n" });
   });
 
   it("escapes typed Markdown instead of changing the structure", async () => {
@@ -201,6 +206,9 @@ describe("preview text edit planning", () => {
     // A run whose source is not its text.
     expect(await edit("md", "a &amp; b **c**\n", "a & b c", "a & bX c", 6, 0)).toMatchObject({ kind: "rejected" });
     expect(await edit("md", "a &amp; b **c**\n", "a & b c", "a & b cX", 8)).toMatchObject({ kind: "edit", source: "a &amp; b **cX**\n" });
+    // Also when the reference ends the run and its first unit is the character it shows.
+    expect((await block("md", "a &amp;\n", "a &")).model.runs[0].charStart).toBeUndefined();
+    expect(await edit("md", "a &amp;\n", "a &", "a X&", 3)).toMatchObject({ kind: "rejected" });
   });
 
   it("leaves islands out of a block's own text", async () => {
@@ -316,6 +324,12 @@ describe("preview text edit scope", () => {
     expectDocumentAgrees("md", source, found, "Same!", 5, plan);
     await expectRendersAsPlanned("md", source, key, plan);
     expect(await edit("md", "Intro\r\n\r\n- one\r\n- two\r\n", "two", "two!", 4)).toMatchObject({ kind: "edit", offset: 21 });
+    // A soft line break shows as LF whatever it is in the source.
+    expect(await edit("md", "foo\r\nbar\r\n", "foo\nbar", "foo\nbar!", 8)).toMatchObject({ kind: "edit", source: "foo\r\nbar!\r\n" });
+    expect(await edit("md", "foo\rbar\r", "foo\nbar", "fooX\nbar", 4)).toMatchObject({ kind: "edit", source: "fooX\rbar\r" });
+    expect(await edit("md", "foo\rbar\r", "foo\nbar", "foobar", 3)).toMatchObject({ kind: "edit", source: "foobar\r" });
+    expect(await edit("md", "- foo\r\n  bar\r\n", "foo\nbar", "foo\nXbar", 5)).toMatchObject({ kind: "edit", source: "- foo\r\n  Xbar\r\n" });
+    expect(await edit("md", "> one \r\n> two\r\n", "one\ntwo", "one\n2two", 5)).toMatchObject({ kind: "edit", source: "> one \r\n> 2two\r\n" });
   });
 
   it("takes the MDX block on its first line, and none after its last", async () => {

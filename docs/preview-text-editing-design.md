@@ -62,11 +62,15 @@ On activation the block's source is parsed with the preview's Markdown extension
 `text` nodes of the matching mdast block are collected the same way. remark-gfm's tree
 transform is left out of this parse: the text nodes it makes when it links `www.x` have no
 positions, and the text is the same without it. The block is editable only when the
-collected values spell the own text exactly. Each character then gets the source
-range of its representation: one unit, or two for a backslash escape. Line prefixes that
-Markdown drops (indentation, `>`, spaces before a line ending) belong to no character. A
-text node whose value does not align with its source this way, such as one holding a
-character reference, is read-only; the rest of the block stays editable.
+collected values spell the own text exactly, with each line ending as LF: micromark keeps
+a soft line break's CR LF or CR in the value, and parsing the preview's HTML turns both
+into LF. Each character then gets the source range of its representation: one unit, two
+for a backslash escape, and all of a line ending. Line prefixes that Markdown drops
+(indentation, `>`, spaces before a line ending) belong to no character. A text node whose
+value does not align with its source this way, all of its source accounted for, is
+read-only; the rest of the block stays editable. A character reference anywhere in a text
+node makes it so, also at its end, where the reference's first unit can be the character it
+stands for (`a &amp;`).
 
 The DOM is unchanged by this: no wrapper elements and no new attributes, which
 `docs/decisions/2026-12-01-preview-markdown-dom.md` ruled out for segments for the sake of
@@ -86,10 +90,16 @@ takes the first that passes verification:
    inline math, so the opening one is escaped).
 
 **Verification** parses the edited source and accepts it only when the tree outside the
-block is unchanged, the block's islands are unchanged, and the block's text nodes spell `T`.
-The rule is about what the preview shows, so the inline structure may change when the text
-does not: `www.example.com` becomes a link as it is typed, which no escape prevents in
-remark-gfm.
+block is unchanged, the block's islands are unchanged, the block's text nodes spell `T`,
+and each character is formatted as planned: the text the edit keeps stays inside the same
+`em`, `strong`, `del` and `a` elements, and the typed text goes inside those of the text
+node the caret was in. That is what decides the side of a formatting boundary for
+punctuation, which can move as typed: a `*` typed at the end of bold `b` is
+`**b\***`, since `**b***` would show it after the bold, and a `[` typed at the start of a
+link's text is `[\[d](u)`, since `[[d](u)` would show it before the link. The rule is
+about what the preview shows, so the inline structure may change where the text and its
+formatting do not: `www.example.com` becomes a link as it is typed, which no escape
+prevents in remark-gfm, so a literal autolink is not formatting here.
 
 **Scope.** What is parsed is the block's scope, not the document: the top-level block the
 edited block is in (the whole list for a list item, the whole table for a cell). When the
@@ -389,6 +399,16 @@ and the bundle clause of PT1 stays open until it does.
   bracket is escaped); two MDX flow tags on one line; and U+FEFF at the start of a line or
   of the document, or typed there. Blocks in footnote definitions had models; they are
   now read-only, as §3 says.
+- **What a third review found.** Punctuation typed at a formatting boundary could land on
+  the other side of it (`**b***` for a `*` typed inside the bold), since verification
+  compared the text and not its formatting; it now compares both (§2.4). A soft line break
+  in a CR LF or CR document made the block read-only, since its value kept the CR that the
+  page shows as LF. A text node ending with a character reference whose first unit is the
+  character it stands for was taken as aligned. Each has a test. The sweep, run again,
+  planned the same 12,919 changes with the same outcomes. Comparing the formatting adds
+  about 0.02 ms to planning a typed character in `large-1mb.md`: medians of 0.22 to 0.23
+  ms before and 0.25 ms after, the two planners alternating in one process, 700 plans each,
+  at a load average of about 70.
 - **Time.** Planning a typed character in a paragraph of `large-1mb.md`, with one section
   of the fixture as the region: a median of 0.36 to 0.46 ms in three runs of that test
   alone, and 0.24 to 0.28 ms when the rest of the file had run first (Node 24.22, JSDOM,

@@ -215,15 +215,51 @@ export function findSourceBlock(node: SourceNode, key: BlockKey, firstLine: numb
 
 const transparentSourceTypes = new Set(["delete", "emphasis", "link", "strong"]);
 
-/** Calls `add` for each `text` node that carries the block's own text, in order. */
-export function collectRuns(block: SourceNode, add: (node: SourceNode) => void): void {
+/** Calls `add` for each `text` node that carries the block's own text, in order, with the
+ * transparent nodes between the block and that node, outermost first. */
+export function collectRuns(block: SourceNode, add: (node: SourceNode, ancestors: SourceNode[]) => void): void {
+  const ancestors: SourceNode[] = [];
   const visit = (node: SourceNode) => {
     for (const child of node.children ?? []) {
-      if (child.type === "text") add(child);
-      else if (isTransparent(block, node, child)) visit(child);
+      if (child.type === "text") {
+        add(child, ancestors.slice());
+      } else if (isTransparent(block, node, child)) {
+        ancestors.push(child);
+        visit(child);
+        ancestors.pop();
+      }
     }
   };
   visit(block);
+}
+
+/**
+ * The formatting a text node's `ancestors` from `collectRuns` give it, as a key that two
+ * characters share only when the same elements format them: each emphasis, strong, delete
+ * and link, numbered in the order the block's text reaches it (`numbers` carries the count
+ * from one text node to the next). A GFM literal autolink (`www.x`, `a@b.c`) is left out:
+ * the text makes it wherever it is typed, and no escape prevents it. `source` is the scope's.
+ */
+export function formattingKey(ancestors: SourceNode[], source: string, numbers: Map<SourceNode, number>): string {
+  const base = positionBase(source);
+  const parts: string[] = [];
+  for (const node of ancestors) {
+    if (node.type === "link" && isLiteralAutolink(node, source, base)) continue;
+    let number = numbers.get(node);
+    if (number === undefined) {
+      number = numbers.size;
+      numbers.set(node, number);
+    }
+    parts.push(`${number}${signature({ ...node, children: [] })}`);
+  }
+  return parts.join("");
+}
+
+/** A link written with brackets (`[a](u)`) or angle brackets (`<u>`) starts with one; a
+ * literal autolink starts with its text. */
+function isLiteralAutolink(link: SourceNode, source: string, base: number): boolean {
+  const offset = link.position?.start.offset;
+  return offset !== undefined && source[offset + base] !== "[" && source[offset + base] !== "<";
 }
 
 /** What a block shows besides its own text: inline code, math, images, references. */
