@@ -18,7 +18,9 @@ freeze it at invocation like the theme, so what is printed matches what was prev
 The render message carries it (`lineBreaks`, protocol v9). In JavaScript, `remarkLineBreaks`
 turns line endings left in mdast `text` nodes into `break` nodes. Only soft breaks leave a
 line ending in a text node; code, inline code, math, raw HTML, frontmatter and MDX
-expressions are other node types, so they keep theirs. A block never spans two segments,
+expressions are other node types, so they keep theirs. MDX `<pre>` and `<code>` elements
+hold text nodes, but they are code, and a `<br>` inside a `<pre>` would show every line
+ending twice, so `remarkLineBreaks` skips them too. A block never spans two segments,
 so segmented and whole renders stay equal (tested on both kitchen-sink fixtures). The
 preserve pipelines are built on first use, so start-up with the default is unchanged.
 

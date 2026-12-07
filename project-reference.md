@@ -624,7 +624,9 @@ Two unified pipelines selected by `fileKind`:
   (`src/line-breaks.ts`) before `remark-rehype` (and before the MDX placeholders). It turns
   each line ending left in an mdast `text` node, which is only ever a soft line break, into a
   `break` node, so it renders `<br>`. Code, inline code, math, raw HTML, frontmatter and MDX
-  expressions are not text nodes and keep their line endings. `standard` (the default)
+  expressions are not text nodes and keep their line endings. MDX `<pre>` and `<code>`
+  elements do hold text nodes, but they are code and a `<pre>` already shows its line
+  endings, so `remarkLineBreaks` skips them as well. `standard` (the default)
   leaves CommonMark's soft breaks alone. The preserve pipelines are built on first use, and
   a changed setting makes a new `SegmentedRenderer`, so no cached segment of the other
   setting is reused.

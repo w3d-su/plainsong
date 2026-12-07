@@ -81,6 +81,20 @@ describe("preserved single line breaks", () => {
     expect(html.match(/<br>/g)).toHaveLength(2);
   });
 
+  it("leaves the text of MDX pre and code elements alone", async () => {
+    for (const text of [
+      "<pre>line 1\nline 2</pre>\n",
+      "<pre>\nline 1\nline 2\n</pre>\n",
+      "<pre><code>a\nb</code></pre>\n",
+      "text <code>a\nb</code> after\n",
+    ]) {
+      const html = await renderMdx(text, "preserve");
+      expect(html, text).toBe(await renderMdx(text));
+      expect(html, text).not.toContain("<br>");
+    }
+    expect(await renderMdx("one\n<code>a\nb</code>\n", "preserve")).toContain("one<br>\n<code>a\nb</code>");
+  });
+
   it.each([
     ["kitchen-sink.md", "md", kitchenSink],
     ["kitchen-sink.mdx", "mdx", kitchenSinkMdx],
