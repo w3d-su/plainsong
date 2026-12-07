@@ -17,7 +17,7 @@ func makePlainsongAppState(
     return AppState()
 }
 
-/// App entry point. Scenes only — state lives in `AppState` (agent.md §4).
+/// App entry point. Scenes only — state lives in `AppState` (project-reference.md §4).
 @main
 struct PlainsongApp: App {
     @Environment(\.scenePhase) private var scenePhase
@@ -38,6 +38,10 @@ struct PlainsongApp: App {
         _updateCenter = StateObject(wrappedValue: Self.makeUpdateCenter())
         // Find menu actions → the originating editor's window (§5.1).
         EditorFindCommandDelivery.installHooks()
+        // Hosted tests keep the macOS appearance whatever the user's saved choice is.
+        if !AppState.isRunningUnderXCTest {
+            AppAppearanceController.shared.bind(to: state.preferences)
+        }
     }
 
     /// Sparkle's second-launch prompt must not appear before the launch window exists.
@@ -60,7 +64,7 @@ struct PlainsongApp: App {
         .commands {
             if #available(macOS 27.0, *) { SidebarCommands() }
             InspectorToggleCommands(menuState: inspectorMenuState)
-            PlainsongCommands(menuBarState: menuBarState)
+            PlainsongCommands(menuBarState: menuBarState, preferences: appState.preferences)
             if let checkForUpdates = updateCenter.checkForUpdatesModel {
                 CommandGroup(after: .appInfo) {
                     CheckForUpdatesButton(model: checkForUpdates)

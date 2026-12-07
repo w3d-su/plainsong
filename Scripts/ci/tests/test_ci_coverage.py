@@ -1,8 +1,11 @@
 """CI runs the checks that used to be skipped or left to release time."""
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from textwrap import dedent
 
 ROOT = Path(__file__).resolve().parents[3]
 CI = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -15,9 +18,65 @@ def target_body(name):
 
 
 class CICoverageTests(unittest.TestCase):
+    def test_docs_classifier_keeps_shipped_files_and_test_inputs(self):
+        step = re.search(
+            r"^      - name: Classify changed paths\n(?:        [^\n]*\n|\n)*?"
+            r"        run: \|\n((?:          [^\n]*\n|[ \t]*\n)+)", CI, re.M)
+        self.assertIsNotNone(step, "Classify changed paths must have a shell script")
+        script = dedent(step[1])
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+
+            def git(*args):
+                subprocess.run(["git", *args], cwd=directory, check=True, capture_output=True)
+
+            def commit(name):
+                git("add", ".")
+                git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-qm", name)
+
+            def classify(event="pull_request", before=""):
+                output = directory / ".git/output"
+                output.write_text("")
+                head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=directory, text=True).strip()
+                env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_SHA=head, PUSH_BEFORE=before,
+                           RUNNER_TEMP=".git", GITHUB_OUTPUT=str(output))
+                subprocess.run(["bash", "-c", script], cwd=directory, check=True, capture_output=True, env=env)
+                return output.read_text().strip()
+
+            git("init", "-q")
+            (directory / "Scripts/ci").mkdir(parents=True)
+            (directory / "Scripts/ci/docs-only.py").write_bytes((ROOT / "Scripts/ci/docs-only.py").read_bytes())
+            (directory / "README.md").write_text("first")
+            (directory / "docs/guide").mkdir(parents=True)
+            commit("base")
+            (directory / "docs/guide/file with\nnewline.md").write_text("guide")
+            (directory / "docs/guide/diagram.png").write_bytes(b"fixture")
+            (directory / "README.md").write_text("second")
+            commit("prose")
+            self.assertEqual(classify(), "docs_only=true")
+            self.assertEqual(classify("push", "HEAD^1"), "docs_only=true")
+            self.assertEqual(classify("push", "0" * 40), "docs_only=false")
+            self.assertEqual(classify("workflow_dispatch"), "docs_only=false")
+            for name in ("LICENSE", "agent.md", "docs/perf-log.md", "docs/evidence/case.md",
+                         "docs/ios/evidence/validation/required-hosted-smoke.txt", "docs/perf/data.tsv",
+                         "docs/script.py", "App/File.swift"):
+                path = directory / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+                commit("input")
+                self.assertEqual(classify(), "docs_only=false", name)
+            git("mv", "App/File.swift", "docs/guide/moved.md")
+            commit("rename")
+            self.assertEqual(classify(), "docs_only=false")
+            (directory / "README.md").write_text("third")
+            commit("prose after code")
+            self.assertEqual(classify("push", "HEAD^1"), "docs_only=true")
+            self.assertEqual(classify("push", "HEAD~2"), "docs_only=false")
+
     def test_pull_request_ci_runs_tooling_and_bundle_checks(self):
         for command in ("make test-ci-tooling", "make test-ios-tooling", "make check-preview-bundle",
-                        "Scripts/make-appcast.sh --self-test"):
+                        "Scripts/make-appcast.sh --self-test", "python3 Scripts/ci/test-package-workspace-build.py",
+                        "python3 Scripts/ci/change_contracts.py HEAD^1 HEAD"):
             self.assertIn(command, CI)
 
     def test_hosted_runs_start_the_export_request_recorder(self):

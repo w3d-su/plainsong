@@ -500,8 +500,12 @@ extension AppState {
         let recoveryParentExpectation = try WorkspaceNoFollowItemInspector.inspectParent(
             of: recoveryLocation
         )
+        // An entry staged inside its own staging directory is restored from that directory's
+        // anchored authority; the journal keeps the workspace-relative location.
+        let retainedRecoveryLocation = try WorkspaceAnchoredItemTrasher
+            .retainedStagedEntryLocation(for: recoveryLocation)
         let outcome = WorkspaceAnchoredItemMutator.restoreIndeterminateRelocation(
-            from: recoveryLocation,
+            from: retainedRecoveryLocation,
             to: context.source,
             expecting: context.expectation,
             sourceParentExpectation: recoveryParentExpectation,

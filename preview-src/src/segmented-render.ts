@@ -64,6 +64,19 @@ class SegmentCache {
   readonly last = new Map<string, SegmentOutcome>();
 }
 
+export interface MarkdownDOMSegment {
+  source: RenderedSegment;
+  headingIDs: string[];
+  startLine: number;
+  firstNode: number;
+  endNode: number;
+}
+
+export interface PreviewRender {
+  html: string;
+  segments?: MarkdownDOMSegment[];
+}
+
 export class SegmentedRenderer {
   private previous = new SegmentCache();
   private current = new SegmentCache();
@@ -88,6 +101,10 @@ export class SegmentedRenderer {
 
   /** Equal to the whole render. With `slots`, the bridge receives math markup separately. */
   render(text: string, slots?: PreviewMathSlots): Promise<string> {
+    return this.renderPreview(text, slots).then((result) => result.html);
+  }
+
+  renderPreview(text: string, slots?: PreviewMathSlots): Promise<PreviewRender> {
     // One at a time: a whole render awaits the pipeline, and a second call started
     // meanwhile would read and overwrite `wholeNext` and the candidates mid-render.
     const result = this.tail.then(() => this.renderNext(text, slots));
@@ -95,7 +112,7 @@ export class SegmentedRenderer {
     return result;
   }
 
-  private async renderNext(text: string, slots?: PreviewMathSlots): Promise<string> {
+  private async renderNext(text: string, slots?: PreviewMathSlots): Promise<PreviewRender> {
     this.renderedSegmentCount = 0;
     this.assembledSegmentCount = 0;
     // A definition makes the document render whole. New definition-like lines go to a whole
@@ -128,14 +145,14 @@ export class SegmentedRenderer {
 
   /** The whole render, which also decides whether the next render may segment. It leaves the
    * segment cache alone, so segmenting resumes with the segments of the last segmented render. */
-  private async renderWhole(text: string, candidates: string, slots?: PreviewMathSlots): Promise<string> {
+  private async renderWhole(text: string, candidates: string, slots?: PreviewMathSlots): Promise<PreviewRender> {
     // Stays set when the render throws: a document that does not parse renders whole until
     // it does, instead of parsing as segments and then again as a whole for its error.
     this.wholeNext = "failed";
     const { html, requiresWhole } = await renderWholeDocument(this.fileKind, text, slots);
     this.wholeNext = requiresWhole ? "required" : undefined;
     this.requiredCandidates = candidates;
-    return html;
+    return { html };
   }
 
   /** Segments of `text` in order, or undefined when the whole text is one segment or only a
@@ -272,38 +289,68 @@ interface PlacedSegment {
   offset: number;
 }
 
-function assemble(segments: PlacedSegment[], slots?: PreviewMathSlots): string {
+function assemble(segments: PlacedSegment[], slots?: PreviewMathSlots): PreviewRender {
   const output: string[] = [];
+  const placements: MarkdownDOMSegment[] | undefined =
+    segments.every(({ segment }) => segment.rootNodeCount !== undefined) ? [] : undefined;
   const slugs = new HeadingSlugAllocator();
   let mathOffset = 0;
+  let firstNode = 0;
   let joined = false;
   for (const { segment, startLine } of segments) {
     const ids = segment.headingSlugs.map((base) => headingIDPrefix + slugs.next(base));
-    const { pieces } = segment;
     // The root's nodes are joined by newlines before the MDX pipeline drops any, so a segment
     // joins when it had nodes, even if none reached its HTML.
     if (segment.hasBlocks) {
-      if (joined) output.push("\n");
-      joined = true;
-      output.push(expandMath(pieces[0], segment.mathHTML, slots));
-      for (let index = 1; index < pieces.length; index += 3) {
-        const value = Number(pieces[index + 1]);
-        switch (pieces[index]) {
-          case "L":
-            output.push(String(value + startLine - 1));
-            break;
-          case "M":
-            output.push(String(value + mathOffset));
-            break;
-          default:
-            output.push(ids[value]);
-        }
-        output.push(expandMath(pieces[index + 2], segment.mathHTML, slots));
+      if (placements && segment.rootNodeCount !== undefined) {
+        const endNode = firstNode + segment.rootNodeCount + Number(joined);
+        placements.push({ source: segment, headingIDs: ids, startLine, firstNode, endNode });
+        firstNode = endNode;
+      } else {
+        if (joined) output.push("\n");
+        appendHTML(output, segment, startLine, ids, mathOffset, slots);
       }
+      joined = true;
     }
     mathOffset += segment.mathCount;
   }
+  if (placements) return {
+    segments: placements,
+    get html() { return markdownRangeHTML(placements, 0, placements.length); },
+  };
+  return { html: output.join("") };
+}
+
+export function markdownRangeHTML(segments: MarkdownDOMSegment[], start: number, end: number): string {
+  const output: string[] = [];
+  for (let index = start; index < end; index++) {
+    const { source, startLine, headingIDs } = segments[index];
+    if (index > 0) output.push("\n");
+    appendHTML(output, source, startLine, headingIDs, 0);
+  }
   return output.join("");
+}
+
+function appendHTML(
+  output: string[], segment: RenderedSegment, startLine: number, ids: string[],
+  mathOffset: number, slots?: PreviewMathSlots,
+): void {
+  const { pieces, mathHTML } = segment;
+  output.push(expandMath(pieces[0], mathHTML, slots));
+  for (let index = 1; index < pieces.length; index += 3) {
+    const value = Number(pieces[index + 1]);
+    switch (pieces[index]) {
+      case "L":
+        output.push(String(value + startLine - 1));
+        break;
+      case "M":
+        output.push(String(value + mathOffset));
+        break;
+      default:
+        output.push(ids[value]);
+    }
+    output.push(expandMath(pieces[index + 2], mathHTML, slots));
+  }
 }
 
 // A line that may start a link reference or footnote definition: `[label]:` after

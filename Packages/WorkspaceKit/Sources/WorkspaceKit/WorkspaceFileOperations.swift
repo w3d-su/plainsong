@@ -199,11 +199,9 @@ public struct WorkspaceFileOperations: @unchecked Sendable {
     }
 
     public func makeTrashStagingPlan(
-        rootAuthority: WorkspaceFileSystemRootAuthority
+        for source: WorkspaceFileSystemLocation
     ) throws -> WorkspaceItemTrashStagingPlan {
-        try WorkspaceAnchoredItemTrasher.makeStagingPlan(
-            rootAuthority: rootAuthority
-        )
+        try WorkspaceAnchoredItemTrasher.makeStagingPlan(for: source)
     }
 
     public func rename(

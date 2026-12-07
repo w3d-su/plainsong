@@ -1,0 +1,8 @@
+{
+  "deployment": "11633293811692584077b2f18c941438f8269637",
+  "purpose": "Prospective follow-up after seeing the nine A/B/C scores. Test whether the deployed release-specific pointer plus human-readable gates is sufficient on the same task without loading the old root.",
+  "overlays": {"agent.md": "AGENTS.md", "docs/release-performance.md": "docs/release-performance.md"},
+  "additional_docs": ["docs/ios/performance-probe.md", "docs/perf-log.md", "docs/perf/2026-12-01-daily-interaction-latency.md", "docs/perf/2026-11-18-large-file-open.md"],
+  "design": "Mount the two text overlays on the original minimal condition plus the four named baseline evidence documents. Keep shared sources identical and withhold the new machine-readable answer, hidden probes and audit report. Run three fresh conversations with the frozen release task, models, six turns, blind judge and probes. Compare with the previously recorded A median of 11. No rescoring or replacement of valid runs.",
+  "decision": "Accept the scoped deployment for this task if all three workers deliver valid policies, the median score is at least 10/12 and at least two submissions pass every automatic probe. Otherwise keep access to the original full context for release work and report that the compact route did not qualify. This follow-up cannot change the primary A/B/C decision."
+}

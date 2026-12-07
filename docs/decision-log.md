@@ -1,8 +1,8 @@
 # Plainsong Decision Log
 
-Architectural and product decisions for Plainsong, moved out of `agent.md` §18 so the
+Architectural and product decisions for Plainsong, moved out of `project-reference.md` §18 so the
 full history is not loaded into every agent session. A decision may supersede an earlier
-one; the current rules live in `agent.md` §1-§17.
+one; the current rules live in `project-reference.md` §1-§17.
 
 **New decisions go in [`docs/decisions/`](decisions/), one file per decision**, in the same
 commit as the change. A PR with several decisions adds several files. The table below is

@@ -1,5 +1,7 @@
 # 10 — iPhone／iPad 自適應 App shell
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力
 
 **L3 高。** 能處理 SwiftUI view lifetime、UIKit hosting、鍵盤焦點、視窗縮放及 accessibility；UI 切換必須保留 editor／preview instance，不能因為 view reconstruction 丟 Undo／組字。儲存／authority／composition policy 變更交給 13 的 L4。

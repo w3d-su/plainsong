@@ -1,4 +1,5 @@
 import Foundation
+import WorkspaceCore
 
 public enum WorkspaceDirectoryScannerError: LocalizedError, Equatable {
     case rootIsNotDirectory(URL)
@@ -139,14 +140,18 @@ public struct WorkspaceDirectoryScanner: Sendable {
             throw WorkspaceDirectoryScannerError.cannotEnumerate(root)
         }
 
+        let resourceKeys = Set(keys)
+        let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(root.path(percentEncoded: false))
         var entries: [WorkspaceFileSnapshot.Entry] = []
+        var siblings: [ListedEntry] = []
+        var parentPath: Substring = ""
         for case let url as URL in enumerator {
             try Task.checkCancellation()
             entryVisitHook(url)
             try Task.checkCancellation()
             let values: URLResourceValues
             do {
-                values = try url.resourceValues(forKeys: Set(keys))
+                values = try url.resourceValues(forKeys: resourceKeys)
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
                 // Removed after the enumerator listed it (see the inspection below).
                 continue
@@ -161,7 +166,7 @@ public struct WorkspaceDirectoryScanner: Sendable {
 
             let relativePath = Self.relativePath(
                 for: url,
-                root: root,
+                rootPath: rootPath,
                 preservesLiteralEntrySpelling: preservesLiteralEntrySpelling
             )
             guard !relativePath.isEmpty else { continue }
@@ -174,33 +179,91 @@ public struct WorkspaceDirectoryScanner: Sendable {
                 }
                 continue
             }
-            let location = try rootAuthority.location(relativePath: relativePath)
-            let mutationExpectation: WorkspaceItemMutationExpectation
-            do {
-                mutationExpectation = try WorkspaceNoFollowItemInspector.inspect(at: location)
-            } catch WorkspaceAnchoredFileSystemError.missing {
-                // The entry was removed after the enumerator listed it (an editor's atomic-save
-                // temporary, a build output). It is not in the tree any more; one vanished
-                // entry must not fail the whole scan.
-                continue
+            let separator = relativePath.lastPathSeparatorIndex
+            let parent = relativePath[..<(separator ?? relativePath.startIndex)]
+            if siblings.count == 64 || !parent.utf8.elementsEqual(parentPath.utf8) {
+                try appendSiblings(siblings, root: rootAuthority, to: &entries)
+                siblings.removeAll(keepingCapacity: true)
+                parentPath = parent
             }
-
-            entries.append(
-                WorkspaceFileSnapshot.Entry(
-                    relativePath: relativePath,
-                    kind: WorkspaceFileKind(
-                        url: url,
-                        isDirectory: mutationExpectation.kind == .directory
-                    ),
-                    identity: Self.identity(from: mutationExpectation),
-                    contentModificationDate: values.contentModificationDate,
-                    mutationExpectation: mutationExpectation
-                )
-            )
+            let start = separator.map { relativePath.utf8.index(after: $0) } ?? relativePath.startIndex
+            siblings.append(ListedEntry(
+                url: url,
+                relativePath: relativePath,
+                name: String(relativePath[start...]),
+                modified: values.contentModificationDate
+            ))
         }
 
+        try appendSiblings(siblings, root: rootAuthority, to: &entries)
         try Task.checkCancellation()
         return WorkspaceFileSnapshot(entries: entries)
+    }
+
+    private typealias Identity = WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
+
+    private struct ListedEntry {
+        let url: URL
+        let relativePath: String
+        let name: String
+        let modified: Date?
+
+        func sample(in parent: Int32) throws -> (Self, Identity)? {
+            try Task.checkCancellation()
+            do {
+                return try (self, WorkspaceAnchoredFileSystem.directoryEntryIdentity(
+                    parentDescriptor: parent, component: name
+                ))
+            } catch WorkspaceAnchoredFileSystemError.missing {
+                return nil
+            }
+        }
+
+        func verifiedEntry(_ sampled: Identity, in parent: Int32) throws -> WorkspaceFileSnapshot.Entry? {
+            try Task.checkCancellation()
+            do {
+                try WorkspaceAnchoredFileSystem.validateNameStillReferencesEntry(
+                    parentDescriptor: parent, leaf: name, entry: sampled
+                )
+            } catch WorkspaceAnchoredFileSystemError.missing {
+                return nil
+            }
+            let expectation = sampled.mutationExpectation
+            return .init(
+                relativePath: relativePath,
+                kind: WorkspaceFileKind(url: url, isDirectory: sampled.isDirectory),
+                identity: WorkspaceDirectoryScanner.identity(from: expectation),
+                contentModificationDate: modified,
+                mutationExpectation: expectation
+            )
+        }
+    }
+
+    private static func appendSiblings(
+        _ siblings: [ListedEntry],
+        root: WorkspaceFileSystemRootAuthority,
+        to entries: inout [WorkspaceFileSnapshot.Entry]
+    ) throws {
+        guard let first = siblings.first else { return }
+        let location = try root.location(relativePath: first.relativePath)
+        do {
+            try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
+                try WorkspaceAnchoredFileSystem.withAnchoredParent(
+                    at: location, hooks: .production
+                ) { chain, parent, _ in
+                    let sampled = try siblings.compactMap { try $0.sample(in: parent) }
+                    try chain.validateNamespace()
+                    for (item, identity) in sampled {
+                        if let entry = try item.verifiedEntry(identity, in: parent) {
+                            entries.append(entry)
+                        }
+                    }
+                    try chain.validateNamespace()
+                }
+            }
+        } catch WorkspaceAnchoredFileSystemError.missing {
+            return
+        }
     }
 
     static func relativePath(
@@ -210,9 +273,17 @@ public struct WorkspaceDirectoryScanner: Sendable {
     ) -> String {
         // Strip only separator syntax; unlike `standardizedFileURL`, this preserves every
         // Unicode code unit in the root and entry names.
-        let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(
-            root.path(percentEncoded: false)
+        relativePath(
+            for: url, rootPath: WorkspaceRootContainment.normalizedDirectoryPath(root.path(percentEncoded: false)),
+            preservesLiteralEntrySpelling: preservesLiteralEntrySpelling
         )
+    }
+
+    private static func relativePath(
+        for url: URL,
+        rootPath: String,
+        preservesLiteralEntrySpelling: Bool
+    ) -> String {
         let filePath = WorkspaceRootContainment.normalizedDirectoryPath(
             (preservesLiteralEntrySpelling ? url : url.standardizedFileURL)
                 .path(percentEncoded: false)

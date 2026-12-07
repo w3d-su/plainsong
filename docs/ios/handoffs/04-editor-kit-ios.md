@@ -1,5 +1,7 @@
 # 04 — UIKit／TextKit 2 原始碼編輯器
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力需求
 
 建立 `EditorKitIOS`：使用原生 `UITextView` 與 TextKit 2，包成 SwiftUI view，連接文件修訂版、選取與 viewport 回報、非同步可視上色、native Undo／Redo 和 Markdown 輸入行為。上層 authoring／image 功能只能透過本 lane 的 guarded editor command route 改文字。

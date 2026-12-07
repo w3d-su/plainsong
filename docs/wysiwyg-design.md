@@ -150,7 +150,7 @@ production mechanism reruns these gates and passes.
 Goal: Phase 2 Spike A/B/C — prove WYSIWYG fold/reveal safety before production implementation.
 
 Read first:
-- agent.md §13 and §17
+- project-reference.md §13 and §17
 - docs/wysiwyg-design.md
 - Packages/EditorKit/Sources/EditorKit/MarkdownEditorView.swift
 - Packages/EditorKit/Sources/EditorKit/MarkdownTextView.swift

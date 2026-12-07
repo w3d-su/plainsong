@@ -11,6 +11,8 @@ import SwiftUI
 /// `EditorCommandDispatcher`; only what the menu *displays* routes through the snapshot.
 struct PlainsongCommands: Commands {
     @ObservedObject var menuBarState: MenuBarState
+    /// Not observed here: only `ThemeMenus` re-renders when preferences publish.
+    let preferences: PlainsongPreferences
     @Environment(\.openWindow) private var openWindow
 
     private var commandTarget: AppState? {
@@ -113,7 +115,7 @@ struct PlainsongCommands: Commands {
             .keyboardShortcut("f", modifiers: .command)
             .disabled(!snapshot.hasOpenDocument)
 
-            // Replace PR H: no global shortcut — ⌥⌘F stays Format Table (agent.md §6.4).
+            // Replace PR H: no global shortcut — ⌥⌘F stays Format Table (project-reference.md §6.4).
             Button("Find and Replace…") {
                 EditorFindCommandDelivery.performShowFindAndReplace()
             }
@@ -166,6 +168,10 @@ struct PlainsongCommands: Commands {
             }
             .keyboardShortcut("f", modifiers: [.command, .shift])
             .disabled(!snapshot.canUseWorkspaceSearch)
+
+            Divider()
+
+            ThemeMenus(preferences: preferences)
         }
 
         CommandMenu("Format") {

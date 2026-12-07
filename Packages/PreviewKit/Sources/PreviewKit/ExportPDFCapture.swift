@@ -86,31 +86,9 @@ extension PreviewController {
         try await applyExportOverflowStyle()
         let geometry = try await settleExportGeometry()
         try checkExportAlive()
-        // The root's measured border edge after the settle: the baseline width every
-        // page at least covers, clamped into the settled content width.
-        let measured = try await measureUnsplittableSpans()
+        let (plan, paintedBottom) = try await measurePagePlan(geometry: geometry, pageAspect: pageAspect)
         try checkExportAlive()
-        let baselineWidth = min(geometry.width, max(measured.baselineWidth, 1))
-        let plan = try ExportPDFPagePlanner.plan(
-            contentSize: geometry,
-            baselineWidth: baselineWidth,
-            unsplittable: measured.spans,
-            widthExtents: measured.wide,
-            targetAspect: pageAspect,
-            paintedBottom: measured.paintedBottom,
-            bottomInset: measured.bottomInset
-        )
-        // A fixed/sticky/transformed/floated box cannot be proven safe across a break
-        // (the A1 design stop): fail typed only when a planned break would cross one.
-        for page in plan.pages.dropLast() {
-            if let offender = measured.offenders.first(where: {
-                $0.minY + 0.5 < page.rect.maxY && page.rect.maxY < $0.maxY - 0.5
-            }) {
-                throw ExportPDFCaptureError.breakCrossesPositionedContent(
-                    "\(offender.tag).\(offender.className)"
-                )
-            }
-        }
+        try Task.checkCancellation()
         let pieces = try await captureExportPages(plan.pages.map(\.rect), inside: geometry)
         let joined = try await joinAndReparse(pieces, scales: plan.pages.map(\.scale))
         return ExportPDFDocument(
@@ -122,7 +100,7 @@ extension PreviewController {
             maximumPageHeight: joined.pageSizes.map(\.height).max() ?? 0,
             contentSize: geometry,
             droppedTrailingBlankPages: plan.droppedTrailingBlankPages,
-            paintedBottom: measured.paintedBottom
+            paintedBottom: paintedBottom
         )
     }
 

@@ -77,7 +77,7 @@ extension ExportHTMLCommandAppTests {
             ("# Heading does not override filename", "my post.html"),
         ]
         for (source, expected) in cases {
-            XCTAssertEqual(ExportHTMLOperationSnapshot.defaultFileName(for: document, source: source), expected)
+            XCTAssertEqual(ExportFileName.make(for: document, source: source), expected)
         }
         let request = ExportHTMLDestinationRequest(
             defaultFileName: "Title.html",
@@ -85,7 +85,7 @@ extension ExportHTMLCommandAppTests {
         )
         XCTAssertEqual(request.allowedExtension, "html")
         XCTAssertTrue(request.accessibilityLabel.contains("Title.html"))
-        XCTAssertEqual(ExportHTMLOperationSnapshot.defaultFileName(for: nil), "Untitled.html")
+        XCTAssertEqual(ExportFileName.make(for: nil), "Untitled.html")
     }
 
     func testThemeChangesWhilePanelIsOpenDoNotChangeTheInvocationTheme() async throws {

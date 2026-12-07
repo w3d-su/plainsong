@@ -114,6 +114,7 @@ export interface RenderedSegment {
   /** remark-rehype made at least one root node, even if the MDX pipeline then dropped all of
    * them. The whole render joins root nodes with newlines before any are dropped. */
   hasBlocks: boolean;
+  rootNodeCount?: number;
   /** Base slugs of the generated heading IDs, in order. */
   headingSlugs: string[];
   /** Math wrappers (`data-math-index` values) in the segment. */
@@ -153,11 +154,15 @@ export function renderSegment(
     data,
   });
   const fileData = file.data as SegmentFileData & HeadingSlugFileData & { mathProvenance?: unknown[] };
+  const html = String(file);
+  const mathCount = fileData.mathProvenance?.length ?? 0;
   return {
-    pieces: splitHoles(String(file)),
+    pieces: splitHoles(html),
     hasBlocks: fileData.hasBlocks ?? false,
+    rootNodeCount: fileKind === "md" && !mathCount && !fileData.hasMermaid
+      ? fileData.rootNodeCount : undefined,
     headingSlugs: fileData.headingSlugs ?? [],
-    mathCount: fileData.mathProvenance?.length ?? 0,
+    mathCount,
     mathHTML: file.data.mathHTML ?? [],
     hasEsm: fileData.hasEsm ?? false,
     importsBindings: fileData.importsBindings ?? false,
@@ -173,6 +178,8 @@ interface EsmNode {
 interface SegmentFileData extends Record<string, unknown> {
   nextSegmentLine?: number;
   hasBlocks?: boolean;
+  rootNodeCount?: number;
+  hasMermaid?: boolean;
   hasEsm?: boolean;
   importsBindings?: boolean;
 }
@@ -283,7 +290,13 @@ function hasDefinition(node: TreeNode): boolean {
 function rehypeSegmentBlocks(options: SegmentHoleOptions) {
   if (!options.holes) return;
   return (tree: TreeNode, file: VFile) => {
-    (file.data as SegmentFileData).hasBlocks = (tree.children?.length ?? 0) > 0;
+    const data = file.data as SegmentFileData;
+    const children = tree.children ?? [];
+    data.hasBlocks = children.length > 0;
+    if (children.length === 0 || (children.length % 2 === 1 && children.every((node, index) => index % 2 === 0
+      ? node.type === "element" : node.type === "text" && node.value === "\n"))) {
+      data.rootNodeCount = children.length;
+    }
   };
 }
 
@@ -298,9 +311,13 @@ function stripFrontmatter() {
 }
 
 function rehypeSourceLines(options: SegmentHoleOptions) {
-  return (tree: TreeNode) => {
+  return (tree: TreeNode, file: VFile) => {
     visitTree(tree, (node) => {
       if (node.type !== "element" || !node.tagName) return;
+      const classes = node.properties?.className;
+      if (options.holes && node.tagName === "code" && Array.isArray(classes) && classes.includes("language-mermaid")) {
+        (file.data as SegmentFileData).hasMermaid = true;
+      }
 
       const line = node.position?.start?.line;
       if (line && blockTags.has(node.tagName)) {

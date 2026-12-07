@@ -2,7 +2,7 @@
 
 > **Status: PR B implemented (2026-10-29); PR C (export) not started.** Workspace SVG is
 > shown in the preview in image mode after `SVGImageValidator`
-> ([decision](decisions/2026-10-29-svg-image-mode.md), agent.md §7.1). The current
+> ([decision](decisions/2026-10-29-svg-image-mode.md), `project-reference.md` §7.1). The current
 > rules live in that decision; this document keeps the design rationale. Export still
 > omits SVG.
 
@@ -135,7 +135,7 @@ DOM, so they inherit the result. Export CSP already allows `data:` images.
 | **S5 export** | HTML export embeds a valid SVG and omits a rejected one with a typed outcome; PDF shows it; R19 cap tests include SVG. |
 | **S6 resource bounds** | Largest accepted SVG (caps) renders within the §12 preview budget; WebContent memory recorded in `docs/perf/`. |
 | **S7 regressions** | Preview, MDX sanitizer, asset and export suites green; `PROTOCOL_VERSION` unchanged (no bridge change expected). |
-| **S8 docs** | agent.md §7.1, README limitations, R4/R5 updated; Decision Log entry. |
+| **S8 docs** | `project-reference.md` §7.1, README limitations, R4/R5 updated; Decision Log entry. |
 
 ## 7. PR plan
 

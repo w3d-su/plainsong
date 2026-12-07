@@ -7,7 +7,7 @@ final class EditorPreviewScrollCoordinator: ObservableObject {
     /// Monotonic nanoseconds.
     typealias Clock = @MainActor () -> UInt64
 
-    /// The scroll-owner token decays this long after its last claim (agent.md §8).
+    /// The scroll-owner token decays this long after its last claim (project-reference.md §8).
     static let ownerDecayNanoseconds: UInt64 = 100_000_000
 
     let editorProxy = EditorScrollProxy()

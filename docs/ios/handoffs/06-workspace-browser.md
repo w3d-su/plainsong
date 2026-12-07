@@ -1,5 +1,7 @@
 # 06 — iOS 工作區存取、檔案樹與最近開啟
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力需求
 
 - **建議：L3 高階推理；lease／provider 接點由 L4 review。** File Provider availability、scope lifetime、root revocation 與 snapshot generations 會跨越非同步操作，錯誤可把舊工作區事件套到新工作區；不是單純寫 SwiftUI List。

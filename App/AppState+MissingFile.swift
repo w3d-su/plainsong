@@ -233,7 +233,7 @@ extension AppState {
             anchoredBinding = AnchoredWorkspaceSessionFileBinding(
                 location: saveCopyLocation,
                 identity: result.metadata.identity,
-                sha256Digest: WorkspaceSearchContentFingerprint(text: text).sha256Digest
+                sha256Digest: result.sha256Digest ?? WorkspaceSearchContentFingerprint(text: text).sha256Digest
             )
         case let .notCommitted(result):
             throw notCommittedFileWriteError(result, destinationURL: destination)

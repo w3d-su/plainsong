@@ -252,6 +252,9 @@ private func appendEditorImageAsset(
     state: inout EditorImageAssetPlacementState
 ) throws {
     switch asset {
+    case let .tiff(data, _):
+        let png = try editorImagePNG(fromTIFF: data)
+        try appendEditorImageAsset(.data(png, suggestedFilename: "image.png"), context: context, state: &state)
     case let .data(data, suggestedFilename):
         try validateEditorImageData(data, suggestedFilename: suggestedFilename)
         try appendCreatedEditorImageAsset(

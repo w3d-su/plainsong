@@ -21,6 +21,8 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_: Notification) {
         // Before SwiftUI creates the first window, so no window is created tab-capable.
         KeyWindowRouter.disableAutomaticWindowTabbing()
+        // And so the first window opens in the saved appearance instead of switching later.
+        AppAppearanceController.shared.applyCurrentAppearance()
     }
 
     func applicationDidFinishLaunching(_: Notification) {

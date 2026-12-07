@@ -14,7 +14,8 @@
   `PerformanceBudgetTests/testTypingLatencyStaysUnderFrameBudget`;
   `Fixtures/perf-500kb.md` (8 warm sessions) and `Fixtures/perf-100kb.md` (2 live web
   views) for `testZZZMemoryWithEightWarmSessionsAndTwoLiveWebViewsStaysUnderBudget`.
-  Budgets: agent.md §12 typing < 16 ms; app host RSS < 400 MB.
+  Budgets ([release performance gates](../release-performance.md)): typing < 16 ms; app
+  host RSS < 400 MB.
 - Procedure: `build-for-testing` once per arm, then 20 interleaved pairs of
   `xcodebuild test-without-building` running the two tests (AB on odd pairs, BA on even
   pairs). One discarded B warm-up run came first; it creates the container the two arms
@@ -24,7 +25,7 @@
   maximum over its iterations (its `M5 PERF typing <scenario> max <ms> ms` line), and the
   table gives the median and maximum of the 20 per-run values. The exact commands are
   under "Commands".
-- Result: both §12 budget tests passed in all 40 runs (80 test cases; every run exited 0).
+- Result: both budget tests passed in all 40 runs (80 test cases; every run exited 0).
   Host RSS is 2.6 MB higher with the updater (paired median, higher in 19 of 20 pairs;
   arm medians 156.05 vs 153.45 MB), 39% of the 400 MB budget. That is a fixed cost, not
   "unchanged"; whether U-G8 accepts it is the owner's decision
@@ -72,8 +73,13 @@ keystrokes, and the feed check came at launch rather than during typing. So the 
 shows that a started updater does not slow the isolated editor hot path. It does not show
 that typing in the app is unchanged while the updater works, which U-G8 asks. The
 app-backed typing test (`AppBackedEditorPerformanceTests`) was not run. The
-Release-configuration re-measurement of §12 is a separate 1.0 item
-(`docs/release-1.0-scope.md` §5).
+Release-configuration re-measurement of the release performance gates is a separate
+1.0 item (`docs/release-1.0-scope.md` §5).
+
+The run predates #328. At `b385eddc` the updater started from `PlainsongApp.init`; on
+`main` it starts only after the first workspace window attaches
+(`docs/auto-update-plan.md` §3.1). A re-run on `main` has to show from the feed log that
+every B run still started the updater.
 
 ## Commands
 
@@ -118,3 +124,8 @@ feed. Each run's values come from its log: `M5 PERF typing <scenario> max <ms> m
 `M5 PERF memory 8 warm sessions + 2 live webviews RSS <MB> MB host` and
 `M5 PERF memory 8 warm sessions + 1 webview RSS <MB> MB`. The feed request count is the
 number of `GET /appcast.xml` lines the server log gained during the run.
+
+Not recorded: the two-web-view line also logs the OS-managed WebKit helpers' RSS
+(`diagnostic WebKit helpers <MB> MB (<count>)`), which the release performance gates ask
+to record separately as diagnostic data. Only the host value was copied, and the logs
+are gone, so this run has no helper figure. The next run should record it.

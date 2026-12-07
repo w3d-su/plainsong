@@ -1,4 +1,4 @@
-# Plainsong build entry points (agent.md §15).
+# Plainsong build entry points.
 # Requires: Xcode 16+, Homebrew. Run `make bootstrap` once after cloning.
 
 XCODE_RESULT_BUNDLE ?=
@@ -112,14 +112,16 @@ bootstrap:
 generate:
 	Scripts/generate-project.sh
 
+build: export PLAINSONG_INCREMENTAL_PROJECT = 1
 build: generate
-	xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug $(if $(XCODE_DERIVED_DATA),-derivedDataPath "$(XCODE_DERIVED_DATA)") build
+	xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug -onlyUsePackageVersionsFromResolvedFile $(if $(XCODE_DERIVED_DATA),-derivedDataPath "$(XCODE_DERIVED_DATA)") build
 
 # CI runs these groups as parallel jobs (.github/workflows/ci.yml); locally
 # `make test` still runs all of them in sequence.
 test: test-packages test-hosted test-preview
 
-# Every package's tests are built one package at a time before any test runs (each
+# CI builds the six packages' tests in one workspace. Local SwiftPM builds run
+# one package at a time before any test runs (each
 # `swift build` already uses all cores, and running three `swift build`s at once hit
 # the same SwiftPM `build-delegate` segfault as `swift test` without `--skip-build`),
 # then the lanes above run side by side (Scripts/run-test-lanes.py; TEST_PACKAGES_JOBS),
@@ -127,10 +129,21 @@ test: test-packages test-hosted test-preview
 # (`swift build`/`swiftc`).
 # generate: the sandbox probes sign with the XcodeGen-generated
 # App/Plainsong.entitlements.
-test-packages: check-test-package-lanes generate
+.PHONY: build-package-tests run-package-tests
+build-package-tests: check-test-package-lanes generate
+ifeq ($(SHARED_PACKAGE_BUILD),1)
+	python3 Scripts/ci/package-workspace.py build $(TEST_PACKAGES)
+else
 	python3 Scripts/run-test-lanes.py --jobs 1 $(addprefix package-build-,$(TEST_PACKAGES))
+endif
+
+test-packages: build-package-tests
+	$(MAKE) run-package-tests
+
+# Run build-package-tests first to prepare the test binaries and sandbox entitlements.
+run-package-tests:
 	python3 Scripts/run-test-lanes.py --jobs $(TEST_PACKAGES_JOBS) $(addprefix test-packages-lane-,$(TEST_LANES))
-	$(MAKE) test-packages-sandbox
+	$(MAKE) test-packages-sandbox SANDBOX_PROBE_ARGS=$(if $(filter WorkspaceKit,$(laned_packages)),--use-tested-workspacekit) SHARED_PACKAGE_BUILD=$(if $(filter WorkspaceKit,$(laned_packages)),$(SHARED_PACKAGE_BUILD),0)
 
 package-build-%:
 	cd Packages/$* && swift build --build-tests
@@ -140,7 +153,11 @@ package-build-%:
 # Run `make package-build-<name>` first when invoking `package-test-<name>` on its own.
 package-test-%:
 	@echo "==> swift test: $*"
+ifeq ($(SHARED_PACKAGE_BUILD),1)
+	python3 Scripts/ci/package-workspace.py test $*
+else
 	cd Packages/$* && swift test --skip-build
+endif
 
 # One `$(MAKE) <step>` line per step of the lane.
 define newline
@@ -166,6 +183,8 @@ ifneq ($(words $(laned_tooling)),1)
 endif
 
 test-packages-tooling:
+	bash Scripts/check-source-boundaries.sh --self-test
+	bash Scripts/check-source-boundaries.sh
 	$(MAKE) test-f2-tooling
 	python3 Scripts/test-preview-webview-layering.py
 	python3 Scripts/test-run-test-lanes.py
@@ -175,8 +194,9 @@ test-packages-tooling:
 
 # Needs `make generate` first when run on its own (see test-packages).
 test-packages-sandbox:
-	Scripts/check-export-sandbox-root.sh
-	Scripts/check-single-file-save-sandbox.sh
+	python3 -B -m unittest discover -s Scripts/ci/tests -p test_probe_sandbox.py
+	Scripts/check-export-sandbox-root.sh $(SANDBOX_PROBE_ARGS)
+	Scripts/check-single-file-save-sandbox.sh $(SANDBOX_PROBE_ARGS)
 
 # XCODE_TEST_TARGETS="PlainsongTests" (space-separated bundle names) runs a subset.
 test-hosted: generate

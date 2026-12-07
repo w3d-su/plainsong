@@ -1,0 +1,319 @@
+[before-preview]
+large-1mb.md prime 0 1495.38 ms
+large-1mb.md inline 2 15.15 ms
+large-1mb.md inline 3 15.67 ms
+large-1mb.md inline 4 14.79 ms
+large-1mb.md paragraph 5 31.87 ms
+large-1mb.md paragraph 6 30.09 ms
+large-1mb.md paragraph 7 30.99 ms
+
+[before-preview-2]
+large-1mb.md prime 0 1268.83 ms
+large-1mb.md inline 2 15.15 ms
+large-1mb.md inline 3 13.10 ms
+large-1mb.md inline 4 12.80 ms
+large-1mb.md paragraph 5 29.05 ms
+large-1mb.md paragraph 6 26.15 ms
+large-1mb.md paragraph 7 26.59 ms
+
+[after-preview]
+large-1mb.md prime 0 1300.85 ms
+large-1mb.md inline 2 19.28 ms
+large-1mb.md inline 3 15.48 ms
+large-1mb.md inline 4 15.00 ms
+large-1mb.md paragraph 5 27.17 ms
+large-1mb.md paragraph 6 25.36 ms
+large-1mb.md paragraph 7 27.78 ms
+
+[after-preview-2]
+large-1mb.md prime 0 1232.22 ms
+large-1mb.md inline 2 24.63 ms
+large-1mb.md inline 3 15.15 ms
+large-1mb.md inline 4 14.13 ms
+large-1mb.md paragraph 5 42.84 ms
+large-1mb.md paragraph 6 35.16 ms
+large-1mb.md paragraph 7 28.64 ms
+
+[before-paste]
+1280x720 1 11.06 ms
+1280x720 2 9.52 ms
+1280x720 3 10.71 ms
+1280x720 4 9.05 ms
+1280x720 5 10.62 ms
+2560x1440 1 39.85 ms
+2560x1440 2 42.95 ms
+2560x1440 3 40.28 ms
+2560x1440 4 40.26 ms
+2560x1440 5 37.94 ms
+3840x2160 1 90.61 ms
+3840x2160 2 97.79 ms
+3840x2160 3 125.06 ms
+3840x2160 4 108.96 ms
+3840x2160 5 117.24 ms
+
+[after-paste]
+1280x720 1 0.24 ms
+1280x720 2 0.22 ms
+1280x720 3 0.24 ms
+1280x720 4 0.70 ms
+1280x720 5 0.24 ms
+2560x1440 1 0.21 ms
+2560x1440 2 0.25 ms
+2560x1440 3 0.19 ms
+2560x1440 4 0.25 ms
+2560x1440 5 0.22 ms
+3840x2160 1 0.43 ms
+3840x2160 2 0.32 ms
+3840x2160 3 0.26 ms
+3840x2160 4 0.33 ms
+3840x2160 5 0.22 ms
+
+[paired-old]
+meeting-notes.md 1 5.21 ms
+meeting-notes.md 2 6.93 ms
+meeting-notes.md 3 3.38 ms
+meeting-notes.md 4 2.99 ms
+meeting-notes.md 5 4.71 ms
+meeting-notes.md 6 2.96 ms
+meeting-notes.md 7 2.84 ms
+perf-100kb.md 1 8.26 ms
+perf-100kb.md 2 5.07 ms
+perf-100kb.md 3 3.98 ms
+perf-100kb.md 4 4.05 ms
+perf-100kb.md 5 4.84 ms
+perf-100kb.md 6 5.57 ms
+perf-100kb.md 7 5.59 ms
+large-1mb.md 1 24.44 ms
+large-1mb.md 2 87.50 ms
+large-1mb.md 3 27.87 ms
+large-1mb.md 4 51.01 ms
+large-1mb.md 5 40.44 ms
+large-1mb.md 6 110.86 ms
+large-1mb.md 7 14.40 ms
+10MiB.md 1 239.84 ms
+10MiB.md 2 180.00 ms
+10MiB.md 3 196.90 ms
+10MiB.md 4 165.03 ms
+10MiB.md 5 215.72 ms
+10MiB.md 6 123.03 ms
+10MiB.md 7 111.20 ms
+
+[paired-new]
+meeting-notes.md 1 2.93 ms
+meeting-notes.md 2 2.57 ms
+meeting-notes.md 3 5.77 ms
+meeting-notes.md 4 3.83 ms
+meeting-notes.md 5 180.14 ms
+meeting-notes.md 6 7.25 ms
+meeting-notes.md 7 11.73 ms
+perf-100kb.md 1 38.76 ms
+perf-100kb.md 2 4.19 ms
+perf-100kb.md 3 4.34 ms
+perf-100kb.md 4 3.03 ms
+perf-100kb.md 5 2.97 ms
+perf-100kb.md 6 3.72 ms
+perf-100kb.md 7 3.15 ms
+large-1mb.md 1 7.59 ms
+large-1mb.md 2 9.26 ms
+large-1mb.md 3 9.90 ms
+large-1mb.md 4 10.03 ms
+large-1mb.md 5 9.06 ms
+large-1mb.md 6 7.07 ms
+large-1mb.md 7 9.96 ms
+10MiB.md 1 55.94 ms
+10MiB.md 2 72.25 ms
+10MiB.md 3 70.27 ms
+10MiB.md 4 75.83 ms
+10MiB.md 5 89.93 ms
+10MiB.md 6 70.50 ms
+10MiB.md 7 66.81 ms
+
+[reverse-new]
+meeting-notes.md 1 3.24 ms
+meeting-notes.md 2 3.92 ms
+meeting-notes.md 3 4.96 ms
+meeting-notes.md 4 4.68 ms
+meeting-notes.md 5 4.93 ms
+meeting-notes.md 6 5.81 ms
+meeting-notes.md 7 5.03 ms
+perf-100kb.md 1 3.39 ms
+perf-100kb.md 2 7.13 ms
+perf-100kb.md 3 5.92 ms
+perf-100kb.md 4 6.70 ms
+perf-100kb.md 5 4.19 ms
+perf-100kb.md 6 14.36 ms
+perf-100kb.md 7 12.68 ms
+large-1mb.md 1 10.77 ms
+large-1mb.md 2 12.35 ms
+large-1mb.md 3 13.69 ms
+large-1mb.md 4 49.86 ms
+large-1mb.md 5 30.58 ms
+large-1mb.md 6 27.73 ms
+large-1mb.md 7 18.79 ms
+10MiB.md 1 71.41 ms
+10MiB.md 2 61.20 ms
+10MiB.md 3 52.40 ms
+10MiB.md 4 53.08 ms
+10MiB.md 5 68.20 ms
+10MiB.md 6 63.62 ms
+10MiB.md 7 73.64 ms
+
+[reverse-old]
+meeting-notes.md 1 3.04 ms
+meeting-notes.md 2 3.24 ms
+meeting-notes.md 3 5.80 ms
+meeting-notes.md 4 8.00 ms
+meeting-notes.md 5 6.92 ms
+meeting-notes.md 6 4.01 ms
+meeting-notes.md 7 7.09 ms
+perf-100kb.md 1 3.89 ms
+perf-100kb.md 2 3.96 ms
+perf-100kb.md 3 3.64 ms
+perf-100kb.md 4 3.97 ms
+perf-100kb.md 5 5.00 ms
+perf-100kb.md 6 3.93 ms
+perf-100kb.md 7 4.44 ms
+large-1mb.md 1 16.52 ms
+large-1mb.md 2 17.96 ms
+large-1mb.md 3 16.26 ms
+large-1mb.md 4 17.40 ms
+large-1mb.md 5 15.02 ms
+large-1mb.md 6 20.24 ms
+large-1mb.md 7 24.72 ms
+10MiB.md 1 150.59 ms
+10MiB.md 2 142.52 ms
+10MiB.md 3 160.00 ms
+10MiB.md 4 154.82 ms
+10MiB.md 5 108.81 ms
+10MiB.md 6 98.89 ms
+10MiB.md 7 112.45 ms
+
+[before-scan]
+all=0 entries=818 233.35 ms
+all=1 entries=4836 1489.97 ms
+all=1 entries=4836 6480.04 ms
+all=0 entries=818 809.66 ms
+all=0 entries=818 1920.84 ms
+all=1 entries=4836 2084.10 ms
+all=1 entries=4836 1392.75 ms
+all=0 entries=818 226.13 ms
+all=0 entries=818 243.00 ms
+all=1 entries=4836 1592.94 ms
+
+[after-scan]
+all=0 entries=818 235.32 ms
+all=1 entries=4836 1694.09 ms
+all=1 entries=4836 1330.17 ms
+all=0 entries=818 215.03 ms
+all=0 entries=818 214.52 ms
+all=1 entries=4836 1277.70 ms
+all=1 entries=4836 1382.29 ms
+all=0 entries=818 225.96 ms
+all=0 entries=818 233.08 ms
+all=1 entries=4836 1453.89 ms
+
+[before-host]
+IDLE KEYSTROKE idle  100 ms first : n=3 handler 13.25 cpu 11.71 ms, instructions 49.36 M, cycles 27.17 M, 2.06 GHz, trims before 0
+IDLE KEYSTROKE idle  300 ms first : n=3 handler 17.06 cpu 15.88 ms, instructions 50.51 M, cycles 32.78 M, 2.06 GHz, trims before 0
+IDLE KEYSTROKE idle  500 ms first : n=3 handler 4.12 cpu 4.14 ms, instructions 40.34 M, cycles 12.92 M, 3.12 GHz, trims before 3
+IDLE KEYSTROKE idle  700 ms first : n=3 handler 13.09 cpu 11.55 ms, instructions 40.07 M, cycles 23.86 M, 2.06 GHz, trims before 3
+IDLE KEYSTROKE idle  900 ms first : n=3 handler 17.93 cpu 16.22 ms, instructions 51.03 M, cycles 33.49 M, 2.06 GHz, trims before 3
+IDLE KEYSTROKE idle 1200 ms first : n=3 handler 19.40 cpu 17.18 ms, instructions 51.77 M, cycles 34.02 M, 2.06 GHz, trims before 3
+IDLE KEYSTROKE idle 2000 ms first : n=3 handler 18.06 cpu 16.89 ms, instructions 50.46 M, cycles 34.65 M, 2.06 GHz, trims before 3
+IDLE KEYSTROKE idle 4000 ms first : n=3 handler 13.58 cpu 12.97 ms, instructions 41.60 M, cycles 26.79 M, 2.06 GHz, trims before 3
+OPEN PERF 1-english.md open display 38.11 ms first edit 50.05 ms
+OPEN PERF 1-chinese.md open display 42.91 ms first edit 54.65 ms
+OPEN PERF 1-english.md sidebar display 43.60 ms first edit 56.62 ms
+OPEN PERF 1-chinese.md sidebar display 54.06 ms first edit 66.59 ms
+F2 PERF find query zero 1MB median 232.979 ms samples [221.887, 233.347, 232.979] (0 retained, truncated=false)
+F2 PERF find query sparse 1MB median 234.580 ms samples [231.826, 234.580, 238.877] (1 retained, truncated=false)
+F2 PERF find query dense-truncated 1MB median 362.972 ms samples [362.972, 362.159, 372.225] (10000 retained, truncated=true)
+WS4B PERF workspace search 2000 files smart-case median 983.447 ms samples [995.927, 983.447, 977.331]
+
+[verified-host]
+IDLE KEYSTROKE idle  100 ms first : n=3 handler 10.77 cpu 9.81 ms, instructions 40.92 M, cycles 23.17 M, 2.12 GHz, trims before 0
+IDLE KEYSTROKE idle  300 ms first : n=3 handler 13.06 cpu 12.27 ms, instructions 40.27 M, cycles 26.89 M, 2.19 GHz, trims before 0
+IDLE KEYSTROKE idle  500 ms first : n=3 handler 6.17 cpu 6.13 ms, instructions 45.96 M, cycles 19.14 M, 3.06 GHz, trims before 3
+IDLE KEYSTROKE idle  700 ms first : n=3 handler 14.55 cpu 14.09 ms, instructions 39.52 M, cycles 29.08 M, 2.06 GHz, trims before 3
+IDLE KEYSTROKE idle  900 ms first : n=3 handler 14.38 cpu 14.00 ms, instructions 40.22 M, cycles 28.90 M, 2.06 GHz, trims before 3
+IDLE KEYSTROKE idle 1200 ms first : n=3 handler 16.16 cpu 15.13 ms, instructions 40.34 M, cycles 31.24 M, 2.07 GHz, trims before 3
+IDLE KEYSTROKE idle 2000 ms first : n=3 handler 11.04 cpu 10.79 ms, instructions 31.33 M, cycles 22.73 M, 2.07 GHz, trims before 3
+IDLE KEYSTROKE idle 4000 ms first : n=3 handler 18.05 cpu 17.11 ms, instructions 43.01 M, cycles 35.33 M, 2.06 GHz, trims before 3
+OPEN PERF 1-english.md open display 41.26 ms first edit 53.96 ms
+OPEN PERF 1-chinese.md open display 41.54 ms first edit 54.39 ms
+OPEN PERF 1-english.md sidebar display 106.71 ms first edit 122.21 ms
+OPEN PERF 1-chinese.md sidebar display 41.90 ms first edit 54.43 ms
+F2 PERF find query zero 1MB median 169.139 ms samples [168.359, 169.139, 172.702] (0 retained, truncated=false)
+F2 PERF find query sparse 1MB median 181.559 ms samples [181.559, 186.113, 181.451] (1 retained, truncated=false)
+F2 PERF find query dense-truncated 1MB median 303.293 ms samples [307.149, 303.293, 301.813] (10000 retained, truncated=true)
+WS4B PERF workspace search 2000 files smart-case median 684.538 ms samples [563.121, 684.538, 789.870]
+
+[verified-open]
+OPEN PERF 1-english.md open display 46.35 ms first edit 61.29 ms
+OPEN PERF 1-chinese.md open display 73.42 ms first edit 86.53 ms
+OPEN PERF 1-english.md sidebar display 173.75 ms first edit 187.61 ms
+OPEN PERF 1-chinese.md sidebar display 133.91 ms first edit 147.45 ms
+OPEN PERF 1-english.md open display 27.65 ms first edit 39.95 ms
+OPEN PERF 1-chinese.md open display 29.72 ms first edit 41.16 ms
+OPEN PERF 1-english.md sidebar display 40.80 ms first edit 53.67 ms
+OPEN PERF 1-chinese.md sidebar display 55.03 ms first edit 69.37 ms
+OPEN PERF 1-english.md open display 29.60 ms first edit 41.72 ms
+OPEN PERF 1-chinese.md open display 31.88 ms first edit 45.09 ms
+OPEN PERF 1-english.md sidebar display 68.28 ms first edit 81.39 ms
+OPEN PERF 1-chinese.md sidebar display 57.31 ms first edit 72.25 ms
+
+[before-export]
+E9 TYPING html Debug: warm export 2052 ms; rounds 2, with keystrokes during export 2, fenced 2, fence failures 0, untouched violations 0; load 16.89-19.43
+E9 TYPING html Debug event-to-update during export: n=24 median 7.407 p95 20.608 max 22.025 >=16ms 8.3%
+E9 TYPING html Debug busy slices, warm export: windows 2 (4103 ms) slices 532 max 65.3 >=16 5 >=50 2 >=100 0 busy 374 ms cpu 297 ms longest 65.3/61.7@1102 52.9/33.0@0 39.7/26.8@0 32.9/31.5@1108 17.2/13.5@2006
+E9 TYPING html Debug G0 PASS; G1 FAIL; G2 FAIL
+E9 TYPING pdf Debug: warm export 33515 ms; rounds 2, with keystrokes during export 2, fenced 2, fence failures 0, untouched violations 0; load 21.41-274.15
+E9 TYPING pdf Debug event-to-update during export: n=691 median 9.511 p95 19.479 max 198.828 >=16ms 9.8%
+E9 TYPING pdf Debug busy slices, warm export: windows 2 (67031 ms) slices 2699 max 152.4 >=16 40 >=50 6 >=100 2 busy 2718 ms cpu 2160 ms longest 152.4/56.4@0 111.6/103.4@3140 95.5/94.5@3231 78.3/73.3@1452 65.9/32.5@42504
+E9 TYPING pdf Debug G0 PASS; G1 FAIL; G2 FAIL
+
+[verified-export]
+E9 TYPING html Debug: warm export 1978 ms; rounds 2, with keystrokes during export 2, fenced 2, fence failures 0, untouched violations 0; load 18.48-21.16
+E9 TYPING html Debug event-to-update during export: n=25 median 6.934 p95 16.171 max 41.429 >=16ms 8.0%
+E9 TYPING html Debug busy slices, warm export: windows 2 (3955 ms) slices 403 max 73.4 >=16 4 >=50 2 >=100 0 busy 350 ms cpu 281 ms longest 73.4/70.4@1180 55.2/35.6@0 41.0/36.9@1191 38.3/27.8@0 15.1/11.8@1982
+E9 TYPING html Debug G0 PASS; G1 FAIL; G2 FAIL
+E9 TYPING pdf Debug: warm export 21157 ms; rounds 2, with keystrokes during export 2, fenced 2, fence failures 0, untouched violations 0; load 10.20-10.87
+E9 TYPING pdf Debug event-to-update during export: n=216 median 7.715 p95 17.678 max 24.817 >=16ms 10.2%
+E9 TYPING pdf Debug busy slices, warm export: windows 2 (42313 ms) slices 1621 max 145.5 >=16 32 >=50 4 >=100 1 busy 2090 ms cpu 1654 ms longest 145.5/52.7@0 83.7/76.0@1603 80.6/74.4@1199 65.4/30.0@0 30.9/16.3@5291
+E9 TYPING pdf Debug G0 PASS; G1 FAIL; G2 FAIL
+
+[ios-base-run]
+PROBE_ROW bytes=262144 matches=2 rep=1 total=19.55 apply=8.56 captures=0.05 captureCount=2 capture1=0.04 plan=0.02 slice=0.13 source=0.54 rescan=10.92 verify=0.01 applyGuard=1.61 layoutAfter=1.59
+PROBE_ROW bytes=262144 matches=2 rep=2 total=20.19 apply=9.30 captures=0.04 captureCount=2 capture1=0.03 plan=0.02 slice=0.10 source=0.11 rescan=10.66 verify=0.01 applyGuard=1.56 layoutAfter=1.93
+PROBE_ROW bytes=262144 matches=1000 rep=1 total=22.37 apply=9.22 captures=0.05 captureCount=2 capture1=0.03 plan=0.50 slice=0.70 source=0.79 rescan=10.86 verify=0.03 applyGuard=1.62 layoutAfter=2.08
+PROBE_ROW bytes=262144 matches=1000 rep=2 total=21.99 apply=9.04 captures=0.04 captureCount=2 capture1=0.02 plan=0.54 slice=0.95 source=0.95 rescan=10.79 verify=0.01 applyGuard=1.60 layoutAfter=1.71
+PROBE_ROW bytes=1048576 matches=2 rep=1 total=74.47 apply=23.15 captures=0.04 captureCount=2 capture1=0.04 plan=0.02 slice=0.30 source=0.39 rescan=43.39 verify=0.08 applyGuard=6.31 layoutAfter=2.00
+PROBE_ROW bytes=1048576 matches=2 rep=2 total=68.07 apply=23.95 captures=0.04 captureCount=2 capture1=0.05 plan=0.04 slice=0.69 source=0.46 rescan=51.92 verify=0.07 applyGuard=6.44 layoutAfter=1.99
+PROBE_ROW bytes=1048576 matches=1000 rep=1 total=76.67 apply=25.90 captures=0.06 captureCount=2 capture1=0.02 plan=0.53 slice=1.29 source=1.11 rescan=71.85 verify=0.04 applyGuard=6.34 layoutAfter=2.08
+PROBE_ROW bytes=1048576 matches=1000 rep=2 total=77.45 apply=24.67 captures=0.05 captureCount=2 capture1=0.03 plan=0.58 slice=1.65 source=1.32 rescan=46.20 verify=0.03 applyGuard=6.30 layoutAfter=1.85
+PROBE_ROW bytes=1048576 matches=10000 rep=1 total=86.56 apply=25.19 captures=0.04 captureCount=2 capture1=0.04 plan=4.56 slice=6.18 source=5.84 rescan=43.42 verify=0.04 applyGuard=6.24 layoutAfter=2.01
+PROBE_ROW bytes=1048576 matches=10000 rep=2 total=81.74 apply=23.31 captures=0.05 captureCount=2 capture1=0.04 plan=4.51 slice=5.55 source=5.88 rescan=42.86 verify=0.07 applyGuard=6.24 layoutAfter=1.98
+PROBE_ROW bytes=4194304 matches=2 rep=1 total=254.69 apply=79.59 captures=0.05 captureCount=2 capture1=0.01 plan=0.02 slice=1.13 source=2.05 rescan=170.81 verify=0.33 applyGuard=24.65 layoutAfter=1.94
+PROBE_ROW bytes=4194304 matches=2 rep=2 total=263.93 apply=93.28 captures=0.04 captureCount=2 capture1=0.03 plan=0.02 slice=0.95 source=1.29 rescan=169.42 verify=0.25 applyGuard=24.47 layoutAfter=25.32
+PROBE_ROW bytes=4194304 matches=1000 rep=1 total=263.75 apply=85.66 captures=0.04 captureCount=2 capture1=0.01 plan=0.48 slice=5.87 source=3.15 rescan=169.66 verify=0.43 applyGuard=24.86 layoutAfter=2.87
+PROBE_ROW bytes=4194304 matches=1000 rep=2 total=256.45 apply=81.81 captures=0.16 captureCount=2 capture1=0.03 plan=0.55 slice=6.17 source=3.39 rescan=169.84 verify=0.28 applyGuard=24.87 layoutAfter=1.86
+PROBE_ROW bytes=4194304 matches=10000 rep=1 total=272.91 apply=82.05 captures=0.06 captureCount=2 capture1=0.03 plan=4.45 slice=7.55 source=7.23 rescan=173.94 verify=0.13 applyGuard=25.21 layoutAfter=1.99
+PROBE_ROW bytes=4194304 matches=10000 rep=2 total=265.25 apply=80.00 captures=0.05 captureCount=2 capture1=0.03 plan=4.46 slice=7.85 source=6.75 rescan=166.63 verify=0.36 applyGuard=24.03 layoutAfter=1.89
+
+[verified-ios]
+PROBE_ROW bytes=262144 matches=2 rep=1 total=6.91 apply=5.22 captures=0.04 captureCount=2 capture1=0.01 plan=0.02 slice=0.10 source=0.11 rescan=1.49 verify=0.01 applyGuard=2.13 layoutAfter=1.93
+PROBE_ROW bytes=262144 matches=2 rep=2 total=6.76 apply=5.22 captures=0.02 captureCount=2 capture1=0.03 plan=0.02 slice=0.09 source=0.16 rescan=1.24 verify=0.02 applyGuard=1.56 layoutAfter=1.83
+PROBE_ROW bytes=262144 matches=1000 rep=1 total=8.40 apply=5.22 captures=0.03 captureCount=2 capture1=0.01 plan=0.56 slice=0.69 source=0.66 rescan=1.27 verify=0.01 applyGuard=1.57 layoutAfter=1.65
+PROBE_ROW bytes=262144 matches=1000 rep=2 total=8.15 apply=4.98 captures=0.03 captureCount=2 capture1=0.02 plan=0.55 slice=0.74 source=0.70 rescan=1.25 verify=0.01 applyGuard=1.56 layoutAfter=1.56
+PROBE_ROW bytes=1048576 matches=2 rep=1 total=14.38 apply=8.64 captures=0.04 captureCount=2 capture1=0.01 plan=0.02 slice=0.31 source=0.36 rescan=4.95 verify=0.04 applyGuard=6.16 layoutAfter=1.64
+PROBE_ROW bytes=1048576 matches=2 rep=2 total=13.77 apply=8.01 captures=0.04 captureCount=2 capture1=0.03 plan=0.02 slice=0.34 source=0.43 rescan=4.97 verify=0.03 applyGuard=6.21 layoutAfter=1.53
+PROBE_ROW bytes=1048576 matches=1000 rep=1 total=17.49 apply=9.37 captures=0.05 captureCount=2 capture1=0.04 plan=0.67 slice=1.29 source=1.05 rescan=4.89 verify=0.03 applyGuard=6.40 layoutAfter=1.88
+PROBE_ROW bytes=1048576 matches=1000 rep=2 total=17.78 apply=9.25 captures=0.04 captureCount=2 capture1=0.03 plan=0.69 slice=1.33 source=1.14 rescan=4.88 verify=0.03 applyGuard=6.29 layoutAfter=1.64
+PROBE_ROW bytes=1048576 matches=10000 rep=1 total=31.93 apply=8.53 captures=0.05 captureCount=2 capture1=0.03 plan=5.17 slice=6.04 source=6.40 rescan=5.02 verify=0.03 applyGuard=6.30 layoutAfter=1.61
+PROBE_ROW bytes=1048576 matches=10000 rep=2 total=32.37 apply=8.58 captures=0.04 captureCount=2 capture1=0.01 plan=5.25 slice=5.68 source=6.25 rescan=7.41 verify=0.09 applyGuard=6.24 layoutAfter=1.59
+PROBE_ROW bytes=4194304 matches=2 rep=1 total=44.80 apply=22.34 captures=0.05 captureCount=2 capture1=0.04 plan=0.03 slice=0.84 source=1.16 rescan=19.48 verify=0.52 applyGuard=24.86 layoutAfter=2.21
+PROBE_ROW bytes=4194304 matches=2 rep=2 total=46.21 apply=22.54 captures=0.04 captureCount=2 capture1=0.03 plan=0.02 slice=0.91 source=1.25 rescan=19.50 verify=0.45 applyGuard=24.68 layoutAfter=1.98
+PROBE_ROW bytes=4194304 matches=1000 rep=1 total=62.18 apply=29.31 captures=0.05 captureCount=2 capture1=0.03 plan=0.61 slice=7.87 source=4.88 rescan=19.90 verify=0.49 applyGuard=25.27 layoutAfter=2.42
+PROBE_ROW bytes=4194304 matches=1000 rep=2 total=57.96 apply=28.19 captures=0.05 captureCount=2 capture1=0.04 plan=0.69 slice=5.63 source=3.44 rescan=20.04 verify=0.32 applyGuard=25.61 layoutAfter=2.27
+PROBE_ROW bytes=4194304 matches=10000 rep=1 total=77.58 apply=29.18 captures=0.05 captureCount=2 capture1=0.01 plan=7.19 slice=11.82 source=7.74 rescan=20.77 verify=0.80 applyGuard=32.85 layoutAfter=2.75
+PROBE_ROW bytes=4194304 matches=10000 rep=2 total=67.56 apply=26.65 captures=0.05 captureCount=2 capture1=0.02 plan=5.43 slice=11.62 source=10.86 rescan=21.24 verify=0.16 applyGuard=25.27 layoutAfter=1.98

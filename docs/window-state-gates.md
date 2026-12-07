@@ -1,5 +1,7 @@
 # Window-Scoped State and Native Window Tabs — Gate Specification
 
+[WindowStatePartitionAppTests](../AppTests/WindowStatePartitionAppTests.swift) checks the current property ownership inventory.
+
 > **Status: Windows PRs B1 (#223), B2 (#224), and C (#230) implement §10's B and C rows.**
 > D1-0 (#236) records WD1, WD2, WD3, WD6 (LRU only), WD7, and WD8,
 > and splits D1 into D1a, D1b, and D1c. D1a implements W11 bullet 3: installed
@@ -26,7 +28,7 @@ Created 2026-10-01 against `origin/main` at `e95ac36` (#132, Export PR E2, which
 export's ownership check to leaf-path inspection while keeping the Save Copy and mutation
 inventories). Windows PR B1 re-verified every `path:line` citation against `282a798`. Moved,
 relocated, and changed ones now cite the B1 head, where `AppState`'s storage is split
-(§3.2); the rest were unchanged. References: `agent.md` §4, §5, §6.4, §12, §13,
+(§3.2); the rest were unchanged. References: `project-reference.md` §4, §5, §6.4, §12, §13,
 §16, §17; the 2026-06-15 Decision Log row "Defer independent multi-window document state"
 (`docs/decision-log.md:51`); `docs/editor-find-gates.md` F7 (dual-window note at
 `docs/editor-find-gates.md:789-794`); `docs/editor-replace-gates.md` §5.1 (key-window-only
@@ -36,7 +38,7 @@ delivery); `docs/export-gates.md` D5 (ownership inventory).
 
 `PlainsongApp` injects one AppState into every WindowGroup window
 (`App/PlainsongApp.swift:26`, `:43-45`); B1's `AppState` documents that every window shares
-it (`App/AppState.swift:9-12`). Windows mirror one document/root/Find/search/LRU (`agent.md` §5).
+it (`App/AppState.swift:9-12`). Windows mirror one document/root/Find/search/LRU (`project-reference.md` §5).
 New Window is removed (`App/PlainsongCommands.swift:21`); other creation paths remain (W0).
 
 | ID | Goal |
@@ -381,7 +383,7 @@ is left behind.
 
 ### 5.3 ⌘N versus New Window (WD3)
 
-`agent.md` §6.4 binds ⌘N to New File. A stock `WindowGroup` binds ⌘N to File › New Window,
+`project-reference.md` §6.4 binds ⌘N to New File. A stock `WindowGroup` binds ⌘N to File › New Window,
 which Plainsong removed by replacing `.newItem` (`App/PlainsongCommands.swift:21-25`).
 
 | Option | For | Against |
@@ -542,7 +544,7 @@ need one cross-window owner.
   (`Packages/PreviewKit/Sources/PreviewKit/PreviewController.swift:262-266`), so a torn-down
   preview cannot deliver a checkbox toggle. Render IDs restart per controller
   (`Packages/PreviewKit/Sources/PreviewKit/PreviewController.swift:45`). That is safe
-  because `checkboxToggled` requires the controller's latest render ID (`agent.md` §7.3).
+  because `checkboxToggled` requires the controller's latest render ID (`project-reference.md` §7.3).
 
 ### 7.3 Restated §12 memory budget (proposal)
 
@@ -625,7 +627,7 @@ Find, and Export F/G's File commands and Print (`docs/export-gates.md:879-880`).
 | **B2 — registry enumeration** | Migrate all session consumers under I2, with explicit list extras and operation filters. Preserve one-window behavior; prove no missed direct reads by grep. | W1 enumerator/grep; W3 registry fixtures | **Yes**: ownership, pruning, fences |
 | **C — independent state/routing, creation guarded** | Per-window state; deduplicated menus; remove singleton, retargeting every window-scoped `currentDocument` read that B2 left on the shared window to its operation's `WindowState` (I2); route hot key and all Find hooks, including Escape. Disallow native tabs until F. Record W0 hosted probes; the remaining owner smoke belongs to D2. Disable or route **every** W0-bullet-1 path to the existing window, including system menus and onOpenURL scene creation. Any unavoidable second WindowState fails closed on **any** file/root open until D2. Hosted test fixtures may bypass only creation guards. | W0 external-open + creation-guard/close probes; W2 façade probes (partial; mounted-window bullets 1–3 close in D2); W3/W5 hosted bullets; W2 bullet 5 I2 `currentDocument` grep | **Yes**: cross-window authority |
 | **D1-0 — decisions** | Record WD1, WD2, WD3, WD6's LRU half, WD7, and WD8 (§9.1), and split the old D1 row into D1a, D1b, and D1c. No code and no checked box. | None | No |
-| **D1a — installed LRU capacity** | Add `installedURLs` to `WorkspaceSessionLRUPolicy` access and trim (W11 bullet 3, §7.1). Installed documents, derived from today's installation protection plus every connected window's shown session, do not count toward the limit of 8 and cannot be evicted. Other `protectedURLs` still count. A failed or fenced eviction still retains an over-limit cache (`agent.md` §5). `testZZZMemoryWithEightWarmSessionsAndTwoLiveWebViewsStaysUnderBudget` still passes. No user window creation; `WindowOpenAdmission` and disallowed tabbing stay as C left them. | W11 bullet 3 | **Yes**: eviction can drop session text |
+| **D1a — installed LRU capacity** | Add `installedURLs` to `WorkspaceSessionLRUPolicy` access and trim (W11 bullet 3, §7.1). Installed documents, derived from today's installation protection plus every connected window's shown session, do not count toward the limit of 8 and cannot be evicted. Other `protectedURLs` still count. A failed or fenced eviction still retains an over-limit cache (`project-reference.md` §5). `testZZZMemoryWithEightWarmSessionsAndTwoLiveWebViewsStaysUnderBudget` still passes. No user window creation; `WindowOpenAdmission` and disallowed tabbing stay as C left them. | W11 bullet 3 | **Yes**: eviction can drop session text |
 | **D1b — root-scoped release** | Replace the global sweep in `clearClosedWorkspaceState`. Do not call `cancelWorkspaceSessionTasks(excluding:)`, the `removeEditorDocumentBindingRegistration` loop, `registry.removeAllWarmSessions()`, the reset to a new LRU policy, or the global `retainMetadataOnlyForRetiredEditorSessions` prune unchanged. The release set is the registry sessions whose retained authority or installed membership belongs to this root, minus any session any window still shows or installs. The closing window's own document and live installations join the preflight and the release set wherever they live. Preflight every session belonging to the closing root, including preserved sessions: another root's fenced, quarantined, or conflicted session must not block this release, while the global transaction and store-load fences still do. Filter `firstUnretirableExternalConflict` to this root. Remove only that set's cache and LRU entries, preserving everyone else's recency, and prune metadata only for the retired sessions. Keep fences, bindings, proofs, quarantine, detached URLs, and pending external text and versions of every other session, including other roots and standalone warm sessions. Write the tests first and show each failing on `main`: one named hosted test per W3 bullet 7 item and per W6 bullet 5 item (including a window that shows a file from another root), plus W6 bullets 4 and 6. No user window creation; retain C guards. | W3 bullet 7; W6 bullets 4–6 | **Yes**: retirement and quarantine |
 | **D1c — shared root context** | The registry keeps one `WorkspaceRootContext` per canonical root, reference-counted by windows (WD2 i; iv stays forbidden). Opening a root already open attaches to that context: one security-scope start, one watcher, and one scan per refresh. Each window still owns its whole filtered tree, Show All Files, expansion, selection, reload disposition, and search; only the scan snapshot and generation are shared. A watcher event or a mutation refresh reconciles every window on that root and refreshes each window's active search. Deferred refresh is per root: an R2 watcher event during an R1 namespace transaction stays queued and is serviced on drain, and drain services every queued root. The image-placement count stays per root under the app-wide transaction lock. The last release runs D1b's release; retained authority may keep the scope alive. §4.3 refusals happen before root installation and offer to show the other window (`KeyWindowRouter` focus): an ancestor or descendant root, and a root containing a standalone file installed in another window. Routing a single file inside an open root needs WD1 and WD7 and stays with D2, so W6 bullet 8b stays open. Adopting a warm session into window 2 after window 1 switched away transfers the writer synchronously; window 1's stale installation cannot publish, and a delayed SwiftUI teardown cannot revoke the new writer. The delayed-teardown hosted test drives the editor-binding writer-release and revoked-installation lifecycle through admitted façade fixtures, without mounting a `WorkspaceWindow`. If `App/AppState+Workspace.swift` or another touched file would pass about 400 lines, the first commit is a mechanical split with no behavior change. A typing A/B in `docs/perf/` shows the fan-out adds no per-keystroke work. No user window creation, no `WindowOpenAdmission` change, and tabbing stays disallowed. | W6 bullets 1–3, 7, 8a, and 9; W4 bullets 3–4 | **Yes**: mutation, shared scope, quarantine |
 | **D2 — routing and window lifecycle** | WD1 focus policy, New Window, external-open routing, guarded opens and close lifecycle (WD3/WD7/WD8). Mount two production `WorkspaceWindow`s and complete the independent-document, different-root, and external-banner hosted tests left open by C. Record W0 bullets 1–4 owner smoke on the guarded build before removing C fallback; remove it only after these paths pass. Restoration-record removal stays with E after WD5. After the closing window leaves `.windowDocuments`, call `reconcileSessionPolicyAfterEditorLeaseChange()` and name a test that its shown session no longer keeps the installed exemption (§6.2 step 3). | W0 bullets 1–4 (owner smoke); W2 bullets 1–3; W4 bullets 1–2; W6 bullet 8b; W7 bullets 1–5; W8 | **Yes**: ownership and close retention |
@@ -904,10 +906,10 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
 - [ ] Two windows opened with New Window, real key activation, menus act on the frontmost window, and every selector is scoped to a window. *Named XCUITest.*
 - [ ] VoiceOver reads distinct window titles, and Full Keyboard Access reaches each window's Find chrome. *Owner smoke.*
 - [ ] The existing UI tests use window-scoped queries and still pass. *Named XCUITests.*
-- [ ] Zhuyin composition in window 2 while window 1 holds marked text corrupts neither (`agent.md` §13). *Owner smoke.*
+- [ ] Zhuyin composition in window 2 while window 1 holds marked text corrupts neither (`project-reference.md` §13). *Owner smoke.*
 - Evidence: _open_
 
-## 12. Risks and `agent.md` edits for implementation
+## 12. Implementation risks
 
 ### 12.1 Risks
 

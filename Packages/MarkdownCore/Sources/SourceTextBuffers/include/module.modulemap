@@ -1,0 +1,4 @@
+module SourceTextBuffers {
+    header "SourceTextBuffers.h"
+    export *
+}

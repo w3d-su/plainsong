@@ -5,7 +5,7 @@
 > U-D2 follows from V5 and V4 (unsigned DMG). The owner adopted U-D4, U-D5, U-D6 and
 > U-D7 as proposed on 2026-11-10
 > (`docs/decisions/2026-11-10-auto-update-feed-secret-and-signed-feed.md`). Adding Sparkle is a new Swift dependency, so the
-> implementing PR carries a `docs/decisions/` entry (agent.md §2, §17.7). Sparkle facts
+> implementing PR carries a `docs/decisions/` entry (`project-reference.md` §2, §17.7). Sparkle facts
 > below come from sparkle-project.org documentation (sandboxing, publishing, programmatic
 > setup, customization), fetched 2026-10-29 and re-checked against Sparkle 2.10.0.
 >
@@ -56,7 +56,7 @@
 - Swift package `sparkle-project/Sparkle`, pinned by git revision
   `eef1a539a373c1f1a320624b1130fc5de7b2e100` (tag 2.10.0, at least two weeks old) in
   `project.yml` and linked only by the App target. MarkdownCore, EditorKit, PreviewKit
-  and WorkspaceKit never import it (agent.md §17.3).
+  and WorkspaceKit never import it (`project-reference.md` §17.3).
 - One `SPUStandardUpdaterController`, created only when `PLAINSONG_UPDATES_ENABLED`
   is YES. U1 tests of that path use a fake client and do not start Sparkle. Real
   Sparkle rejects the empty `SUPublicEDKey` and does not check a feed until U2 fills
@@ -105,7 +105,7 @@ Sparkle supports sandboxed apps through its XPC services:
 
 Sparkle installs by terminating the app and relaunching the new one. Termination must go
 through the normal `applicationShouldTerminate` path, so the app-global autosave flush
-(agent.md §4 step 6), recovery stores and window-state quit rules
+(`project-reference.md` §4 step 6), recovery stores and window-state quit rules
 (`docs/window-state-gates.md` §6.3) all run. An update must never bypass a refusal to
 quit, such as a save that cannot complete.
 
@@ -133,7 +133,7 @@ quit, such as a save that cannot complete.
    before pushing the next tag; a feed built earlier lacks that release, the check
    refuses it, and re-running the tag's Release workflow rebuilds it.
 4. `generate_appcast` takes each item's `sparkle:minimumSystemVersion` from the app's
-   `LSMinimumSystemVersion` (14.0, agent.md §1). A tag with a hyphen (`v0.9.0-beta.1`)
+   `LSMinimumSystemVersion` (14.0, `project-reference.md` §1). A tag with a hyphen (`v0.9.0-beta.1`)
    carries `<sparkle:channel>beta</sparkle:channel>` (U-D5), so only users who turned on
    Receive beta updates are offered it.
 5. While `SPARKLE_ED_PRIVATE_KEY` or the app's `SUPublicEDKey` is absent the tag job
@@ -157,7 +157,7 @@ quit, such as a save that cannot complete.
 | PR | Scope | Owner needed? |
 |---|---|---|
 | U1 | Decision entry; Sparkle package; updater controller; menu item; Settings toggles; Info.plist keys and entitlements; release-script re-signing; unit and hosted tests (§5) | No. `SUFeedURL` and `SUPublicEDKey` are empty strings until U2. YES is covered with a fake client, not a live Sparkle check |
-| U2 | `make-appcast.sh`, the feed step in `release.yml`, and the `publish-appcast` workflow (#257). U2b: `SUFeedURL`, `SUPublicEDKey`, `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction` in every build, and `PLAINSONG_UPDATES_ENABLED=YES` in release builds (#258). README update with U3 | Done on 2026-11-10: the owner generated the key pair and added the `SPARKLE_ED_PRIVATE_KEY` secret |
+| U2 | `make-appcast.sh`, the feed step in `release.yml`, and the `publish-appcast` workflow (#257). U2b: `SUFeedURL`, `SUPublicEDKey`, `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction` in every build, and `PLAINSONG_UPDATES_ENABLED=YES` in release builds (#258). The README described in-app updates in #262 | Done on 2026-11-10: the owner generated the key pair and added the `SPARKLE_ED_PRIVATE_KEY` secret |
 | U3 | End-to-end update gate (§5 U-G4–U-G8) against a local test feed, then against the real feed with unsigned builds | **Yes**: the owner runs the real-feed pass on unsigned builds, including a second Mac (§6) |
 
 U1, U2 and U2b are merged (#232, #257, #258). `0.9.0-beta.1` (build 226, `1d8449f8`),
@@ -234,7 +234,8 @@ Two defects came out of the run. Neither is caused by installing an update:
 - While a restored recovery copy of a file that is no longer on disk is shown, Open and
   Open Recent are refused, as for any detached document, but with the wrong reason ("The
   cached editor session for trashme.md no longer matches that file") instead of the
-  missing-file refusal. Update installs are unaffected.
+  missing-file refusal. Update installs are unaffected. #327 fixed it on `main` the same
+  day: the copy now gets the missing-file refusal that a detached document gets.
 
 - [x] **U-G1** Layering: `git grep -n -w Sparkle -- Packages` has no hit; only the App
   target links Sparkle. `Scripts/check-sparkle-layering.sh` runs from `make test-packages`.
@@ -279,7 +280,9 @@ Two defects came out of the run. Neither is caused by installing an update:
   saved or recovered". The app stayed on 9103, the file was unchanged and the editor kept
   the edit. After the folder was writable again, the same staged update saved the file
   and installed 9104. An uncertain Trash result was also refused ("already requires
-  filesystem reconciliation") until Stop Tracking cleared it. The file's editor copy,
+  filesystem reconciliation") until Stop Tracking cleared it. The result was uncertain
+  only because the sandbox refuses to list `~/.Trash`; #329 fixed that on `main`, and
+  `b385eddc` predates it. The file's editor copy,
   edited afterwards, was then persisted as its recovery copy at quit and restored by
   9102 (U-G4).
   Open: the warm-session clause. That recovery copy belonged to the shown document; no
@@ -304,15 +307,15 @@ Two defects came out of the run. Neither is caused by installing an update:
   "Your macOS version is too old" notice, with OK and no install button, and the archive
   was never requested. 9107 on the `beta` channel: "You're up to date!" with Receive beta
   updates off. With it on, 9107 was offered and installed.
-- [ ] **U-G8** Typing latency and app host RSS (agent.md §12) are unchanged with the
+- [ ] **U-G8** Typing latency and app host RSS ([release performance gates](release-performance.md)) are unchanged with the
   updater running. Record the result under `docs/perf/`.
   RSS measured 2026-12-02 (`docs/perf/2026-12-02-updater-typing-memory-ab.md`, 20
   interleaved pairs, updater off and on): host RSS is 2.6 MB higher with the updater
   running (paired median, higher in 19 of 20 pairs; arm medians 156.05 vs 153.45 MB).
   That is a fixed cost, not "unchanged", although 156 MB is 39% of the 400 MB budget.
   Open: whether that cost is accepted. It is the owner's decision; accepting it means a
-  `docs/decisions/` entry and rewording this gate to RSS within §12, with the updater's
-  cost recorded.
+  `docs/decisions/` entry and rewording this gate to host RSS within the release
+  performance memory budget, with the updater's cost recorded.
   Open: the typing half. The run timed only EditorKit's keystroke handler
   (`testTypingLatencyStaysUnderFrameBudget`: a tight `handleProposedChange` loop on a
   windowless `STTextView`, with no run-loop turn), which was unchanged within noise.
@@ -320,7 +323,10 @@ Two defects came out of the run. Neither is caused by installing an update:
   check came at launch, before the typing. To close it: an A/B of the app-backed typing
   test (`AppBackedEditorPerformanceTests/testHostedPublicEditorCurrentRevisionInputAndMarkedTextStayWithinFrameBudget`)
   with an update check in flight while it types, for example from a feed server that
-  holds its response.
+  holds its response. The 2026-12-02 run predates #328; on `main` the updater starts
+  only after the first workspace window attaches (§3.1), so the feed log has to show
+  that every B run requested the feed and that the request was still open during the
+  typing. A B run without that request ran with Sparkle unstarted and does not count.
 - [ ] **U-G9** Clean-machine pass: the owner installs a signed build N on a second Mac,
   publishes N+1, and the update installs with no Gatekeeper prompt.
 
@@ -342,7 +348,7 @@ Two defects came out of the run. Neither is caused by installing an update:
   works for unsigned builds today. It does not meet "auto-update", so it is only a
   fallback if Sparkle is rejected or U-D2 is decided against.
 - **Mac App Store.** The store updates the app, but it needs the Developer Program and
-  App Review, and agent.md §15 puts direct distribution first.
+  App Review, and `project-reference.md` §15 puts direct distribution first.
 - **Homebrew cask.** Useful as an extra channel; it updates only for Homebrew users, and
   only when they run `brew upgrade`.
 - **A custom installer.** It would repeat Sparkle's signature checking and sandbox

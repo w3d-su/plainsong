@@ -12,6 +12,118 @@ import XCTest
 
 @MainActor
 final class AppStateTests: XCTestCase {
+    func testTIFFPasteUsesFirstPageAtItsNativeResolution() async throws {
+        func bitmap(pixels: Int, points: Int, red: UInt8) throws -> NSBitmapImageRep {
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: pixels * 4, bitsPerPixel: 32
+            ))
+            rep.size = NSSize(width: points, height: points)
+            let bytes = try XCTUnwrap(rep.bitmapData)
+            for offset in stride(from: 0, to: rep.bytesPerRow * pixels, by: 4) {
+                bytes[offset] = red
+                bytes[offset + 1] = 0
+                bytes[offset + 2] = 0
+                bytes[offset + 3] = 255
+            }
+            return rep
+        }
+        let retina = try bitmap(pixels: 8, points: 4, red: 255)
+        let standard = try bitmap(pixels: 4, points: 4, red: 0)
+        let root = try makeTemporaryDirectory()
+        let url = root.appendingPathComponent("post.md")
+        try Data("Body".utf8).write(to: url)
+        let session = DocumentSession(text: "Body", url: url, fileKind: .markdown)
+        let state = AppState(shownSession: session)
+        try configureImageAssetWorkspace(state, rootURL: root, currentSession: session)
+        let insert = try XCTUnwrap(state.editorImageAssetInserter)
+        for (first, second) in [(standard, retina), (retina, standard)] {
+            let tiff = try XCTUnwrap(NSBitmapImageRep.tiffRepresentationOfImageReps(in: [first, second]))
+            let transaction = await insert([.tiff(tiff)])
+            let path = try XCTUnwrap(transaction.relativePaths.first)
+            let png = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: root.appendingPathComponent(path))))
+            XCTAssertEqual(png.pixelsWide, first.pixelsWide)
+            XCTAssertEqual(png.pixelsHigh, first.pixelsHigh)
+            let color = try XCTUnwrap(png.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB))
+            XCTAssertEqual(color.redComponent, first === retina ? 1 : 0, accuracy: 0.02)
+            await transaction.discard()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
+        }
+        let fallback = await insert([.tiff(Data([0]), fallbackText: "clipboard text")])
+        XCTAssertEqual(fallback.replacement, "clipboard text")
+        XCTAssertTrue(fallback.relativePaths.isEmpty)
+    }
+
+    func testFailedTIFFPlacementRollsBackPreviouslyCreatedImage() throws {
+        let root = try makeTemporaryDirectory()
+        let document = root.appendingPathComponent("post.md")
+        try Data("Body".utf8).write(to: document)
+        XCTAssertThrowsError(try placeEditorImageAssets(
+            assets: [.data(Data([1]), suggestedFilename: "first.png"), .tiff(Data([0]))],
+            assetFolderRelativePath: "assets", rootURL: root, currentFileURL: document
+        )) { error in
+            XCTAssertTrue(error.localizedDescription.contains("could not be converted to PNG"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("assets/first.png").path))
+    }
+
+    func testTIFFPlacementAppliesLimitToEncodedPNG() throws {
+        let root = try makeTemporaryDirectory()
+        let document = root.appendingPathComponent("post.md")
+        try Data("Body".utf8).write(to: document)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 2048, pixelsHigh: 2048, bitsPerSample: 8, samplesPerPixel: 3,
+            hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 6144, bitsPerPixel: 24
+        ))
+        try arc4random_buf(XCTUnwrap(bitmap.bitmapData), bitmap.bytesPerRow * bitmap.pixelsHigh)
+        let tiff = try XCTUnwrap(bitmap.tiffRepresentation)
+        XCTAssertThrowsError(try placeEditorImageAssets(
+            assets: [.tiff(tiff, fallbackText: "unused")], assetFolderRelativePath: "assets",
+            rootURL: root, currentFileURL: document
+        )) { error in
+            XCTAssertEqual(error as? WorkspaceImageAssetStoreError, .importedImageTooLarge(
+                "image.png", maximumBytes: MarkdownImageAssetPolicy.maximumFileSizeBytes
+            ))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("assets/image.png").path))
+    }
+
+    func testTIFFOnlyPastePreservesPixelsAndPlacesPNG() throws {
+        let root = try makeTemporaryDirectory()
+        let document = root.appendingPathComponent("post.md")
+        try Data("Body".utf8).write(to: document)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 12, bitsPerPixel: 32
+        ))
+        let pixels = try XCTUnwrap(bitmap.bitmapData)
+        for offset in stride(from: 0, to: bitmap.bytesPerRow * bitmap.pixelsHigh, by: 4) {
+            pixels[offset] = 255
+            pixels[offset + 1] = 0
+            pixels[offset + 2] = 0
+            pixels[offset + 3] = 255
+        }
+        let tiff = try XCTUnwrap(bitmap.tiffRepresentation)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.declareTypes([.tiff], owner: nil)
+        XCTAssertTrue(board.setData(tiff, forType: .tiff))
+        let assets = MarkdownSTTextView.imageAssets(from: board)
+        XCTAssertEqual(assets, [.tiff(tiff)])
+        let placement = try placeEditorImageAssets(
+            assets: assets, assetFolderRelativePath: "assets", rootURL: root, currentFileURL: document
+        )
+        let path = try XCTUnwrap(placement.relativePaths.first)
+        XCTAssertEqual(path, "assets/image.png")
+        let png = try Data(contentsOf: root.appendingPathComponent(path))
+        XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+        let decoded = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertEqual(decoded.pixelsWide, 3)
+        XCTAssertEqual(decoded.pixelsHigh, 2)
+        let reference = try XCTUnwrap(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        XCTAssertEqual(png, reference)
+    }
+
     func testEditorPresentationPolicyEnablesLinkFoldingOnlyForWYSIWYG() {
         XCTAssertEqual(
             EditorPresentationPolicy.resolve(usesWYSIWYGPresentation: false),
@@ -3580,6 +3692,40 @@ final class AppStateTests: XCTestCase {
         )
     }
 
+    func testPreparedLargeAutosaveCannotOverwriteANewerEdit() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("post.md").standardizedFileURL
+        let original = String(repeating: "繁體中文", count: 65536)
+        try writeText(original, to: url)
+        let session = DocumentSession(text: original, url: url, fileKind: .markdown)
+        let state = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        session.replaceText(original + " first")
+        let result = await PreparedAutosave.prepare(for: session)
+        let prepared = try XCTUnwrap(result)
+        XCTAssertNotNil(prepared.content(for: session))
+        session.replaceText(original + " latest")
+        XCTAssertNil(prepared.content(for: session))
+        try state.save(session: session, preparedAutosave: prepared)
+        XCTAssertEqual(try Data(contentsOf: url), Data(session.text.utf8))
+        XCTAssertFalse(session.isDirty)
+    }
+
+    func testLargeEditIsPersistedByItsScheduledAutosave() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("post.md").standardizedFileURL
+        let original = String(repeating: "文章", count: 100_000)
+        try writeText(original, to: url)
+        let session = DocumentSession(text: original, url: url, fileKind: .markdown)
+        let state = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        state.replaceDocumentText(original + " scheduled")
+        let scheduled = try XCTUnwrap(state.autosaveTask ?? state.sessionAutosaveTasks[ObjectIdentifier(session)]?.task)
+        await scheduled.value
+        XCTAssertEqual(try Data(contentsOf: url), Data((original + " scheduled").utf8))
+        XCTAssertFalse(session.isDirty)
+    }
+
     func testUnanchoredOrdinarySaveRejectsReplacementInodeWithoutTouchingIt() throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -5320,6 +5466,7 @@ final class AppStateTests: XCTestCase {
                 XCTFail("Expected deterministic durable save")
                 return outcome
             }
+            XCTAssertEqual(actual.sha256Digest, WorkspaceSearchContentFingerprint(text: text).sha256Digest)
             let durable = WorkspaceDurableFileWrite(
                 metadata: actual.metadata,
                 cleanupState: .retained(recoveryLocation)
@@ -5331,6 +5478,11 @@ final class AppStateTests: XCTestCase {
         try appState.save(session: session)
 
         let durable = try XCTUnwrap(durableResult)
+        XCTAssertNil(durable.sha256Digest)
+        XCTAssertEqual(
+            appState.anchoredSessionFileBinding(for: session)?.sha256Digest,
+            WorkspaceSearchContentFingerprint(text: session.text).sha256Digest
+        )
         XCTAssertFalse(session.isDirty)
         XCTAssertEqual(try String(contentsOf: post, encoding: .utf8), "edited A")
         XCTAssertEqual(
@@ -16901,9 +17053,9 @@ final class WorkspaceSearchAppStateTests: XCTestCase {
             snapshot: workspaceSnapshot,
             options: .init(showAllFiles: false)
         )
-        if let fileURL = shownSession.fileURL?.standardizedFileURL {
-            appState.registry.sessionCache[fileURL] = shownSession
+        if let fileURL = shownSession.fileURL {
             let location = try rootAuthority.canonicalizedLocation(forFileURL: fileURL)
+            appState.registry.setWarmSession(shownSession, at: location.fileURL)
             try appState.activateAnchoredFileSession(at: location)
         }
         return Fixture(appState: appState, rootURL: rootURL, snapshot: workspaceSnapshot)

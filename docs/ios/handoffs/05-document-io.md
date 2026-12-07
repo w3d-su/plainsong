@@ -1,5 +1,7 @@
 # 05 — iOS 文件 I/O、自動儲存、衝突與復原
 
+Historical implementation handoff. Section references identify the [project reference](../../../project-reference.md).
+
 ## 任務與智力需求
 
 - **建議：L4 最高階推理，需獨立 review。** 必須處理 UIDocument／File Provider、序列化 writer、舊 save completion、外部更新、背景中斷與 durable recovery；錯誤會造成真實內容遺失，單一 happy-path test 無法驗收。

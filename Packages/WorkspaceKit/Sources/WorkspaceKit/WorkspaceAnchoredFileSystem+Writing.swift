@@ -2,6 +2,29 @@ import Darwin
 import Foundation
 
 extension WorkspaceAnchoredFileSystem {
+    enum WriteSource {
+        case text(String)
+        case bytes(Data)
+        case prepared(WorkspacePreparedMarkdownSave)
+
+        func snapshot() -> (Data, String) {
+            let bytes: Data
+            switch self {
+            case let .text(text): bytes = Data(text.utf8)
+            case let .bytes(data): bytes = data.withUnsafeBytes { Data($0) }
+            case let .prepared(save): return (save.bytes, save.digest)
+            }
+            return (bytes, WorkspaceAnchoredFileSystem.sha256Digest(bytes))
+        }
+
+        func originalContent(matching digest: String) -> OriginalContent {
+            if case let .prepared(save) = self, let previous = save.previous, previous.sha256Digest == digest {
+                return .text(previous)
+            }
+            return .digest(digest)
+        }
+    }
+
     struct TemporaryPreparationError: Error {
         let reason: WorkspaceAnchoredFileSystemError
         let name: String
@@ -101,13 +124,13 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func write(
-        _ data: Data,
+        _ source: WriteSource,
         to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation,
         hooks: Hooks
     ) -> WorkspaceFileWriteOutcome {
         write(
-            data,
+            source,
             to: location,
             expecting: expectation,
             parentExpectation: nil,
@@ -116,7 +139,7 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func write(
-        _ data: Data,
+        _ source: WriteSource,
         to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation,
         parentExpectation: WorkspaceItemMutationExpectation?,
@@ -132,7 +155,7 @@ extension WorkspaceAnchoredFileSystem {
                     try chain.validateNamespace()
                 }
                 return try performWrite(
-                    data,
+                    source,
                     to: location,
                     expectation: expectation,
                     chain: chain,
@@ -147,7 +170,7 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func performStagedWrite(
-        _ data: Data,
+        _ source: WriteSource,
         target: WriteTarget,
         staging: WriteStaging,
         destination: WriteDestination,
@@ -173,7 +196,7 @@ extension WorkspaceAnchoredFileSystem {
         let prepared: PreparedWrite
         do {
             prepared = try prepareTemporaryWrite(
-                data,
+                source,
                 target: target,
                 staging: staging,
                 hooks: hooks
@@ -239,11 +262,11 @@ extension WorkspaceAnchoredFileSystem {
             hooks: hooks
         )
         switch target {
-        case let .existing(descriptor, metadata, _, expectedDigest):
+        case let .existing(descriptor, metadata, _, expectedContent):
             return commitExistingWrite(ExistingWriteContext(
                 originalDescriptor: descriptor,
                 originalMetadata: metadata,
-                expectedDigest: expectedDigest,
+                expectedContent: expectedContent,
                 commit: commit
             ))
         case .missing:
@@ -405,7 +428,11 @@ extension WorkspaceAnchoredFileSystem {
             try validatePreparedContent(context.prepared)
             context.hooks.emit(.postflight)
             let finalMetadata = try finalCommittedMetadata(context: context)
-            return durable(metadata: finalMetadata, cleanupState: .none)
+            return durable(
+                metadata: finalMetadata,
+                cleanupState: .none,
+                sha256Digest: context.prepared.expectedSHA256Digest
+            )
         } catch {
             return rollbackMissingWrite(
                 reason: normalizedError(error),

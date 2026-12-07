@@ -15,7 +15,7 @@ value, and pass/fail result:
 - Date: YYYY-MM-DD
 - Commit: `<sha>`
 - Environment: macOS, Xcode, machine, and Debug or Release
-- Fixture: path, and the agent.md §12 budget when one applies
+- Fixture: path, and the [release performance gates](release-performance.md) budget when one applies
 - Procedure: the command that produced the number
 - Result: measured value, budget, and pass or fail
 

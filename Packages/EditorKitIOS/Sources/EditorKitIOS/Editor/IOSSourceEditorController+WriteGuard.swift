@@ -3,7 +3,7 @@ import UIKit
 
 extension IOSSourceEditorController {
     /// The source as a native UTF-8 string, for anything that leaves the editor
-    /// (agent.md §12). The bridged storage string is the fallback only for text a native
+    /// (project-reference.md §12). The bridged storage string is the fallback only for text a native
     /// string cannot hold exactly (an unpaired surrogate).
     func nativeSourceText() -> String {
         ExactSourceText.nativeCopy(of: textView.textStorage.mutableString) ?? plainText()
@@ -22,7 +22,7 @@ extension IOSSourceEditorController {
     /// changed the buffer when `textViewDidChange` runs. The session is not writable, so
     /// the buffer goes back to the session text instead of the session taking the edit.
     func restoreSessionTextAfterRefusedNativeEdit(_ session: DocumentSession) {
-        guard !ExactSourceFragment.matches(plainText(), session.text) else { return }
+        guard !ExactSourceText.matches(plainText(), session.text) else { return }
         isReconciling = true
         defer { isReconciling = false }
         if textView.markedTextRange != nil {

@@ -6,11 +6,13 @@ import Yams
 extension Frontmatter {
     enum ParseError: Error, CustomStringConvertible {
         case notMapping
+        case unsupportedKey
         case unreadableTokens
 
         var description: String {
             switch self {
             case .notMapping: "Frontmatter must be a YAML mapping."
+            case .unsupportedKey: "Frontmatter mapping keys must be representable as strings."
             case .unreadableTokens: "Could not read YAML tokens while preserving comments."
             }
         }
@@ -25,8 +27,26 @@ extension Frontmatter {
                 root = nil
                 values = [:]
             } else {
-                root = try Yams.compose(yaml: yaml)
-                values = try Frontmatter.mappingValues(from: root?.any)
+                guard let node = try Yams.compose(yaml: yaml), node.mapping != nil else { throw ParseError.notMapping }
+                try Self.validateMappingKeys(in: node)
+                root = node
+                values = try Frontmatter.mappingValues(from: node.any)
+            }
+        }
+
+        private static func validateMappingKeys(in node: Node) throws {
+            switch node {
+            case let .mapping(mapping):
+                for (key, value) in mapping {
+                    guard String.construct(from: key) != nil else { throw ParseError.unsupportedKey }
+                    try validateMappingKeys(in: value)
+                }
+            case let .sequence(sequence):
+                for item in sequence {
+                    try validateMappingKeys(in: item)
+                }
+            case .scalar, .alias:
+                break
             }
         }
     }
