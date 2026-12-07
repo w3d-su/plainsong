@@ -137,47 +137,11 @@ public struct EditorFindSession: Equatable, Sendable {
     }
 
     public func next() -> EditorFindSession {
-        guard !matches.isEmpty else { return self }
-        let nextOrdinal: Int = if let currentOrdinal {
-            currentOrdinal >= matches.count ? 1 : currentOrdinal + 1
-        } else if let resolved = Self.ordinal(
-            nearestTo: caretAnchorUTF16,
-            preferring: .next,
-            in: matches
-        ) {
-            resolved
-        } else {
-            1
-        }
-        return EditorFindSession(
-            retainedMatches: matches,
-            isTruncated: isTruncated,
-            query: query,
-            caretAnchorUTF16: caretAnchorUTF16,
-            preferredOrdinal: nextOrdinal
-        )
+        stepped(by: 1)
     }
 
     public func previous() -> EditorFindSession {
-        guard !matches.isEmpty else { return self }
-        let previousOrdinal: Int = if let currentOrdinal {
-            currentOrdinal <= 1 ? matches.count : currentOrdinal - 1
-        } else if let resolved = Self.ordinal(
-            nearestTo: caretAnchorUTF16,
-            preferring: .previous,
-            in: matches
-        ) {
-            resolved
-        } else {
-            matches.count
-        }
-        return EditorFindSession(
-            retainedMatches: matches,
-            isTruncated: isTruncated,
-            query: query,
-            caretAnchorUTF16: caretAnchorUTF16,
-            preferredOrdinal: previousOrdinal
-        )
+        stepped(by: -1)
     }
 
     /// Applies `steps` wrapped next/previous steps in one operation.
@@ -261,7 +225,7 @@ public struct EditorFindSession: Equatable, Sendable {
         } else if allowUnresolvedCurrent, preferredOrdinal == nil {
             currentOrdinal = nil
         } else if let preferredOrdinal,
-                  retainedMatches.indices.contains(preferredOrdinal - 1)
+                  (1 ... retainedMatches.count).contains(preferredOrdinal)
         {
             currentOrdinal = preferredOrdinal
         } else {

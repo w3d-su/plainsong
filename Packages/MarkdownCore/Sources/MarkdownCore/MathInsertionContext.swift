@@ -44,7 +44,7 @@ enum MathInsertionContext {
 
         if let verdict = blockVerdict(in: text, start: start, end: end) { return verdict }
 
-        let lines = selectedLines(in: text, from: start, end: end)
+        let lines = MarkdownTextEditingSupport.lines(overlapping: selection, in: text)
         if fileKind == .mdx, lines.contains(where: isMDXModuleLine) { return .refused }
         for line in lines {
             if let verdict = inlineVerdict(in: line, selection: selection) { return verdict }
@@ -58,19 +58,6 @@ enum MathInsertionContext {
     private static func nextLine(after line: MarkdownLine, in text: String) -> MarkdownLine? {
         guard line.fullEndLocation > line.endLocation else { return nil }
         return MarkdownTextEditingSupport.line(containing: line.fullEndLocation, in: text)
-    }
-
-    /// Lines the selection overlaps; a selection ending exactly at a line start
-    /// does not include that following line.
-    private static func selectedLines(in text: String, from start: Int, end: Int) -> [MarkdownLine] {
-        let first = MarkdownTextEditingSupport.line(containing: start, in: text)
-        var lines = [first]
-        var cursor = first
-        while cursor.endLocation < end, let next = nextLine(after: cursor, in: text), next.range.location < end {
-            lines.append(next)
-            cursor = next
-        }
-        return lines
     }
 
     private static func isMDXModuleLine(_ line: MarkdownLine) -> Bool {

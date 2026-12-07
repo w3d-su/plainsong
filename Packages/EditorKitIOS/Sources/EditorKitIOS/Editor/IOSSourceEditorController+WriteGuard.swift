@@ -22,7 +22,7 @@ extension IOSSourceEditorController {
     /// changed the buffer when `textViewDidChange` runs. The session is not writable, so
     /// the buffer goes back to the session text instead of the session taking the edit.
     func restoreSessionTextAfterRefusedNativeEdit(_ session: DocumentSession) {
-        guard !ExactSourceFragment.matches(plainText(), session.text) else { return }
+        guard !ExactSourceText.matches(plainText(), session.text) else { return }
         isReconciling = true
         defer { isReconciling = false }
         if textView.markedTextRange != nil {
