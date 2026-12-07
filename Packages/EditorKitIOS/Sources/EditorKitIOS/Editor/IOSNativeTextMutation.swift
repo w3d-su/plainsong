@@ -43,7 +43,7 @@ enum IOSNativeTextMutation {
     private static func apply(
         _ edit: MarkdownEditResult, inverse: MarkdownEditResult, in textView: IOSMarkdownTextView, actionName: String
     ) {
-        guard IOSTextRanges.contains(edit.replacementRange, length: textView.textStorage.length) else { return }
+        guard edit.replacementRange.fits(inUTF16Length: textView.textStorage.length) else { return }
         let undoManager = textView.undoManager
         undoManager?.registerUndo(withTarget: textView) { view in
             MainActor.assumeIsolated {

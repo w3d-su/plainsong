@@ -68,6 +68,12 @@ final class FrontmatterDetectorParityTests: XCTestCase {
             }
 
             XCTAssertEqual(frontmatter?.format, testCase.format, testCase.name)
+            XCTAssertEqual(Frontmatter.bodyStart(in: text)?.utf16Offset, frontmatter?.range.length, testCase.name)
+            XCTAssertEqual(Frontmatter.parse(Frontmatter.determiningPrefix(of: text)), Frontmatter.parse(text),
+                           testCase.name)
+            if let content = testCase.content {
+                XCTAssertEqual(Frontmatter.parse(text).block?.rawYAML, content, testCase.name)
+            }
             XCTAssertEqual(frontmatter?.range, MarkdownFenceScanner.frontmatterRange(in: text), testCase.name)
             XCTAssertEqual(
                 frontmatter.map { (text as NSString).substring(with: $0.contentRange) },

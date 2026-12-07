@@ -1,5 +1,4 @@
 import AppKit
-import MarkdownCore
 import SwiftUI
 
 /// Owned AppKit query field for in-document find (not SwiftUI `FocusState`).
@@ -88,12 +87,11 @@ struct EditorFindQueryField: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextFieldDelegate {
+    final class Coordinator: SourceTextFieldCoordinator {
         /// 180 × 16 ms ≈ 3 s, matching the workspace-search focus loop's mount-race budget.
         private static let maximumAttempts = 180
         private static let retryIntervalNanoseconds: UInt64 = 16_000_000
 
-        var text: Binding<String>
         var readFocusSnapshot: () -> EditorFindUIState.FocusSnapshot
         var markFocusApplied: (UInt64) -> Void
         var markSelectAllApplied: (UInt64) -> Void
@@ -113,12 +111,12 @@ struct EditorFindQueryField: NSViewRepresentable {
             onSubmit: @escaping () -> Void,
             onEscape: @escaping () -> Void
         ) {
-            self.text = text
             self.readFocusSnapshot = readFocusSnapshot
             self.markFocusApplied = markFocusApplied
             self.markSelectAllApplied = markSelectAllApplied
             self.onSubmit = onSubmit
             self.onEscape = onEscape
+            super.init(text: text)
         }
 
         deinit {
@@ -137,7 +135,7 @@ struct EditorFindQueryField: NSViewRepresentable {
             focusTaskRequestID = requestID
             focusTask = Task { @MainActor [weak self] in
                 await self?.runFocusAttempt(requestID: requestID)
-                if let self, focusTaskRequestID == requestID {
+                if !Task.isCancelled, let self, focusTaskRequestID == requestID {
                     focusTask = nil
                     focusTaskRequestID = nil
                 }
@@ -221,45 +219,16 @@ struct EditorFindQueryField: NSViewRepresentable {
             field: NSTextField
         ) {
             let requestID = snapshot.selectAllRequestID
-            guard requestID > 0, requestID > snapshot.selectAllAppliedID else { return }
+            guard requestID > 0, requestID > snapshot.selectAllAppliedID, let editor = field.currentEditor() else {
+                return
+            }
+            editor.selectAll(nil)
             markSelectAllApplied(requestID)
-            field.currentEditor()?.selectAll(nil)
         }
 
         private func isFirstResponder(_ field: NSTextField, in window: NSWindow) -> Bool {
-            window.firstResponder === field || window.firstResponder === field.currentEditor()
-        }
-
-        /// Never overwrites the field while IME marked text is active (Zhuyin/Pinyin).
-        /// Composition is read live from the field editor: a stored flag stayed set when a
-        /// composition ended without a text-change notification, and the field then ignored
-        /// every later binding update.
-        func applyExternalText(_ newText: String, to field: NSTextField) {
-            guard !Self.hasMarkedText(field) else { return }
-            if !ExactSourceText.matches(field.stringValue, newText) {
-                field.stringValue = newText
-            }
-        }
-
-        func controlTextDidChange(_ obj: Notification) {
-            guard let field = obj.object as? NSTextField, !Self.hasMarkedText(field) else { return }
-            publish(field.stringValue)
-        }
-
-        func controlTextDidEndEditing(_ obj: Notification) {
-            guard let field = obj.object as? NSTextField else { return }
-            publish(field.stringValue)
-        }
-
-        /// Find matches exact source text, so a canonically equivalent query is a new query.
-        private func publish(_ value: String) {
-            if !ExactSourceText.matches(text.wrappedValue, value) {
-                text.wrappedValue = value
-            }
-        }
-
-        private static func hasMarkedText(_ field: NSTextField) -> Bool {
-            (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
+            guard let responder = window.firstResponder else { return false }
+            return responder === field || responder === field.currentEditor()
         }
 
         func control(
@@ -267,14 +236,7 @@ struct EditorFindQueryField: NSViewRepresentable {
             textView: NSTextView,
             doCommandBy commandSelector: Selector
         ) -> Bool {
-            if textView.hasMarkedText() {
-                if commandSelector == #selector(NSResponder.insertNewline(_:))
-                    || commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
-                    || commandSelector == #selector(NSResponder.cancelOperation(_:))
-                {
-                    return false
-                }
-            }
+            guard !textView.hasMarkedText() else { return false }
 
             if commandSelector == #selector(NSResponder.insertNewline(_:))
                 || commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
