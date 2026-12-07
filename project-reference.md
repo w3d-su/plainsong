@@ -282,9 +282,10 @@ revision.
   Search) on macOS 27+, a fixed-width sidebar in an `HStack` before
   (R17), then the document column and a right inspector for frontmatter and file details.
   Inspector intent and width are per-window scene state; visibility is derived
-  (`docs/window-state-gates.md` §10.1). The `HStack` shell's window minimum is 780 pt
-  and the macOS 27 split shell's is 841 pt (320 pt sidebar, 0 pt measured chrome, and
-  the 521 pt Split floor). The inspector auto-collapses when the document column cannot fit it.
+  (`docs/window-state-gates.md` §10.1). The window sets no minimum size of its own. The
+  inspector auto-collapses when the document column cannot fit it beside Source (260 pt) and
+  Preview (260 pt, so 521 pt for Split); a narrower column squeezes Source and Preview evenly
+  and clips them (`docs/decisions/2026-12-07-no-window-minimum-size.md`).
 - Open folder: sidebar shows the tree; filter to show only markdown-related files by
   default (`.md`, `.markdown`, `.mdx`), toggle "Show all files". Images shown so they can
   be drag-inserted. In the default mode the scan skips `WorkspaceIgnoredDirectories`

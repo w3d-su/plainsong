@@ -33,12 +33,11 @@ import SwiftUI
             nil
         }
 
+        /// No intrinsic size (NSView's default): the window has no minimum, so a pane
+        /// narrower than a fixed intrinsic width would hold the page wider than the pane and
+        /// crop its leading edge. The pane's frame alone sizes the page.
         override public var isFlipped: Bool {
             true
-        }
-
-        override public var intrinsicContentSize: NSSize {
-            NSSize(width: 320, height: 240)
         }
 
         public func attach(webView: WKWebView) {

@@ -5,9 +5,9 @@ import SwiftUI
 /// document column, and an Xcode-style inspector column.
 ///
 /// Inspector intent and width are scene state. Visibility is derived from the document
-/// column (`docs/window-state-gates.md` §10.1). The `HStack` shell's minimum is 780 pt;
-/// the split shell's is the widest sidebar, the measured chrome, and the Split floor.
-/// The inspector auto-collapses when that column cannot fit it.
+/// column (`docs/window-state-gates.md` §10.1). The window sets no minimum size of its own:
+/// the inspector auto-collapses when the document column cannot fit it beside the Source
+/// and Preview widths, and a column narrower than those squeezes and clips the panes.
 struct WorkspaceWindow: View {
     @SceneStorage("plainsong.inspectorPresented") private var storedInspectorPresented = true
     @SceneStorage("plainsong.inspectorWidth") private var storedInspectorWidth = InspectorLayout.defaultWidth
@@ -82,7 +82,6 @@ private struct WorkspaceWindowContent: View {
             .onChange(of: inspectorIntent) { _, intent in
                 inspectorVisibility.setUserIntent(intent)
             }
-            .frame(minWidth: windowMinimum, minHeight: 420)
             .alert(
                 appState.presentedError?.title ?? "Error",
                 isPresented: errorIsPresented
@@ -103,7 +102,6 @@ private struct WorkspaceWindowContent: View {
                 WindowMetadataAccessor(
                     representedURL: appState.shownSession.fileURL,
                     isDocumentEdited: appState.shownSession.isDirty,
-                    contentMinWidth: windowMinimum,
                     onWindow: { [inspectorVisibility, hostWindow, appState, isSidebarHidden, ownerClaimToken] window in
                         inspectorVisibility.attach(to: window)
                         hostWindow.window = window
@@ -185,8 +183,11 @@ private struct WorkspaceWindowContent: View {
                 && appState.hasOpenDocument
                 && proxy.size.width >= contentMinimum + reserved
             HStack(spacing: 0) {
+                // Clipped: below the panes' own widths (no window minimum), the jump bar,
+                // Find bar, and status bar must not draw over the sidebar or the toolbar.
                 detail
                     .frame(width: max(0, proxy.size.width - (presented ? reserved : 0)))
+                    .clipped()
                 if presented {
                     InspectorColumn(
                         width: $inspectorWidth,
@@ -228,28 +229,15 @@ private struct WorkspaceWindowContent: View {
         }
     }
 
-    /// Matches `shell`: split view only on macOS 27 when the shell is not forced fixed.
-    private var usesSplitShell: Bool {
-        guard shellOverride != .fixed else { return false }
-        if #available(macOS 27.0, *) {
-            return true
-        }
-        return false
-    }
-
-    private var windowMinimum: CGFloat {
-        WorkspaceLayout.windowMinimum(splitShell: usesSplitShell)
-    }
-
     private var isSidebarHidden: Bool {
         columnVisibility == .detailOnly
     }
 
     private var detail: some View {
         VStack(spacing: 0) {
-            ExportHTMLStatusBanner()
+            ExportHTMLStatusBanner().columnRow()
             if appState.workspaceMutationRecoveryBannerPlacement == .global {
-                WorkspaceMutationRecoveryBanner()
+                WorkspaceMutationRecoveryBanner().columnRow()
             }
             GeometryReader { proxy in
                 Group {
