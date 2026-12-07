@@ -1,72 +1,229 @@
+import AppKit
 @testable import EditorKit
 import Foundation
 import STTextView
-import SwiftUI
 import XCTest
 
 /// A preview checkbox click reaches the editor through `EditorCommandProxy.replace` as a
-/// native edit, instead of a whole-source assignment that reset the editor's layout.
+/// native edit, instead of a whole-source assignment that reset the editor's layout. The
+/// editor takes it only for the document and revision it holds, and only while idle.
 @MainActor
 final class EditorCommandProxyReplacementTests: XCTestCase {
     private let source = "- [ ] one\n- [ ] two"
     /// The state character of the second task.
     private let secondState = NSRange(location: 13, length: 1)
 
+    override func tearDown() async throws {
+        EditorFindControllerTestSupport.tearDownWindows()
+    }
+
     func testReplacementIsAnUndoableEditWithTheCaretAfterIt() throws {
-        let editor = makeEditor(selection: NSRange(location: 0, length: 0))
+        let editor = try makeEditor()
         let undoManager = try XCTUnwrap(editor.textView.undoManager)
 
-        XCTAssertTrue(editor.proxy.replace(secondState, with: "x", expecting: " "))
+        XCTAssertTrue(editor.proxy.replace(request(in: editor)))
 
-        XCTAssertEqual(Self.text(in: editor.textView), "- [ ] one\n- [x] two")
+        XCTAssertEqual(viewText(editor), "- [ ] one\n- [x] two")
+        XCTAssertEqual(editor.model.source, "- [ ] one\n- [x] two")
+        XCTAssertEqual(editor.model.revision, 1)
         XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 14, length: 0))
         XCTAssertTrue(undoManager.canUndo)
         undoManager.undo()
-        XCTAssertEqual(Self.text(in: editor.textView), source)
-    }
-
-    func testReplacementRefusesTextTheEditorNoLongerHolds() throws {
-        let editor = makeEditor(selection: NSRange(location: 2, length: 0))
-        let undoManager = try XCTUnwrap(editor.textView.undoManager)
-
-        XCTAssertFalse(editor.proxy.replace(secondState, with: " ", expecting: "x"))
-        XCTAssertFalse(editor.proxy.replace(NSRange(location: 30, length: 1), with: "x", expecting: " "))
-
-        XCTAssertEqual(Self.text(in: editor.textView), source)
-        XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 2, length: 0))
+        XCTAssertEqual(viewText(editor), source)
+        XCTAssertEqual(editor.model.source, source)
         XCTAssertFalse(undoManager.canUndo)
     }
 
-    func testDetachedProxyRefusesSoTheCallerFallsBack() {
-        let editor = makeEditor(selection: NSRange(location: 0, length: 0))
+    /// A typed character, the click, and another typed character are three undo steps.
+    func testReplacementIsItsOwnUndoStepBetweenTyping() throws {
+        let end = (source as NSString).length
+        let editor = try makeEditor(selection: NSRange(location: end, length: 0))
+        let undoManager = try XCTUnwrap(editor.textView.undoManager)
+        try typeKey("a", keyCode: 0, in: editor.textView)
+        XCTAssertEqual(editor.model.source, source + "a")
+
+        XCTAssertTrue(editor.proxy.replace(request(in: editor)))
+        editor.textView.textSelection = NSRange(location: end + 1, length: 0)
+        try typeKey("b", keyCode: 11, in: editor.textView)
+        XCTAssertEqual(viewText(editor), "- [ ] one\n- [x] twoab")
+
+        undoManager.undo()
+        XCTAssertEqual(viewText(editor), "- [ ] one\n- [x] twoa")
+        undoManager.undo()
+        XCTAssertEqual(viewText(editor), "- [ ] one\n- [ ] twoa")
+        undoManager.undo()
+        XCTAssertEqual(viewText(editor), source)
+        XCTAssertEqual(editor.model.source, source)
+    }
+
+    func testReplacementRefusesTextTheEditorDoesNotHold() throws {
+        let selection = NSRange(location: 2, length: 0)
+        let editor = try makeEditor(selection: selection)
+        let mismatches: [(range: NSRange, expected: String)] = [
+            (secondState, "x"),
+            (NSRange(location: 13, length: 2), " "),
+            (NSRange(location: 19, length: 1), " "),
+            (NSRange(location: 30, length: 1), " "),
+            (NSRange(location: 13, length: -1), " "),
+            (NSRange(location: -1, length: 1), " "),
+            (NSRange(location: NSNotFound, length: 1), " "),
+        ]
+        for mismatch in mismatches {
+            let refused = !editor.proxy.replace(request(
+                mismatch.range,
+                expecting: mismatch.expected,
+                in: editor
+            ))
+            XCTAssertTrue(refused, "\(mismatch.range)")
+        }
+        assertUntouched(editor, selection: selection)
+    }
+
+    /// The editor still holds this document while App asks for another one (a deferred
+    /// switch), or App read an older revision: nothing is written, no writer is activated.
+    func testReplacementRefusesAnotherDocumentOrRevision() throws {
+        let editor = try makeEditor()
+        let activations = editor.model.writerActivations
+
+        XCTAssertFalse(editor.proxy.replace(request(bindingID: EditorDocumentBindingID(), in: editor)))
+        XCTAssertFalse(editor.proxy.replace(request(revision: 1, in: editor)))
+
+        assertUntouched(editor)
+        XCTAssertEqual(editor.model.writerActivations, activations)
+    }
+
+    /// Zhuyin composition: the editor refuses and its marked text stays intact.
+    func testReplacementRefusesDuringComposition() throws {
+        let end = (source as NSString).length
+        let editor = try makeEditor(selection: NSRange(location: end, length: 0))
+        editor.textView.setMarkedText(
+            "ㄊ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: .notFound
+        )
+        XCTAssertTrue(editor.textView.hasMarkedText())
+        let publications = editor.model.publications
+
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+
+        XCTAssertTrue(editor.textView.hasMarkedText())
+        XCTAssertEqual(editor.textView.markedRange(), NSRange(location: end, length: 1))
+        XCTAssertEqual(viewText(editor), source + "ㄊ")
+        XCTAssertEqual(editor.model.publications, publications)
+    }
+
+    /// An asynchronous insert (an image drop) holds the writer lease until it lands.
+    func testReplacementRefusesWhileAnAsynchronousInsertHoldsTheWriter() throws {
+        let editor = try makeEditor()
+        XCTAssertTrue(editor.coordinator.beginAsynchronousTextMutationLease(in: editor.textView))
+
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+        assertUntouched(editor)
+
+        editor.coordinator.endAsynchronousTextMutationLease()
+        XCTAssertTrue(editor.proxy.replace(request(in: editor)))
+    }
+
+    func testReplacementRefusesAReadOnlyEditorWithoutMovingTheCaret() throws {
+        let selection = NSRange(location: 2, length: 0)
+        let editor = try makeEditor(selection: selection)
+        editor.textView.isEditable = false
+
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+        assertUntouched(editor, selection: selection)
+    }
+
+    /// App rejected the publication and the editor restored its source: not reported as
+    /// applied, so App falls back to its own replacement.
+    func testRejectedPublicationIsNotReportedAsApplied() throws {
+        let editor = try makeEditor()
+        editor.model.rejectsPublications = true
+
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+
+        XCTAssertEqual(viewText(editor), source)
+        XCTAssertEqual(editor.model.source, source)
+        XCTAssertEqual(editor.model.revision, 0)
+    }
+
+    func testDetachedProxyRefusesSoTheCallerFallsBack() throws {
+        let editor = try makeEditor()
         editor.coordinator.detachCommandProxy(from: editor.textView)
 
-        XCTAssertFalse(editor.proxy.replace(secondState, with: "x", expecting: " "))
-        XCTAssertEqual(Self.text(in: editor.textView), source)
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+        assertUntouched(editor)
     }
+
+    // MARK: - Helpers
 
     private struct Editor {
-        let textView: STTextView
-        let proxy: EditorCommandProxy
+        let textView: MarkdownSTTextView
         let coordinator: MarkdownTextViewCoordinator
+        let model: EditorReplaceBatchSpikeSupport.Model
+        let proxy: EditorCommandProxy
     }
 
-    private func makeEditor(selection: NSRange) -> Editor {
-        let textView = STTextView(frame: .zero)
-        let coordinator = MarkdownTextViewCoordinator(
-            text: .constant(source),
-            selection: .constant(selection)
-        )
-        textView.textDelegate = coordinator
-        textView.text = source
-        textView.textSelection = selection
-        textView.undoManager?.removeAllActions()
+    /// A windowed editor with an App-style source contract, as `DocumentEditor` mounts it.
+    private func makeEditor(selection: NSRange = NSRange(location: 0, length: 0)) throws -> Editor {
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: source, selection: selection)
         let proxy = EditorCommandProxy()
-        coordinator.attachCommandProxy(proxy, to: textView)
-        return Editor(textView: textView, proxy: proxy, coordinator: coordinator)
+        fixture.coordinator.attachCommandProxy(proxy, to: fixture.textView)
+        return Editor(
+            textView: fixture.textView,
+            coordinator: fixture.coordinator,
+            model: fixture.model,
+            proxy: proxy
+        )
     }
 
-    private static func text(in textView: STTextView) -> String {
-        MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
+    /// Checks the second task by default, for the document and revision the editor holds.
+    private func request(
+        _ range: NSRange? = nil,
+        expecting expected: String = " ",
+        bindingID: EditorDocumentBindingID? = nil,
+        revision: Int? = nil,
+        in editor: Editor
+    ) -> EditorTextReplacement {
+        EditorTextReplacement(
+            bindingID: bindingID ?? editor.model.bindingID,
+            revision: revision ?? editor.model.revision,
+            range: range ?? secondState,
+            expected: expected,
+            replacement: "x"
+        )
+    }
+
+    private func assertUntouched(
+        _ editor: Editor,
+        selection: NSRange = NSRange(location: 0, length: 0),
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(viewText(editor), source, file: file, line: line)
+        XCTAssertEqual(editor.model.source, source, file: file, line: line)
+        XCTAssertEqual(editor.model.revision, 0, file: file, line: line)
+        XCTAssertEqual(editor.textView.selectedRange(), selection, file: file, line: line)
+        XCTAssertFalse(editor.textView.undoManager?.canUndo == true, file: file, line: line)
+    }
+
+    private func viewText(_ editor: Editor) -> String {
+        EditorReplaceBatchSpikeSupport.viewText(in: editor.textView)
+    }
+
+    /// A real key event, so STTextView treats the insert as typing and coalesces it.
+    private func typeKey(_ character: String, keyCode: UInt16, in textView: STTextView) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: textView.window?.windowNumber ?? 0,
+            context: nil,
+            characters: character,
+            charactersIgnoringModifiers: character,
+            isARepeat: false,
+            keyCode: keyCode
+        ))
+        textView.keyDown(with: event)
     }
 }

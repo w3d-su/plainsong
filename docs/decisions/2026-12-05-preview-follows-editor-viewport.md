@@ -29,13 +29,21 @@ in the same frame would still need an order.
 `AppState.setTaskCheckbox` replaced the whole document text. The editor then assigned its
 whole source, which resets TextKit layout and every presentation attribute, and redrew
 from scratch. Now App passes the click to the editor through
-`EditorCommandProxy.replace(_:with:expecting:)`, which replaces the one state character
-on the Format command path: writer preflight, then a native, undoable edit. The editor
-refuses when it no longer holds the expected character at that range, has marked text,
-or is inside another edit; App then falls back to the whole-text replacement, as it does
-when no editor is mounted.
+`EditorCommandProxy.replace(_:)`, which replaces the one state character on the Format
+command path: writer preflight, then a native, undoable edit. The request names the
+clicked session's editor binding and the revision the preview rendered. The editor
+refuses unless it has that binding installed at that revision and still holds the
+expected character there, and while it has marked text, a pending writer lease (an
+asynchronous insert or unpublished source), a deferred document switch, or another edit
+in progress. One editor view serves every document in a window, and while a switch is
+deferred it still holds the previous document, which can have the same character at the
+same offset: without the binding check the click would edit that document instead. A
+refusal makes App fall back to the whole-text replacement, as it does when no editor is
+mounted. The editor reports success only when App's snapshot advanced past the
+pre-write revision, so a refused insert or a rejected publication also falls back.
 
-Consequences: a checkbox click is one ⌘Z step in the editor. The caret moves to just
+Consequences: a checkbox click is one ⌘Z step in the editor, apart from typing before
+and after it. The caret moves to just
 after the state character. STTextView scrolls to the selection after every edit, and a
 caret left off screen would pull the editor, and through scroll sync the preview, away
 from the line the user clicked.

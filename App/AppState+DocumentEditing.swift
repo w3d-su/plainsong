@@ -64,7 +64,9 @@ extension AppState {
 
     /// A preview checkbox click. With an editor attached it is a native one-character edit
     /// there, undoable like typing; a whole-text replacement reset the editor's layout and
-    /// flashed it. Without an editor, or if the editor refuses, the whole text is replaced.
+    /// flashed it. The editor takes it only with this session's binding installed at this
+    /// version: during a deferred switch it still holds the previous document. Without an
+    /// editor, or if the editor refuses, the whole text is replaced.
     func setTaskCheckbox(
         line: Int,
         checked: Bool,
@@ -84,11 +86,20 @@ extension AppState {
         let desiredState = checked ? "x" : " "
         guard currentState != desiredState else { return }
 
-        if let editor {
+        if let editor, let bindingID = registeredEditorDocumentBindingID(for: session) {
             let lineStart = NSRange(lineRange, in: shownSession.text).location
             let stateRange = NSRange(checkboxRange, in: lineText)
-            let editorRange = NSRange(location: lineStart + stateRange.location, length: stateRange.length)
-            if editor.replace(editorRange, with: desiredState, expecting: currentState) { return }
+            let replacement = EditorTextReplacement(
+                bindingID: bindingID,
+                revision: version,
+                range: NSRange(location: lineStart + stateRange.location, length: stateRange.length),
+                expected: currentState,
+                replacement: desiredState
+            )
+            if editor.replace(replacement) { return }
+            // An edit the editor could not confirm may still have changed the source. The
+            // click was made on the old text then, and the preview redraws from the new one.
+            guard session.version == version else { return }
         }
 
         var updatedLine = lineText

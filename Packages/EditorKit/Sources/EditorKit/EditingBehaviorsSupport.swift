@@ -19,7 +19,7 @@ public final class EditorCommandProxy: ObservableObject {
     private weak var textView: STTextView?
     private var fileKind: FileKind = .markdown
     private var performCommand: ((MarkdownEditCommand) -> Void)?
-    private var performReplacement: ((NSRange, String, String) -> Bool)?
+    private var performReplacement: ((EditorTextReplacement) -> Bool)?
 
     public init() {}
 
@@ -28,14 +28,15 @@ public final class EditorCommandProxy: ObservableObject {
         performCommand?(command)
     }
 
-    /// Replaces `range` in the attached editor as a native, undoable edit, the way a Format
-    /// command does, if the editor still holds `expected` there. The caret moves to the end
-    /// of the replacement. Returns false when no editor is attached or the editor refused,
-    /// so the caller can fall back.
+    /// Makes `replacement` in the attached editor as a native, undoable edit, the way a
+    /// Format command does, and moves the caret to its end. The editor refuses unless it
+    /// holds the request's document at its revision with the expected text in place, and
+    /// nothing else is changing its text. Returns false when no editor is attached or the
+    /// editor refused, so the caller can fall back.
     @discardableResult
-    public func replace(_ range: NSRange, with replacement: String, expecting expected: String) -> Bool {
+    public func replace(_ replacement: EditorTextReplacement) -> Bool {
         guard textView != nil else { return false }
-        return performReplacement?(range, replacement, expected) ?? false
+        return performReplacement?(replacement) ?? false
     }
 
     public func update(fileKind: FileKind) {
@@ -45,16 +46,14 @@ public final class EditorCommandProxy: ObservableObject {
     func attach(
         to textView: STTextView,
         fileKind: FileKind,
-        performCommand: @escaping (MarkdownEditCommand) -> Void
+        performCommand: @escaping (MarkdownEditCommand) -> Void,
+        performReplacement: @escaping (EditorTextReplacement) -> Bool
     ) {
         self.textView = textView
         self.fileKind = fileKind
         self.performCommand = performCommand
-        EditorCommandResponderRegistry.attach(to: textView, performCommand: performCommand)
-    }
-
-    func attachReplacement(_ performReplacement: @escaping (NSRange, String, String) -> Bool) {
         self.performReplacement = performReplacement
+        EditorCommandResponderRegistry.attach(to: textView, performCommand: performCommand)
     }
 
     func detach(from textView: STTextView) {
