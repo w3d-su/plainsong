@@ -20,6 +20,7 @@ struct EditorWorkspace: View {
                 workspaceTree: { [appState] in appState.workspaceTree },
                 openNode: { [appState] in appState.selectWorkspaceNode(id: $0) }
             )
+            .workspaceFrameProbe("jumpBar")
             .columnRow()
 
             if appState.workspaceMutationRecoveryBannerPlacement == .editor {
@@ -54,8 +55,9 @@ struct EditorWorkspace: View {
                     scrollCoordinator: scrollCoordinator
                 )
                 .environmentObject(appState)
-                // No minimum: a window narrower than Split squeezes both panes evenly.
-                .frame(minWidth: 0, maxWidth: .infinity)
+                // No minimum: a window narrower than Split squeezes both panes evenly, and a
+                // short window shortens them.
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 .workspaceFrameProbe("editor")
                 .clipped()
                 .zIndex(0)
@@ -69,7 +71,7 @@ struct EditorWorkspace: View {
                             Self.configure(controller, appState: appState, scrollCoordinator: scrollCoordinator)
                         }
                     )
-                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     .workspaceFrameProbe("preview")
                     .clipped()
                     .zIndex(1)
@@ -164,7 +166,7 @@ private struct DocumentEditor: View {
         .onChange(of: appState.preferences.typewriterSyncEnabled) { _, isEnabled in
             scrollCoordinator.setEditorScrollForwardingEnabled(isPreviewVisible && isEnabled)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     }
 }
 

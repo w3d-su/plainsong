@@ -183,10 +183,15 @@ private struct WorkspaceWindowContent: View {
                 && appState.hasOpenDocument
                 && proxy.size.width >= contentMinimum + reserved
             HStack(spacing: 0) {
-                // Clipped: below the panes' own widths (no window minimum), the jump bar,
-                // Find bar, and status bar must not draw over the sidebar or the toolbar.
+                // Clipped to the column in both axes: with no window minimum, the jump bar,
+                // notices, Find bar, and status bar must not draw over the sidebar or the
+                // toolbar. Top-aligned, so in a very short window the bottom leaves first.
                 detail
-                    .frame(width: max(0, proxy.size.width - (presented ? reserved : 0)))
+                    .frame(
+                        width: max(0, proxy.size.width - (presented ? reserved : 0)),
+                        height: proxy.size.height,
+                        alignment: .top
+                    )
                     .clipped()
                 if presented {
                     InspectorColumn(
