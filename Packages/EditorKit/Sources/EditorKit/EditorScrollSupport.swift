@@ -126,6 +126,7 @@ private final class EditorScrollAttachment {
             var bounds = clipView.bounds
             bounds.origin.y += lineTop - textView.visibleRect.minY
             let target = clipView.constrainBoundsRect(bounds).origin
+            // Pass 0 always scrolls: that scroll is what lays out the relocated viewport.
             guard pass == 0 || abs(target.y - clipView.bounds.origin.y) >= 0.5 else { return }
             clipView.scroll(to: target)
             scrollView.reflectScrolledClipView(clipView)
