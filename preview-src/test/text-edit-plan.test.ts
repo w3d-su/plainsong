@@ -29,6 +29,7 @@ import {
   type SourceRegion,
   collectRuns,
   documentScope,
+  findSourceBlock,
   parseSource,
   scopeForBlock,
 } from "../src/text-edit-source";
@@ -71,8 +72,11 @@ function applied(source: string, plan: Extract<TextEditPlan, { kind: "edit" }>):
   return source.slice(0, plan.offset) + plan.replacement + source.slice(plan.offset + plan.length);
 }
 
+/** Each editable block's own text, then the footnote definitions' text, which no edit may
+ * change either. */
 function ownTexts(root: Element): string[] {
-  return candidateBlocks(root).map((element) => `${element.tagName}:${domOwnText(element)}`);
+  const footnotes = root.querySelector("section[data-footnotes]")?.textContent ?? "";
+  return [...candidateBlocks(root).map((element) => `${element.tagName}:${domOwnText(element)}`), `footnotes:${footnotes}`];
 }
 
 /** Renders the edited document and fails unless only the edited block's text changed, to
@@ -144,6 +148,11 @@ describe("preview text edit planning", () => {
     const source = "a **b** c\n";
     expect(await edit("md", source, "a b c", "a bX c", 4, 1)).toMatchObject({ kind: "edit", source: "a **bX** c\n" });
     expect(await edit("md", source, "a b c", "a bX c", 4, 2)).toMatchObject({ kind: "edit", source: "a **b**X c\n" });
+    // Punctuation too. As typed, a `*` after `b` closes the bold and shows after it.
+    expect(await edit("md", source, "a b c", "a b* c", 4, 1)).toMatchObject({ kind: "edit", source: "a **b\\*** c\n" });
+    expect(await edit("md", source, "a b c", "a b* c", 4, 2)).toMatchObject({ kind: "edit", source: "a **b*** c\n" });
+    // A `[` typed at the start of a link's text would start the text before the link.
+    expect(await edit("md", "[d](https://e.com)\n", "d", "[d", 1, 0)).toMatchObject({ kind: "edit", source: "[\\[d](https://e.com)\n" });
   });
 
   it("escapes typed Markdown instead of changing the structure", async () => {
@@ -197,6 +206,9 @@ describe("preview text edit planning", () => {
     // A run whose source is not its text.
     expect(await edit("md", "a &amp; b **c**\n", "a & b c", "a & bX c", 6, 0)).toMatchObject({ kind: "rejected" });
     expect(await edit("md", "a &amp; b **c**\n", "a & b c", "a & b cX", 8)).toMatchObject({ kind: "edit", source: "a &amp; b **cX**\n" });
+    // Also when the reference ends the run and its first unit is the character it shows.
+    expect((await block("md", "a &amp;\n", "a &")).model.runs[0].charStart).toBeUndefined();
+    expect(await edit("md", "a &amp;\n", "a &", "a X&", 3)).toMatchObject({ kind: "rejected" });
   });
 
   it("leaves islands out of a block's own text", async () => {
@@ -207,17 +219,33 @@ describe("preview text edit planning", () => {
     expect(editableBlockFor(root, paragraph.firstChild!)).toBe(paragraph);
     expect(await edit("md", "a `code` b\n", "a  b", "a  bX", 5)).toMatchObject({ kind: "edit", source: "a `code` bX\n" });
   });
+
+  it("leaves footnote definitions read-only, whatever blocks they hold", async () => {
+    const source = "See [^1]\n\n[^1]: First\n\n    # Head\n\n    - item\n";
+    const root = await preview("md", source);
+    const section = root.querySelector("section[data-footnotes]")!;
+    expect(section.querySelectorAll("p, h1, li").length).toBeGreaterThan(3);
+    expect(candidateBlocks(root).map(domOwnText)).toEqual(["See "]);
+    for (const element of Array.from(section.querySelectorAll("p, h1, li"))) {
+      expect(editableBlockFor(root, element.firstChild!)).toBeUndefined();
+    }
+    const tree = parseSource("md", source);
+    expect(findSourceBlock(tree, { tag: "p", line: 3, ordinal: 0 }, 1)).toBeUndefined();
+    expect(findSourceBlock(tree, { tag: "h1", line: 5, ordinal: 0 }, 1)).toBeUndefined();
+    // A footnote definition before the edited block in the source.
+    expect(await edit("md", "[^1]: note\n\nSee[^1] here\n", "See here", "See here!", 9)).toMatchObject({ kind: "edit", offset: 24 });
+  });
 });
 
 
 describe("preview text edit scope", () => {
-  it("is the lines of the top-level block around the edited block", async () => {
+  it("is the top-level block around the edited block, after the line ending before it", async () => {
     const source = "Intro\n\n  - one\n  - two **b**\n\nTail\n";
     const root = await preview("md", source);
     const item = candidateBlocks(root).find((element) => domOwnText(element) === "two b")!;
     const scope = scopeForBlock("md", whole(source), blockKey(root, item)!)!;
     // The list keeps the indentation of its first marker, or its second item would nest.
-    expect(scope).toMatchObject({ source: "  - one\n  - two **b**", offset: 7, line: 3, definitions: "" });
+    expect(scope).toMatchObject({ source: "\n  - one\n  - two **b**", offset: 6, line: 2, definitions: "" });
     expect(await edit("md", source, "two b", "two bX", 6, 1)).toMatchObject({ source: "Intro\n\n  - one\n  - two **bX**\n\nTail\n" });
   });
 
@@ -229,7 +257,7 @@ describe("preview text edit scope", () => {
     const key = blockKey(root, candidateBlocks(root).find((element) => domOwnText(element) === "Third x")!)!;
     expect(key.line).toBe(7);
     const scope = scopeForBlock("md", region, key)!;
-    expect(scope).toMatchObject({ source: "Third *x*", offset: document.indexOf("Third"), line: 7 });
+    expect(scope).toMatchObject({ source: "\nThird *x*", offset: document.indexOf("Third") - 1, line: 6 });
     const plan = planTextEdit(modelForBlock(scope, key, "Third x")!, "Third x!", 8, 1);
     expect(plan).toMatchObject({ kind: "edit", offset: document.indexOf("x") + 1, length: 0, replacement: "!" });
     await expectRendersAsPlanned("md", document, key, plan);
@@ -244,7 +272,7 @@ describe("preview text edit scope", () => {
     ].join("\n");
     const first = await block("md", source, "see [ref");
     expect(first.model.scope).toMatchObject({
-      source: "see [ref",
+      source: "\nsee [ref",
       definitions: "[ref]: x\n\n[other]: x\n\n[a\\]b]: x\n\n[^n]: x",
     });
     // With the definition, `[ref]` would be a link to it; without, it is text as typed.
@@ -253,6 +281,77 @@ describe("preview text edit scope", () => {
     expect(await edit("md", source, "and [other", "and [other]", 11)).toMatchObject({ kind: "edit", replacement: "\\]" });
     expect(await edit("md", source, "or [a]b", "or [a]b]", 8)).toMatchObject({ kind: "edit", replacement: "\\]" });
     expect(await edit("md", source, "more[^n", "more[^n]", 8)).toMatchObject({ kind: "edit", replacement: "\\]" });
+  });
+
+  it("writes each definition so that it defines the same link identifier, once", async () => {
+    // Normalizing trimmed the space before `^`, without which the label is a footnote's,
+    // and the one after a backslash, without which the backslash escapes the bracket.
+    const source = "[ ^a]: /u\n\n[b\\ ]: /u\n\n[c]: /u\n\n[C]: /v\n\nsee [ ^a and [b\\  x\n";
+    const text = "see [ ^a and [b\\  x";
+    expect((await block("md", source, text)).model.scope.definitions).toBe("[ ^a]: x\n\n[b\\ ]: x\n\n[c]: x");
+    expect(await edit("md", source, text, "see [ ^a] and [b\\  x", 9)).toMatchObject({ kind: "edit", replacement: "\\]" });
+    expect(await edit("md", source, text, "see [ ^a and [b\\ ] x", 18))
+      .toMatchObject({ kind: "edit", replacement: expect.stringContaining("\\]") });
+  });
+
+  it("starts with the blocks before it back to a blank line", async () => {
+    // The block's first line can change the block above it: it can become the title of a
+    // definition without one, or the delimiter row of a table whose header is a definition.
+    const source = '[ref]: https://e.com\n"title\n';
+    expect((await block("md", source, '"title')).model.scope)
+      .toMatchObject({ source: '[ref]: https://e.com\n"title', offset: 0, line: 1, definitions: "" });
+    expect(await edit("md", source, '"title', '"title"', 7)).toMatchObject({ kind: "edit", replacement: '\\"' });
+    expect(await edit("md", "[ref]:\n  /u\n(title\n", "(title", "(title)", 7)).toMatchObject({ kind: "edit", replacement: "\\)" });
+    expect(await edit("md", "[ref]: /u\n'a\nb\n", "'a\nb", "'a\nb'", 5)).toMatchObject({ kind: "edit", replacement: "\\'" });
+    expect(await edit("md", '[ref]: https://e.com\n"title"x\n', '"title"x', '"title"', 7)).toMatchObject({ kind: "rejected" });
+    expect(await edit("md", '[ref]: https://e.com "Docs"\nx|-\n', "x|-", "|-", 0)).toMatchObject({ kind: "rejected" });
+    expect(await edit("md", 'Intro\n\n[Ref]: /u "T"\n==\n---\n\nTail\n', "==", "==x", 3)).toMatchObject({ kind: "rejected" });
+    // After indented code, `2)` does not start a list.
+    expect(await edit("md", "    code\n2 two\n", "2 two", "2) two", 2)).toMatchObject({ kind: "edit" });
+    expect(await edit("md", "    code\n2) two\n", "2) two", "2) two!", 6)).toMatchObject({ kind: "edit" });
+  });
+
+  it("finds the block's lines with any line ending", async () => {
+    // CR only, and the second of two paragraphs with the same text.
+    const source = "Same\r\rSame\r";
+    const root = await preview("md", source);
+    const key = blockKey(root, candidateBlocks(root)[1])!;
+    const scope = scopeForBlock("md", whole(source), key)!;
+    expect(scope).toMatchObject({ source: "\rSame", offset: 5, line: 2 });
+    const found = { key, model: modelForBlock(scope, key, "Same")! };
+    const plan = planTextEdit(found.model, "Same!", 5);
+    expect(plan).toMatchObject({ kind: "edit", offset: 10, length: 0, replacement: "!" });
+    expectDocumentAgrees("md", source, found, "Same!", 5, plan);
+    await expectRendersAsPlanned("md", source, key, plan);
+    expect(await edit("md", "Intro\r\n\r\n- one\r\n- two\r\n", "two", "two!", 4)).toMatchObject({ kind: "edit", offset: 21 });
+    // A soft line break shows as LF whatever it is in the source.
+    expect(await edit("md", "foo\r\nbar\r\n", "foo\nbar", "foo\nbar!", 8)).toMatchObject({ kind: "edit", source: "foo\r\nbar!\r\n" });
+    expect(await edit("md", "foo\rbar\r", "foo\nbar", "fooX\nbar", 4)).toMatchObject({ kind: "edit", source: "fooX\rbar\r" });
+    expect(await edit("md", "foo\rbar\r", "foo\nbar", "foobar", 3)).toMatchObject({ kind: "edit", source: "foobar\r" });
+    expect(await edit("md", "- foo\r\n  bar\r\n", "foo\nbar", "foo\nXbar", 5)).toMatchObject({ kind: "edit", source: "- foo\r\n  Xbar\r\n" });
+    expect(await edit("md", "> one \r\n> two\r\n", "one\ntwo", "one\n2two", 5)).toMatchObject({ kind: "edit", source: "> one \r\n> 2two\r\n" });
+  });
+
+  it("takes the MDX block on its first line, and none after its last", async () => {
+    const source = "<A>\n\none\n\n</A><B>\n\ntwo\n\n</B>\n";
+    expect((await block("mdx", source, "one")).model.scope).toMatchObject({ source: "<A>\n\none\n\n</A>", offset: 0, line: 1 });
+    expect((await block("mdx", source, "two")).model.scope).toMatchObject({ source: source.slice(0, -1), offset: 0, line: 1 });
+    expect(await edit("mdx", source, "one", "one!", 4)).toMatchObject({ kind: "edit", source: "<A>\n\none!\n\n</A><B>\n\ntwo\n\n</B>\n" });
+    expect(await edit("mdx", source, "two", "two!", 4)).toMatchObject({ kind: "edit", source: "<A>\n\none\n\n</A><B>\n\ntwo!\n\n</B>\n" });
+  });
+
+  it("keeps a U+FEFF that starts a line or that an edit brings there, and counts past one that starts the document", async () => {
+    // micromark drops U+FEFF at the start of its input and counts offsets from after it.
+    const inside = "First\n\n\uFEFFSecond\n";
+    expect((await block("md", inside, "\uFEFFSecond")).model.scope).toMatchObject({ source: "\n\uFEFFSecond", offset: 6, line: 2 });
+    expect(await edit("md", inside, "\uFEFFSecond", "\uFEFFSecond!", 8)).toMatchObject({ kind: "edit", offset: 14 });
+    const leading = "\uFEFFFirst\n\nSecond\n";
+    expect(await edit("md", leading, "First", "First!", 6)).toMatchObject({ kind: "edit", offset: 6 });
+    expect(await edit("md", leading, "Second", "Second!", 7)).toMatchObject({ kind: "edit", offset: 14 });
+    expect(await edit("md", leading, "First", "\uFEFFFirst", 1)).toMatchObject({ kind: "edit", offset: 1 });
+    expect(await edit("md", "x\n\nabc\n", "abc", "\uFEFFabc", 1)).toMatchObject({ kind: "edit", offset: 3 });
+    expect(await edit("md", "x\n\na\uFEFFb\n", "a\uFEFFb", "\uFEFFb", 0)).toMatchObject({ kind: "edit", offset: 3, length: 1 });
+    expect(await edit("md", "\uFEFF\uFEFFtext\n", "\uFEFFtext", "\uFEFFtext!", 6)).toMatchObject({ kind: "edit", offset: 6 });
   });
 
   it("has no model for a block that shows a reference", async () => {
