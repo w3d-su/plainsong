@@ -28,12 +28,17 @@ extension EditorFindHostedGateTests {
         let setting = NativeInspectorIntent(true)
         let host = makeNativeLayoutHost(appState: state, shell: shell, setting: setting)
         registerTeardown(host: host, fixture: fixture)
-        // `representedURL` is set only by the production accessor's deferred pass, which is
-        // where a window floor would be installed.
-        try await waitUntil("accessor ran and inspector shown at full size") {
+        // The production accessor's deferred pass, where a window floor would be installed,
+        // gives the window its identifier.
+        try await waitUntil("window accessor ran") {
+            host.window.identifier == AppState.exportHTMLWorkspaceWindowIdentifier
+        }
+        // Set explicitly, like the other inspector waits: the CI runner's 1024 pt screen
+        // constrains the host's initial frame below the width the inspector needs.
+        host.window.setContentSize(NSSize(width: 1280, height: 680))
+        try await waitUntil("inspector shown at full size") {
             host.hostingView.layoutSubtreeIfNeeded()
-            return host.window.representedURL == state.shownSession.fileURL
-                && self.layoutFrame("inspector", in: host.window) != nil
+            return self.layoutFrame("inspector", in: host.window) != nil
         }
         assertNoWindowFloor(host.window, below: requested)
 
