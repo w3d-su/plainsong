@@ -20,6 +20,25 @@
 
 九種資料、四個長度的 36 組量測中有 15 組達到 100×。每行都有真正圍欄或游標在文首時，基準與候選需處理的工作量較接近。八輪順序為 `A B B A B A A B`。資料準備在計時前完成；測量不包含選單派送、畫面更新或預覽排版。[完整結果](../evidence/2026-12-06-math-command-scan/summary.tsv) · [864 筆原始樣本](../evidence/2026-12-06-math-command-scan/samples.tsv.gz)
 
+## Release App 的公式指令
+
+2026-12-07 在同一台 Mac 以 Release 組態建置兩版 App。兩版均啟用 `ENABLE_TESTABILITY` 和測試所需的 `DEBUG` 條件，依 `A B B A` 順序各啟動兩次。每輪在真實編輯器視窗的文末選取 `target`，計時從 `NSApp.sendAction` 派送到文字編輯器，直到指令返回。每次另外核對編輯器和工作階段文字、版本只增加一次，以及選取仍涵蓋 `target`。每個組合每輪三筆，排除首筆後每版各四筆。計時範圍涵蓋同步編輯與發佈，選單展開與螢幕繪製在範圍之外。
+
+| 文件 | 指令 | 基準中位數（ms） | 候選中位數（ms） | 加速 |
+| --- | --- | ---: | ---: | ---: |
+| 8,192 行中文與 emoji，CRLF | 行內公式 | 14.56 | 6.44 | 2.26× |
+| 同一份中文文件 | 區塊公式 | 13.93 | 5.77 | 2.41× |
+| `Fixtures/large-1mb.md` | 行內公式 | 104.63 | 69.36 | 1.51× |
+| 同一份 1 MiB 文件 | 區塊公式 | 105.63 | 69.15 | 1.53× |
+
+1 MiB 行內公式的四筆暖樣本，基準範圍為 99.91–217.57 ms，候選為 68.17–69.94 ms。四組的候選中位數均較低，兩個大型文件指令仍各花約 69 ms。[48 筆 App 樣本](../evidence/2026-12-06-math-command-scan/menu-samples.tsv)
+
+另外針對版本庫內四份未修改的 Markdown，在文首、正中和文末各執行行內與區塊指令。八輪共 768 筆，逐筆比對是否拒絕、替換範圍、替換字串的 SHA-256 和新選取範圍，結果完全一致。每輪四筆取後三筆，每版每組共十二筆。文末行內公式在 `math-dense-100kb.md` 為 3.749 → 0.481 ms（7.79×），`perf-500kb.md` 為 11.915 → 0.087 ms（136.7×），`large-1mb.md` 為 29.900 → 1.865 ms（16.04×）。這些計時止於核心函式傳回編輯結果。[768 筆文件樣本](../evidence/2026-12-06-math-command-scan/corpus/samples.tsv.gz)
+
+### 一般輸入
+
+沿用同兩版 Release App 的 1 MiB 編輯器測試 `testHostedPublicEditorCurrentRevisionInputAndMarkedTextStayWithinFrameBudget`。依 `A B B A B A A B B A A B A B B A` 啟動 16 次，每輪前等 12 秒。每版八次的中位數分別為一般輸入 6.429 → 6.140 ms、自動補全成對符號 5.560 → 5.386 ms、當輪最慢的組字更新 8.118 → 7.811 ms。16 次測試均通過；一分鐘系統負載中位數為 15.98 和 19.39。計時包含輸入處理、排定的 SwiftUI 更新與宿主視窗排版。按鍵到螢幕實際顯示的 16 ms 發行門檻仍待量測。[各輪輸入時間與系統負載](../evidence/2026-12-06-math-command-scan/typing.tsv)
+
 ## 邊界與重播
 
 基準以 Swift `Character` 檢查行內公式的選取文字。CRLF 是單一字元，ASCII `$` 加組合重音也形成單一字元，原本兩者都能被誤包入 `$…$`。候選改用字面的 ASCII 碼元判斷；全形 `＄` 仍可包入公式。同樣以字面反引號判斷開啟圍欄的資訊字串。測試特別涵蓋跨越 1,024 邊界的 `$$`，以及混合換行的公式內容範圍。
@@ -29,6 +48,8 @@
 ```sh
 evidence=docs/evidence/2026-12-06-math-command-scan
 /usr/bin/lockf -k /private/tmp/plainsong-xcodebuild-test.lock bash "$evidence/replay.sh"
+/usr/bin/lockf -k /private/tmp/plainsong-xcodebuild-test.lock bash "$evidence/replay.sh" corpus
+/usr/bin/lockf -k /private/tmp/plainsong-xcodebuild-test.lock bash "$evidence/host.sh"
 swift test --package-path Packages/MarkdownCore --filter 'MathEditingTests|MathInsertionContextTests|FrontmatterDetectorParityTests'
 ```
 
