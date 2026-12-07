@@ -23,13 +23,15 @@ final class IOSAuthoringMainActorCostTests: XCTestCase {
 
     func testHeadCoversAClosedBlockThroughItsClosingLine() {
         for ending in ["\n", "\r\n", "\r"] {
-            let head = ["---", "title: a", "--- \t"].joined(separator: ending) + ending
-            let text = head + "BODY"
-            XCTAssertEqual(
-                IOSFrontmatterHead.length(of: text, parse: Frontmatter.parse(text)),
-                head.utf16.count,
-                ending.debugDescription
-            )
+            for marker in ["---", "\u{FEFF}---", "\u{FEFF}+++"] {
+                let head = [marker, "title: 茶🍵", String(marker.suffix(3)) + " \t"].joined(separator: ending) + ending
+                let text = head + "BODY"
+                XCTAssertEqual(
+                    IOSFrontmatterHead.length(of: text, parse: Frontmatter.parse(text)),
+                    head.utf16.count,
+                    head.debugDescription
+                )
+            }
         }
         for text in ["body", "---\ntitle: a\n", "---\ntitle: a\n---", "---\ntitle: a\n---x\n"] {
             XCTAssertNil(IOSFrontmatterHead.length(of: text, parse: Frontmatter.parse(text)), text.debugDescription)
