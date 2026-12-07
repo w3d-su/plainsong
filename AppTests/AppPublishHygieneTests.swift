@@ -127,7 +127,7 @@ final class AppPublishHygieneTests: XCTestCase {
             "++++\n+++\n",
         ]
         for text in cases {
-            let prefix = FrontmatterParseMemo.determiningPrefix(of: text)
+            let prefix = Frontmatter.determiningPrefix(of: text)
             XCTAssertTrue(text.utf8.starts(with: prefix.utf8), "prefix of \(text.debugDescription)")
             XCTAssertEqual(
                 Frontmatter.parse(prefix),
@@ -149,6 +149,31 @@ final class AppPublishHygieneTests: XCTestCase {
         XCTAssertTrue(memo.update(text: "---\ntitle: B\n---\nBody"))
         XCTAssertEqual(memo.parseCount, 2)
         XCTAssertEqual(memo.result.block?.fields.first?.value, .string("B"))
+    }
+
+    func testFrontmatterMemoRecognizesBodyEditsWithMixedEndingsAndBOM() {
+        for ending in ["\r", "\n", "\r\n"] {
+            let memo = FrontmatterParseMemo()
+            let header = "\u{FEFF}---\rtitle: 茶\(ending)--- \t"
+            XCTAssertTrue(memo.update(text: header))
+            XCTAssertEqual(memo.result.block?.fields.first?.value, .string("茶"))
+            XCTAssertFalse(memo.update(text: header + ending + "改"))
+            XCTAssertFalse(memo.update(text: header + ending + "改寫"))
+            XCTAssertEqual(memo.parseCount, 1)
+            XCTAssertTrue(memo.update(text: header + "x"))
+            XCTAssertTrue(memo.result.isMalformed)
+            XCTAssertEqual(memo.parseCount, 2)
+        }
+    }
+
+    func testFrontmatterMemoPublishesChangedUnicodeSpelling() throws {
+        let memo = FrontmatterParseMemo()
+        XCTAssertTrue(memo.update(text: "---\ntitle: caf\u{e9}\n---"))
+        XCTAssertTrue(memo.update(text: "---\ntitle: cafe\u{301}\n---"))
+        let block = try XCTUnwrap(memo.result.block)
+        XCTAssertEqual(Array(block.rawYAML.utf8), Array("title: cafe\u{301}\n".utf8))
+        XCTAssertEqual(try Array(XCTUnwrap(block.fields.first?.rawValue).utf8), Array("cafe\u{301}".utf8))
+        XCTAssertFalse(memo.update(text: "---\ntitle: cafe\u{301}\n---\nBody"))
     }
 
     // MARK: - Files rows

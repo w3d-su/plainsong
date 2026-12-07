@@ -1,6 +1,7 @@
 import AppKit
 import MarkdownCore
 @testable import Plainsong
+import PreviewKit
 import UniformTypeIdentifiers
 import XCTest
 
@@ -138,19 +139,19 @@ extension ExportHTMLCommandAppTests {
 
     func testFilenameSanitizerRemovesLeadingDotsAndBoundsUTF8WithoutSplittingCharacters() {
         let url = URL(fileURLWithPath: "/Workspace/.hidden.md")
-        XCTAssertEqual(ExportHTMLOperationSnapshot.defaultFileName(for: url), "hidden.html")
+        XCTAssertEqual(ExportFileName.make(for: url), "hidden.html")
         for (title, expected) in [("...private", "private"), ("..", "hidden"),
                                   (String(repeating: "a", count: 250), String(repeating: "a", count: 200)),
                                   (String(repeating: "界", count: 100), String(repeating: "界", count: 66)),
                                   (String(repeating: "é", count: 100), String(repeating: "é", count: 66)),
                                   (String(repeating: "🧪", count: 100), String(repeating: "🧪", count: 50))]
         {
-            let result = ExportHTMLOperationSnapshot.defaultFileName(for: url, source: "---\ntitle: '\(title)'\n---\n")
+            let result = ExportFileName.make(for: url, source: "---\ntitle: '\(title)'\n---\n")
             XCTAssertEqual(result, "\(expected).html")
             XCTAssertLessThanOrEqual(result.dropLast(5).utf8.count, 200)
             XCTAssertFalse(result.hasPrefix("."))
         }
-        XCTAssertEqual(ExportHTMLOperationSnapshot.defaultFileName(
+        XCTAssertEqual(ExportFileName.make(
             for: URL(fileURLWithPath: "/Workspace/....md")
         ), "Untitled.html")
     }
