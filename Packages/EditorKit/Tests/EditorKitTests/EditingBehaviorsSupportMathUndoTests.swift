@@ -76,6 +76,31 @@ final class EditingBehaviorsSupportMathUndoTests: XCTestCase {
         XCTAssertEqual(Self.text(in: textView), "para\n\nnext")
     }
 
+    func testRefusedMathEditPreservesSelectionWithAndWithoutUndoRegistration() throws {
+        for registersUndo in [true, false] {
+            let textView = STTextView(frame: .zero)
+            let source = "prefix word suffix"
+            let selection = NSRange(location: 7, length: 4)
+            textView.text = source
+            textView.textSelection = selection
+            let undo = try XCTUnwrap(textView.undoManager)
+            undo.removeAllActions()
+            XCTAssertFalse(undo.canUndo)
+            if !registersUndo { undo.disableUndoRegistration() }
+            defer { if !registersUndo { undo.enableUndoRegistration() } }
+            let refusing = RefusingTextDelegate()
+            textView.textDelegate = refusing
+
+            EditingBehaviorsSupport.applyCommand(.format(.insertInlineMath), to: textView,
+                                                 editingGuard: EditingBehaviorGuard())
+
+            XCTAssertEqual(refusing.refusals, 1)
+            XCTAssertEqual(Self.text(in: textView), source)
+            XCTAssertEqual(textView.selectedRange(), selection)
+            XCTAssertFalse(undo.canUndo)
+        }
+    }
+
     func testOnlyMathCommandsRestoreSelectionOnRedo() throws {
         let textView = STTextView(frame: .zero)
         let editingGuard = EditingBehaviorGuard()

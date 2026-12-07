@@ -519,6 +519,9 @@ chain so commands apply to the focused editor in the key window; if focus is in 
 sidebar or preview, the formatting command no-ops instead of falling back to another
 editor.
 
+If the editor rejects a math insertion, the original selection and undo history are preserved.
+Redo of an accepted math insertion reselects the formula content, including after a same-length replacement.
+
 ### 6.5 Completion engine
 
 UI: STTextView's completion window (or custom NSPanel if insufficient). Trigger: typing

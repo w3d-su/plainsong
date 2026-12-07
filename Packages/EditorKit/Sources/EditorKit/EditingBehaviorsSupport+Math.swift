@@ -15,14 +15,30 @@ extension EditingBehaviorsSupport {
         }
     }
 
-    static func restoresSelectionOnRedo(_ command: MarkdownEditCommand) -> Bool {
-        isMathCommand(command)
+    static func insertMath(_ edit: MarkdownEditResult, in textView: STTextView) {
+        let undoManager = textView.undoManager.flatMap { $0.isUndoRegistrationEnabled ? $0 : nil }
+        var accepted = false
+        let observer = NotificationCenter.default.addObserver(
+            forName: STTextView.textWillChangeNotification, object: textView, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated {
+                guard !accepted else { return }
+                accepted = true
+                undoManager?.beginUndoGrouping()
+            }
+        }
+        textView.insertText(edit.replacementString, replacementRange: edit.replacementRange)
+        NotificationCenter.default.removeObserver(observer)
+        guard accepted else { return }
+        registerMathCommandSelectionRedo(edit.newSelection, on: textView)
+        undoManager?.endUndoGrouping()
+        textView.textSelection = edit.newSelection
     }
 
     /// Redo of a math insertion selects the whole inserted string. Re-register
     /// on both undo and redo so a later redo still restores `selection` after
     /// the text action, which runs first.
-    static func registerMathCommandSelectionRedo(
+    private static func registerMathCommandSelectionRedo(
         _ selection: NSRange,
         on textView: STTextView
     ) {
@@ -34,9 +50,5 @@ extension EditingBehaviorsSupport {
                 textView.textSelection = selection
             }
         }
-    }
-
-    static func currentText(of textView: STTextView) -> String {
-        MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
     }
 }
