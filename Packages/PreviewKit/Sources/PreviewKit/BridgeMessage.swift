@@ -2,7 +2,7 @@ import Foundation
 import MarkdownCore
 
 public enum PreviewBridge {
-    public static let protocolVersion = 8
+    public static let protocolVersion = 9
 }
 
 public enum BridgeMessageName: String, CaseIterable, Codable, Sendable {
@@ -32,6 +32,15 @@ public enum PreviewFileKind: String, Codable, Sendable {
     }
 }
 
+/// How a single line ending inside a paragraph shows in the preview and its exports
+/// (`project-reference.md` §7.2, §11). The Markdown source is never changed.
+public enum PreviewLineBreaks: String, CaseIterable, Codable, Sendable {
+    /// CommonMark: a soft line break, shown as a space.
+    case standard
+    /// Shown as a line break, as a hard break would be.
+    case preserve
+}
+
 public struct ReadyPayload: Codable, Equatable, Sendable {
     public let protocolVersion: Int
 
@@ -54,6 +63,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
     public let assetRootID: String
     public let theme: String
     public let allowRemoteImages: Bool
+    /// v9.
+    public let lineBreaks: PreviewLineBreaks
 
     public init(
         renderID: Int,
@@ -63,7 +74,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         baseDir: String?,
         theme: String,
         allowRemoteImages: Bool,
-        assetRootID: String = ""
+        assetRootID: String = "",
+        lineBreaks: PreviewLineBreaks = .standard
     ) {
         self.renderID = renderID
         self.version = version
@@ -73,6 +85,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         self.assetRootID = assetRootID
         self.theme = theme
         self.allowRemoteImages = allowRemoteImages
+        self.lineBreaks = lineBreaks
     }
 
     public init(
@@ -81,7 +94,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         theme: String,
         allowRemoteImages: Bool,
         baseDir: String? = nil,
-        assetRootID: String = ""
+        assetRootID: String = "",
+        lineBreaks: PreviewLineBreaks = .standard
     ) {
         self.init(
             renderID: renderID,
@@ -91,7 +105,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
             baseDir: baseDir,
             theme: theme,
             allowRemoteImages: allowRemoteImages,
-            assetRootID: assetRootID
+            assetRootID: assetRootID,
+            lineBreaks: lineBreaks
         )
     }
 }
