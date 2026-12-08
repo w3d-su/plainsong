@@ -215,9 +215,10 @@ undo, and the run registers one action that removes all it has typed
 
 ### 2.9 Protocol
 
-`PROTOCOL_VERSION` 9: `textEdited` (JS→Swift), and `textEdit` in `render`, which names the
-chain and the edit whose result the text is. `BridgeMessage.swift` and `bridge.ts` change
-together (§17.5); the table is in `project-reference.md` §7.3.
+`PROTOCOL_VERSION` 10 (9 adds the preview's `lineBreaks` setting): `textEdited` (JS→Swift),
+and `textEdit` in `render`, which names the chain and the edit whose result the text is.
+`BridgeMessage.swift` and `bridge.ts` change together (§17.5); the table is in
+`project-reference.md` §7.3.
 
 ### 2.10 Return and empty blocks
 
@@ -386,7 +387,7 @@ offered to users.
 | Gate | Passes when |
 |---|---|
 | PT1 Planner | The planner has the Spike C oracle as a test; it verifies within the block's segment and agrees with whole-document verification on the sweep; planning one character takes under 2 ms in `large-1mb.md`; once the page imports it, the bundle stays under its budget |
-| PT2 Protocol and fence | Protocol 9 on both sides; ten edits sent before the first render are all applied in order; an edit after a change from the editor, a document switch or an external reload is refused and the session ends; a refused edit leaves no undo step |
+| PT2 Protocol and fence | Protocol 10 on both sides; ten edits sent before the first render are all applied in order; an edit after a change from the editor, a document switch or an external reload is refused and the session ends; a refused edit leaves no undo step |
 | PT3 Editor write | Edits go through the writer-authorized range write; marked text in the editor, a failed preflight and a rejected publication refuse; undo grouping follows D3 |
 | PT4 Input method | An opt-in actual-Zhuyin harness for the preview (as `WYSIWYGActualIMEEventGateTests`) passes at the start, middle and end of a block, beside formatting, and with a render arriving mid-composition; Return during a composition commits it and writes no line ending; the owner signs off on a real Mac, including the candidate window's position |
 | PT5 Undo and redo | ⌘Z and ⇧⌘Z with the caret in the preview undo and redo source edits from either pane; the Edit menu items are enabled and titled from the editor's stack; WebKit's undo never runs |
@@ -455,7 +456,7 @@ before the same command.
 
 ### PT2 and PT3 record — 2026-12-06
 
-Protocol 9, the chain, and the editor's write are in place. No page sends `textEdited`, so
+Protocol 10, the chain, and the editor's write are in place. No page sends `textEdited`, so
 the tests hand it to the controller as the bridge would, and the preview's behavior is
 unchanged.
 
@@ -485,7 +486,7 @@ unchanged.
 ### PT6 and PT11 record — 2026-12-06
 
 The session is in the page (`preview-src/src/text-edit-session.ts`), off unless the App
-turns it on. Protocol 10 adds `textEditing` to `render` and `setTheme`; the App sets it
+turns it on. Protocol 11 adds `textEditing` to `render` and `setTheme`; the App sets it
 from the development switch `Plainsong.development.previewTextEditing`, which has no
 Settings control. With the switch off the page behaves as before.
 
@@ -513,7 +514,7 @@ the hosted test comes from `NSTextInputClient` calls, as in the spike.
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).
-2. Protocol 9, the Swift fence and the editor write, driven only by tests (PT2, PT3).
+2. Protocol 10, the Swift fence and the editor write, driven only by tests (PT2, PT3).
 3. The session, input handling and render guard behind an off-by-default development
    switch (PT6, PT11), then the actual-IME harness (PT4) as its own PR.
 4. Undo routing and scroll sync (PT5, PT7).
