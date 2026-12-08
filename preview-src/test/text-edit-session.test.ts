@@ -1,71 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BridgeMessage, RenderPayload, TextEditReference, TextEditedPayload } from "../src/bridge";
+import { describe, expect, it, vi } from "vitest";
+import type { TextEditReference } from "../src/bridge";
 import { SegmentedRenderer } from "../src/segmented-render";
+import { block, caret, caretPlace, edits, input, press, render, type, usePreviewPage } from "./text-edit-session-page";
 
 // docs/preview-text-editing-design.md §2.2, §2.5, §2.6 (gates PT6 and PT11): the editing
-// session in the page. JSDOM has no editing of its own, so the events are the ones WebKit
-// sends; PreviewKit's hosted tests type into the real page.
+// session in the page. text-edit-session-edges.test.ts has pending whitespace,
+// compositions, islands and formatting boundaries.
 
-let messages: BridgeMessage[];
-
-beforeEach(async () => {
-  vi.resetModules();
-  messages = [];
-  document.body.innerHTML = '<main id="preview-root"></main>';
-  window.webkit = { messageHandlers: { bridge: {
-    postMessage: (message: BridgeMessage) => messages.push(message),
-  } } };
-  await import("../src/index");
-});
-
-async function render(renderID: number, text: string, options: Partial<RenderPayload> = {}) {
-  const payload: RenderPayload = {
-    renderID, version: renderID, text, fileKind: "md", baseDir: null, assetRootID: "test-root",
-    theme: "light", allowRemoteImages: false, textEditing: true, ...options,
-  };
-  window.PlainsongBridge.receive({ name: "render", payload });
-  await vi.waitFor(() => expect(messages.some((message) =>
-    message.name === "renderComplete" && message.payload.renderID === renderID)).toBe(true));
-}
-
-function edits(): TextEditedPayload[] {
-  return messages.flatMap((message) => (message.name === "textEdited" ? [message.payload] : []));
-}
-
-function block(selector: string): HTMLElement {
-  return document.querySelector<HTMLElement>(`#preview-root ${selector}`)!;
-}
-
-/** Presses the pointer on `element`, as a click in its text does before the caret moves. */
-function press(element: Element) {
-  element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
-}
-
-function caret(node: Node, offset: number) {
-  document.getSelection()!.collapse(node, offset);
-}
-
-function caretPlace(): { text: string | null; offset: number } {
-  const selection = document.getSelection()!;
-  return { text: selection.focusNode!.textContent, offset: selection.focusOffset };
-}
-
-/** The `beforeinput` WebKit sends. `range` is the target range of a deletion. */
-function input(target: Element, inputType: string, data: string | null = null, range?: [Node, number, Node, number]): boolean {
-  const event = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType, data });
-  if (range) {
-    const [startContainer, startOffset, endContainer, endOffset] = range;
-    Object.defineProperty(event, "getTargetRanges", {
-      value: () => [{ startContainer, startOffset, endContainer, endOffset, collapsed: false }],
-    });
-  }
-  target.dispatchEvent(event);
-  return event.defaultPrevented;
-}
-
-function type(target: HTMLElement, text: string) {
-  for (const character of text) expect(input(target, "insertText", character)).toBe(true);
-}
+usePreviewPage();
 
 const source = "# Title\n\nHello **bold** end\n\nTail [link](https://e.com) text\n";
 
@@ -173,7 +115,6 @@ describe("preview text edit session", () => {
     paragraph.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "臺" }));
     // A Return that reaches the page before the composition is read is cancelled.
     expect(input(paragraph, "insertParagraph")).toBe(true);
-    expect(input(paragraph, "insertText", "x")).toBe(true);
     await vi.waitFor(() => expect(edits()).toEqual([expect.objectContaining({ offset: 5, length: 0, replacement: "臺" })]));
     expect(paragraph.textContent).toBe("Hello臺");
   });

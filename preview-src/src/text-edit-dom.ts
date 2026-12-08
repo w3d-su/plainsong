@@ -1,6 +1,5 @@
 // Preview text editing (docs/preview-text-editing-design.md §2.3): which preview elements
-// hold editable text, and which of their text nodes carry it. The page does not import
-// this yet.
+// hold editable text, and which of their text nodes carry it.
 
 /** A preview block that can hold editable text: its tag, its `data-line`, and its index
  * among the elements with that tag group and line. */
@@ -36,17 +35,21 @@ function sameTypeSelector(tag: string, line: number): string {
     .join(",");
 }
 
+/** The section remark-rehype puts footnote definitions in. They are read-only (§3). */
+const footnotesSelector = "section[data-footnotes]";
+
 /** Every element that can hold editable text. */
 export function candidateBlocks(root: Element): Element[] {
-  return Array.from(root.querySelectorAll(blockSelector));
+  return Array.from(root.querySelectorAll(blockSelector)).filter((element) => !element.closest(footnotesSelector));
 }
 
-/** The innermost editable block around `node`, or undefined when it is in an island. */
+/** The innermost editable block around `node`, or undefined when it is in an island or in
+ * a footnote definition. */
 export function editableBlockFor(root: Element, node: Node): Element | undefined {
   let element = node instanceof Element ? node : node.parentElement;
   while (element && element !== root) {
     const tag = element.tagName.toLowerCase();
-    if (element.matches(blockSelector)) return element;
+    if (element.matches(blockSelector)) return element.closest(footnotesSelector) ? undefined : element;
     if (!isTransparent(element, tag)) return undefined;
     element = element.parentElement;
   }
@@ -109,6 +112,30 @@ export function domOwnTextPieces(block: Element): DomTextPiece[] {
   };
   visit(block);
   return pieces;
+}
+
+/** Whether a DOM position in `node` is in the block's own text: not in an island or a
+ * nested block. */
+export function isInOwnText(block: Element, node: Node): boolean {
+  if (!block.contains(node)) return false;
+  for (let element = node instanceof Element ? node : node.parentElement; element && element !== block; element = element.parentElement) {
+    if (!isTransparent(element, element.tagName.toLowerCase())) return false;
+  }
+  return true;
+}
+
+/** The elements of a block that hold none of its own text, outermost first: islands,
+ * nested blocks, line breaks and the task checkbox. */
+export function domIslands(block: Element): Element[] {
+  const islands: Element[] = [];
+  const visit = (parent: Element) => {
+    for (const child of Array.from(parent.children)) {
+      if (isTransparent(child, child.tagName.toLowerCase())) visit(child);
+      else islands.push(child);
+    }
+  };
+  visit(block);
+  return islands;
 }
 
 export function domOwnText(block: Element): string {
