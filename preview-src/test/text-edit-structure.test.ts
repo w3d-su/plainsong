@@ -388,6 +388,12 @@ describe("Backspace at the start of a paragraph", () => {
     expect(await joined("a*\n\nb*c\n", "b*c", ["P:a*b*c"], 2)).toBe("a\\*b*c\n");
   });
 
+  it("joins after a soft line break with CR LF or CR line endings", async () => {
+    expect(await joined("a\nb\n\nc\n", "c", ["P:a\nbc"], 3)).toBe("a\nbc\n");
+    expect(await joined("a\r\nb\r\n\r\nc\r\n", "c", ["P:a\nbc"], 3)).toBe("a\r\nbc\r\n");
+    expect(await joined("a\rb\r\rc\r", "c", ["P:a\nbc"], 3)).toBe("a\rbc\r");
+  });
+
   it("is refused when the block before is neither", async () => {
     const refused = async (source: string, text: string) => {
       const { key, model } = await block(source, text, 1);

@@ -105,10 +105,12 @@ function replaced(source: string, from: number, to: number, replacement: string)
   return source.slice(0, from) + replacement + source.slice(to);
 }
 
+/** What `block` shows of its own text. As in `modelIn`, a soft line break's CR LF or CR
+ * shows as LF. */
 function ownText(block: SourceNode): string {
   let text = "";
   collectRuns(block, (node) => {
-    text += node.value ?? "";
+    text += (node.value ?? "").replace(/\r\n?/g, "\n");
   });
   return text;
 }
