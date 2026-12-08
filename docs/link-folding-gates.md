@@ -1,10 +1,12 @@
 # Link Visual Folding — Sub-Gate Specification
 
-> **Status: COMPLETE as of 2026-07-06. Link visual folding is enabled only in Experimental WYSIWYG.**
+> **Status: COMPLETE as of 2026-07-06. Link visual folding is enabled only in the WYSIWYG layout.**
 > `docs/wysiwyg-release-checklist.md` §C.5 defers link folding behind "a separate, explicitly
 > approved sub-gate". This document is that sub-gate. PR C completed every gate below, recorded
-> the enabling decision, and wired the link-folding presentation only to the off-by-default
-> Experimental WYSIWYG mode.
+> the enabling decision, and wired the link-folding presentation only to the WYSIWYG mode
+> (then Experimental and off by default; on by default after the D.4 promotion). L1-L9 were
+> re-verified against `origin/main` on 2026-10-24 for the D.4 promotion
+> (`docs/wysiwyg-promotion-audit.md`); L5 needs the owner's actual-IME rerun.
 
 Created 2026-07-02 as planning follow-up after PR #51 (Experimental WYSIWYG dogfood polish)
 merged. See `project-reference.md` §13, `docs/wysiwyg-design.md`, and checklist §C.5/§E.
@@ -115,7 +117,7 @@ Each gate needs a named test (or recorded manual evidence) before it is checked.
 
 ## 4. Exit criteria
 
-All L1–L9 are checked with evidence. PR C enables link folding **only behind the Experimental
-WYSIWYG flag** and records the pointer/caret policy in the 2026-07-06 Decision Log entry.
+All L1–L9 are checked with evidence. PR C enables link folding **only behind the WYSIWYG mode
+switch** (then the Experimental flag) and records the pointer/caret policy in the 2026-07-06 Decision Log entry.
 Stable/default promotion of WYSIWYG as a whole remains governed by
 `docs/wysiwyg-release-checklist.md` §F and is not affected by this completed sub-gate.
