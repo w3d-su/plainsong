@@ -93,8 +93,7 @@ function count(counts: Record<string, number>, operation: string, plan: Structur
 }
 
 async function checkReturn(sample: Sample, caret: number, counts: Record<string, number>): Promise<void> {
-  // At the start of a block, Return plans with the block before it.
-  const plan = planReturn(caret === 0 ? sample.wide : sample.model, caret);
+  const plan = planReturn(sample.model, caret);
   count(counts, "return", plan);
   if (plan.kind === "edit") {
     const { root, caret: made } = await rendered(sample, applied(sample.source, plan), plan);

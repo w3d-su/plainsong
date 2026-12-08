@@ -31,12 +31,13 @@ export interface SourceRegion {
   line: number;
 }
 
-/** What one block is planned against: the lines of the top-level block it is in. */
+/** What one block is planned against: the top-level block it is in, with the top-level
+ * blocks before it back to a blank line (`scopeForBlock`). */
 export interface EditScope extends SourceRegion {
   fileKind: PreviewFileKind;
   /** A definition for each identifier the region defines outside `source`. Whether `[x]`
-   * or `[^x]` in the scope is a reference depends on them, so every parse of the scope has
-   * them after it. */
+   * or `[^x]` in the scope is a reference depends on them, so `parseScope` puts them after
+   * any source that could hold a reference. */
   definitions: string;
   /** The line ending the document uses here. An edit that adds a line adds this one. */
   eol: string;
@@ -67,9 +68,25 @@ export function parseSource(fileKind: PreviewFileKind, source: string): SourceNo
   return parsers[fileKind].parse(source) as unknown as SourceNode;
 }
 
-/** The tree of a scope: its blocks, then its definitions. */
+/** The tree of a scope: its blocks, then its definitions when the scope has a `[` before a
+ * `]`, which every reference needs. `ownTree` leaves the definitions out again. */
 export function parseScope(scope: EditScope): SourceNode {
-  return parseSource(scope.fileKind, scope.definitions ? `${scope.source}\n\n${scope.definitions}` : scope.source);
+  const open = scope.source.indexOf("[");
+  const mayReference = open >= 0 && scope.source.indexOf("]", open) >= 0;
+  return parseSource(scope.fileKind, scope.definitions && mayReference ? `${scope.source}\n\n${scope.definitions}` : scope.source);
+}
+
+/** The part of a scope's tree that is the scope's source, without the definitions
+ * `parseScope` may add after it. */
+export function ownTree(tree: SourceNode, scope: EditScope): SourceNode {
+  const end = scope.source.length - positionBase(scope.source);
+  return { ...tree, children: (tree.children ?? []).filter((child) => (child.position?.start.offset ?? 0) < end) };
+}
+
+/** The offset in `source` that offset 0 of its tree is: micromark drops a U+FEFF that starts
+ * its input and does not count it. */
+export function positionBase(source: string): number {
+  return source.charCodeAt(0) === 0xfeff ? 1 : 0;
 }
 
 /** The whole document as one scope. Planning against it parses the document for every
@@ -79,11 +96,12 @@ export function documentScope(fileKind: PreviewFileKind, document: string): Edit
 }
 
 /**
- * The scope of the block `key` names: the lines of the top-level block around it in
- * `region`, and the region's other definitions. Undefined when the region does not parse
- * or has no such block. `parsed` is the region's tree, for a caller that already has it.
- * `neighbours` adds that many top-level blocks on each side: an edit that joins or removes
- * a block is checked against what is next to it.
+ * The scope of the block `key` names: the top-level block around it in `region` with the
+ * blocks before it back to a blank line, and the region's other definitions. Undefined when
+ * the region does not parse or has no such block. `parsed` is the region's tree, for a
+ * caller that already has it. `neighbours` adds that many top-level blocks on each side,
+ * before the blocks back to a blank line: an edit that joins or removes a block is checked
+ * against what is next to it.
  */
 export function scopeForBlock(
   fileKind: PreviewFileKind,
@@ -99,47 +117,98 @@ export function scopeForBlock(
     return undefined;
   }
   const children = tree.children ?? [];
-  const index = children.findIndex((child) => findSourceBlock(child, key, region.line) !== undefined);
+  const block = findSourceBlock(tree, key, region.line);
+  const index = block ? children.findIndex((child) => contains(child, block)) : -1;
   if (index < 0) return undefined;
-  const first = children[Math.max(0, index - neighbours)];
-  const last = children[Math.min(children.length - 1, index + neighbours)];
-  const inScope = new Set(children.slice(children.indexOf(first), children.indexOf(last) + 1));
-  const from = first.position?.start.offset;
-  const to = last.position?.end.offset;
-  if (!first.position || from === undefined || to === undefined) return undefined;
+  const top = children[Math.min(children.length - 1, index + neighbours)];
+  // A block's first line can change the block just above it when no blank line is between
+  // them (`x|-` under a link definition makes the definition a table header), so the scope
+  // starts with the blocks back to a blank line, where a segment can start too.
+  let firstIndex = Math.max(0, index - neighbours);
+  while (firstIndex > 0 && follows(children[firstIndex - 1], children[firstIndex])) firstIndex -= 1;
+  const first = children[firstIndex];
 
-  // Whole lines: a list keeps the indentation its first marker has in the document.
-  const start = region.source.lastIndexOf("\n", from - 1) + 1;
-  const lineEnd = region.source.indexOf("\n", to);
-  const end = lineEnd < 0 ? region.source.length : lineEnd;
+  const source = region.source;
+  const base = positionBase(source);
+  let start = first.position!.start.offset! + base;
+  let end = top.position!.end.offset! + base;
+  let line = region.line + first.position!.start.line - 1;
+  // From the indentation of the first line, which a list's markers are measured from, to
+  // the spaces after the last. Not the rest of the last line: in MDX another block can
+  // share it (`</A><B>`).
+  while (start > 0 && (source[start - 1] === " " || source[start - 1] === "\t")) start -= 1;
+  while (end < source.length && (source[end] === " " || source[end] === "\t")) end += 1;
+  // Then the line ending before the first line, so that nothing at the scope's start is
+  // read as the start of a document: a parser drops U+FEFF there, and an edit can bring
+  // one there. At the start of the region the scope keeps the region's own U+FEFF.
+  if (start > 0) {
+    if (source[start - 1] === "\n" || source[start - 1] === "\r") {
+      start -= 1;
+      line -= 1;
+    } else if (start === base) {
+      start = 0;
+    } else {
+      return undefined;
+    }
+  }
+
   // Only that an identifier is defined matters to the scope, not what it is defined as.
-  // The identifier is the label as written, normalized, so it is a label again.
-  const definitions: string[] = [];
+  const definitions = new Set<string>();
   const visit = (node: SourceNode) => {
-    if (inScope.has(node)) return;
-    if (node.type === "definition") definitions.push(`[${String(node.identifier)}]: x`);
-    if (node.type === "footnoteDefinition") definitions.push(`[^${String(node.identifier)}]: x`);
+    const from = node.position?.start.offset;
+    const to = node.position?.end.offset;
+    if (from !== undefined && to !== undefined && from + base >= start && to + base <= end) return;
+    if (node.type === "definition") definitions.add(`[${definitionLabel(String(node.identifier))}]: x`);
+    if (node.type === "footnoteDefinition") definitions.add(`[^${String(node.identifier)}]: x`);
     (node.children ?? []).forEach(visit);
   };
   visit(tree);
   return {
     fileKind,
-    source: region.source.slice(start, end),
+    source: source.slice(start, end),
     offset: region.offset + start,
-    line: region.line + first.position.start.line - 1,
-    definitions: definitions.join("\n\n"),
+    line,
+    definitions: Array.from(definitions).join("\n\n"),
     // The ending of the scope's last line, or the first there is when it is the last line.
-    eol: (lineEnding.exec(region.source.slice(to)) ?? lineEnding.exec(region.source))?.[0] ?? "\n",
+    eol: (lineEnding.exec(source.slice(end)) ?? lineEnding.exec(source))?.[0] ?? "\n",
   };
 }
 
+/** Whether `next` starts on the line `previous` ends on or on the line after it. */
+function follows(previous: SourceNode, next: SourceNode): boolean {
+  const end = previous.position?.end.line;
+  const start = next.position?.start.line;
+  return end !== undefined && start !== undefined && end >= start - 1;
+}
+
+function contains(outer: SourceNode, inner: SourceNode): boolean {
+  const from = outer.position?.start.offset;
+  const to = outer.position?.end.offset;
+  const innerFrom = inner.position?.start.offset;
+  const innerTo = inner.position?.end.offset;
+  return from !== undefined && to !== undefined && innerFrom !== undefined && innerTo !== undefined && from <= innerFrom && innerTo <= to;
+}
+
+/**
+ * A link definition's identifier as a label that defines it again. The identifier is the
+ * label as written, normalized, so it is a label already, except where normalizing trimmed
+ * whitespace: before a `^`, which would start a footnote label, and after a backslash, which
+ * would escape the closing bracket. A space goes back there.
+ */
+function definitionLabel(identifier: string): string {
+  const label = identifier.startsWith("^") ? ` ${identifier}` : identifier;
+  return /(?:^|[^\\])(?:\\\\)*\\$/.test(label) ? `${label} ` : label;
+}
+
 /** The node of the block `key` names under `node`, whose positions count lines from
- * `firstLine` of the document. */
+ * `firstLine` of the document. Blocks in footnote definitions are read-only (§3) and are
+ * never found. */
 export function findSourceBlock(node: SourceNode, key: BlockKey, firstLine: number): SourceNode | undefined {
   const type = sourceTypeForTag[key.tag];
   let remaining = key.ordinal;
   let found: SourceNode | undefined;
   const visit = (candidate: SourceNode): boolean => {
+    if (candidate.type === "footnoteDefinition") return false;
     if (candidate.type === type && candidate.position && candidate.position.start.line + firstLine - 1 === key.line) {
       if (remaining === 0) {
         found = candidate;
@@ -155,15 +224,51 @@ export function findSourceBlock(node: SourceNode, key: BlockKey, firstLine: numb
 
 const transparentSourceTypes = new Set(["delete", "emphasis", "link", "strong"]);
 
-/** Calls `add` for each `text` node that carries the block's own text, in order. */
-export function collectRuns(block: SourceNode, add: (node: SourceNode) => void): void {
+/** Calls `add` for each `text` node that carries the block's own text, in order, with the
+ * transparent nodes between the block and that node, outermost first. */
+export function collectRuns(block: SourceNode, add: (node: SourceNode, ancestors: SourceNode[]) => void): void {
+  const ancestors: SourceNode[] = [];
   const visit = (node: SourceNode) => {
     for (const child of node.children ?? []) {
-      if (child.type === "text") add(child);
-      else if (isTransparent(block, node, child)) visit(child);
+      if (child.type === "text") {
+        add(child, ancestors.slice());
+      } else if (isTransparent(block, node, child)) {
+        ancestors.push(child);
+        visit(child);
+        ancestors.pop();
+      }
     }
   };
   visit(block);
+}
+
+/**
+ * The formatting a text node's `ancestors` from `collectRuns` give it, as a key that two
+ * characters share only when the same elements format them: each emphasis, strong, delete
+ * and link, numbered in the order the block's text reaches it (`numbers` carries the count
+ * from one text node to the next). A GFM literal autolink (`www.x`, `a@b.c`) is left out:
+ * the text makes it wherever it is typed, and no escape prevents it. `source` is the scope's.
+ */
+export function formattingKey(ancestors: SourceNode[], source: string, numbers: Map<SourceNode, number>): string {
+  const base = positionBase(source);
+  const parts: string[] = [];
+  for (const node of ancestors) {
+    if (node.type === "link" && isLiteralAutolink(node, source, base)) continue;
+    let number = numbers.get(node);
+    if (number === undefined) {
+      number = numbers.size;
+      numbers.set(node, number);
+    }
+    parts.push(`${number}${signature({ ...node, children: [] })}`);
+  }
+  return parts.join("");
+}
+
+/** A link written with brackets (`[a](u)`) or angle brackets (`<u>`) starts with one; a
+ * literal autolink starts with its text. */
+function isLiteralAutolink(link: SourceNode, source: string, base: number): boolean {
+  const offset = link.position?.start.offset;
+  return offset !== undefined && source[offset + base] !== "[" && source[offset + base] !== "<";
 }
 
 /** What a block shows besides its own text: inline code, math, images, references. */

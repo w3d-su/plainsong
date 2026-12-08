@@ -55,17 +55,22 @@ unchanged. Export and Print render the source in their own controller.
 
 The block's *own text* is the text of its text nodes outside islands. An island is any
 element other than `em`, `strong`, `del` and `a`: code, math, footnote references, MDX
-placeholders, images, the task checkbox. Nested blocks are not own text either.
+placeholders, images, the task checkbox. Nested blocks are not own text either. Blocks in
+the footnotes section are not editable at all (§3), in the DOM or in the mdast.
 
 On activation the block's source is parsed with the preview's Markdown extensions, and the
 `text` nodes of the matching mdast block are collected the same way. remark-gfm's tree
 transform is left out of this parse: the text nodes it makes when it links `www.x` have no
 positions, and the text is the same without it. The block is editable only when the
-collected values spell the own text exactly. Each character then gets the source
-range of its representation: one unit, or two for a backslash escape. Line prefixes that
-Markdown drops (indentation, `>`, spaces before a line ending) belong to no character. A
-text node whose value does not align with its source this way, such as one holding a
-character reference, is read-only; the rest of the block stays editable.
+collected values spell the own text exactly, with each line ending as LF: micromark keeps
+a soft line break's CR LF or CR in the value, and parsing the preview's HTML turns both
+into LF. Each character then gets the source range of its representation: one unit, two
+for a backslash escape, and all of a line ending. Line prefixes that Markdown drops
+(indentation, `>`, spaces before a line ending) belong to no character. A text node whose
+value does not align with its source this way, all of its source accounted for, is
+read-only; the rest of the block stays editable. A character reference anywhere in a text
+node makes it so, also at its end, where the reference's first unit can be the character it
+stands for (`a &amp;`).
 
 The DOM is unchanged by this: no wrapper elements and no new attributes, which
 `docs/decisions/2026-12-01-preview-markdown-dom.md` ruled out for segments for the sake of
@@ -85,45 +90,76 @@ takes the first that passes verification:
    inline math, so the opening one is escaped).
 
 **Verification** parses the edited source and accepts it only when the tree outside the
-block is unchanged, the block's islands are unchanged, and the block's text nodes spell `T`.
-The rule is about what the preview shows, so the inline structure may change when the text
-does not: `www.example.com` becomes a link as it is typed, which no escape prevents in
-remark-gfm.
+block is unchanged, the block's islands are unchanged, the block's text nodes spell `T`,
+and each character is formatted as planned: the text the edit keeps stays inside the same
+`em`, `strong`, `del` and `a` elements, and the typed text goes inside those of the text
+node the caret was in. That is what decides the side of a formatting boundary for
+punctuation, which can move as typed: a `*` typed at the end of bold `b` is
+`**b\***`, since `**b***` would show it after the bold, and a `[` typed at the start of a
+link's text is `[\[d](u)`, since `[[d](u)` would show it before the link. The rule is
+about what the preview shows, so the inline structure may change where the text and its
+formatting do not: `www.example.com` becomes a link as it is typed, which no escape
+prevents in remark-gfm, so a literal autolink is not formatting here.
 
-**Scope.** What is parsed is the block's scope, not the document: the lines of the
-top-level block the edited block is in (the whole list for a list item, the whole table for
-a cell), followed by a definition for each link and footnote identifier the document
-defines elsewhere, because they decide whether a typed `[x]` or `[^x]` is a reference. The
-scope is found once, when the block is activated, from the document or from a segment of
-it; a segment has no definitions, since a document with any renders whole. An edit that
-would reach past the scope first changes what the scope's own block is, and that is
-refused.
+**Scope.** What is parsed is the block's scope, not the document: the top-level block the
+edited block is in (the whole list for a list item, the whole table for a cell). When the
+scope has a `[` before a `]`, a definition follows for each link and footnote identifier
+the document defines elsewhere, because they decide whether a typed `[x]` or `[^x]` is a
+reference. The scope is found once, when the block is activated, from the document or from
+a segment of it; a segment has no definitions, since a document with any renders whole.
+Where the scope starts and ends keeps its lines parsing as they do in the document, before
+and after an edit:
+
+- It starts with the top-level blocks before the edited block's back to a blank line,
+  where a segment can start too. A block's first line can change the block just above it:
+  it can become the title of a link definition without one, or the delimiter row of a
+  table whose header row is a definition (`x|-` with the `x` deleted).
+- Then the indentation of that first line, which a list's markers are measured from, and
+  the line ending before it, so that nothing at the scope's start is read as the start of
+  a document: a parser drops U+FEFF there, and an edit can bring one there.
+- It ends after the spaces that follow its last block, not at the end of that line: in MDX
+  another block can share it (`</A><B>`).
 
 **Pending whitespace.** A space typed where Markdown drops it or where it would break a
 construct (the end of a paragraph, the end of bold text, after `1.`) cannot be verified.
 It stays in the DOM only and joins the next edit, so typing a space and then a letter sends
 one edit of both. Deleting back to such a space removes it from the source and keeps it
-pending in the DOM.
+pending in the DOM, and deleting it then removes it from the DOM. A change elsewhere in
+the block drops it, since the caret has left it, and a change between two pending spaces
+drops the one after the caret. A refused change leaves it in place.
 
 **Refused in the first version:** a line ending in typed or pasted text (Return is §2.10),
 a change that spans formatting (part of a bold word and the text after it), deleting all
-the text of a formatted span (bold text of one character), and anything no candidate
+the text of a formatted span (bold text of one character), a change in or across an island
+or a nested block (the arrow keys can move the caret there), and anything no candidate
 verifies. A refused change leaves the DOM as it was.
 
 ### 2.5 Input
 
 `beforeinput` is cancelled for typing, deletion and plain-text paste, and the script
 changes the text node itself. WebKit then registers no undo action. A composition cannot be
-cancelled: WebKit applies it, and the script reads the block when `compositionend` has run
-and plans the edit from the difference. History input types are cancelled. Drag and drop
-into the block is refused.
+cancelled: WebKit applies it, and the script reads the block when `compositionend` has run,
+takes the difference back out of the text node WebKit put it in, and applies it as typing
+there would be. Input, a press in the block, a new composition or the end of the session
+that comes before that reads it first; input is then placed in the text the read left. A
+composition that changed an island or a nested block is refused, and the block it found is
+put back. A session that ends during a composition drops the marked text: the input method
+has not committed it, and the source does not have it. History input types are cancelled. Drag
+and drop into the block is refused.
+
+The page shows an accepted change in the text node of the run the source edit changed, so
+that text typed where plain text meets bold text has the formatting the source gives it.
 
 ### 2.6 Renders during a session
 
 A render must not touch the edited block: the control in §4.2 shows a render removing the
 editing attribute, the marked text and the composition. The patch therefore skips the
-session's block, both in `morphdom` (`onBeforeElUpdated`) and where the segment patch
-replaces a node. The rest of the document is patched as usual.
+session's block in `morphdom` (`onBeforeElUpdated`), except for a heading's `id`, which
+follows the text rendered. While a heading is edited, `morphdom` matches headings by their
+place rather than their `id`: `morphdom` replaces an element whose key changed without
+asking. Where the
+segment patch replaces the block's element because its tag changed, the session ends. The
+rest of the document is patched as usual.
 
 Swift names, in each `render`, the preview edit whose result its text is, when it is one.
 Three cases follow from the name:
@@ -135,8 +171,9 @@ Three cases follow from the name:
 - **An earlier edit of the chain.** The page already shows more than this render, and the
   render of the last edit follows, so it is answered and not shown. Patching it would take
   a block edited since back to an earlier text until that last render arrived.
-- **Any other render** brings a change the page did not make: the session ends and the
-  render is applied in full, which also removes pending whitespace.
+- **Any other render**, even of the same text without a name (another document, or the
+  editor's change and its undo), brings a change the page did not make: the session ends
+  and the render is applied in full, which also removes pending whitespace.
 
 Swift sends one render at a time and waits for `renderComplete`, so a render that is held
 back must still be answered. The first version does not hold renders: with the block
@@ -166,10 +203,12 @@ answers with a render that is not one of the session's, and the session ends on 
 `WKWebView` takes its undo manager from the responder chain and does not respond to
 `undo:`. The preview's host view (`PreviewWebHostView`) therefore:
 
-- supplies an undo manager nothing else uses, so the actions WebKit registers for
-  compositions never enter the window's undo stack, and clears it when a session ends;
+- supplies an undo manager nothing else uses, with registration off, so the actions
+  WebKit registers for compositions are dropped and never enter the window's undo stack;
 - implements `undo:` and `redo:`, with menu validation, and forwards them to the editor's
-  undo manager through a closure the App supplies.
+  undo manager through a closure the App supplies. It reaches the editor's stack only
+  where an edit would be delivered: an editor showing the shown session, with its
+  document installed and no marked text. Elsewhere the items are disabled.
 
 An explicit-range write is one undo step and does not join a typing group (§4.3). The owner
 decided (§7 D3) that a run of consecutive insertions made in the preview is one step, as
@@ -213,8 +252,8 @@ was. A plan that fails is refused and the key does nothing.
   item, and the caret stays at the start of the block's text. The empty block is in the
   page only and not the one the caret is in; its first text writes it, and the items
   after a new one are numbered on. A heading may follow a paragraph's line with no blank
-  line between, so the plan has the block before in its scope and puts a blank line
-  before the new paragraph there.
+  line between, which would take in the new paragraph, so a blank line goes before it
+  there (the scope runs back to a blank line and has that line).
 - **Shift-Return** writes a hard line break: a backslash before the line ending, which
   stays visible in the source where two trailing spaces would not, then the line prefix.
   At the end of a block a break has nothing to come before, so it waits in the page and
@@ -410,11 +449,39 @@ and the bundle clause of PT1 stays open until it does.
   rendered as planned. Definitions and footnotes have their own cases: with a definition
   elsewhere (also one inside a block quote, or with an escaped bracket in its label) a
   typed `[ref]` is escaped, and without one it is written as typed.
+- **Where a scope first parsed differently.** Two reviews of the planner PR found scopes
+  that the document parses differently; each now has a test that plans it both ways and
+  renders it, and the scope's start and end are as §2.4 now says. A block directly under
+  another one: under a link definition without a title a typed closing `"` made the
+  paragraph that definition's title, and the preview showed nothing; under one with a
+  title, deleting the `x` of `x|-` made the definition a table header; under indented
+  code, `2)` was escaped though it starts no list there. Also CR-only line endings (the
+  scope was the whole document and could name the wrong paragraph); a definition whose
+  label normalizing changed (`[ ^a]` was written as a footnote label, `[a\ ]` as one whose
+  bracket is escaped); two MDX flow tags on one line; and U+FEFF at the start of a line or
+  of the document, or typed there. Blocks in footnote definitions had models; they are
+  now read-only, as §3 says.
+- **What a third review found.** Punctuation typed at a formatting boundary could land on
+  the other side of it (`**b***` for a `*` typed inside the bold), since verification
+  compared the text and not its formatting; it now compares both (§2.4). A soft line break
+  in a CR LF or CR document made the block read-only, since its value kept the CR that the
+  page shows as LF. A text node ending with a character reference whose first unit is the
+  character it stands for was taken as aligned. Each has a test. The sweep, run again,
+  planned the same 12,919 changes with the same outcomes. Comparing the formatting adds
+  about 0.02 ms to planning a typed character in `large-1mb.md`: medians of 0.22 to 0.23
+  ms before and 0.25 ms after, the two planners alternating in one process, 700 plans each,
+  at a load average of about 70.
 - **Time.** Planning a typed character in a paragraph of `large-1mb.md`, with one section
   of the fixture as the region: a median of 0.36 to 0.46 ms in three runs of that test
   alone, and 0.24 to 0.28 ms when the rest of the file had run first (Node 24.22, JSDOM,
   Apple M1 Pro), against the 2 ms of PT1. This is not a WebKit number; PT8 has that. The
   test fails on the median only off CI.
+- **Definitions.** A document with definitions renders whole, so its scopes carry them.
+  With 500 definitions elsewhere, a typed character in a paragraph without a `[` before a
+  `]` plans in 0.16 to 0.24 ms: its scope is parsed without them. In a paragraph with a
+  link, every candidate still parses all 500: 20 to 36 ms at a load average of 30 to 50,
+  and the same as before this rule in a run that alternated the two. That case is
+  outside PT1's measure; only identifiers the scope could name would make it cheaper.
 
 Rerun: `cd preview-src && npx vitest run test/text-edit-plan.test.ts`. The sweep:
 `PLAINSONG_TEXT_EDIT_SWEEP_SAMPLES=60 PLAINSONG_TEXT_EDIT_SWEEP_REPORT=/tmp/report.json`
@@ -429,10 +496,11 @@ unchanged.
 - **PT2.** `PreviewTextEditChain` and `PreviewController+TextEdits.swift`, tested in
   `PreviewTextEditTests`: ten edits sent before any render of them are applied in order; a
   render of a version the chain made carries that edit's name; an edit after another
-  change, from a document shown earlier, out of order, or refused by the App is refused,
-  the chain ends, and the document is rendered again without a name; a first edit from
-  that render starts a new chain. What PT2 says about the session ending is the preview's
-  side and belongs to the session's PR.
+  change, out of order, or refused by the App is refused, the chain ends, and the
+  document is rendered again without a name, once per chain; a first edit from that render
+  starts a new chain. An edit from a document shown earlier is refused without a render:
+  the shown document's own render already replaced it. What PT2 says about the session
+  ending is the preview's side and belongs to the session's PR.
 - **PT3.** `EditorSourceEditDispatcher` and `performSourceEdit`, tested in
   `EditorSourceEditExecutorTests`: the write is the writer-authorized range write a single
   Replace takes; a stale revision or identity, a range that does not hold the expected
@@ -479,19 +547,28 @@ the hosted test comes from `NSTextInputClient` calls, as in the spike.
 ### PT5 and PT7 record — 2026-12-06
 
 - **PT5.** While text editing is on, `PreviewWebHostView` returns an undo manager of its
-  own from `undoManager`, so what WebKit registers for a composition enters no stack that
-  is used, and it implements `undo:`, `redo:` and their validation, sending them to the
-  editor's undo manager (`EditorSourceEditDispatcher.undoManager(ofEditorIn:)`). With
-  editing off the view takes no part. `PreviewTextEditUndoRoutingTests` sends the actions
-  from the focused web view through the responder chain; the hosted App test does the
-  same in the production window, where a typed run is undone and redone as one step.
+  own from `undoManager`, with registration off, so what WebKit registers for a
+  composition is dropped, and it implements `undo:`, `redo:` and their validation,
+  sending them to the editor's undo manager
+  (`EditorSourceEditDispatcher.undoManager(ofEditorIn:installations:)`, nil where `send`
+  would not deliver). With editing off the view takes no part.
+  `PreviewTextEditUndoRoutingTests` sends the actions from the focused web view through
+  the responder chain, and covers the dropped registrations, a group WebKit opens, and
+  undo with no editor's stack (disabled; the window's stack is not used). The hosted App
+  tests do the same in the production window: a typed run is undone and redone as one
+  step with the menu items titled from the editor's stack, and an edit typed in the
+  editor is undone from the focused preview.
   Open in PT5: a real ⌘Z key press (WebKit sees the key before the menu does), and what
   the page does after the undo. The render of an undo is not one of the chain's, so the
   editing session ends and the caret has to be placed again.
 - **PT7.** The preview takes the scroll owner token before each of its edits is written
   (`EditorPreviewScrollCoordinator.previewWillEditText`), so a viewport change the write
-  causes in the editor is not sent back to the preview. This clause has no test of its
-  own yet, and whether the editor follows is D4: it does not.
+  causes in the editor is not sent back to the preview; whether the editor follows is
+  D4: it does not. `EditorPreviewScrollCoordinatorTests` covers the claim and its decay.
+  Open in PT7: a hosted test that the write of an off-screen edit moves neither pane, a
+  viewport change the editor reports after the 100 ms decay, and whether an undo asked
+  for in the preview takes the token too (it does not yet: a viewport change the undo
+  causes in the editor is sent to the preview as any other is).
 
 ### PT6 addition — 2026-12-06 (pairing the block, and renders the page is ahead of)
 
@@ -565,8 +642,9 @@ adjusting: where WebKit puts the caret beside formatting, and how many keys the 
 window takes, are known only from a run. The candidate window's position is checked by eye.
 
 Found while writing it: between the end of a composition and the reading of its result,
-input that is not part of a composition (a Return, a key) was let through to WebKit. It is
-cancelled now.
+input that is not part of a composition (a Return, a key) was let through to WebKit. It
+is not now: such input reads the ended composition first, and is then handled as at any
+other time.
 
 ## 6. PR sequence
 

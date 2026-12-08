@@ -1,6 +1,6 @@
 // Preview text editing (docs/preview-text-editing-design.md §2.3, §2.4): maps the text a
 // preview block shows to UTF-16 ranges of the Markdown source, and plans the source edit
-// for a change of that text. The page does not import this yet.
+// for a change of that text.
 
 import type { BlockKey } from "./text-edit-dom";
 import {
@@ -8,8 +8,11 @@ import {
   type SourceNode,
   collectRuns,
   findSourceBlock,
+  formattingKey,
   islands,
+  ownTree,
   parseScope,
+  positionBase,
   signature,
 } from "./text-edit-source";
 
@@ -23,6 +26,9 @@ export interface TextRun {
    * character reference: the run is then read-only. */
   charStart?: number[];
   charEnd?: number[];
+  /** The formatting around the run (`formattingKey`): runs with the same key are inside the
+   * same emphasis, strong, delete and link elements, literal autolinks aside. */
+  formatting: string;
 }
 
 export interface BlockTextModel {
@@ -68,24 +74,36 @@ export function modelForBlock(scope: EditScope, key: BlockKey, ownText: string):
 export function modelIn(scope: EditScope, tree: SourceNode, key: BlockKey, ownText: string): BlockTextModel | undefined {
   const block = findSourceBlock(tree, key, scope.line);
   if (!block) return undefined;
+  const base = positionBase(scope.source);
+  const numbers = new Map<SourceNode, number>();
   const runs: TextRun[] = [];
   let text = "";
-  collectRuns(block, (node) => {
-    const value = node.value ?? "";
+  collectRuns(block, (node, ancestors) => {
+    // micromark keeps a soft line break's CR LF or CR in the value. Parsing the preview's
+    // HTML turns both into LF, so the block shows LF.
+    const value = (node.value ?? "").replace(/\r\n?/g, "\n");
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
-    const aligned = from === undefined || to === undefined ? undefined : alignRun(value, scope.source, from, to);
-    runs.push({ node, textStart: text.length, textEnd: text.length + value.length, charStart: aligned?.start, charEnd: aligned?.end });
+    const aligned = from === undefined || to === undefined ? undefined : alignRun(value, scope.source, from + base, to + base);
+    runs.push({
+      node,
+      textStart: text.length,
+      textEnd: text.length + value.length,
+      charStart: aligned?.start,
+      charEnd: aligned?.end,
+      formatting: formattingKey(ancestors, scope.source, numbers),
+    });
     text += value;
   });
   if (text !== ownText) return undefined;
-  return { scope, key, text, runs, outside: signature(tree, block), islands: islands(block) };
+  return { scope, key, text, runs, outside: signature(ownTree(tree, scope), block), islands: islands(block) };
 }
 
 const asciiPunctuation = /[!-/:-@[-`{-~]/;
 
-/** Source offsets of each character of a text node's value, or undefined when the value
- * and its source differ by more than escapes and dropped line prefixes or suffixes. */
+/** Source offsets of each character of a text node's value, its line endings LF, or
+ * undefined when the value and its source differ by more than escapes, the form of a line
+ * ending and dropped line prefixes or suffixes. */
 function alignRun(value: string, source: string, from: number, to: number): { start: number[]; end: number[] } | undefined {
   const start: number[] = [];
   const end: number[] = [];
@@ -107,13 +125,22 @@ function alignRun(value: string, source: string, from: number, to: number): { st
         offset += 1;
         break;
       }
-      const beforeLineEnding = character === "\n" && (unit === " " || unit === "\t" || unit === "\r");
+      if (character === "\n" && unit === "\r") {
+        const width = offset + 1 < to && source[offset + 1] === "\n" ? 2 : 1;
+        start.push(offset);
+        end.push(offset + width);
+        offset += width;
+        break;
+      }
+      const beforeLineEnding = character === "\n" && (unit === " " || unit === "\t");
       const linePrefix = index > 0 && value[index - 1] === "\n" && (unit === " " || unit === "\t" || unit === ">");
       if (!beforeLineEnding && !linePrefix) return undefined;
       offset += 1;
     }
   }
-  return { start, end };
+  // Source left over is not a dropped prefix or suffix: a character reference at the end of
+  // the value (`a &amp;`) has its first unit taken for the character it stands for.
+  return offset === to ? { start, end } : undefined;
 }
 
 /**
@@ -157,7 +184,10 @@ function planExact(
     const run = model.runs[runIndex];
     const { charStart, charEnd } = run;
     if (!charStart || !charEnd) continue;
-    const value = run.node.value ?? "";
+    const value = current.slice(run.textStart, run.textEnd);
+    // The text the edit leaves keeps its formatting, and the typed text takes the run's. A
+    // `*` typed at the end of bold `b` must not land after the bold (`**b***`).
+    const formatting = formattingAfter(model, prefix, removedEnd, inserted.length, run.formatting);
     const from = prefix - run.textStart;
     const to = removedEnd - run.textStart;
     if (value.slice(0, from) + inserted + value.slice(to) === "") continue;
@@ -171,7 +201,7 @@ function planExact(
         const end = rangeEnd ?? rangeStart;
         if (end < rangeStart) continue;
         for (const candidate of replacements(source, inserted, value, from, charStart, charEnd, rangeStart)) {
-          const next = verified(model, source.slice(0, candidate.offset) + candidate.replacement + source.slice(end), target);
+          const next = verified(model, source.slice(0, candidate.offset) + candidate.replacement + source.slice(end), target, formatting);
           if (next) {
             return {
               kind: "edit",
@@ -237,25 +267,38 @@ function replacements(
 
 /**
  * The model of the same block with `source` as its scope, when that source shows `text` in
- * the block and changes nothing else: the scope's tree outside the block and the block's
- * islands are the same. The block's inline structure may differ. `www.e` becomes a link
- * whatever is escaped, and it shows the same text.
+ * the block, each character formatted as `formatting` says, and changes nothing else: the
+ * scope's tree outside the block and the block's islands are the same. The block's inline
+ * structure may differ where the formatting does not: `www.e` becomes a link whatever is
+ * escaped, and `formattingKey` leaves such links out.
  */
-function verified(model: BlockTextModel, source: string, text: string): BlockTextModel | undefined {
+function verified(model: BlockTextModel, source: string, text: string, formatting: string[]): BlockTextModel | undefined {
   // There is a model only when the block's text nodes spell `text`. A typed `*b*` shows
   // `b`, and a typed `[x]` that a definition makes a reference is an island.
   const next = modelForBlock({ ...model.scope, source }, model.key, text);
-  return next && next.outside === model.outside && next.islands === model.islands ? next : undefined;
+  if (!next || next.outside !== model.outside || next.islands !== model.islands) return undefined;
+  for (const run of next.runs) {
+    for (let index = run.textStart; index < run.textEnd; index++) if (formatting[index] !== run.formatting) return undefined;
+  }
+  return next;
 }
 
-function commonPrefix(left: string, right: string): number {
+/** The formatting of each character of the block's text after the characters `from` to
+ * `to` are replaced by `length` characters formatted as `inserted`. */
+function formattingAfter(model: BlockTextModel, from: number, to: number, length: number, inserted: string): string[] {
+  const before: string[] = [];
+  for (const run of model.runs) for (let index = run.textStart; index < run.textEnd; index++) before.push(run.formatting);
+  return [...before.slice(0, from), ...Array<string>(length).fill(inserted), ...before.slice(to)];
+}
+
+export function commonPrefix(left: string, right: string): number {
   const limit = Math.min(left.length, right.length);
   let length = 0;
   while (length < limit && left[length] === right[length]) length += 1;
   return length;
 }
 
-function commonSuffix(left: string, right: string): number {
+export function commonSuffix(left: string, right: string): number {
   const limit = Math.min(left.length, right.length);
   let length = 0;
   while (length < limit && left[left.length - 1 - length] === right[right.length - 1 - length]) length += 1;

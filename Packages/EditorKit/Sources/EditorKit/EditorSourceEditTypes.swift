@@ -34,7 +34,9 @@ public enum EditorSourceEditRefusal: Equatable, Sendable, Error {
     /// The range is outside the source or does not hold the expected text.
     case rangeMismatch
     case unauthorized
-    /// Experimental WYSIWYG folds part of the range (`EditorReplaceRefusal`).
+    /// Experimental WYSIWYG folds part of the range (`EditorReplaceRefusal`). Its proof
+    /// covers non-empty ranges only, so under WYSIWYG presentation every insertion is
+    /// refused. The preview, which sends these edits, is never shown beside it.
     case rangeNotRevealed
     case writerPreflightFailed
     /// The native insertion was refused, or its publication was rejected and restored.
@@ -87,11 +89,7 @@ public enum EditorSourceEditDispatcher {
         guard let textView = EditorReplaceCommandDispatcher.installedEditor(in: window) else {
             return .noEditorInWindow
         }
-        guard let coordinator = textView.textDelegate as? MarkdownTextViewCoordinator,
-              coordinator.isPreparedDocumentInstalled,
-              let installation = coordinator.currentDocumentBindingInstallation,
-              command.installations.contains(installation)
-        else {
+        guard let coordinator = installedCoordinator(of: textView, showingOneOf: command.installations) else {
             return .editorNotInstalled
         }
         return .delivered(coordinator.performSourceEdit(
@@ -102,8 +100,33 @@ public enum EditorSourceEditDispatcher {
     }
 
     /// The undo manager of the editor mounted in `window`: the stack source edits are
-    /// steps of. Undo asked for while the preview has the focus goes to it.
-    public static func undoManager(ofEditorIn window: NSWindow) -> UndoManager? {
-        EditorReplaceCommandDispatcher.installedEditor(in: window)?.undoManager
+    /// steps of. Undo asked for while the preview has the focus goes to it. Nil where
+    /// `send` would not deliver, while the editor shows none of `installations` or is
+    /// between documents, and while it composes marked text.
+    public static func undoManager(
+        ofEditorIn window: NSWindow,
+        installations: Set<EditorDocumentBindingInstallation>
+    ) -> UndoManager? {
+        guard let textView = EditorReplaceCommandDispatcher.installedEditor(in: window),
+              installedCoordinator(of: textView, showingOneOf: installations) != nil,
+              !textView.hasMarkedText()
+        else {
+            return nil
+        }
+        return textView.undoManager
+    }
+
+    private static func installedCoordinator(
+        of textView: STTextView,
+        showingOneOf installations: Set<EditorDocumentBindingInstallation>
+    ) -> MarkdownTextViewCoordinator? {
+        guard let coordinator = textView.textDelegate as? MarkdownTextViewCoordinator,
+              coordinator.isPreparedDocumentInstalled,
+              let installation = coordinator.currentDocumentBindingInstallation,
+              installations.contains(installation)
+        else {
+            return nil
+        }
+        return coordinator
     }
 }

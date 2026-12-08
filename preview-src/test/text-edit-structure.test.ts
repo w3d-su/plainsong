@@ -271,9 +271,11 @@ describe("Return at the start of a block", () => {
     const source = "Text\n# Title\n";
     expect(await expectShows(source, planFill(await pendingBefore(source, "Title"), "x"), ["P:Text", "P:x", "H1:Title"]))
       .toBe("Text\n\nx\n\n# Title\n");
-    // Without the block before in the scope, that line cannot be seen.
+    // The block's own scope runs back to a blank line, so it has that line too.
     const { model } = await block(source, "Title");
-    expect(planReturn(model, 0)).toMatchObject({ kind: "rejected" });
+    const plan = planReturn(model, 0);
+    if (plan.kind !== "pending") throw new Error(`not pending: ${JSON.stringify(plan)}`);
+    expect(applied(source, planFill(plan.block, "x") as Edit)).toBe("Text\n\nx\n\n# Title\n");
   });
 
   it("starts a list item before a list item and numbers the items on", async () => {

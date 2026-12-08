@@ -14,7 +14,6 @@ import {
   keyOf,
   linePrefix,
   lineStartGuards,
-  lineStartOf,
   nextMarker,
   renumberedTail,
   startOf,
@@ -138,9 +137,7 @@ function tailAfter(unit: Unit, source: string, from: number): PendingBlock["tail
  * Return with the caret at `caret` of the block's own text. With text on both sides the
  * block is split: a paragraph into two, a heading into a heading and a paragraph, a list
  * item into two items. At the end of the text nothing is written and the page gets an
- * empty block after the block; at its start, an empty block before it. A heading at the
- * start of the scope needs the block before it there (`scopeForBlock` with a neighbour):
- * a paragraph's line right before it would take in the new paragraph.
+ * empty block after the block; at its start, an empty block before it.
  */
 export function planReturn(model: BlockTextModel, caret: number, preferredRun?: number): StructurePlan {
   const before = parse(model.scope);
@@ -251,9 +248,6 @@ function pendingBefore(unit: Unit, parsed: Parsed): StructurePlan {
   const source = scope.source;
   const at = startOf(unit.node);
   const prefix = linePrefix(source, at);
-  if (unit.kind === "heading" && lineStartOf(source, at) === 0 && scope.offset > 0) {
-    return rejected("the block before is not in the scope");
-  }
   const item = unit.kind === "item";
   const index = (unit.parent.children ?? []).indexOf(unit.node);
   const number = item ? /^\d{1,9}/.exec(source.slice(at, at + 9)) : null;
@@ -267,8 +261,9 @@ function pendingBefore(unit: Unit, parsed: Parsed): StructurePlan {
     loose: item && isLoose(unit.parent),
     tail: number ? renumberedTail(source, unit.parent, index - 1, Number(number[0]) + 1, at) : undefined,
   };
-  // A paragraph's line right before the block would take in the new paragraph: a blank
-  // line goes before it then.
+  // A paragraph's line right before the block (a heading needs no blank line after one)
+  // would take in the new paragraph: a blank line goes before it then. The scope has that
+  // line, as it runs back to a blank line.
   for (const pending of item ? [block] : [block, { ...block, lead: `${scope.eol}${prefix}` }]) {
     if (planFill(pending, "x").kind === "edit") return { kind: "pending", block: pending, side: "before" };
   }

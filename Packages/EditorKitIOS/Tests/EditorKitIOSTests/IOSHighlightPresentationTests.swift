@@ -5,6 +5,24 @@ import XCTest
 
 final class IOSHighlightPresentationTests: XCTestCase {
     @MainActor
+    func testHighlightDropsMalformedTokensAndClipsValidTokensToCoverage() {
+        let harness = IOSEditorHarness(text: "abcd")
+        let malformed = [NSRange(location: -1, length: 3), NSRange(location: 1, length: .max),
+                         NSRange(location: NSNotFound, length: 1)]
+        let tokens = malformed.map { MarkdownSyntaxToken(kind: .strong, range: $0) }
+        XCTAssertTrue(IOSHighlightPresenter.apply(
+            tokens: tokens + [MarkdownSyntaxToken(kind: .emphasis, range: NSRange(location: 2, length: 2))],
+            coveredRange: NSRange(location: 1, length: 2),
+            expectedFragment: "bc",
+            theme: .light,
+            to: harness.textView
+        ))
+        XCTAssertNil(harness.syntaxToken(at: 1))
+        XCTAssertEqual(harness.syntaxToken(at: 2), "emphasis")
+        XCTAssertNil(harness.syntaxToken(at: 3))
+    }
+
+    @MainActor
     func testRepeatedHighlightKeepsSourceSelectionAndUndo() async {
         let debounce = IOSDebounceGate()
         let syntax = IOSGatedTokenizer()

@@ -6,8 +6,23 @@
 import type { PreviewFileKind, RenderPayload, TextEditedPayload } from "./bridge";
 import { blockForKey, blockKey, domOwnTextPieces, editableBlockFor } from "./text-edit-dom";
 import { textEditGuard } from "./text-edit-guard";
-import { type BlockTextModel, modelForBlock, planTextEdit } from "./text-edit-plan";
+import { type BlockTextModel, commonPrefix, commonSuffix, modelForBlock, planTextEdit } from "./text-edit-plan";
 import { type SourceRegion, scopeForBlock } from "./text-edit-source";
+import {
+  type Pending,
+  type Side,
+  caretOffset,
+  insertPending,
+  islandsSignature,
+  ownOffset,
+  ownText,
+  placeCaret,
+  rangeHoldsIsland,
+  selectionRange,
+  show,
+  spacedPending,
+  withPending,
+} from "./text-edit-view";
 
 export interface TextEditHost {
   root: HTMLElement;
@@ -23,13 +38,26 @@ interface Chain {
   posted: number;
 }
 
+/** The block as a composition found it. */
+interface Composition {
+  /** The block's own text as shown, and its pending whitespace. */
+  from: string;
+  pending: Pending | undefined;
+  /** Its islands and nested blocks, which a composition must leave alone. */
+  islands: string;
+  /** Its children, put back before the composition is read or when it cannot be kept. */
+  children: Node[];
+  caret: number | undefined;
+  /** `compositionend` has come, and the composition is read before anything else. */
+  ended: boolean;
+}
+
 interface ActiveBlock {
   block: HTMLElement;
   model: BlockTextModel;
-  /** Whitespace that is in the DOM only (§2.4): its place in the block's own text. */
-  pending: { offset: number; length: number } | undefined;
-  /** The block's text when a composition started. */
-  composingFrom: string | undefined;
+  /** Whitespace that is in the DOM only (§2.4). */
+  pending: Pending | undefined;
+  composition: Composition | undefined;
 }
 
 interface TextChange {
@@ -42,10 +70,10 @@ const insertions = new Set(["insertText", "insertReplacementText", "insertFromPa
 // Everything else is refused: Return and formatting are not text edits, and history
 // belongs to the editor's undo stack.
 const deletions = /^delete(Content|Word|SoftLine|HardLine|EntireSoftLine|ByCut)/;
-const compositionInput = /Composition/;
+// A composition's own input, which WebKit applies whatever the page does.
+const compositionInputs = new Set(["insertCompositionText", "deleteCompositionText", "insertFromComposition", "deleteByComposition"]);
 /** The `id` the edited block and its rendered element share during a patch. */
 const pairingID = "plainsong-text-edit-block";
-const noBreakSpace = "\u00A0";
 
 export class TextEditSession {
   private enabled = false;
@@ -55,6 +83,7 @@ export class TextEditSession {
   private fileKind: PreviewFileKind = "md";
   private active: ActiveBlock | undefined;
   private rendersOwnEdit = false;
+  private compositionTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly host: TextEditHost) {
     const root = host.root;
@@ -63,11 +92,13 @@ export class TextEditSession {
     root.addEventListener("compositionstart", () => this.compositionStart());
     root.addEventListener("compositionend", () => this.compositionEnd());
     root.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && this.active) this.end();
+      // Escape in a composition is the input method's.
+      if (event.key === "Escape" && !event.isComposing && this.active) this.end();
     });
     root.addEventListener("focusout", (event) => {
       const active = this.active;
-      if (!active || event.target !== active.block) return;
+      // The focus may leave from a link or checkbox in the block.
+      if (!active || !(event.target instanceof Node) || !active.block.contains(event.target)) return;
       if (event.relatedTarget instanceof Node && active.block.contains(event.relatedTarget)) return;
       this.end();
     });
@@ -120,7 +151,8 @@ export class TextEditSession {
   didRender(payload: RenderPayload): void {
     const active = this.active;
     if (active?.block.id === pairingID) active.block.removeAttribute("id");
-    // The patch replaced the block after all: there is nothing left to edit.
+    // The patch replaced the block after all (the segment patch replaces an element whose
+    // tag changed, and the block with it): there is nothing left to edit.
     if (active && !this.host.root.contains(active.block)) this.end();
     if (this.rendersOwnEdit) return;
     this.chain = { renderID: payload.renderID, version: payload.version, posted: 0 };
@@ -134,14 +166,14 @@ export class TextEditSession {
     this.chain = undefined;
   }
 
+  /** Only a render Swift names after the chain shows its edits. The same text without a
+   * name can be another document's, or the editor's change and its undo. */
   private isOwn(payload: RenderPayload): boolean {
     const chain = this.chain;
-    if (!chain || payload.fileKind !== this.fileKind) return false;
-    // The source the page believes in, and no other, is what its own render shows.
-    if (payload.text !== this.shadow) return false;
     const name = payload.textEdit;
-    // Unnamed: the same text again before any edit, a resend.
-    return name ? name.renderID === chain.renderID && name.sequence === chain.posted : chain.posted === 0;
+    if (!chain || !name || payload.fileKind !== this.fileKind) return false;
+    if (name.renderID !== chain.renderID || name.sequence > chain.posted) return false;
+    return name.sequence < chain.posted || payload.text === this.shadow;
   }
 
   private pointerDown(event: MouseEvent): void {
@@ -150,7 +182,11 @@ export class TextEditSession {
     // A link opens and a checkbox toggles, as before.
     if (element?.closest("a[href], input, button, summary")) return;
     const block = editableBlockFor(this.host.root, event.target);
-    if (block && block === this.active?.block) return;
+    if (block && block === this.active?.block) {
+      // Before the press moves the caret.
+      this.readComposition();
+      return;
+    }
     this.end();
     if (block instanceof HTMLElement) this.begin(block);
   }
@@ -167,43 +203,47 @@ export class TextEditSession {
     if (!model) return;
     block.setAttribute("contenteditable", "plaintext-only");
     textEditGuard.block = block;
-    this.active = { block, model, pending: undefined, composingFrom: undefined };
+    this.active = { block, model, pending: undefined, composition: undefined };
   }
 
-  /** Ends the session. The block shows its source again: pending whitespace goes. */
+  /** Ends the session. The block shows its source again: pending whitespace goes, and so
+   * does marked text the input method has not committed. */
   end(): void {
     const active = this.active;
     if (!active) return;
+    this.readComposition();
     this.active = undefined;
     textEditGuard.block = undefined;
-    if (active.pending) {
-      active.pending = undefined;
-      show(active.block, active.model.text, undefined);
-    }
     active.block.removeAttribute("contenteditable");
+    const composition = active.composition;
+    if (composition) {
+      active.block.replaceChildren(...composition.children);
+      active.pending = composition.pending;
+    }
+    if (active.pending) show(active.block, active.model.text, active.pending.offset);
     if (document.activeElement === active.block) active.block.blur();
   }
 
   private beforeInput(event: InputEvent): void {
     const active = this.active;
-    if (!active || !active.block.contains(event.target as Node)) return;
+    if (!active || !(event.target instanceof Node) || !active.block.contains(event.target)) return;
     // A composition cannot be cancelled. WebKit applies it, and `compositionEnd` reads it.
-    if (event.isComposing || compositionInput.test(event.inputType)) return;
+    if (event.isComposing || compositionInputs.has(event.inputType) || active.composition?.ended === false) return;
     event.preventDefault();
-    // Between the end of a composition and its reading, nothing else may change the block.
-    if (active.composingFrom !== undefined) return;
+    // The input's range is in the page as it is, with an ended composition that has not
+    // been read: read it, then find the change's place in what the page shows then.
+    const shown = ownText(active.block);
     const change = this.changeFor(event, active);
-    if (!change) return;
-    const current = this.text(active);
-    const target = current.slice(0, change.start) + change.text + current.slice(change.end);
-    this.commit(active, target, change.start + change.text.length);
+    this.readComposition();
+    const moved = change && movedChange(change, shown, ownText(active.block));
+    if (moved) this.apply(active, moved);
   }
 
   private changeFor(event: InputEvent, active: ActiveBlock): TextChange | undefined {
     const inserts = insertions.has(event.inputType);
     if (!inserts && !deletions.test(event.inputType)) return undefined;
     const range = event.getTargetRanges?.()[0] ?? selectionRange();
-    if (!range) return undefined;
+    if (!range || rangeHoldsIsland(active.block, range)) return undefined;
     const start = ownOffset(active.block, range.startContainer, range.startOffset);
     const end = ownOffset(active.block, range.endContainer, range.endOffset);
     if (start === undefined || end === undefined || end < start) return undefined;
@@ -216,32 +256,94 @@ export class TextEditSession {
 
   private compositionStart(): void {
     const active = this.active;
-    if (active) active.composingFrom = this.text(active);
+    if (!active) return;
+    this.readComposition();
+    const block = active.block;
+    active.composition = {
+      from: ownText(block),
+      pending: active.pending,
+      islands: islandsSignature(block),
+      children: Array.from(block.childNodes, (node) => node.cloneNode(true)),
+      caret: caretOffset(block),
+      ended: false,
+    };
   }
 
   private compositionEnd(): void {
-    // WebKit finishes the commit after this event.
-    setTimeout(() => {
-      const active = this.active;
-      const before = active?.composingFrom;
-      if (!active || before === undefined) return;
-      active.composingFrom = undefined;
-      const target = this.text(active);
-      if (target === before) return;
-      const caret = caretOffset(active.block) ?? target.length;
-      if (!this.commit(active, target, caret)) {
-        show(active.block, withPending(before, active.pending), Math.min(caret, before.length));
-      }
-    }, 0);
+    const composition = this.active?.composition;
+    if (!composition) return;
+    composition.ended = true;
+    // WebKit finishes the commit after this event. Input, a new composition or the end of
+    // the session that comes first reads it then.
+    clearTimeout(this.compositionTimer);
+    this.compositionTimer = setTimeout(() => this.readComposition(), 0);
+  }
+
+  /** Reads a composition that has ended. The page shows its change already: the change is
+   * taken back and applied as typing would be, or refused. */
+  private readComposition(): void {
+    const active = this.active;
+    const composition = active?.composition;
+    if (!active || !composition?.ended) return;
+    clearTimeout(this.compositionTimer);
+    active.composition = undefined;
+    const block = active.block;
+    const from = composition.from;
+    const after = ownText(block);
+    const intact = islandsSignature(block) === composition.islands;
+    if (intact && after === from) return;
+    const caret = caretOffset(block) ?? after.length;
+    const suffix = Math.min(commonSuffix(from, after), Math.max(0, after.length - caret));
+    const start = Math.min(commonPrefix(from, after), from.length - suffix, after.length - suffix);
+    const end = from.length - suffix;
+    if (intact && end === start) {
+      // Typed text: the caret stays in the text node WebKit put it in, which decides
+      // between the two sides of a formatting boundary, as for typing.
+      show(block, from, end);
+    } else {
+      // Marked text in an island or a nested block, or one that replaced one, is refused.
+      // Text it replaced goes back to the text nodes it was in.
+      block.replaceChildren(...composition.children);
+      active.pending = composition.pending;
+      placeCaret(block, start);
+      if (!intact) return;
+    }
+    this.apply(active, { start, end, text: after.slice(start, after.length - suffix) });
+  }
+
+  /** Applies a change of the text the block shows, pending whitespace as spaces. A refused
+   * change leaves the page as it was. */
+  private apply(active: ActiveBlock, change: TextChange): boolean {
+    const pending = active.pending;
+    const { start, end } = this.settlePending(active, change);
+    const shown = this.text(active);
+    if (this.commit(active, shown.slice(0, start) + change.text + shown.slice(end), start + change.text.length)) return true;
+    if (pending && active.pending !== pending) {
+      show(active.block, insertPending(active.model.text, pending), pending.offset + pending.length, "before");
+      active.pending = pending;
+    }
+    return false;
+  }
+
+  /** Drops the pending whitespace after a change that does not continue it: all of it when
+   * the caret has left it, and what follows the caret when the caret is in it. Returns the
+   * change's place in the text then shown. */
+  private settlePending(active: ActiveBlock, change: TextChange): TextChange {
+    const pending = active.pending;
+    if (!pending) return change;
+    const pendingEnd = pending.offset + pending.length;
+    if (change.start <= pendingEnd && change.end >= pendingEnd) return change;
+    const kept = change.start > pending.offset && change.start < pendingEnd ? change.start - pending.offset : 0;
+    const dropFrom = pending.offset + kept;
+    active.pending = kept > 0 ? { offset: pending.offset, length: kept } : undefined;
+    show(active.block, insertPending(active.model.text, active.pending), dropFrom);
+    const place = (offset: number) => (offset >= pendingEnd ? offset - (pendingEnd - dropFrom) : Math.min(offset, dropFrom));
+    return { start: place(change.start), end: place(change.end), text: change.text };
   }
 
   /** The block's text as the user sees it, with pending whitespace as ordinary spaces. */
   private text(active: ActiveBlock): string {
-    const text = ownText(active.block);
-    const pending = active.pending;
-    if (!pending) return text;
-    const end = pending.offset + pending.length;
-    return text.slice(0, pending.offset) + text.slice(pending.offset, end).replaceAll(noBreakSpace, " ") + text.slice(end);
+    return spacedPending(ownText(active.block), active.pending);
   }
 
   /** Plans the change of the block's text to `target`, sends its source edit, and shows
@@ -249,8 +351,17 @@ export class TextEditSession {
   private commit(active: ActiveBlock, target: string, caret: number): boolean {
     const chain = this.chain;
     if (!chain) return false;
+    if (target === active.model.text) {
+      // Pending whitespace was deleted: the source shows the text already.
+      if (!active.pending) return false;
+      active.pending = undefined;
+      show(active.block, target, caret);
+      placeCaret(active.block, caret);
+      return true;
+    }
     const plan = planTextEdit(active.model, target, caret, preferredRun(active));
     if (plan.kind === "rejected") return false;
+    let side: Side | undefined;
     if (plan.kind === "edit") {
       chain.posted += 1;
       this.host.post({
@@ -263,51 +374,13 @@ export class TextEditSession {
         expected: this.shadow.slice(plan.offset, plan.offset + plan.length),
       });
       this.shadow = this.shadow.slice(0, plan.offset) + plan.replacement + this.shadow.slice(plan.offset + plan.length);
+      side = insertionSide(active.model.text, plan.model, caret - plan.pending);
       active.model = plan.model;
     }
     active.pending = plan.pending > 0 ? { offset: caret - plan.pending, length: plan.pending } : undefined;
-    show(active.block, withPending(target, active.pending), caret);
+    placeCaret(active.block, caret, show(active.block, withPending(target, active.pending), caret, side));
     return true;
   }
-}
-
-/** A trailing space collapses in HTML, so pending whitespace is shown as no-break spaces. */
-function withPending(text: string, pending: ActiveBlock["pending"]): string {
-  if (!pending) return text;
-  const end = pending.offset + pending.length;
-  return text.slice(0, pending.offset) + noBreakSpace.repeat(pending.length) + text.slice(end);
-}
-
-function ownText(block: Element): string {
-  return domOwnTextPieces(block).map((piece) => piece.node.data.slice(piece.from, piece.to)).join("");
-}
-
-function selectionRange(): AbstractRange | undefined {
-  const selection = document.getSelection();
-  return selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : undefined;
-}
-
-/** The place of a DOM position in the block's own text. A position outside the block's
- * text nodes counts the text before it. */
-function ownOffset(block: Element, container: Node, offset: number): number | undefined {
-  if (!block.contains(container)) return undefined;
-  const pieces = domOwnTextPieces(block);
-  const piece = pieces.find((candidate) => candidate.node === container);
-  if (piece) return piece.textStart + Math.min(Math.max(offset, piece.from), piece.to) - piece.from;
-  const before = document.createRange();
-  before.selectNodeContents(block);
-  before.setEnd(container, offset);
-  let length = 0;
-  for (const candidate of pieces) {
-    if (before.comparePoint(candidate.node, candidate.to) > 0) break;
-    length = candidate.textStart + candidate.to - candidate.from;
-  }
-  return length;
-}
-
-function caretOffset(block: Element): number | undefined {
-  const selection = document.getSelection();
-  return selection?.focusNode ? ownOffset(block, selection.focusNode, selection.focusOffset) : undefined;
 }
 
 /** The run of the text node the caret is in, which decides between the two sides of a
@@ -321,41 +394,29 @@ function preferredRun(active: ActiveBlock): number | undefined {
   return index < 0 ? undefined : index;
 }
 
-/**
- * Makes the block's own text `text` by changing the text nodes that differ, and puts the
- * caret at `caret`. An insertion at the border of two text nodes goes into the one the
- * caret is in.
- */
-function show(block: Element, text: string, caret: number | undefined): void {
-  const pieces = domOwnTextPieces(block);
-  const current = pieces.map((piece) => piece.node.data.slice(piece.from, piece.to)).join("");
-  if (current !== text) {
-    let prefix = 0;
-    while (prefix < current.length && prefix < text.length && current[prefix] === text[prefix]) prefix += 1;
-    let suffix = 0;
-    while (suffix < current.length - prefix && suffix < text.length - prefix
-      && current[current.length - 1 - suffix] === text[text.length - 1 - suffix]) suffix += 1;
-    const removedEnd = current.length - suffix;
-    const inserted = text.slice(prefix, text.length - suffix);
-    const focus = document.getSelection()?.focusNode;
-    const touching = pieces.filter((piece) => piece.textStart <= prefix && prefix <= piece.textStart + piece.to - piece.from);
-    const home = touching.find((piece) => piece.node === focus) ?? touching[0] ?? pieces[pieces.length - 1];
-    // From the last piece back, so that offsets in earlier nodes stay valid.
-    for (const piece of [...pieces].reverse()) {
-      const pieceEnd = piece.textStart + piece.to - piece.from;
-      const from = Math.max(prefix, piece.textStart);
-      const to = Math.min(removedEnd, pieceEnd);
-      const insertion = piece === home ? inserted : "";
-      if (to <= from && insertion === "") continue;
-      const at = piece.from + Math.max(from, prefix) - piece.textStart;
-      piece.node.replaceData(Math.min(at, piece.node.data.length), Math.max(0, to - from), insertion);
-    }
-  }
-  if (caret === undefined) return;
-  const selection = document.getSelection();
-  const placed = domOwnTextPieces(block);
-  const focus = selection?.focusNode;
-  const holding = placed.filter((piece) => piece.textStart <= caret && caret <= piece.textStart + piece.to - piece.from);
-  const target = holding.find((piece) => piece.node === focus) ?? holding[0];
-  if (selection && target) selection.collapse(target.node, target.from + caret - target.textStart);
+/** The side of a formatting boundary the planned edit inserted its text on: the text node
+ * before it when the run it went into starts before it. The page puts it there too. */
+function insertionSide(before: string, model: BlockTextModel, caret: number): Side | undefined {
+  const after = model.text;
+  const suffix = Math.min(commonSuffix(before, after), Math.max(0, after.length - caret));
+  const start = Math.min(commonPrefix(before, after), before.length - suffix, after.length - suffix);
+  const end = after.length - suffix;
+  if (end === start) return undefined;
+  const run = model.runs.find((candidate) => candidate.textStart <= start && end <= candidate.textEnd);
+  return run && (run.textStart < start ? "before" : "after");
+}
+
+/** The place of `change`, made in the block's text `before`, in its text `after`, or
+ * undefined when the text it was in changed. */
+function movedChange(change: TextChange, before: string, after: string): TextChange | undefined {
+  if (before === after) return change;
+  const prefix = commonPrefix(before, after);
+  const suffix = Math.min(commonSuffix(before, after), Math.min(before.length, after.length) - prefix);
+  const move = (offset: number) => {
+    if (offset <= prefix) return offset;
+    return offset >= before.length - suffix ? offset + after.length - before.length : undefined;
+  };
+  const start = move(change.start);
+  const end = move(change.end);
+  return start === undefined || end === undefined ? undefined : { start, end, text: change.text };
 }
