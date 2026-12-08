@@ -10,26 +10,9 @@ extension MarkdownSTTextView {
     /// right of the last line) trapped Debug builds; Release builds already returned without
     /// a change.
     override func setAccessibilitySelectedTextRange(_ range: NSRange) {
-        guard Self.isAccessibilitySelectionRange(range, inDocumentOfLength: accessibilityDocumentLength) else {
+        guard Self.isAccessibilityRange(range, inDocumentOfLength: accessibilityDocumentLength) else {
             return
         }
         super.setAccessibilitySelectedTextRange(range)
-    }
-
-    /// Whether `range` lies inside a document of `length` UTF-16 units; a caret at the end
-    /// counts. Never computes `NSMaxRange`, which overflows for `{NSNotFound, n > 0}`.
-    static func isAccessibilitySelectionRange(_ range: NSRange, inDocumentOfLength length: Int) -> Bool {
-        range.location != NSNotFound
-            && range.location >= 0
-            && range.length >= 0
-            && range.location <= length
-            && range.length <= length - range.location
-    }
-
-    private var accessibilityDocumentLength: Int {
-        if let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage {
-            return textStorage.length
-        }
-        return NSRange(textContentManager.documentRange, in: textContentManager).length
     }
 }
