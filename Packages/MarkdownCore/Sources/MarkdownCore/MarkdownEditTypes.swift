@@ -72,9 +72,9 @@ public enum MarkdownEditing {
     }
 
     private static func apply(
-        _ command: MarkdownEditCommand, source: EditingSource, selection requested: NSRange, fileKind: FileKind
+        _ command: MarkdownEditCommand, source: EditingSource, selection: NSRange, fileKind: FileKind
     ) -> MarkdownEditResult? {
-        guard let selection = source.validated(requested, for: command) else { return nil }
+        guard let selection = source.validated(selection, for: command) else { return nil }
         switch command {
         case let .insertNewline(fileKind):
             let text = source.string
