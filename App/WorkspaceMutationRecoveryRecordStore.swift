@@ -49,6 +49,7 @@ final class WorkspaceMutationRecoveryRecordStore<Record: WorkspaceMutationRecove
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         let urls = try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: Array(keys),
                                                        options: .skipsHiddenFiles)
+        var loadedIDs: Set<UUID> = []
         let records = try urls.filter { $0.pathExtension == "plist" }
             .sorted { $0.lastPathComponent.utf8.lexicographicallyPrecedes($1.lastPathComponent.utf8) }
             .map { url in
@@ -59,7 +60,7 @@ final class WorkspaceMutationRecoveryRecordStore<Record: WorkspaceMutationRecove
                     throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
                 }
                 let record = try decoder.decode(Record.self, from: Data(contentsOf: url))
-                guard record.id == filenameID else {
+                guard record.id == filenameID, loadedIDs.insert(record.id).inserted else {
                     throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
                 }
                 return record

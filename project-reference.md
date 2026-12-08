@@ -318,6 +318,9 @@ revision.
   detached document is shown, Open and Open Recent refuse to replace it and say its file is
   no longer on disk (Save Copy… or Close first). That includes a text-recovery copy
   restored at launch, which holds no write authority for its old path.
+- Each workspace recovery store requires unique record IDs. If two entries in
+  the same store identify the same record, loading reports a recovery error and
+  preserves both files for review.
 - An active workspace search refreshes for document edits only after a 500 ms typing
   pause, and only while the Search navigator shows (an edit made while Files shows
   refreshes when Search shows again); typing never resets the search state.
