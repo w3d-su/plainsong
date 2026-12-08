@@ -494,11 +494,6 @@ replacement local to EditorKit.
   and emoji, none for combining marks and invisible format characters, and one for
   everything else, East Asian Ambiguous punctuation such as `’`, `—` and `…` included.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
-- **Code fence command:** ⌘⇧K wraps the selection, or puts an empty block at the caret,
-  with each fence on a line of its own. Text before the selection on its line stays on a
-  line above the opening fence, text after it moves below the closing fence, and a
-  selection that ends with a line break closes on the next line. The fences use the line's
-  own terminator. Selecting a whole block, fences included, unwraps it.
 
 ### 6.4 Formatting commands & shortcuts
 
@@ -529,6 +524,12 @@ replacement local to EditorKit.
 | New file | ⌘N | workspace: dedup `Untitled.md` at root; single-file: save panel |
 | Save As… | ⇧⌘S | File menu: write the current text to the chosen file and keep editing it there; the original keeps its on-disk bytes. Uses Missing File Save Copy's write and ownership checks; choosing the current file is a plain Save; for a missing file it is that banner's Save Copy |
 | Print… | ⌘P | File menu: print the captured light-theme PDF through the standard panel |
+
+Code fence wraps the selection with each fence on a line of its own, or inserts an empty
+block at a bare caret. Text before the selection on its line stays above the opening
+fence, text after it moves below the closing fence, and a selection that ends with a line
+break closes on the next line. The fences use the line's own terminator. Selecting a whole
+block, fences included, unwraps it.
 
 All commands appear in the menu bar (Format menu) — menu first, shortcut second, so they
 are discoverable and scriptable. Format menu actions route through the AppKit responder
