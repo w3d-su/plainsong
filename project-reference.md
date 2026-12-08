@@ -485,6 +485,9 @@ replacement local to EditorKit.
 
 ### 6.4 Formatting commands & shortcuts
 
+Markdown editing commands refuse a UTF-16 selection whose start or end splits a surrogate
+pair. A selection may cover an entire supplementary scalar or an individual combining mark.
+
 | Command | Shortcut | Behavior (toggle, selection-aware) |
 |---|---|---|
 | Bold | ⌘B | `**…**` |

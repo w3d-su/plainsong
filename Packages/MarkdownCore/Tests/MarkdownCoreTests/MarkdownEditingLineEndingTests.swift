@@ -58,12 +58,18 @@ final class MarkdownEditingLineEndingTests: XCTestCase {
         for suffix in ["", "e\u{301}\r\n", "🫖"] {
             storage.append(NSAttributedString(string: suffix))
             let source = storage.string
+            var boundaries: Set = [0]
+            var offset = 0
+            for scalar in source.unicodeScalars {
+                offset += scalar.utf16.count
+                boundaries.insert(offset)
+            }
             for limit in 0 ... storage.length + 1 {
                 for start in 0 ... limit {
                     let selection = NSRange(location: start, length: limit - start)
                     let command = MarkdownEditCommand.type("(", fileKind: .markdown)
                     let fromString = MarkdownEditing.apply(command, to: source, selection: selection)
-                    XCTAssertEqual(fromString != nil, limit <= storage.length)
+                    XCTAssertEqual(fromString != nil, boundaries.contains(start) && boundaries.contains(limit))
                     XCTAssertEqual(MarkdownEditing.apply(command, in: storage, selection: selection), fromString)
                 }
             }
@@ -258,5 +264,28 @@ final class MarkdownEditingLineEndingTests: XCTestCase {
         let mutableText = NSMutableString(string: text)
         mutableText.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
         return mutableText as String
+    }
+}
+
+extension MarkdownEditingLineEndingTests {
+    func testCommandsPreserveScalarsWhenSelectionsSplitSurrogatePairs() {
+        let source = "前😀e\u{301}後"
+        let storage = NSMutableAttributedString(string: source)
+        let commands: [MarkdownEditCommand] = [
+            .format(.insertInlineMath), .format(.insertDisplayMath), .format(.bold), .type("(", fileKind: .markdown),
+        ]
+        for command in commands {
+            for selection in [NSRange(location: 2, length: 0), NSRange(location: 1, length: 1),
+                              NSRange(location: 2, length: 1), NSRange(location: 2, length: .max)]
+            {
+                XCTAssertNil(MarkdownEditing.apply(command, to: source, selection: selection))
+                XCTAssertNil(MarkdownEditing.apply(command, in: storage, selection: selection))
+            }
+            for selection in [NSRange(location: 1, length: 2), NSRange(location: 4, length: 1)] {
+                let edit = MarkdownEditing.apply(command, in: storage, selection: selection)
+                XCTAssertNotNil(edit)
+                XCTAssertEqual(edit, MarkdownEditing.apply(command, to: source, selection: selection))
+            }
+        }
     }
 }

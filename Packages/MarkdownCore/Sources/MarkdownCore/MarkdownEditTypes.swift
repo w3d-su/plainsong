@@ -72,11 +72,9 @@ public enum MarkdownEditing {
     }
 
     private static func apply(
-        _ command: MarkdownEditCommand, source: EditingSource, selection: NSRange, fileKind: FileKind
+        _ command: MarkdownEditCommand, source: EditingSource, selection requested: NSRange, fileKind: FileKind
     ) -> MarkdownEditResult? {
-        if !source.contains(selection) {
-            guard command == .format(.insertInlineMath) || command == .format(.insertDisplayMath) else { return nil }
-        }
+        guard let selection = source.validated(requested, for: command) else { return nil }
         switch command {
         case let .insertNewline(fileKind):
             let text = source.string
@@ -117,15 +115,32 @@ private enum EditingSource {
         }
     }
 
-    func contains(_ selection: NSRange) -> Bool {
+    func validated(_ requested: NSRange, for command: MarkdownEditCommand) -> NSRange? {
+        if contains(requested) { return requested }
+        guard command == .format(.insertInlineMath) || command == .format(.insertDisplayMath) else { return nil }
+        let clamped = MarkdownTextEditingSupport.clamped(requested, to: string)
+        return clamped != requested && contains(clamped) ? clamped : nil
+    }
+
+    private func contains(_ selection: NSRange) -> Bool {
+        if selection.location == 0, selection.length == 0 { return true }
         switch self {
         case let .storage(storage):
-            return selection.fits(inUTF16Length: storage.length)
+            let length = storage.length
+            guard selection.fits(inUTF16Length: length) else { return false }
+            if selection.location == length { return true }
+            let units = storage.mutableString
+            return units.isScalarBoundary(at: selection.location)
+                && (selection.length == 0 || units.isScalarBoundary(at: NSMaxRange(selection)))
         case let .text(text):
-            let withinMinimumLength = text.utf8.withContiguousStorageIfAvailable {
-                selection.fits(inUTF16Length: $0.count / 3)
-            } == true
-            return withinMinimumLength || selection.fits(inUTF16Length: text.utf16.count)
+            let units = text.utf16
+            guard selection.fits(inUTF16Length: .max),
+                  let start = units.index(units.startIndex, offsetBy: selection.location, limitedBy: units.endIndex),
+                  start.samePosition(in: text.unicodeScalars) != nil else { return false }
+            if selection.length == 0 { return true }
+            guard let end = units.index(start, offsetBy: selection.length, limitedBy: units.endIndex)
+            else { return false }
+            return end.samePosition(in: text.unicodeScalars) != nil
         }
     }
 }

@@ -1,0 +1,16 @@
+inline	1,2	"前$😀$後"	true
+inline	2,0	refused
+inline	1,1	refused
+inline	2,1	refused
+display	1,2	"前\n\n$$\n😀\n$$\n\n後"	true
+display	2,0	refused
+display	1,1	refused
+display	2,1	refused
+bold	1,2	"前**😀**後"	true
+bold	2,0	refused
+bold	1,1	refused
+bold	2,1	refused
+pair	1,2	"前(😀)後"	true
+pair	2,0	refused
+pair	1,1	refused
+pair	2,1	refused
