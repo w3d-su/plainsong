@@ -2,7 +2,7 @@ import Foundation
 import MarkdownCore
 
 public enum PreviewBridge {
-    public static let protocolVersion = 10
+    public static let protocolVersion = 11
 }
 
 public enum BridgeMessageName: String, CaseIterable, Codable, Sendable {
@@ -55,10 +55,10 @@ public struct RenderPayload: Codable, Equatable, Sendable {
     public let assetRootID: String
     public let theme: String
     public let allowRemoteImages: Bool
-    /// v9: the text edit made in the preview whose result `text` is, when it is one. A
+    /// v10: the text edit made in the preview whose result `text` is, when it is one. A
     /// render without it carries a change the preview's edits did not make.
     public let textEdit: TextEditReference?
-    /// v10: whether text in the preview may be edited (`setTheme` carries it too).
+    /// v11: whether text in the preview may be edited (`setTheme` carries it too).
     public let textEditing: Bool
 
     public init(
@@ -174,7 +174,7 @@ public struct CheckboxToggledPayload: Codable, Equatable, Sendable {
     }
 }
 
-/// v9: one edit of the source, planned in the preview. `renderID` and `version` name the
+/// v10: one edit of the source, planned in the preview. `renderID` and `version` name the
 /// render the chain of edits started from. `offset` and `length` are a UTF-16 range of
 /// the source after the chain's earlier edits, and `expected` is the text that range holds.
 public struct TextEditedPayload: Codable, Equatable, Sendable {
@@ -208,7 +208,7 @@ public struct TextEditedPayload: Codable, Equatable, Sendable {
 public struct SetThemePayload: Codable, Equatable, Sendable {
     public let theme: String
     public let allowRemoteImages: Bool
-    /// v10: whether text in the preview may be edited.
+    /// v11: whether text in the preview may be edited.
     public let textEditing: Bool
 
     public init(theme: String, allowRemoteImages: Bool, textEditing: Bool = false) {
