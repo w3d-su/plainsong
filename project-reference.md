@@ -486,6 +486,11 @@ replacement local to EditorKit.
   hyphens with an optional colon at either end. Those characters are ordinary cell text
   in the header and body. Pure formatting function lives in MarkdownCore.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
+- **Code fence command:** ⌘⇧K wraps the selection, or puts an empty block at the caret,
+  with each fence on a line of its own. Text before the selection on its line stays on a
+  line above the opening fence, text after it moves below the closing fence, and a
+  selection that ends with a line break closes on the next line. The fences use the line's
+  own terminator. Selecting a whole block, fences included, unwraps it.
 
 ### 6.4 Formatting commands & shortcuts
 

@@ -1,9 +1,32 @@
 @testable import MarkdownCore
 import XCTest
 
-/// The list and table Enter helpers on lines inside fenced code. `[[` and `]]` mark the
-/// selection, `<caret>` a caret.
+/// The Code Fence command next to other text and in CRLF documents, and the list and table
+/// Enter helpers on lines inside fenced code. `[[` and `]]` mark the selection, `<caret>` a
+/// caret.
 final class MarkdownEditingCodeFenceTests: XCTestCase {
+    func testCodeFenceCommandPutsEachFenceOnItsOwnLine() {
+        assertEdit(.format(.codeFence), from: "text <caret>", to: "text \n```\n<caret>\n```")
+        assertEdit(.format(.codeFence), from: "<caret>text", to: "```\n<caret>\n```\ntext")
+        assertEdit(.format(.codeFence), from: "te<caret>xt", to: "te\n```\n<caret>\n```\nxt")
+        assertEdit(.format(.codeFence), from: "foo [[bar]] baz", to: "foo \n```\n[[bar]]\n```\n baz")
+        assertEdit(.format(.codeFence), from: "a\n<caret>\nb", to: "a\n```\n<caret>\n```\nb")
+    }
+
+    func testCodeFenceCommandClosesOnTheLineAfterASelectionEndingWithALineBreak() {
+        assertEdit(.format(.codeFence), from: "[[one\n]]two", to: "```\n[[one\n]]```\ntwo")
+        assertEdit(.format(.codeFence), from: "[[one\n]]\ntwo", to: "```\n[[one\n]]```\ntwo")
+        assertEdit(.format(.codeFence), from: "[[one\r\n]]two", to: "```\r\n[[one\r\n]]```\r\ntwo")
+    }
+
+    func testCodeFenceCommandUsesTheDocumentsLineEndings() {
+        assertEdit(.format(.codeFence), from: "a\r\n[[b]]", to: "a\r\n```\r\n[[b]]\r\n```")
+        assertEdit(.format(.codeFence), from: "a\r\n<caret>", to: "a\r\n```\r\n<caret>\r\n```")
+        assertEdit(.format(.codeFence), from: "a\r[[b]]\rc", to: "a\r```\r[[b]]\r```\rc")
+        assertEdit(.format(.codeFence), from: "[[```\r\nb\r\n```]]", to: "[[b]]")
+        assertEdit(.format(.codeFence), from: "[[```\r\n\r\n```]]", to: "[[]]")
+    }
+
     func testListEnterInsideFencedCodeIsAPlainNewline() {
         let enter = MarkdownEditCommand.insertNewline(fileKind: .markdown)
         for text in [

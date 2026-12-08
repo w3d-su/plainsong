@@ -189,34 +189,49 @@ enum FormattingEditing {
     }
 
     private static func toggleCodeFence(in text: String, selection: NSRange) -> MarkdownEditResult? {
-        if selection.length > 0 {
-            let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-            if selection.length >= 8, selected.hasPrefix("```\n"), selected.hasSuffix("\n```") {
-                let innerRange = NSRange(location: selection.location + 4, length: selection.length - 8)
-                let inner = MarkdownTextEditingSupport.substring(innerRange, in: text)
-                return MarkdownTextEditingSupport.replacement(
-                    range: selection,
-                    string: inner,
-                    selection: NSRange(
-                        location: selection.location,
-                        length: MarkdownTextEditingSupport.utf16Length(inner)
-                    )
-                )
-            }
+        let firstLine = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
+        // The line's own terminator, so CRLF and CR documents never gain mixed endings.
+        let newline = MarkdownTextEditingSupport.insertedLineTerminator(on: firstLine, in: text)
+        let opening = "```" + newline
+        let closing = newline + "```"
+        let selected = MarkdownTextEditingSupport.substring(selection, in: text)
+        let openingLength = MarkdownTextEditingSupport.utf16Length(opening)
+        let closingLength = MarkdownTextEditingSupport.utf16Length(closing)
 
-            let replacement = "```\n\(selected)\n```"
+        if selection.length >= openingLength + closingLength, selected.hasPrefix(opening), selected.hasSuffix(closing) {
+            let innerRange = NSRange(
+                location: selection.location + openingLength,
+                length: selection.length - openingLength - closingLength
+            )
+            let inner = MarkdownTextEditingSupport.substring(innerRange, in: text)
             return MarkdownTextEditingSupport.replacement(
                 range: selection,
-                string: replacement,
-                selection: NSRange(location: selection.location + 4, length: selection.length)
+                string: inner,
+                selection: NSRange(location: selection.location, length: MarkdownTextEditingSupport.utf16Length(inner))
             )
         }
 
-        let replacement = "```\n\n```"
+        // A fence is only a fence on a line of its own. Text before the selection on its
+        // line stays on a line above the opening fence and text after it moves below the
+        // closing fence. Otherwise backticks after text open nothing, and backticks
+        // followed by text open a fence with that text as its info string that never
+        // closes, turning the rest of the document into code. A selection that ends with
+        // a line break, as a triple-click selection does, already ends its last line, so
+        // the closing fence starts the next one.
+        let end = NSMaxRange(selection)
+        let endLine = MarkdownTextEditingSupport.line(containing: end, in: text)
+        // UTF-16, because `hasSuffix("\n")` compares characters and `\r\n` is one.
+        let endsWithLineBreak = selected.utf16.last == 10 || selected.utf16.last == 13
+        let before = selection.location > firstLine.range.location ? newline : ""
+        let after = end < endLine.endLocation ? newline : ""
+        let replacement = before + opening + selected + (endsWithLineBreak ? "```" : closing) + after
         return MarkdownTextEditingSupport.replacement(
             range: selection,
             string: replacement,
-            selection: NSRange(location: selection.location + 4, length: 0)
+            selection: NSRange(
+                location: selection.location + MarkdownTextEditingSupport.utf16Length(before) + openingLength,
+                length: selection.length
+            )
         )
     }
 
