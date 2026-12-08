@@ -150,13 +150,7 @@ private struct TableBlock {
     }
 
     private func displayWidth(of string: String) -> Int {
-        string.unicodeScalars.reduce(0) { width, scalar in
-            if scalar.properties.isEmojiPresentation || scalar.value >= 0x1100 {
-                width + 2
-            } else {
-                width + 1
-            }
-        }
+        MonospaceDisplayWidth.cells(in: string)
     }
 
     private func separatorText(for alignment: MarkdownTableRowStructure.Alignment, width: Int) -> String {

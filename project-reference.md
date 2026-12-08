@@ -484,7 +484,10 @@ replacement local to EditorKit.
   row's own line terminator. A line with only escaped pipes or a lone outer pipe separates
   tables. The delimiter row must match the header's cell count. A delimiter cell contains
   hyphens with an optional colon at either end. Those characters are ordinary cell text
-  in the header and body. Pure formatting function lives in MarkdownCore.
+  in the header and body. Pure formatting function lives in MarkdownCore. Cell widths are
+  monospace cells per grapheme: two for East Asian Wide and Fullwidth characters (UAX #11)
+  and emoji, none for combining marks and invisible format characters, and one for
+  everything else, East Asian Ambiguous punctuation such as `’`, `—` and `…` included.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
 - **Code fence command:** ⌘⇧K wraps the selection, or puts an empty block at the caret,
   with each fence on a line of its own. Text before the selection on its line stays on a
