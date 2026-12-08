@@ -27,19 +27,7 @@ enum MarkdownTextEditingSupport {
         let length = storage.length
         let clampedLocation = min(max(location, 0), length)
 
-        var lineStart = clampedLocation
-        if lineStart > 0, lineStart == length, isNewline(storage.character(at: lineStart - 1)) {
-            return MarkdownLine(
-                range: NSRange(location: length, length: 0),
-                fullRange: NSRange(location: length, length: 0),
-                text: ""
-            )
-        }
-
-        while lineStart > 0, !isNewline(storage.character(at: lineStart - 1)) {
-            lineStart -= 1
-        }
-
+        let lineStart = lineStart(before: clampedLocation, in: storage)
         var lineEnd = clampedLocation
         while lineEnd < length, !isNewline(storage.character(at: lineEnd)) {
             lineEnd += 1
@@ -65,17 +53,24 @@ enum MarkdownTextEditingSupport {
         )
     }
 
+    static func lineStart(before location: Int, in storage: NSString) -> Int {
+        var start = location
+        while start > 0, !isNewline(storage.character(at: start - 1)) {
+            start -= 1
+        }
+        return start
+    }
+
     /// The line that ends where `line` begins, or `nil` for the first line. Probing one
     /// unit back from a CRLF line start lands on the `\n` of the pair, which
     /// `line(containing:)` reads as an empty line, so the probe steps over the `\r` too.
-    static func line(before line: MarkdownLine, in storage: NSString) -> MarkdownLine? {
-        let start = line.range.location
+    static func line(before start: Int, in storage: NSString) -> MarkdownLine? {
         guard start > 0 else { return nil }
         var probe = start - 1
         if probe > 0, storage.character(at: probe) == 10, storage.character(at: probe - 1) == 13 {
             probe -= 1
         }
-        return self.line(containing: probe, in: storage)
+        return line(containing: probe, in: storage)
     }
 
     static func lines(overlapping selection: NSRange, in text: String) -> [MarkdownLine] {
