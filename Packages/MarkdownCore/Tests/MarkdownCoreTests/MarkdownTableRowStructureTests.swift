@@ -7,6 +7,7 @@ final class MarkdownTableRowStructureTests: XCTestCase {
         let lines = ["a | paragraph", "| H |", "|---|", "| |", "|😀|", #"a\|b|| c |"#, "---|--", " |z |"]
         for ending in ["\r", "\r\n", "\n"] {
             let text = lines.joined(separator: ending)
+            let storage = NSMutableAttributedString(string: text)
             var rows: [MarkdownTableRowStructure] = []
             var start = 0
             for line in lines {
@@ -26,6 +27,11 @@ final class MarkdownTableRowStructureTests: XCTestCase {
                         let result = MarkdownEditing.apply(command, to: text, selection: selection)
                         let context = "\(ending.debugDescription), \(caret), \(backwards)"
                         XCTAssertEqual(result?.newSelection, expected, context)
+                        XCTAssertEqual(
+                            MarkdownEditing.apply(command, in: storage, selection: selection),
+                            result,
+                            context
+                        )
                     }
                 }
             }

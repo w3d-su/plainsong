@@ -74,6 +74,12 @@ public enum MarkdownEditing {
     private static func apply(
         _ command: MarkdownEditCommand, source: EditingSource, selection: NSRange, fileKind: FileKind
     ) -> MarkdownEditResult? {
+        if case let .insertTab(backwards) = command,
+           selection.fits(inUTF16Length: source.utf16.length),
+           let navigation = TableEditing.handleTab(in: source.string, selection: selection, backwards: backwards)
+        {
+            return navigation
+        }
         guard let selection = source.validated(selection, for: command) else { return nil }
         switch command {
         case let .insertNewline(fileKind):
@@ -82,9 +88,7 @@ public enum MarkdownEditing {
                 ?? CodeFenceEditing.handleEnter(in: text, selection: selection)
                 ?? ListEditing.handleEnter(in: text, selection: selection, fileKind: fileKind)
         case let .insertTab(backwards):
-            let text = source.string
-            return TableEditing.handleTab(in: text, selection: selection, backwards: backwards)
-                ?? ListEditing.handleTab(in: text, selection: selection, backwards: backwards)
+            return ListEditing.handleTab(in: source.string, selection: selection, backwards: backwards)
         case let .type(input, fileKind):
             return AutoPairing.handleTyping(input, in: source.utf16, selection: selection, fileKind: fileKind)
         case .toggleCheckbox:
