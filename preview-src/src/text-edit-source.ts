@@ -9,6 +9,7 @@ import remarkParse from "remark-parse";
 import { type Processor, unified } from "unified";
 import type { PreviewFileKind } from "./bridge";
 import { remarkClosedFrontmatter } from "./frontmatter";
+import type { PreviewLineBreaks } from "./line-breaks";
 import { type BlockKey, sourceTypeForTag } from "./text-edit-dom";
 
 export interface SourceNode {
@@ -41,6 +42,10 @@ export interface EditScope extends SourceRegion {
   definitions: string;
   /** The line ending the document uses here. An edit that adds a line adds this one. */
   eol: string;
+  /** How the page shows a soft line break (`project-reference.md` §7.2). With `preserve`
+   * it is a `<br>`, which holds no text, so the block's own text leaves it out (§2.3).
+   * Missing is `standard`. */
+  lineBreaks?: PreviewLineBreaks;
 }
 
 const lineEnding = /\r\n|\r|\n/;

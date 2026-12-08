@@ -79,6 +79,17 @@ read-only; the rest of the block stays editable. A character reference anywhere 
 node makes it so, also at its end, where the reference's first unit can be the character it
 stands for (`a &amp;`).
 
+With the preview's line breaks set to `preserve` (`project-reference.md` §7.2), the page
+shows a soft line break as a `<br>`, which is not own text, as a hard break is not. The
+block is then mapped with the page's setting (`EditScope.lineBreaks`): each line of a value
+is a text run of its own, and the line ending between two runs belongs to no character. The
+model keeps where in the own text each such break is (`breaks`). A run never spans one, so
+an edit lands on the side of the break that the caret's text node is on (§2.4), and
+verification also requires every break to stay where the edit leaves it. Spaces typed
+before the line ending stay pending, and a backslash there is escaped: either would make the
+break a hard one. Deleting the break itself is refused, as at a hard break. Without the setting each soft line break would be an LF in the model
+and not in the page, and every block with one would be read-only.
+
 The DOM is unchanged by this: no wrapper elements and no new attributes, which
 `docs/decisions/2026-12-01-preview-markdown-dom.md` ruled out for segments for the sake of
 CSS and export. The map is computed when a block is activated, so rendering does no extra
@@ -181,6 +192,12 @@ Three cases follow from the name:
 - **Any other render**, even of the same text without a name (another document, or the
   editor's change and its undo), brings a change the page did not make: the session ends
   and the render is applied in full, which also removes pending whitespace.
+
+A render with the other line-break setting ends the session even when it is the chain's
+last edit: the App renders the shown document again after the setting changes, and Swift
+names that render after the chain when its version is the chain's. Skipping the block would
+leave it, and the blocks nested in it, showing soft line breaks the old way, and its model
+was made with the old setting.
 
 Swift sends one render at a time and waits for `renderComplete`, so a render that is held
 back must still be answered. The first version does not hold renders: with the block

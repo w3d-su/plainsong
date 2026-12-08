@@ -640,7 +640,10 @@ Two unified pipelines selected by `fileKind`:
   endings, so `remarkLineBreaks` skips them as well. `standard` (the default)
   leaves CommonMark's soft breaks alone. The preserve pipelines are built on first use, and
   a changed setting makes a new `SegmentedRenderer`, so no cached segment of the other
-  setting is reused.
+  setting is reused. Preview text editing plans with the page's setting
+  (`EditScope.lineBreaks`, `docs/preview-text-editing-design.md` §2.3): such a `<br>` holds
+  no own text and an edit keeps it in place, and a render with the other setting ends the
+  editing session (§2.6 there).
 
 Both run through `SegmentedRenderer`. It cuts the text at verified block boundaries and
 re-renders only changed segments, returning the exact whole-render string. A cut inside an
