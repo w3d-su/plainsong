@@ -474,7 +474,8 @@ replacement local to EditorKit.
   A second Enter closes a new fence. Inside an open block or on the opening line of an
   existing closed block, Enter inserts an ordinary newline. A later unclosed block has
   no effect. A fence-like line four or more columns deeper than the opener, such as
-  indented code below a new root-level fence, is that block's content and never its closer. While the user is typing a new opener and its info string, the editor
+  indented code below a new root-level fence, is that block's content and never its
+  closer. While the user is typing a new opener and its info string, the editor
   distinguishes that opener from an existing one so it can preserve blocks below it,
   including blocks whose opening and closing markers look identical.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
