@@ -925,10 +925,11 @@ The 500 KB first-paint budget includes opening the editable document with counts
 The opening probe also checks that typing immediately and switching documents preserve the
 edited source and eventually publish its counts.
 
-Techniques: tree-sitter incremental edits (`InputEdit`), visible-range-first
-highlighting, a line-number gutter that draws only the visible viewport fragments from an
-incrementally edited line index, segment-cached preview renders, morphdom patching,
-render-version dropping, LRU sessions,
+Techniques: on the edit path tree-sitter parses, off the main thread, only the visible
+range expanded to whole lines plus fence and front-matter context, fresh each time (no
+incremental `InputEdit` tree reuse); visible-range-first highlighting, a line-number gutter
+that draws only the visible viewport fragments from an incrementally edited line index,
+segment-cached preview renders, morphdom patching, render-version dropping, LRU sessions,
 and bounded success-only Mermaid memoization by exact fence source + Mermaid-fence ordinal
 within a theme generation. The ordinal prevents duplicate Mermaid-generated SVG IDs when equal
 source appears more than once; inserting or removing a fence intentionally invalidates
