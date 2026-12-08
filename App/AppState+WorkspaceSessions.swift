@@ -195,20 +195,6 @@ extension AppState {
             .first
     }
 
-    func cancelWorkspaceSessionTasks(excluding retainedSessions: Set<ObjectIdentifier>) {
-        var retainedIdentities = retainedSessions
-        retainedIdentities.formUnion(retiredEditorDocumentSessions.values.map {
-            ObjectIdentifier($0.session)
-        })
-
-        let autosaveIdentities = sessionAutosaveTasks.keys.filter {
-            !retainedIdentities.contains($0)
-        }
-        for identity in autosaveIdentities {
-            sessionAutosaveTasks.removeValue(forKey: identity)?.task.cancel()
-        }
-    }
-
     /// The one retired session `recoverRetiredSession` would activate, without releasing it.
     func retiredSessionMatch(
         for canonicalURL: URL,
