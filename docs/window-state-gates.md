@@ -129,7 +129,7 @@ Additional consumers of `currentDocument` / `sessionCache` that I2 must migrate:
 
 | Consumer | Evidence | Migration obligation |
 |---|---|---|
-| `retainMetadataOnlyForRetiredEditorSessions` | `App/AppState+WorkspaceSessions.swift:319-362`. Root release does not call it; it uses `pruneMetadataAfterRootRelease` (`App/AppState+WorkspaceRootReleasePruning.swift:9`). | Preserve sessions outside the release set. The global helper still clears save fences (`App/AppDocumentRegistry.swift:118-128`), bindings, proofs, quarantine, and detached URLs when a caller uses it. |
+| `pruneMetadataAfterRootRelease(releasing:)` | `App/AppState+WorkspaceRootReleasePruning.swift`. Root release passes the sessions leaving the root. | Preserve fences, bindings, proofs, quarantine and detached URLs for other sessions. Retired sessions, mutation recovery and documents still shown in another window can retain metadata even when included in the release set. |
 | `firstUnretirableExternalConflict` | `App/AppState+WorkspaceSessions.swift:155-173` | Enumerate globally, or only the release set when closing one root (`among:`). |
 | `isAddressableExternalResolutionSession` | `App/AppState+ExternalChanges.swift:958-972` | Accept registry-owned sessions, including another window's current session. |
 | `canAutosave` membership | `App/AppState+Autosave.swift:141-143` | Registry membership; never one window's cache/current document. |
@@ -447,8 +447,8 @@ In order (closing a tab is closing a window):
    `workspaceSessionsForRootPreflight` and `clearClosedWorkspaceState` in
    `App/AppState+WorkspaceRetirement.swift`, and `pruneMetadataAfterRootRelease` in
    `App/AppState+WorkspaceRootReleasePruning.swift`.
-   It does not call `cancelWorkspaceSessionTasks(excluding:)`, `registry.removeAllWarmSessions()`,
-   reset the LRU policy, or `retainMetadataOnlyForRetiredEditorSessions()`.
+   The global operations `cancelWorkspaceSessionTasks(excluding:)` and `registry.removeAllWarmSessions()`
+   remain outside the root-release path.
    Release installed membership explicitly; retained authority/security-scope references
    remain alive until their sessions can safely retire (`App/AppStateSupportingTypes.swift:143-218`).
 5. **Cancel** window tasks and invalidate its preview

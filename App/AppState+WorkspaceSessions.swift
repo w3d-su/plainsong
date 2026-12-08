@@ -343,51 +343,6 @@ extension AppState {
         return false
     }
 
-    func retainMetadataOnlyForRetiredEditorSessions() {
-        var retainedSessions = registry.sessions(from: [.retired, .mutationRecovery, .fileBackedWindowDocuments])
-        let managedSessions = registry.sessions(from: [
-            .warmCache, .editorBindings, .editorInstallations, .mutationRecovery,
-        ])
-        retainedSessions.append(contentsOf: managedSessions.filter { session in
-            indeterminateWorkspaceMutationSessions.contains(ObjectIdentifier(session))
-        })
-        let retainedURLs = Set(retainedSessions.compactMap(sessionStateURL(for:)))
-        pendingExternalTexts = pendingExternalTexts.filter { retainedURLs.contains($0.key) }
-        pendingExternalFileVersions = pendingExternalFileVersions.filter {
-            retainedURLs.contains($0.key)
-        }
-        deferredExternalChangeResolutions = deferredExternalChangeResolutions.filter {
-            retainedURLs.contains($0.key)
-        }
-        externalResolutionIntentCaptures = externalResolutionIntentCaptures.filter {
-            retainedURLs.contains($0.key)
-        }
-        lastKnownDiskHashes = lastKnownDiskHashes.filter { retainedURLs.contains($0.key) }
-        lastKnownDiskModificationDates = lastKnownDiskModificationDates.filter {
-            retainedURLs.contains($0.key)
-        }
-        detachedSessionURLs = Set(detachedSessionURLs.filter(retainedURLs.contains))
-        let retainedSessionIdentities = Set(retainedSessions.map(ObjectIdentifier.init))
-        anchoredSessionFileBindings = anchoredSessionFileBindings.filter {
-            retainedSessionIdentities.contains($0.key)
-        }
-        unanchoredManagedSessionOwnershipProofs = unanchoredManagedSessionOwnershipProofs.filter {
-            retainedSessionIdentities.contains($0.key)
-        }
-        editorImageAssetDocumentAuthorities = editorImageAssetDocumentAuthorities.filter {
-            retainedSessionIdentities.contains($0.key)
-        }
-        indeterminateSessionWrites = indeterminateSessionWrites.filter {
-            retainedSessionIdentities.contains($0.key)
-        }
-        indeterminateSessionWriteContexts = indeterminateSessionWriteContexts.filter {
-            retainedSessionIdentities.contains($0.key)
-        }
-        indeterminateWorkspaceMutationSessions = Set(
-            indeterminateWorkspaceMutationSessions.filter(retainedSessionIdentities.contains)
-        )
-    }
-
     func handleSessionEvictions(_ evictions: [WorkspaceSessionEviction]) {
         var pending = evictions
         var nextIndex = 0
