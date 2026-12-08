@@ -321,12 +321,7 @@ extension AppState {
             return nil
         }
 
-        guard Self.isValidEditorRange(
-            match.range,
-            textUTF16Length: preparedText.utf16.count
-        ) else {
-            return nil
-        }
+        guard match.range.fits(inUTF16Length: preparedText.utf16.count) else { return nil }
 
         let activation = PreparedWorkspaceSearchActivation(
             nodeID: target.nodeID,
@@ -507,7 +502,7 @@ extension AppState {
         fileResult: WorkspaceSearchFileResult,
         match: TextSearchMatch
     ) -> WorkspaceSearchActivationTarget? {
-        guard Self.isStructurallyValidEditorRange(match.range),
+        guard match.range.fits(inUTF16Length: .max),
               let rootAuthority = workspaceSearchRootAuthority,
               workspaceInstalledCaptureGeneration == workspaceGeneration,
               let tree = workspaceTree,
@@ -643,24 +638,6 @@ extension AppState {
         precondition(editorNavigationGeneration < .max, "Editor navigation generation exhausted")
         editorNavigationGeneration += 1
         return editorNavigationGeneration
-    }
-
-    private static func isStructurallyValidEditorRange(_ range: NSRange) -> Bool {
-        range.location != NSNotFound
-            && range.location >= 0
-            && range.length >= 0
-            && range.length <= Int.max - range.location
-    }
-
-    private static func isValidEditorRange(_ range: NSRange, textUTF16Length: Int) -> Bool {
-        guard textUTF16Length >= 0,
-              isStructurallyValidEditorRange(range),
-              range.location <= textUTF16Length
-        else {
-            return false
-        }
-
-        return range.length <= textUTF16Length - range.location
     }
 
     private static func taskCheckboxStateRange(in line: String) -> Range<String.Index>? {

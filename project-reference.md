@@ -197,6 +197,10 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
 ### Concurrency rules
 
 - UI mutation on `@MainActor` only.
+- When another window has advanced a document, the editor can publish a stale edit only if
+  the retained UTF-16 offsets are unique within the reconciliation budget and the edits are
+  compatible. Current-revision publications take the direct path.
+  [Source reconciliation decision](docs/decisions/2026-12-06-source-reconciliation.md)
 - tree-sitter parsing and highlight query execution off main thread (`MarkdownHighlightService`
   handles this; do not block it).
 - Preview render requests are single-flight: one render is in JavaScript at a time and the
@@ -278,9 +282,10 @@ revision.
   Search) on macOS 27+, a fixed-width sidebar in an `HStack` before
   (R17), then the document column and a right inspector for frontmatter and file details.
   Inspector intent and width are per-window scene state; visibility is derived
-  (`docs/window-state-gates.md` §10.1). The `HStack` shell's window minimum is 780 pt
-  and the macOS 27 split shell's is 841 pt (320 pt sidebar, 0 pt measured chrome, and
-  the 521 pt Split floor). The inspector auto-collapses when the document column cannot fit it.
+  (`docs/window-state-gates.md` §10.1). The window sets no minimum size of its own. The
+  inspector auto-collapses when the document column cannot fit it beside Source (260 pt) and
+  Preview (260 pt, so 521 pt for Split); a narrower column squeezes Source and Preview evenly
+  and clips them (`docs/decisions/2026-12-07-no-window-minimum-size.md`).
 - Open folder: sidebar shows the tree; filter to show only markdown-related files by
   default (`.md`, `.markdown`, `.mdx`), toggle "Show all files". Images shown so they can
   be drag-inserted. In the default mode the scan skips `WorkspaceIgnoredDirectories`
@@ -455,6 +460,8 @@ replacement local to EditorKit.
   caret. `*` wraps a selection as italic (`*…*`) but does not auto-close at a bare
   caret so bullets and manually typed italics stay natural. Wrapping: with a selection,
   typing a pair character wraps the selection. Skip-over on closing char except for `*`.
+  A backtick typed at a bare caret straight after two backticks is not paired, so typing
+  three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
   cursor inside; language autocomplete fires after the opening fence. Inside an already
   open fence of either marker (`~~~` included, any indentation) nothing is inserted:
@@ -465,12 +472,16 @@ replacement local to EditorKit.
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
   `assets/` if outside the workspace).
-- **Table helper:** Tab/Shift-Tab navigate cells; Enter adds a row; `Format Table`
+- **Table helper:** Tab/Shift-Tab navigate cells. Enter at the end of the header adds
+  the first body row below the delimiter. Enter at the end of a body row adds the next row. `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted
   and treating escaped pipes as cell content. As in GFM, a table starts at the header row
   directly above its first delimiter row: earlier lines that merely contain `|` stay
   paragraph text, and a delimiter row with no header is not a table. Formatting keeps each
-  row's own line terminator. Pure formatting function lives in MarkdownCore.
+  row's own line terminator. A line with only escaped pipes or a lone outer pipe separates
+  tables. The delimiter row must match the header's cell count. A delimiter cell contains
+  hyphens with an optional colon at either end. Those characters are ordinary cell text
+  in the header and body. Pure formatting function lives in MarkdownCore.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
 
 ### 6.4 Formatting commands & shortcuts
@@ -790,11 +801,11 @@ attempt without a Decision Log entry.
 
 ## 10. Frontmatter Panel
 
-- Detect YAML frontmatter (`---` fences at byte 0). Parse with `Yams` (SPM). Fence lines
+- Detect YAML frontmatter (`---` at the start, optionally after U+FEFF). Parse with `Yams` (SPM). Fence lines
   follow the preview's `remark-frontmatter` gate: the marker, then only spaces or tabs. A
   closed leading `+++` block is TOML: the panel shows it read-only and offers no Add, since
-  adding would insert a second block above it. Documents never start with a BOM here:
-  `String(data:encoding:)` drops it when the file is read.
+  adding would insert a second block above it. Preserve a leading U+FEFF in the editor
+  buffer when inserting or updating frontmatter.
 - Inspector form (right column, ⌃⌘I, Frontmatter section): key/value editing with
   type-aware controls (string, date picker for `date`, tag token field for `tags`, toggle
   for `draft`).
@@ -812,7 +823,11 @@ attempt without a Decision Log entry.
   edit whose block would not load with the same keys and the requested value (a duplicate
   key, a mapping typed into the date field) is refused. Field edits retain YAML comments,
   including inline comments and indented notes on list items. Date and tag controls read
-  parsed scalar text. Comment positions follow LibYAML's Unicode line breaks, and edits
+  parsed scalar text. The inspector finds each field's source using the YAML mapping key's
+  position, so a continuation line inside a quoted value cannot impersonate a field.
+  A change in Unicode spelling refreshes the inspector's saved source even when the two
+  strings compare equal. Unsupported mapping keys leave the raw YAML available for editing.
+  Comment positions follow LibYAML's Unicode line breaks, and edits
   preserve the source around the changed field (see `docs/decisions/2026-11-18-yaml-comment-scanner.md`).
 
 ---
