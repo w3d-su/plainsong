@@ -228,7 +228,7 @@ final class PreviewIOSHostedTests: XCTestCase {
     private static let bridgeHTML = """
     <!doctype html><meta charset="utf-8"><body></body>
     <script>
-    window.PlainsongPreview = { PROTOCOL_VERSION: 10 };
+    window.PlainsongPreview = { PROTOCOL_VERSION: 11 };
     window.PlainsongBridge = {
       receive(message) {
         if (message.name === "render") {
