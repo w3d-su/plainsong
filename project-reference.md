@@ -474,7 +474,9 @@ replacement local to EditorKit.
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
-  `assets/` if outside the workspace).
+  `assets/` if outside the workspace). A URL here is `http(s)://` with a host, any other
+  `scheme://…` (`ftp://`, `file:///`, app links), `mailto:` or `tel:`; other text with a
+  colon, such as `localhost:3000` or `Foo::bar`, pastes as text.
 - **Table helper:** Tab/Shift-Tab navigate cells. Enter at the end of the header adds
   the first body row below the delimiter. Enter at the end of a body row adds the next row. `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted

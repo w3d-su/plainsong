@@ -11,11 +11,18 @@ public enum SmartPaste {
             return false
         }
 
-        if scheme == "http" || scheme == "https" {
+        let lowercasedScheme = scheme.lowercased()
+        if lowercasedScheme == "http" || lowercasedScheme == "https" {
             return url.host?.isEmpty == false
         }
-        return candidate.contains(":")
+        // Any `word:rest` text parses with a scheme: `localhost:3000`, `Foo::bar`,
+        // `note:draft`. Count only `scheme://` links, such as `ftp://`, `file:///` and app
+        // links, and the opaque schemes people link in prose.
+        return candidate.dropFirst(scheme.count).hasPrefix("://")
+            || opaqueLinkSchemes.contains(lowercasedScheme)
     }
+
+    private static let opaqueLinkSchemes: Set<String> = ["mailto", "tel"]
 
     public static func linkReplacement(selection: String, url: String) -> String? {
         guard !selection.isEmpty, isSingleURL(url) else { return nil }
