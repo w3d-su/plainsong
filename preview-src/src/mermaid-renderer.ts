@@ -244,7 +244,11 @@ export function shouldUpdatePreviewElement(
   fromElement: Element,
   toElement: Element,
 ): boolean {
-  if (fromElement === textEditGuard.block) return false;
+  if (fromElement === textEditGuard.block) {
+    // The session owns the block's text. A heading's anchor follows the text rendered.
+    if (fromElement.id !== toElement.id) fromElement.id = toElement.id;
+    return false;
+  }
   if (
     !(fromElement instanceof HTMLElement) ||
     !(toElement instanceof HTMLElement)

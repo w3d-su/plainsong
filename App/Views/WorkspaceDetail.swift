@@ -107,7 +107,12 @@ struct EditorWorkspace: View {
             return appState.applyPreviewTextEdit(edit, in: session, window: controller?.hostWindow)
         }
         controller.textEditUndoManagerProvider = { [weak controller] in
-            controller?.hostWindow.flatMap(EditorSourceEditDispatcher.undoManager(ofEditorIn:))
+            // The stack the edits went to: an editor showing the session they are written to.
+            guard let window = controller?.hostWindow else { return nil }
+            return EditorSourceEditDispatcher.undoManager(
+                ofEditorIn: window,
+                installations: appState.liveEditorDocumentBindingInstallations(for: appState.shownSession)
+            )
         }
         controller.onLinkClicked = { href in
             appState.openPreviewLink(href)

@@ -197,6 +197,10 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
 ### Concurrency rules
 
 - UI mutation on `@MainActor` only.
+- When another window has advanced a document, the editor can publish a stale edit only if
+  the retained UTF-16 offsets are unique within the reconciliation budget and the edits are
+  compatible. Current-revision publications take the direct path.
+  [Source reconciliation decision](docs/decisions/2026-12-06-source-reconciliation.md)
 - tree-sitter parsing and highlight query execution off main thread (`MarkdownHighlightService`
   handles this; do not block it).
 - Preview render requests are single-flight: one render is in JavaScript at a time and the
@@ -455,6 +459,8 @@ replacement local to EditorKit.
   caret. `*` wraps a selection as italic (`*…*`) but does not auto-close at a bare
   caret so bullets and manually typed italics stay natural. Wrapping: with a selection,
   typing a pair character wraps the selection. Skip-over on closing char except for `*`.
+  A backtick typed at a bare caret straight after two backticks is not paired, so typing
+  three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
   cursor inside; language autocomplete fires after the opening fence. Inside an already
   open fence of either marker (`~~~` included, any indentation) nothing is inserted:
@@ -465,12 +471,16 @@ replacement local to EditorKit.
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
   `assets/` if outside the workspace).
-- **Table helper:** Tab/Shift-Tab navigate cells; Enter adds a row; `Format Table`
+- **Table helper:** Tab/Shift-Tab navigate cells. Enter at the end of the header adds
+  the first body row below the delimiter. Enter at the end of a body row adds the next row. `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted
   and treating escaped pipes as cell content. As in GFM, a table starts at the header row
   directly above its first delimiter row: earlier lines that merely contain `|` stay
   paragraph text, and a delimiter row with no header is not a table. Formatting keeps each
-  row's own line terminator. Pure formatting function lives in MarkdownCore.
+  row's own line terminator. A line with only escaped pipes or a lone outer pipe separates
+  tables. The delimiter row must match the header's cell count. A delimiter cell contains
+  hyphens with an optional colon at either end. Those characters are ordinary cell text
+  in the header and body. Pure formatting function lives in MarkdownCore.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
 
 ### 6.4 Formatting commands & shortcuts
@@ -684,14 +694,14 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Direction | Message | Payload |
 |---|---|---|
 | JS→Swift | `ready` | `{protocolVersion}` |
-| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages}`; `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
+| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, textEdit?}`; `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` and `textEdited` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders; `textEdit` (protocol v9, omitted when absent) names the chain edit whose result the text is (see `textEdited`) |
 | JS→Swift | `renderComplete` | `{renderID, version, blockCount}` |
 | Swift→JS | `scrollToLine` | `{line, animated}` |
 | JS→Swift | `previewScrolled` | `{topVisibleLine}` (only while preview owns scroll) |
 | JS→Swift | `linkClicked` | `{href}` |
 | JS→Swift | `checkboxToggled` | `{renderID, line, checked, version}` → Swift requires the latest submitted render ID and version, its retained originating `DocumentSession` instance, and the current document/version to match (protocol v7). Retained error DOM keeps its original render ID. |
 | JS→Swift | `textEdited` | `{renderID, version, sequence, offset, length, replacement, expected}`: one source edit planned in the preview (protocol v9, `docs/preview-text-editing-design.md`). The page sends it only while text editing is on: `render` and `setTheme` carry `textEditing` (protocol v10), which is off unless the development switch `Plainsong.development.previewTextEditing` is set. `renderID` and `version` name the render the chain of edits started from, `sequence` the edit's place in it, and the range is in UTF-16 units of the source after the chain's earlier edits. Swift applies it only when the document's version is the one the chain's last applied edit produced (the starting render's for the first edit) and the range holds `expected`; the write goes through the editor. A refused edit ends the chain and the document is rendered again. A `render` whose text is the result of a chain's edit carries `textEdit: {renderID, sequence}` (`sequence` 0 is the starting text). |
-| Swift→JS | `setTheme` | `{theme}` |
+| Swift→JS | `setTheme` | `{theme, allowRemoteImages, textEditing}`; `textEditing` (protocol v10) is whether the page may edit text, as in `render` |
 | Swift→JS | `exportHTML` | `{exportID, renderID, phase, documentTitle, resourceOutcomes}`; `phase` is `discovery` or `finalization`. PreviewKit—not JS—supplies typed embed/omit outcomes in the finalization round; a repeated accepted image names its first outcome through `dataURIFrom` instead of repeating the data URI (protocol v8). |
 | JS→Swift | `exportHTMLResult` | `{exportID, renderID, state}` where `state.kind` is `resourcesNeeded`, `ready(html)`, or `failed`. `ready` is the shared export-ready barrier and is illegal for MDX stale/error DOM, before finalization, or before fonts/images settle. |
 
@@ -782,11 +792,11 @@ attempt without a Decision Log entry.
 
 ## 10. Frontmatter Panel
 
-- Detect YAML frontmatter (`---` fences at byte 0). Parse with `Yams` (SPM). Fence lines
+- Detect YAML frontmatter (`---` at the start, optionally after U+FEFF). Parse with `Yams` (SPM). Fence lines
   follow the preview's `remark-frontmatter` gate: the marker, then only spaces or tabs. A
   closed leading `+++` block is TOML: the panel shows it read-only and offers no Add, since
-  adding would insert a second block above it. Documents never start with a BOM here:
-  `String(data:encoding:)` drops it when the file is read.
+  adding would insert a second block above it. Preserve a leading U+FEFF in the editor
+  buffer when inserting or updating frontmatter.
 - Inspector form (right column, ⌃⌘I, Frontmatter section): key/value editing with
   type-aware controls (string, date picker for `date`, tag token field for `tags`, toggle
   for `draft`).
@@ -804,7 +814,11 @@ attempt without a Decision Log entry.
   edit whose block would not load with the same keys and the requested value (a duplicate
   key, a mapping typed into the date field) is refused. Field edits retain YAML comments,
   including inline comments and indented notes on list items. Date and tag controls read
-  parsed scalar text. Comment positions follow LibYAML's Unicode line breaks, and edits
+  parsed scalar text. The inspector finds each field's source using the YAML mapping key's
+  position, so a continuation line inside a quoted value cannot impersonate a field.
+  A change in Unicode spelling refreshes the inspector's saved source even when the two
+  strings compare equal. Unsupported mapping keys leave the raw YAML available for editing.
+  Comment positions follow LibYAML's Unicode line breaks, and edits
   preserve the source around the changed field (see `docs/decisions/2026-11-18-yaml-comment-scanner.md`).
 
 ---
