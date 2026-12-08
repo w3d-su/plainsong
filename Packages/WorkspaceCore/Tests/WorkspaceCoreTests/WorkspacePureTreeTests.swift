@@ -3,6 +3,25 @@ import WorkspaceCore
 import XCTest
 
 final class WorkspacePureTreeTests: XCTestCase {
+    func testSiblingOrderPreservesFullPathComparisonUnderAUnicodeParent() throws {
+        let paths = [
+            "東京/post10", "東京/post2", "東京/Post02", "東京/post002", "東京/post12345678901",
+            "東京/\u{301}a", "東京/Σ", "東京/é", "東京/e\u{301}", "東京/١",
+            "東京//post20", "東京/post1/", "東京///post30",
+        ]
+        var entries = paths.enumerated().map { index, path in
+            row(path, kind: .markdown, identity: "file-\(index)")
+        }
+        entries.append(row("東京", kind: .directory, identity: "parent"))
+        let tree = WorkspacePureTree.reconcile(
+            previousExpandedNodeIDs: [], previousSelectedNodeID: nil,
+            entries: entries, options: .init(showAllFiles: true)
+        )
+        let parent = try XCTUnwrap(tree.root.children.first)
+        let expected = paths.sorted(by: WorkspacePathOrder.isBefore)
+        XCTAssertEqual(parent.children.map { Array($0.relativePath.utf8) }, expected.map { Array($0.utf8) })
+    }
+
     func testDefaultFilterKeepsOnlyDirectoriesWithVisibleDescendants() {
         var entries = (0 ..< 2000).flatMap { index in
             let path = "src/library/component-\(index)"
