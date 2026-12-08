@@ -4,7 +4,7 @@
 // follows leaves the block alone.
 
 import type { PreviewFileKind, RenderPayload, TextEditedPayload } from "./bridge";
-import { blockKey, domOwnTextPieces, editableBlockFor } from "./text-edit-dom";
+import { type BlockKey, blockKey, domOwnTextPieces, editableBlockFor } from "./text-edit-dom";
 import { textEditGuard } from "./text-edit-guard";
 import { type BlockTextModel, commonPrefix, commonSuffix, modelForBlock, planTextEdit } from "./text-edit-plan";
 import { type SourceRegion, scopeForBlock } from "./text-edit-source";
@@ -78,6 +78,10 @@ export class TextEditSession {
   private chain: Chain | undefined;
   /** The document's source as the preview believes it is: the chain's render and edits. */
   private shadow = "";
+  /** The source of the last render patched, whose lines the page's `data-line`s count, and
+   * the chain's edits after it, which the page shows and its line numbers do not. */
+  private rendered = "";
+  private unrendered: Array<{ sequence: number; offset: number; length: number; replacement: string }> = [];
   private fileKind: PreviewFileKind = "md";
   private active: ActiveBlock | undefined;
   private rendersOwnEdit = false;
@@ -116,6 +120,9 @@ export class TextEditSession {
 
   /** After the render is patched. A render that was not the chain's starts a new chain. */
   didRender(payload: RenderPayload): void {
+    this.rendered = payload.text;
+    const sequence = this.rendersOwnEdit ? payload.textEdit?.sequence ?? 0 : Number.POSITIVE_INFINITY;
+    this.unrendered = this.unrendered.filter((edit) => edit.sequence > sequence);
     if (this.rendersOwnEdit) {
       // The segment patch replaces an element whose tag changed, and the block with it.
       if (this.active && !this.host.root.contains(this.active.block)) this.end();
@@ -160,7 +167,8 @@ export class TextEditSession {
   /** Makes `block` editable when its text maps to the source. The browser then places the
    * caret where the pointer went down. */
   private begin(block: HTMLElement): void {
-    const key = blockKey(this.host.root, block);
+    const shown = blockKey(this.host.root, block);
+    const key = shown && this.sourceKey(shown);
     const text = ownText(block);
     if (!this.chain || !key || text === "") return;
     const region = this.host.region(this.shadow, key.line) ?? { source: this.shadow, offset: 0, line: 1 };
@@ -170,6 +178,24 @@ export class TextEditSession {
     block.setAttribute("contenteditable", "plaintext-only");
     textEditGuard.block = block;
     this.active = { block, model, pending: undefined, composition: undefined };
+  }
+
+  /**
+   * `key` with its line in the shadow. The page's line numbers are the last render's, and an
+   * edit since that added or removed a line ending moved the lines after it: the line `key`
+   * names there can hold another block of the same text. Undefined when an edit since
+   * covers the start of the block's line.
+   */
+  private sourceKey(key: BlockKey): BlockKey | undefined {
+    if (this.unrendered.length === 0) return key;
+    let offset = lineStart(this.rendered, key.line);
+    if (offset === undefined) return undefined;
+    for (const edit of this.unrendered) {
+      if (edit.offset >= offset) continue;
+      if (edit.offset + edit.length > offset) return undefined;
+      offset += edit.replacement.length - edit.length;
+    }
+    return { ...key, line: lineOf(this.shadow, offset) };
   }
 
   /** Ends the session. The block shows its source again: pending whitespace goes, and so
@@ -340,6 +366,7 @@ export class TextEditSession {
         expected: this.shadow.slice(plan.offset, plan.offset + plan.length),
       });
       this.shadow = this.shadow.slice(0, plan.offset) + plan.replacement + this.shadow.slice(plan.offset + plan.length);
+      this.unrendered.push({ sequence: chain.posted, offset: plan.offset, length: plan.length, replacement: plan.replacement });
       side = insertionSide(active.model.text, plan.model, caret - plan.pending);
       active.model = plan.model;
     }
@@ -347,6 +374,25 @@ export class TextEditSession {
     placeCaret(active.block, caret, show(active.block, withPending(target, active.pending), caret, side));
     return true;
   }
+}
+
+const lineEnding = /\r\n|\r|\n/g;
+
+/** The offset at which 1-based `line` of `text` starts, its lines ended as the parser ends
+ * them. Undefined past the last line. */
+function lineStart(text: string, line: number): number | undefined {
+  if (line === 1) return 0;
+  let count = 1;
+  for (const match of text.matchAll(lineEnding)) {
+    count += 1;
+    if (count === line) return match.index + match[0].length;
+  }
+  return undefined;
+}
+
+/** The 1-based line of `text` that `offset` is on. */
+function lineOf(text: string, offset: number): number {
+  return (text.slice(0, offset).match(lineEnding)?.length ?? 0) + 1;
 }
 
 /** The run of the text node the caret is in, which decides between the two sides of a
