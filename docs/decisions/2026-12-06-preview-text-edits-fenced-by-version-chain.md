@@ -5,7 +5,7 @@ text edit cannot use that rule. Swift renders about 150 ms after every change, s
 someone types in the preview the next keystroke is usually planned on a render older than
 the newest one submitted, and it would be dropped.
 
-Protocol 9 therefore sends each edit as part of a chain: the render and document version
+Protocol 10 therefore sends each edit as part of a chain: the render and document version
 the chain started from, the edit's place in the chain, a UTF-16 range of the source after
 the chain's earlier edits, and the text that range holds. `PreviewTextEditChain` admits an
 edit only when the document's version is exactly the one the chain's last applied edit

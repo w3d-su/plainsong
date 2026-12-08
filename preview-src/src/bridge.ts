@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 export const MESSAGE_NAMES = [
   "ready",
@@ -33,7 +33,7 @@ export interface RenderPayload {
   assetRootID: string;
   theme: string;
   allowRemoteImages: boolean;
-  // v9: the text edit made in the preview whose result `text` is, when it is one. A render
+  // v10: the text edit made in the preview whose result `text` is, when it is one. A render
   // without it carries a change the preview's edits did not make.
   textEdit?: TextEditReference | null;
 }
@@ -71,7 +71,7 @@ export interface CheckboxToggledPayload {
   version: number;
 }
 
-// v9: one edit of the source, planned in the preview. `renderID` and `version` name the
+// v10: one edit of the source, planned in the preview. `renderID` and `version` name the
 // render the chain of edits started from. `offset` and `length` are a UTF-16 range of the
 // source after the chain's earlier edits, and `expected` is the text that range holds.
 export interface TextEditedPayload {
