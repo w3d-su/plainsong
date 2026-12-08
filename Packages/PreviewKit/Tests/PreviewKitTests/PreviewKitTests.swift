@@ -40,7 +40,8 @@ final class PreviewKitTests: XCTestCase {
                 baseDir: "content",
                 theme: "dark",
                 allowRemoteImages: true,
-                assetRootID: "root-generation-a"
+                assetRootID: "root-generation-a",
+                lineBreaks: .preserve
             )
         )
 
