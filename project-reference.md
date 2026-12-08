@@ -456,6 +456,9 @@ replacement local to EditorKit.
   number is paragraph text, which keeps the renumbering arithmetic far from `Int` overflow.
   Every Enter helper (list, code fence, table) inserts the line's own terminator (the
   previous line's on the last line), so CRLF and CR documents never gain mixed endings.
+  On a line inside fenced code (either marker, any indentation) the list and table Enter
+  helpers do nothing, so a `diff` block's `- old` line or a Markdown table example stays
+  code and Enter is a plain newline.
 - **Auto-pairing:** `_`, `` ` ``, `(`, `[`, `{`, `"`, `<` (mdx) auto-close at the
   caret. `*` wraps a selection as italic (`*…*`) but does not auto-close at a bare
   caret so bullets and manually typed italics stay natural. Wrapping: with a selection,
