@@ -20,6 +20,34 @@ import {
 usePreviewPage();
 
 describe("preview text edit session at its edges", () => {
+  it("finds the block it begins in the source as it is after the page's edits", async () => {
+    // The page's line numbers are the last render's until the render of an edit arrives.
+    await render(1, "a\nb\nc\n\nsame\n\nsame\n");
+    const [first, second, third] = Array.from(document.querySelectorAll<HTMLElement>("#preview-root p"));
+    press(first);
+    const text = first.firstChild!;
+    caret(text, 4);
+    expect(input(first, "deleteContentBackward", null, [text, 1, text, 4])).toBe(true);
+    expect(first.textContent).toBe("ac");
+    // The second paragraph's line is the third's in the edited source, and its text is too.
+    press(second);
+    caret(second.firstChild!, 4);
+    type(second, "X");
+    expect(edits().at(-1)).toMatchObject({ sequence: 2, offset: 8, length: 0, replacement: "X" });
+    press(third);
+    caret(third.firstChild!, 0);
+    type(third, "Y");
+    expect(edits().at(-1)).toMatchObject({ sequence: 3, offset: 11, length: 0, replacement: "Y" });
+
+    // The render of the last edit gives the page the edited source's line numbers.
+    await render(2, "ac\n\nsameX\n\nYsame\n", { textEdit: { renderID: 1, sequence: 3 } });
+    expect(second.getAttribute("data-line")).toBe("3");
+    press(second);
+    caret(second.firstChild!, 0);
+    type(second, "Z");
+    expect(edits().at(-1)).toMatchObject({ sequence: 4, offset: 4, length: 0, replacement: "Z" });
+  });
+
   it("deletes pending whitespace, and drops it when the caret leaves it", async () => {
     await render(1, "Hello world\n");
     const paragraph = block("p");

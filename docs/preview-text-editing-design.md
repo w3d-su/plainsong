@@ -51,6 +51,13 @@ is shown, or a render brings a change the session did not make). The rendered HT
 has the attribute, so the pipeline's output, the snapshot tests and `morphdom`'s input are
 unchanged. Export and Print render the source in their own controller.
 
+A block's `data-line` counts lines in the source of the last render patched. Until the
+render of an edit arrives, an edit that added or removed a line ending (a soft line break
+deleted) has moved the lines after it in the source the page believes, and the line a
+`data-line` names there can hold another block of the same text. So the session keeps the
+edits made since that render and moves the block's line through them before it looks the
+block up; it does not start in a block whose line start an edit covers.
+
 ### 2.3 Mapping shown text to the source
 
 The block's *own text* is the text of its text nodes outside islands. An island is any
