@@ -97,6 +97,12 @@ final class LineBreakConversionDifferentialTests: XCTestCase {
             previewSoftBreaks: [0, 1],
             converted: [1]
         ),
+        PreviewCase(
+            name: "a definition label over two lines",
+            lines: ["[a", "b]: /url", "paragraph", "", "[a b]"],
+            previewSoftBreaks: [],
+            converted: []
+        ),
     ]
 
     private let mdxCases = [
@@ -173,7 +179,7 @@ final class LineBreakConversionDifferentialTests: XCTestCase {
     ]
 
     func testSoftToHardConvertsOnlyWhatThePreviewReadsAsSoftBreaks() {
-        for item in markdownCases + mdxCases {
+        for item in markdownCases + mdxCases + Self.closerCases {
             let source = item.lines.joined(separator: "\n")
             let plan = lineBreakPlan(.softToHard, source, fileKind: item.fileKind)
             let lines = plan.edits.map { lineIndex(of: $0.range.location, in: source) }
@@ -197,8 +203,9 @@ final class LineBreakConversionDifferentialTests: XCTestCase {
         ])
     }
 
-    /// A new paragraph must not split a JSX element, end on an MDX `<`, or come before a
-    /// literal autolink an earlier unclosed `[` keeps as text.
+    /// A new paragraph must not split a JSX element, end on an MDX `<`, come before a
+    /// literal autolink an earlier unclosed `[` keeps as text, or come before a definition
+    /// label that goes on over the next line, which would then start a definition.
     func testSoftToParagraphsKeepsSpansThatNeedOneParagraph() {
         assertConversions(.softToParagraphs, [
             LineBreakCase(
@@ -224,6 +231,11 @@ final class LineBreakConversionDifferentialTests: XCTestCase {
                 source: doc("a [", "b", "www.e.com c", "d"),
                 expected: doc("a [", "b", "www.e.com c", "", "d")
             ),
+            LineBreakCase(
+                name: "a definition label over two lines",
+                source: doc("text", "[a", "b]: /a"),
+                expected: doc("text", "[a", "b]: /a")
+            ),
         ])
         XCTAssertEqual(lineBreakResult(.softToHard, doc("a <", "b"), fileKind: .mdx), doc("a <", "b"))
     }
@@ -231,4 +243,49 @@ final class LineBreakConversionDifferentialTests: XCTestCase {
     private func lineIndex(of offset: Int, in source: String) -> Int {
         (source as NSString).substring(to: offset).count(where: { $0 == "\n" })
     }
+}
+
+extension LineBreakConversionDifferentialTests {
+    /// A unit that would end a construct, inside a quoted part or a literal that does not
+    /// end it, keeps the line endings after it in the construct.
+    private static let closerCases = [
+        PreviewCase(
+            name: "> in a quoted attribute value",
+            lines: [#"text <span title=">"#, #"abc">next</span>"#, "c"],
+            previewSoftBreaks: [1],
+            converted: [1]
+        ),
+        PreviewCase(
+            name: ") in a link title",
+            lines: [#"[a](/x "t)"#, #"u") c"#, "d"],
+            previewSoftBreaks: [1],
+            converted: [1]
+        ),
+        PreviewCase(
+            name: ") in a single-quoted link title",
+            lines: ["[a](/x 't)", "u') c", "d"],
+            previewSoftBreaks: [1],
+            converted: [1]
+        ),
+        PreviewCase(
+            name: ") in a title after a <…> destination",
+            lines: [#"[a](<b c> "t)"#, #"u") d"#, "e"],
+            previewSoftBreaks: [1],
+            converted: [1]
+        ),
+        PreviewCase(
+            name: "} in a regular expression",
+            lines: ["text {/[}]/.test(value)", #"? "yes" : "no"} done"#, "e"],
+            fileKind: .mdx,
+            previewSoftBreaks: [1],
+            converted: [1]
+        ),
+        PreviewCase(
+            name: "division beside braces",
+            lines: ["a {f(b / 2, {c: d / 3},", "e)} f", "g"],
+            fileKind: .mdx,
+            previewSoftBreaks: [1],
+            converted: [1]
+        ),
+    ]
 }

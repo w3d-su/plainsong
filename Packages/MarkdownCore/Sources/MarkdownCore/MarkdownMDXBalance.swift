@@ -5,7 +5,9 @@ import Foundation
 /// expression or ESM) going across blank lines while it is unbalanced, and to find where
 /// an inline tag or expression ends. It is a bracket counter, not a JavaScript parser:
 /// a construct it cannot follow stays open, which only makes the caller leave more text
-/// alone.
+/// alone. A `/` where an operand may start, as after `(`, `=` or `=>`, starts a regular
+/// expression literal when one ends on its line, and its braces do not count; after an
+/// operand, or with no end on the line, the `/` divides.
 struct MarkdownMDXBalance: Equatable {
     enum Mode: Equatable {
         /// Markdown text with JSX tags and `{…}` expressions (a flow element or inline).
@@ -22,6 +24,12 @@ struct MarkdownMDXBalance: Equatable {
     /// template literals do not.
     private var quoteEndsAtLineEnding = false
     private var isInBlockComment = false
+    /// Whether the last code unit, spaces aside, leaves room for an operand, so that a
+    /// `/` there starts a regular expression literal rather than dividing.
+    private var slashMayStartLiteral = true
+    /// Before this index, no regular expression literal ends on its line: a `/` there
+    /// divides. Keeps each line read once for literals.
+    private var literalsResumeAt = 0
 
     init(mode: Mode) {
         self.mode = mode
@@ -72,6 +80,7 @@ struct MarkdownMDXBalance: Equatable {
             isInTag = true
         case MarkdownUnit.openBrace:
             braceDepth += 1
+            slashMayStartLiteral = true
         default:
             break
         }
@@ -115,6 +124,13 @@ struct MarkdownMDXBalance: Equatable {
                 lineEnd += 1
             }
             return lineEnd
+        case MarkdownUnit.slash where slashMayStartLiteral && index >= literalsResumeAt:
+            let literal = Self.literalEnd(units, from: index + 1, end: end)
+            if literal.isClosed {
+                slashMayStartLiteral = false
+                return literal.end
+            }
+            literalsResumeAt = literal.end
         case MarkdownUnit.openBrace:
             braceDepth += 1
         case MarkdownUnit.closeBrace:
@@ -122,8 +138,49 @@ struct MarkdownMDXBalance: Equatable {
         default:
             break
         }
+        noteCode(unit)
         return index + 1
     }
+
+    private mutating func noteCode(_ unit: UInt16) {
+        if !MarkdownUnit.isSpaceOrTab(unit), unit != MarkdownUnit.carriageReturn {
+            slashMayStartLiteral = Self.operandPunctuators.contains(unit)
+        }
+    }
+
+    /// Where a regular expression literal whose body starts at `start` ends: after the
+    /// first `/` outside a `[…]` class and not escaped. Not closed when its line ends
+    /// first; `end` is then where the search stopped.
+    private static func literalEnd(_ units: [UInt16], from start: Int, end: Int) -> (end: Int, isClosed: Bool) {
+        var index = start
+        var isInClass = false
+        while index < end {
+            switch units[index] {
+            case MarkdownUnit.lineFeed, MarkdownUnit.carriageReturn:
+                return (index, false)
+            case MarkdownUnit.backslash:
+                let escaped = index + 1 < end ? units[index + 1] : MarkdownUnit.lineFeed
+                if escaped == MarkdownUnit.lineFeed || escaped == MarkdownUnit.carriageReturn {
+                    return (index + 1, false)
+                }
+                index += 1
+            case MarkdownUnit.openBracket:
+                isInClass = true
+            case MarkdownUnit.closeBracket:
+                isInClass = false
+            case MarkdownUnit.slash where !isInClass:
+                return (index + 1, true)
+            default:
+                break
+            }
+            index += 1
+        }
+        return (end, false)
+    }
+
+    /// Punctuators after which JavaScript expects an operand. `<` is left out: in JSX,
+    /// `</` closes a tag.
+    private static let operandPunctuators: Set<UInt16> = Set("(,=:[!&|?{;~+-*%^>/".utf16)
 
     private mutating func stepInTag(_ unit: UInt16) {
         switch unit {
@@ -132,6 +189,7 @@ struct MarkdownMDXBalance: Equatable {
             quoteEndsAtLineEnding = false
         case MarkdownUnit.openBrace:
             braceDepth += 1
+            slashMayStartLiteral = true
         case MarkdownUnit.greaterThan:
             isInTag = false
         default:

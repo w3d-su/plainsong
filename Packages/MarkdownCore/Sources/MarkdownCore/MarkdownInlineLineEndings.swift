@@ -72,6 +72,9 @@ struct MarkdownInlineScan {
     private var unclosedRuns: [UInt16: [Int: Int]] = [:]
     /// Per HTML terminator: the offset from which it does not occur.
     private var missingTerminators: [[UInt16]: Int] = [:]
+    /// Per link title closer: the last search, from where it started to the closer it
+    /// found (`nil`: none follows).
+    var titleClosers: [UInt16: (from: Int, at: Int?)] = [:]
 
     init(text: [UInt16], breaks: [Int], fileKind: FileKind) {
         self.text = text
@@ -148,10 +151,16 @@ struct MarkdownInlineScan {
     }
 
     /// Raw HTML or an autolink (CommonMark §6.5–6.6): from `<` to its terminator. A `<`
-    /// that starts no tag, or whose terminator never comes, is literal.
+    /// that starts no tag, or whose terminator never comes, is literal. An open tag ends
+    /// after its quoted attribute values, which may hold `>` and line endings; where it
+    /// is not one, its first `>` ends it, as for an autolink.
     private mutating func skipHTML(at index: Int) -> Int {
         let next = index + 1
         guard next < text.count else { return next }
+        if startsTagName(at: next), let end = openTagEnd(nameStart: next) {
+            protect(after: index, before: end)
+            return end
+        }
         let terminator: [UInt16]
         let searchStart: Int
         if hasPrefix("!--", at: next) {
@@ -211,13 +220,16 @@ struct MarkdownInlineScan {
 
     /// Closes the innermost open `[`. The pair is protected, since a line break in a
     /// link label changes which definition it matches, and so is an inline link's
-    /// `(…)` that follows.
+    /// `(…)` that follows: to its end where it is a destination and title, else to the
+    /// `)` that balances it.
     private mutating func closeBracket(at index: Int, opener: Int?) -> Int {
         guard let opener else { return index + 1 }
         bracketPairs.append(opener ..< index + 1)
         protect(after: opener, before: index)
         let paren = index + 1
-        if paren < text.count, text[paren] == MarkdownUnit.openParen, let close = parenPartners[paren] {
+        if paren < text.count, text[paren] == MarkdownUnit.openParen,
+           let close = resourceEnd(after: paren) ?? parenPartners[paren]
+        {
             protect(after: paren, before: close)
             return close + 1
         }
@@ -251,7 +263,7 @@ struct MarkdownInlineScan {
         index < text.count && MarkdownUnit.isASCIILetter(text[index])
     }
 
-    private mutating func firstOccurrence(of terminator: [UInt16], from start: Int) -> Int? {
+    mutating func firstOccurrence(of terminator: [UInt16], from start: Int) -> Int? {
         if let missingFrom = missingTerminators[terminator], start >= missingFrom {
             return nil
         }

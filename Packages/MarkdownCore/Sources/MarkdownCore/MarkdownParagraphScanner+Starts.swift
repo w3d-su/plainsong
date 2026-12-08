@@ -241,30 +241,43 @@ extension MarkdownParagraphScanner {
     }
 
     /// `[label]:` starts a link reference definition, `[^label]:` a footnote
-    /// definition. Only the footnote form interrupts a paragraph.
+    /// definition. Only the footnote form interrupts a paragraph. A link reference
+    /// definition's label may go on over the lines after it, up to a blank line
+    /// (CommonMark §4.7). They are read as they are in the source, container prefixes
+    /// included, which can only find a definition where there is none.
     private func definitionStart(at index: Int, to end: Int, interruptsParagraph: Bool) -> MarkdownLeafStart? {
         var cursor = index + 1
         let isFootnote = cursor < end && units[cursor] == MarkdownUnit.caret
+        guard isFootnote || !interruptsParagraph else { return nil }
+        let limit = isFootnote ? end : units.count
         var hasLabel = false
-        while cursor < end, units[cursor] != MarkdownUnit.closeBracket {
+        var lineHasText = true
+        while cursor < limit, units[cursor] != MarkdownUnit.closeBracket {
             switch units[cursor] {
             case MarkdownUnit.openBracket:
                 return nil
             case MarkdownUnit.backslash:
                 cursor += 1
                 hasLabel = true
+                lineHasText = true
+            case MarkdownUnit.lineFeed, MarkdownUnit.carriageReturn:
+                guard lineHasText else { return nil }
+                lineHasText = false
+                if units[cursor] == MarkdownUnit.carriageReturn, cursor + 1 < limit,
+                   units[cursor + 1] == MarkdownUnit.lineFeed
+                {
+                    cursor += 1
+                }
             case let unit where !MarkdownUnit.isSpaceOrTab(unit):
                 hasLabel = true
+                lineHasText = true
             default:
                 break
             }
             cursor += 1
         }
-        guard hasLabel, cursor + 1 < end, units[cursor + 1] == MarkdownUnit.colon else { return nil }
-        if isFootnote {
-            return .footnoteDefinition
-        }
-        return interruptsParagraph ? nil : .excludedParagraph
+        guard hasLabel, cursor + 1 < limit, units[cursor + 1] == MarkdownUnit.colon else { return nil }
+        return isFootnote ? .footnoteDefinition : .excludedParagraph
     }
 
     func skipSpaces(from start: Int, to end: Int) -> Int {

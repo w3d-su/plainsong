@@ -123,6 +123,7 @@ final class LineBreakConversionBlockTests: XCTestCase {
         assertUntouched("link references", doc("[a]: /a", "[b]: /b", "[c]: /c 'title'"))
         assertUntouched("title on the next line", doc("[a]: /url", "'title'"))
         assertUntouched("destination on the next line", doc("[a]:", "/url"))
+        assertUntouched("label over CR LF lines", "[a\r\nb]: /url\r\nparagraph")
         assertUntouched("footnote", doc("[^1]: line one", "line two"))
         assertUntouched("footnote under a paragraph", doc("text", "[^1]: line one", "line two"))
         // A definition cannot interrupt a paragraph: there it is paragraph text.

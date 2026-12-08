@@ -144,15 +144,15 @@ extension MarkdownParagraphScanner {
         return valueEnd > valueStart ? valueEnd : nil
     }
 
-    private static func isTagNameUnit(_ unit: UInt16) -> Bool {
+    static func isTagNameUnit(_ unit: UInt16) -> Bool {
         MarkdownUnit.isASCIILetter(unit) || MarkdownUnit.isASCIIDigit(unit) || unit == MarkdownUnit.dash
     }
 
-    private static func isAttributeNameUnit(_ unit: UInt16) -> Bool {
+    static func isAttributeNameUnit(_ unit: UInt16) -> Bool {
         isTagNameUnit(unit) || unit == MarkdownUnit.underscore || unit == MarkdownUnit.dot || unit == MarkdownUnit.colon
     }
 
-    private static func endsUnquotedValue(_ unit: UInt16) -> Bool {
+    static func endsUnquotedValue(_ unit: UInt16) -> Bool {
         [MarkdownUnit.quote, MarkdownUnit.apostrophe, MarkdownUnit.equals, MarkdownUnit.lessThan,
          MarkdownUnit.greaterThan, MarkdownUnit.backtick].contains(unit)
     }
