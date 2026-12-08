@@ -21,6 +21,7 @@ enum AutoPairing {
 
         guard let pair = pair(for: input, fileKind: fileKind) else { return nil }
         guard !completesBacktickFence(input, in: storage, selection: selection) else { return nil }
+        guard !followsWordCharacter(input, in: storage, selection: selection) else { return nil }
         let selected = selection.length > 0 ? storage().substring(with: selection) : ""
         return MarkdownTextEditingSupport.replacement(
             range: selection,
@@ -42,6 +43,27 @@ enum AutoPairing {
         let backtick = input.utf16.first
         return source.character(at: selection.location - 1) == backtick
             && source.character(at: selection.location - 2) == backtick
+    }
+
+    /// `_` straight after a letter, digit or mark is inside a word (`snake_case`), where
+    /// CommonMark never lets it open emphasis, and a `"` there is an inch mark or a closing
+    /// quote. Pairing either would leave a stray closing character after the caret.
+    private static func followsWordCharacter(
+        _ input: String,
+        in storage: () -> NSString,
+        selection: NSRange
+    ) -> Bool {
+        guard input == "_" || input == "\"", selection.length == 0, selection.location > 0 else { return false }
+        let source = storage()
+        let previous = source.substring(with: source.rangeOfComposedCharacterSequence(at: selection.location - 1))
+        switch previous.unicodeScalars.last?.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+             .decimalNumber, .letterNumber, .otherNumber,
+             .nonspacingMark, .spacingMark, .enclosingMark:
+            return true
+        default:
+            return false
+        }
     }
 
     private static func pair(for input: String, fileKind: FileKind) -> (open: String, close: String)? {

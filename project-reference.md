@@ -463,6 +463,9 @@ replacement local to EditorKit.
   caret. `*` wraps a selection as italic (`*…*`) but does not auto-close at a bare
   caret so bullets and manually typed italics stay natural. Wrapping: with a selection,
   typing a pair character wraps the selection. Skip-over on closing char except for `*`.
+  At a bare caret, `_` and `"` straight after a letter, digit or combining mark do not
+  auto-close: CommonMark never opens emphasis with an intraword `_` (`snake_case`), and a
+  `"` there is an inch mark or a closing quote.
   A backtick typed at a bare caret straight after two backticks is not paired, so typing
   three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
