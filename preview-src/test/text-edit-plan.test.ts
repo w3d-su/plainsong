@@ -311,6 +311,17 @@ describe("preview text edit scope", () => {
     expect(await edit("md", "    code\n2) two\n", "2) two", "2) two!", 6)).toMatchObject({ kind: "edit" });
   });
 
+  it("takes in a fence with a blank line whole, so the scope parses as the document does", async () => {
+    // A blank line inside the fence is not where the scope starts, and the definitions
+    // appended after the scope cannot fall into the fence: it closes before them.
+    const source = "Intro\n\n```\ncode\n\n```\nTail [x\n\n[x]: /u\n";
+    expect((await block("md", source, "Tail [x")).model.scope)
+      .toMatchObject({ source: "\n```\ncode\n\n```\nTail [x", definitions: "[x]: x" });
+    expect(await edit("md", source, "Tail [x", "Tail [x]", 8)).toMatchObject({ kind: "edit", replacement: "\\]" });
+    expect(await edit("md", "~~~\na\n\n~~~\nTail\n", "Tail", "Tail!", 5))
+      .toMatchObject({ kind: "edit", source: "~~~\na\n\n~~~\nTail!\n" });
+  });
+
   it("finds the block's lines with any line ending", async () => {
     // CR only, and the second of two paragraphs with the same text.
     const source = "Same\r\rSame\r";
