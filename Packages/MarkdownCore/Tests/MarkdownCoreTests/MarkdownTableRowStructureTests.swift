@@ -44,6 +44,24 @@ final class MarkdownTableRowStructureTests: XCTestCase {
         XCTAssertEqual(MarkdownTableRowStructure(line: "|a|", lineStart: .max - 3)?.pipeOffsets, [.max - 3, .max - 1])
     }
 
+    func testFormattingTableMovesSplitOutputCaretPastTheCompleteScalar() throws {
+        for ending in ["\r", "\r\n", "\n"] {
+            let prefix = "段落😀" + ending
+            let source = prefix + "😀|x" + ending + "-|-"
+            let storage = NSMutableAttributedString(string: source)
+            let input = NSRange(location: prefix.utf16.count + 3, length: 0)
+            let edit = try XCTUnwrap(MarkdownEditing.apply(.formatTable, in: storage, selection: input))
+            XCTAssertEqual(edit, MarkdownEditing.apply(.formatTable, to: source, selection: input))
+            storage.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
+            XCTAssertEqual(storage.string, prefix + "| 😀  | x   |" + ending + "| --- | --- |")
+            XCTAssertEqual(edit.newSelection, NSRange(location: prefix.utf16.count + 4, length: 0))
+            XCTAssertEqual(
+                storage.attributedSubstring(from: NSRange(location: input.location - 1, length: 2)).string,
+                "😀"
+            )
+        }
+    }
+
     func testRowWithOuterPipesHasExactCellAndPipeRanges() throws {
         let line = "| 123|234 |  345  |"
         let row = try XCTUnwrap(MarkdownTableRowStructure(line: line, lineStart: 10))

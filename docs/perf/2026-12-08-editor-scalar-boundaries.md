@@ -6,18 +6,20 @@ The comparison uses `c7190300` as the baseline. For inline math, display math, b
 
 ## Cost of validation
 
-The Release core probe uses 65,536 repetitions of `abc茶😀é\n` and alternates baseline and candidate in eight rounds. Each timed sample makes 128 command calls at a fixed UTF-16 position. The table gives median nanoseconds per call after discarding the first sample of each group in each process. Each cell uses twelve warm samples per revision.
+The Release core probe uses 65,536 repetitions of `abc茶😀é\n` and alternates `c7190300` and `eca8df8b` in eight rounds. Each timed sample makes 128 command calls at a fixed UTF-16 position. The table gives median nanoseconds per call after discarding the first sample of each group in each process. Each cell uses twelve warm samples per revision.
 
 | Public input | Caret | Paired `(`, baseline → candidate | Plain `a` command, baseline → candidate |
 | --- | --- | ---: | ---: |
-| Mutable attributed string | Start | 101 → 82 | 78 → 60 |
-| Mutable attributed string | Middle | 96 → 202 | 75 → 177 |
-| Mutable attributed string | End | 97 → 104 | 76 → 81 |
-| Swift string | Start | 88 → 91 | 66 → 69 |
-| Swift string | Middle | 88 → 136 | 66 → 109 |
-| Swift string | End | 96 → 172 | 74 → 137 |
+| Mutable attributed string | Start | 129 → 120 | 99 → 93 |
+| Mutable attributed string | Middle | 144 → 274 | 88 → 244 |
+| Mutable attributed string | End | 113 → 141 | 80 → 110 |
+| Swift string | Start | 94 → 127 | 71 → 94 |
+| Swift string | Middle | 94 → 183 | 71 → 148 |
+| Swift string | End | 102 → 179 | 80 → 143 |
 
-The largest measured median increase was about 106 ns for an attributed-string caret in the middle. The plain `a` probe calls `.type` directly to measure a refused command. Normal typing filters this character before command dispatch.
+The largest measured median increase was about 155 ns for an attributed-string caret in the middle. The plain `a` probe calls `.type` directly to measure a refused command. Normal typing filters this character before command dispatch.
+
+The output audit found six existing cases in which Format Table changed the text correctly and restored the caret inside a supplementary scalar. For example, formatting `😀|x` above its delimiter row inserted a leading pipe and a space. The caret that was at offset 3 before `x` then split `😀`. Formatting now moves this caret to offset 4, after the emoji. The replay compares every replacement and selection across 13,174 valid inputs and checks that exactly those six carets moved.
 
 The frame budget is 16 ms from keystroke to screen. These measurements end at command return. The pull request records the separate hosted typing comparison and the status of the display gate.
 
