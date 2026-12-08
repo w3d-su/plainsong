@@ -3,6 +3,41 @@ import Foundation
 import XCTest
 
 final class MarkdownTableRowStructureTests: XCTestCase {
+    func testTabMatchesAllEditableCellRangesAtEveryCaretOffset() throws {
+        let lines = ["a | paragraph", "| H |", "|---|", "| |", "|😀|", #"a\|b|| c |"#, "---|--", " |z |"]
+        for ending in ["\r", "\r\n", "\n"] {
+            let text = lines.joined(separator: ending)
+            var rows: [MarkdownTableRowStructure] = []
+            var start = 0
+            for line in lines {
+                try rows.append(XCTUnwrap(MarkdownTableRowStructure(line: line, lineStart: start)))
+                start += line.utf16.count + ending.utf16.count
+            }
+            let editable = rows.enumerated().filter { $0.offset != 0 && $0.offset != 2 }
+                .flatMap { $0.element.cells.map(\.contentRange) }
+            for row in rows {
+                for caret in row.lineRange.location ... NSMaxRange(row.lineRange) {
+                    let anchor = editable.lastIndex { $0.location <= caret }
+                    for backwards in [false, true] {
+                        let target = anchor.map { $0 + (backwards ? -1 : 1) }
+                        let expected = target.flatMap { editable.indices.contains($0) ? editable[$0] : nil }
+                        let selection = NSRange(location: caret, length: 0)
+                        let command = MarkdownEditCommand.insertTab(backwards: backwards)
+                        let result = MarkdownEditing.apply(command, to: text, selection: selection)
+                        let context = "\(ending.debugDescription), \(caret), \(backwards)"
+                        XCTAssertEqual(result?.newSelection, expected, context)
+                    }
+                }
+            }
+        }
+    }
+
+    func testAbsolutePipeOffsetsMustFitInInt() {
+        XCTAssertNil(MarkdownTableRowStructure(line: "|a|", lineStart: -1))
+        XCTAssertNil(MarkdownTableRowStructure(line: "|a|", lineStart: .max - 2))
+        XCTAssertEqual(MarkdownTableRowStructure(line: "|a|", lineStart: .max - 3)?.pipeOffsets, [.max - 3, .max - 1])
+    }
+
     func testRowWithOuterPipesHasExactCellAndPipeRanges() throws {
         let line = "| 123|234 |  345  |"
         let row = try XCTUnwrap(MarkdownTableRowStructure(line: line, lineStart: 10))
@@ -61,6 +96,14 @@ final class MarkdownTableRowStructureTests: XCTestCase {
 
         XCTAssertTrue(row.isDelimiterRow)
         XCTAssertEqual(row.cells.map(\.alignment), [.none, .left, .center, .right])
+    }
+
+    func testMalformedDelimiterDoesNotConvertParagraphTextIntoATable() {
+        for cell in [":", "::", "-:-", "-- --", "::--", "--::"] {
+            let text = "| Heading |\n| \(cell) |\n| Body |"
+            XCTAssertNil(MarkdownEditing.apply(.formatTable, to: text, selection: NSRange(location: 2, length: 0)),
+                         cell)
+        }
     }
 
     func testLineWithoutUnescapedPipeIsNotARow() {

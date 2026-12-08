@@ -23,15 +23,12 @@ enum TextSearchPreview {
         _ request: TextSearchPreviewRequest,
         composedSequences: inout TextSearchComposedSequenceCache
     ) -> TextSearchPreviewSnippet {
-        let lineStart = min(max(request.lineRange.location, 0), request.storage.length)
-        let requestedLineEnd = request.lineRange.location + request.lineRange.length
-        let lineEnd = min(max(requestedLineEnd, lineStart), request.storage.length)
-        let lineRange = NSRange(location: lineStart, length: lineEnd - lineStart)
-        let exactMatch = clamped(request.matchRange, to: request.storage.length)
+        let lineRange = request.lineRange.clipped(toUTF16Length: request.storage.length)
+        let exactMatch = request.matchRange.clipped(toUTF16Length: request.storage.length)
         let enclosing = enclosingRange(
             exactMatch,
-            lineStart: lineStart,
-            lineEnd: lineEnd,
+            lineStart: lineRange.location,
+            lineEnd: NSMaxRange(lineRange),
             cache: &composedSequences
         )
         let core = boundedCore(
@@ -47,12 +44,6 @@ enum TextSearchPreview {
             core: core,
             lineRange: lineRange
         )
-    }
-
-    private static func clamped(_ range: NSRange, to length: Int) -> NSRange {
-        let start = min(max(range.location, 0), length)
-        let end = min(max(range.location + range.length, start), length)
-        return NSRange(location: start, length: end - start)
     }
 
     private static func enclosingRange(

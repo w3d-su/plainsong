@@ -313,9 +313,7 @@ extension AppState {
         let sourceURL = snapshot.textChange.fileURL
         let pathExtension = snapshot.product.pathExtension
         let filenameTask = Task.detached(priority: .userInitiated) {
-            ExportHTMLOperationSnapshot.defaultFileName(
-                for: sourceURL, source: source, pathExtension: pathExtension
-            )
+            ExportFileName.make(for: sourceURL, source: source, pathExtension: pathExtension)
         }
         let filename = await withTaskCancellationHandler {
             await filenameTask.value

@@ -188,7 +188,7 @@ final class EditorFindSessionTests: XCTestCase {
         XCTAssertEqual(under.total, 50)
     }
 
-    func testSteppedMatchesRepeatedNextAndPreviousIncludingWrap() {
+    func testSteppedWrapsAcrossSeveralCompleteCycles() {
         let text = "0aa1aa2aa3aa4"
         let session = EditorFindSession.search(
             in: text,
@@ -198,37 +198,18 @@ final class EditorFindSessionTests: XCTestCase {
         XCTAssertEqual(session.total, 4)
         XCTAssertEqual(session.currentOrdinal, 1)
 
-        for steps in -9 ... 9 {
-            var expected = session
-            for _ in 0 ..< abs(steps) {
-                expected = steps > 0 ? expected.next() : expected.previous()
-            }
-            XCTAssertEqual(
-                session.stepped(by: steps).currentOrdinal,
-                expected.currentOrdinal,
-                "stepped(by: \(steps)) must equal \(abs(steps)) repeated calls"
-            )
-        }
+        XCTAssertEqual((-9 ... 9).map { session.stepped(by: $0).currentOrdinal },
+                       [4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2])
     }
 
-    func testSteppedAgreesWithNextAndPreviousFromEveryCaretAnchor() {
+    func testUnresolvedNextAndPreviousUseTheirOwnAnchorOrdering() {
         let text = "aa bb aa bb aa"
+        let session = EditorFindSession.search(in: text, query: TextSearchQuery(pattern: "aa"))
+        let starts = [0, 6, 12]
         for anchor in 0 ... text.utf16.count {
-            let session = EditorFindSession.search(
-                in: text,
-                query: TextSearchQuery(pattern: "aa"),
-                caretAnchorUTF16: anchor
-            )
-            XCTAssertEqual(
-                session.stepped(by: 1).currentOrdinal,
-                session.next().currentOrdinal,
-                "anchor \(anchor)"
-            )
-            XCTAssertEqual(
-                session.stepped(by: -1).currentOrdinal,
-                session.previous().currentOrdinal,
-                "anchor \(anchor)"
-            )
+            let unresolved = session.withUnresolvedCurrent(caretAnchorUTF16: anchor)
+            XCTAssertEqual(unresolved.next().currentOrdinal, (starts.firstIndex { $0 >= anchor } ?? 0) + 1)
+            XCTAssertEqual(unresolved.previous().currentOrdinal, (starts.lastIndex { $0 < anchor } ?? 2) + 1)
         }
     }
 
@@ -250,6 +231,17 @@ final class EditorFindSessionTests: XCTestCase {
         )
         XCTAssertNil(empty.stepped(by: 3).currentOrdinal)
         XCTAssertEqual(empty.stepped(by: 3).total, 0)
+    }
+
+    func testInvalidOrdinalsResolveAtTheCaretAndUnresolvedStepsWrap() {
+        let session = EditorFindSession.search(in: "x x x", query: TextSearchQuery(pattern: "x"))
+        for ordinal in [Int.min, -1, 0, 4, Int.max] {
+            XCTAssertEqual(session.withCurrentOrdinal(ordinal, caretAnchorUTF16: 2).currentOrdinal, 2)
+        }
+        let unresolved = session.withUnresolvedCurrent(caretAnchorUTF16: 2)
+        XCTAssertEqual(unresolved.next().currentOrdinal, 2)
+        XCTAssertEqual(unresolved.previous().currentOrdinal, 1)
+        XCTAssertEqual(unresolved.stepped(by: -2).currentOrdinal, 3)
     }
 
     func testWithCaretAnchorReResolvesOrdinalWithoutRematching() {
