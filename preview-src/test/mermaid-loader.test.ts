@@ -134,7 +134,7 @@ describe("preview entry", () => {
   function render(renderID: number, text: string) {
     const payload: RenderPayload = {
       renderID, version: renderID, text, fileKind: "md", baseDir: null,
-      assetRootID: "test-root", theme: "dark", allowRemoteImages: false,
+      assetRootID: "test-root", theme: "dark", allowRemoteImages: false, lineBreaks: "standard",
     };
     window.PlainsongBridge.receive({ name: "render", payload });
   }
@@ -190,6 +190,7 @@ describe("preview entry with the system theme", () => {
     const payload: RenderPayload = {
       renderID: 1, version: 1, text: "```mermaid\nflowchart TD\n  A --> B\n```\n", fileKind: "md",
       baseDir: null, assetRootID: "test-root", theme: "system", allowRemoteImages: false,
+      lineBreaks: "standard",
     };
     window.PlainsongBridge.receive({ name: "render", payload });
     await vi.waitFor(() => expect(messages.some((message) => message.name === "renderComplete")).toBe(true));

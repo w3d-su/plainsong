@@ -82,6 +82,8 @@ struct ExportHTMLOperationSnapshot {
     let workspaceRootURL: URL?
     private(set) weak var workspaceAccess: SecurityScopedResourceAccess?
     let theme: ExportHTMLTheme
+    /// The Preview setting at invocation, like `theme`: a later change does not reach this export.
+    let lineBreaks: PreviewLineBreaks
     let product: ExportCommandProduct
     private(set) weak var window: NSWindow?
     let requiresWindow: Bool
@@ -96,6 +98,7 @@ struct ExportHTMLOperationSnapshot {
         workspaceRootURL: URL?,
         workspaceAccess: SecurityScopedResourceAccess?,
         theme: ExportHTMLTheme,
+        lineBreaks: PreviewLineBreaks = .standard,
         product: ExportCommandProduct = .html,
         window: NSWindow? = nil
     ) {
@@ -106,6 +109,7 @@ struct ExportHTMLOperationSnapshot {
         self.workspaceRootURL = workspaceRootURL
         self.workspaceAccess = workspaceAccess
         self.theme = theme
+        self.lineBreaks = lineBreaks
         self.product = product
         self.window = window
         requiresWindow = window != nil
