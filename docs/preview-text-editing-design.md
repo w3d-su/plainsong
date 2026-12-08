@@ -208,8 +208,13 @@ was. A plan that fails is refused and the key does nothing.
   paragraph. The block's first text writes it.
 - **Return in an empty item at the end of its list** leaves the list: the empty item
   becomes an empty paragraph after the list.
-- **Return at the start of a block does nothing.** Typora puts an empty paragraph above.
-  That paragraph would be in the page only, and not the one the caret is in.
+- **Return at the start of a block** writes nothing either, as in Typora: the page gets an
+  empty block before it, a paragraph before a paragraph or heading and an item before an
+  item, and the caret stays at the start of the block's text. The empty block is in the
+  page only and not the one the caret is in; its first text writes it, and the items
+  after a new one are numbered on. A heading may follow a paragraph's line with no blank
+  line between, so the plan has the block before in its scope and puts a blank line
+  before the new paragraph there.
 - **Shift-Return** writes a hard line break: a backslash before the line ending, which
   stays visible in the source where two trailing spaces would not, then the line prefix.
   At the end of a block a break has nothing to come before, so it waits in the page and
@@ -522,13 +527,15 @@ as the planner of PT1 was.
 - **Sweep.** `test/text-edit-structure-sweep.test.ts` plans every operation at sampled
   blocks and carets of 12 fixtures and renders each accepted plan: the blocks it was to
   change must show what was planned and every other block what it showed before. With
-  250 samples of each fixture: 2,243 splits, 2,558 first texts of an empty block, 3,190
-  line breaks, 616 joins, 2,441 removals each written back again, and 1,072 dropped
-  markers, all as planned. The committed run samples 5.
+  250 samples of each fixture: 2,243 splits, 2,678 first texts of an empty block (after
+  the block or before it), 3,190 line breaks, 616 joins, 2,441 removals each written back
+  again, and 1,072 dropped markers, all as planned. The committed run samples 5.
 - **Refusals in the sweep** are those of §2.10 and no others were found: 2,541 breaks in
   headings and table cells, 1,056 Returns in blocks that are not split, 1,934 joins of
-  what is not a paragraph. 120 Returns and 43 breaks found no edit: the caret was at the
-  start of the block, or inside a bare URL.
+  what is not a paragraph. 43 breaks found no edit: the caret was at the start of the
+  block, or inside a bare URL. The 120 Returns at the start of a block that found no edit
+  in the first run make an empty block before it since 2026-12-08, and are among the
+  first texts.
 
 Rerun the sweep: `PLAINSONG_TEXT_EDIT_SWEEP_SAMPLES=250 npx vitest run
 test/text-edit-structure-sweep.test.ts --reporter=verbose`.

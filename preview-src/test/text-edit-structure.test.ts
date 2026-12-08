@@ -80,6 +80,16 @@ async function pendingAfter(source: string, text: string): Promise<PendingBlock>
   const { model } = await block(source, text);
   const plan = planReturn(model, text.length);
   if (plan.kind !== "pending") throw new Error(`not pending: ${JSON.stringify(plan)}`);
+  expect(plan.side).toBe("after");
+  return plan.block;
+}
+
+/** Return at the start of the block that shows `text`, planned with the blocks next to it. */
+async function pendingBefore(source: string, text: string): Promise<PendingBlock> {
+  const { model } = await block(source, text, 1);
+  const plan = planReturn(model, 0);
+  if (plan.kind !== "pending") throw new Error(`not pending: ${JSON.stringify(plan)}`);
+  expect(plan.side).toBe("before");
   return plan.block;
 }
 
@@ -153,7 +163,6 @@ describe("Return in the middle of a block", () => {
       const { model } = await block(source, text);
       expect(planReturn(model, caret)).toMatchObject({ kind: "rejected" });
     };
-    await refused("Hello\n", "Hello", 0);
     await refused("| a b |\n|---|\n| c d |\n", "c d", 1);
     await refused("Title here\n==========\n", "Title here", 5);
     await refused("# Title here #\n", "Title here", 5);
@@ -229,6 +238,63 @@ describe("Return at the end of a block", () => {
     const quoted = "> - one\n";
     const leaving = (await pendingAfter(quoted, "one")).leaving!;
     expect(await expectShows(quoted, planFill(leaving, "x"), ["LI:one", "P:x"])).toBe("> - one\n>\n> x\n");
+  });
+});
+
+describe("Return at the start of a block", () => {
+  it("writes nothing, and the first text of the new block writes it before the block", async () => {
+    const source = "Hello\n\nTail\n";
+    const pending = await pendingBefore(source, "Tail");
+    expect(pending).toMatchObject({ at: 7, lead: "", trail: "\n\n", kind: "paragraph", loose: false });
+    const plan = planFill(pending, "x");
+    expect(plan).toMatchObject({ kind: "edit", offset: 7, length: 0, replacement: "x\n\n", caret: 1 });
+    expect(await expectShows(source, plan, ["P:Hello", "P:x", "P:Tail"])).toBe("Hello\n\nx\n\nTail\n");
+    expect(await expectShows(source, planFill(await pendingBefore(source, "Hello"), "#"), ["P:#", "P:Hello", "P:Tail"]))
+      .toBe("\\#\n\nHello\n\nTail\n");
+  });
+
+  it("uses the document's line ending", async () => {
+    const source = "Hello\r\n\r\nTail\r\n";
+    expect(await expectShows(source, planFill(await pendingBefore(source, "Tail"), "x"), ["P:Hello", "P:x", "P:Tail"]))
+      .toBe("Hello\r\n\r\nx\r\n\r\nTail\r\n");
+  });
+
+  it("starts a paragraph before a heading and inside a block quote", async () => {
+    const heading = "Intro\n\n# Title\n";
+    expect(await expectShows(heading, planFill(await pendingBefore(heading, "Title"), "x"), ["P:Intro", "P:x", "H1:Title"]))
+      .toBe("Intro\n\nx\n\n# Title\n");
+    const quote = "> a\n\nTail\n";
+    expect(await expectShows(quote, planFill(await pendingBefore(quote, "a"), "x"), ["P:x", "P:a", "P:Tail"])).toBe("> x\n>\n> a\n\nTail\n");
+  });
+
+  it("puts a blank line before the new paragraph after a paragraph's line", async () => {
+    const source = "Text\n# Title\n";
+    expect(await expectShows(source, planFill(await pendingBefore(source, "Title"), "x"), ["P:Text", "P:x", "H1:Title"]))
+      .toBe("Text\n\nx\n\n# Title\n");
+    // Without the block before in the scope, that line cannot be seen.
+    const { model } = await block(source, "Title");
+    expect(planReturn(model, 0)).toMatchObject({ kind: "rejected" });
+  });
+
+  it("starts a list item before a list item and numbers the items on", async () => {
+    const source = "- one\n- two\n";
+    const pending = await pendingBefore(source, "two");
+    expect(pending).toMatchObject({ lead: "- ", trail: "\n", kind: "item", loose: false });
+    expect(await expectShows(source, planFill(pending, "x"), ["LI:one", "LI:x", "LI:two"])).toBe("- one\n- x\n- two\n");
+    expect(await expectShows(source, planFill(await pendingBefore(source, "one"), "x"), ["LI:x", "LI:one", "LI:two"]))
+      .toBe("- x\n- one\n- two\n");
+
+    const ordered = "1. a\n2. b\n";
+    expect(await expectShows(ordered, planFill(await pendingBefore(ordered, "a"), "x"), ["LI:x", "LI:a", "LI:b"])).toBe("1. x\n2. a\n3. b\n");
+    const task = "- [x] done\n";
+    expect(await expectShows(task, planFill(await pendingBefore(task, "done"), "x"), ["LI:x", "LI:done"])).toBe("- [ ] x\n- [x] done\n");
+    const loose = "- one\n\n- two\n";
+    const item = await pendingBefore(loose, "two");
+    expect(item.loose).toBe(true);
+    expect(await expectShows(loose, planFill(item, "x"), ["P:one", "P:x", "P:two"])).toBe("- one\n\n- x\n\n- two\n");
+    const nested = "> - a\n>   - b\n";
+    expect(await expectShows(nested, planFill(await pendingBefore(nested, "b"), "x"), ["LI:a", "LI:x", "LI:b"]))
+      .toBe("> - a\n>   - x\n>   - b\n");
   });
 });
 

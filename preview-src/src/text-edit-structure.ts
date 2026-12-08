@@ -14,6 +14,7 @@ import {
   keyOf,
   linePrefix,
   lineStartGuards,
+  lineStartOf,
   nextMarker,
   renumberedTail,
   startOf,
@@ -76,8 +77,9 @@ export type StructurePlan =
       /** The text left in the block the caret was in, when the caret is in another now. */
       stays?: string;
     })
-  /** Nothing is written yet: the page gets an empty block. */
-  | { kind: "pending"; block: PendingBlock }
+  /** Nothing is written yet: the page gets an empty block. After the block Return was in,
+   * the caret goes into it; before it, the caret stays at the start of the block's text. */
+  | { kind: "pending"; block: PendingBlock; side: "after" | "before" }
   /** The block's text is gone from the source, and the block stays in the page, empty. */
   | (SourceEdit & { kind: "removed"; block: PendingBlock })
   /** What was left of an empty block is gone from the source, and the block from the page. */
@@ -136,7 +138,9 @@ function tailAfter(unit: Unit, source: string, from: number): PendingBlock["tail
  * Return with the caret at `caret` of the block's own text. With text on both sides the
  * block is split: a paragraph into two, a heading into a heading and a paragraph, a list
  * item into two items. At the end of the text nothing is written and the page gets an
- * empty block. At its start nothing happens.
+ * empty block after the block; at its start, an empty block before it. A heading at the
+ * start of the scope needs the block before it there (`scopeForBlock` with a neighbour):
+ * a paragraph's line right before it would take in the new paragraph.
  */
 export function planReturn(model: BlockTextModel, caret: number, preferredRun?: number): StructurePlan {
   const before = parse(model.scope);
@@ -156,8 +160,11 @@ export function planReturn(model: BlockTextModel, caret: number, preferredRun?: 
   if (cuts.length > 0 && cuts.every((cut) => cut.to >= last)) {
     const pending = pendingAfter(unit, before, lead);
     // An empty block that could not be written would be a dead end.
-    return planFill(pending, "x").kind === "edit" ? { kind: "pending", block: pending } : rejected("no block can follow this one");
+    return planFill(pending, "x").kind === "edit"
+      ? { kind: "pending", block: pending, side: "after" }
+      : rejected("no block can follow this one");
   }
+  if (cuts.length > 0 && cuts.every((cut) => cut.from <= first)) return pendingBefore(unit, before);
 
   for (const cut of cuts) {
     // Nothing would stay before the cut, or nothing would move.
@@ -235,6 +242,37 @@ function pendingAfter(unit: Unit, parsed: Parsed, lead: string): PendingBlock {
     block.leaving = { scope, at, lead, trail: "", kind: "paragraph", inside: false, loose: false };
   }
   return block;
+}
+
+/** Return at the start of a block: a paragraph before a paragraph or heading, and an item
+ * with the item's marker before an item, which is numbered on with the items after it. */
+function pendingBefore(unit: Unit, parsed: Parsed): StructurePlan {
+  const { scope } = parsed;
+  const source = scope.source;
+  const at = startOf(unit.node);
+  const prefix = linePrefix(source, at);
+  if (unit.kind === "heading" && lineStartOf(source, at) === 0 && scope.offset > 0) {
+    return rejected("the block before is not in the scope");
+  }
+  const item = unit.kind === "item";
+  const index = (unit.parent.children ?? []).indexOf(unit.node);
+  const number = item ? /^\d{1,9}/.exec(source.slice(at, at + 9)) : null;
+  const block: PendingBlock = {
+    scope,
+    at,
+    lead: item ? source.slice(at, startOf(unit.content)).replace(/\[[xX]\]/, "[ ]") : "",
+    trail: `${scope.eol}${!item || unit.parent.spread === true ? `${prefix.trimEnd()}${scope.eol}` : ""}${prefix}`,
+    kind: item ? "item" : "paragraph",
+    inside: false,
+    loose: item && isLoose(unit.parent),
+    tail: number ? renumberedTail(source, unit.parent, index - 1, Number(number[0]) + 1, at) : undefined,
+  };
+  // A paragraph's line right before the block would take in the new paragraph: a blank
+  // line goes before it then.
+  for (const pending of item ? [block] : [block, { ...block, lead: `${scope.eol}${prefix}` }]) {
+    if (planFill(pending, "x").kind === "edit") return { kind: "pending", block: pending, side: "before" };
+  }
+  return rejected("no block can go before this one");
 }
 
 const asciiPunctuation = /[!-/:-@[-`{-~]/;

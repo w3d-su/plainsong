@@ -93,7 +93,8 @@ function count(counts: Record<string, number>, operation: string, plan: Structur
 }
 
 async function checkReturn(sample: Sample, caret: number, counts: Record<string, number>): Promise<void> {
-  const plan = planReturn(sample.model, caret);
+  // At the start of a block, Return plans with the block before it.
+  const plan = planReturn(caret === 0 ? sample.wide : sample.model, caret);
   count(counts, "return", plan);
   if (plan.kind === "edit") {
     const { root, caret: made } = await rendered(sample, applied(sample.source, plan), plan);
@@ -104,7 +105,8 @@ async function checkReturn(sample: Sample, caret: number, counts: Record<string,
       if (!filled || filled.kind !== "edit") continue;
       counts["fill edit"] = (counts["fill edit"] ?? 0) + 1;
       const { root, caret: made } = await rendered(sample, applied(sample.source, filled), filled);
-      expect(shown(root)).toEqual(expected(sample, [...entry(sample.element), ...entry(made!)]));
+      const blocks = plan.side === "after" ? [sample.element, made!] : [made!, sample.element];
+      expect(shown(root)).toEqual(expected(sample, blocks.flatMap((element) => entry(element))));
     }
   }
 }
