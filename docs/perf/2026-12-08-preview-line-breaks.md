@@ -1,19 +1,23 @@
 # Preview render with the line-break setting, interleaved against main
 
 - Date: 2026-12-08
-- Commit: base `e9eb49d3` (main); candidate is the commit that adds this file (PR #347,
-  `phase3-line-break-display`, code at `069e2d14`)
-- Environment: Node pipeline A/B in a Linux cloud container (Ubuntu 24.04, 4-core Intel Xeon,
-  15 GB, Node 22.23.5, lockfile packages; both checkouts share the lockfile). The WKWebView A/B
-  on the Mac is pending, below.
+- Commit: base `e9eb49d3` (main); candidate `80fc4f8b`, PR #347's head when measured
+  (`phase3-line-break-display`; its code is `069e2d14`'s, plus this file)
+- Environment: WKWebView A/B on an Apple M1 Pro, 16 GB, macOS 27.0 (26A428), Xcode 27.0
+  (27A5194q), Swift 6.4, with another worktree's `make test` running (1-minute load 27–63).
+  Node pipeline A/B in a Linux cloud container (Ubuntu 24.04, 4-core Intel Xeon, 15 GB,
+  Node 22.23.5, lockfile packages; both checkouts share the lockfile), load under 1.
 - Fixture: `Fixtures/perf-100kb.md`, 91,486 bytes, SHA-256
   `abf647e3d51a8c7828aa9fcd6ea8078b55e2c3bfe332a797198712ef66df3297`; the 100 ms preview
-  budget in the [release performance gates](../release-performance.md)
-- Procedure: below. Eight rounds; each round runs base, candidate `standard` and candidate
-  `preserve` in separate Node processes, alternating the order (base first in odd rounds,
-  `preserve` first in even rounds)
-- Result: Node pipeline, pass: `standard` is within noise of main and its HTML is byte-identical;
-  `preserve` adds about 2–3 ms (5%) to a 100 KB whole render and nothing measurable to an edit. WKWebView on the Mac: pending
+  budget in the [release performance gates](../release-performance.md). `large-1mb.md` for context.
+- Procedure: below. Each A/B interleaves main, candidate `standard` and candidate `preserve` in
+  separate processes, base first in odd rounds and `preserve` first in even rounds: ten rounds
+  of `Scripts/measure-split-preview.swift` against each checkout's shipping bundle, and eight
+  rounds of the Node pipeline
+- Result: pass. With `standard` (the default) neither A/B shows a difference from main, and the
+  HTML is byte-identical. `preserve` adds about 1 ms to a 100 KB edit in WKWebView and 2–3 ms
+  to a whole render in Node. Every timed edit is under 100 ms. The Mac was loaded, so a quiet
+  rerun would tighten the numbers
 
 ## Typing path
 
@@ -64,31 +68,108 @@ The PR description also reports a whole render on the author's Mac, interleaved,
 each, Node/jsdom at load ~30: median 82.1 ms `standard` against 82.0 ms `preserve`. That run
 compared the two settings, not main against the candidate, and kept only medians.
 
-## WKWebView on the Mac (pending)
+## WKWebView on the Mac, base against candidate
 
-Still to run before merge: the same edits in the shipping bundle, main against the candidate,
-and the candidate with `preserve`. From the repository root on macOS:
+The probe times a `render` message through the matching `renderComplete` in a fresh offscreen
+WKWebView per fixture: the first render, a warm-up edit, three one-word edits and three
+paragraph insertions in the middle of the document. Bundles: main
+`c99c90c4a1270b77332cf0ba2d4ce9933104493a6f2a9e966fa0a02652634eaf`, candidate
+`c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6` (SHA-256 of `bundle.js`).
+All 30 runs exited 0 and found their markers.
+
+Medians in ms, ten runs per arm; maximum in the last column.
+
+| Workload | main | `standard` | `preserve` | Max, main / `standard` / `preserve` |
+|---|---:|---:|---:|---|
+| 100 KB, one-word edits (30 each) | 7.14 | 7.59 | 8.44 | 14.18 / 14.60 / 46.28 |
+| 100 KB, paragraph insertions (30) | 8.81 | 8.77 | 10.08 | 18.93 / 21.69 / 23.58 |
+| 100 KB, all seven edits (70) | 8.04 | 8.57 | 9.71 | 25.40 / 23.44 / 46.28 |
+| 100 KB, first render of a fresh view (10) | 131.29 | 135.00 | 147.10 | 189.64 / 170.49 / 190.65 |
+| 1 MiB, one-word edits (30) | 13.80 | 14.10 | 13.80 | 17.46 / 26.31 / 15.83 |
+| 1 MiB, paragraph insertions (30) | 29.23 | 29.71 | 28.85 | 39.81 / 35.42 / 36.47 |
+
+Per-run medians of the seven 100 KB edits, rounds 1–10:
+
+- main: 9.71, 7.84, 7.37, 7.60, 14.58, 7.80, 7.19, 7.82, 8.49, 7.34
+- `standard`: 14.60, 7.61, 13.48, 8.94, 7.39, 7.38, 7.53, 7.51, 8.56, 8.57
+- `preserve`: 10.72, 8.63, 9.02, 9.26, 9.46, 9.69, 14.37, 11.25, 8.83, 9.87
+
+Paired by round, `standard` minus main has a median of +0.21 ms and is lower in 4 of 10 rounds;
+the rounds that differ most (+6.11, −7.19 ms) go both ways. `preserve` minus `standard` has a
+median of +1.16 ms, and its first render is about 12 ms slower. That fits the larger DOM it
+builds (863 more `<br>`): this fixture has display math, so its edits take the full DOM patch.
+The first render of a fresh view is over 100 ms on main as well (133 ms in
+[2026-12-01](2026-12-01-split-preview-paragraph-edits.md)); the preview gate times updates after
+the view settles.
+
+An earlier, shorter run (main, `standard`, `standard`, main, then `preserve` twice; load 38–49)
+gave 100 KB edit medians of 12.96 and 7.64 ms for main, 18.03 and 11.51 ms for `standard`, and
+21.88 and 9.24 ms for `preserve`. Two runs of the same build differed by 2.4×, so the ten-round
+set above replaces it.
+
+<details><summary>Raw 100 KB samples, ms (round, arm, 1-minute load; <code>cand</code> is the candidate with <code>standard</code>)</summary>
+
+```text
+1 base load=27.02 prime0=189.64 warm1=10.08 inline2=9.06 inline3=11.46 inline4=6.87 paragraph5=9.71 paragraph6=9.04 paragraph7=10.60
+1 cand load=32.31 prime0=138.09 warm1=23.44 inline2=11.38 inline3=12.65 inline4=14.60 paragraph5=21.69 paragraph6=9.75 paragraph7=18.62
+1 preserve load=33.64 prime0=143.58 warm1=11.70 inline2=10.55 inline3=15.24 inline4=9.61 paragraph5=12.41 paragraph6=10.72 paragraph7=10.03
+2 preserve load=32.15 prime0=160.80 warm1=11.09 inline2=8.63 inline3=7.50 inline4=7.78 paragraph5=10.06 paragraph6=8.54 paragraph7=9.29
+2 cand load=32.15 prime0=137.95 warm1=14.89 inline2=7.95 inline3=6.74 inline4=6.31 paragraph5=8.98 paragraph6=7.61 paragraph7=6.90
+2 base load=30.94 prime0=126.20 warm1=13.27 inline2=7.84 inline3=7.51 inline4=6.11 paragraph5=9.40 paragraph6=7.71 paragraph7=9.63
+3 base load=31.02 prime0=135.93 warm1=12.90 inline2=8.23 inline3=6.69 inline4=6.35 paragraph5=8.99 paragraph6=7.37 paragraph7=6.37
+3 cand load=31.02 prime0=132.04 warm1=13.48 inline2=11.31 inline3=8.24 inline4=8.46 paragraph5=19.21 paragraph6=14.66 paragraph7=14.82
+3 preserve load=31.66 prime0=138.54 warm1=11.20 inline2=9.02 inline3=7.18 inline4=8.02 paragraph5=10.19 paragraph6=8.97 paragraph7=9.70
+4 preserve load=31.45 prime0=190.65 warm1=10.64 inline2=8.46 inline3=7.76 inline4=8.41 paragraph5=9.72 paragraph6=10.39 paragraph7=9.26
+4 cand load=31.45 prime0=141.57 warm1=13.40 inline2=8.94 inline3=12.66 inline4=8.25 paragraph5=11.12 paragraph6=8.74 paragraph7=8.31
+4 base load=33.01 prime0=133.78 warm1=13.08 inline2=8.17 inline3=6.63 inline4=6.57 paragraph5=8.76 paragraph6=7.60 paragraph7=7.38
+5 base load=32.77 prime0=126.96 warm1=25.40 inline2=13.02 inline3=8.99 inline4=14.18 paragraph5=16.71 paragraph6=18.93 paragraph7=14.58
+5 cand load=32.77 prime0=108.71 warm1=11.56 inline2=7.39 inline3=6.15 inline4=6.03 paragraph5=9.34 paragraph6=9.41 paragraph7=6.95
+5 preserve load=33.27 prime0=137.48 warm1=10.54 inline2=9.39 inline3=8.03 inline4=9.60 paragraph5=9.99 paragraph6=9.21 paragraph7=9.46
+6 preserve load=33.27 prime0=147.37 warm1=10.42 inline2=9.30 inline3=7.76 inline4=7.57 paragraph5=10.30 paragraph6=9.69 paragraph7=10.10
+6 cand load=36.29 prime0=170.49 warm1=12.31 inline2=7.10 inline3=6.67 inline4=6.08 paragraph5=8.79 paragraph6=7.38 paragraph7=7.65
+6 base load=37.31 prime0=129.67 warm1=11.12 inline2=7.80 inline3=7.09 inline4=6.03 paragraph5=9.34 paragraph6=7.23 paragraph7=7.97
+7 base load=37.31 prime0=130.65 warm1=11.72 inline2=7.19 inline3=6.80 inline4=6.77 paragraph5=8.87 paragraph6=7.40 paragraph7=7.18
+7 cand load=36.96 prime0=130.14 warm1=11.79 inline2=7.53 inline3=6.60 inline4=6.34 paragraph5=9.49 paragraph6=7.95 paragraph7=7.23
+7 preserve load=37.53 prime0=149.14 warm1=14.55 inline2=14.37 inline3=9.50 inline4=8.27 paragraph5=23.58 paragraph6=20.86 paragraph7=13.27
+8 preserve load=37.53 prime0=184.16 warm1=13.57 inline2=46.28 inline3=11.72 inline4=8.68 paragraph5=10.65 paragraph6=10.74 paragraph7=11.25
+8 cand load=37.88 prime0=129.13 warm1=12.05 inline2=7.25 inline3=6.10 inline4=5.96 paragraph5=8.71 paragraph6=7.69 paragraph7=7.51
+8 base load=50.54 prime0=126.90 warm1=11.41 inline2=7.10 inline3=5.88 inline4=6.11 paragraph5=9.07 paragraph6=7.82 paragraph7=8.05
+9 base load=50.54 prime0=134.06 warm1=19.14 inline2=8.49 inline3=7.67 inline4=8.01 paragraph5=9.86 paragraph6=8.04 paragraph7=10.46
+9 cand load=59.39 prime0=130.17 warm1=21.02 inline2=8.56 inline3=8.42 inline4=6.02 paragraph5=10.58 paragraph6=7.52 paragraph7=10.26
+9 preserve load=63.20 prime0=125.52 warm1=10.20 inline2=8.25 inline3=7.13 inline4=6.98 paragraph5=9.39 paragraph6=8.83 paragraph7=10.71
+10 preserve load=61.34 prime0=146.83 warm1=11.83 inline2=8.78 inline3=7.79 inline4=7.40 paragraph5=9.87 paragraph6=14.11 paragraph7=10.12
+10 cand load=61.34 prime0=151.91 warm1=11.40 inline2=7.89 inline3=8.57 inline4=7.65 paragraph5=8.64 paragraph6=9.92 paragraph7=7.68
+10 base load=58.51 prime0=131.93 warm1=14.28 inline2=7.34 inline3=6.93 inline4=6.44 paragraph5=10.40 paragraph6=7.01 paragraph7=7.42
+```
+
+</details>
+
+Commands, from the repository root on macOS:
 
 ```sh
 git fetch origin main phase3-line-break-display
 probe=$(mktemp -d)
 git worktree add --detach "$probe/base" e9eb49d3
-git worktree add --detach "$probe/cand" origin/phase3-line-break-display
-swiftc Scripts/measure-split-preview.swift -o "$probe/standard"
+git worktree add --detach "$probe/cand" 80fc4f8b
+swiftc "$probe/cand/Scripts/measure-split-preview.swift" -o "$probe/standard"
 sed 's/"allowRemoteImages": false,/"allowRemoteImages": false, "lineBreaks": "preserve",/' \
-  Scripts/measure-split-preview.swift > "$probe/preserve.swift"
+  "$probe/cand/Scripts/measure-split-preview.swift" > "$probe/preserve.swift"
 swiftc "$probe/preserve.swift" -o "$probe/preserve"
-for arm in base cand cand base; do
-  sysctl -n vm.loadavg; "$probe/standard" "$probe/$arm/App/Resources/preview/index.html"
-done
-for run in 1 2; do
-  sysctl -n vm.loadavg; "$probe/preserve" "$probe/cand/App/Resources/preview/index.html"
+cd "$probe/cand"
+run() { # label, binary, bundle checkout
+  load=$(sysctl -n vm.loadavg | awk '{print $2}')
+  out=$("$probe/$2" "$probe/$3/App/Resources/preview/index.html" 2>&1); code=$?
+  for f in perf-100kb.md large-1mb.md; do
+    printf '%s %s load=%s exit=%s %s:' "$round" "$1" "$load" "$code" "$f"
+    printf '%s\n' "$out" | awk -v f="$f" '$1==f && $2!="scroll" {printf " %s%s=%s", $2, $3, $4}'
+    echo
+  done
+}
+for round in 1 2 3 4 5 6 7 8 9 10; do
+  if [ $((round % 2)) -eq 1 ]; then run base standard base; run cand standard cand; run preserve preserve cand
+  else run preserve preserve cand; run cand standard cand; run base standard base; fi
 done
 ```
-
-Record the `perf-100kb.md` and `large-1mb.md` inline and paragraph lines of each run and the
-load averages here. The candidate passes when its `standard` medians stay within main's
-run-to-run spread and the `perf-100kb.md` edits stay under 100 ms in both settings.
 
 ## Reproduction (Node)
 
