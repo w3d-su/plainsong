@@ -78,6 +78,26 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         )
     }
 
+    /// Review of #344: four spaces and three backticks below a new root-level fence are
+    /// that fence's content, not its closer, so Enter still adds the closing fence and the
+    /// heading below stays out of the code block.
+    func testEnterAfterANewFenceAboveIndentedCodeClosesIt() {
+        for afterTypingFence in [false, true] {
+            assertEdit(
+                .insertNewline(fileKind: .markdown),
+                from: "```<caret>\n\n    ```\n\n# tail",
+                to: "```\n<caret>\n```\n\n    ```\n\n# tail",
+                afterTypingFence: afterTypingFence
+            )
+            assertEdit(
+                .insertNewline(fileKind: .markdown),
+                from: "```swift<caret>\n\n\t```\n\n# tail",
+                to: "```swift\n<caret>\n```\n\n\t```\n\n# tail",
+                afterTypingFence: afterTypingFence
+            )
+        }
+    }
+
     func testEnterOnTheOpeningLineOfAClosedBlockIsLeftToTheTextView() {
         for raw in [
             "```swift<caret>\nlet a = 1\n```",
@@ -86,6 +106,8 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
             "```swift<caret>\nlet a = 1\n```\n\n```js\nx",
             "```<caret>\nlet a = 1\n```\n\n```\nx",
             "```swift<caret>\nlet a = 1\n```\n\n~~~js\nx",
+            "```<caret>\nlet a = 1\n   ```",
+            "- item\n  ```<caret>\n      ```\n  ```",
             "```sw<caret>ift",
             "```a`b<caret>",
             "````<caret>",

@@ -191,6 +191,9 @@ extension MarkdownFenceScanner {
         guard scan.openFence?.lineStart == openingLine else {
             return false
         }
+        // From here on, judge closers against their own opening fence: an indented code
+        // line four or more columns deeper cannot close the block this Enter opens.
+        scan.closersStayWithinOpenerIndent = true
         if afterTypingFence {
             return scan.consumeRemainingLinesLeavesFenceUnbalanced()
         }

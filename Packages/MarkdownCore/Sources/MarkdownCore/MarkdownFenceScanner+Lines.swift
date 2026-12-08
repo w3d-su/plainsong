@@ -126,6 +126,8 @@ struct MarkdownFenceLineScan {
         let length: Int
         /// Unit index of the opening line's first unit.
         let lineStart: Int
+        /// Columns of indentation before the marker run, a tab reaching the next multiple of 4.
+        let indent: Int
     }
 
     /// The closing delimiter has an empty range at EOF when the opener is unmatched.
@@ -152,6 +154,10 @@ struct MarkdownFenceLineScan {
     /// Unit index of the next line to consume.
     private(set) var position = 0
     private(set) var openFence: OpenFence?
+    /// Closers must sit less than four columns deeper than their opener, so under
+    /// `.anyWhitespace` indented code cannot close a root fence. Only the forward scan of
+    /// `openingFenceNeedsClosing` sets this, after the opening line.
+    var closersStayWithinOpenerIndent = false
     /// The leading frontmatter block, or `nil` when the first line opens no closed block.
     let frontmatter: Frontmatter?
     /// Unit index just past the leading frontmatter block, or 0 when there is none.
@@ -180,7 +186,9 @@ struct MarkdownFenceLineScan {
         }
 
         if let open = openFence {
-            guard line.marker == open.marker, line.length >= open.length, line.restIsBlank else {
+            guard line.marker == open.marker, line.length >= open.length, line.restIsBlank,
+                  canClose(open, with: line)
+            else {
                 return false
             }
             openFence = nil
@@ -188,7 +196,7 @@ struct MarkdownFenceLineScan {
         }
 
         if line.marker == 0x7E || !line.restHasBacktick {
-            openFence = OpenFence(marker: line.marker, length: line.length, lineStart: lineStart)
+            openFence = OpenFence(marker: line.marker, length: line.length, lineStart: lineStart, indent: line.indent)
         }
         return false
     }
@@ -210,7 +218,7 @@ struct MarkdownFenceLineScan {
             }
 
             if let open = openFence {
-                guard line.marker == open.marker, line.length >= open.length else {
+                guard line.marker == open.marker, line.length >= open.length, canClose(open, with: line) else {
                     continue
                 }
                 if line.restIsBlank {
@@ -222,15 +230,28 @@ struct MarkdownFenceLineScan {
             }
 
             if line.marker == 0x7E || !line.restHasBacktick {
-                openFence = OpenFence(marker: line.marker, length: line.length, lineStart: lineStart)
+                openFence = OpenFence(
+                    marker: line.marker,
+                    length: line.length,
+                    lineStart: lineStart,
+                    indent: line.indent
+                )
             }
         }
         return openFence != nil
     }
 
+    /// Four or more columns deeper than its opener, a fence-like line is the block's content
+    /// (CommonMark allows a closing fence three columns of indentation in its container).
+    private func canClose(_ open: OpenFence, with line: FenceLine) -> Bool {
+        !closersStayWithinOpenerIndent || line.indent < open.indent + 4
+    }
+
     private struct FenceLine {
         let marker: UInt16
         let length: Int
+        /// Columns of indentation before the marker run, a tab reaching the next multiple of 4.
+        let indent: Int
         /// Only spaces and tabs follow the marker run.
         let restIsBlank: Bool
         let restHasBacktick: Bool
@@ -246,6 +267,7 @@ struct MarkdownFenceLineScan {
         }
 
         let marker = units[runStart]
+        let indent = indentColumns(from: position, to: runStart)
         var index = runStart
         while index < count, units[index] == marker {
             index += 1
@@ -272,7 +294,24 @@ struct MarkdownFenceLineScan {
             index += 1
         }
         position = units.fullLineEnd(terminatorAt: index)
-        return FenceLine(marker: marker, length: length, restIsBlank: restIsBlank, restHasBacktick: restHasBacktick)
+        return FenceLine(
+            marker: marker,
+            length: length,
+            indent: indent,
+            restIsBlank: restIsBlank,
+            restHasBacktick: restHasBacktick
+        )
+    }
+
+    /// Columns of the spaces and tabs in `start ..< end`, a tab reaching the next multiple of 4.
+    private func indentColumns(from start: Int, to end: Int) -> Int {
+        var columns = 0
+        var index = start
+        while index < end {
+            columns = units[index] == 0x09 ? columns + 4 - columns % 4 : columns + 1
+            index += 1
+        }
+        return columns
     }
 
     /// Index of the first `` ` `` or `~` after the line's indentation, or `nil` when the

@@ -102,6 +102,34 @@ extension MarkdownFenceScannerOpeningFenceTests {
             indentation: .anyWhitespace,
             false
         ),
+        Case(
+            "indented code below a new root fence",
+            "‸```\n\n    ```\n\n# tail",
+            indentation: .anyWhitespace,
+            true
+        ),
+        Case(
+            "indented code below a new root fence while typing",
+            "‸```\n\n    ```\n\n# tail",
+            indentation: .anyWhitespace,
+            afterTypingFence: true,
+            true
+        ),
+        Case("tab-indented code below a new root fence", "‸```\n\n\t```", indentation: .anyWhitespace, true),
+        Case(
+            "indented labelled code below a new root fence while typing",
+            "‸```\n\n    ```js\n\n# tail",
+            indentation: .anyWhitespace,
+            afterTypingFence: true,
+            true
+        ),
+        Case("closer three columns deep", "‸```\nx\n   ```", indentation: .anyWhitespace, false),
+        Case(
+            "list-item fence with a deeper fence-like line",
+            "- item\n‸  ```\n      ```\n  ```",
+            indentation: .anyWhitespace,
+            false
+        ),
         Case("CRLF fence at the end", "intro\r\n‸```swift\r\n", true),
         Case("CRLF closed block", "intro\r\n‸```swift\r\nx\r\n```", false),
         Case("CR closed block", "intro\r‸```swift\rx\r```", false),
