@@ -22,6 +22,7 @@ import {
 } from "./mermaid-dom";
 import { LazyMermaid, loadMermaidScript } from "./mermaid-loader";
 import { MermaidRenderCoordinator } from "./mermaid-renderer";
+import { previewLineBreaks } from "./line-breaks";
 import { mdxErrorDetails } from "./mdx-error";
 import { PreviewMathSlots } from "./math-fragments";
 import { PreviewScrollIndex } from "./scroll-index";
@@ -230,7 +231,10 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
   let next: PreviewRender;
   const slots = new PreviewMathSlots();
   try {
-    if (renderer?.fileKind !== payload.fileKind) renderer = new SegmentedRenderer(payload.fileKind);
+    const lineBreaks = previewLineBreaks(payload.lineBreaks);
+    if (renderer?.fileKind !== payload.fileKind || renderer.lineBreaks !== lineBreaks) {
+      renderer = new SegmentedRenderer(payload.fileKind, undefined, lineBreaks);
+    }
     next = await renderer.renderPreview(payload.text, slots);
   } catch (error) {
     if (payload.fileKind !== "mdx") throw error;
@@ -352,7 +356,10 @@ function handlePreviewScroll(): void {
   const position = scrollIndex.positionAtTop(window.scrollY + scrollAnchorOffset);
   const top = position === undefined ? undefined : scrollIndex.topForLine(position);
   scrollAnchor = position === undefined || top === undefined ? undefined : { position, top, offset: window.scrollY - top };
-  const topVisibleLine = scrollIndex.lineAtTop(window.scrollY + 16);
+  // The first anchor sits below the page padding, and may not be source line 1 (front
+  // matter, leading blank lines), but a preview at its start shows the document start.
+  const atStart = window.scrollY <= 0 && scrollIndex.hasRenderedAnchors;
+  const topVisibleLine = atStart ? 1 : scrollIndex.lineAtTop(window.scrollY + 16);
   if (topVisibleLine === undefined) return;
 
   setScrollOwner("preview");
