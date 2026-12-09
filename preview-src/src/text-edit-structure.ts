@@ -106,11 +106,12 @@ function replaced(source: string, from: number, to: number, replacement: string)
 }
 
 /** What `block` shows of its own text. As in `modelIn`, a soft line break's CR LF or CR
- * shows as LF. */
-function ownText(block: SourceNode): string {
+ * shows as LF, and with `preserve` as a `<br>`, outside the text. */
+function ownText(block: SourceNode, scope: EditScope): string {
   let text = "";
   collectRuns(block, (node) => {
-    text += (node.value ?? "").replace(/\r\n?/g, "\n");
+    const value = (node.value ?? "").replace(/\r\n?/g, "\n");
+    text += scope.lineBreaks === "preserve" ? value.replaceAll("\n", "") : value;
   });
   return text;
 }
@@ -395,8 +396,8 @@ export function planJoin(scope: EditScope, key: BlockKey): StructurePlan {
     return rejected("the block before is not a paragraph or a heading");
   }
   const targetKey = keyOf(before.tree, previous, scope.line);
-  const stays = ownText(previous);
-  const text = stays + ownText(block);
+  const stays = ownText(previous, scope);
+  const text = stays + ownText(block, scope);
   const islands = [...islandList(previous), ...islandList(block)].join(",");
   const from = endOf(last);
   const to = startOf(block);

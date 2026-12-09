@@ -4,6 +4,7 @@
 // follows leaves the block alone.
 
 import type { PreviewFileKind, RenderPayload, TextEditedPayload } from "./bridge";
+import { type PreviewLineBreaks, previewLineBreaks } from "./line-breaks";
 import { type BlockKey, blockForKey, blockKey, domOwnTextPieces, editableBlockFor } from "./text-edit-dom";
 import { textEditGuard } from "./text-edit-guard";
 import { type BlockTextModel, commonPrefix, commonSuffix, modelForBlock, planTextEdit } from "./text-edit-plan";
@@ -85,6 +86,8 @@ export class TextEditSession {
   private rendered = "";
   private unrendered: Array<{ sequence: number; offset: number; length: number; replacement: string }> = [];
   private fileKind: PreviewFileKind = "md";
+  /** How the patched page shows a soft line break, which decides the blocks' own text. */
+  private lineBreaks: PreviewLineBreaks = "standard";
   private active: ActiveBlock | undefined;
   private rendersOwnEdit = false;
   private compositionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -124,10 +127,12 @@ export class TextEditSession {
   }
 
   /** Before a render is patched. A render of the chain's last edit keeps the session, and
-   * the patch skips its block. Any other render ends the session first. */
+   * the patch skips its block. Any other render ends the session first, and so does one
+   * that shows soft line breaks another way: the block would keep the old way, and its
+   * nested blocks with it, while the rest of the page changes. */
   willRender(payload: RenderPayload): void {
     this.rendersOwnEdit = this.isOwn(payload);
-    if (!this.rendersOwnEdit) this.end();
+    if (!this.rendersOwnEdit || previewLineBreaks(payload.lineBreaks) !== this.lineBreaks) this.end();
   }
 
   /**
@@ -154,6 +159,7 @@ export class TextEditSession {
   /** After the render is patched. A render that was not the chain's starts a new chain. */
   didRender(payload: RenderPayload): void {
     this.rendered = payload.text;
+    this.lineBreaks = previewLineBreaks(payload.lineBreaks);
     const sequence = this.rendersOwnEdit ? payload.textEdit?.sequence ?? 0 : Number.POSITIVE_INFINITY;
     this.unrendered = this.unrendered.filter((edit) => edit.sequence > sequence);
     const active = this.active;
@@ -206,7 +212,8 @@ export class TextEditSession {
     const text = ownText(block);
     if (!this.chain || !key || text === "") return;
     const region = this.host.region(this.shadow, key.line) ?? { source: this.shadow, offset: 0, line: 1 };
-    const scope = scopeForBlock(this.fileKind, region, key);
+    const found = scopeForBlock(this.fileKind, region, key);
+    const scope = found && { ...found, lineBreaks: this.lineBreaks };
     const model = scope && modelForBlock(scope, key, text);
     if (!model) return;
     block.setAttribute("contenteditable", "plaintext-only");

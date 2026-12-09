@@ -15,6 +15,7 @@ import productPage from "../../Fixtures/product-page.mdx?raw";
 import releaseChecklist from "../../Fixtures/release-checklist.md?raw";
 import large1mb from "../../Fixtures/large-1mb.md?raw";
 import type { PreviewFileKind } from "../src/bridge";
+import type { PreviewLineBreaks } from "../src/line-breaks";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 import {
   type BlockKey,
@@ -22,7 +23,9 @@ import {
   blockKey,
   candidateBlocks,
   domOwnText,
+  domOwnTextPieces,
   editableBlockFor,
+  isInOwnText,
 } from "../src/text-edit-dom";
 import { type BlockTextModel, type TextEditPlan, modelForBlock, planTextEdit } from "../src/text-edit-plan";
 import {
@@ -41,9 +44,9 @@ import {
 // The package has no Node types; the sweep and the timing read the environment.
 declare const process: { env: Record<string, string | undefined> };
 
-async function preview(kind: PreviewFileKind, source: string): Promise<HTMLElement> {
+async function preview(kind: PreviewFileKind, source: string, lineBreaks: PreviewLineBreaks = "standard"): Promise<HTMLElement> {
   const root = document.createElement("main");
-  root.innerHTML = kind === "md" ? await renderMarkdown(source) : await renderMdx(source);
+  root.innerHTML = kind === "md" ? await renderMarkdown(source, lineBreaks) : await renderMdx(source, lineBreaks);
   return root;
 }
 
@@ -57,13 +60,13 @@ interface Block {
 }
 
 /** The model of the first block that shows `text`, planned against its own scope. */
-async function block(kind: PreviewFileKind, source: string, text: string): Promise<Block> {
-  const root = await preview(kind, source);
+async function block(kind: PreviewFileKind, source: string, text: string, lineBreaks: PreviewLineBreaks = "standard"): Promise<Block> {
+  const root = await preview(kind, source, lineBreaks);
   const element = candidateBlocks(root).find((candidate) => domOwnText(candidate) === text);
   expect(element, `no block shows ${JSON.stringify(text)}`).toBeDefined();
   const key = blockKey(root, element!)!;
   const scope = scopeForBlock(kind, whole(source), key);
-  const model = scope && modelForBlock(scope, key, text);
+  const model = scope && modelForBlock({ ...scope, lineBreaks }, key, text);
   expect(model, `block ${JSON.stringify(text)} has no model`).toBeDefined();
   return { key, model: model! };
 }
@@ -81,15 +84,36 @@ function ownTexts(root: Element): string[] {
 
 /** Renders the edited document and fails unless only the edited block's text changed, to
  * the planned text. */
-async function expectRendersAsPlanned(kind: PreviewFileKind, before: string, key: BlockKey, plan: TextEditPlan): Promise<void> {
+async function expectRendersAsPlanned(
+  kind: PreviewFileKind,
+  before: string,
+  key: BlockKey,
+  plan: TextEditPlan,
+  lineBreaks: PreviewLineBreaks = "standard",
+): Promise<void> {
   if (plan.kind !== "edit") throw new Error(`not an edit: ${JSON.stringify(plan)}`);
-  const previous = await preview(kind, before);
-  const next = await preview(kind, applied(before, plan));
+  const previous = await preview(kind, before, lineBreaks);
+  const next = await preview(kind, applied(before, plan), lineBreaks);
   const edited = blockForKey(next, key)!;
   expect(domOwnText(edited)).toBe(plan.model.text);
   const expected = ownTexts(previous);
   expected[candidateBlocks(previous).indexOf(blockForKey(previous, key)!)] = `${edited.tagName}:${plan.model.text}`;
   expect(ownTexts(next)).toEqual(expected);
+  // A `<br>` holds no text: the page shows one wherever the plan has a preserved line
+  // break, and the edit adds or removes none.
+  const shownBreaks = breakOffsets(edited);
+  expect(shownBreaks).toHaveLength(breakOffsets(blockForKey(previous, key)!).length);
+  for (const offset of plan.model.breaks) expect(shownBreaks).toContain(offset);
+}
+
+/** The places in a block's own text of the `<br>`s in it, hard and preserved breaks. */
+function breakOffsets(block: Element): number[] {
+  const pieces = domOwnTextPieces(block);
+  return Array.from(block.querySelectorAll("br"))
+    .filter((element) => isInOwnText(block, element.parentElement!))
+    .map((element) => pieces
+      .filter((piece) => piece.node.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .reduce((length, piece) => length + piece.to - piece.from, 0));
 }
 
 /** What a plan decides, without the model it carries. */
@@ -101,19 +125,27 @@ function decision(plan: TextEditPlan) {
 
 /** Fails unless planning against the whole document decides what `plan` did. */
 function expectDocumentAgrees(kind: PreviewFileKind, source: string, block: Block, target: string, caret: number, plan: TextEditPlan, preferredRun?: number) {
-  const reference = modelForBlock(documentScope(kind, source), block.key, block.model.text);
+  const reference = modelForBlock({ ...documentScope(kind, source), lineBreaks: block.model.scope.lineBreaks }, block.key, block.model.text);
   expect(reference, "the document has a model where the scope has one").toBeDefined();
   expect(decision(planTextEdit(reference!, target, caret, preferredRun))).toEqual(decision(plan));
 }
 
 /** Plans the change in the block that shows `text`, and checks an edit against the
  * pipeline and against planning with the whole document. `source` is the edited document. */
-async function edit(kind: PreviewFileKind, source: string, text: string, target: string, caret: number, preferredRun?: number) {
-  const found = await block(kind, source, text);
+async function edit(
+  kind: PreviewFileKind,
+  source: string,
+  text: string,
+  target: string,
+  caret: number,
+  preferredRun?: number,
+  lineBreaks: PreviewLineBreaks = "standard",
+) {
+  const found = await block(kind, source, text, lineBreaks);
   const plan = planTextEdit(found.model, target, caret, preferredRun);
   expectDocumentAgrees(kind, source, found, target, caret, plan, preferredRun);
   if (plan.kind !== "edit") return plan;
-  await expectRendersAsPlanned(kind, source, found.key, plan);
+  await expectRendersAsPlanned(kind, source, found.key, plan, lineBreaks);
   return { ...plan, source: applied(source, plan) };
 }
 
@@ -234,6 +266,49 @@ describe("preview text edit planning", () => {
     expect(findSourceBlock(tree, { tag: "h1", line: 5, ordinal: 0 }, 1)).toBeUndefined();
     // A footnote definition before the edited block in the source.
     expect(await edit("md", "[^1]: note\n\nSee[^1] here\n", "See here", "See here!", 9)).toMatchObject({ kind: "edit", offset: 24 });
+  });
+});
+
+// `project-reference.md` §7.2: with `preserve` the page shows a soft line break as `<br>`,
+// which is not own text, as a hard break is not (§2.3).
+describe("preview text edit planning: preserved line breaks", () => {
+  const preserve = (source: string, text: string, target: string, caret: number, preferredRun?: number) =>
+    edit("md", source, text, target, caret, preferredRun, "preserve");
+
+  it("edits each line of a paragraph, the caret's text node choosing the side of a break", async () => {
+    const source = "line one\nline two\n";
+    const { model } = await block("md", source, "line oneline two", "preserve");
+    expect(model.breaks).toEqual([8]);
+    expect(model.runs.map((run) => [run.textStart, run.textEnd])).toEqual([[0, 8], [8, 16]]);
+    expect(await preserve(source, "line oneline two", "line oneXline two", 9, 0)).toMatchObject({ kind: "edit", source: "line oneX\nline two\n" });
+    expect(await preserve(source, "line oneline two", "line oneXline two", 9, 1)).toMatchObject({ kind: "edit", source: "line one\nXline two\n" });
+    expect(await preserve(source, "line oneline two", "line online two", 7)).toMatchObject({ kind: "edit", source: "line on\nline two\n" });
+    expect(await preserve("a\r\nb\r\n", "ab", "aXb", 2, 0)).toMatchObject({ kind: "edit", source: "aX\r\nb\r\n" });
+  });
+
+  it("maps lines past dropped prefixes and next to islands", async () => {
+    expect(await preserve("> one\n> two\n", "onetwo", "onetwo!", 7)).toMatchObject({ kind: "edit", source: "> one\n> two!\n" });
+    expect(await preserve("- foo\n  bar\n", "foobar", "fooXbar", 4, 1)).toMatchObject({ kind: "edit", source: "- foo\n  Xbar\n" });
+    expect(await preserve("a **b\nc** d\n", "a bc d", "a bXc d", 4, 1)).toMatchObject({ kind: "edit", source: "a **bX\nc** d\n" });
+    expect(await preserve("a `c`\nb\n", "a b", "a bX", 4)).toMatchObject({ kind: "edit", source: "a `c`\nbX\n" });
+    expect(await preserve("Setext\nhead\n===\n", "Setexthead", "Setexthead!", 11)).toMatchObject({ kind: "edit", source: "Setext\nhead!\n===\n" });
+  });
+
+  it("keeps each break a soft one where it is", async () => {
+    const source = "line one\nline two\n";
+    // Two spaces or a backslash before the line ending would make it a hard break.
+    const { model } = await block("md", source, "line oneline two", "preserve");
+    expect(planTextEdit(model, "line one  line two", 10, 0)).toEqual({ kind: "pending", pending: 2 });
+    expect(await preserve(source, "line oneline two", "line one\\line two", 9, 0)).toMatchObject({ kind: "edit", source: "line one\\\\\nline two\n" });
+    // Text that starts a block at the start of a line is escaped.
+    expect(await preserve(source, "line oneline two", "line one# line two", 10, 1)).toMatchObject({ kind: "edit", source: "line one\n\\# line two\n" });
+    expect(await preserve(source, "line oneline two", "line one=line two", 9, 1)).toMatchObject({ kind: "edit" });
+  });
+
+  it("leaves standard planning as it was", async () => {
+    const { model } = await block("md", "line one\nline two\n", "line one\nline two");
+    expect(model.breaks).toEqual([]);
+    expect(model.runs).toHaveLength(1);
   });
 });
 
@@ -401,14 +476,14 @@ function fixture(name: string): { kind: PreviewFileKind; source: string } {
   return { kind: name.endsWith(".mdx") ? "mdx" : "md", source: fixtures[name] };
 }
 
-async function modelledBlocks(kind: PreviewFileKind, source: string) {
-  const root = await preview(kind, source);
+async function modelledBlocks(kind: PreviewFileKind, source: string, lineBreaks: PreviewLineBreaks = "standard") {
+  const root = await preview(kind, source, lineBreaks);
   const elements = candidateBlocks(root).filter((element) => domOwnText(element) !== "");
   const tree = parseSource(kind, source);
   const models = elements.map((element) => {
     const key = blockKey(root, element)!;
     const scope = scopeForBlock(kind, whole(source), key, tree);
-    return { key, model: scope && modelForBlock(scope, key, domOwnText(element)) };
+    return { key, model: scope && modelForBlock({ ...scope, lineBreaks }, key, domOwnText(element)) };
   });
   return { elements, models };
 }
@@ -479,6 +554,48 @@ describe("preview text edit planning: fixtures", () => {
     } else {
       expect(totals).toMatchSnapshot();
     }
+  }, 900_000);
+
+  // §7.2 `preserve`: the same blocks have a model as with `standard`, and random edits in
+  // the blocks that have a soft line break render as planned with the break kept in place.
+  it("plans the same blocks with preserved line breaks, and renders their edits as planned", async () => {
+    const insertions = ["x", "臺", "*", "\\", " ", "#", "=", "-", "`"];
+    const modelled: Record<string, string> = {};
+    const counts = { edit: 0, pending: 0, rejected: 0 };
+    for (const name of Object.keys(fixtures).filter((candidate) => candidate !== "perf-100kb.md" && candidate !== "export-f-heavy.md")) {
+      const { kind, source } = fixture(name);
+      const standard = await modelledBlocks(kind, source);
+      const preserved = await modelledBlocks(kind, source, "preserve");
+      const count = (models: Array<{ model?: BlockTextModel }>) => models.filter((entry) => entry.model).length;
+      modelled[name] = `${count(preserved.models)}/${count(standard.models)}`;
+      const usable = preserved.models.filter((entry): entry is Block => (entry.model?.breaks.length ?? 0) > 0);
+      const random = generator(name.length * 104729);
+      for (let sample = 0; sample < 4 && usable.length > 0; sample++) {
+        const found = usable[Math.floor(random() * usable.length)];
+        const { key, model } = found;
+        // At a break, the caret is in the text node after it half the time.
+        const breakAt = model.breaks[Math.floor(random() * model.breaks.length)];
+        const after = model.runs.findIndex((run) => run.textStart === breakAt);
+        const places = [
+          { offset: Math.floor(random() * (model.text.length + 1)), preferredRun: undefined },
+          { offset: breakAt, preferredRun: after < 0 ? undefined : after },
+        ];
+        for (const { offset, preferredRun } of places) {
+          for (const inserted of insertions) {
+            const target = model.text.slice(0, offset) + inserted + model.text.slice(offset);
+            const plan = planTextEdit(model, target, offset + inserted.length, preferredRun);
+            counts[plan.kind] += 1;
+            expectDocumentAgrees(kind, source, found, target, offset + inserted.length, plan, preferredRun);
+            if (plan.kind === "edit") await expectRendersAsPlanned(kind, source, key, plan, "preserve");
+          }
+        }
+      }
+    }
+    for (const [name, row] of Object.entries(modelled)) {
+      const [preserved, standard] = row.split("/");
+      expect(preserved, name).toBe(standard);
+    }
+    expect(counts.edit).toBeGreaterThan(100);
   }, 900_000);
 
   // PT1: planning one typed character takes under 2 ms in the 1 MiB fixture. The region is
