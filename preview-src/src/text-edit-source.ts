@@ -1,0 +1,295 @@
+// Preview text editing (docs/preview-text-editing-design.md §2.3, §2.4): the Markdown side
+// of the mapping. A block is planned against its scope, the top-level block it is in, so
+// that planning a keystroke parses that block and not the document.
+
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import remarkMdx from "remark-mdx";
+import remarkParse from "remark-parse";
+import { type Processor, unified } from "unified";
+import type { PreviewFileKind } from "./bridge";
+import { remarkClosedFrontmatter } from "./frontmatter";
+import { type BlockKey, sourceTypeForTag } from "./text-edit-dom";
+
+export interface SourceNode {
+  type: string;
+  value?: string;
+  children?: SourceNode[];
+  position?: {
+    start: { line: number; offset?: number };
+    end: { line: number; offset?: number };
+  };
+  [key: string]: unknown;
+}
+
+/** A part of the document made of whole top-level blocks: the document itself, or a
+ * segment of it that parses on its own to what it is in the document. */
+export interface SourceRegion {
+  source: string;
+  /** UTF-16 offset of `source` in the document, and the 1-based line it starts on. */
+  offset: number;
+  line: number;
+}
+
+/** What one block is planned against: the top-level block it is in, with the top-level
+ * blocks before it back to a blank line (`scopeForBlock`). */
+export interface EditScope extends SourceRegion {
+  fileKind: PreviewFileKind;
+  /** A definition for each identifier the region defines outside `source`. Whether `[x]`
+   * or `[^x]` in the scope is a reference depends on them, so `parseScope` puts them after
+   * any source that could hold a reference. */
+  definitions: string;
+}
+
+/**
+ * Drops the tree transforms of the Markdown extensions registered so far. remark-gfm has
+ * one: it links `www.x` and `a@b.c` left in text nodes, and the text nodes it makes have no
+ * positions. Without it those links are missing from the tree, and their text keeps its
+ * source range. The preview shows the same text either way.
+ */
+function withoutTextTransforms(this: Processor) {
+  const data = this.data() as { fromMarkdownExtensions?: unknown[] };
+  const strip = (extension: unknown): unknown =>
+    Array.isArray(extension) ? extension.map(strip) : { ...(extension as object), transforms: undefined };
+  data.fromMarkdownExtensions = (data.fromMarkdownExtensions ?? []).map(strip);
+}
+
+const parsers = {
+  md: unified().use(remarkParse).use(remarkGfm).use(withoutTextTransforms).use(remarkClosedFrontmatter).use(remarkMath),
+  mdx: unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(withoutTextTransforms).use(remarkClosedFrontmatter).use(remarkMath),
+};
+
+/** The mdast the preview pipeline parses, before any transform. Throws on an MDX error. */
+export function parseSource(fileKind: PreviewFileKind, source: string): SourceNode {
+  return parsers[fileKind].parse(source) as unknown as SourceNode;
+}
+
+/** The tree of a scope: its blocks, then its definitions when the scope has a `[` before a
+ * `]`, which every reference needs. `ownTree` leaves the definitions out again. */
+export function parseScope(scope: EditScope): SourceNode {
+  const open = scope.source.indexOf("[");
+  const mayReference = open >= 0 && scope.source.indexOf("]", open) >= 0;
+  return parseSource(scope.fileKind, scope.definitions && mayReference ? `${scope.source}\n\n${scope.definitions}` : scope.source);
+}
+
+/** The part of a scope's tree that is the scope's source, without the definitions
+ * `parseScope` may add after it. */
+export function ownTree(tree: SourceNode, scope: EditScope): SourceNode {
+  const end = scope.source.length - positionBase(scope.source);
+  return { ...tree, children: (tree.children ?? []).filter((child) => (child.position?.start.offset ?? 0) < end) };
+}
+
+/** The offset in `source` that offset 0 of its tree is: micromark drops a U+FEFF that starts
+ * its input and does not count it. */
+export function positionBase(source: string): number {
+  return source.charCodeAt(0) === 0xfeff ? 1 : 0;
+}
+
+/** The whole document as one scope. Planning against it parses the document for every
+ * candidate edit: it is the reference `scopeForBlock` is tested against. */
+export function documentScope(fileKind: PreviewFileKind, document: string): EditScope {
+  return { fileKind, source: document, offset: 0, line: 1, definitions: "" };
+}
+
+/**
+ * The scope of the block `key` names: the top-level block around it in `region` with the
+ * blocks before it back to a blank line, and the region's other definitions. Undefined when
+ * the region does not parse or has no such block. `parsed` is the region's tree, for a
+ * caller that already has it.
+ */
+export function scopeForBlock(
+  fileKind: PreviewFileKind,
+  region: SourceRegion,
+  key: BlockKey,
+  parsed?: SourceNode,
+): EditScope | undefined {
+  let tree: SourceNode;
+  try {
+    tree = parsed ?? parseSource(fileKind, region.source);
+  } catch {
+    return undefined;
+  }
+  const children = tree.children ?? [];
+  const block = findSourceBlock(tree, key, region.line);
+  const index = block ? children.findIndex((child) => contains(child, block)) : -1;
+  if (index < 0) return undefined;
+  const top = children[index];
+  // A block's first line can change the block just above it when no blank line is between
+  // them (`x|-` under a link definition makes the definition a table header), so the scope
+  // starts with the blocks back to a blank line, where a segment can start too.
+  let firstIndex = index;
+  while (firstIndex > 0 && follows(children[firstIndex - 1], children[firstIndex])) firstIndex -= 1;
+  const first = children[firstIndex];
+
+  const source = region.source;
+  const base = positionBase(source);
+  let start = first.position!.start.offset! + base;
+  let end = top.position!.end.offset! + base;
+  let line = region.line + first.position!.start.line - 1;
+  // From the indentation of the first line, which a list's markers are measured from, to
+  // the spaces after the last. Not the rest of the last line: in MDX another block can
+  // share it (`</A><B>`).
+  while (start > 0 && (source[start - 1] === " " || source[start - 1] === "\t")) start -= 1;
+  while (end < source.length && (source[end] === " " || source[end] === "\t")) end += 1;
+  // Then the line ending before the first line, so that nothing at the scope's start is
+  // read as the start of a document: a parser drops U+FEFF there, and an edit can bring
+  // one there. At the start of the region the scope keeps the region's own U+FEFF.
+  if (start > 0) {
+    if (source[start - 1] === "\n" || source[start - 1] === "\r") {
+      start -= 1;
+      line -= 1;
+    } else if (start === base) {
+      start = 0;
+    } else {
+      return undefined;
+    }
+  }
+
+  // Only that an identifier is defined matters to the scope, not what it is defined as.
+  const definitions = new Set<string>();
+  const visit = (node: SourceNode) => {
+    const from = node.position?.start.offset;
+    const to = node.position?.end.offset;
+    if (from !== undefined && to !== undefined && from + base >= start && to + base <= end) return;
+    if (node.type === "definition") definitions.add(`[${definitionLabel(String(node.identifier))}]: x`);
+    if (node.type === "footnoteDefinition") definitions.add(`[^${String(node.identifier)}]: x`);
+    (node.children ?? []).forEach(visit);
+  };
+  visit(tree);
+  return {
+    fileKind,
+    source: source.slice(start, end),
+    offset: region.offset + start,
+    line,
+    definitions: Array.from(definitions).join("\n\n"),
+  };
+}
+
+/** Whether `next` starts on the line `previous` ends on or on the line after it. */
+function follows(previous: SourceNode, next: SourceNode): boolean {
+  const end = previous.position?.end.line;
+  const start = next.position?.start.line;
+  return end !== undefined && start !== undefined && end >= start - 1;
+}
+
+function contains(outer: SourceNode, inner: SourceNode): boolean {
+  const from = outer.position?.start.offset;
+  const to = outer.position?.end.offset;
+  const innerFrom = inner.position?.start.offset;
+  const innerTo = inner.position?.end.offset;
+  return from !== undefined && to !== undefined && innerFrom !== undefined && innerTo !== undefined && from <= innerFrom && innerTo <= to;
+}
+
+/**
+ * A link definition's identifier as a label that defines it again. The identifier is the
+ * label as written, normalized, so it is a label already, except where normalizing trimmed
+ * whitespace: before a `^`, which would start a footnote label, and after a backslash, which
+ * would escape the closing bracket. A space goes back there.
+ */
+function definitionLabel(identifier: string): string {
+  const label = identifier.startsWith("^") ? ` ${identifier}` : identifier;
+  return /(?:^|[^\\])(?:\\\\)*\\$/.test(label) ? `${label} ` : label;
+}
+
+/** The node of the block `key` names under `node`, whose positions count lines from
+ * `firstLine` of the document. Blocks in footnote definitions are read-only (§3) and are
+ * never found. */
+export function findSourceBlock(node: SourceNode, key: BlockKey, firstLine: number): SourceNode | undefined {
+  const type = sourceTypeForTag[key.tag];
+  let remaining = key.ordinal;
+  let found: SourceNode | undefined;
+  const visit = (candidate: SourceNode): boolean => {
+    if (candidate.type === "footnoteDefinition") return false;
+    if (candidate.type === type && candidate.position && candidate.position.start.line + firstLine - 1 === key.line) {
+      if (remaining === 0) {
+        found = candidate;
+        return true;
+      }
+      remaining -= 1;
+    }
+    return (candidate.children ?? []).some(visit);
+  };
+  visit(node);
+  return found;
+}
+
+const transparentSourceTypes = new Set(["delete", "emphasis", "link", "strong"]);
+
+/** Calls `add` for each `text` node that carries the block's own text, in order, with the
+ * transparent nodes between the block and that node, outermost first. */
+export function collectRuns(block: SourceNode, add: (node: SourceNode, ancestors: SourceNode[]) => void): void {
+  const ancestors: SourceNode[] = [];
+  const visit = (node: SourceNode) => {
+    for (const child of node.children ?? []) {
+      if (child.type === "text") {
+        add(child, ancestors.slice());
+      } else if (isTransparent(block, node, child)) {
+        ancestors.push(child);
+        visit(child);
+        ancestors.pop();
+      }
+    }
+  };
+  visit(block);
+}
+
+/**
+ * The formatting a text node's `ancestors` from `collectRuns` give it, as a key that two
+ * characters share only when the same elements format them: each emphasis, strong, delete
+ * and link, numbered in the order the block's text reaches it (`numbers` carries the count
+ * from one text node to the next). A GFM literal autolink (`www.x`, `a@b.c`) is left out:
+ * the text makes it wherever it is typed, and no escape prevents it. `source` is the scope's.
+ */
+export function formattingKey(ancestors: SourceNode[], source: string, numbers: Map<SourceNode, number>): string {
+  const base = positionBase(source);
+  const parts: string[] = [];
+  for (const node of ancestors) {
+    if (node.type === "link" && isLiteralAutolink(node, source, base)) continue;
+    let number = numbers.get(node);
+    if (number === undefined) {
+      number = numbers.size;
+      numbers.set(node, number);
+    }
+    parts.push(`${number}${signature({ ...node, children: [] })}`);
+  }
+  return parts.join("");
+}
+
+/** A link written with brackets (`[a](u)`) or angle brackets (`<u>`) starts with one; a
+ * literal autolink starts with its text. */
+function isLiteralAutolink(link: SourceNode, source: string, base: number): boolean {
+  const offset = link.position?.start.offset;
+  return offset !== undefined && source[offset + base] !== "[" && source[offset + base] !== "<";
+}
+
+/** What a block shows besides its own text: inline code, math, images, references. */
+export function islands(block: SourceNode): string {
+  const found: string[] = [];
+  const visit = (node: SourceNode) => {
+    for (const child of node.children ?? []) {
+      if (child.type === "text") continue;
+      if (isTransparent(block, node, child)) visit(child);
+      else found.push(signature(child));
+    }
+  };
+  visit(block);
+  return found.join(",");
+}
+
+function isTransparent(block: SourceNode, parent: SourceNode, child: SourceNode): boolean {
+  // A tight list item shows its paragraphs' text as its own.
+  return transparentSourceTypes.has(child.type) || (block.type === "listItem" && parent === block && child.type === "paragraph");
+}
+
+const withoutPositions = (key: string, value: unknown) => (key === "position" || key === "data" ? undefined : value);
+
+/** The tree without positions, and without the content of `opaque`. */
+export function signature(node: SourceNode, opaque?: SourceNode): string {
+  if (node === opaque) return "{opaque}";
+  const fields = Object.keys(node)
+    .filter((key) => key !== "position" && key !== "children" && key !== "data")
+    .sort()
+    .map((key) => `${key}:${JSON.stringify(node[key], withoutPositions)}`);
+  const children = (node.children ?? []).map((child) => signature(child, opaque));
+  return `{${fields.join(",")}[${children.join(",")}]}`;
+}
