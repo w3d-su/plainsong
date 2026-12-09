@@ -70,7 +70,8 @@ export function modelForBlock(scope: EditScope, key: BlockKey, ownText: string):
   }
 }
 
-function modelIn(scope: EditScope, tree: SourceNode, key: BlockKey, ownText: string): BlockTextModel | undefined {
+/** `modelForBlock` for a caller that has the scope's tree. */
+export function modelIn(scope: EditScope, tree: SourceNode, key: BlockKey, ownText: string): BlockTextModel | undefined {
   const block = findSourceBlock(tree, key, scope.line);
   if (!block) return undefined;
   const base = positionBase(scope.source);
