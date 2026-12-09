@@ -158,11 +158,13 @@ is the fallback if the actual-IME gate needs it.
 
 ### 2.7 The write in Swift
 
-A new JS→Swift message carries the edit, the render and document version the session
-started from, the edit's ordinal in the session, and the text the range is expected to
-hold. Swift accepts it only for the session's own `DocumentSession`, when the document's
-version is exactly the version the previous accepted edit produced (or the starting
-version for the first edit), and when the range holds the expected text. The checkbox rule
+A new JS→Swift message, `textEdited`, carries the edit as part of a chain: the render and
+document version the chain started from, the edit's place in the chain, and the text the
+range is expected to hold. A chain outlives one block's session: it lasts until a render
+brings a change the preview did not make. Swift accepts an edit only for the document now
+shown, when the document's version is exactly the version the previous accepted edit
+produced (or the starting version for the first edit), and when the range holds the
+expected text. The checkbox rule
 (the latest submitted render ID) is deliberately not used: Swift submits a render about
 150 ms after each edit, so the next keystroke is often planned on the render before it.
 The version chain is what proves nothing else changed the source.
@@ -184,12 +186,16 @@ answers with a render that is not one of the session's, and the session ends on 
 
 An explicit-range write is one undo step and does not join a typing group (§4.3). The owner
 decided (§7 D3) that a run of consecutive insertions made in the preview is one step, as
-typing in the editor is, so the App groups such a run on purpose.
+typing in the editor is. The editor therefore keeps a run: its writes register no native
+undo, and the run registers one action that removes all it has typed
+(`docs/decisions/2026-12-06-preview-typing-run-is-one-registered-undo.md`).
 
 ### 2.9 Protocol
 
-`PROTOCOL_VERSION` 9: the new JS→Swift edit message, and the field in `render` naming the
-preview edit. `BridgeMessage.swift` and `bridge.ts` change together (§17.5).
+`PROTOCOL_VERSION` 10 (9 adds the preview's `lineBreaks` setting): `textEdited` (JS→Swift),
+and `textEdit` in `render`, which names the chain and the edit whose result the text is.
+`BridgeMessage.swift` and `bridge.ts` change together (§17.5); the table is in
+`project-reference.md` §7.3.
 
 ### 2.10 Return and empty blocks
 
@@ -358,7 +364,7 @@ offered to users.
 | Gate | Passes when |
 |---|---|
 | PT1 Planner | The planner has the Spike C oracle as a test; it verifies within the block's segment and agrees with whole-document verification on the sweep; planning one character takes under 2 ms in `large-1mb.md`; once the page imports it, the bundle stays under its budget |
-| PT2 Protocol and fence | Protocol 9 on both sides; ten edits sent before the first render are all applied in order; an edit after a change from the editor, a document switch or an external reload is refused and the session ends; a refused edit leaves no undo step |
+| PT2 Protocol and fence | Protocol 10 on both sides; ten edits sent before the first render are all applied in order; an edit after a change from the editor, a document switch or an external reload is refused and the session ends; a refused edit leaves no undo step |
 | PT3 Editor write | Edits go through the writer-authorized range write; marked text in the editor, a failed preflight and a rejected publication refuse; undo grouping follows D3 |
 | PT4 Input method | An opt-in actual-Zhuyin harness for the preview (as `WYSIWYGActualIMEEventGateTests`) passes at the start, middle and end of a block, beside formatting, and with a render arriving mid-composition; Return during a composition commits it and writes no line ending; the owner signs off on a real Mac, including the candidate window's position |
 | PT5 Undo and redo | ⌘Z and ⇧⌘Z with the caret in the preview undo and redo source edits from either pane; the Edit menu items are enabled and titled from the editor's stack; WebKit's undo never runs |
@@ -425,10 +431,39 @@ Rerun: `cd preview-src && npx vitest run test/text-edit-plan.test.ts`. The sweep
 `PLAINSONG_TEXT_EDIT_SWEEP_SAMPLES=60 PLAINSONG_TEXT_EDIT_SWEEP_REPORT=/tmp/report.json`
 before the same command.
 
+### PT2 and PT3 record — 2026-12-06
+
+Protocol 10, the chain, and the editor's write are in place. No page sends `textEdited`, so
+the tests hand it to the controller as the bridge would, and the preview's behavior is
+unchanged.
+
+- **PT2.** `PreviewTextEditChain` and `PreviewController+TextEdits.swift`, tested in
+  `PreviewTextEditTests`: ten edits sent before any render of them are applied in order; a
+  render of a version the chain made carries that edit's name; an edit after another
+  change, out of order, or refused by the App is refused, the chain ends, and the
+  document is rendered again without a name, once per chain; a first edit from that render
+  starts a new chain. An edit from a document shown earlier is refused without a render:
+  the shown document's own render already replaced it. What PT2 says about the session
+  ending is the preview's side and belongs to the session's PR.
+- **PT3.** `EditorSourceEditDispatcher` and `performSourceEdit`, tested in
+  `EditorSourceEditExecutorTests`: the write is the writer-authorized range write a single
+  Replace takes; a stale revision or identity, a range that does not hold the expected
+  UTF-16 units, marked text in the editor, App's refusal, a failed preflight and a
+  rejected publication all refuse, and a rejected publication leaves no undo step. Undo
+  follows D3: a typed run is one step, including deleting back into it and the planner's
+  escapes, and any other change ends the run.
+- **In the App.** `AppState.applyPreviewTextEdit` gives the edit the commit decision a
+  Replace gets and sends it to the editor in the preview's window.
+  `AppTests/PreviewTextEditHostedTests.swift` drives the production window: ten
+  keystrokes are one undo step of the editor, the undo ends their chain, a range that does
+  not hold the expected text is refused, and an edit does not reach the next document
+  shown. These two tests have not run on the development Mac, whose disk was too full for
+  an app build; CI runs them, with the rest of the hosted suite.
+
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).
-2. Protocol 9, the Swift fence and the editor write, driven only by tests (PT2, PT3).
+2. Protocol 10, the Swift fence and the editor write, driven only by tests (PT2, PT3).
 3. The session, input handling and render guard behind an off-by-default development
    switch (PT6, PT11), with the actual-IME harness (PT4).
 4. Undo routing and scroll sync (PT5, PT7).

@@ -254,7 +254,7 @@ final class ExportPDFMechanismSpikeTests: XCTestCase {
     }
 
     func testDiagnosticPDFCallStaysTestOnlyInMemoryWithProtocolV5AndNoDestinationWrite() async throws {
-        XCTAssertEqual(PreviewBridge.protocolVersion, 9)
+        XCTAssertEqual(PreviewBridge.protocolVersion, 10)
         XCTAssertEqual(
             BridgeMessageName.allCases.map(\.rawValue),
             [
@@ -265,6 +265,7 @@ final class ExportPDFMechanismSpikeTests: XCTestCase {
                 "previewScrolled",
                 "linkClicked",
                 "checkboxToggled",
+                "textEdited",
                 "setTheme",
                 "exportHTML",
                 "exportHTMLResult",

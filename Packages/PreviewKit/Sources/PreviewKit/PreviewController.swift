@@ -11,6 +11,8 @@ public final class PreviewController: NSObject, ObservableObject {
     public var onPreviewScrolled: ((Int) -> Void)?
     public var onLinkClicked: ((String) -> Void)?
     public var onCheckboxToggled: ((Int, Bool, Int, DocumentSession) -> Void)?
+    /// Applies a source edit the preview planned and says whether it was applied.
+    public var onTextEdited: ((PreviewTextEdit, DocumentSession) -> Bool)?
     var renderCompletionObserver: ((RenderCompletePayload) -> Void)?
     /// Diagnostics only: reports each render JavaScript completed, with the time it was
     /// handed to JavaScript. Nil outside a measurement, so a render pays one comparison.
@@ -42,6 +44,7 @@ public final class PreviewController: NSObject, ObservableObject {
     var bridgeTransportOverrideForTesting: (@MainActor (BridgeMessage, (@MainActor (Bool) -> Void)?) -> Void)?
     var scrollDeliveryState = PreviewScrollDeliveryState()
     var presentedDocumentIdentifier: String?
+    var textEdits = PreviewTextEditState()
     private weak var checkboxSession: DocumentSession?
     private var checkboxRenderID: Int?
     private var checkboxVersion: Int?
@@ -301,7 +304,8 @@ public final class PreviewController: NSObject, ObservableObject {
             change: change,
             renderID: renderID,
             baseDir: assetContext.baseDir,
-            assetRootID: assetRootID
+            assetRootID: assetRootID,
+            textEdit: textEditReference(forRender: renderID, version: change.version, session: session)
         ))
         return renderID
     }
@@ -327,6 +331,7 @@ public final class PreviewController: NSObject, ObservableObject {
         onPreviewScrolled = nil
         onLinkClicked = nil
         onCheckboxToggled = nil
+        onTextEdited = nil
         renderCompletionObserver = nil
         iosDocumentIdentity = nil
         eventHub.invalidate()
@@ -428,6 +433,9 @@ extension PreviewController {
                     checked: payload.checked
                 ))
             }
+
+        case let .textEdited(payload):
+            handleTextEdited(payload, session: checkboxSession, nextRenderID: nextRenderID)
 
         case let .exportHTMLResult(payload):
             handleExportHTMLResult(payload)
@@ -658,7 +666,8 @@ extension PreviewController {
             change: request.change,
             renderID: renderID,
             baseDir: request.baseDir,
-            assetRootID: request.assetRootID
+            assetRootID: request.assetRootID,
+            textEdit: request.textEdit
         ))
     }
 

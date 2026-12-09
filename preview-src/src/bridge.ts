@@ -1,6 +1,6 @@
 import type { PreviewLineBreaks } from "./line-breaks";
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 export const MESSAGE_NAMES = [
   "ready",
@@ -10,6 +10,7 @@ export const MESSAGE_NAMES = [
   "previewScrolled",
   "linkClicked",
   "checkboxToggled",
+  "textEdited",
   "setTheme",
   "exportHTML",
   "exportHTMLResult",
@@ -36,6 +37,16 @@ export interface RenderPayload {
   allowRemoteImages: boolean;
   // v9: how a single line ending inside a paragraph shows (`line-breaks.ts`).
   lineBreaks: PreviewLineBreaks;
+  // v10: the text edit made in the preview whose result `text` is, when it is one. A render
+  // without it carries a change the preview's edits did not make.
+  textEdit?: TextEditReference | null;
+}
+
+// An edit of a chain of text edits made in the preview: the render the chain started from,
+// and the edit's 1-based place in it. `sequence` 0 is the chain's starting text.
+export interface TextEditReference {
+  renderID: number;
+  sequence: number;
 }
 
 export interface RenderCompletePayload {
@@ -62,6 +73,19 @@ export interface CheckboxToggledPayload {
   line: number;
   checked: boolean;
   version: number;
+}
+
+// v10: one edit of the source, planned in the preview. `renderID` and `version` name the
+// render the chain of edits started from. `offset` and `length` are a UTF-16 range of the
+// source after the chain's earlier edits, and `expected` is the text that range holds.
+export interface TextEditedPayload {
+  renderID: number;
+  version: number;
+  sequence: number;
+  offset: number;
+  length: number;
+  replacement: string;
+  expected: string;
 }
 
 export interface SetThemePayload {
@@ -116,6 +140,7 @@ export type BridgeMessage =
   | { name: "previewScrolled"; payload: PreviewScrolledPayload }
   | { name: "linkClicked"; payload: LinkClickedPayload }
   | { name: "checkboxToggled"; payload: CheckboxToggledPayload }
+  | { name: "textEdited"; payload: TextEditedPayload }
   | { name: "setTheme"; payload: SetThemePayload }
   | { name: "exportHTML"; payload: ExportHTMLPayload }
   | { name: "exportHTMLResult"; payload: ExportHTMLResultPayload };

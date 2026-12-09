@@ -208,6 +208,7 @@ async function receive(message: BridgeMessage): Promise<void> {
     case "previewScrolled":
     case "linkClicked":
     case "checkboxToggled":
+    case "textEdited":
     case "exportHTMLResult":
       break;
   }

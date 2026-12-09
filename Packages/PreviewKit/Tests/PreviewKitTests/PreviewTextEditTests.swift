@@ -1,0 +1,225 @@
+import Foundation
+import MarkdownCore
+@testable import PreviewKit
+import XCTest
+
+/// Text edits planned in the preview (`docs/preview-text-editing-design.md` §2.7, gate
+/// PT2), driven through the bridge transport seam. The App's side is a closure that
+/// applies the range to the session, as the editor's write does.
+@MainActor
+final class PreviewTextEditTests: XCTestCase {
+    func testEditsSentBeforeAnyRenderOfThemAreAppliedInOrder() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+
+        for (index, character) in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].enumerated() {
+            fixture.send(base, sequence: index + 1, offset: 5 + index, replacement: character)
+        }
+        XCTAssertEqual(fixture.session.text, "Hello1234567890")
+        XCTAssertEqual(fixture.applied.count, 10)
+        XCTAssertEqual(fixture.harness.sentRenders.count, 1, "No edit was refused, so nothing was rendered again")
+    }
+
+    func testRendersOfTheChainsVersionsAreNamedAfterItsEdits() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        XCTAssertNil(base.textEdit, "No chain exists before the first edit")
+
+        fixture.send(base, sequence: 1, offset: 5, replacement: "!")
+        let first = try fixture.render()
+        XCTAssertEqual(first.textEdit, TextEditReference(renderID: base.renderID, sequence: 1))
+
+        fixture.send(base, sequence: 2, offset: 6, replacement: "?")
+        fixture.send(base, sequence: 3, offset: 7, replacement: "…")
+        let third = try fixture.render()
+        XCTAssertEqual(third.text, "Hello!?…")
+        XCTAssertEqual(third.textEdit, TextEditReference(renderID: base.renderID, sequence: 3))
+        // The body JavaScript receives carries the name.
+        let body = PreviewController.renderMessageBody(third)["payload"] as? [String: Any]
+        XCTAssertEqual(body?["textEdit"] as? [String: Int], ["renderID": base.renderID, "sequence": 3])
+    }
+
+    func testAnEditAfterAnotherChangeIsRefusedAndTheDocumentIsRenderedAgain() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        fixture.send(base, sequence: 1, offset: 5, replacement: "!")
+
+        // The editor, a reload, or undo: anything that is not this chain.
+        fixture.session.replaceText("Hello! and more")
+        fixture.send(base, sequence: 2, offset: 6, replacement: "?")
+        XCTAssertEqual(fixture.session.text, "Hello! and more")
+        XCTAssertEqual(fixture.applied.count, 1, "A refused edit never reaches the App")
+        let resync = try fixture.completeNewestRender()
+        XCTAssertEqual(resync.text, "Hello! and more")
+        XCTAssertNil(resync.textEdit, "The render has no edit's name, which ends the preview's edits")
+
+        // The chain stays refused, even for an edit that fits the document again.
+        fixture.send(base, sequence: 3, offset: 0, replacement: "x")
+        XCTAssertEqual(fixture.applied.count, 1)
+
+        // A first edit from the new render starts a new chain.
+        try fixture.send(fixture.completeNewestRender(), sequence: 1, offset: 0, replacement: "x")
+        XCTAssertEqual(fixture.session.text, "xHello! and more")
+    }
+
+    func testAnEditTheAppRefusesEndsTheChain() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        fixture.appRefuses = true
+        fixture.send(base, sequence: 1, offset: 5, replacement: "!")
+        XCTAssertEqual(fixture.session.text, "Hello")
+        let resync = try fixture.completeNewestRender()
+        XCTAssertNotEqual(resync.renderID, base.renderID)
+        XCTAssertNil(resync.textEdit)
+
+        fixture.appRefuses = false
+        let rendersSent = fixture.harness.sentRenders.count
+        fixture.send(base, sequence: 2, offset: 5, replacement: "?")
+        XCTAssertEqual(fixture.session.text, "Hello", "The chain's later edits were planned on a refused one")
+        XCTAssertNil(fixture.controller.renderDispatch.inFlightRenderID, "The refusal already rendered it again")
+        XCTAssertEqual(fixture.harness.sentRenders.count, rendersSent)
+    }
+
+    func testAnEditFromADocumentShownEarlierIsRefused() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        let other = DocumentSession(text: "Hello")
+        fixture.controller.render(Fixture.change(of: other), for: other)
+        _ = try fixture.completeNewestRender()
+        let rendersSent = fixture.harness.sentRenders.count
+
+        // Same text and version as the document the edit was planned on, but another one.
+        fixture.send(base, sequence: 1, offset: 5, replacement: "!")
+        XCTAssertEqual(other.text, "Hello")
+        XCTAssertEqual(fixture.session.text, "Hello")
+        XCTAssertTrue(fixture.applied.isEmpty)
+        // The shown document's own render already replaced the DOM the edit was made in.
+        XCTAssertNil(fixture.controller.renderDispatch.inFlightRenderID)
+        XCTAssertEqual(fixture.harness.sentRenders.count, rendersSent)
+    }
+
+    func testEditsOutOfOrderOrOutOfRangeAreRefused() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        fixture.send(base, sequence: 2, offset: 5, replacement: "!")
+        fixture.send(
+            RenderPayload(
+                change: Fixture.change(of: fixture.session),
+                renderID: 99,
+                theme: "",
+                allowRemoteImages: false
+            ),
+            sequence: 1,
+            offset: 5,
+            replacement: "!"
+        )
+        try fixture.send(fixture.completeNewestRender(), sequence: 1, offset: -1, replacement: "!")
+        // A range whose end is past `Int.max` is refused before anything reads it.
+        let newest = try fixture.completeNewestRender()
+        fixture.controller.receive(.textEdited(TextEditedPayload(
+            renderID: newest.renderID, version: newest.version, sequence: 1,
+            offset: 1 << 62, length: 1 << 62, replacement: "!", expected: ""
+        )))
+        XCTAssertEqual(fixture.session.text, "Hello")
+        XCTAssertTrue(fixture.applied.isEmpty)
+    }
+
+    func testAPreviewWithoutADocumentSessionAppliesNothing() {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        fixture.harness.markReady()
+        let renderID = fixture.controller.renderForTesting(Fixture.change(of: fixture.session))
+        fixture.controller.receive(.textEdited(TextEditedPayload(
+            renderID: renderID, version: 0, sequence: 1, offset: 5, length: 0, replacement: "!", expected: ""
+        )))
+        XCTAssertTrue(fixture.applied.isEmpty)
+        XCTAssertEqual(fixture.harness.sentRenders.count, 1)
+    }
+
+    func testInboundBodyIsReadFieldByField() throws {
+        let payload: [String: Any] = [
+            "renderID": 3, "version": 7, "sequence": 2, "offset": 11, "length": 1,
+            "replacement": "臺", "expected": "台", "extra": true,
+        ]
+        let expected = TextEditedPayload(
+            renderID: 3, version: 7, sequence: 2, offset: 11, length: 1, replacement: "臺", expected: "台"
+        )
+        XCTAssertEqual(
+            BridgeMessage(inboundBridgeBody: ["name": "textEdited", "payload": payload]),
+            .textEdited(expected)
+        )
+        for (key, value) in [("offset", true as Any), ("length", 1.5), ("replacement", 1), ("expected", NSNull())] {
+            var malformed = payload
+            malformed[key] = value
+            XCTAssertNil(BridgeMessage(inboundBridgeBody: ["name": "textEdited", "payload": malformed]), key)
+        }
+        let data = try JSONEncoder().encode(BridgeMessage.textEdited(expected))
+        XCTAssertEqual(try JSONDecoder().decode(BridgeMessage.self, from: data), .textEdited(expected))
+    }
+
+    @MainActor
+    private final class Fixture {
+        let harness: RenderDispatchHarness
+        let session: DocumentSession
+        var appRefuses = false
+        private(set) var applied: [PreviewTextEdit] = []
+
+        var controller: PreviewController {
+            harness.controller
+        }
+
+        init(testCase: XCTestCase, text: String) {
+            harness = RenderDispatchHarness(testCase: testCase)
+            session = DocumentSession(text: text)
+            controller.onTextEdited = { [unowned self] edit, session in
+                guard !appRefuses else { return false }
+                applied.append(edit)
+                session.replaceText((session.text as NSString).replacingCharacters(
+                    in: edit.range,
+                    with: edit.replacement
+                ))
+                return true
+            }
+        }
+
+        static func change(of session: DocumentSession) -> DocumentTextChange {
+            DocumentTextChange(
+                text: session.text,
+                version: session.version,
+                fileKind: session.fileKind,
+                fileURL: session.fileURL
+            )
+        }
+
+        /// The first render of the session, completed.
+        func showDocument() throws -> RenderPayload {
+            harness.markReady()
+            return try render()
+        }
+
+        /// Renders the session's text as the App does after a change, and completes it.
+        func render() throws -> RenderPayload {
+            controller.render(Self.change(of: session), for: session)
+            return try completeNewestRender()
+        }
+
+        /// Completes renders until the newest one submitted has been sent and completed.
+        func completeNewestRender() throws -> RenderPayload {
+            while let inFlight = controller.renderDispatch.inFlightRenderID {
+                harness.complete(inFlight)
+            }
+            return try XCTUnwrap(harness.sentRenders.last)
+        }
+
+        func send(_ base: RenderPayload, sequence: Int, offset: Int, replacement: String) {
+            controller.receive(.textEdited(TextEditedPayload(
+                renderID: base.renderID,
+                version: base.version,
+                sequence: sequence,
+                offset: offset,
+                length: 0,
+                replacement: replacement,
+                expected: ""
+            )))
+        }
+    }
+}

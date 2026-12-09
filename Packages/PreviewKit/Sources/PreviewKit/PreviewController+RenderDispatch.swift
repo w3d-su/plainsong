@@ -9,6 +9,7 @@ struct PreviewRenderRequest {
     let renderID: Int
     let baseDir: String?
     let assetRootID: String
+    var textEdit: TextEditReference?
 }
 
 /// Single-flight render dispatch (`docs/decisions/2026-10-22-preview-render-single-flight.md`).
@@ -104,7 +105,8 @@ extension PreviewController {
             allowRemoteImages: allowRemoteImages,
             baseDir: request.baseDir,
             assetRootID: request.assetRootID,
-            lineBreaks: lineBreaks
+            lineBreaks: lineBreaks,
+            textEdit: request.textEdit
         )
         let renderID = request.renderID
         sendRender(payload) { [weak self] delivered in
@@ -199,8 +201,8 @@ extension PreviewController {
         }
     }
 
-    /// `BridgeMessage.render(payload)` as Foundation objects. A nil `baseDir` is omitted,
-    /// as `JSONEncoder` omits it; Booleans stay `CFBoolean` so JavaScript sees `true`/`false`.
+    /// `BridgeMessage.render(payload)` as Foundation objects. A nil `baseDir` or `textEdit` is
+    /// omitted, as `JSONEncoder` omits it; Booleans stay `CFBoolean` so JavaScript sees `true`/`false`.
     nonisolated static func renderMessageBody(_ payload: RenderPayload) -> [String: Any] {
         var body: [String: Any] = [
             "renderID": payload.renderID,
@@ -214,6 +216,9 @@ extension PreviewController {
         ]
         if let baseDir = payload.baseDir {
             body["baseDir"] = baseDir
+        }
+        if let textEdit = payload.textEdit {
+            body["textEdit"] = ["renderID": textEdit.renderID, "sequence": textEdit.sequence]
         }
         return ["name": BridgeMessageName.render.rawValue, "payload": body]
     }
