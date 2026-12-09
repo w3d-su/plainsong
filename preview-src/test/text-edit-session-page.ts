@@ -23,7 +23,7 @@ export function usePreviewPage(): void {
 export async function render(renderID: number, text: string, options: Partial<RenderPayload> = {}) {
   const payload: RenderPayload = {
     renderID, version: renderID, text, fileKind: "md", baseDir: null, assetRootID: "test-root",
-    theme: "light", allowRemoteImages: false, textEditing: true, ...options,
+    theme: "light", allowRemoteImages: false, lineBreaks: "standard", textEditing: true, ...options,
   };
   window.PlainsongBridge.receive({ name: "render", payload });
   await vi.waitFor(() => expect(messages.some((message) =>
