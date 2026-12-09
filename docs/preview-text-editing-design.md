@@ -51,6 +51,13 @@ is shown, or a render brings a change the session did not make). The rendered HT
 has the attribute, so the pipeline's output, the snapshot tests and `morphdom`'s input are
 unchanged. Export and Print render the source in their own controller.
 
+A block's `data-line` counts lines in the source of the last render patched. Until the
+render of an edit arrives, an edit that added or removed a line ending (a soft line break
+deleted) has moved the lines after it in the source the page believes, and the line a
+`data-line` names there can hold another block of the same text. So the session keeps the
+edits made since that render and moves the block's line through them before it looks the
+block up; it does not start in a block whose line start an edit covers.
+
 ### 2.3 Mapping shown text to the source
 
 The block's *own text* is the text of its text nodes outside islands. An island is any
@@ -124,31 +131,47 @@ and after an edit:
 construct (the end of a paragraph, the end of bold text, after `1.`) cannot be verified.
 It stays in the DOM only and joins the next edit, so typing a space and then a letter sends
 one edit of both. Deleting back to such a space removes it from the source and keeps it
-pending in the DOM.
+pending in the DOM, and deleting it then removes it from the DOM. A change elsewhere in
+the block drops it, since the caret has left it, and a change between two pending spaces
+drops the one after the caret. A refused change leaves it in place.
 
 **Refused in the first version:** a line ending in typed or pasted text (Return is §2.10),
 a change that spans formatting (part of a bold word and the text after it), deleting all
-the text of a formatted span (bold text of one character), and anything no candidate
+the text of a formatted span (bold text of one character), a change in or across an island
+or a nested block (the arrow keys can move the caret there), and anything no candidate
 verifies. A refused change leaves the DOM as it was.
 
 ### 2.5 Input
 
 `beforeinput` is cancelled for typing, deletion and plain-text paste, and the script
 changes the text node itself. WebKit then registers no undo action. A composition cannot be
-cancelled: WebKit applies it, and the script reads the block when `compositionend` has run
-and plans the edit from the difference. History input types are cancelled. Drag and drop
-into the block is refused.
+cancelled: WebKit applies it, and the script reads the block when `compositionend` has run,
+takes the difference back out of the text node WebKit put it in, and applies it as typing
+there would be. Input, a press in the block, a new composition or the end of the session
+that comes before that reads it first; input is then placed in the text the read left. A
+composition that changed an island or a nested block is refused, and the block it found is
+put back. A session that ends during a composition drops the marked text: the input method
+has not committed it, and the source does not have it. History input types are cancelled. Drag
+and drop into the block is refused.
+
+The page shows an accepted change in the text node of the run the source edit changed, so
+that text typed where plain text meets bold text has the formatting the source gives it.
 
 ### 2.6 Renders during a session
 
 A render must not touch the edited block: the control in §4.2 shows a render removing the
 editing attribute, the marked text and the composition. The patch therefore skips the
-session's block, both in `morphdom` (`onBeforeElUpdated`) and where the segment patch
-replaces a node. The rest of the document is patched as usual.
+session's block in `morphdom` (`onBeforeElUpdated`), except for a heading's `id`, which
+follows the text rendered. While a heading is edited, `morphdom` matches headings by their
+place rather than their `id`: `morphdom` replaces an element whose key changed without
+asking. Where the
+segment patch replaces the block's element because its tag changed, the session ends. The
+rest of the document is patched as usual.
 
 Swift names, in each `render`, the preview edit whose result its text is, when it is one.
-A render of the session's own edits is patched with the block skipped. Any other render
-brings a change the session did not make: the session ends and the render is applied in
+A render of the session's own edits is patched with the block skipped. Any other render,
+even of the same text (another document, or the editor's change and its undo), brings a
+change the session did not make: the session ends and the render is applied in
 full, which also removes pending whitespace.
 
 Swift sends one render at a time and waits for `renderComplete`, so a render that is held
@@ -460,12 +483,40 @@ unchanged.
   shown. These two tests have not run on the development Mac, whose disk was too full for
   an app build; CI runs them, with the rest of the hosted suite.
 
+### PT6 and PT11 record — 2026-12-06
+
+The session is in the page (`preview-src/src/text-edit-session.ts`), off unless the App
+turns it on. Protocol 11 adds `textEditing` to `render` and `setTheme`; the App sets it
+from the development switch `Plainsong.development.previewTextEditing`, which has no
+Settings control. With the switch off the page behaves as before.
+
+- **PT6.** `text-edit-guard.ts` names the edited block and the patch skips it. In
+  `test/text-edit-session.test.ts` (the events WebKit sends, in JSDOM) and
+  `PreviewTextEditSessionHostedTests` (typing and composing through the web view's
+  `NSTextInputClient` into the shipped page): a render of the chain's own edits leaves the
+  block, its text node and the caret alone while the chain goes on; any other render ends
+  the session and is shown in full; the session also ends on Escape, when the focus leaves
+  the block, when another block is pressed, and when the switch goes off; no editing
+  attribute outlives it. Still open in PT6: Mermaid, math and highlighted code elsewhere
+  during a session have no test of their own, and a document switch is covered only as
+  "any other render".
+- **PT11.** Only `Text.replaceData` writes to the page, and only inside the edited block.
+  Typing, deletion and paste are cancelled and applied by the script; paste takes the
+  event's plain text and puts lines on one line; a drop, Return, formatting and history
+  input are cancelled and do nothing. The CSP and the remote-image rules are untouched.
+- **A render from inside the write.** The hosted fixture renders as soon as it applies an
+  edit, before the controller sees the write return. Such a render now records the edit
+  and carries its name; before, it ended the session after every keystroke.
+
+Not in this PR: the actual-Zhuyin harness (PT4), which is the next one. The marked text in
+the hosted test comes from `NSTextInputClient` calls, as in the spike.
+
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).
 2. Protocol 10, the Swift fence and the editor write, driven only by tests (PT2, PT3).
 3. The session, input handling and render guard behind an off-by-default development
-   switch (PT6, PT11), with the actual-IME harness (PT4).
+   switch (PT6, PT11), then the actual-IME harness (PT4) as its own PR.
 4. Undo routing and scroll sync (PT5, PT7).
 5. Return, Shift-Return and empty blocks, after their own spike (PT13).
 6. Pointer behavior, accessibility, latency evidence, and the user-facing setting (PT8,

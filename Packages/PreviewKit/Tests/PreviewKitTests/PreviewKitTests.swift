@@ -11,7 +11,7 @@ final class PreviewKitTests: XCTestCase {
     }
 
     func testBridgeProtocolVersionAndMessageOrder() {
-        XCTAssertEqual(PreviewBridge.protocolVersion, 10)
+        XCTAssertEqual(PreviewBridge.protocolVersion, 11)
         XCTAssertEqual(
             BridgeMessageName.allCases.map(\.rawValue),
             [

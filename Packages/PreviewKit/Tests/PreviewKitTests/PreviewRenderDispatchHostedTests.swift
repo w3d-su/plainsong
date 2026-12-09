@@ -51,6 +51,7 @@ final class PreviewRenderDispatchHostedTests: XCTestCase {
         XCTAssertEqual(first.types, [
             "allowRemoteImages": "boolean", "assetRootID": "string", "baseDir": "string",
             "fileKind": "string", "lineBreaks": "string", "renderID": "number", "text": "string",
+            "textEditing": "boolean",
             "theme": "string", "version": "number",
         ])
 

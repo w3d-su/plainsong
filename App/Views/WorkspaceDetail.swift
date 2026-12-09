@@ -205,6 +205,7 @@ private struct PreviewPane: View {
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setLineBreaks(appState.preferences.previewLineBreaks)
+            controller.setTextEditingEnabled(appState.preferences.previewTextEditingEnabled)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
@@ -231,6 +232,7 @@ private struct PreviewPane: View {
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setLineBreaks(appState.preferences.previewLineBreaks)
+            controller.setTextEditingEnabled(appState.preferences.previewTextEditingEnabled)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             await controller.observe(session)
         }

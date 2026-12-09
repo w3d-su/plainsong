@@ -70,6 +70,10 @@ final class PlainsongPreferences: ObservableObject {
     /// How the preview, HTML and PDF export, and Print show a single line break inside a
     /// paragraph (project-reference.md §11). Never changes the source or the editor.
     @Published private(set) var previewLineBreaks: PreviewLineBreaks
+    /// Development switch for editing text in the preview
+    /// (`docs/preview-text-editing-design.md`). It has no Settings control until its gates
+    /// are checked: `defaults write <bundle id> Plainsong.development.previewTextEditing -bool YES`.
+    let previewTextEditingEnabled: Bool
     @Published private(set) var experimentalWYSIWYGEnabled: Bool
     @Published private(set) var assetFolderRelativePath: String
     @Published private(set) var defaultFileExtension: DefaultFileExtension
@@ -125,6 +129,7 @@ final class PlainsongPreferences: ObservableObject {
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
         previewLineBreaks = userDefaults.string(forKey: Keys.previewLineBreaks)
             .flatMap(PreviewLineBreaks.init(rawValue:)) ?? .standard
+        previewTextEditingEnabled = userDefaults.object(forKey: Keys.previewTextEditingEnabled) as? Bool ?? false
         experimentalWYSIWYGEnabled = userDefaults.object(forKey: Keys.experimentalWYSIWYGEnabled) as? Bool ?? false
         assetFolderRelativePath = Self.normalizedAssetFolder(
             userDefaults.string(forKey: Keys.assetFolderRelativePath)
@@ -347,6 +352,7 @@ final class PlainsongPreferences: ObservableObject {
         static let previewTheme = "Plainsong.settings.previewTheme"
         static let allowsRemoteImages = "Plainsong.settings.allowsRemoteImages"
         static let previewLineBreaks = "Plainsong.settings.previewLineBreaks"
+        static let previewTextEditingEnabled = "Plainsong.development.previewTextEditing"
         static let experimentalWYSIWYGEnabled = "Plainsong.settings.experimentalWYSIWYGEnabled"
         static let assetFolderRelativePath = "Plainsong.settings.assetFolderRelativePath"
         static let defaultFileExtension = "Plainsong.settings.defaultFileExtension"
