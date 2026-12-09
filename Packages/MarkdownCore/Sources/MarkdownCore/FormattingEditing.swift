@@ -217,13 +217,15 @@ enum FormattingEditing {
         // followed by text open a fence with that text as its info string that never
         // closes, turning the rest of the document into code. A selection that ends with
         // a line break, as a triple-click selection does, already ends its last line, so
-        // the closing fence starts the next one.
+        // the closing fence starts the next one. That fence still gets a line break of its
+        // own, or a blank line after the selection would become its line break and the
+        // document's final line break would vanish.
         let end = NSMaxRange(selection)
         let endLine = MarkdownTextEditingSupport.line(containing: end, in: text)
         // UTF-16, because `hasSuffix("\n")` compares characters and `\r\n` is one.
         let endsWithLineBreak = selected.utf16.last == 10 || selected.utf16.last == 13
         let before = selection.location > firstLine.range.location ? newline : ""
-        let after = end < endLine.endLocation ? newline : ""
+        let after = endsWithLineBreak || end < endLine.endLocation ? newline : ""
         let replacement = before + opening + selected + (endsWithLineBreak ? "```" : closing) + after
         return MarkdownTextEditingSupport.replacement(
             range: selection,

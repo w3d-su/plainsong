@@ -528,8 +528,9 @@ replacement local to EditorKit.
 Code fence wraps the selection with each fence on a line of its own, or inserts an empty
 block at a bare caret. Text before the selection on its line stays above the opening
 fence, text after it moves below the closing fence, and a selection that ends with a line
-break closes on the next line. The fences use the line's own terminator. Selecting a whole
-block, fences included, unwraps it.
+break closes on the next line. The closing fence always ends with a line break of its own
+there, so a blank line or the document's final line break after the selection stays. The
+fences use the line's own terminator. Selecting a whole block, fences included, unwraps it.
 
 All commands appear in the menu bar (Format menu) — menu first, shortcut second, so they
 are discoverable and scriptable. Format menu actions route through the AppKit responder

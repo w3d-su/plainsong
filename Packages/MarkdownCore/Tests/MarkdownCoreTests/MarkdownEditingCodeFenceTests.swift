@@ -15,8 +15,15 @@ final class MarkdownEditingCodeFenceTests: XCTestCase {
 
     func testCodeFenceCommandClosesOnTheLineAfterASelectionEndingWithALineBreak() {
         assertEdit(.format(.codeFence), from: "[[one\n]]two", to: "```\n[[one\n]]```\ntwo")
-        assertEdit(.format(.codeFence), from: "[[one\n]]\ntwo", to: "```\n[[one\n]]```\ntwo")
         assertEdit(.format(.codeFence), from: "[[one\r\n]]two", to: "```\r\n[[one\r\n]]```\r\ntwo")
+    }
+
+    func testCodeFenceCommandKeepsABlankLineOrFinalLineBreakAfterTheSelection() {
+        assertEdit(.format(.codeFence), from: "[[one\n]]\ntwo", to: "```\n[[one\n]]```\n\ntwo")
+        assertEdit(.format(.codeFence), from: "[[one\n]]", to: "```\n[[one\n]]```\n")
+        assertEdit(.format(.codeFence), from: "zero\n[[one\n]]\n", to: "zero\n```\n[[one\n]]```\n\n")
+        assertEdit(.format(.codeFence), from: "[[one\r\n]]\r\ntwo", to: "```\r\n[[one\r\n]]```\r\n\r\ntwo")
+        assertEdit(.format(.codeFence), from: "[[one\r]]", to: "```\r[[one\r]]```\r")
     }
 
     func testCodeFenceCommandUsesTheDocumentsLineEndings() {
