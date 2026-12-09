@@ -1,4 +1,5 @@
 import type { PreviewFileKind } from "../src/bridge";
+import type { PreviewLineBreaks } from "../src/line-breaks";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 import type { SegmentedRenderer, SegmentLimits } from "../src/segmented-render";
 
@@ -18,8 +19,12 @@ export const coarse: SegmentLimits = {
   retryGrowth: 2,
 };
 
-export async function whole(kind: PreviewFileKind, text: string): Promise<string> {
-  return kind === "md" ? renderMarkdown(text) : renderMdx(text);
+export async function whole(
+  kind: PreviewFileKind,
+  text: string,
+  lineBreaks: PreviewLineBreaks = "standard",
+): Promise<string> {
+  return kind === "md" ? renderMarkdown(text, lineBreaks) : renderMdx(text, lineBreaks);
 }
 
 async function outcome(render: () => Promise<string>): Promise<string> {
@@ -38,7 +43,7 @@ export async function expectEquivalent(
   text: string,
   context: string,
 ): Promise<boolean> {
-  const expected = await outcome(() => whole(kind, text));
+  const expected = await outcome(() => whole(kind, text, renderer.lineBreaks));
   const actual = await outcome(() => renderer.render(text));
   if (actual !== expected) {
     throw new Error(`${context}\n--- document ---\n${JSON.stringify(text)}\n--- whole ---\n${expected}\n--- segmented ---\n${actual}`);

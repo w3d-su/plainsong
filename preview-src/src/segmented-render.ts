@@ -1,6 +1,7 @@
 import type { PreviewFileKind } from "./bridge";
 import { closedFrontmatterEnd } from "./frontmatter";
 import { HeadingSlugAllocator, headingIDPrefix } from "./heading-anchors";
+import type { PreviewLineBreaks } from "./line-breaks";
 import { expandMath, type PreviewMathSlots } from "./math-fragments";
 import {
   type RenderedSegment,
@@ -97,6 +98,8 @@ export class SegmentedRenderer {
   constructor(
     readonly fileKind: PreviewFileKind,
     private readonly limits: SegmentLimits = defaultLimits,
+    /** Part of every cached segment's HTML: a different setting needs a new renderer. */
+    readonly lineBreaks: PreviewLineBreaks = "standard",
   ) {}
 
   /** Equal to the whole render. With `slots`, the bridge receives math markup separately. */
@@ -149,7 +152,7 @@ export class SegmentedRenderer {
     // Stays set when the render throws: a document that does not parse renders whole until
     // it does, instead of parsing as segments and then again as a whole for its error.
     this.wholeNext = "failed";
-    const { html, requiresWhole } = await renderWholeDocument(this.fileKind, text, slots);
+    const { html, requiresWhole } = await renderWholeDocument(this.fileKind, text, slots, this.lineBreaks);
     this.wholeNext = requiresWhole ? "required" : undefined;
     this.requiredCandidates = candidates;
     return { html };
@@ -230,7 +233,7 @@ export class SegmentedRenderer {
     let outcome = this.current[cache].get(text) ?? this.previous[cache].get(text);
     if (outcome === undefined) {
       this.renderedSegmentCount += 1;
-      outcome = renderOutcome(this.fileKind, text, nextSegmentLine);
+      outcome = renderOutcome(this.fileKind, text, nextSegmentLine, this.lineBreaks);
     }
     this.current[cache].set(text, outcome);
     return outcome;
@@ -241,9 +244,10 @@ function renderOutcome(
   fileKind: PreviewFileKind,
   text: string,
   nextSegmentLine: number | undefined,
+  lineBreaks: PreviewLineBreaks,
 ): SegmentOutcome {
   try {
-    return { kind: "rendered", segment: renderSegment(fileKind, text, nextSegmentLine) };
+    return { kind: "rendered", segment: renderSegment(fileKind, text, nextSegmentLine, lineBreaks) };
   } catch (error) {
     if (error instanceof WholeDocumentRequired) return { kind: "whole" };
     if (error instanceof SegmentBoundaryOpen) return { kind: "open", closer: error.closer };
