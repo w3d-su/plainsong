@@ -52,7 +52,7 @@ afterEach(() => {
 async function render(text: string) {
   const payload: RenderPayload = {
     renderID: 1, version: 0, text, fileKind: "md", assetRootID: "root", baseDir: null,
-    theme: "light", allowRemoteImages: false,
+    theme: "light", allowRemoteImages: false, lineBreaks: "standard",
   };
   window.PlainsongBridge.receive({ name: "render", payload });
   await vi.waitFor(() => expect(messages.some((message) => message.name === "renderComplete")).toBe(true));
@@ -156,5 +156,20 @@ describe("preview scroll sync across reflow", () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
     resize(400);
     expect(scrollY).toBe(100 * 30 + 30 - 12);
+  });
+
+  it("reports the first source line when the user scrolls back to the start", async () => {
+    // The first anchor is source line 4, three line heights below the page start.
+    await render(`\n\n\n${paragraphs}`);
+    scrollY = 900;
+    window.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    scrollY = 0;
+    window.dispatchEvent(new Event("scroll"));
+
+    await vi.waitFor(() => {
+      const reported = messages.filter((message) => message.name === "previewScrolled");
+      expect(reported.at(-1)?.payload).toEqual({ topVisibleLine: 1 });
+    });
   });
 });

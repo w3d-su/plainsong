@@ -33,6 +33,15 @@ public enum PreviewFileKind: String, Codable, Sendable {
     }
 }
 
+/// How a single line ending inside a paragraph shows in the preview and its exports
+/// (`project-reference.md` §7.2, §11). The Markdown source is never changed.
+public enum PreviewLineBreaks: String, CaseIterable, Codable, Sendable {
+    /// CommonMark: a soft line break, shown as a space.
+    case standard
+    /// Shown as a line break, as a hard break would be.
+    case preserve
+}
+
 public struct ReadyPayload: Codable, Equatable, Sendable {
     public let protocolVersion: Int
 
@@ -55,6 +64,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
     public let assetRootID: String
     public let theme: String
     public let allowRemoteImages: Bool
+    /// v9.
+    public let lineBreaks: PreviewLineBreaks
     /// v10: the text edit made in the preview whose result `text` is, when it is one. A
     /// render without it carries a change the preview's edits did not make.
     public let textEdit: TextEditReference?
@@ -70,6 +81,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         theme: String,
         allowRemoteImages: Bool,
         assetRootID: String = "",
+        lineBreaks: PreviewLineBreaks = .standard,
         textEdit: TextEditReference? = nil,
         textEditing: Bool = false
     ) {
@@ -81,6 +93,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         self.assetRootID = assetRootID
         self.theme = theme
         self.allowRemoteImages = allowRemoteImages
+        self.lineBreaks = lineBreaks
         self.textEdit = textEdit
         self.textEditing = textEditing
     }
@@ -92,6 +105,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         allowRemoteImages: Bool,
         baseDir: String? = nil,
         assetRootID: String = "",
+        lineBreaks: PreviewLineBreaks = .standard,
         textEdit: TextEditReference? = nil,
         textEditing: Bool = false
     ) {
@@ -104,6 +118,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
             theme: theme,
             allowRemoteImages: allowRemoteImages,
             assetRootID: assetRootID,
+            lineBreaks: lineBreaks,
             textEdit: textEdit,
             textEditing: textEditing
         )
