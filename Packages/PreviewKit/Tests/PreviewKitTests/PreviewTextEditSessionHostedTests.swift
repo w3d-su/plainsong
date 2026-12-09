@@ -51,6 +51,29 @@
             try await fixture.waitForSource("Intro\n\n嗨🎉 **bold** world! x臺北\n\nTail\n")
         }
 
+        /// A heading's `id` changes with its text, and the patch pairs elements by `id`.
+        func testTypingInAHeadingKeepsTheSession() async throws {
+            let fixture = try await Fixture.make(source: "# Title\n\nBody\n")
+            defer { fixture.close() }
+            try await fixture.pressBlock("h1", caretInLastTextNodeAt: 5)
+            fixture.insert("s")
+            try await fixture.waitForSource("# Titles\n\nBody\n")
+            try await fixture.waitForRenderOfCurrentSource()
+            fixture.insert("!")
+            try await fixture.waitForSource("# Titles!\n\nBody\n")
+            try await fixture.waitForRenderOfCurrentSource()
+            let state = try await fixture.string("""
+            (() => {
+              const headings = document.querySelectorAll("#preview-root h1");
+              const heading = headings[0];
+              return [headings.length, heading.getAttribute("contenteditable"), heading.textContent, heading.id,
+                document.activeElement === heading, getSelection().focusOffset].join("|");
+            })()
+            """)
+            XCTAssertEqual(state, "1|plaintext-only|Titles!|plainsong-heading-titles|true|7")
+            XCTAssertEqual(fixture.refused, 0)
+        }
+
         func testARenderOfAnotherChangeEndsTheSession() async throws {
             let fixture = try await Fixture.make(source: Self.source)
             defer { fixture.close() }

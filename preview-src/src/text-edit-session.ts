@@ -4,7 +4,7 @@
 // follows leaves the block alone.
 
 import type { PreviewFileKind, RenderPayload, TextEditedPayload } from "./bridge";
-import { type BlockKey, blockKey, domOwnTextPieces, editableBlockFor } from "./text-edit-dom";
+import { type BlockKey, blockForKey, blockKey, domOwnTextPieces, editableBlockFor } from "./text-edit-dom";
 import { textEditGuard } from "./text-edit-guard";
 import { type BlockTextModel, commonPrefix, commonSuffix, modelForBlock, planTextEdit } from "./text-edit-plan";
 import { type SourceRegion, scopeForBlock } from "./text-edit-source";
@@ -72,6 +72,8 @@ const insertions = new Set(["insertText", "insertReplacementText", "insertFromPa
 const deletions = /^delete(Content|Word|SoftLine|HardLine|EntireSoftLine|ByCut)/;
 // A composition's own input, which WebKit applies whatever the page does.
 const compositionInputs = new Set(["insertCompositionText", "deleteCompositionText", "insertFromComposition", "deleteByComposition"]);
+/** The `id` the edited block and its rendered element share during a patch. */
+const pairingID = "plainsong-text-edit-block";
 
 export class TextEditSession {
   private enabled = false;
@@ -111,11 +113,42 @@ export class TextEditSession {
     if (!enabled) this.end();
   }
 
-  /** Before a render is patched. A render of the chain's own edits keeps the session, and
+  /** A render of an edit the page has since built on. The page already shows more than
+   * it, and the render of the chain's last edit follows, so it is not shown: patching it
+   * would take other blocks back to an earlier text. */
+  isSuperseded(payload: RenderPayload): boolean {
+    const chain = this.chain;
+    const name = payload.textEdit;
+    return !!chain && !!name && payload.fileKind === this.fileKind
+      && name.renderID === chain.renderID && name.sequence < chain.posted;
+  }
+
+  /** Before a render is patched. A render of the chain's last edit keeps the session, and
    * the patch skips its block. Any other render ends the session first. */
   willRender(payload: RenderPayload): void {
     this.rendersOwnEdit = this.isOwn(payload);
     if (!this.rendersOwnEdit) this.end();
+  }
+
+  /**
+   * Before `next`, the render or the changed part of it, is patched into the page. The
+   * patch pairs elements by `id` before position, and a heading's `id` changes with its
+   * text, so the edited block and the element the render has for it get one `id`. The
+   * block also takes that element's attributes, which the patch does not give it.
+   */
+  willPatch(next: Element): void {
+    const active = this.active;
+    const rendered = active && blockForKey(next, active.model.key);
+    if (!active || !rendered) return;
+    const block = active.block;
+    for (const name of block.getAttributeNames()) {
+      if (name !== "contenteditable" && !rendered.hasAttribute(name)) block.removeAttribute(name);
+    }
+    for (const name of rendered.getAttributeNames()) block.setAttribute(name, rendered.getAttribute(name) ?? "");
+    if (!rendered.id) {
+      rendered.id = pairingID;
+      block.id = pairingID;
+    }
   }
 
   /** After the render is patched. A render that was not the chain's starts a new chain. */
@@ -123,11 +156,12 @@ export class TextEditSession {
     this.rendered = payload.text;
     const sequence = this.rendersOwnEdit ? payload.textEdit?.sequence ?? 0 : Number.POSITIVE_INFINITY;
     this.unrendered = this.unrendered.filter((edit) => edit.sequence > sequence);
-    if (this.rendersOwnEdit) {
-      // The segment patch replaces an element whose tag changed, and the block with it.
-      if (this.active && !this.host.root.contains(this.active.block)) this.end();
-      return;
-    }
+    const active = this.active;
+    if (active?.block.id === pairingID) active.block.removeAttribute("id");
+    // The patch replaced the block after all (the segment patch replaces an element whose
+    // tag changed, and the block with it): there is nothing left to edit.
+    if (active && !this.host.root.contains(active.block)) this.end();
+    if (this.rendersOwnEdit) return;
     this.chain = { renderID: payload.renderID, version: payload.version, posted: 0 };
     this.shadow = payload.text;
     this.fileKind = payload.fileKind;
