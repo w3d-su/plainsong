@@ -75,6 +75,8 @@ public final class PreviewController: NSObject, ObservableObject {
     var pendingExportRender: PendingExportRender?
     private(set) var theme = "system"
     private(set) var allowRemoteImages = false
+    /// Read when a render is sent (`setLineBreaks(_:)`).
+    private(set) var lineBreaks = PreviewLineBreaks.standard
     /// Whether the page may edit text. Off until the App turns it on, and never on in an
     /// export controller or on iOS, which do not call `setTextEditingEnabled`.
     private(set) var allowsTextEditing = false
@@ -523,6 +525,13 @@ public extension PreviewController {
         guard enforced != self.allowRemoteImages else { return }
         self.allowRemoteImages = enforced
         sendPreviewSettings()
+    }
+
+    /// Applies from the next render. Unlike the theme, the setting changes the rendered HTML,
+    /// so the owner renders the shown document again after a change, and an export controller
+    /// sets it before its only render.
+    func setLineBreaks(_ lineBreaks: PreviewLineBreaks) {
+        self.lineBreaks = lineBreaks
     }
 
     func setWorkspaceAssetRoot(_ rootURL: URL?) {

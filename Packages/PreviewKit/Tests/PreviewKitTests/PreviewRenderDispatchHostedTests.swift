@@ -19,6 +19,7 @@ final class PreviewRenderDispatchHostedTests: XCTestCase {
         let text = "# Title \"quoted\" \\ back`tick` </script> \u{2028}\u{2029} \u{0} 🎉 漢字\n"
         controller.setWorkspaceAssetRoot(directory)
         controller.setTheme("dark")
+        controller.setLineBreaks(.preserve)
         let withBaseDir = controller.renderForTesting(DocumentTextChange(
             text: text,
             version: 7,
@@ -43,12 +44,14 @@ final class PreviewRenderDispatchHostedTests: XCTestCase {
             baseDir: "content",
             theme: "dark",
             allowRemoteImages: false,
-            assetRootID: first.assetRootID
+            assetRootID: first.assetRootID,
+            lineBreaks: .preserve
         )))
         XCTAssertFalse(first.assetRootID.isEmpty)
         XCTAssertEqual(first.types, [
             "allowRemoteImages": "boolean", "assetRootID": "string", "baseDir": "string",
-            "fileKind": "string", "renderID": "number", "text": "string", "textEditing": "boolean",
+            "fileKind": "string", "lineBreaks": "string", "renderID": "number", "text": "string",
+            "textEditing": "boolean",
             "theme": "string", "version": "number",
         ])
 
