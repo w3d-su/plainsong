@@ -539,6 +539,32 @@ the hosted test comes from `NSTextInputClient` calls, as in the spike.
   for in the preview takes the token too (it does not yet: a viewport change the undo
   causes in the editor is sent to the preview as any other is).
 
+### PT4 record — 2026-12-06 (the harness; the gate is open)
+
+`PreviewTextEditActualIMETests` is the opt-in harness: it selects the enabled Zhuyin input
+source, types `w 9 6` (ㄊㄞˊ) and commits with space and Return, by key events posted to
+the test process, as `WYSIWYGActualIMEEventGateTests` does for the editor. It runs five
+caret positions (the end, the start and the middle of a block, the end of bold text, just
+after bold text), submits a render in the middle of each composition, and requires that
+no source edit is made while text is marked, that the commit is exactly one edit of one
+character with no line ending, and that the block is still the one being edited.
+
+**It has not run.** The shell this was written in has no Accessibility event-posting
+access, and asking for it opens a system prompt, so only the skip path is tested. The
+owner runs it:
+
+    cd Packages/PreviewKit
+    PLAINSONG_RUN_ACTUAL_IME=1 swift test --filter PreviewTextEditActualIMETests
+
+It takes the keyboard focus for about half a minute. A first run is expected to need
+adjusting: where WebKit puts the caret beside formatting, and how many keys the candidate
+window takes, are known only from a run. The candidate window's position is checked by eye.
+
+Found while writing it: between the end of a composition and the reading of its result,
+input that is not part of a composition (a Return, a key) was let through to WebKit. It
+is not now: such input reads the ended composition first, and is then handled as at any
+other time.
+
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).
