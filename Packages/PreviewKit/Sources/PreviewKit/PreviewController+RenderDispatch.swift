@@ -2,8 +2,8 @@ import Foundation
 import MarkdownCore
 @preconcurrency import WebKit
 
-/// One render waiting to be sent. Theme and remote-image policy are read when it is sent,
-/// so a `setTheme` that arrives while it waits is not undone by an older payload.
+/// One render waiting to be sent. Theme, remote-image policy and line breaks are read when it
+/// is sent, so a setting that changes while it waits is not undone by an older payload.
 struct PreviewRenderRequest {
     let change: DocumentTextChange
     let renderID: Int
@@ -39,13 +39,15 @@ struct PreviewRenderSubmission {
         let fileURL: URL?
         let documentIdentifier: String?
         let workspaceAssetRootURL: URL?
-        let theme: String
-        let allowRemoteImages: Bool
+        /// The settings a render reads when it is sent, which may be later than its submission.
+        var theme: String
+        var allowRemoteImages: Bool
+        var lineBreaks: PreviewLineBreaks
     }
 
     weak var session: DocumentSession?
     let renderID: Int
-    let key: Key
+    var key: Key
 }
 
 extension PreviewController {
@@ -71,7 +73,8 @@ extension PreviewController {
                 ?? change.fileURL?.standardizedFileURL.absoluteString,
             workspaceAssetRootURL: workspaceAssetRootURL,
             theme: theme,
-            allowRemoteImages: allowRemoteImages
+            allowRemoteImages: allowRemoteImages,
+            lineBreaks: lineBreaks
         )
     }
 
@@ -93,6 +96,7 @@ extension PreviewController {
         renderDispatch.lastSent = request
         renderDispatch.inFlightSentUptime = renderTimingObserver.map { _ in ProcessInfo.processInfo.systemUptime }
         startRenderWatchdog(for: request.renderID)
+        recordSentSettings(for: request.renderID)
 
         let payload = RenderPayload(
             change: request.change,
@@ -101,6 +105,7 @@ extension PreviewController {
             allowRemoteImages: allowRemoteImages,
             baseDir: request.baseDir,
             assetRootID: request.assetRootID,
+            lineBreaks: lineBreaks,
             textEdit: request.textEdit
         )
         let renderID = request.renderID
@@ -144,6 +149,16 @@ extension PreviewController {
         let pending = keepingPending ? renderDispatch.pending : nil
         renderDispatch = PreviewRenderDispatch(pending: pending)
         lastSubmittedRender = nil
+    }
+
+    /// A pending render reads the settings when it is sent. Line breaks change the rendered
+    /// HTML and send no message of their own, so a submission still holding the values from
+    /// when it was queued would match a later render for settings the DOM no longer shows.
+    private func recordSentSettings(for renderID: Int) {
+        guard lastSubmittedRender?.renderID == renderID else { return }
+        lastSubmittedRender?.key.theme = theme
+        lastSubmittedRender?.key.allowRemoteImages = allowRemoteImages
+        lastSubmittedRender?.key.lineBreaks = lineBreaks
     }
 
     /// JavaScript never saw the render, so no `renderComplete` will come and the DOM does
@@ -197,6 +212,7 @@ extension PreviewController {
             "assetRootID": payload.assetRootID,
             "theme": payload.theme,
             "allowRemoteImages": payload.allowRemoteImages,
+            "lineBreaks": payload.lineBreaks.rawValue,
         ]
         if let baseDir = payload.baseDir {
             body["baseDir"] = baseDir

@@ -1,3 +1,5 @@
+import type { PreviewLineBreaks } from "./line-breaks";
+
 export const PROTOCOL_VERSION = 10;
 
 export const MESSAGE_NAMES = [
@@ -33,6 +35,8 @@ export interface RenderPayload {
   assetRootID: string;
   theme: string;
   allowRemoteImages: boolean;
+  // v9: how a single line ending inside a paragraph shows (`line-breaks.ts`).
+  lineBreaks: PreviewLineBreaks;
   // v10: the text edit made in the preview whose result `text` is, when it is one. A render
   // without it carries a change the preview's edits did not make.
   textEdit?: TextEditReference | null;
