@@ -2,7 +2,11 @@
 set -eu
 evidence=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 repo=$(git -C "$evidence" rev-parse --show-toplevel)
-pin=2c421fec9564edc4613262b1402351709e638080
+case ${1:-original} in
+    original) pin=2c421fec9564edc4613262b1402351709e638080; baseline=9dccfe2be6b8d171ec53abae734432dde6fdcd16 ;;
+    main) pin=c7190300d5956f7668ce1a39a5798f2045f3da47; baseline=f73b4997aa057ebdbd01419e914b8327937e1da5 ;;
+    *) echo 'Use original (before #351) or main (after #351)' >&2; exit 2 ;;
+esac
 core=Packages/MarkdownCore/Sources
 file="$core/MarkdownCore/ExactSourceReconciliation.swift"
 work=$(mktemp -d "${TMPDIR:-/tmp}/plainsong-reconcile-replay.XXXXXX")
@@ -12,9 +16,9 @@ git -C "$repo" archive -o "$work/input.tar" "$pin" "$file" "$core/MarkdownCore/E
 for arm in base candidate; do
     mkdir "$arm"
     tar -xf input.tar -C "$arm"
-    expected=9dccfe2be6b8d171ec53abae734432dde6fdcd16
+    expected=$baseline
     if [ "$arm" = candidate ]; then
-        expected=f73b4997aa057ebdbd01419e914b8327937e1da5
+        expected=dfda2aedf12fcb08d4af00768562bc5b3e3e101c
         if git -C "$repo" cat-file -e "$expected^{blob}" 2>/dev/null; then
             git -C "$repo" cat-file blob "$expected" > "$arm/$file"
         else
@@ -25,11 +29,14 @@ for arm in base candidate; do
 done
 xcrun clang -O2 -I "base/$core/SourceTextBuffers/include" -c "base/$core/SourceTextBuffers/SourceTextBuffers.c" -o buffers.o
 python3 -B "$evidence/triples.py" > triples.tsv
+python3 -B "$evidence/alignment_oracle.py" > medium.tsv
 for arm in base candidate; do
     swiftc -O -whole-module-optimization -module-cache-path "$work/modules" -I "$arm/$core/SourceTextBuffers/include" \
-        "$arm/$core/MarkdownCore/ExactSourceText.swift" "$arm/$file" "$evidence/probe.swift" buffers.o -o "$arm-probe"
+        "$arm/$core/MarkdownCore/ExactSourceText.swift" "$arm/$file" "$evidence/probe.swift" "$evidence/Stress.swift" \
+        buffers.o -o "$arm-probe"
     "./$arm-probe" audit > "$arm-audit.tsv"
     "./$arm-probe" triples < triples.tsv
+    "./$arm-probe" triples < medium.tsv
     "./$arm-probe" budget > "$arm-budget.tsv"
 done
 cmp base-audit.tsv candidate-audit.tsv
@@ -40,3 +47,10 @@ for round in 1-base 2-candidate 3-candidate 4-base 5-candidate 6-base 7-base 8-c
     "./${round#*-}-probe" > "measured-$round.tsv"
 done
 python3 -B "$evidence/summarize.py"
+printf 'round\tbuild\tedit\tsample\taccepted\telapsed_ns\n' > stress.tsv
+for round in 1-base 2-candidate 3-candidate 4-base; do
+    arm=${round#*-}
+    "./$arm-probe" stress > "stress-$round.tsv"
+    awk -v round="${round%%-*}" -v arm="$arm" 'BEGIN {FS=OFS="\t"} NF==4 {print round,arm,$1,$2,$3,$4; count++}
+        END {exit count != 36}' "stress-$round.tsv" >> stress.tsv
+done
