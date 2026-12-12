@@ -127,6 +127,8 @@
         /// Types ㄊㄞˊ, with the held render sent in the middle, and commits it. False, with the
         /// failure recorded, when the input method did not compose it.
         private func compose(_ scenario: Scenario, on stage: Stage) async throws -> Bool {
+            // Windows that open or move from here on are the input method's.
+            let shown = stage.windows()
             // w, 9, 6 spell ㄊㄞˊ.
             for (index, key) in ([(13, "w"), (25, "9"), (22, "6")] as [(CGKeyCode, String)]).enumerated() {
                 stage.press(key.0)
@@ -156,7 +158,6 @@
             }
             // Space and Return choose the candidate and commit it, a key at a time until the
             // composition ends: a Return after that is one of its own, which splits the block.
-            let shown = Stage.foreignWindows()
             for keyCode in [49, 36, 36] as [CGKeyCode] {
                 stage.press(keyCode)
                 if keyCode == 49 {
@@ -176,20 +177,23 @@
             return false
         }
 
-        /// The windows other processes opened at the space, which opens the candidate window, are
-        /// to leave the marked text in view.
+        /// The windows that opened or moved during the composition, the candidate window among
+        /// them once the space has opened it, are to leave the marked text in view.
         private func checkCandidateWindow(
             _ scenario: Scenario,
             on stage: Stage,
-            besides shown: [Int: Stage.ForeignWindow]
+            besides shown: [Int: Stage.ScreenWindow]
         ) async {
-            let opened = Stage.foreignWindows().filter { shown[$0.key] == nil }.values
+            let opened = stage.windows().filter { shown[$0.key] != $0.value }.values
             guard let text = await stage.markedTextBounds() else {
                 XCTFail("\(scenario.name): WebKit gave no rect for the marked text")
                 return
             }
-            let windows = opened.map { "\($0.owner) \($0.bounds)" }
-            stage.notes.append("marked text \(text); opened at the space: \(windows.isEmpty ? ["none"] : windows)")
+            let windows = opened.map { "\($0.owner) layer \($0.layer) \($0.bounds)" }
+            stage.notes.append(
+                "marked text \(text); opened or moved by the space: "
+                    + (windows.isEmpty ? "none found, so the candidate window is checked by eye only" : "\(windows)")
+            )
             for window in opened where window.bounds.intersects(text) {
                 XCTFail("\(scenario.name): \(window.owner)'s window \(window.bounds) covers the marked text \(text)")
             }

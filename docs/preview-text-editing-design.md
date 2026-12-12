@@ -772,9 +772,13 @@ WebKit's rect for the marked text is right: measured from the page (`markedRange
 `firstRectForCharacterRange` through WKWebView's asynchronous text input calls), it is within
 a point of where `ㄊㄞ` is drawn. The harness window was at the bottom left of the screen.
 The text sat about 300 points above the Dock, and the input method seems to have moved its
-window up into the text for want of room below. The window is now high on the screen. At the
-space, the harness records the windows other processes open and where WebKit puts the marked
-text, and it fails if one covers the text. The owner runs it again and looks.
+window up into the text for want of room below. The window is now high on the screen. The harness
+records where WebKit puts the marked text at the space, along with every window that opened or
+moved since the composition began, of any process but the stage's own window. It fails if one
+of them covers the text, and when it finds none it says so: the window is then checked by eye only.
+
+A fourth run (`efb20d60`) passed again. It looked only at windows of other processes that opened
+at the space, found none, and so checked nothing; the measurement above replaces it.
 
 ### PT13 record, part 2 — 2026-12-12 (the page's side)
 

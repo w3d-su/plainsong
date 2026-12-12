@@ -140,31 +140,32 @@
             return try XCTUnwrap(value as? String, script)
         }
 
-        struct ForeignWindow {
+        struct ScreenWindow: Equatable {
             let owner: String
+            let layer: Int
             /// With its origin at the top left of the main display.
             let bounds: CGRect
         }
 
-        /// The windows on screen of other processes, by window number: the input method's
-        /// candidate window is one.
-        static func foreignWindows() -> [Int: ForeignWindow] {
+        /// The windows on screen, by window number, other than the stage's: the input method's
+        /// candidate window is one, whichever process it belongs to.
+        func windows() -> [Int: ScreenWindow] {
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-            let processID = Int(ProcessInfo.processInfo.processIdentifier)
-            var windows: [Int: ForeignWindow] = [:]
+            var windows: [Int: ScreenWindow] = [:]
             for info in list {
-                guard let number = info[kCGWindowNumber as String] as? Int,
-                      let owner = info[kCGWindowOwnerPID as String] as? Int, owner != processID,
+                guard let number = info[kCGWindowNumber as String] as? Int, number != window.windowNumber,
                       let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                       let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
                 else { continue }
-                let name = info[kCGWindowOwnerName as String] as? String ?? "\(owner)"
-                windows[number] = ForeignWindow(owner: name, bounds: rect)
+                let owner = info[kCGWindowOwnerName as String] as? String
+                    ?? "\(info[kCGWindowOwnerPID as String] as? Int ?? 0)"
+                let layer = info[kCGWindowLayer as String] as? Int ?? 0
+                windows[number] = ScreenWindow(owner: owner, layer: layer, bounds: rect)
             }
             return windows
         }
 
-        /// Where WebKit says the marked text is, in the coordinates of `foreignWindows()`. The
+        /// Where WebKit says the marked text is, in the coordinates of `windows()`. The
         /// input method places the candidate window from it; WKWebView answers through the
         /// asynchronous text input calls, and not the synchronous `NSTextInputClient` ones.
         func markedTextBounds() async -> CGRect? {
