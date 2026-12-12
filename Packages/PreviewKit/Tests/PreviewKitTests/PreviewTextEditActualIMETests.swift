@@ -156,8 +156,12 @@
             }
             // Space and Return choose the candidate and commit it, a key at a time until the
             // composition ends: a Return after that is one of its own, which splits the block.
+            let shown = Stage.foreignWindows()
             for keyCode in [49, 36, 36] as [CGKeyCode] {
                 stage.press(keyCode)
+                if keyCode == 49 {
+                    await checkCandidateWindow(scenario, on: stage, besides: shown)
+                }
                 let ended = { (events: [String]) in events.contains { $0.hasPrefix("compositionend") } }
                 if try await ended(stage.composition(seconds: 1.5, until: ended)) {
                     guard try await stage.settle(until: { stage.session.text != scenario.typed }) else {
@@ -172,6 +176,25 @@
             return false
         }
 
+        /// The windows other processes opened at the space, which opens the candidate window, are
+        /// to leave the marked text in view.
+        private func checkCandidateWindow(
+            _ scenario: Scenario,
+            on stage: Stage,
+            besides shown: [Int: Stage.ForeignWindow]
+        ) async {
+            let opened = Stage.foreignWindows().filter { shown[$0.key] == nil }.values
+            guard let text = await stage.markedTextBounds() else {
+                XCTFail("\(scenario.name): WebKit gave no rect for the marked text")
+                return
+            }
+            let windows = opened.map { "\($0.owner) \($0.bounds)" }
+            stage.notes.append("marked text \(text); opened at the space: \(windows.isEmpty ? ["none"] : windows)")
+            for window in opened where window.bounds.intersects(text) {
+                XCTFail("\(scenario.name): \(window.owner)'s window \(window.bounds) covers the marked text \(text)")
+            }
+        }
+
         private func report(_ scenario: Scenario, on stage: Stage) async throws {
             let composition = try await stage.string("window.__composition.join(' ')")
             let input = try await stage.string("window.__input.join(' ')")
@@ -182,6 +205,9 @@
             print("\(label): \(composition)")
             print("\(label) input: \(input)")
             print("\(label) edits: \(edits) source: \(Self.visible(stage.session.text))")
+            for note in stage.notes {
+                print("\(label) \(note)")
+            }
         }
 
         private func expectCommitted(_ scenario: Scenario, on stage: Stage) async throws {

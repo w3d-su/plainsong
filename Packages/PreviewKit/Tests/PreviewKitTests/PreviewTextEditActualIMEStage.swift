@@ -15,6 +15,8 @@
         let session: DocumentSession
         let source: String
         private(set) var edits: [PreviewTextEdit] = []
+        /// What the scenario measured, for its report.
+        var notes: [String] = []
         /// Whether the render of an edit waits for `releaseRender()`.
         var holdsRenders = false
         private var heldRender = false
@@ -30,9 +32,13 @@
         }
 
         static func make(source: String) async throws -> PreviewTextEditActualIMEStage {
+            // High on the screen, so that the candidate window has room below the text: the
+            // first window, at the bottom left, left it none above the Dock.
+            let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let contentRect = NSRect(x: visible.minX + 80, y: visible.maxY - 480, width: 640, height: 360)
             let controller = try PreviewController(previewIndexURL: PreviewBundleFixture.indexURL())
             let window = NSWindow(
-                contentRect: NSRect(x: 80, y: 80, width: 640, height: 360),
+                contentRect: contentRect,
                 styleMask: [.titled],
                 backing: .buffered,
                 defer: false
@@ -93,6 +99,7 @@
             })()
             """)
             edits.removeAll()
+            notes.removeAll()
             holdsRenders = false
             heldRender = false
             if session.text != source {
@@ -131,6 +138,56 @@
         func string(_ script: String) async throws -> String {
             let value = try await PreviewHostedTestWait.javascript(script, in: controller.webView)
             return try XCTUnwrap(value as? String, script)
+        }
+
+        struct ForeignWindow {
+            let owner: String
+            /// With its origin at the top left of the main display.
+            let bounds: CGRect
+        }
+
+        /// The windows on screen of other processes, by window number: the input method's
+        /// candidate window is one.
+        static func foreignWindows() -> [Int: ForeignWindow] {
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            let processID = Int(ProcessInfo.processInfo.processIdentifier)
+            var windows: [Int: ForeignWindow] = [:]
+            for info in list {
+                guard let number = info[kCGWindowNumber as String] as? Int,
+                      let owner = info[kCGWindowOwnerPID as String] as? Int, owner != processID,
+                      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+                else { continue }
+                let name = info[kCGWindowOwnerName as String] as? String ?? "\(owner)"
+                windows[number] = ForeignWindow(owner: name, bounds: rect)
+            }
+            return windows
+        }
+
+        /// Where WebKit says the marked text is, in the coordinates of `foreignWindows()`. The
+        /// input method places the candidate window from it; WKWebView answers through the
+        /// asynchronous text input calls, and not the synchronous `NSTextInputClient` ones.
+        func markedTextBounds() async -> CGRect? {
+            typealias RangeCall = @convention(c) (AnyObject, Selector, @escaping @convention(block) (NSRange) -> Void)
+                -> Void
+            typealias RectCall = @convention(c) (
+                AnyObject, Selector, NSRange, @escaping @convention(block) (NSRect, NSRange) -> Void
+            ) -> Void
+            let webView = controller.webView
+            let rangeSelector = NSSelectorFromString("markedRangeWithCompletionHandler:")
+            let rectSelector = NSSelectorFromString("firstRectForCharacterRange:completionHandler:")
+            guard webView.responds(to: rangeSelector), webView.responds(to: rectSelector) else { return nil }
+            let rangeCall = unsafeBitCast(webView.method(for: rangeSelector), to: RangeCall.self)
+            let range = await withCheckedContinuation { continuation in
+                rangeCall(webView, rangeSelector) { continuation.resume(returning: $0) }
+            }
+            guard range.location != NSNotFound else { return nil }
+            let rectCall = unsafeBitCast(webView.method(for: rectSelector), to: RectCall.self)
+            let rect = await withCheckedContinuation { continuation in
+                rectCall(webView, rectSelector, range) { rect, _ in continuation.resume(returning: rect) }
+            }
+            let height = NSScreen.screens.first?.frame.height ?? 0
+            return CGRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
         }
 
         /// Sends the render held back since the last edit; false when none was.

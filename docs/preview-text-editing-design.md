@@ -753,8 +753,28 @@ What it showed, and what changed:
   session, the focus and the caret through it.
 
 The harness prints the composition, key and input events, the edits and the source, with
-no-break spaces and other invisible characters spelled out. The gate is still open: the owner
-runs it again.
+no-break spaces and other invisible characters spelled out.
+
+**Second and third runs — 2026-12-12, on `1ca675cd`: passed in all five scenarios, both
+times with the same output.** In each, the edits are the typed `x` and one `台`, and the
+source holds no no-break space.
+
+- *Marked text.* The marked text went `ㄊ`, `ㄊㄞ`, `台`, and it never reached the source.
+- *The held render.* It arrived after the second key and left the composition alone.
+- *The commit.* It took space (the candidate window), Return (the choice) and a second Return.
+  That last Return's `keydown` reaches the page after `compositionend` and is not marked as
+  composing; the page writes no line ending for it.
+- *Just after bold text.* WebKit put the character in the bold text (`**bold台**`), one of
+  the two sides the scenario allows.
+
+*The candidate window.* The owner saw it above the text, covering about half of it.
+WebKit's rect for the marked text is right: measured from the page (`markedRange`, then
+`firstRectForCharacterRange` through WKWebView's asynchronous text input calls), it is within
+a point of where `ㄊㄞ` is drawn. The harness window was at the bottom left of the screen.
+The text sat about 300 points above the Dock, and the input method seems to have moved its
+window up into the text for want of room below. The window is now high on the screen. At the
+space, the harness records the windows other processes open and where WebKit puts the marked
+text, and it fails if one covers the text. The owner runs it again and looks.
 
 ### PT13 record, part 2 — 2026-12-12 (the page's side)
 
