@@ -3,6 +3,25 @@ import XCTest
 
 /// Line endings inside inline syntax are not converted; the ones next to it are.
 final class LineBreakConversionInlineTests: XCTestCase {
+    func testInnerLinksDeactivateEnclosingLinksButImagesDoNot() {
+        let nested = doc("[outer *start [inner](/v)](/u)", "end*")
+        XCTAssertEqual(lineBreakResult(.softToParagraphs, nested), nested)
+        let image = "[outer *start ![inner](/v)](/u)"
+        XCTAssertEqual(lineBreakResult(.softToParagraphs, doc(image, "end*")), doc(image, "", "end*"))
+        assertUntouched("invalid outer destination", doc("[outer [inner](/v)](foo`a", "b`)"))
+    }
+
+    func testLiteralURLDelimitersDoNotHideCodeOrMath() {
+        for url in ["https://example.com/", "WWW.example.org/"] {
+            for delimiter in ["`", "$"] {
+                assertUntouched(
+                    url,
+                    doc("see " + url + delimiter + "path", "text " + delimiter + "code", "more" + delimiter)
+                )
+            }
+        }
+    }
+
     func testCodeSpansAndMathAreProtected() {
         assertConversions(.softToHard, [
             LineBreakCase(name: "code span", source: doc("a `b", "c` d", "e"), expected: doc("a `b", #"c` d\"#, "e")),

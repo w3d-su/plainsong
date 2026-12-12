@@ -4,6 +4,25 @@ import XCTest
 /// Paragraphs in block quotes and list items: their prefixes, lazy continuation lines,
 /// and the blocks a new paragraph line would otherwise start.
 final class LineBreakConversionContainerTests: XCTestCase {
+    func testTaskMarkerLineBelongsToTheListItem() {
+        for marker in ["- [x]", "- [ ]", "- [X] ", "1. [\t]", "> - [x]"] {
+            let prefix = marker.hasPrefix(">") ? ">   " : "   "
+            assertUntouched(marker, doc(marker, prefix + "finish"))
+        }
+        assertUntouched("removing the slash would create a task", doc(#"- [x]\"#, "  text"))
+        XCTAssertEqual(
+            lineBreakResult(.softToHard, doc("- [x]", "  finish", "  today")),
+            doc("- [x]", #"  finish\"#, "  today")
+        )
+        for line in ["[x]", "- [x] finish", "  [x]"] {
+            let start = line == "  [x]" ? "- previous\n\n" : ""
+            XCTAssertEqual(
+                lineBreakResult(.softToHard, doc(start + line, "  today")),
+                doc(start + line + "\\", "  today")
+            )
+        }
+    }
+
     func testSoftToHardInContainers() {
         assertConversions(.softToHard, [
             LineBreakCase(name: "block quote", source: doc("> a", "> b"), expected: doc(#"> a\"#, "> b")),

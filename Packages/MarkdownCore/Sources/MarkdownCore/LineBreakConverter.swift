@@ -60,6 +60,12 @@ private struct LineBreakPlanner {
             isInScope(paragraph.lines[index]) && appliesTo(kind(of: paragraph.lines[index]))
         }
         guard !candidates.isEmpty else { return }
+        if paragraph.lines.contains(where: hasAmbiguousLiteralAutolink) {
+            skipped.append(contentsOf: candidates.map {
+                LineBreakConversionSkip(location: paragraph.lines[$0].end, reason: .inlineSyntax)
+            })
+            return
+        }
         let inline = MarkdownInlineLineEndings(
             paragraph: paragraph,
             units: units,
@@ -78,6 +84,10 @@ private struct LineBreakPlanner {
         }
         for index in candidates {
             let line = paragraph.lines[index]
+            if index == 0, case .listItem = paragraph.containers.last, isStandaloneTaskMarker(line) {
+                skip(line, .blockStructure)
+                continue
+            }
             if inline.isProtected[index] || inline.isInsideSpan[index] || autolinkFollows[index] {
                 skip(line, .inlineSyntax)
                 continue
@@ -145,12 +155,18 @@ private struct LineBreakPlanner {
     /// Removing a backslash can expose a second hard break made of spaces.
     /// Keep a single space where an odd run of backslashes would otherwise be exposed.
     private func softEndingStart(before end: Int, lineStart: Int) -> Int {
+        guard let start = hardSpacesStart(before: end, lineStart: lineStart) else { return end }
+        return start + trailingBackslashCount(endingAt: start, lineStart: lineStart) % 2
+    }
+
+    /// A single tab anywhere in the trailing whitespace makes the break soft.
+    private func hardSpacesStart(before end: Int, lineStart: Int) -> Int? {
         var start = end
         while start > lineStart, units[start - 1] == MarkdownUnit.space {
             start -= 1
         }
-        guard end - start >= 2 else { return end }
-        return start + trailingBackslashCount(endingAt: start, lineStart: lineStart) % 2
+        guard end - start >= 2, start == lineStart || units[start - 1] != MarkdownUnit.tab else { return nil }
+        return start
     }
 
     private mutating func removeEnding(from start: Int, to end: Int) {
@@ -206,12 +222,14 @@ private struct LineBreakPlanner {
             ))
         }
     }
+}
 
-    // MARK: - Line breaks
+// MARK: - Line break and syntax checks
 
+extension LineBreakPlanner {
     private func kind(of line: MarkdownParagraphLine) -> MarkdownLineBreakKind {
-        if line.end > line.contentStart, units[line.end - 1] == MarkdownUnit.space {
-            return line.end - line.contentStart >= 2 && units[line.end - 2] == MarkdownUnit.space ? .spaces : .soft
+        if hardSpacesStart(before: line.end, lineStart: line.contentStart) != nil {
+            return .spaces
         }
         if trailingBackslashCount(endingAt: line.end, lineStart: line.contentStart) % 2 == 1 {
             return .backslash
@@ -296,6 +314,37 @@ private struct LineBreakPlanner {
     }
 
     private static let wwwPrefix = Array("www.".utf16)
+
+    /// GFM can consume code or math delimiters as part of a URL. Pairing one
+    /// with a later opener would corrupt the rest of this paragraph's scan.
+    private func hasAmbiguousLiteralAutolink(_ line: MarkdownParagraphLine) -> Bool {
+        var start = line.contentStart
+        for index in start ..< line.end {
+            let unit = units[index]
+            if MarkdownUnit.isSpaceOrTab(unit) {
+                start = index + 1
+            } else if unit == MarkdownUnit.backtick || unit == MarkdownUnit.dollar {
+                if containsLiteralAutolink(from: start, to: index) { return true }
+                start = index + 1
+            }
+        }
+        return false
+    }
+
+    /// GFM consumes the line ending after a bare task marker. Also avoid
+    /// creating a task by removing the backslash immediately after a marker.
+    private func isStandaloneTaskMarker(_ line: MarkdownParagraphLine) -> Bool {
+        let start = line.contentStart
+        guard line.end - start >= 3, units[start] == MarkdownUnit.openBracket,
+              units[start + 2] == MarkdownUnit.closeBracket,
+              MarkdownUnit.isSpaceOrTab(units[start + 1]) || MarkdownUnit.lowercased(units[start + 1]) == 0x78
+        else { return false }
+        // A later paragraph in the same item has indentation but no list marker.
+        guard let marker = units[line.start ..< start].last(where: { !MarkdownUnit.isSpaceOrTab($0) }),
+              marker != MarkdownUnit.greaterThan else { return false }
+        let end = units[line.end - 1] == MarkdownUnit.backslash ? line.end - 1 : line.end
+        return units[(start + 3) ..< end].allSatisfy(MarkdownUnit.isSpaceOrTab)
+    }
 
     /// A list marker followed only by whitespace.
     private func isEmptyListItemMarker(from start: Int, to end: Int) -> Bool {
