@@ -7,21 +7,7 @@ extension AppState {
     func openWorkspace(url: URL, rememberAsLastOpened: Bool) throws {
         try refuseWindowFileOpenIfNeeded()
         if let shared = matchingWorkspaceRoot(for: url) {
-            if shared === workspaceRootContext, workspaceRootURL != nil {
-                rememberWorkspaceIfNeeded(url, remember: rememberAsLastOpened)
-                return
-            }
-            guard let rootAuthority = shared.registrationAuthority else {
-                throw CocoaError(.fileNoSuchFile)
-            }
-            try validateWorkspaceRootInstallation(url: url, sharing: shared)
-            try closeWorkspaceForReplacement()
-            workspaceRootContext = shared
-            connectWorkspaceRootContext()
-            let root = rootAuthority.originalRootURL
-            workspaceRootURL = root
-            shared.attach(self)
-            installSharedWorkspaceTreeIfReady()
+            try attachSharedWorkspace(shared, url: url)
             rememberWorkspaceIfNeeded(url, remember: rememberAsLastOpened)
             return
         }
@@ -60,6 +46,20 @@ extension AppState {
             selectFirstIfNeeded: true,
             errorTitle: "Could Not Open Workspace"
         )
+    }
+
+    func attachSharedWorkspace(_ shared: WorkspaceRootContext, url: URL) throws {
+        if shared === workspaceRootContext, workspaceRootURL != nil { return }
+        guard let rootAuthority = shared.registrationAuthority else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        try validateWorkspaceRootInstallation(url: url, sharing: shared)
+        try closeWorkspaceForReplacement()
+        workspaceRootContext = shared
+        connectWorkspaceRootContext()
+        workspaceRootURL = rootAuthority.originalRootURL
+        shared.attach(self)
+        installSharedWorkspaceTreeIfReady()
     }
 
     private func rememberWorkspaceIfNeeded(_ root: URL, remember: Bool) {
@@ -109,6 +109,12 @@ extension AppState {
         // never adopted from this capture before external-change arbitration.
         let location = try WorkspaceFileSystemLocation(fileURL: requestedURL)
         let key = location.fileURL
+        try refuseIfShownInAnotherWindow(
+            location: location,
+            fileURL: key,
+            identity: nil,
+            session: registry.warmSession(at: key)
+        )
         // URL-keyed prompt/detachment state is only safe while it belongs to the same retained
         // authority. Do not let a replacement parent B install at A's lexical spelling and
         // inherit, clear, or overwrite a still-stateful retired/current A session.
@@ -166,6 +172,9 @@ extension AppState {
             )
         }
         let loaded = preparedRead.result
+        try refuseIfShownInAnotherWindow(
+            location: loadLocation, fileURL: key, identity: loaded.metadata.identity
+        )
         let file = loaded.file
         let session = DocumentSession(
             opening: file.text,

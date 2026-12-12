@@ -19,6 +19,14 @@ extension AppState {
         guard file.url == key else {
             throw AppStateError.invalidSessionIdentity(key)
         }
+        // WD1: every anchored activation (Files, the jump bar, a preview link, a search result,
+        // reload, creation) refuses a file another window shows, before any side effect.
+        try refuseIfShownInAnotherWindow(
+            location: location,
+            fileURL: key,
+            identity: metadata.identity,
+            session: registry.warmSession(at: key)
+        )
         let binding = AnchoredWorkspaceSessionFileBinding(
             location: location,
             identity: metadata.identity,
@@ -186,20 +194,27 @@ extension AppState {
         at location: WorkspaceFileSystemLocation,
         expecting expectedIdentity: WorkspaceFileSystemIdentity? = nil
     ) throws {
+        let activation = try prepareAnchoredFileSessionActivation(at: location, expecting: expectedIdentity)
+        commitAnchoredFileSessionActivation(activation)
+    }
+
+    func prepareAnchoredFileSessionActivation(
+        at location: WorkspaceFileSystemLocation,
+        expecting expectedIdentity: WorkspaceFileSystemIdentity? = nil
+    ) throws -> PreparedAnchoredFileSessionActivation {
         let preparedRead = try prepareEditorImageAssetDocumentRead(
             fileStore: fileStore,
             at: location,
             expecting: expectedIdentity
         )
         let result = preparedRead.result
-        let activation = try prepareAnchoredFileSessionActivation(
+        return try prepareAnchoredFileSessionActivation(
             file: result.file,
             at: location,
             metadata: result.metadata,
             sha256Digest: result.sha256Digest,
             preparedImageAssetAuthority: preparedRead.preparedAuthority
         )
-        commitAnchoredFileSessionActivation(activation)
     }
 
     func proveSelectedRootStillNamesCapture(
