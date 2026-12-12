@@ -42,8 +42,25 @@ const markdown = [
   "a  \\\nb",
   "a\\  \\\nb",
   "*a [b*](/u)\n[d*]",
+  "[outer *start [inner](/v)](/u)\nend*",
+  "[outer *start ![inner](/v)](/u)\nend*",
+  "[outer [inner](/v)](foo`a\nb`)",
+  "- [x]\n  finish",
+  "- [ ]\n  finish",
+  "- [x] finish\n  today",
+  "- [x]\\\n  text",
+  "see https://example.com/`path\ntext `code\nmore`",
+  "see www.example.com/$path\ntext $math\nmore$",
+  "first\t  \nsecond",
+  "first  \t  \nsecond",
+  "first  \t\nsecond",
 ];
 const expressions = [
+  "export const small = width < 640\n\none\ntwo",
+  "export const small = width <\n\n  640\n  && ready",
+  'export const load = () => import("./example.js")\n\none\ntwo',
+  "export const url = import.meta.url\n\none\ntwo",
+  'a {typeof /[}]/.exec(value)\n || "fallback"} b',
   'export const items = [\n  "a",\n\n  "b",\n  "c"\n]',
   "export const x = (\n  1\n\n  + 2\n  + 3\n)",
   "export const x =\n\n  a\n  + b",
@@ -134,6 +151,10 @@ function expectedTree(tree, source, { operation, offsets }) {
       } else if (child.type !== "text" || child.value) {
         group.push({ ...child });
       }
+    }
+    // Splitting a direct paragraph child adds a blank line inside this item.
+    if (node.type === "listItem" && groups[0].length > node.children.length) {
+      return [{ ...node, spread: true, children: groups[0] }];
     }
     return groups.map((children) => ({ ...node, children }));
   }

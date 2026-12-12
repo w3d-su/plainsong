@@ -4,6 +4,17 @@ import XCTest
 /// The three line-break conversions on plain paragraphs, Traditional Chinese text, the
 /// last line of a paragraph, and round trips.
 final class LineBreakConversionTests: XCTestCase {
+    func testTabsMakeTheWholeTrailingWhitespaceRunSoft() {
+        for suffix in ["\t  ", "  \t  ", "  \t"] {
+            let line = "first" + suffix
+            let source = doc(line, "second")
+            XCTAssertEqual(lineBreakResult(.hardToSoft, source), source)
+            XCTAssertEqual(lineBreakResult(.softToHard, source), doc(line + "\\", "second"))
+            XCTAssertEqual(lineBreakResult(.softToParagraphs, source), doc(line, "", "second"))
+            XCTAssertEqual(lineBreakResult(.hardToSoft, doc(line + "\\", "second")), source)
+        }
+    }
+
     func testSoftToHardAppendsABackslash() {
         assertConversions(.softToHard, [
             LineBreakCase(name: "lines", source: doc("a", "b", "c"), expected: doc(#"a\"#, #"b\"#, "c")),

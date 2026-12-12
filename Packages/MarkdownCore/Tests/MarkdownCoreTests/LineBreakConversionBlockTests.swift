@@ -4,6 +4,19 @@ import XCTest
 /// Blocks whose line endings are not paragraph line breaks: every operation leaves them
 /// alone, and the paragraphs around them still convert.
 final class LineBreakConversionBlockTests: XCTestCase {
+    func testCompletedExpressionsReleaseTheParagraphAfterAnExport() {
+        for statement in [
+            "export const small = width < 640",
+            "export const small = width <\n\n  640\n  && ready",
+            #"export const load = () => import("./example.js")"#,
+            #"export const load = () => import /* module */ ("./example.js")"#,
+            "export const url = import.meta.url",
+        ] {
+            let source = doc(statement, "", "one", "two")
+            XCTAssertEqual(lineBreakResult(.softToHard, source, fileKind: .mdx), doc(statement, "", #"one\"#, "two"))
+        }
+    }
+
     func testCodeAndMathBlocksAreUntouched() {
         assertUntouched("backtick fence", doc("```swift", "let a = 1", "let b = 2", "```"))
         assertUntouched("tilde fence", doc("~~~", "a", "b", "~~~"))

@@ -318,6 +318,7 @@ extension LineBreakConversionDifferentialTests {
 
     func testMDXExpressionLineEndingsAreNotProse() {
         let expressions = [
+            doc("a {typeof /[}]/.exec(value)", #" || "fallback"} b"#),
             doc("text {(() => { return /}/ })()", #"? "yes" : "no"} done"#),
             doc("text {(() => { if (a) /}/.test(x) })()", "&& 1} done"),
             doc("text {x++ / f({ a: 1 / 2 })", "&& 1} done"),

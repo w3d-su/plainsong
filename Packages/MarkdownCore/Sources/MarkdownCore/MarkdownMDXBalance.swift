@@ -157,9 +157,15 @@ struct MarkdownMDXBalance: Equatable {
         case MarkdownUnit.slash:
             return stepAtSlash(units, at: index, end: end, next: next)
         case MarkdownUnit.lessThan:
-            // A JSX subtree has its own quoting and expression rules.
-            isUncertain = true
-            return end
+            // After an operand this is a comparison or shift. Where an operand
+            // may start, JSX has its own quoting and expression rules.
+            guard slashContext == .division else {
+                isUncertain = true
+                return end
+            }
+            needsOperand = true
+            slashContext = .literal
+            return index + (next == unit ? 2 : 1)
         case MarkdownUnit.plus where next == unit, MarkdownUnit.dash where next == unit:
             slashContext = .ambiguous
             return index + 2
@@ -207,6 +213,13 @@ struct MarkdownMDXBalance: Equatable {
     }
 
     private mutating func trackDelimiters(_ unit: UInt16) {
+        // import(...) and import.meta are expressions. Only a static import
+        // requires a quoted module specifier at the top level.
+        if atTopLevel, pendingDeclaration == .moduleSpecifier,
+           unit == MarkdownUnit.openParen || unit == MarkdownUnit.dot
+        {
+            pendingDeclaration = nil
+        }
         switch unit {
         case MarkdownUnit.openBrace:
             if atTopLevel, pendingDeclaration == .body { pendingDeclaration = nil }

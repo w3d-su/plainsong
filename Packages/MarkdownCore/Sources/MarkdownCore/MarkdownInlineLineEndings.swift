@@ -69,6 +69,14 @@ struct MarkdownInlineScan {
     private(set) var bracketPairs: [Range<Int>] = []
     /// The subset followed by a valid inline destination and optional title.
     private(set) var inlineLinkTexts: [Range<Int>] = []
+    /// An inline link deactivates every earlier link opener still on the stack.
+    /// Image openers can contain links and do not deactivate enclosing links.
+    private var lastLinkEnd = 0
+    private struct Bracket {
+        let offset: Int
+        let isImage: Bool
+    }
+
     /// MDX JSX elements, from the end of the opening tag to the start of the closing
     /// one; an element left open runs to the end of the text, as MDX rejects it.
     private(set) var elementSpans: [Range<Int>] = []
@@ -90,7 +98,7 @@ struct MarkdownInlineScan {
 
     mutating func run() {
         var index = 0
-        var openBrackets: [Int] = []
+        var openBrackets: [Bracket] = []
         while index < text.count {
             switch text[index] {
             case MarkdownUnit.backslash:
@@ -110,8 +118,11 @@ struct MarkdownInlineScan {
                     return
                 }
                 index = next
+            case MarkdownUnit.exclamation where index + 1 < text.count && text[index + 1] == MarkdownUnit.openBracket:
+                openBrackets.append(Bracket(offset: index + 1, isImage: true))
+                index += 2
             case MarkdownUnit.openBracket:
-                openBrackets.append(index)
+                openBrackets.append(Bracket(offset: index, isImage: false))
                 index += 1
             case MarkdownUnit.closeBracket:
                 index = closeBracket(at: index, opener: openBrackets.popLast())
@@ -224,16 +235,18 @@ struct MarkdownInlineScan {
     /// Closes the innermost open `[`. The pair is protected, since a line break in a
     /// link label changes which definition it matches. Only skip a following resource
     /// if it parses as one. Ordinary parentheses can contain other inline constructs.
-    private mutating func closeBracket(at index: Int, opener: Int?) -> Int {
+    private mutating func closeBracket(at index: Int, opener: Bracket?) -> Int {
         guard let opener else { return index + 1 }
-        let label = opener ..< index + 1
+        guard opener.isImage || opener.offset >= lastLinkEnd else { return index + 1 }
+        let label = opener.offset ..< index + 1
         bracketPairs.append(label)
-        protect(after: opener, before: index)
+        protect(after: opener.offset, before: index)
         let paren = index + 1
         if paren < text.count, text[paren] == MarkdownUnit.openParen,
            let close = resourceEnd(after: paren)
         {
             inlineLinkTexts.append(label)
+            if !opener.isImage { lastLinkEnd = close + 1 }
             protect(after: paren, before: close)
             return close + 1
         }
