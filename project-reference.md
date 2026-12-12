@@ -465,7 +465,8 @@ replacement local to EditorKit.
   typing a pair character wraps the selection. Skip-over on closing char except for `*`.
   At a bare caret, `_` and `"` straight after a letter, digit or combining mark do not
   auto-close: CommonMark never opens emphasis with an intraword `_` (`snake_case`), and a
-  `"` there is an inch mark or a closing quote.
+  `"` there is an inch mark or a closing quote. An `_` also stays unpaired after
+  connector punctuation, including another `_` (`foo__bar`, `___`).
   A backtick typed at a bare caret straight after two backticks is not paired, so typing
   three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
@@ -477,9 +478,10 @@ replacement local to EditorKit.
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
-  `assets/` if outside the workspace). A URL here is `http(s)://` with a host, any other
-  `scheme://…` (`ftp://`, `file:///`, app links), `mailto:` or `tel:`; other text with a
-  colon, such as `localhost:3000` or `Foo::bar`, pastes as text.
+  `assets/` if outside the workspace). A URL here is `http(s)://` with a host, another
+  `scheme://…` with content after `://` (FTP, file or app links), or `mailto:` or `tel:`
+  with content after the colon. The schemes `javascript`, `vbscript` and `data` (any case)
+  always paste as text, as do `localhost:3000` and `Foo::bar`.
 - **Table helper:** Tab/Shift-Tab navigate cells. Enter at the end of the header adds
   the first body row below the delimiter. Enter at the end of a body row adds the next row. `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted

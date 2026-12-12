@@ -61,6 +61,8 @@ enum AutoPairing {
              .decimalNumber, .letterNumber, .otherNumber,
              .nonspacingMark, .spacingMark, .enclosingMark:
             return true
+        case .connectorPunctuation:
+            return input == "_"
         default:
             return false
         }

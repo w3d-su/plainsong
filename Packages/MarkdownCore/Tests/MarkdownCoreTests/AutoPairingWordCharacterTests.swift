@@ -13,6 +13,16 @@ final class AutoPairingWordCharacterTests: XCTestCase {
         }
     }
 
+    func testUnderscoreAfterConnectorPunctuationStaysUnpaired() {
+        let underscore = MarkdownEditCommand.type("_", fileKind: .markdown)
+        for text in ["foo_<caret>bar", "__<caret>", "foo＿<caret>"] {
+            XCTAssertNil(edit(underscore, in: text), text)
+        }
+        assertEdit(underscore, from: "_<caret>_", to: "__<caret>")
+        assertEdit(underscore, from: "foo_[[bar]]", to: "foo__[[bar]]_")
+        assertEdit(.type("\"", fileKind: .markdown), from: "_<caret>", to: "_\"<caret>\"")
+    }
+
     func testUnderscoreAndQuotePairAfterSpacePunctuationOrLineStart() {
         let underscore = MarkdownEditCommand.type("_", fileKind: .markdown)
         let quote = MarkdownEditCommand.type("\"", fileKind: .markdown)

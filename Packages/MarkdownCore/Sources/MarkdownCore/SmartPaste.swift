@@ -12,16 +12,20 @@ public enum SmartPaste {
         }
 
         let lowercasedScheme = scheme.lowercased()
+        guard !disallowedSchemes.contains(lowercasedScheme) else { return false }
         if lowercasedScheme == "http" || lowercasedScheme == "https" {
             return url.host?.isEmpty == false
         }
         // Any `word:rest` text parses with a scheme: `localhost:3000`, `Foo::bar`,
-        // `note:draft`. Count only `scheme://` links, such as `ftp://`, `file:///` and app
-        // links, and the opaque schemes people link in prose.
-        return candidate.dropFirst(scheme.count).hasPrefix("://")
-            || opaqueLinkSchemes.contains(lowercasedScheme)
+        // `note:draft`. Require content after `://` or an explicitly supported opaque scheme.
+        let payload = candidate.dropFirst(scheme.count + 1)
+        if payload.hasPrefix("//") {
+            return !payload.dropFirst(2).isEmpty
+        }
+        return !payload.isEmpty && opaqueLinkSchemes.contains(lowercasedScheme)
     }
 
+    private static let disallowedSchemes: Set<String> = ["javascript", "vbscript", "data"]
     private static let opaqueLinkSchemes: Set<String> = ["mailto", "tel"]
 
     public static func linkReplacement(selection: String, url: String) -> String? {

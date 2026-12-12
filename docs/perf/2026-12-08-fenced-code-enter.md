@@ -30,10 +30,14 @@ text view.
 
 The added time is one `MarkdownFenceScanner.openFence` pass over the lines before the
 caret. It runs only when Enter lands on a line that parses as a list item or a table row;
-plain Enter, character typing and every other helper are unchanged. The cost grows with
-the text before the caret, so by proportion a 20 KB article adds about 0.01 ms.
+plain Enter, character typing and every other helper are unchanged. For the contiguous
+Swift string in this probe, the cost grows with the text before the caret, so by
+proportion a 20 KB article adds about 0.01 ms.
 
-On macOS the editor passes the `NSTextStorage` string, which the scanner reads as UTF-16.
+On macOS the editor passes the `NSTextStorage` string. If neither contiguous UTF-8 nor
+a direct UTF-16 pointer is available (e.g. noncontiguous `NSBigMutableString` storage),
+`MarkdownFenceScanner.withScanUnits` first copies the **whole document** to a UTF-16
+buffer, even for a caret near the start. Only the scan itself stops at the caret.
 The same `openFence` call at the end of the same fixture measured 1.191 ms there
 (`docs/perf/2026-10-22-one-fence-scanner.md`, Apple M1 Pro, release), so a list or
 table Enter at the end of a 1 MiB document should cost about 1.2 ms more on a Mac. That

@@ -31,6 +31,16 @@ final class SmartPasteTests: XCTestCase {
         }
     }
 
+    func testEmptyOrDisallowedLinksPasteAsText() {
+        for text in [
+            "mailto:", "tel:", "ftp://", "file://", "obsidian://", "mailto://", "tel://",
+            "javascript://%0aalert(1)", "vbscript://foo", "data://text/plain,hi", "JaVaScRiPt://foo",
+        ] {
+            XCTAssertFalse(SmartPaste.isSingleURL(text), text)
+            XCTAssertNil(SmartPaste.linkReplacement(selection: "Selected text", url: text), text)
+        }
+    }
+
     func testLinkReplacementRequiresNonEmptySelectionAndSingleURL() {
         XCTAssertEqual(
             SmartPaste.linkReplacement(selection: "Selected text", url: "https://example.com"),
