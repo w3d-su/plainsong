@@ -485,18 +485,35 @@ replacement local to EditorKit.
   hyphens with an optional colon at either end. Those characters are ordinary cell text
   in the header and body. Pure formatting function lives in MarkdownCore.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
-- **Line-break conversions (engine; menu commands to come):** `LineBreakConverter` in
-  MarkdownCore plans soft → hard (append `\`, not two spaces), hard → soft (remove a
-  trailing `\` or the 2+ trailing spaces) and soft breaks → paragraphs (a blank line at
-  each soft break, keeping `>` markers and list indentation; a lazy line gains its
-  containers' prefix) over the selection's line breaks or the whole document. It returns
-  minimal edits for one change and one Undo step, keeps each line's `\n`, `\r\n` or `\r`,
+- **Line-break conversions:** Format ▸ Line Breaks › Convert Soft Breaks to Hard Breaks…,
+  Convert Hard Breaks to Soft Breaks… and Convert Soft Breaks to Paragraphs… (no
+  shortcuts) convert the focused editor's selection, or the whole document when nothing is
+  selected. `LineBreakConverter` in MarkdownCore plans soft → hard (append `\`, not two
+  spaces), hard → soft (remove a trailing `\` or the 2+ trailing spaces) and soft breaks →
+  paragraphs (a blank line at each soft break, keeping `>` markers and list indentation; a
+  lazy line gains its containers' prefix) over the line breaks the selection overlaps or
+  the whole document. It returns minimal edits, keeps each line's `\n`, `\r\n` or `\r`,
   and only touches breaks between two lines of one paragraph: never code, `$$` math, HTML
   blocks, tables, frontmatter, MDX ESM/JSX/expressions, headings, thematic breaks,
   definitions or a paragraph's last line. Breaks where the edit would change inline syntax
   or block structure are skipped and reported with a reason. `MarkdownParagraphScanner`
   finds paragraphs as the preview's micromark pipeline does and reports none where it is
   unsure (`docs/decisions/2026-12-06-line-break-conversion-engine.md`).
+  Every command first shows a sheet on the window (an informational alert, macOS HIG;
+  Typora has no equivalent): converted and skipped totals, the first 100 skipped breaks
+  by line number with reasons, and a count of any remaining skips.
+  Convert (Return) applies; Cancel (Escape) changes nothing; with
+  nothing to convert the sheet only explains, with OK. The sheet always opens, so a
+  whole-document conversion never happens unannounced. Convert writes the plan's combined
+  edit as one writer-activated change and one Undo step, through Replace All's single
+  authorized insert (WYSIWYG folds are suspended for the write); a plan whose source
+  changed while the sheet was open, such as by a reload, is refused with a beep. The
+  commands work in every layout mode and reach only the editor on the key window's
+  responder chain, so they do nothing while focus is in the sidebar, the preview or the
+  find bar; focus is back in the editor after the sheet. With IME marked text the command
+  beeps and shows no sheet: composition is read at the command boundary, not observed per
+  keystroke to disable the items
+  (`docs/decisions/2026-12-12-line-break-conversion-commands.md`).
 
 ### 6.4 Formatting commands & shortcuts
 
@@ -523,6 +540,7 @@ replacement local to EditorKit.
 | Appearance | (View menu submenu, no shortcut) | System / Light / Dark for the whole app (§11); enabled with no document open |
 | Editor Theme | (View menu submenu, no shortcut) | built-in and imported editor themes, as in Settings › Editor (§11) |
 | Format table | ⌥⌘F | |
+| Convert Soft Breaks to Hard Breaks… / Convert Hard Breaks to Soft Breaks… / Convert Soft Breaks to Paragraphs… | (Format ▸ Line Breaks, no shortcuts) | confirmation sheet, then one Undo step; selection, or the whole document without one (§6.3); beep during IME composition |
 | Toggle checkbox | ⌘L | |
 | New file | ⌘N | workspace: dedup `Untitled.md` at root; single-file: save panel |
 | Save As… | ⇧⌘S | File menu: write the current text to the chosen file and keep editing it there; the original keeps its on-disk bytes. Uses Missing File Save Copy's write and ownership checks; choosing the current file is a plain Save; for a missing file it is that banner's Save Copy |
@@ -915,8 +933,8 @@ attempt without a Decision Log entry.
   source editor and WYSIWYG, which always shows the source's lines as Typora's editing view
   does, never change. It reaches the live preview (`PreviewController.setLineBreaks`, then
   a new render) and is frozen into HTML export, PDF export and Print at invocation, like
-  the theme. iOS always sends `standard`. Converting soft breaks to hard ones in the source
-  (a trailing backslash) is a separate, later command.
+  the theme. iOS always sends `standard`. Converting the source's line breaks is the
+  separate set of Format ▸ Line Breaks conversion commands (§6.3).
 - **Settings window (SwiftUI `Settings` scene):** General (appearance, default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
   and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,

@@ -319,7 +319,7 @@ extension EditorFindHostedGateTests {
         try assertReconciledPresentationMatchesFreshParse(hosted, editor: editor, coordinator: coordinator)
     }
 
-    private func hasFoldsAndReadyImage(_ presentation: ReconciledHostedPresentation) -> Bool {
+    func hasFoldsAndReadyImage(_ presentation: ReconciledHostedPresentation) -> Bool {
         !presentation.foldedRanges.isEmpty && presentation.imageVisualStates.contains {
             if case .ready = $0 { return true }
             return false
