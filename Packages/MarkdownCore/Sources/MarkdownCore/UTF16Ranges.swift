@@ -1,5 +1,14 @@
 import Foundation
 
+extension NSString {
+    func isScalarBoundary(at offset: Int) -> Bool {
+        let count = length
+        guard offset >= 0, offset <= count else { return false }
+        if offset == 0 || offset == count { return true }
+        return !UTF16.isTrailSurrogate(character(at: offset)) || !UTF16.isLeadSurrogate(character(at: offset - 1))
+    }
+}
+
 public extension NSRange {
     func fits(inUTF16Length limit: Int) -> Bool {
         location != NSNotFound && location >= 0 && location <= limit && length >= 0 && length <= limit - location

@@ -7,6 +7,7 @@ final class MarkdownTableRowStructureTests: XCTestCase {
         let lines = ["a | paragraph", "| H |", "|---|", "| |", "|😀|", #"a\|b|| c |"#, "---|--", " |z |"]
         for ending in ["\r", "\r\n", "\n"] {
             let text = lines.joined(separator: ending)
+            let storage = NSMutableAttributedString(string: text)
             var rows: [MarkdownTableRowStructure] = []
             var start = 0
             for line in lines {
@@ -26,6 +27,11 @@ final class MarkdownTableRowStructureTests: XCTestCase {
                         let result = MarkdownEditing.apply(command, to: text, selection: selection)
                         let context = "\(ending.debugDescription), \(caret), \(backwards)"
                         XCTAssertEqual(result?.newSelection, expected, context)
+                        XCTAssertEqual(
+                            MarkdownEditing.apply(command, in: storage, selection: selection),
+                            result,
+                            context
+                        )
                     }
                 }
             }
@@ -36,6 +42,24 @@ final class MarkdownTableRowStructureTests: XCTestCase {
         XCTAssertNil(MarkdownTableRowStructure(line: "|a|", lineStart: -1))
         XCTAssertNil(MarkdownTableRowStructure(line: "|a|", lineStart: .max - 2))
         XCTAssertEqual(MarkdownTableRowStructure(line: "|a|", lineStart: .max - 3)?.pipeOffsets, [.max - 3, .max - 1])
+    }
+
+    func testFormattingTableMovesSplitOutputCaretPastTheCompleteScalar() throws {
+        for ending in ["\r", "\r\n", "\n"] {
+            let prefix = "段落😀" + ending
+            let source = prefix + "😀|x" + ending + "-|-"
+            let storage = NSMutableAttributedString(string: source)
+            let input = NSRange(location: prefix.utf16.count + 3, length: 0)
+            let edit = try XCTUnwrap(MarkdownEditing.apply(.formatTable, in: storage, selection: input))
+            XCTAssertEqual(edit, MarkdownEditing.apply(.formatTable, to: source, selection: input))
+            storage.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
+            XCTAssertEqual(storage.string, prefix + "| 😀  | x   |" + ending + "| --- | --- |")
+            XCTAssertEqual(edit.newSelection, NSRange(location: prefix.utf16.count + 4, length: 0))
+            XCTAssertEqual(
+                storage.attributedSubstring(from: NSRange(location: input.location - 1, length: 2)).string,
+                "😀"
+            )
+        }
     }
 
     func testRowWithOuterPipesHasExactCellAndPipeRanges() throws {

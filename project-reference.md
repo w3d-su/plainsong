@@ -488,6 +488,11 @@ replacement local to EditorKit.
 
 ### 6.4 Formatting commands & shortcuts
 
+Text-changing Markdown commands refuse a UTF-16 selection whose start or end splits a surrogate
+pair. A selection may cover an entire supplementary scalar or an individual combining mark.
+Tab and Shift-Tab can navigate from any in-bounds position in a table to a complete cell.
+Format Table advances the restored caret to the end of a scalar if the new padding would otherwise split it.
+
 | Command | Shortcut | Behavior (toggle, selection-aware) |
 |---|---|---|
 | Bold | ⌘B | `**…**` |
@@ -503,7 +508,7 @@ replacement local to EditorKit.
 | Insert Display Math | (Format menu) | `$$` block padded to paragraph breaks; inside an existing formula selects its content; refused (beep, no edit) in frontmatter, code, or on list/quote/heading/table lines |
 | Heading 1–6 | ⌘1…⌘6 | replace line prefix |
 | Paragraph | ⌘0 | strip heading prefix |
-| Quote | ⌘⇧Q | toggle `> ` |
+| Quote | ⌘⇧Q | toggle `> `; removing a quote keeps the caret on its line, mapping positions inside the marker to its start and preserving preceding indentation |
 | Code fence | ⌘⇧K | wrap selection in fences |
 | Toggle preview pane | ⌘⇧P | show/hide right pane |
 | Toggle sidebar | ⌃⌘S | native View › Show/Hide Sidebar (`SidebarCommands`; macOS 27+ split view only) |

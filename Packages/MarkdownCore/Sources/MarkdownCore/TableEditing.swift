@@ -7,14 +7,13 @@ enum TableEditing {
         let formatted = block.formattedText()
         guard formatted != block.storage.substring(with: block.range) else { return nil }
 
+        let formattedStorage = formatted as NSString
+        var caret = min(selection.location - block.range.location, formattedStorage.length)
+        if !formattedStorage.isScalarBoundary(at: caret) { caret += 1 }
         return MarkdownTextEditingSupport.replacement(
             range: block.range,
             string: formatted,
-            selection: NSRange(
-                location: min(selection.location,
-                              block.range.location + MarkdownTextEditingSupport.utf16Length(formatted)),
-                length: 0
-            )
+            selection: NSRange(location: block.range.location + caret, length: 0)
         )
     }
 
