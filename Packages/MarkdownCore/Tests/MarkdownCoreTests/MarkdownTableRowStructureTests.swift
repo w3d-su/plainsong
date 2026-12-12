@@ -106,6 +106,24 @@ final class MarkdownTableRowStructureTests: XCTestCase {
         }
     }
 
+    func testNavigationWhitespaceLookupCoversAllDelimiterPadding() {
+        let range = CharacterSet(charactersIn: "\u{0}" ... "\u{3000}")
+        XCTAssertTrue(range.isSuperset(of: .whitespaces))
+    }
+
+    func testDeepNavigationRecognizesUnicodePaddedDelimiterAboveUnframedRows() {
+        let header = "甲|乙\r\n\u{3000}---|---\u{2009}\r\n"
+        for (row, width) in [("茶|葉", 1), ("😀|😀", 2)] {
+            let prefix = header + String(repeating: row + "\r\n", count: 1024)
+            let text = prefix + "字|😀"
+            let caret = NSRange(location: prefix.utf16.count, length: 0)
+            let next = MarkdownEditing.apply(.insertTab(backwards: false), to: text, selection: caret)
+            XCTAssertEqual(next?.newSelection, NSRange(location: caret.location + 2, length: 2))
+            let previous = MarkdownEditing.apply(.insertTab(backwards: true), to: text, selection: caret)
+            XCTAssertEqual(previous?.newSelection, NSRange(location: caret.location - 2 - width, length: width))
+        }
+    }
+
     func testDeepNavigationChecksEscapingAcrossBufferEdges() {
         for ending in ["\n", "\r", "\r\n"] {
             let rows = String(repeating: "|茶|x|" + ending, count: 20)
