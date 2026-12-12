@@ -19,6 +19,10 @@ public struct TypedFenceOpener {
         with replacement: String,
         storage: @autoclosure () -> NSString?
     ) {
+        guard range.location != NSNotFound else {
+            infoRange = nil
+            return
+        }
         if replacement == "`", range.length == 0, range.location >= 2,
            let storage = storage(), range.location <= storage.length,
            storage.character(at: range.location - 1) == 0x60, storage.character(at: range.location - 2) == 0x60

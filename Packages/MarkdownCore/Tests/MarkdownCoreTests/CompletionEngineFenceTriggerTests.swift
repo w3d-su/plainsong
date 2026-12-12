@@ -32,6 +32,15 @@ final class CompletionEngineFenceTriggerTests: XCTestCase {
         XCTAssertEqual(results.first?.replacementRange, NSRange(location: 10, length: 2))
     }
 
+    func testExactLanguageAloneLeavesEnterForTheFenceHelper() {
+        for language in CompletionEngine.languageIDs where language != "ts" && language != "js" {
+            XCTAssertTrue(completions(from: "```\(language)<caret>").isEmpty, language)
+        }
+        XCTAssertTrue(completions(from: "```Swift<caret>").isEmpty)
+        XCTAssertEqual(completions(from: "```TS<caret>").map(\.label), ["TS", "tsx"])
+        XCTAssertEqual(completions(from: "```js<caret>").map(\.label), ["js", "json", "jsx"])
+    }
+
     func testEnterKeepsTypedIdentifierEvenAfterUsingAnotherLanguage() {
         let workspace = CompletionWorkspace(recentlyUsedCompletionIDs: ["language:tsx", "language:css"])
         for query in ["c", "cs", "md", "m", "r", "d", "h", "ml", "tex", "ex", "py", "ts", "TS", "sW"] {

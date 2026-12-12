@@ -32,6 +32,21 @@ final class CompletionFenceTriggerTests: XCTestCase {
         XCTAssertFalse(triggers("s", after: nil))
     }
 
+    func testNonInfoCharactersSkipReadingTheLinePrefix() {
+        func unexpectedPrefix() -> String? {
+            XCTFail("Should not read the line prefix")
+            return nil
+        }
+        for key in [" ", "\t", "\n", "\r", "\u{2028}", "`", "~"] {
+            XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
+                replacementString: key,
+                emojiShortcodePrefixBeforeChange: nil,
+                linePrefixBeforeChange: unexpectedPrefix(),
+                fileKind: .markdown
+            ))
+        }
+    }
+
     func testLinePrefixBeforeSelectionStopsAtLineStartAndStaysBounded() {
         let textView = STTextView(frame: .zero)
         textView.text = "intro\r\n  ```sw"

@@ -70,16 +70,17 @@ extension CompletionEngine {
     /// character lengthens the marker, so neither opens the list. Only the line's own text
     /// is read: whether the line sits inside an open fence is decided by `complete`, off
     /// the main actor.
-    public static func typingExtendsFenceInfo(linePrefix: String, typed: String) -> Bool {
+    public static func typingExtendsFenceInfo(linePrefix: @autoclosure () -> String?, typed: String) -> Bool {
         guard typed.utf16.count == 1,
               typed != "`",
               typed != "~",
-              !typed.contains(where: \.isWhitespace)
+              !typed.contains(where: \.isWhitespace),
+              let prefix = linePrefix()
         else {
             return false
         }
 
-        return fenceInfoPrefix(in: linePrefix) != nil
+        return fenceInfoPrefix(in: prefix) != nil
     }
 
     /// The marker and info-string query of a line prefix that opens a fence, or nil when

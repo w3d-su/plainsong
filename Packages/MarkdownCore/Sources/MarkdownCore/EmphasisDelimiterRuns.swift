@@ -30,6 +30,6 @@ enum EmphasisDelimiterRuns {
             }
             return count
         }
-        return min(run(at: first), run(at: last)) != 2
+        return run(at: first) != 2 && run(at: last) != 2
     }
 }

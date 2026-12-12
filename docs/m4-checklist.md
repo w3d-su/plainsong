@@ -89,6 +89,7 @@ keyboard sequences preserved `c` and `ts`.
 - [ ] Type `` ```s `` and confirm the language list opens and narrows as more letters are typed (`` ```sw `` keeps `swift`).
 - [ ] With View > Appearance set to Light and then Dark, confirm the selected row of the list shows its language and "Language" in readable text.
 - [ ] After `` ```sw ``, press ↓ to select `swift`, then press Enter twice. Confirm `` ```swift ``, a blank line with the caret, and a closing `` ``` ``.
+- [ ] Type the full `` ```swift `` without selecting a completion. Confirm the list closes and one Enter closes the fence.
 - [ ] Accept `tsx`, then type `` ```ts `` on a new opener and press Enter. Confirm `ts` stays `ts`. Repeat with `c`, `md` and `tex`.
 - [ ] In a folder workspace, type `[post](` and confirm Markdown/MDX file paths and image paths are suggested.
 - [ ] Type `[section](#` in a document with headings and confirm current-file heading anchors are suggested.

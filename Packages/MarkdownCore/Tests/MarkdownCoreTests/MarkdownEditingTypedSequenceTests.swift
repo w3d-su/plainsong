@@ -44,6 +44,15 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         XCTAssertEqual(document.selection, NSRange(location: 9, length: 0))
     }
 
+    func testInvalidReplacementClearsTypedFence() {
+        var opener = TypedFenceOpener()
+        let caret = NSRange(location: 3, length: 0)
+        opener.trackReplacement(in: NSRange(location: 2, length: 0), with: "`", storage: "``")
+        XCTAssertTrue(opener.ends(at: caret))
+        opener.trackReplacement(in: NSRange(location: NSNotFound, length: 1), with: "s", storage: nil)
+        XCTAssertFalse(opener.ends(at: caret))
+    }
+
     func testEnterAfterALabelledOpeningFenceClosesIt() {
         assertEdit(.insertNewline(fileKind: .markdown), from: "```swift<caret>", to: "```swift\n<caret>\n```")
         assertEdit(
@@ -190,6 +199,13 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         assertEdit(.format(.italic), from: "*[[*word**]]", to: "**[[*word**]]*")
         assertEdit(.format(.italic), from: "[[**word**]]", to: "*[[**word**]]*")
         assertEdit(.format(.italic), from: "a **[[中文]]** b", to: "a ***[[中文]]*** b")
+    }
+
+    func testItalicNeverTakesHalfOfAnAsymmetricBoldRun() {
+        assertEdit(.format(.italic), from: "[[*word**]]", to: "*[[*word**]]*")
+        assertEdit(.format(.italic), from: "[[**word*]]", to: "*[[**word*]]*")
+        assertEdit(.format(.italic), from: "*[[word]]**", to: "**[[word]]***")
+        assertEdit(.format(.italic), from: "**[[word]]*", to: "***[[word]]**")
     }
 
     func testItalicStillTogglesOffItalicAndBoldItalic() {

@@ -469,7 +469,8 @@ replacement local to EditorKit.
   a backtick (```` ```swift ````). Language autocomplete opens on the first info-string
   character typed after the fence and narrows with each one, not on the bare fence, so
   Enter right after ``` ``` ``` reaches this helper (⌃Space there still lists every
-  language). With the list open, Enter accepts the selected row. The first row keeps the
+  language). When no alternatives remain (e.g. `swift`), the list closes and the first
+  Enter closes a new fence. With the list open, Enter accepts the selected row. The first row keeps the
   typed identifier, including its case. Use ↓ to choose another language, then Enter.
   A second Enter closes a new fence. Inside an open block or on the opening line of an
   existing closed block, Enter inserts an ordinary newline. A later unclosed block has
@@ -548,9 +549,10 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
 | `.mdx` after `<` | `<` | component names found via regex-scan of `import` lines in the current file (Phase 1 scope) |
 
-Ranking: prefix match > fuzzy; recently used boosted. For fence languages with matches,
+Ranking: prefix match > fuzzy; recently used boosted. For fence languages with alternatives,
 the typed identifier appears once at the top, ahead of recently used alternatives.
-An unmatched identifier leaves the list closed. Max 50 items. Never block typing —
+An unmatched identifier or a sole case-insensitive exact match leaves the list closed.
+Max 50 items. Never block typing —
 compute async, cancel stale requests.
 
 Row labels keep their normal colors on the selected row: STTextView fills that row white in

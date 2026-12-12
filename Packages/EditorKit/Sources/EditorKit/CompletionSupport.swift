@@ -91,8 +91,10 @@ enum EditorCompletionSupport {
             ) {
                 return true
             }
-            guard let linePrefix = linePrefixBeforeChange() else { return false }
-            return CompletionEngine.typingExtendsFenceInfo(linePrefix: linePrefix, typed: replacementString)
+            return CompletionEngine.typingExtendsFenceInfo(
+                linePrefix: linePrefixBeforeChange(),
+                typed: replacementString
+            )
         }
     }
 
