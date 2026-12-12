@@ -116,28 +116,16 @@ extension IOSDocumentSceneController {
     func applyPreviewCheckbox(revision: IOSDocumentRevision, line: Int, checked: Bool) {
         guard !transitioning, grantIsCurrent, !isShuttingDown,
               let capture = editor.captureSnapshot(), capture.revision == revision,
-              capture.bindingID == bindingID, capture.canWrite, !capture.hasMarkedText,
-              line > 0 else { return }
-        let source = capture.document.text as NSString
-        var offset = 0
-        for _ in 1 ..< line {
-            guard offset < source.length else { return }
-            offset = NSMaxRange(source.lineRange(for: NSRange(location: offset, length: 0)))
-        }
-        guard offset < source.length else { return }
-        let range = source.lineRange(for: NSRange(location: offset, length: 0))
-        let text = source.substring(with: range) as NSString
-        guard let expression = try? NSRegularExpression(pattern: #"^\s*(?:[-+*]|\d+[.)])\s+\[([ xX])\]"#),
-              let match = expression.firstMatch(in: text as String, range: NSRange(location: 0, length: text.length)),
-              match.numberOfRanges == 2 else { return }
-        let marker = match.range(at: 1)
-        let current = text.substring(with: marker) != " "
+              capture.bindingID == bindingID, capture.canWrite, !capture.hasMarkedText else { return }
+        let source = capture.document.text
+        guard let marker = MarkdownEditing.previewCheckboxStateRange(in: source, line: line) else { return }
+        let current = source[marker] != " "
         guard current != checked else { return }
         let edit = IOSAuthorizedEdit(
             bindingID: capture.bindingID, baseRevision: capture.revision,
             selectionGeneration: capture.selectionGeneration, accessGeneration: capture.accessGeneration,
             result: MarkdownEditResult(
-                replacementRange: NSRange(location: range.location + marker.location, length: 1),
+                replacementRange: NSRange(marker, in: source),
                 replacementString: checked ? "x" : " ", newSelection: capture.selection
             ), undoActionName: "Toggle Checkbox"
         )

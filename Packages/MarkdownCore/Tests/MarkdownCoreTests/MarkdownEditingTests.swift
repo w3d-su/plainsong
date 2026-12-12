@@ -194,6 +194,17 @@ final class MarkdownEditingTests: XCTestCase {
         ))
     }
 
+    func testPreviewCheckboxRangeCountsOnlyMarkdownLineEndings() throws {
+        let text = "😀\u{2028}a\u{2029}b\u{0085}c\u{000B}d\u{000C}e\r\n> > 1. [X] task\r>- [ ] next\nplain - [x]"
+        for (line, expected) in [(2, "X"), (3, " ")] {
+            let marker = try XCTUnwrap(MarkdownEditing.previewCheckboxStateRange(in: text, line: line))
+            XCTAssertEqual(String(text[marker]), expected)
+        }
+        for line in [-1, 0, 1, 4, 5] {
+            XCTAssertNil(MarkdownEditing.previewCheckboxStateRange(in: text, line: line))
+        }
+    }
+
     func testCheckboxToggleBehaviors() {
         assertEdit(
             .toggleCheckbox,
