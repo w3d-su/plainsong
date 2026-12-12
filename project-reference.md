@@ -520,6 +520,7 @@ sidebar or preview, the formatting command no-ops instead of falling back to ano
 editor.
 
 If the editor rejects a math insertion, the original selection and undo history are preserved.
+An accepted math insertion is one undo step, separate from adjacent typing.
 Redo of an accepted math insertion reselects the formula content, including after a same-length replacement.
 
 ### 6.5 Completion engine

@@ -24,12 +24,16 @@ extension EditingBehaviorsSupport {
             MainActor.assumeIsolated {
                 guard !accepted else { return }
                 accepted = true
+                // End typing before opening our group, or STTextView will close ours instead.
+                textView.breakUndoCoalescing()
                 undoManager?.beginUndoGrouping()
             }
         }
         textView.insertText(edit.replacementString, replacementRange: edit.replacementRange)
         NotificationCenter.default.removeObserver(observer)
         guard accepted else { return }
+        // Key dispatch can start another typing group inside the command.
+        textView.breakUndoCoalescing()
         registerMathCommandSelectionRedo(edit.newSelection, on: textView)
         undoManager?.endUndoGrouping()
         textView.textSelection = edit.newSelection
