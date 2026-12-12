@@ -500,8 +500,9 @@ replacement local to EditorKit.
   finds paragraphs as the preview's micromark pipeline does and reports none where it is
   unsure (`docs/decisions/2026-12-06-line-break-conversion-engine.md`).
   Every command first shows a sheet on the window (an informational alert, macOS HIG;
-  Typora has no equivalent): how many breaks it converts, then each skipped break by line
-  number with its reason. Convert (Return) applies; Cancel (Escape) changes nothing; with
+  Typora has no equivalent): converted and skipped totals, the first 100 skipped breaks
+  by line number with reasons, and a count of any remaining skips.
+  Convert (Return) applies; Cancel (Escape) changes nothing; with
   nothing to convert the sheet only explains, with OK. The sheet always opens, so a
   whole-document conversion never happens unannounced. Convert writes the plan's combined
   edit as one writer-activated change and one Undo step, through Replace All's single

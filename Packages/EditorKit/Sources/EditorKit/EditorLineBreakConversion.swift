@@ -117,8 +117,9 @@ extension MarkdownTextViewCoordinator {
         )
         isLineBreakConversionSheetOpen = true
         lineBreakConversionPresenter.present(summary, in: textView.window) { [weak self, weak textView] confirmed in
-            guard let self, let textView else { return }
+            guard let self else { return }
             isLineBreakConversionSheetOpen = false
+            guard let textView else { return }
             let outcome: EditorLineBreakConversionOutcome = if !summary.confirmsConversion {
                 .nothingToConvert(plan.conversion)
             } else if confirmed {
@@ -144,14 +145,17 @@ extension MarkdownTextViewCoordinator {
         in textView: STTextView
     ) -> Result<EditorLineBreakConversionPlan, EditorLineBreakConversionRefusal> {
         guard !textView.hasMarkedText() else { return .failure(.markedText) }
-        guard !editingBehaviorGuard.isApplying, !isLineBreakConversionSheetOpen else {
+        guard textView.isEditable, !editingBehaviorGuard.isApplying, !hasPendingWriterLease,
+              !isLineBreakConversionSheetOpen, textView.window?.attachedSheet == nil
+        else {
             return .failure(.busy)
         }
-        guard let snapshot = currentInstalledSourceSnapshot else { return .failure(.noDocument) }
-        let source = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        guard ExactSourceText.matches(source, snapshot.source) else { return .failure(.staleSource) }
-        let length = (source as NSString).length
-        let selection = textView.selectedRange().clamped(toLength: length)
+        guard isPreparedDocumentInstalled, let snapshot = currentInstalledSourceSnapshot else {
+            return .failure(.noDocument)
+        }
+        let source = snapshot.source
+        guard MarkdownTextView.plainTextMatches(textView, source) else { return .failure(.staleSource) }
+        let selection = textView.selectedRange().clamped(toLength: source.utf16.count)
         let scope: LineBreakConversionScope = selection.length > 0 ? .selection(selection) : .document
         let conversion = LineBreakConverter.convert(
             operation,
@@ -178,12 +182,14 @@ extension MarkdownTextViewCoordinator {
         in textView: STTextView
     ) -> EditorLineBreakConversionOutcome {
         guard !textView.hasMarkedText() else { return .refused(.markedText) }
-        guard !editingBehaviorGuard.isApplying else { return .refused(.busy) }
+        guard textView.isEditable, !editingBehaviorGuard.isApplying, !hasPendingWriterLease else {
+            return .refused(.busy)
+        }
         guard isLineBreakConversionPlanCurrent(plan, in: textView) else { return .refused(.staleSource) }
         guard let edit = plan.conversion.combinedEdit(in: plan.source) else {
             return .nothingToConvert(plan.conversion)
         }
-        let expected = plan.conversion.applied(to: plan.source)
+        let expected = (plan.source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
         let postSelection = plan.conversion.convertedRange(for: plan.priorSelection)
         var preWriteRevision: Int?
         var becameStale = false
@@ -242,11 +248,11 @@ extension MarkdownTextViewCoordinator {
         _ plan: EditorLineBreakConversionPlan,
         in textView: STTextView
     ) -> Bool {
-        guard let snapshot = currentInstalledSourceSnapshot,
+        guard isPreparedDocumentInstalled, let snapshot = currentInstalledSourceSnapshot,
               snapshot.revision == plan.revision,
               currentDocumentBindingInstallation == plan.installation
         else { return false }
-        let source = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        return ExactSourceText.matches(source, plan.source) && ExactSourceText.matches(snapshot.source, plan.source)
+        return ExactSourceText.matches(snapshot.source, plan.source)
+            && MarkdownTextView.plainTextMatches(textView, plan.source)
     }
 }

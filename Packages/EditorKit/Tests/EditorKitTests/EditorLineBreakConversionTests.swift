@@ -132,6 +132,41 @@ final class EditorLineBreakConversionTests: XCTestCase {
         XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
     }
 
+    func testPlanningRefusesReadOnlyPendingWriterAndUninstalledDocument() throws {
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: "one\ntwo")
+        let presenter = RecordingLineBreakConversionPresenter(.convert)
+        fixture.textView.isEditable = false
+        XCTAssertEqual(Support.convert(.softToHard, in: fixture, presenter: presenter).last, .refused(.busy))
+        fixture.textView.isEditable = true
+        XCTAssertTrue(fixture.coordinator.beginAsynchronousTextMutationLease(in: fixture.textView))
+        XCTAssertEqual(Support.convert(.softToHard, in: fixture, presenter: presenter).last, .refused(.busy))
+        fixture.coordinator.endAsynchronousTextMutationLease()
+        fixture.coordinator.revokeInstalledDocumentBinding()
+        XCTAssertEqual(Support.convert(.softToHard, in: fixture, presenter: presenter).last, .refused(.noDocument))
+        XCTAssertTrue(presenter.summaries.isEmpty)
+        XCTAssertTrue(fixture.model.publications.isEmpty)
+    }
+
+    func testUnrelatedAttachedSheetBlocksConversion() throws {
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: "one\ntwo")
+        let sheet = NSWindow()
+        fixture.window.beginSheet(sheet)
+        defer { fixture.window.endSheet(sheet) }
+        let presenter = RecordingLineBreakConversionPresenter(.convert)
+        XCTAssertEqual(Support.convert(.softToHard, in: fixture, presenter: presenter).last, .refused(.busy))
+        XCTAssertTrue(presenter.summaries.isEmpty)
+    }
+
+    func testConversionValidatesExactSourceAroundCombinedEdit() throws {
+        let source = "😀e\u{301}\none\ntwo\r\n結尾"
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: source)
+        let presenter = RecordingLineBreakConversionPresenter(.hold)
+        let outcomes = Support.convert(.softToHard, in: fixture, presenter: presenter)
+        fixture.model.reconcilesPublication = { $0.precomposedStringWithCanonicalMapping }
+        presenter.answer(true)
+        XCTAssertEqual(outcomes.last, .unverifiedWrite, "canonical equivalence is not exact source equality")
+    }
+
     func testMarkedTextRefusesBeforeTheSheet() throws {
         let source = "one\ntwo"
         let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(
@@ -227,7 +262,9 @@ final class EditorLineBreakConversionTests: XCTestCase {
         XCTAssertEqual(fixture.model.source, source)
         XCTAssertEqual(Support.viewText(fixture), source)
     }
+}
 
+extension EditorLineBreakConversionTests {
     func testEachOperationsSelectorReachesTheEditorsCoordinator() throws {
         let source = "one\ntwo"
         let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: source)

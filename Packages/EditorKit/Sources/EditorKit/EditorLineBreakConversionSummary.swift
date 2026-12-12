@@ -14,7 +14,9 @@ struct EditorLineBreakConversionSummary: Equatable {
     let operation: LineBreakConversionOperation
     let isSelection: Bool
     let convertedCount: Int
+    let skippedCount: Int
     let skippedLines: [SkippedLine]
+    private static let skippedLineLimit = 100
 
     init(conversion: LineBreakConversion, scope: LineBreakConversionScope, source: String) {
         operation = conversion.operation
@@ -24,7 +26,8 @@ struct EditorLineBreakConversionSummary: Equatable {
             isSelection = false
         }
         convertedCount = conversion.convertedLineBreakCount
-        let skipped = conversion.skippedLineBreaks
+        skippedCount = conversion.skippedLineBreaks.count
+        let skipped = conversion.skippedLineBreaks.prefix(Self.skippedLineLimit)
         let lineNumbers = Self.lineNumbers(for: skipped.map(\.location), in: source)
         skippedLines = zip(skipped, lineNumbers).map { skip, lineNumber in
             SkippedLine(lineNumber: lineNumber, reason: skip.reason)
@@ -52,8 +55,8 @@ struct EditorLineBreakConversionSummary: Equatable {
         } else {
             sentences.append("Nothing in \(scopeName) will change.")
         }
-        if !skippedLines.isEmpty {
-            let count = skippedLines.count
+        if skippedCount > 0 {
+            let count = skippedCount
             let breaks = count == 1 ? "1 line break" : "\(count) line breaks"
             sentences.append(confirmsConversion
                 ? "\(breaks) will stay as \(count == 1 ? "it is" : "they are"):"
@@ -62,9 +65,13 @@ struct EditorLineBreakConversionSummary: Equatable {
         return sentences.joined(separator: " ")
     }
 
-    /// One row per skipped line break, for the sheet's list.
     var skippedLineDescriptions: [String] {
-        skippedLines.map { "Line \($0.lineNumber): \(Self.description(of: $0.reason))" }
+        var rows = skippedLines.map { "Line \($0.lineNumber): \(Self.description(of: $0.reason))" }
+        let remaining = skippedCount - rows.count
+        if remaining > 0 {
+            rows.append("… and \(remaining) more skipped line \(remaining == 1 ? "break" : "breaks")")
+        }
+        return rows
     }
 
     static func description(of reason: LineBreakConversionSkip.Reason) -> String {
@@ -189,25 +196,31 @@ final class EditorLineBreakConversionAlertPresenter: EditorLineBreakConversionPr
     }
 
     private static func skippedList(_ rows: [String]) -> NSView {
-        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        let lineHeight = ceil(font.ascender - font.descender + font.leading) + 2
-        let height = min(CGFloat(rows.count) * lineHeight + 8, 132)
-        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: height))
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 160))
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .bezelBorder
-        let textView = NSTextView(frame: scrollView.bounds)
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: scrollView.contentSize))
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
-        textView.font = font
+        textView.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         textView.textColor = .secondaryLabelColor
         textView.textContainerInset = NSSize(width: 2, height: 4)
         textView.isVerticallyResizable = true
+        textView.minSize = .zero
+        textView.textContainer?.widthTracksTextView = true
         textView.autoresizingMask = [.width]
         textView.string = rows.joined(separator: "\n")
         textView.setAccessibilityLabel(skippedListAccessibilityLabel)
         scrollView.documentView = textView
+        if let container = textView.textContainer, let layout = textView.layoutManager {
+            layout.ensureLayout(for: container)
+            let height = ceil(layout.usedRect(for: container).height) + 2 * textView.textContainerInset.height
+            let border = scrollView.frame.height - scrollView.contentSize.height
+            scrollView.setFrameSize(NSSize(width: scrollView.frame.width, height: min(160, max(48, height + border))))
+            textView.setFrameSize(NSSize(width: scrollView.contentSize.width, height: height))
+        }
         return scrollView
     }
 }

@@ -98,6 +98,46 @@ final class EditorLineBreakConversionSummaryTests: XCTestCase {
         XCTAssertNil(empty.accessoryView)
     }
 
+    func testShortListsFitWrappedReasonsInLightAndDarkAppearances() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            for source in ["`a\nb`", "`a\nb`\nc\n2. d\ne"] {
+                let alert = EditorLineBreakConversionAlertPresenter.makeAlert(summary(.softToParagraphs, source))
+                alert.window.appearance = NSAppearance(named: name)
+                alert.layout()
+                let scroll = try XCTUnwrap(alert.accessoryView as? NSScrollView)
+                let list = try XCTUnwrap(scroll.documentView as? NSTextView)
+                let layout = try XCTUnwrap(list.layoutManager)
+                let container = try XCTUnwrap(list.textContainer)
+                layout.ensureLayout(for: container)
+                let height = ceil(layout.usedRect(for: container).height) + 2 * list.textContainerInset.height
+                XCTAssertGreaterThanOrEqual(scroll.frame.height, 48)
+                XCTAssertGreaterThanOrEqual(scroll.contentSize.height, height)
+                XCTAssertEqual(list.frame.width, scroll.contentSize.width)
+            }
+        }
+    }
+
+    func testLongListsBoundLayoutButReportAllSkips() throws {
+        for count in [100, 101, 2000] {
+            let source = String(repeating: "`a\nb`\n\n", count: count)
+            let summary = summary(.softToHard, source)
+            XCTAssertTrue(summary.informativeText.contains("\(count) line breaks can’t be converted"))
+            XCTAssertEqual(summary.skippedLines.count, 100)
+            XCTAssertEqual(summary.skippedLines.last?.lineNumber, 298)
+            let alert = EditorLineBreakConversionAlertPresenter.makeAlert(summary)
+            let scroll = try XCTUnwrap(alert.accessoryView as? NSScrollView)
+            let list = try XCTUnwrap(scroll.documentView as? NSTextView)
+            XCTAssertEqual(scroll.frame.height, 160)
+            XCTAssertGreaterThan(list.frame.height, scroll.contentSize.height)
+            let rows = list.string.components(separatedBy: "\n")
+            XCTAssertEqual(rows.count, count == 100 ? 100 : 101)
+            if count > 100 {
+                let tail = count == 101 ? "… and 1 more skipped line break" : "… and 1900 more skipped line breaks"
+                XCTAssertEqual(rows.last, tail)
+            }
+        }
+    }
+
     func testTheRealSheetConvertsOnConvertAndReturnsFocus() async throws {
         let source = "one\ntwo"
         let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: source)
