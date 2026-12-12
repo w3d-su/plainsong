@@ -505,7 +505,7 @@ Format Table advances the restored caret to the end of a scalar if the new paddi
 | Insert Display Math | (Format menu) | `$$` block padded to paragraph breaks; inside an existing formula selects its content; refused (beep, no edit) in frontmatter, code, or on list/quote/heading/table lines |
 | Heading 1–6 | ⌘1…⌘6 | replace line prefix |
 | Paragraph | ⌘0 | strip heading prefix |
-| Quote | ⌘⇧Q | toggle `> ` |
+| Quote | ⌘⇧Q | toggle `> `; removing a quote keeps the caret on its line, mapping positions inside the marker to its start and preserving preceding indentation |
 | Code fence | ⌘⇧K | wrap selection in fences |
 | Toggle preview pane | ⌘⇧P | show/hide right pane |
 | Toggle sidebar | ⌃⌘S | native View › Show/Hide Sidebar (`SidebarCommands`; macOS 27+ split view only) |

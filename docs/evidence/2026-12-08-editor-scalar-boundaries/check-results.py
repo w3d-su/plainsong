@@ -20,16 +20,23 @@ def load(path):
 
 base_totals, baseline = load(Path(sys.argv[1]))
 final_totals, final = load(Path(sys.argv[2]))
-assert base_totals == [13174, 8818, 6], base_totals
-assert final_totals == [13174, 8818, 0], final_totals
+assert base_totals == [14182, 9362, 12], base_totals
+assert final_totals == [14182, 9362, 0], final_totals
 assert baseline.keys() == final.keys()
-changed = 0
+table_changes = quote_changes = 0
 for key, before in baseline.items():
     after = final[key]
     if before == after:
         continue
-    assert key[:2] == ("2", "table"), key
-    assert before[:3] == after[:3] and before[3:] == ("3", "0") and after[3:] == ("4", "0")
-    changed += 1
-assert changed == 6, changed
-print("13,174 selections, 8,818 edits, six repaired output carets; every replacement matched")
+    assert before[:3] == after[:3], key
+    if key[:2] == ("2", "table"):
+        assert before[3:] == ("3", "0") and after[3:] == ("4", "0")
+        table_changes += 1
+    else:
+        fixture, command, start, end = key
+        assert fixture in {"4", "10", "11"} and command == "quote" and start == end, key
+        assert before[3:] == (str(int(start) - 2), "0") and int(before[3]) < int(before[0])
+        assert after[3:] == (after[0], "0")
+        quote_changes += 1
+assert (table_changes, quote_changes) == (6, 6)
+print("14,182 selections, 9,362 edits, six table and six quote carets repaired; every replacement matched")

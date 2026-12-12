@@ -4,6 +4,35 @@ import XCTest
 /// Enter, table formatting and ordered-list numbering on CRLF and CR documents, on
 /// paragraph text next to a table, and on list numbers past CommonMark's nine digits.
 final class MarkdownEditingLineEndingTests: XCTestCase {
+    func testUnquotingMapsTheCaretThroughThePrefixWithoutCrossingTheLineBreak() throws {
+        for ending in ["\n", "\r", "\r\n"] {
+            let previous = "> 😀" + ending
+            let start = previous.utf16.count
+            for (line, offset, expectedLine, expectedOffset) in [
+                ("> 𐀀", 0, "𐀀", 0), ("> 𐀀", 1, "𐀀", 0), ("> 𐀀", 2, "𐀀", 0),
+                (">𐀀", 0, "𐀀", 0), ("  > 𐀀", 1, "  𐀀", 1), ("  > 𐀀", 3, "  𐀀", 2),
+                ("  > 𐀀", 6, "  𐀀", 4),
+            ] {
+                let text = previous + line
+                let caret = NSRange(location: start + offset, length: 0)
+                let edit = try XCTUnwrap(MarkdownEditing.apply(.format(.quote), to: text, selection: caret))
+                XCTAssertEqual(apply(edit, to: text), previous + expectedLine)
+                XCTAssertEqual(edit.newSelection, NSRange(location: start + expectedOffset, length: 0))
+                let storage = NSMutableAttributedString(string: text)
+                XCTAssertEqual(MarkdownEditing.apply(.format(.quote), in: storage, selection: caret), edit)
+            }
+        }
+    }
+
+    func testScalarBoundariesExcludeOutOfBoundsOffsets() {
+        let text: NSString = "😀"
+        XCTAssertFalse(text.isScalarBoundary(at: -1))
+        XCTAssertTrue(text.isScalarBoundary(at: 0))
+        XCTAssertFalse(text.isScalarBoundary(at: 1))
+        XCTAssertTrue(text.isScalarBoundary(at: 2))
+        XCTAssertFalse(text.isScalarBoundary(at: 3))
+    }
+
     func testEnterInHeaderAddsFirstBodyRowAndPreservesDelimiter() throws {
         let heading = "| 茶 | B |"
         let delimiter = "|---|:---:| \t"

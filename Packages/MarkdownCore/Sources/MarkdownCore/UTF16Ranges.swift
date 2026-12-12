@@ -2,7 +2,9 @@ import Foundation
 
 extension NSString {
     func isScalarBoundary(at offset: Int) -> Bool {
-        guard offset > 0, offset < length else { return true }
+        let count = length
+        guard offset >= 0, offset <= count else { return false }
+        if offset == 0 || offset == count { return true }
         return !UTF16.isTrailSurrogate(character(at: offset)) || !UTF16.isLeadSurrogate(character(at: offset - 1))
     }
 }

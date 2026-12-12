@@ -18,6 +18,7 @@ enum ResultAudit {
             "a|😀\r\n-|-\r\n😀😀|b", "😀|x\r-|-",
             "3. 😀\n4. 🍵", "> 😀\r\n> 𐀀", "- [ ] 😀\n- [x] e\u{301}",
             "**😀** e\u{301}", "$😀$ \"𐀀\"", "[😀](文)", "\t😀\r### 茶",
+            "> 😀\n> 𐀀", "> 😀\r> 𐀀",
         ]
         let commands: [(String, MarkdownEditCommand)] = [
             ("table", .formatTable), ("tab", .insertTab(backwards: false)), ("backTab", .insertTab(backwards: true)),
@@ -54,7 +55,8 @@ enum ResultAudit {
                                    String(range.location), String(range.length), edit.replacementString.debugDescription,
                                    String(selection.location), String(selection.length)].joined(separator: "\t"))
                         }
-                        if !positions.contains(selection.location) || !positions.contains(NSMaxRange(selection)) {
+                        let crossedLine = command == .format(.quote) && selection.location < range.location
+                        if crossedLine || !positions.contains(selection.location) || !positions.contains(NSMaxRange(selection)) {
                             if bad == 0 {
                                 print("example\t\(index)\t\(name)\t\(input)\t\(selection)\t\(source.debugDescription)\t\(text.debugDescription)")
                             }
