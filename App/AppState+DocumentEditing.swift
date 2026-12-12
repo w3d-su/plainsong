@@ -62,15 +62,45 @@ extension AppState {
         }
     }
 
-    func setTaskCheckbox(line: Int, checked: Bool, version: Int, in session: DocumentSession) {
-        guard session === shownSession, version == session.version else { return }
+    /// A preview checkbox click. With an editor attached it is a native one-character edit
+    /// there, undoable like typing; a whole-text replacement reset the editor's layout and
+    /// flashed it. The editor takes it only with this session's binding installed at this
+    /// version: during a deferred switch it still holds the previous document. Without an
+    /// editor, or if the editor refuses, the whole text is replaced.
+    func setTaskCheckbox(
+        line: Int,
+        checked: Bool,
+        version: Int,
+        in session: DocumentSession,
+        editor: EditorCommandProxy? = nil
+    ) {
+        guard session === shownSession, version == session.version,
+              !isExternalSourceMutationFenced(for: session)
+        else { return }
         guard let lineRange = shownSession.text.rangeOfOneBasedLine(line) else { return }
 
         let lineText = String(shownSession.text[lineRange])
         guard let checkboxRange = Self.taskCheckboxStateRange(in: lineText) else { return }
 
+        let currentState = String(lineText[checkboxRange])
         let desiredState = checked ? "x" : " "
-        guard String(lineText[checkboxRange]) != desiredState else { return }
+        guard currentState != desiredState else { return }
+
+        if let editor, let bindingID = registeredEditorDocumentBindingID(for: session) {
+            let lineStart = NSRange(lineRange, in: shownSession.text).location
+            let stateRange = NSRange(checkboxRange, in: lineText)
+            let replacement = EditorTextReplacement(
+                bindingID: bindingID,
+                revision: version,
+                range: NSRange(location: lineStart + stateRange.location, length: stateRange.length),
+                expected: currentState,
+                replacement: desiredState
+            )
+            if editor.replace(replacement) { return }
+            // An edit the editor could not confirm may still have changed the source. The
+            // click was made on the old text then, and the preview redraws from the new one.
+            guard session.version == version else { return }
+        }
 
         var updatedLine = lineText
         updatedLine.replaceSubrange(checkboxRange, with: desiredState)

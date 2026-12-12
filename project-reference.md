@@ -677,7 +677,14 @@ invalidates every shifted following ordinal. Concurrent identical misses coalesc
 separate in-flight table with the same 64-entry bound. Failed renders remain
 `.mermaid-error`, are not cached, and retry on the next render. A preview-theme change
 reinitializes Mermaid, clears both tables, and re-renders every visible diagram because
-the theme is baked into its SVG. Checkbox inputs remain enabled and clickable.
+the theme is baked into its SVG. Checkbox inputs remain enabled and clickable. A click
+reaches a mounted editor as a native one-character edit (`EditorCommandProxy.replace`),
+its own ⌘Z step once the editor has focus (the click leaves focus in the preview), with
+the caret after it; a rejected publication leaves no undo step. The editor takes it only
+with the clicked session's binding installed at the clicked revision, the expected
+character in place, and no marked text, pending writer lease or deferred document switch;
+otherwise App replaces the whole source text. A session fenced by an external reload or
+Keep Mine takes no click.
 
 DOM update: render to HTML string → prepare Mermaid placeholders → `morphdom` patch
 against live DOM (retaining a changed diagram's prior SVG while pending) → resolve
@@ -767,8 +774,10 @@ block-level element.
 - Editor viewport traffic carries no completion: one `scrollToLine` is in flight and only
   the newest line waits. Document navigation keeps its render barrier and receipt, and
   discards waiting viewport lines so they cannot scroll back over it.
-- Cursor-follow option: "typewriter sync" — on text edit, preview scrolls to the edited
-  line (on by default, like Typora).
+- The "typewriter sync" preference (on by default) turns scroll sync on and off. While
+  typing, the preview follows only the editor's visible top line, as on iOS; the caret
+  line is not sent. Sending both gave the preview two targets per keystroke, and it showed
+  both, one frame apart (`docs/decisions/2026-12-05-preview-follows-editor-viewport.md`).
 
 ---
 

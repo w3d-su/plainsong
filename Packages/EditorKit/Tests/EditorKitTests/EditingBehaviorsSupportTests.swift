@@ -12,9 +12,12 @@ final class EditingBehaviorsSupportTests: XCTestCase {
         let proxy = EditorCommandProxy()
         var observedCommands: [MarkdownEditCommand] = []
 
-        proxy.attach(to: textView, fileKind: .markdown) { command in
-            observedCommands.append(command)
-        }
+        proxy.attach(
+            to: textView,
+            fileKind: .markdown,
+            performCommand: { observedCommands.append($0) },
+            performReplacement: { _ in false }
+        )
         proxy.perform(.toggleCheckbox)
         proxy.detach(from: textView)
         proxy.perform(.formatTable)
@@ -30,12 +33,18 @@ final class EditingBehaviorsSupportTests: XCTestCase {
         var firstCommands: [MarkdownEditCommand] = []
         var secondCommands: [MarkdownEditCommand] = []
 
-        firstProxy.attach(to: firstTextView, fileKind: .markdown) { command in
-            firstCommands.append(command)
-        }
-        secondProxy.attach(to: secondTextView, fileKind: .markdown) { command in
-            secondCommands.append(command)
-        }
+        firstProxy.attach(
+            to: firstTextView,
+            fileKind: .markdown,
+            performCommand: { firstCommands.append($0) },
+            performReplacement: { _ in false }
+        )
+        secondProxy.attach(
+            to: secondTextView,
+            fileKind: .markdown,
+            performCommand: { secondCommands.append($0) },
+            performReplacement: { _ in false }
+        )
 
         firstTextView.plainsongFormatBold(nil)
         secondTextView.plainsongFormatBold(nil)
