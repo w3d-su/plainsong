@@ -148,15 +148,44 @@ final class IOSDocumentRecoveryTests: XCTestCase {
         let requested = UUID()
         let misplaced = sampleRecord()
         let url = directory.appendingPathComponent("\(requested.uuidString.lowercased()).recovery.json")
-        try JSONEncoder().encode(misplaced).write(to: url)
-        let harness = DocumentIOHarness(recovery: IOSDocumentRecoveryStore(directory: directory))
+        let original = try JSONEncoder().encode(misplaced)
+        try original.write(to: url)
+        let recovery = IOSDocumentRecoveryStore(directory: directory)
+        let harness = DocumentIOHarness(recovery: recovery)
+        let listing = await recovery.list()
+        XCTAssertEqual(listing.corruptNames, [url.lastPathComponent])
+        XCTAssertTrue(listing.records.isEmpty)
+        do {
+            _ = try await recovery.load(requested)
+            XCTFail("the recovery store must reject a record under a different ID")
+        } catch {
+            XCTAssertEqual(error as? IOSRecoveryDiscardError, .corrupt)
+        }
         do {
             _ = try await harness.store.loadRecovery(recordID: requested)
             XCTFail("read must not retarget a different record")
         } catch {
             XCTAssertEqual(error as? IOSRecoveryDiscardError, .corrupt)
         }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        do {
+            try await harness.store.discardRecovery(
+                recordID: requested, persistedText: misplaced.source, liveText: misplaced.source,
+                liveVersion: misplaced.revisionVersion
+            )
+            XCTFail("matching text cannot authorize discarding a different recovery record")
+        } catch {
+            XCTAssertEqual(error as? IOSRecoveryDiscardError, .corrupt)
+        }
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        do {
+            try await recovery.discardSuperseded(
+                recordID: requested, documentID: misplaced.documentID, newerVersion: misplaced.revisionVersion + 1
+            )
+            XCTFail("a later save cannot supersede a different recovery record")
+        } catch {
+            XCTAssertEqual(error as? IOSRecoveryDiscardError, .corrupt)
+        }
+        XCTAssertEqual(try Data(contentsOf: url), original)
     }
 
     private func sampleRecord(source: String = "draft") -> IOSRecoveryRecord {
