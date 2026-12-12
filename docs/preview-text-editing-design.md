@@ -705,9 +705,11 @@ caret), which is the next PR, and each edit being one undo step.
 source, types `w 9 6` (ㄊㄞˊ) and commits with space and Return, by key events posted to
 the test process, as `WYSIWYGActualIMEEventGateTests` does for the editor. It runs five
 caret positions (the end, the start and the middle of a block, the end of bold text, just
-after bold text), submits a render in the middle of each composition, and requires that
-no source edit is made while text is marked, that the commit is exactly one edit of one
-character with no line ending, and that the block is still the one being edited.
+after bold text). In each it first types `x` elsewhere in the block and holds back the
+render of that edit until the composition is under way, so that a render of the page's own
+edit arrives in the middle of it. It requires that no source edit is made while text is
+marked, that the commit is exactly one edit of one character with no line ending, and that
+the block is still the one being edited.
 
 **Only the owner runs it.** The shell this was written in has no Accessibility event-posting
 access, and asking for it opens a system prompt, so only the skip path is tested. The
@@ -745,6 +747,10 @@ What it showed, and what changed:
   as the harness's input.
 - *The commit.* Space and Return are pressed one at a time until the composition ends, since
   a Return after that splits the block (PT13).
+- *The render in the middle* (found in review). It was a render of the version already
+  shown, which the controller does not send again, so none arrived during a composition. It
+  is now the held render of the typed `x`; a run without keys shows the page keeps the
+  session, the focus and the caret through it.
 
 The harness prints the composition, key and input events, the edits and the source, with
 no-break spaces and other invisible characters spelled out. The gate is still open: the owner

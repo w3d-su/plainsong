@@ -1,0 +1,206 @@
+#if os(macOS)
+    import AppKit
+    import CoreGraphics
+    import MarkdownCore
+    @testable import PreviewKit
+    import WebKit
+    import XCTest
+
+    /// The stage of `PreviewTextEditActualIMETests` (gate PT4): the shipped page in a key window,
+    /// a document session its edits are applied to, and key events posted to the test process.
+    @MainActor
+    final class PreviewTextEditActualIMEStage {
+        let controller: PreviewController
+        let window: NSWindow
+        let session: DocumentSession
+        let source: String
+        private(set) var edits: [PreviewTextEdit] = []
+        /// Whether the render of an edit waits for `releaseRender()`.
+        var holdsRenders = false
+        private var heldRender = false
+
+        /// The page's second paragraph, the one every scenario types in.
+        static let block = ##"document.querySelector("#preview-root p:nth-of-type(2)")"##
+
+        private init(controller: PreviewController, window: NSWindow, source: String) {
+            self.controller = controller
+            self.window = window
+            self.source = source
+            session = DocumentSession(text: source)
+        }
+
+        static func make(source: String) async throws -> PreviewTextEditActualIMEStage {
+            let controller = try PreviewController(previewIndexURL: PreviewBundleFixture.indexURL())
+            let window = NSWindow(
+                contentRect: NSRect(x: 80, y: 80, width: 640, height: 360),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = PreviewWebHostView(webView: controller.webView)
+            let stage = PreviewTextEditActualIMEStage(controller: controller, window: window, source: source)
+            controller.setTextEditingEnabled(true)
+            controller.onTextEdited = { [unowned stage] edit, session in
+                stage.edits.append(edit)
+                let text = session.text as NSString
+                session.replaceText(text.replacingCharacters(in: edit.range, with: edit.replacement))
+                if stage.holdsRenders {
+                    stage.heldRender = true
+                } else {
+                    stage.render()
+                }
+                return true
+            }
+            window.makeKeyAndOrderFront(nil)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            try await stage.wait("bundle ready") { controller.isReady }
+            // The page's composition, key and input events, from the document so that they are
+            // all there whatever element they reach.
+            _ = try await stage.string("""
+            (() => {
+              window.__composition = [];
+              window.__input = [];
+              for (const type of ["compositionstart", "compositionupdate", "compositionend"]) {
+                document.addEventListener(type, (event) => window.__composition.push(
+                  type + "(" + event.data + ")"), true);
+              }
+              const flag = (event) => (event.isComposing ? "~" : "");
+              document.addEventListener("keydown", (event) => window.__input.push(event.key + flag(event)), true);
+              for (const type of ["beforeinput", "input"]) {
+                document.addEventListener(type, (event) => window.__input.push(
+                  type + ":" + event.inputType + "(" + (event.data ?? "") + ")" + flag(event)), true);
+              }
+              return "";
+            })()
+            """)
+            XCTAssertTrue(window.makeFirstResponder(controller.webView))
+            stage.pump(0.4)
+            return stage
+        }
+
+        /// The source back as it was, rendered, with no session and no events recorded.
+        func reset() async throws {
+            controller.webView.inputContext?.discardMarkedText()
+            pump(0.2)
+            // Escape ends the last scenario's session, so that the render writes the block again.
+            _ = try await string("""
+            (() => {
+              document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+              window.__composition = [];
+              window.__input = [];
+              return "";
+            })()
+            """)
+            edits.removeAll()
+            holdsRenders = false
+            heldRender = false
+            if session.text != source {
+                session.replaceText(source)
+            }
+            render()
+            try await wait("the source rendered again") { [self] in
+                guard controller.scrollDeliveryState.completedRenderID
+                    == controller.previewProvenanceForTesting.renderID
+                else { return false }
+                let shown = try await string("""
+                [\(Self.block).textContent,
+                  document.querySelector("#preview-root [contenteditable]") === null].join("|")
+                """)
+                return shown == "Hello bold world|true"
+            }
+        }
+
+        func close() {
+            window.orderOut(nil)
+            controller.shutdownForTesting()
+        }
+
+        func render() {
+            controller.render(
+                DocumentTextChange(
+                    text: session.text,
+                    version: session.version,
+                    fileKind: session.fileKind,
+                    fileURL: nil
+                ),
+                for: session
+            )
+        }
+
+        func string(_ script: String) async throws -> String {
+            let value = try await PreviewHostedTestWait.javascript(script, in: controller.webView)
+            return try XCTUnwrap(value as? String, script)
+        }
+
+        /// Sends the render held back since the last edit; false when none was.
+        func releaseRender() -> Bool {
+            holdsRenders = false
+            guard heldRender else { return false }
+            heldRender = false
+            render()
+            return true
+        }
+
+        /// Whether `done` came to hold within `seconds`, with events pumped meanwhile: WebKit
+        /// hands the marked text to the page only after the input method has had the key.
+        func settle(seconds: TimeInterval = 2, until done: () async throws -> Bool) async throws -> Bool {
+            let deadline = Date(timeIntervalSinceNow: seconds)
+            while true {
+                if try await done() {
+                    return true
+                }
+                if Date() >= deadline {
+                    return false
+                }
+                pump(0.1)
+            }
+        }
+
+        /// The composition events the page has had, once `done` holds of them or `seconds` have
+        /// passed.
+        func composition(seconds: TimeInterval = 2, until done: ([String]) -> Bool = { _ in true }) async throws
+            -> [String]
+        {
+            var events: [String] = []
+            _ = try await settle(seconds: seconds) {
+                let log = try await string("window.__composition.join('\\n')")
+                events = log.isEmpty ? [] : log.components(separatedBy: "\n")
+                return done(events)
+            }
+            return events
+        }
+
+        func wait(_ description: String, condition: @escaping @MainActor () async throws -> Bool) async throws {
+            try await PreviewHostedTestWait.until(
+                description,
+                timeoutNanoseconds: 10_000_000_000,
+                condition: condition
+            )
+        }
+
+        func press(_ keyCode: CGKeyCode) {
+            let events = CGEventSource(stateID: .hidSystemState)
+            let processID = pid_t(ProcessInfo.processInfo.processIdentifier)
+            CGEvent(keyboardEventSource: events, virtualKey: keyCode, keyDown: true)?.postToPid(processID)
+            pump(0.08)
+            CGEvent(keyboardEventSource: events, virtualKey: keyCode, keyDown: false)?.postToPid(processID)
+            pump(0.4)
+        }
+
+        func pump(_ seconds: TimeInterval) {
+            let deadline = Date(timeIntervalSinceNow: seconds)
+            while Date() < deadline {
+                if let event = NSApplication.shared.nextEvent(
+                    matching: .any,
+                    until: Date(timeIntervalSinceNow: 0.01),
+                    inMode: .default,
+                    dequeue: true
+                ) {
+                    NSApplication.shared.sendEvent(event)
+                }
+                RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+            }
+        }
+    }
+#endif
