@@ -2,6 +2,26 @@
 import XCTest
 
 final class WorkspaceCoreAdapterTests: XCTestCase {
+    func testHiddenEntriesKeepVisibleProofsAtTheirOriginalSnapshotPositions() {
+        let hidden = expectation(device: 1, inode: 90, kind: .regularFile)
+        let visible = expectation(device: 1, inode: 42, kind: .regularFile)
+        let snapshot = WorkspaceFileSnapshot(entries: [
+            entry("unused.txt", kind: .other, identity: "hidden", expectation: hidden),
+            WorkspaceFileSnapshot.Entry(relativePath: "z.md", kind: .markdown, identity: "unbound",
+                                        contentModificationDate: nil),
+            entry("article.md", identity: "article", expectation: visible),
+        ])
+        for showAll in [false, true] {
+            let tree = WorkspaceFileTree.reconcile(previous: nil, snapshot: snapshot,
+                                                   options: .init(showAllFiles: showAll))
+            XCTAssertEqual(tree.node(id: "article")?.mutationExpectation, visible)
+            XCTAssertEqual(tree.node(id: "hidden")?.mutationExpectation, showAll ? hidden : nil)
+            XCTAssertEqual(tree.node(id: "unbound")?.id, "unbound")
+            XCTAssertNil(tree.node(id: "unbound")?.mutationExpectation)
+            XCTAssertNil(tree.root.mutationExpectation)
+        }
+    }
+
     func testAdapterRoundTripsMutationExpectationForEveryNode() {
         let readme = expectation(device: 10, inode: 1, kind: .regularFile)
         let posts = expectation(device: 10, inode: 2, kind: .directory)

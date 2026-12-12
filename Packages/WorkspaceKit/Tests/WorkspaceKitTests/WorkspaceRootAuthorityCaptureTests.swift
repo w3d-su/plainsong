@@ -167,7 +167,7 @@ extension WorkspaceAnchoredFileSystemTests {
         let gate = CaptureCancellationGate()
 
         let task = Task {
-            try await WorkspaceFileSystemRootAuthority.capture(
+            try await WorkspaceFileSystemRootAuthority.withCapturedRoot(
                 rootURL: fixture.rootA,
                 hooks: .init(eventHandler: { event in
                     if event == .selectedRootOpened {
@@ -175,7 +175,7 @@ extension WorkspaceAnchoredFileSystemTests {
                         gate.waitForContinue()
                     }
                 })
-            )
+            ) { $0 }
         }
 
         await gate.waitUntilOpened()
@@ -189,6 +189,20 @@ extension WorkspaceAnchoredFileSystemTests {
             // Expected: cancellation wins over a successfully opened descriptor.
         } catch {
             XCTFail("Expected CancellationError, got \(error)")
+        }
+    }
+
+    func testCancellationDuringCapturedWorkUsesTheAsyncCancellationError() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        do {
+            try await WorkspaceFileSystemRootAuthority.withCapturedRoot(rootURL: root) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                try WorkspaceAnchoredFileSystem.checkCancellation()
+            }
+            XCTFail("Expected cancellation during the filesystem operation")
+        } catch is CancellationError {
+            // The filesystem cancellation is reported through the scan's async API.
         }
     }
 

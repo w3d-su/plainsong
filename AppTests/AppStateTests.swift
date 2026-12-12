@@ -6,6 +6,7 @@ import Darwin
 @testable import EditorKit
 @testable import MarkdownCore
 @testable import Plainsong
+import PreviewKit
 import SwiftUI
 import WorkspaceKit
 import XCTest
@@ -1065,6 +1066,7 @@ final class AppStateTests: XCTestCase {
 
         let first = PlainsongPreferences(userDefaults: defaults)
         XCTAssertFalse(first.experimentalWYSIWYGEnabled)
+        XCTAssertEqual(first.previewLineBreaks, .standard)
         first.setAutosaveIntervalSeconds(2.5)
         first.setEditorFontName("Menlo")
         first.setEditorFontSize(16)
@@ -1073,6 +1075,7 @@ final class AppStateTests: XCTestCase {
         first.setEditorTheme(.graphite)
         first.setPreviewTheme(.dark)
         first.setAllowsRemoteImages(true)
+        first.setPreviewLineBreaks(.preserve)
         first.setExperimentalWYSIWYGEnabled(true)
         first.setAssetFolderRelativePath("media/images")
         first.setDefaultFileExtension(.mdx)
@@ -1086,6 +1089,7 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(second.editorTheme, .graphite)
         XCTAssertEqual(second.previewTheme, .dark)
         XCTAssertTrue(second.allowsRemoteImages)
+        XCTAssertEqual(second.previewLineBreaks, .preserve)
         XCTAssertTrue(second.experimentalWYSIWYGEnabled)
         XCTAssertEqual(second.assetFolderRelativePath, "media/images")
         XCTAssertEqual(second.defaultFileExtension, .mdx)
@@ -17053,9 +17057,9 @@ final class WorkspaceSearchAppStateTests: XCTestCase {
             snapshot: workspaceSnapshot,
             options: .init(showAllFiles: false)
         )
-        if let fileURL = shownSession.fileURL?.standardizedFileURL {
-            appState.registry.sessionCache[fileURL] = shownSession
+        if let fileURL = shownSession.fileURL {
             let location = try rootAuthority.canonicalizedLocation(forFileURL: fileURL)
+            appState.registry.setWarmSession(shownSession, at: location.fileURL)
             try appState.activateAnchoredFileSession(at: location)
         }
         return Fixture(appState: appState, rootURL: rootURL, snapshot: workspaceSnapshot)

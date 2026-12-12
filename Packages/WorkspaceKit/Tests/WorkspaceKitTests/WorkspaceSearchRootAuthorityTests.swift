@@ -160,10 +160,10 @@ final class WorkspaceSearchRootAuthorityTests: XCTestCase {
         let recorder = RootCaptureThreadRecorder()
 
         let captureTask = Task { @MainActor in
-            try await WorkspaceFileSystemRootAuthority.capture(
+            try await WorkspaceFileSystemRootAuthority.withCapturedRoot(
                 rootURL: parent,
                 hooks: .init(eventHandler: { _ in recorder.recordCurrentThread() })
-            )
+            ) { $0 }
         }
         _ = try await captureTask.value
 

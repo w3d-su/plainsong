@@ -12,27 +12,22 @@ struct MarkdownLine {
     var fullEndLocation: Int {
         fullRange.location + fullRange.length
     }
+
+    var terminatorRange: NSRange {
+        NSRange(location: endLocation, length: fullEndLocation - endLocation)
+    }
 }
 
 enum MarkdownTextEditingSupport {
     static func line(containing location: Int, in text: String) -> MarkdownLine {
-        let storage = text as NSString
+        line(containing: location, in: text as NSString)
+    }
+
+    static func line(containing location: Int, in storage: NSString) -> MarkdownLine {
         let length = storage.length
         let clampedLocation = min(max(location, 0), length)
 
-        var lineStart = clampedLocation
-        if lineStart > 0, lineStart == length, isNewline(storage.character(at: lineStart - 1)) {
-            return MarkdownLine(
-                range: NSRange(location: length, length: 0),
-                fullRange: NSRange(location: length, length: 0),
-                text: ""
-            )
-        }
-
-        while lineStart > 0, !isNewline(storage.character(at: lineStart - 1)) {
-            lineStart -= 1
-        }
-
+        let lineStart = lineStart(before: clampedLocation, in: storage)
         var lineEnd = clampedLocation
         while lineEnd < length, !isNewline(storage.character(at: lineEnd)) {
             lineEnd += 1
@@ -58,42 +53,41 @@ enum MarkdownTextEditingSupport {
         )
     }
 
+    static func lineStart(before location: Int, in storage: NSString) -> Int {
+        var start = location
+        while start > 0, !isNewline(storage.character(at: start - 1)) {
+            start -= 1
+        }
+        return start
+    }
+
     /// The line that ends where `line` begins, or `nil` for the first line. Probing one
     /// unit back from a CRLF line start lands on the `\n` of the pair, which
     /// `line(containing:)` reads as an empty line, so the probe steps over the `\r` too.
-    static func line(before line: MarkdownLine, in text: String) -> MarkdownLine? {
-        let start = line.range.location
+    static func line(before start: Int, in storage: NSString) -> MarkdownLine? {
         guard start > 0 else { return nil }
-        let storage = text as NSString
         var probe = start - 1
         if probe > 0, storage.character(at: probe) == 10, storage.character(at: probe - 1) == 13 {
             probe -= 1
         }
-        return self.line(containing: probe, in: text)
+        return line(containing: probe, in: storage)
     }
 
     static func lines(overlapping selection: NSRange, in text: String) -> [MarkdownLine] {
         let storage = text as NSString
         let length = storage.length
         let start = min(max(selection.location, 0), length)
-        let effectiveEnd: Int = if selection.length == 0 {
-            start
-        } else {
-            min(max(selection.location + selection.length - 1, 0), length)
-        }
+        let end = start + min(max(selection.length, 0), length - start)
 
         var lines: [MarkdownLine] = []
-        var cursor = line(containing: start, in: text).range.location
+        var cursor = start
         repeat {
-            let nextLine = line(containing: cursor, in: text)
+            let nextLine = line(containing: cursor, in: storage)
             lines.append(nextLine)
             let nextCursor = nextLine.fullEndLocation
-            // Non-empty selections include a next line that starts at effectiveEnd.
-            if nextCursor <= cursor || selection.length == 0 || nextCursor > effectiveEnd {
-                break
-            }
+            guard nextCursor > cursor else { break }
             cursor = nextCursor
-        } while cursor <= length
+        } while cursor < end
 
         return lines
     }
@@ -103,9 +97,7 @@ enum MarkdownTextEditingSupport {
     }
 
     static func lineTerminator(after line: MarkdownLine, in text: String) -> String {
-        let terminatorLength = line.fullEndLocation - line.endLocation
-        guard terminatorLength > 0 else { return "" }
-        return substring(NSRange(location: line.endLocation, length: terminatorLength), in: text)
+        substring(line.terminatorRange, in: text)
     }
 
     /// The terminator a helper inserts to start a new line on `line`: the line's own
@@ -179,8 +171,7 @@ enum MarkdownTextEditingSupport {
     static func clamped(_ range: NSRange, to text: String) -> NSRange {
         let length = (text as NSString).length
         let location = min(max(range.location, 0), length)
-        let end = min(max(location + range.length, location), length)
-        return NSRange(location: location, length: end - location)
+        return NSRange(location: location, length: min(max(range.length, 0), length - location))
     }
 
     static func leadingWhitespaceLength(in line: String) -> Int {

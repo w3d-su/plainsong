@@ -36,25 +36,28 @@ public enum WorkspacePathOrder {
         if pathComparison != .orderedSame {
             return pathComparison == .orderedAscending
         }
-        return WorkspacePathByteKey(first) < WorkspacePathByteKey(second)
+        return first.utf8.lexicographicallyPrecedes(second.utf8)
     }
 
-    struct Key {
+    struct SiblingKey {
         private static let maximumDigitRun = 9
         private let path: String
         private let ascii: String?
 
-        init(_ path: String) {
+        init(_ path: String, siblingName: String, parent: String) {
             self.path = path
-            var source = path
-            ascii = source.withUTF8(Self.asciiKey)
+            // Siblings share the same normalized parent. A longer original spelling
+            // can contain extra separators, which participate in the full-path order.
+            let prefixBytes = parent.isEmpty ? 0 : parent.utf8.count + 1
+            var name = siblingName
+            ascii = path.utf8.count == prefixBytes + name.utf8.count ? name.withUTF8(Self.asciiKey) : nil
         }
 
         func isBefore(_ other: Self) -> Bool {
             guard let ascii, let otherASCII = other.ascii else {
                 return WorkspacePathOrder.isBefore(path, other.path)
             }
-            return ascii == otherASCII ? path < other.path : ascii < otherASCII
+            return ascii == otherASCII ? path.utf8.lexicographicallyPrecedes(other.path.utf8) : ascii < otherASCII
         }
 
         private static func asciiKey(_ bytes: UnsafeBufferPointer<UInt8>) -> String? {
@@ -73,13 +76,10 @@ public enum WorkspacePathOrder {
                     guard index - start <= maximumDigitRun else {
                         return nil
                     }
-                    var significant = start
-                    while significant < index, bytes[significant] == zero {
-                        significant += 1
-                    }
+                    let significant = bytes[start ..< index].drop(while: { $0 == zero })
                     key.append(zero)
-                    key.append(UInt8(index - significant))
-                    key.append(contentsOf: bytes[significant ..< index])
+                    key.append(UInt8(significant.count))
+                    key.append(contentsOf: significant)
                 } else {
                     key.append((65 ... 90).contains(byte) ? byte + 32 : byte)
                     index += 1

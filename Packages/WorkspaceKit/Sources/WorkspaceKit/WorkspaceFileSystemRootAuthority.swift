@@ -79,43 +79,36 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         rootURL: URL,
         securityScopedURL: URL? = nil
     ) async throws -> WorkspaceFileSystemRootAuthority {
-        try await capture(
-            rootURL: rootURL,
-            securityScopedURL: securityScopedURL,
-            hooks: .production
-        )
+        try await withCapturedRoot(rootURL: rootURL, securityScopedURL: securityScopedURL) { $0 }
     }
 
-    static func capture(
+    static func withCapturedRoot<Value: Sendable>(
         rootURL: URL,
         securityScopedURL: URL? = nil,
-        hooks: CaptureHooks
-    ) async throws -> WorkspaceFileSystemRootAuthority {
+        hooks: CaptureHooks = .production,
+        _ operation: @escaping @Sendable (WorkspaceFileSystemRootAuthority) throws -> Value
+    ) async throws -> Value {
         try Task.checkCancellation()
-        return try await withThrowingTaskGroup(of: WorkspaceFileSystemRootAuthority.self) { group in
+        return try await withThrowingTaskGroup(of: Value.self) { group in
             group.addTask(priority: .utility) {
                 try Task.checkCancellation()
-                do {
-                    let authority = try WorkspaceFileSystemRootAuthority(
-                        rootURL: rootURL,
-                        securityScopedURL: securityScopedURL,
-                        hooks: hooks
-                    )
-                    try Task.checkCancellation()
-                    return authority
-                } catch WorkspaceAnchoredFileSystemError.cancelled {
-                    throw CancellationError()
-                }
+                let authority = try WorkspaceFileSystemRootAuthority(
+                    rootURL: rootURL,
+                    securityScopedURL: securityScopedURL,
+                    hooks: hooks
+                )
+                try Task.checkCancellation()
+                return try operation(authority)
             }
             defer { group.cancelAll() }
             do {
-                guard let authority = try await group.next() else {
+                guard let value = try await group.next() else {
                     throw CancellationError()
                 }
                 // If cancellation wins after construction, drop the live descriptor-backed value
                 // by throwing instead of returning it; deinit closes the retained descriptor.
                 try Task.checkCancellation()
-                return authority
+                return value
             } catch WorkspaceAnchoredFileSystemError.cancelled {
                 throw CancellationError()
             }

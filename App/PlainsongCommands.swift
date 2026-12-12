@@ -12,7 +12,7 @@ import SwiftUI
 /// `EditorCommandDispatcher`; only what the menu *displays* routes through the snapshot.
 struct PlainsongCommands: Commands {
     @ObservedObject var menuBarState: MenuBarState
-    /// Not observed here: only `ThemeMenus` re-renders when preferences publish.
+    /// Not observed here: only `ThemeMenus` and `LineBreakMenu` re-render when preferences publish.
     let preferences: PlainsongPreferences
     @Environment(\.openWindow) private var openWindow
 
@@ -231,6 +231,10 @@ struct PlainsongCommands: Commands {
             formatButton("Code Fence", .format(.codeFence), key: "k", modifiers: [.command, .shift])
             formatButton("Toggle Checkbox", .toggleCheckbox, key: "l", modifiers: .command)
             formatButton("Format Table", .formatTable, key: "f", modifiers: [.option, .command])
+
+            Divider()
+
+            LineBreakMenu(preferences: preferences)
         }
     }
 

@@ -20,27 +20,29 @@ struct EditorWorkspace: View {
                 workspaceTree: { [appState] in appState.workspaceTree },
                 openNode: { [appState] in appState.selectWorkspaceNode(id: $0) }
             )
+            .workspaceFrameProbe("jumpBar")
+            .columnRow()
 
             if appState.workspaceMutationRecoveryBannerPlacement == .editor {
-                WorkspaceMutationRecoveryBanner()
+                WorkspaceMutationRecoveryBanner().columnRow()
             } else if appState.indeterminateFileWriteReconciliationPrompt != nil {
-                FileWriteReconciliationBanner()
+                FileWriteReconciliationBanner().columnRow()
             } else if appState.missingFilePrompt != nil {
-                MissingFileBanner()
+                MissingFileBanner().columnRow()
             } else if appState.externalChangePrompt != nil {
-                ExternalChangeBanner()
+                ExternalChangeBanner().columnRow()
             }
 
             if let fallbackMessage = appState.wysiwygFallbackMessage {
-                WYSIWYGFallbackBanner(message: fallbackMessage)
+                WYSIWYGFallbackBanner(message: fallbackMessage).columnRow()
             }
 
             if let themeNotice = appState.preferences.editorThemeFallbackNotice {
-                EditorThemeFallbackBanner(message: themeNotice)
+                EditorThemeFallbackBanner(message: themeNotice).columnRow()
             }
 
             if appState.editorFindHost.ui.isBarVisible {
-                EditorFindBar()
+                EditorFindBar().columnRow()
             }
 
             Divider()
@@ -53,7 +55,9 @@ struct EditorWorkspace: View {
                     scrollCoordinator: scrollCoordinator
                 )
                 .environmentObject(appState)
-                .frame(minWidth: WorkspaceLayout.editorMinimum)
+                // No minimum: a window narrower than Split squeezes both panes evenly, and a
+                // short window shortens them.
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 .workspaceFrameProbe("editor")
                 .clipped()
                 .zIndex(0)
@@ -67,8 +71,9 @@ struct EditorWorkspace: View {
                             Self.configure(controller, appState: appState, scrollCoordinator: scrollCoordinator)
                         }
                     )
-                    .frame(minWidth: WorkspaceLayout.previewMinimum, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     .workspaceFrameProbe("preview")
+                    .clipped()
                     .zIndex(1)
                 }
             }
@@ -76,8 +81,10 @@ struct EditorWorkspace: View {
             Divider()
 
             WorkspaceStatusBar(statistics: appState.shownSession.availableStatistics)
+                .columnRow()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Top-aligned: in a window shorter than the chrome, the status bar leaves first.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
 
     /// Wires a controller created on the first preview show (`LazyPreviewController`).
@@ -175,7 +182,7 @@ private struct DocumentEditor: View {
         .onChange(of: appState.preferences.typewriterSyncEnabled) { _, isEnabled in
             scrollCoordinator.setEditorScrollForwardingEnabled(isPreviewVisible && isEnabled)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     }
 }
 
@@ -210,6 +217,7 @@ private struct PreviewPane: View {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
+            controller.setLineBreaks(appState.preferences.previewLineBreaks)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
@@ -227,10 +235,15 @@ private struct PreviewPane: View {
         .onChange(of: appState.preferences.allowsRemoteImages) { _, allowsRemoteImages in
             controller.setAllowsRemoteImages(allowsRemoteImages)
         }
+        .onChange(of: appState.preferences.previewLineBreaks) { _, lineBreaks in
+            controller.setLineBreaks(lineBreaks)
+            controller.render(session.currentTextChange, for: session)
+        }
         .task(id: ObjectIdentifier(session)) {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
+            controller.setLineBreaks(appState.preferences.previewLineBreaks)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             await controller.observe(session)
         }
