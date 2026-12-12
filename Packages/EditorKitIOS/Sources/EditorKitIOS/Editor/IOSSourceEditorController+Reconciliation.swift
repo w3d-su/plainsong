@@ -29,7 +29,7 @@ extension IOSSourceEditorController {
         if textView.markedTextRange != nil || isMutating {
             return .deferred
         }
-        if ExactSourceFragment.matches(proposal.text, plainText()) {
+        if ExactSourceText.matches(proposal.text, plainText()) {
             return .installed(currentRevision(installation))
         }
         return installChangedReload(proposal, installation: installation)
@@ -42,7 +42,7 @@ extension IOSSourceEditorController {
         guard proposal.capturedRevision.documentID == installation.identity else { return nil }
         guard proposal.capturedRevision.version == installation.session.version else { return nil }
         guard proposal.accessGeneration == installation.accessGeneration else { return nil }
-        guard ExactSourceFragment.matches(plainText(), installation.session.text) else { return nil }
+        guard ExactSourceText.matches(plainText(), installation.session.text) else { return nil }
         return installation
     }
 

@@ -78,7 +78,7 @@ final class IOSReplaceAllMainActorProbeTests: XCTestCase {
         return session
     }
 
-    /// Mirrors one ExactSourceFragment check in IOSSourceEditorController.refusal(for:);
+    /// Mirrors one exact-source check in IOSSourceEditorController.refusal(for:);
     /// apply runs it twice on the unchanged text before the native edit.
     private func applyGuardMS(_ host: ProbeEditorHost) -> String {
         let mark = now()

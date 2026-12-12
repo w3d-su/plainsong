@@ -213,7 +213,7 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
             isReconciling = false
             rebuildLineIndex()
         }
-        guard !ExactSourceFragment.matches(plainText(), text) else { return }
+        guard !ExactSourceText.matches(plainText(), text) else { return }
         replaceBufferClearingPresentation(text)
         textView.selectedRange = NSRange(location: 0, length: 0)
     }

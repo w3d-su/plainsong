@@ -1,6 +1,7 @@
 import AppKit
 import EditorKit
 import Foundation
+import MarkdownCore
 
 /// First-responder eligibility for the in-document find menu commands (⌘F / ⌘G / ⇧⌘G / ⌘E).
 ///
@@ -24,11 +25,7 @@ enum EditorFindAppliedSelectionPolicy {
               let currentIdentity = identity,
               appliedIdentity == currentIdentity,
               applied.sourceRevision == revision,
-              applied.range.location != NSNotFound,
-              applied.range.location >= 0,
-              applied.range.length >= 0,
-              applied.range.length <= Int.max - applied.range.location,
-              NSMaxRange(applied.range) <= textUTF16Length
+              applied.range.fits(inUTF16Length: textUTF16Length)
         else {
             return false
         }

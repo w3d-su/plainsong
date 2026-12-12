@@ -135,6 +135,7 @@ extension AppState {
                     preferences.previewTheme,
                     appearance: NSApplication.shared.effectiveAppearance
                 ),
+            lineBreaks: preferences.previewLineBreaks,
             product: product,
             window: window
         ))
@@ -302,6 +303,7 @@ extension AppState {
         // D1: forced off before the first render, whatever the live-preview preference is.
         controller.setAllowsRemoteImages(false)
         controller.setTheme(snapshot.theme.rawValue)
+        controller.setLineBreaks(snapshot.lineBreaks)
         controller.setWorkspaceAssetRoot(snapshot.workspaceRootURL)
         exportHTMLOperations.offscreenController = controller
     }
@@ -311,9 +313,7 @@ extension AppState {
         let sourceURL = snapshot.textChange.fileURL
         let pathExtension = snapshot.product.pathExtension
         let filenameTask = Task.detached(priority: .userInitiated) {
-            ExportHTMLOperationSnapshot.defaultFileName(
-                for: sourceURL, source: source, pathExtension: pathExtension
-            )
+            ExportFileName.make(for: sourceURL, source: source, pathExtension: pathExtension)
         }
         let filename = await withTaskCancellationHandler {
             await filenameTask.value

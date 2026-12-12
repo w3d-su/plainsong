@@ -2,6 +2,66 @@
 import XCTest
 
 final class FrontmatterTests: XCTestCase {
+    func testDelimiterSearchAcrossChunkBoundaries() {
+        for length in [255, 256, 257, 511, 512, 513] {
+            let line = "#" + String(repeating: "上", count: length - 1)
+            let header = "\u{FEFF}---\r\n" + line + "\r\n---\t"
+            for text in [header + "\r尾", NSMutableString(string: header + "\r尾") as String] {
+                XCTAssertEqual(Frontmatter.determiningPrefix(of: text), header)
+                XCTAssertEqual(Frontmatter.parse(text).block?.rawYAML, line + "\r\n")
+                XCTAssertEqual(Frontmatter.bodyStart(in: text)?.utf16Offset, header.utf16.count + 1)
+                MarkdownFenceScannerTests.withUTF16Units(of: text) { units in
+                    XCTAssertEqual(units.leadingFrontmatter()?.end, header.utf16.count + 1)
+                }
+            }
+        }
+    }
+
+    func testWritebackKeepsLeadingBOMAndBodyBytes() throws {
+        let body = "正文🍵e\u{301}\r\n"
+        let updated = try XCTUnwrap(Frontmatter.updating("\u{FEFF}---\rtitle: 舊\r---\r\n" + body,
+                                                         key: "title", value: .string("新")))
+        XCTAssertTrue(updated.utf8.starts(with: "\u{FEFF}---\r".utf8))
+        XCTAssertEqual(Frontmatter.parse(updated).block?.fieldValues["title"], .string("新"))
+        let suffix = "---\r\n" + body
+        XCTAssertTrue(updated.utf8.suffix(suffix.utf8.count).elementsEqual(suffix.utf8))
+        let inserted = Frontmatter.insertingDefaultBlock(into: "\u{FEFF}" + body, date: "2026-12-05")
+        let expected = "\u{FEFF}" + Frontmatter.insertingDefaultBlock(into: body, date: "2026-12-05")
+        XCTAssertEqual(Array(inserted.utf8), Array(expected.utf8))
+        XCTAssertEqual(Frontmatter.parse(inserted).block?.fieldValues["date"], .date("2026-12-05"))
+    }
+
+    func testFieldSourcesUseMappingPositionsAcrossQuotedContinuations() throws {
+        let text = "---\r\nsummary: \"line one\r\ntitle: inside quotes\"\r\nmiddle: yes\r\n\"title\": Real\r\n---"
+        let result = Frontmatter.parse(text)
+        XCTAssertNil(result.error)
+        let fields = try XCTUnwrap(result.block).fields
+        XCTAssertEqual(fields.map(\.key), ["summary", "middle", "title"])
+        XCTAssertEqual(fields.last?.rawValue, "Real")
+    }
+
+    func testFlowAndMergedFieldsKeepTheirFallbackOrderAndValues() throws {
+        let flow = Frontmatter.parse("---\n{z: end, a: start}\n---")
+        XCTAssertEqual(try XCTUnwrap(flow.block).fields, [
+            FrontmatterField(key: "a", value: .string("start")),
+            FrontmatterField(key: "z", value: .string("end")),
+        ])
+        let merged = Frontmatter.parse("---\ndefaults: &base {z: end, a: start}\n<<: *base\ntitle: Post\n---")
+        let fields = try XCTUnwrap(merged.block).fields
+        XCTAssertEqual(fields.map(\.key), ["defaults", "title", "a", "z"])
+        XCTAssertEqual(fields.last, FrontmatterField(key: "z", value: .string("end")))
+    }
+
+    func testUnsupportedMappingKeysKeepTheDocumentAvailableAsSource() {
+        for yaml in ["? [first, last]\n: value\n", "rows:\n  - {[first, last]: value}\n"] {
+            let text = "---\n" + yaml + "---\nBody"
+            let parsed = Frontmatter.parse(text)
+            XCTAssertNotNil(parsed.error)
+            XCTAssertEqual(parsed.block?.rawYAML, yaml)
+            XCTAssertNil(Frontmatter.updating(text, key: "title", value: .string("Changed")))
+        }
+    }
+
     func testParsesTypedFrontmatterValuesInSourceOrder() throws {
         let text = """
         ---

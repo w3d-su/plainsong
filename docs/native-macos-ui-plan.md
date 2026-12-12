@@ -78,6 +78,11 @@ instead of a bespoke banner. Menu titles follow the HIG ellipsis rule ("Export a
 
 ## Review fixes: width and intent policy (2026-10-08)
 
+> Superseded in part on 2026-12-07: the window no longer has a minimum size, so a request
+> below 780/841 pt is honored and Source and Preview squeeze evenly instead of clamping.
+> The 260/521 pt widths remain what the inspector collapses to protect
+> (`docs/decisions/2026-12-07-no-window-minimum-size.md`).
+
 The editor minimum is 260 pt: a useful narrow text column matching Preview’s existing
 260 pt floor. Split therefore requires 521 pt (including its 1 pt divider). The window
 minimum is a **constant per shell**, both content-independent (R17). The `HStack` shell

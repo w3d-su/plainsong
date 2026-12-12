@@ -1,5 +1,6 @@
 import AppKit
 import EditorKit
+import PreviewKit
 import SwiftUI
 
 /// Settings window in the System Settings idiom: one tab per area, grouped forms, and
@@ -294,9 +295,25 @@ private struct PreviewSettingsPane: View {
                     "Loads images from HTTPS addresses. Scripts and other remote content stay blocked."
                 )
             }
+
+            Section {
+                Picker("Line breaks", selection: Binding(
+                    get: { preferences.previewLineBreaks },
+                    set: { preferences.setPreviewLineBreaks($0) }
+                )) {
+                    ForEach(PreviewLineBreaks.allCases, id: \.self) { lineBreaks in
+                        Text(lineBreaks.displayName).tag(lineBreaks)
+                    }
+                }
+            } footer: {
+                SettingsFooter(
+                    "How the preview, exported HTML and PDF, and printing show a single line break " +
+                        "inside a paragraph. Standard Markdown shows it as a space. Your files are not changed."
+                )
+            }
         }
         .formStyle(.grouped)
-        .frame(height: 214)
+        .frame(height: 330)
     }
 }
 

@@ -48,6 +48,48 @@ final class EditorVisibleTopTests: XCTestCase {
         XCTAssertEqual(lines.last, expected)
     }
 
+    func testPreviewScrollPutsTheLineAtTheVisibleTopInBothDirections() throws {
+        let (_, textView) = try makeTextView()
+        let proxy = EditorScrollProxy()
+        proxy.attach(to: textView)
+
+        // Downwards, far outside the laid-out viewport; then upwards; then one line on.
+        for line in [3000, 1500, 1501] {
+            proxy.scrollToLine(line)
+            textView.layoutSubtreeIfNeeded()
+
+            let top = try XCTUnwrap(EditorVisibleTop.utf16Offset(in: textView))
+            XCTAssertEqual(try lineNumber(textView, top), line)
+        }
+    }
+
+    func testPreviewScrollBackToTheFirstLineReachesTheDocumentStart() throws {
+        let (scrollView, textView) = try makeTextView()
+        let proxy = EditorScrollProxy()
+        proxy.attach(to: textView)
+
+        for line in [5999, 1, 40, 1] {
+            proxy.scrollToLine(line)
+            textView.layoutSubtreeIfNeeded()
+        }
+
+        XCTAssertEqual(scrollView.contentView.bounds.minY, 0, accuracy: 0.5)
+        let top = try XCTUnwrap(EditorVisibleTop.utf16Offset(in: textView))
+        XCTAssertEqual(try lineNumber(textView, top), 1)
+    }
+
+    func testPreviewScrollNearTheDocumentEndStopsAtTheLastScreen() throws {
+        let (scrollView, textView) = try makeTextView()
+        let proxy = EditorScrollProxy()
+        proxy.attach(to: textView)
+
+        proxy.scrollToLine(5999)
+        textView.layoutSubtreeIfNeeded()
+
+        let clipView = scrollView.contentView
+        XCTAssertEqual(clipView.bounds.maxY, textView.frame.maxY, accuracy: 1)
+    }
+
     private func makeTextView() throws -> (scrollView: NSScrollView, textView: MarkdownSTTextView) {
         let frame = NSRect(x: 0, y: 0, width: 700, height: 800)
         let scrollView = MarkdownSTTextView.scrollableTextView(frame: frame)

@@ -1,6 +1,7 @@
 import Foundation
 import MarkdownCore
 @testable import PlainsongIOS
+import PreviewKit
 import UniformTypeIdentifiers
 import XCTest
 
@@ -12,24 +13,24 @@ final class IOSExportFileNameTests: XCTestCase {
         ---
         Body
         """
-        let name = IOSExportFileName.make(
+        let name = ExportFileName.make(
+            for: URL(fileURLWithPath: "/tmp/notes/draft.md"),
             source: source,
-            fileURL: URL(fileURLWithPath: "/tmp/notes/draft.md"),
             pathExtension: "html"
         )
         XCTAssertEqual(name, "Quarterly Review.html")
     }
 
     func testPathSeparatorsAndAMissingTitleFallBackToTheDocumentName() {
-        let name = IOSExportFileName.make(
+        let name = ExportFileName.make(
+            for: URL(fileURLWithPath: "/tmp/My Note.md"),
             source: "---\ntitle: a/b:c\n---\n",
-            fileURL: URL(fileURLWithPath: "/tmp/My Note.md"),
             pathExtension: "pdf"
         )
         XCTAssertEqual(name, "a-b-c.pdf")
-        let fallback = IOSExportFileName.make(
+        let fallback = ExportFileName.make(
+            for: URL(fileURLWithPath: "/tmp/My Note.md"),
             source: "No frontmatter",
-            fileURL: URL(fileURLWithPath: "/tmp/My Note.md"),
             pathExtension: "html"
         )
         XCTAssertEqual(fallback, "My Note.html")

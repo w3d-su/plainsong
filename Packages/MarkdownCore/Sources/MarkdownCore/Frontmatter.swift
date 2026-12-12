@@ -140,20 +140,18 @@ public enum Frontmatter {
     }
 
     public static func parse(_ text: String) -> FrontmatterParseResult {
-        switch scanFences(in: text) {
-        case .absent:
-            FrontmatterParseResult(block: nil)
-        case let .missingClosing(rawYAML, lineEnding):
-            FrontmatterParseResult(
-                block: FrontmatterBlock(rawYAML: rawYAML, fields: [], lineEnding: lineEnding),
+        guard let bounds = scanFences(in: text) else { return FrontmatterParseResult(block: nil) }
+        let rawYAML = String(text[bounds.content])
+        if !bounds.isClosed {
+            return FrontmatterParseResult(
+                block: FrontmatterBlock(rawYAML: rawYAML, fields: [], lineEnding: bounds.lineEnding),
                 error: FrontmatterError(message: "Missing closing frontmatter delimiter.")
             )
-        case let .closed(bounds):
-            parseClosedBlock(bounds)
-        case let .toml(bounds):
-            FrontmatterParseResult(
+        }
+        if bounds.isTOML {
+            return FrontmatterParseResult(
                 block: FrontmatterBlock(
-                    rawYAML: bounds.rawYAML,
+                    rawYAML: rawYAML,
                     fields: [],
                     lineEnding: bounds.lineEnding,
                     format: .toml
@@ -161,41 +159,39 @@ public enum Frontmatter {
                 error: FrontmatterError(message: "TOML frontmatter is read-only here. Edit it in the source.")
             )
         }
+        return parseClosedBlock(rawYAML, lineEnding: bounds.lineEnding)
+    }
+
+    /// The source through its closing delimiter, or the complete text for an unclosed YAML block.
+    public static func determiningPrefix(of text: String) -> String {
+        MarkdownFenceScanner.withScanUnits(of: text) { units in
+            guard let block = units.leadingFrontmatter() else { return "" }
+            guard block.isClosed else { return block.marker == 0x2D ? text : "" }
+            return String(text[..<units.stringIndex(at: block.closingEnd, in: text)])
+        }
     }
 
     /// The first body position after a closed YAML or TOML block, without parsing its fields.
     public static func bodyStart(in text: String) -> (utf16Offset: Int, lineEnding: String, needsLineEnding: Bool)? {
-        let storage = text as NSString
-        switch scanFences(in: text) {
-        case let .closed(bounds), let .toml(bounds):
-            let ending = lineEnding(at: bounds.closingDelimiterEnd, in: storage)
-            let length = lineEndingLength(at: bounds.closingDelimiterEnd, in: storage) ?? 0
-            return (bounds.closingDelimiterEnd + length, ending ?? bounds.lineEnding, ending == nil)
-        case .absent, .missingClosing:
-            return nil
-        }
+        guard let bounds = scanFences(in: text), bounds.isClosed else { return nil }
+        let needsLineEnding = bounds.closingEnd == bounds.end
+        return (text.utf16.distance(from: text.startIndex, to: bounds.end),
+                needsLineEnding ? bounds.lineEnding : String(text[bounds.closingEnd ..< bounds.end]), needsLineEnding)
     }
 
     /// Rewrites one key of a closed YAML block, or returns `nil` when the block cannot be
     /// parsed or the edit would not read back as `value` (a duplicate key, a lost key, or
     /// a value YAML would load as another type or structure).
     public static func updating(_ text: String, key: String, value: FrontmatterValue) -> String? {
-        switch scanFences(in: text) {
-        case let .closed(bounds):
-            guard let original = try? ParsedMapping(yaml: bounds.rawYAML) else { return nil }
-            guard let updatedYAML = try? replacing(
-                rawYAML: bounds.rawYAML, original: original, key: key, value: value, lineEnding: bounds.lineEnding
-            ), writebackReadsBack(
-                updatedYAML,
-                original: original,
-                key: key,
-                value: value
-            ) else { return nil }
-            let suffix = (text as NSString).substring(from: bounds.closingDelimiterEnd)
-            return "---" + bounds.lineEnding + updatedYAML + "---" + suffix
-        case .absent, .missingClosing, .toml:
-            return nil
-        }
+        guard let bounds = scanFences(in: text), bounds.isClosed, !bounds.isTOML else { return nil }
+        let rawYAML = String(text[bounds.content])
+        guard let original = try? ParsedMapping(yaml: rawYAML),
+              let updatedYAML = try? replacing(rawYAML: rawYAML, original: original, key: key, value: value,
+                                               lineEnding: bounds.lineEnding),
+              writebackReadsBack(updatedYAML, original: original, key: key, value: value)
+        else { return nil }
+        let opener = text.hasPrefix("\u{FEFF}") ? "\u{FEFF}---" : "---"
+        return opener + bounds.lineEnding + updatedYAML + "---" + text[bounds.closingEnd...]
     }
 
     public static func insertingDefaultBlock(into text: String, date: String) -> String {
@@ -209,48 +205,56 @@ public enum Frontmatter {
             "---",
         ].joined(separator: lineEnding)
 
-        guard !text.isEmpty else {
-            return frontmatter + lineEnding
-        }
+        if text.hasPrefix("\u{FEFF}") { return "\u{FEFF}" + frontmatter + lineEnding + text.dropFirst() }
         return frontmatter + lineEnding + text
     }
 }
 
 private extension Frontmatter {
     struct Bounds {
-        let rawYAML: String
+        let content: Range<String.Index>
         let lineEnding: String
-        let closingDelimiterEnd: Int
+        let closingEnd: String.Index
+        let end: String.Index
+        let isTOML: Bool
+        var isClosed: Bool {
+            content.upperBound < closingEnd
+        }
     }
 
-    enum FenceScan {
-        case absent
-        case missingClosing(rawYAML: String, lineEnding: String)
-        case closed(Bounds)
-        case toml(Bounds)
-    }
-
-    static func parseClosedBlock(_ bounds: Bounds) -> FrontmatterParseResult {
+    static func parseClosedBlock(_ rawYAML: String, lineEnding: String) -> FrontmatterParseResult {
         do {
-            let parsed = try ParsedMapping(yaml: bounds.rawYAML)
-            let mapping = parsed.values
-            let lines = yamlSourceLines(in: bounds.rawYAML).map(String.init)
-            let orderedKeys = orderedKeys(in: lines, mapping: mapping)
-            let fields = orderedKeys.map { key in
-                let rawValue = rawValueSource(for: key, in: lines, lineEnding: bounds.lineEnding)
-                return FrontmatterField(
+            let parsed = try ParsedMapping(yaml: rawYAML)
+            let lines = yamlSourceLines(in: rawYAML).map(String.init)
+            func field(_ key: String, rawValue: String?) -> FrontmatterField {
+                FrontmatterField(
                     key: key,
-                    value: frontmatterValue(for: key, yamlValue: mapping[key],
-                                            scalar: parsed.root?[key]?.scalar?.string, rawValue: rawValue),
+                    value: frontmatterValue(for: key, in: parsed, rawValue: rawValue),
                     rawValue: rawValue
                 )
             }
+            var remaining = Set(parsed.values.keys)
+            var fields: [FrontmatterField] = []
+            if let entries = parsed.root?.mapping {
+                for entry in entries {
+                    guard let key = entry.key.scalar?.string, remaining.contains(key),
+                          let mark = entry.key.mark, mark.column == 1, lines.indices.contains(mark.line - 1),
+                          let span = topLevelKeySpan(in: lines[mark.line - 1]), span.key == key else { continue }
+                    let start = mark.line - 1
+                    let end = valueSpanEndIndex(startingAt: start, in: lines)
+                    let raw = end == start + 1 ? unquotedScalar(span.inlineValue)
+                        : lines[(start + 1) ..< end].joined(separator: lineEnding)
+                    fields.append(field(key, rawValue: raw))
+                    remaining.remove(key)
+                }
+            }
+            fields += remaining.sorted().map { field($0, rawValue: nil) }
             return FrontmatterParseResult(
-                block: FrontmatterBlock(rawYAML: bounds.rawYAML, fields: fields, lineEnding: bounds.lineEnding)
+                block: FrontmatterBlock(rawYAML: rawYAML, fields: fields, lineEnding: lineEnding)
             )
         } catch {
             return FrontmatterParseResult(
-                block: FrontmatterBlock(rawYAML: bounds.rawYAML, fields: [], lineEnding: bounds.lineEnding),
+                block: FrontmatterBlock(rawYAML: rawYAML, fields: [], lineEnding: lineEnding),
                 error: FrontmatterError(message: String(describing: error))
             )
         }
@@ -261,86 +265,20 @@ private extension Frontmatter {
     /// that line; the first later line of `---` and optional spaces or tabs closes it. A
     /// closed `+++` block is TOML. Disagreeing here let the inspector offer Add over a block
     /// the editor already highlighted as frontmatter, inserting a second block above it.
-    static func scanFences(in text: String) -> FenceScan {
-        let storage = text as NSString
-        guard storage.length >= 3 else { return .absent }
-        let marker = storage.substring(with: NSRange(location: 0, length: 3))
-        guard marker == "---" || marker == "+++",
-              let openingDelimiterEnd = fenceLineEnd(marker, from: 0, in: storage)
-        else {
-            return .absent
+    static func scanFences(in text: String) -> Bounds? {
+        MarkdownFenceScanner.withScanUnits(of: text) { units in
+            guard let block = units.leadingFrontmatter(), block.isClosed || block.marker == 0x2D else { return nil }
+            let start = units.stringIndex(at: block.contentStart, in: text)
+            let openingEnd = units.stringIndex(at: block.openingEnd, in: text)
+            return Bounds(content: start ..< units.stringIndex(at: block.closingLineStart, in: text),
+                          lineEnding: openingEnd == start ? "\n" : String(text[openingEnd ..< start]),
+                          closingEnd: units.stringIndex(at: block.closingEnd, in: text),
+                          end: units.stringIndex(at: block.end, in: text), isTOML: block.marker == 0x2B)
         }
-        let isTOML = marker == "+++"
-
-        let openingEnding = lineEnding(at: openingDelimiterEnd, in: storage) ?? "\n"
-        let rawStart = openingDelimiterEnd + (lineEndingLength(at: openingDelimiterEnd, in: storage) ?? 0)
-        var lineStart = rawStart
-
-        while lineStart < storage.length {
-            let lineEnd = endOfLine(startingAt: lineStart, in: storage)
-            if fenceLineEnd(marker, from: lineStart, in: storage) == lineEnd {
-                let bounds = Bounds(
-                    rawYAML: storage.substring(with: NSRange(location: rawStart, length: lineStart - rawStart)),
-                    lineEnding: openingEnding,
-                    closingDelimiterEnd: lineEnd
-                )
-                return isTOML ? .toml(bounds) : .closed(bounds)
-            }
-
-            guard let endingLength = lineEndingLength(at: lineEnd, in: storage) else {
-                break
-            }
-            lineStart = lineEnd + endingLength
-        }
-
-        // An unclosed `+++` line is ordinary text, as it is to the editor's fence scanner.
-        return isTOML
-            ? .absent
-            : .missingClosing(rawYAML: storage.substring(from: rawStart), lineEnding: openingEnding)
     }
 
-    /// The end of a fence line that starts at `start` with `marker` followed only by spaces
-    /// or tabs: the index of its line terminator or the end of `storage`, else `nil`.
-    static func fenceLineEnd(_ marker: String, from start: Int, in storage: NSString) -> Int? {
-        guard start + 3 <= storage.length,
-              storage.substring(with: NSRange(location: start, length: 3)) == marker
-        else {
-            return nil
-        }
-        var index = start + 3
-        while index < storage.length {
-            let character = storage.character(at: index)
-            if isNewline(character) {
-                return index
-            }
-            guard character == 32 || character == 9 else { return nil }
-            index += 1
-        }
-        return index
-    }
-
-    static func orderedKeys(in lines: [String], mapping: [String: Any]) -> [String] {
-        var seen: Set<String> = []
-        var ordered: [String] = []
-
-        for line in lines {
-            guard let key = topLevelKey(in: line), mapping.keys.contains(key), !seen.contains(key) else {
-                continue
-            }
-            ordered.append(key)
-            seen.insert(key)
-        }
-
-        for key in mapping.keys.sorted() where !seen.contains(key) {
-            ordered.append(key)
-        }
-
-        return ordered
-    }
-
-    static func frontmatterValue(for key: String, yamlValue: Any?, scalar: String?,
-                                 rawValue: String?) -> FrontmatterValue
-    {
+    static func frontmatterValue(for key: String, in parsed: ParsedMapping, rawValue: String?) -> FrontmatterValue {
+        let yamlValue = parsed.values[key]
         if let value = yamlValue as? Bool {
             return .bool(value)
         }
@@ -357,11 +295,11 @@ private extension Frontmatter {
         }
 
         if key == "date" {
-            return scalar.map(FrontmatterValue.date) ?? .raw(rawValue ?? "")
+            return parsed.root?[key]?.scalar.map { .date($0.string) } ?? .raw(rawValue ?? "")
         }
 
         if key == "tags" {
-            return scalar.map { .stringList(splitTags($0)) } ?? .raw(rawValue ?? "")
+            return parsed.root?[key]?.scalar.map { .stringList(splitTags($0.string)) } ?? .raw(rawValue ?? "")
         }
 
         if key == "draft", let rawValue {

@@ -82,6 +82,8 @@ struct ExportHTMLOperationSnapshot {
     let workspaceRootURL: URL?
     private(set) weak var workspaceAccess: SecurityScopedResourceAccess?
     let theme: ExportHTMLTheme
+    /// The Preview setting at invocation, like `theme`: a later change does not reach this export.
+    let lineBreaks: PreviewLineBreaks
     let product: ExportCommandProduct
     private(set) weak var window: NSWindow?
     let requiresWindow: Bool
@@ -96,6 +98,7 @@ struct ExportHTMLOperationSnapshot {
         workspaceRootURL: URL?,
         workspaceAccess: SecurityScopedResourceAccess?,
         theme: ExportHTMLTheme,
+        lineBreaks: PreviewLineBreaks = .standard,
         product: ExportCommandProduct = .html,
         window: NSWindow? = nil
     ) {
@@ -106,43 +109,12 @@ struct ExportHTMLOperationSnapshot {
         self.workspaceRootURL = workspaceRootURL
         self.workspaceAccess = workspaceAccess
         self.theme = theme
+        self.lineBreaks = lineBreaks
         self.product = product
         self.window = window
         requiresWindow = window != nil
-        defaultFileName = Self.defaultFileName(for: session.fileURL, pathExtension: product.pathExtension)
+        defaultFileName = ExportFileName.make(for: session.fileURL, pathExtension: product.pathExtension)
         defaultDirectoryURL = session.fileURL?.deletingLastPathComponent()
-    }
-
-    /// A valid nonempty string title wins; malformed frontmatter and non-string titles fall
-    /// back to the source basename. Control characters and path separators cannot enter a leaf.
-    static func defaultFileName(
-        for documentURL: URL?, source: String = "", pathExtension: String = "html"
-    ) -> String {
-        let parsed = Frontmatter.parse(source)
-        let title: String? = if !parsed.isMalformed,
-                                case let .string(value)? = parsed.block?.fieldValues["title"]
-        {
-            value
-        } else {
-            nil
-        }
-        func sanitize(_ value: String) -> String {
-            let cleaned = String(value.unicodeScalars.map { scalar in
-                CharacterSet.controlCharacters.contains(scalar) || scalar == "/" || scalar == ":"
-                    ? "-" : String(scalar)
-            }.joined()).trimmingCharacters(in: .whitespacesAndNewlines)
-            var bounded = ""
-            for character in cleaned.drop(while: { $0 == "." }) {
-                guard bounded.utf8.count + String(character).utf8.count <= 200 else { break }
-                bounded.append(character)
-            }
-            return bounded
-        }
-        let sanitizedTitle = title.map(sanitize) ?? ""
-        let base = sanitizedTitle.isEmpty
-            ? sanitize(documentURL?.deletingPathExtension().lastPathComponent ?? "Untitled")
-            : sanitizedTitle
-        return "\(base.isEmpty ? "Untitled" : base).\(pathExtension)"
     }
 }
 

@@ -15,7 +15,9 @@ extension EditorFindHostedGateTests {
         try await checkWidthIntentMatrix(shell: .split)
     }
 
-    func testSplitShellChromeMatchesTheRecordedConstant() async throws {
+    /// The inspector budget is the document column itself, so the split view's columns must
+    /// tile the content view: measured 2026-10-09, content 1400 = sidebar 320 + document 1080.
+    func testSplitShellColumnsTileTheContentView() async throws {
         guard #available(macOS 27.0, *) else { throw XCTSkip("Split shell is gated to macOS 27+") }
         let fixture = try makeWorkspaceFixture(files: ["post.md": "# Layout\n"])
         let state = fixture.appState
@@ -41,8 +43,7 @@ extension EditorFindHostedGateTests {
         )
         XCTAssertEqual(sidebar.width, 320, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(document.minX, sidebar.maxX - 0.5)
-        XCTAssertEqual(chrome, WorkspaceLayout.splitShellChrome, accuracy: 0.5,
-                       "Record this measured chrome in WorkspaceLayout.splitShellChrome")
+        XCTAssertEqual(chrome, 0, accuracy: 0.5, "The split view's separator must not add width")
     }
 
     func testTooWideInspectorIncrementStaysVisibleAtTheClampedWidth() async throws {
@@ -54,8 +55,6 @@ extension EditorFindHostedGateTests {
         let setting = NativeInspectorIntent(true)
         let host = makeNativeLayoutHost(appState: state, shell: .fixed, setting: setting)
         registerTeardown(host: host, fixture: fixture)
-        let floor = WorkspaceLayout.fixedShellWindowMinimum
-        try await waitUntil("fixed floor installed") { host.window.contentMinSize.width == floor }
         // 864 pt source-only fits an inspector, but not the 360 pt maximum.
         host.window.setContentSize(NSSize(width: 864, height: 680))
         try await waitUntil("inspector visible before the increment") {
@@ -128,7 +127,6 @@ extension EditorFindHostedGateTests {
 
     private func checkWidthIntentMatrix(shell: WorkspaceShell) async throws {
         let requests = widthRequests(shell: shell)
-        let floor = WorkspaceLayout.windowMinimum(splitShell: shell == .split)
         for layout in [EditorLayoutMode.sourceOnly, .sourcePreview, .wysiwyg] {
             for intent in [true, false] {
                 let fixture = try makeWorkspaceFixture(files: ["post.md": "# Layout\n\n**hello**"])
@@ -142,15 +140,7 @@ extension EditorFindHostedGateTests {
                 registerTeardown(host: host, fixture: fixture)
                 var inspectorColumnWidth: CGFloat?
                 for requested in requests {
-                    // setContentSize bypasses AppKit's interactive resize constraint; model the
-                    // user's resize with the production window's actual contentMinSize.
-                    try await waitUntil("window minimum installed") {
-                        host.window.contentMinSize.width == floor
-                    }
-                    host.window.setContentSize(NSSize(
-                        width: max(requested, host.window.contentMinSize.width),
-                        height: 680
-                    ))
+                    host.window.setContentSize(NSSize(width: requested, height: 680))
                     try await waitUntil("layout settles at requested \(requested)") {
                         host.hostingView.layoutSubtreeIfNeeded()
                         guard let editor = self.layoutFrame("editor", in: host.window),
@@ -162,11 +152,10 @@ extension EditorFindHostedGateTests {
                         else { return false }
                         let trailing = self.layoutFrame("inspector", in: host.window)
                             ?? self.layoutFrame("preview", in: host.window) ?? editor
-                        return editor.width >= WorkspaceLayout.editorMinimum - 0.5
-                            && abs(trailing.maxX - host.hostingView.bounds.width) <= 0.5
+                        return abs(trailing.maxX - host.hostingView.bounds.width) <= 0.5
                     }
-                    // Sizes below the constant floor are clamped by the actual production root.
-                    XCTAssertGreaterThanOrEqual(host.hostingView.bounds.width, floor - 0.5)
+                    // There is no window minimum: the production root keeps every requested width.
+                    XCTAssertEqual(host.hostingView.bounds.width, requested, accuracy: 0.5)
                     try await assertNativeLayout(in: host.window, preview: state.isPreviewVisible)
                     let sidebar = try XCTUnwrap(layoutFrame("sidebar", in: host.window))
                     XCTAssertEqual(sidebar.width, shell == .fixed ? 256 : 320, accuracy: 0.5)
@@ -231,9 +220,10 @@ extension EditorFindHostedGateTests {
         }
     }
 
-    /// HStack adds the half-screen samples. 1280 stays last so the menu checks run while the inspector fits.
+    /// HStack adds the half-screen samples. 480 is far below the former 780/841 pt floors,
+    /// so Split squeezes. 1280 stays last so the menu checks run while the inspector fits.
     private func widthRequests(shell: WorkspaceShell) -> [CGFloat] {
-        var requests: [CGFloat] = [900, 720, 735, 760, 900]
+        var requests: [CGFloat] = [900, 720, 735, 760, 480, 900]
         if shell == .fixed {
             requests.append(contentsOf: [780, 800, 864])
         }
@@ -278,17 +268,31 @@ extension EditorFindHostedGateTests {
         try await assertNativeLayout(in: window, preview: true)
     }
 
+    /// Source and Preview keep their widths while the document column fits them (the
+    /// inspector collapses first). Below that, with no window minimum, they share the column
+    /// evenly. Columns never overlap or leave the window either way.
     func assertNativeLayout(in window: NSWindow, preview: Bool) async throws {
         let editor = try XCTUnwrap(layoutFrame("editor", in: window))
-        XCTAssertGreaterThanOrEqual(editor.width, WorkspaceLayout.editorMinimum - 0.5)
+        let document = try XCTUnwrap(layoutFrame("document", in: window))
+        let fits = document.width + 0.5 >= WorkspaceLayout.contentMinimum(preview: preview)
+        if fits {
+            XCTAssertGreaterThanOrEqual(editor.width, WorkspaceLayout.editorMinimum - 0.5)
+        }
         var frames = [editor]
         if let sidebar = layoutFrame("sidebar", in: window) {
             frames.append(sidebar)
         }
         if preview {
             let rendered = try XCTUnwrap(layoutFrame("preview", in: window))
-            XCTAssertGreaterThanOrEqual(rendered.width, WorkspaceLayout.previewMinimum - 0.5)
+            if fits {
+                XCTAssertGreaterThanOrEqual(rendered.width, WorkspaceLayout.previewMinimum - 0.5)
+            } else {
+                XCTAssertEqual(rendered.width, editor.width, accuracy: 1,
+                               "A column narrower than Split squeezes both panes evenly")
+            }
             frames.append(rendered)
+        } else if !fits, layoutFrame("inspector", in: window) == nil {
+            XCTAssertEqual(editor.width, document.width, accuracy: 0.5, "Source fills a narrow column")
         }
         for name in ["handle", "inspector"] {
             if let frame = layoutFrame(name, in: window) { frames.append(frame) }

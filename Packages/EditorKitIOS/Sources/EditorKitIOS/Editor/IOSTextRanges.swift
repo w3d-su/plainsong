@@ -1,3 +1,4 @@
+import MarkdownCore
 import UIKit
 
 enum IOSTextRanges {
@@ -7,14 +8,8 @@ enum IOSTextRanges {
 
     static func substring(_ text: String, range: NSRange) -> String? {
         let storage = text as NSString
-        guard range.location >= 0, range.length >= 0, NSMaxRange(range) <= storage.length else {
-            return nil
-        }
+        guard range.fits(inUTF16Length: storage.length) else { return nil }
         return storage.substring(with: range)
-    }
-
-    static func contains(_ range: NSRange, length: Int) -> Bool {
-        range.location >= 0 && range.length >= 0 && NSMaxRange(range) <= length
     }
 
     static func clamped(_ range: NSRange, length: Int) -> NSRange {

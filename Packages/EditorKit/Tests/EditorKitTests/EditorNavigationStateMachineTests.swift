@@ -6,6 +6,12 @@ final class EditorNavigationStateMachineTests: XCTestCase {
     private let documentA = EditorDocumentIdentity(rawValue: "document-a")
     private let documentB = EditorDocumentIdentity(rawValue: "document-b")
 
+    func testNativeSelectionClippingKeepsSentinelAndNegativeStartSemantics() {
+        XCTAssertEqual(NSRange(location: NSNotFound, length: 1).clamped(toLength: 4), NSRange(location: 0, length: 0))
+        XCTAssertEqual(NSRange(location: -1, length: 2).clamped(toLength: 4), NSRange(location: 0, length: 1))
+        XCTAssertEqual(NSRange(location: 1, length: .max).clamped(toLength: 4), NSRange(location: 1, length: 3))
+    }
+
     func testPublicModelsPreserveOpaqueIdentityMonotonicIDAndExactRange() {
         let range = NSRange(location: 7, length: 4)
         let request = EditorNavigationRequest(

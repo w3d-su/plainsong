@@ -3,22 +3,10 @@ import SwiftUI
 
 enum WorkspaceLayout {
     // 260 keeps a useful text column; Split also reserves a divider and 260 for Preview.
+    // These are the widths the inspector collapses to protect. They are not window floors:
+    // a narrower window squeezes Source and Preview evenly instead of refusing the resize.
     static let editorMinimum: CGFloat = 260
     static let previewMinimum: CGFloat = 260
-    /// Fixed `HStack` shell (macOS 14–26): 256 pt sidebar + 1 pt divider + 521 pt Split
-    /// content = 778, raised to 780. Half of a 1728 pt display is 864, so this floor tiles.
-    static let fixedShellWindowMinimum: CGFloat = 780
-    /// NavigationSplitView chrome on macOS 27, measured 2026-10-09 by
-    /// `testSplitShellChromeMatchesTheRecordedConstant`: content 1400 − sidebar 320
-    /// (minX 0) − document column 1080 (maxX 1400) = 0. The columns tile the content
-    /// view; the separator does not add width.
-    static let splitShellChrome: CGFloat = 0
-    /// Widest sidebar + measured chrome + Split content minimum. Content-independent (R17).
-    static let splitShellWindowMinimum: CGFloat = 320 + splitShellChrome + 521
-
-    static func windowMinimum(splitShell: Bool) -> CGFloat {
-        splitShell ? splitShellWindowMinimum : fixedShellWindowMinimum
-    }
 
     static func contentMinimum(preview: Bool) -> CGFloat {
         editorMinimum + (preview ? 1 + previewMinimum : 0)
@@ -26,6 +14,14 @@ enum WorkspaceLayout {
 }
 
 extension View {
+    /// A chrome row (jump bar, notice, Find bar, status bar) in a document column that can be
+    /// narrower than the row's own minimum, since the window has no minimum size. The row
+    /// takes at most the column's width, so it cannot widen the column's stack and push the
+    /// panes off-center; overflow runs off the trailing edge, which the column clips.
+    func columnRow() -> some View {
+        frame(minWidth: 0, alignment: .leading)
+    }
+
     @ViewBuilder func workspaceFrameProbe(_ name: String) -> some View {
         #if DEBUG
             background(WorkspaceFrameProbe(name: name))

@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 
 /// Opaque identity for the document currently rendered by an editor instance.
 public struct EditorDocumentIdentity: RawRepresentable, Hashable, Sendable {
@@ -107,7 +108,7 @@ struct EditorNavigationStateMachine {
         guard let request = pendingRequest else {
             return .noRequest
         }
-        guard Self.isStructurallyValidExactRange(request.selection) else {
+        guard request.selection.fits(inUTF16Length: .max) else {
             pendingRequest = nil
             lastRejectedRequestID = request.id
             return .rejected(request)
@@ -121,10 +122,7 @@ struct EditorNavigationStateMachine {
         guard context.isDocumentTextInstalled else {
             return .pending(.documentTextNotInstalled)
         }
-        guard Self.isValidExactRange(
-            request.selection,
-            textUTF16Length: context.documentTextUTF16Length
-        ) else {
+        guard request.selection.fits(inUTF16Length: context.documentTextUTF16Length) else {
             pendingRequest = nil
             lastRejectedRequestID = request.id
             return .rejected(request)
@@ -140,29 +138,6 @@ struct EditorNavigationStateMachine {
         guard pendingRequest == request else { return }
         pendingRequest = nil
         lastHandledRequestID = request.id
-    }
-
-    /// Uses subtraction after sign/bounds checks so malformed ranges never overflow.
-    static func isValidExactRange(_ range: NSRange, textUTF16Length: Int) -> Bool {
-        guard textUTF16Length >= 0,
-              isStructurallyValidExactRange(range),
-              range.location <= textUTF16Length
-        else {
-            return false
-        }
-
-        return range.length <= textUTF16Length - range.location
-    }
-
-    private static func isStructurallyValidExactRange(_ range: NSRange) -> Bool {
-        guard range.location != NSNotFound,
-              range.location >= 0,
-              range.length >= 0
-        else {
-            return false
-        }
-
-        return range.length <= Int.max - range.location
     }
 }
 

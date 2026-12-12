@@ -2,19 +2,6 @@ import Foundation
 import Yams
 
 extension Frontmatter {
-    static func rawValueSource(for key: String, in lines: [String], lineEnding: String) -> String? {
-        guard let startIndex = lines.firstIndex(where: { topLevelKey(in: $0) == key }) else {
-            return nil
-        }
-
-        let endIndex = valueSpanEndIndex(startingAt: startIndex, in: lines)
-        if endIndex == startIndex + 1 {
-            return rawInlineValue(in: lines[startIndex])
-        }
-
-        return lines[(startIndex + 1) ..< endIndex].joined(separator: lineEnding)
-    }
-
     static func valueSpanEndIndex(startingAt startIndex: Int, in lines: [String]) -> Int {
         var endIndex = startIndex + 1
         while endIndex < lines.count {
@@ -30,11 +17,6 @@ extension Frontmatter {
             endIndex += 1
         }
         return endIndex
-    }
-
-    static func rawInlineValue(in line: String) -> String? {
-        guard let span = topLevelKeySpan(in: line) else { return nil }
-        return unquotedScalar(span.inlineValue)
     }
 
     static func unquotedScalar(_ value: String) -> String {
@@ -60,10 +42,6 @@ extension Frontmatter {
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-    }
-
-    static func topLevelKey(in line: String) -> String? {
-        topLevelKeySpan(in: line)?.key
     }
 
     /// One top-level `key: value` line of a block mapping.
@@ -163,49 +141,6 @@ extension Frontmatter {
         yaml.split(omittingEmptySubsequences: false) { character in
             ["\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"].contains(character)
         }
-    }
-
-    static func endOfLine(startingAt startIndex: Int, in storage: NSString) -> Int {
-        var index = startIndex
-        while index < storage.length, !isNewline(storage.character(at: index)) {
-            index += 1
-        }
-        return index
-    }
-
-    static func lineEnding(at index: Int, in storage: NSString) -> String? {
-        guard index < storage.length else { return nil }
-
-        let character = storage.character(at: index)
-        if character == 13 {
-            if index + 1 < storage.length, storage.character(at: index + 1) == 10 {
-                return "\r\n"
-            }
-            return "\r"
-        }
-
-        if character == 10 {
-            return "\n"
-        }
-
-        return nil
-    }
-
-    static func lineEndingLength(at index: Int, in storage: NSString) -> Int? {
-        guard index < storage.length else { return nil }
-
-        let character = storage.character(at: index)
-        if character == 13 {
-            return index + 1 < storage.length && storage.character(at: index + 1) == 10 ? 2 : 1
-        }
-        if character == 10 {
-            return 1
-        }
-        return nil
-    }
-
-    static func isNewline(_ character: unichar) -> Bool {
-        character == 10 || character == 13
     }
 
     static func preferredLineEnding(in text: String) -> String {

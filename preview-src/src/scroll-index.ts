@@ -39,6 +39,11 @@ export class PreviewScrollIndex {
     return previous.top + (next.top - previous.top) * progress;
   }
 
+  /** Whether any laid-out element maps back to a source line. */
+  get hasRenderedAnchors(): boolean {
+    return renderedAnchor(this.currentAnchors(), 0, 1) !== undefined;
+  }
+
   /** The source line of the last anchor starting at or above `top`. */
   lineAtTop(top: number): number | undefined {
     const placed = this.currentByTop(top);

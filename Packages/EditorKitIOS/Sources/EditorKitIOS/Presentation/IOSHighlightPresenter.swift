@@ -15,7 +15,7 @@ enum IOSHighlightPresenter {
         guard textView.markedTextRange == nil else { return false }
         let storage = textView.textStorage
         guard let fragment = IOSTextRanges.substring(storage.string, range: coveredRange),
-              ExactSourceFragment.matches(fragment, expectedFragment)
+              ExactSourceText.matches(fragment, expectedFragment)
         else {
             return false
         }
@@ -38,7 +38,9 @@ enum IOSHighlightPresenter {
         storage.beginEditing()
         clearOwnedAttributes(in: coveredRange, storage: storage, restoring: theme, on: textView)
         for token in tokens {
-            guard let range = intersection(token.range, coveredRange), range.length > 0 else { continue }
+            guard token.range.fits(inUTF16Length: Int.max) else { continue }
+            let range = NSIntersectionRange(token.range, coveredRange)
+            guard range.length > 0 else { continue }
             storage.addAttributes(
                 [
                     IOSSyntaxAttribute.key: IOSSyntaxAttribute.token(for: token.kind),
@@ -80,7 +82,7 @@ enum IOSHighlightPresenter {
         restoring theme: IOSEditorTheme,
         on textView: IOSMarkdownTextView
     ) {
-        guard range.length > 0, NSMaxRange(range) <= storage.length else { return }
+        guard range.length > 0, range.fits(inUTF16Length: storage.length) else { return }
         var owned: [NSRange] = []
         storage.enumerateAttribute(IOSSyntaxAttribute.key, in: range) { value, attributeRange, _ in
             guard value != nil else { return }
@@ -94,18 +96,5 @@ enum IOSHighlightPresenter {
             storage.removeAttribute(IOSSyntaxAttribute.key, range: attributeRange)
             storage.addAttributes(baseStyle, range: attributeRange)
         }
-    }
-
-    private static func intersection(_ lhs: NSRange, _ rhs: NSRange) -> NSRange? {
-        let start = max(lhs.location, rhs.location)
-        let end = min(NSMaxRange(lhs), NSMaxRange(rhs))
-        guard end > start else { return nil }
-        return NSRange(location: start, length: end - start)
-    }
-}
-
-enum ExactSourceFragment {
-    static func matches(_ lhs: String, _ rhs: String) -> Bool {
-        ExactSourceText.matches(lhs, rhs)
     }
 }

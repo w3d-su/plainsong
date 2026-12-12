@@ -4,7 +4,7 @@
 > reject the whole schema v1 file, colors only (no fonts), and Mermaid colors stay a
 > follow-up. The decision record is `docs/decisions/2026-10-29-editor-custom-themes.md`.
 > PR B implements editor themes (T1-T3). Preview tokens in the same file are validated
-> and stored, but `setThemeTokens` and `PROTOCOL_VERSION` 9 stay deferred.
+> and stored, but `setThemeTokens` and its `PROTOCOL_VERSION` bump stay deferred.
 
 ## 1. Problem
 
@@ -96,8 +96,9 @@ Validation is a pure MarkdownCore function with table tests; App owns file I/O.
 - **Preview:** a new bridge message `setThemeTokens {light, dark}` carries the validated
   maps; JS writes them as custom properties on a dedicated `<style id="theme-tokens">`
   scoped to `:root[data-theme=…]`. Built-in themes send empty maps. This is a bridge
-  change: `BridgeMessage.swift` + `bridge.ts` + `PROTOCOL_VERSION` 9 + `make
-  preview-bundle` in one commit (`project-reference.md` §17 rule 5).
+  change: `BridgeMessage.swift` + `bridge.ts` + a `PROTOCOL_VERSION` bump (9 went to
+  preview line breaks) + `make preview-bundle` in one commit
+  (`project-reference.md` §17 rule 5).
 - **Mermaid:** v1 keeps light/dark Mermaid themes chosen by the effective appearance;
   token-driven Mermaid `themeVariables` is a follow-up.
 - **Export:** HTML/PDF freeze the resolved token values, like built-ins (export-gates E3
@@ -150,7 +151,7 @@ Prerequisites before user CSS is implemented, each its own gate:
 | **T1 schema/validator** | MarkdownCore table tests: every key, every rejection (size, unknown key, bad color, id rules, schema version), inheritance of missing keys |
 | **T2 storage/import** | Hosted tests: import copies into the container, replace prompt, Remove to Trash, invalid stored file falls back with a notice |
 | **T3 editor apply** | Theme switch and appearance switch recolor without a document reload; no extra re-typeset (equal-attribute skip holds); typing budget unchanged |
-| **T4 bridge** | `setThemeTokens` round-trip tests both sides; `PROTOCOL_VERSION` 9; bundle rebuilt |
+| **T4 bridge** | `setThemeTokens` round-trip tests both sides; `PROTOCOL_VERSION` bumped; bundle rebuilt |
 | **T5 preview apply** | vitest + hosted: tokens apply per appearance, built-ins send empty maps, Mermaid still re-renders on appearance change |
 | **T6 export** | HTML/PDF freeze custom token values; E3 tests extended |
 | **T7 accessibility** | Contrast warning shown below 4.5:1; Settings controls keyboard/VoiceOver reachable (owner smoke) |

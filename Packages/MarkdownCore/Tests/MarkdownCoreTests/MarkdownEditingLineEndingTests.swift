@@ -4,6 +4,90 @@ import XCTest
 /// Enter, table formatting and ordered-list numbering on CRLF and CR documents, on
 /// paragraph text next to a table, and on list numbers past CommonMark's nine digits.
 final class MarkdownEditingLineEndingTests: XCTestCase {
+    func testEnterInHeaderAddsFirstBodyRowAndPreservesDelimiter() throws {
+        let heading = "| 茶 | B |"
+        let delimiter = "|---|:---:| \t"
+        for tail in ["", "\r|1|2|\r", "\n|1|2|\n", "\r\n|1|2|\r\n"] {
+            let head = heading + "  \r\n" + delimiter
+            let text = head + tail
+            let end = head.utf16.count
+            let ending = tail.first.map(String.init) ?? "\r\n"
+            let caret = NSRange(location: heading.utf16.count, length: 0)
+            let command = MarkdownEditCommand.insertNewline(fileKind: .markdown)
+            let edit = try XCTUnwrap(MarkdownEditing.apply(command, to: text, selection: caret))
+            XCTAssertEqual(edit.replacementRange, NSRange(location: end, length: 0))
+            XCTAssertEqual(apply(edit, to: text), head + ending + "|  |  |" + tail)
+            XCTAssertEqual(edit.newSelection, NSRange(location: end + ending.utf16.count + 2, length: 1))
+        }
+    }
+
+    func testInvalidNativeSelectionsAreRefusedAndMathKeepsItsClamping() {
+        let text = "字😀"
+        let invalid = [
+            NSRange(location: .max, length: 0), NSRange(location: -1, length: 1), NSRange(location: 1, length: .max),
+            NSRange(location: 0, length: -1), NSRange(location: 4, length: 0),
+        ]
+        let commands: [MarkdownEditCommand] = [
+            .insertNewline(fileKind: .markdown), .insertTab(backwards: false), .formatTable, .toggleCheckbox,
+            .type("(", fileKind: .markdown), .format(.bold),
+        ]
+        for selection in invalid {
+            for command in commands {
+                XCTAssertNil(MarkdownEditing.apply(command, to: text, selection: selection))
+            }
+            for command in [MarkdownEditCommand.format(.insertInlineMath), .format(.insertDisplayMath)] {
+                let clamped = MarkdownTextEditingSupport.clamped(selection, to: text)
+                XCTAssertEqual(MarkdownEditing.apply(command, to: text, selection: selection),
+                               MarkdownEditing.apply(command, to: text, selection: clamped))
+            }
+        }
+    }
+
+    func testUTF16RangeContainmentAndClippingAtIntegerLimits() {
+        XCTAssertTrue(NSRange(location: 3, length: 0).fits(inUTF16Length: 3))
+        XCTAssertFalse(NSRange(location: NSNotFound, length: 0).fits(inUTF16Length: .max))
+        XCTAssertFalse(NSRange(location: 1, length: .max).fits(inUTF16Length: .max))
+        XCTAssertFalse(NSRange(location: 0, length: 0).fits(inUTF16Length: -1))
+        XCTAssertEqual(NSRange(location: -2, length: 3).clipped(toUTF16Length: 5), NSRange(location: 0, length: 1))
+        XCTAssertEqual(NSRange(location: .min, length: .max).clipped(toUTF16Length: 5), NSRange(location: 0, length: 0))
+        XCTAssertEqual(NSRange(location: 2, length: .max).clipped(toUTF16Length: 5), NSRange(location: 2, length: 3))
+    }
+
+    func testStorageAndStringValidateTheSameUTF16SelectionsAfterMutation() {
+        let storage = NSMutableAttributedString(string: "🍵茶")
+        for suffix in ["", "e\u{301}\r\n", "🫖"] {
+            storage.append(NSAttributedString(string: suffix))
+            let source = storage.string
+            for limit in 0 ... storage.length + 1 {
+                for start in 0 ... limit {
+                    let selection = NSRange(location: start, length: limit - start)
+                    let command = MarkdownEditCommand.type("(", fileKind: .markdown)
+                    let fromString = MarkdownEditing.apply(command, to: source, selection: selection)
+                    XCTAssertEqual(fromString != nil, limit <= storage.length)
+                    XCTAssertEqual(MarkdownEditing.apply(command, in: storage, selection: selection), fromString)
+                }
+            }
+        }
+    }
+
+    func testNativePairingReadsTheCurrentClosingCharacterAndSelection() {
+        let storage = NSMutableAttributedString(string: "🍵)終")
+        let caret = NSRange(location: 2, length: 0)
+        let closing = MarkdownEditCommand.type(")", fileKind: .markdown)
+        XCTAssertEqual(MarkdownEditing.apply(closing, in: storage, selection: caret)?.newSelection,
+                       NSRange(location: 3, length: 0))
+        storage.replaceCharacters(in: NSRange(location: 2, length: 1), with: ">")
+        XCTAssertNil(MarkdownEditing.apply(closing, in: storage, selection: caret))
+        XCTAssertNil(MarkdownEditing.apply(.type(">", fileKind: .markdown), in: storage, selection: caret))
+        XCTAssertEqual(MarkdownEditing.apply(.type(">", fileKind: .mdx), in: storage, selection: caret)?.newSelection,
+                       NSRange(location: 3, length: 0))
+        let wrap = MarkdownEditing.apply(.type("[", fileKind: .markdown), in: storage,
+                                         selection: NSRange(location: 0, length: 2))
+        XCTAssertEqual(wrap?.replacementString, "[🍵]")
+        XCTAssertEqual(wrap?.newSelection, NSRange(location: 1, length: 2))
+        XCTAssertNil(MarkdownEditing.apply(closing, in: storage, selection: NSRange(location: .max, length: 1)))
+    }
+
     func testListEnterUsesTheDocumentLineEnding() {
         assertEnter(in: "- one\r\n- two", at: 5, gives: "- one\r\n- \r\n- two", caret: 9)
         assertEnter(in: "1. one\r\n2. two", at: 6, gives: "1. one\r\n2. \r\n3. two", caret: 11)
@@ -60,6 +144,54 @@ final class MarkdownEditingLineEndingTests: XCTestCase {
             to: "|---|---|\n| 1 | 2 |",
             selection: NSRange(location: 12, length: 0)
         ))
+    }
+
+    func testDashesCanBeTheHeaderTextAboveAMatchingDelimiter() {
+        let prefix = "|lonely|\n"
+        let header = "|-----|--|"
+        let source = prefix + header + "\n|:--|--:|\n|x|y|"
+        XCTAssertNil(formatTable(source, caret: 2))
+        XCTAssertEqual(formatTable(source, caret: prefix.utf16.count + 1),
+                       prefix + "| ----- | --  |\n| :---- | --: |\n| x     | y   |")
+        let text = source as NSString
+        let firstBody = text.range(of: "x")
+        let edit = MarkdownEditing.apply(.insertTab(backwards: true), to: source,
+                                         selection: NSRange(location: firstBody.location, length: 0))
+        XCTAssertEqual(edit?.newSelection, NSRange(location: prefix.utf16.count + 7, length: 2))
+    }
+
+    func testInvalidPipeLineSeparatesTablesOnBothSides() {
+        for boundary in [#"escaped \| pipe"#, "|"] {
+            let prefix = "|A|\r\n|---|\r\n|first|\r\n"
+            let suffix = "|B|\n|---|\n|last|"
+            let text = prefix + boundary + "\r" + suffix
+            XCTAssertNil(formatTable(text, caret: prefix.utf16.count))
+            XCTAssertEqual(formatTable(text, caret: text.utf16.count),
+                           prefix + boundary + "\r| B    |\n| ---- |\n| last |")
+            XCTAssertNil(MarkdownEditing.apply(.insertTab(backwards: true), to: text,
+                                               selection: NSRange(location: prefix.utf16.count, length: 0)))
+        }
+    }
+
+    func testDashesInBodyCellsRemainTextAndAllowNavigation() {
+        let text = "|A|\r\n|---|\r|-----|\n|字|"
+        let dash = (text as NSString).range(of: "-----")
+        XCTAssertEqual(formatTable(text, caret: dash.location), "| A     |\r\n| ----- |\r| ----- |\n| 字    |")
+        let tab = MarkdownEditing.apply(.insertTab(backwards: true), to: text,
+                                        selection: NSRange(location: text.utf16.count, length: 0))
+        XCTAssertEqual(tab?.newSelection, dash)
+    }
+
+    func testMismatchedDelimiterCanPrecedeAValidTable() {
+        let paragraph = "| one |\n|---|---|\n"
+        let text = paragraph + "| A |\n|---|\n| b |"
+        XCTAssertNil(formatTable(text, caret: 2))
+        XCTAssertEqual(formatTable(text, caret: text.utf16.count), paragraph + "| A   |\n| --- |\n| b   |")
+    }
+
+    func testClampingLongMathSelectionFitsRemainingUTF16Units() {
+        XCTAssertEqual(MarkdownTextEditingSupport.clamped(NSRange(location: 1, length: .max), to: "a😀b"),
+                       NSRange(location: 1, length: 3))
     }
 
     func testOrderedListNumbersStopAtNineDigits() {

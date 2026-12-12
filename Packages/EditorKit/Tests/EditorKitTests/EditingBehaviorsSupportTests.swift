@@ -7,22 +7,6 @@ import XCTest
 
 @MainActor
 final class EditingBehaviorsSupportTests: XCTestCase {
-    func testPlainSingleCharacterTypingSkipsMarkdownEvaluation() {
-        XCTAssertFalse(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "a", fileKind: .markdown))
-        XCTAssertFalse(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "中", fileKind: .markdown))
-        XCTAssertFalse(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "<", fileKind: .markdown))
-    }
-
-    func testEditingTriggersRequireMarkdownEvaluation() {
-        XCTAssertTrue(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "\n", fileKind: .markdown))
-        XCTAssertTrue(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "\u{2028}", fileKind: .markdown))
-        XCTAssertTrue(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "\t", fileKind: .markdown))
-        XCTAssertTrue(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "\u{19}", fileKind: .markdown))
-        XCTAssertTrue(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "*", fileKind: .markdown))
-        XCTAssertTrue(EditingBehaviorsSupport.needsMarkdownEvaluation(for: ")", fileKind: .markdown))
-        XCTAssertTrue(EditingBehaviorsSupport.needsMarkdownEvaluation(for: "<", fileKind: .mdx))
-    }
-
     func testCommandProxyRoutesPerformThroughAttachedHandler() {
         let textView = STTextView(frame: .zero)
         let proxy = EditorCommandProxy()

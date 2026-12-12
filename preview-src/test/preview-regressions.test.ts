@@ -17,7 +17,7 @@ beforeEach(async () => {
 async function render(renderID: number, text: string, assetRootID = "root-a", fileKind: "md" | "mdx" = "md") {
   const payload: RenderPayload = {
     renderID, version: 0, text, fileKind, assetRootID, baseDir: null,
-    theme: "light", allowRemoteImages: false,
+    theme: "light", allowRemoteImages: false, lineBreaks: "standard",
   };
   window.PlainsongBridge.receive({ name: "render", payload });
   await vi.waitFor(() => expect(messages.some((message) =>
@@ -104,7 +104,7 @@ describe("preview review regressions", () => {
   it("keeps a remote-image setting that arrives while the render is suspended", async () => {
     const payload: RenderPayload = {
       renderID: 1, version: 0, text: "![](https://example.com/a.png)", fileKind: "md", assetRootID: "root-a",
-      baseDir: null, theme: "light", allowRemoteImages: true,
+      baseDir: null, theme: "light", allowRemoteImages: true, lineBreaks: "standard",
     };
     window.PlainsongBridge.receive({ name: "render", payload });
     // The pipeline is still running: nothing is in the document yet.

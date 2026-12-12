@@ -19,6 +19,10 @@ import SwiftUI
         }
     }
 
+    /// Hosts the controller's web view. It reports no intrinsic size (NSView's default): the
+    /// workspace window has no minimum, so a pane narrower than a fixed intrinsic width would
+    /// hold the page wider than the pane and crop its leading edge. The pane's frame alone
+    /// sizes the page.
     public final class PreviewWebHostView: NSView {
         private weak var hostedWebView: WKWebView?
 
@@ -35,10 +39,6 @@ import SwiftUI
 
         override public var isFlipped: Bool {
             true
-        }
-
-        override public var intrinsicContentSize: NSSize {
-            NSSize(width: 320, height: 240)
         }
 
         public func attach(webView: WKWebView) {

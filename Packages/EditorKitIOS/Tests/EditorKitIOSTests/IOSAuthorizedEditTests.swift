@@ -5,6 +5,39 @@ import XCTest
 
 final class IOSAuthorizedEditTests: XCTestCase {
     @MainActor
+    func testOverflowingReplacementOrSelectionRefusesWithoutEditing() throws {
+        let harness = IOSEditorHarness(text: "abc")
+        let selectionBefore = harness.textView.selectedRange
+        let versionBefore = harness.session.version
+        let overflow = NSRange(location: 1, length: .max)
+        let empty = NSRange(location: 0, length: 0)
+        for (replacement, selection) in [(overflow, empty), (empty, overflow)] {
+            let edit = try harness.edit(MarkdownEditResult(replacementRange: replacement, replacementString: "Z",
+                                                           newSelection: selection))
+            XCTAssertEqual(harness.controller.apply(edit), .refused(.invalidRange))
+            XCTAssertEqual(harness.textView.textStorage.string, "abc")
+            XCTAssertEqual(harness.textView.selectedRange, selectionBefore)
+            XCTAssertEqual(harness.session.version, versionBefore)
+        }
+    }
+
+    @MainActor
+    func testRevealRejectsMalformedRangesAndAcceptsTheEndOfDocument() {
+        let harness = IOSEditorHarness(text: "a🧪")
+        let revision = IOSDocumentRevision(documentID: harness.identity, version: harness.session.version)
+        let selection = harness.textView.selectedRange
+        for range in [NSRange(location: -1, length: 0), NSRange(location: 1, length: .max),
+                      NSRange(location: NSNotFound, length: 0), NSRange(location: 4, length: 0)]
+        {
+            XCTAssertFalse(harness.controller.reveal(range, expected: revision))
+            XCTAssertEqual(harness.textView.selectedRange, selection)
+        }
+        let end = NSRange(location: 3, length: 0)
+        XCTAssertTrue(harness.controller.reveal(end, expected: revision))
+        XCTAssertEqual(harness.textView.selectedRange, end)
+    }
+
+    @MainActor
     func testFrontmatterInsertionKeepsLiteralMarkdownPunctuation() throws {
         let harness = IOSEditorHarness(text: "body")
         let frontmatter = "---\ntitle: \"\"\ndraft: false\n---\n"

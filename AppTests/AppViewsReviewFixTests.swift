@@ -142,6 +142,51 @@ final class AppViewsReviewFixTests: XCTestCase {
         )
     }
 
+    func testSelectAllRemainsPendingUntilAFieldEditorExists() {
+        final class TestWindow: NSWindow {
+            var designatedResponder: NSResponder?
+            override var firstResponder: NSResponder? {
+                designatedResponder
+            }
+
+            override var isKeyWindow: Bool {
+                true
+            }
+        }
+        let window = TestWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let field = NSTextField(string: "query")
+        window.contentView?.addSubview(field)
+        let coordinator = makeFindCoordinator(TextBox("query"))
+        coordinator.field = field
+        var receipts: [UInt64] = []
+        coordinator.markSelectAllApplied = { receipts.append($0) }
+        let snapshot = EditorFindUIState.FocusSnapshot(requestID: 1, appliedID: 1, supersededID: 0,
+                                                       selectAllRequestID: 1, selectAllAppliedID: 0, isBarVisible: true)
+        XCTAssertNil(field.currentEditor())
+        coordinator.applySelectAllIfAlreadyFocused(snapshot: snapshot)
+        window.designatedResponder = field
+        coordinator.applySelectAllIfAlreadyFocused(snapshot: snapshot)
+        XCTAssertTrue(receipts.isEmpty)
+    }
+
+    func testFieldCoordinatorsExposeTheirCommandsToAppKit() {
+        let box = TextBox("")
+        let delegates: [SourceTextFieldCoordinator] = [
+            makeFindCoordinator(box),
+            EditorReplaceField.Coordinator(text: box.binding, onSubmit: { _ in }, onEscape: {}),
+            WorkspaceSearchQueryField.Coordinator(text: box.binding, onMoveDownToResults: nil,
+                                                  onEscapeToEditor: nil, onFocusTraversal: nil),
+        ]
+        for delegate in delegates {
+            XCTAssertTrue(delegate.responds(to: NSSelectorFromString("control:textView:doCommandBySelector:")))
+            XCTAssertTrue(delegate.responds(to: #selector(NSControlTextEditingDelegate.controlTextDidChange(_:))))
+            XCTAssertTrue(delegate.responds(to: #selector(NSControlTextEditingDelegate.controlTextDidEndEditing(_:))))
+        }
+        XCTAssertTrue(delegates[1].responds(to: #selector(NSControlTextEditingDelegate.controlTextDidBeginEditing(_:))))
+    }
+
     func testFindAndReplaceFieldsPublishCanonicallyEquivalentTextAsANewValue() {
         let findBox = TextBox(Self.precomposed)
         let find = makeFindCoordinator(findBox)

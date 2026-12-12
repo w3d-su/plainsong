@@ -7,15 +7,19 @@ struct WorkspaceStatusBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if let statistics {
-                Text("\(statistics.lineCount) lines")
-                Text("·").foregroundStyle(.tertiary)
-                Text("\(statistics.wordCount) words")
-                Text("·").foregroundStyle(.tertiary)
-                Text("\(statistics.characterCount) characters")
-            } else {
-                Text("Counting…")
+            // Each label keeps one line in a narrow window; the column clips the overflow.
+            Group {
+                if let statistics {
+                    Text("\(statistics.lineCount) lines")
+                    Text("·").foregroundStyle(.tertiary)
+                    Text("\(statistics.wordCount) words")
+                    Text("·").foregroundStyle(.tertiary)
+                    Text("\(statistics.characterCount) characters")
+                } else {
+                    Text("Counting…")
+                }
             }
+            .fixedSize()
             Spacer()
         }
         .font(.caption)

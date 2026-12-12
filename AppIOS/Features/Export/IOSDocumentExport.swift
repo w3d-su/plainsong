@@ -38,39 +38,6 @@ enum IOSDocumentExportKind: String, Identifiable {
     }
 }
 
-enum IOSExportFileName {
-    /// Same title rules as the Mac export panel: frontmatter title, then the file
-    /// name, with control characters and path separators removed.
-    static func make(source: String, fileURL: URL?, pathExtension: String) -> String {
-        let parsed = Frontmatter.parse(source)
-        let title: String? = if !parsed.isMalformed,
-                                case let .string(value)? = parsed.block?.fieldValues["title"]
-        {
-            value
-        } else {
-            nil
-        }
-        let sanitizedTitle = title.map(sanitize) ?? ""
-        let base = sanitizedTitle.isEmpty
-            ? sanitize(fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled")
-            : sanitizedTitle
-        return "\(base.isEmpty ? "Untitled" : base).\(pathExtension)"
-    }
-
-    private static func sanitize(_ value: String) -> String {
-        let cleaned = String(value.unicodeScalars.map { scalar in
-            CharacterSet.controlCharacters.contains(scalar) || scalar == "/" || scalar == ":"
-                ? "-" : String(scalar)
-        }.joined()).trimmingCharacters(in: .whitespacesAndNewlines)
-        var bounded = ""
-        for character in cleaned.drop(while: { $0 == "." }) {
-            guard bounded.utf8.count + String(character).utf8.count <= 200 else { break }
-            bounded.append(character)
-        }
-        return bounded
-    }
-}
-
 struct IOSExportedFileDocument: FileDocument {
     static var readableContentTypes: [UTType] {
         [.html, .pdf]
@@ -330,7 +297,7 @@ final class IOSDocumentExportController: ObservableObject {
         let fileURL = source.fileURL
         let pathExtension = kind.pathExtension
         let name = await Task.detached(priority: .userInitiated) {
-            IOSExportFileName.make(source: text, fileURL: fileURL, pathExtension: pathExtension)
+            ExportFileName.make(for: fileURL, source: text, pathExtension: pathExtension)
         }.value
         if stopped() { return }
         filename = name

@@ -74,278 +74,6 @@ private extension ExactSourceText {
         return SourceEdit(range: lowerBound ..< upperBound, replacement: replacement)
     }
 
-    static func sourceEdits(
-        from base: [UInt16],
-        to target: [UInt16]
-    ) -> [SourceEdit]? {
-        guard let edits = alignedSourceEdits(from: base, to: target) else {
-            return nil
-        }
-        let editDistance = edits.reduce(into: 0) { distance, edit in
-            distance += edit.range.count + edit.replacement.count
-        }
-
-        // CollectionDifference returns one optimal alignment, but repeated source
-        // units can admit another equally short alignment at a different offset.
-        // Offset is merge provenance: if it is not unique, fail closed instead of
-        // silently applying a stale edit at an arbitrary occurrence.
-        guard hasUniqueOptimalAlignment(
-            from: base,
-            to: target,
-            editDistance: editDistance
-        )
-        else {
-            return nil
-        }
-        return edits
-    }
-
-    static func alignedSourceEdits(
-        from base: [UInt16],
-        to target: [UInt16]
-    ) -> [SourceEdit]? {
-        var commonPrefixCount = 0
-        while commonPrefixCount < base.count,
-              commonPrefixCount < target.count,
-              base[commonPrefixCount] == target[commonPrefixCount]
-        {
-            commonPrefixCount += 1
-        }
-        var commonSuffixCount = 0
-        while commonSuffixCount < base.count - commonPrefixCount,
-              commonSuffixCount < target.count - commonPrefixCount,
-              base[base.count - commonSuffixCount - 1] == target[target.count - commonSuffixCount - 1]
-        {
-            commonSuffixCount += 1
-        }
-
-        let baseMiddle = Array(base[
-            commonPrefixCount ..< (base.count - commonSuffixCount)
-        ])
-        let targetMiddle = Array(target[
-            commonPrefixCount ..< (target.count - commonSuffixCount)
-        ])
-        let difference = targetMiddle.difference(from: baseMiddle)
-        var removedOffsets: Set<Int> = []
-        var insertedOffsets: Set<Int> = []
-        for change in difference {
-            switch change {
-            case let .remove(offset, _, _):
-                removedOffsets.insert(offset)
-            case let .insert(offset, _, _):
-                insertedOffsets.insert(offset)
-            }
-        }
-
-        var edits: [SourceEdit] = []
-        var baseOffset = 0
-        var targetOffset = 0
-        var editStart: Int?
-        var replacement: [UInt16] = []
-
-        func finishEdit() {
-            guard let editStart else { return }
-            edits.append(SourceEdit(
-                range: (commonPrefixCount + editStart) ..< (commonPrefixCount + baseOffset),
-                replacement: replacement
-            ))
-        }
-
-        while baseOffset < baseMiddle.count || targetOffset < targetMiddle.count {
-            let removesBase = baseOffset < baseMiddle.count && removedOffsets.contains(baseOffset)
-            let insertsTarget = targetOffset < targetMiddle.count && insertedOffsets.contains(targetOffset)
-            if removesBase || insertsTarget {
-                if editStart == nil {
-                    editStart = baseOffset
-                }
-                if removesBase {
-                    baseOffset += 1
-                }
-                if insertsTarget {
-                    replacement.append(targetMiddle[targetOffset])
-                    targetOffset += 1
-                }
-                continue
-            }
-
-            guard baseOffset < baseMiddle.count,
-                  targetOffset < targetMiddle.count,
-                  baseMiddle[baseOffset] == targetMiddle[targetOffset]
-            else {
-                return nil
-            }
-            finishEdit()
-            editStart = nil
-            replacement.removeAll(keepingCapacity: true)
-            baseOffset += 1
-            targetOffset += 1
-        }
-        finishEdit()
-        return edits
-    }
-
-    struct AlignmentNode: Hashable {
-        let previousID: Int
-        let baseOffset: Int
-        let targetOffset: Int
-    }
-
-    struct AlignmentState {
-        static let invalid = AlignmentState(length: -1, firstID: 0, secondID: nil)
-
-        var length: Int
-        var firstID: Int
-        var secondID: Int?
-
-        var isValid: Bool {
-            length >= 0
-        }
-
-        mutating func formUnion(with other: AlignmentState) {
-            guard other.isValid else { return }
-            if !isValid || other.length > length {
-                self = other
-                return
-            }
-            guard other.length == length else { return }
-            insert(other.firstID)
-            if let secondID = other.secondID {
-                insert(secondID)
-            }
-        }
-
-        private mutating func insert(_ identifier: Int) {
-            guard identifier != firstID, identifier != secondID else { return }
-            if secondID == nil {
-                secondID = identifier
-            }
-        }
-    }
-
-    /// Proves that the maximum-LCS alignment has exactly one sequence of matched
-    /// source/target offsets. Different insertion/deletion interleavings that retain
-    /// the same matches coalesce to one identifier because they produce the same
-    /// source edits; different matched offsets remain distinct provenance.
-    static func hasUniqueOptimalAlignment(
-        from base: [UInt16],
-        to target: [UInt16],
-        editDistance: Int
-    ) -> Bool {
-        if editDistance == 0 {
-            return true
-        }
-
-        var commonPrefixCount = 0
-        while commonPrefixCount < base.count,
-              commonPrefixCount < target.count,
-              base[commonPrefixCount] == target[commonPrefixCount]
-        {
-            commonPrefixCount += 1
-        }
-        var commonSuffixCount = 0
-        while commonSuffixCount < base.count - commonPrefixCount,
-              commonSuffixCount < target.count - commonPrefixCount,
-              base[base.count - commonSuffixCount - 1] == target[target.count - commonSuffixCount - 1]
-        {
-            commonSuffixCount += 1
-        }
-
-        // Keep an edit-distance-sized boundary around the changed middle. Any
-        // alternate optimal alignment can drift by at most its insertion/deletion
-        // distance, so this retains enough equal context to expose repeated-unit ties
-        // without constructing an O(n*m) table for an otherwise unchanged document.
-        let baseStart = max(0, commonPrefixCount - editDistance)
-        let targetStart = baseStart
-        let baseEnd = min(base.count, base.count - commonSuffixCount + editDistance)
-        let targetEnd = min(target.count, target.count - commonSuffixCount + editDistance)
-        let baseCount = baseEnd - baseStart
-        let targetCount = targetEnd - targetStart
-
-        // Reconciliation is a stale-publication recovery path. Refuse unusually
-        // expensive ambiguity proofs rather than risking an unbounded quadratic merge.
-        let bandWidth = min(targetCount + 1, editDistance * 2 + 1)
-        let (work, overflow) = (baseCount + 1).multipliedReportingOverflow(by: bandWidth)
-        guard !overflow, work <= 4_000_000 else {
-            return false
-        }
-
-        let emptyAlignment = AlignmentState(length: 0, firstID: 0, secondID: nil)
-        var previous: [Int: AlignmentState] = [:]
-        for targetOffset in 0 ... min(targetCount, editDistance) {
-            previous[targetOffset] = emptyAlignment
-        }
-
-        var nodeIDs: [AlignmentNode: Int] = [:]
-        var nextNodeID = 1
-
-        func appendingMatch(
-            to state: AlignmentState,
-            baseOffset: Int,
-            targetOffset: Int
-        ) -> AlignmentState {
-            guard state.isValid else { return .invalid }
-
-            func identifier(after previousID: Int) -> Int {
-                let node = AlignmentNode(
-                    previousID: previousID,
-                    baseOffset: baseStart + baseOffset,
-                    targetOffset: targetStart + targetOffset
-                )
-                if let identifier = nodeIDs[node] {
-                    return identifier
-                }
-                let identifier = nextNodeID
-                nextNodeID += 1
-                nodeIDs[node] = identifier
-                return identifier
-            }
-
-            return AlignmentState(
-                length: state.length + 1,
-                firstID: identifier(after: state.firstID),
-                secondID: state.secondID.map(identifier(after:))
-            )
-        }
-
-        if baseCount > 0 {
-            for baseOffset in 1 ... baseCount {
-                let minimumTargetOffset = max(0, baseOffset - editDistance)
-                let maximumTargetOffset = min(targetCount, baseOffset + editDistance)
-                var current: [Int: AlignmentState] = [:]
-
-                for targetOffset in minimumTargetOffset ... maximumTargetOffset {
-                    var best = AlignmentState.invalid
-                    if let skippedBase = previous[targetOffset] {
-                        best.formUnion(with: skippedBase)
-                    }
-                    if let skippedTarget = current[targetOffset - 1] {
-                        best.formUnion(with: skippedTarget)
-                    }
-                    if targetOffset > 0,
-                       base[baseStart + baseOffset - 1] == target[targetStart + targetOffset - 1],
-                       let diagonal = previous[targetOffset - 1]
-                    {
-                        best.formUnion(with: appendingMatch(
-                            to: diagonal,
-                            baseOffset: baseOffset - 1,
-                            targetOffset: targetOffset - 1
-                        ))
-                    }
-                    if best.isValid {
-                        current[targetOffset] = best
-                    }
-                }
-                previous = current
-            }
-        }
-
-        guard let result = previous[targetCount] else {
-            return false
-        }
-        let provenEditDistance = baseCount + targetCount - result.length * 2
-        return provenEditDistance == editDistance && result.secondID == nil
-    }
-
     static func editsConflict(_ lhs: SourceEdit, _ rhs: SourceEdit) -> Bool {
         if lhs.range.isEmpty, rhs.range.isEmpty {
             return lhs.range.lowerBound == rhs.range.lowerBound
@@ -366,5 +94,137 @@ private extension ExactSourceText {
             return lhs.range.upperBound > rhs.range.upperBound
         }
         return lhs.range.lowerBound > rhs.range.lowerBound
+    }
+}
+
+private extension ExactSourceText {
+    static func sourceEdits(from base: [UInt16], to target: [UInt16]) -> [SourceEdit]? {
+        var prefix = 0
+        let shorter = min(base.count, target.count)
+        while prefix < shorter, base[prefix] == target[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < shorter - prefix, base[base.count - suffix - 1] == target[target.count - suffix - 1] {
+            suffix += 1
+        }
+        let removed = base[prefix ..< base.count - suffix]
+        let inserted = target[prefix ..< target.count - suffix]
+        let minimum = abs(removed.count - inserted.count)
+        let cellBudget = 4_000_000
+        func fitsBudget(_ distance: Int) -> Bool {
+            let context = min(prefix, distance) + min(suffix, distance)
+            let width = min(inserted.count + context + 1, 2 * distance + 1)
+            return removed.count + context + 1 <= cellBudget / width
+        }
+        guard minimum <= cellBudget, fitsBudget(minimum) else { return nil }
+        if removed.isEmpty || inserted.isEmpty {
+            return singleGapEdit(removing: removed, inserting: inserted, in: base)
+        }
+
+        var maximum = min(cellBudget, removed.count + inserted.count)
+        if !fitsBudget(maximum) {
+            var lower = minimum
+            while maximum - lower > 1 {
+                let middle = lower + (maximum - lower) / 2
+                if fitsBudget(middle) { lower = middle } else { maximum = middle }
+            }
+            maximum = lower
+        }
+        var distance = max(1, minimum)
+        while distance <= maximum {
+            let start = prefix - min(prefix, distance)
+            let tail = suffix - min(suffix, distance)
+            let band = EditDistances(base: base[start ..< base.count - tail],
+                                     target: target[start ..< target.count - tail], limit: distance)
+            if band.cost(band.base.count, band.target.count) <= distance {
+                let first = band.edits(removingFirst: true)
+                return first == band.edits(removingFirst: false) ? first : nil
+            }
+            if distance == maximum { break }
+            distance = min(maximum, distance * 2)
+        }
+        return nil
+    }
+
+    static func singleGapEdit(removing removed: ArraySlice<UInt16>, inserting inserted: ArraySlice<UInt16>,
+                              in base: [UInt16]) -> [SourceEdit]?
+    {
+        let gap = removed.isEmpty ? inserted : removed
+        if removed.startIndex > 0, gap.contains(base[removed.startIndex - 1]) { return nil }
+        if removed.endIndex < base.count, gap.contains(base[removed.endIndex]) { return nil }
+        return [SourceEdit(range: removed.startIndex ..< removed.endIndex, replacement: Array(inserted))]
+    }
+
+    struct EditDistances {
+        let base: ArraySlice<UInt16>
+        let target: ArraySlice<UInt16>
+        let limit: Int
+        let width: Int
+        private var costs: [Int32]
+
+        init(base: ArraySlice<UInt16>, target: ArraySlice<UInt16>, limit: Int) {
+            self.base = base
+            self.target = target
+            self.limit = limit
+            width = min(target.count + 1, limit * 2 + 1)
+            costs = Array(repeating: 0, count: (base.count + 1) * width)
+            for row in 0 ... base.count {
+                let start = max(0, row - limit)
+                for column in start ... min(target.count, row + limit) {
+                    let value: Int = if row == 0 || column == 0 {
+                        row + column
+                    } else if base[base.startIndex + row - 1] == target[target.startIndex + column - 1] {
+                        cost(row - 1, column - 1)
+                    } else {
+                        min(cost(row - 1, column), cost(row, column - 1)) + 1
+                    }
+                    costs[row * width + column - start] = Int32(value)
+                }
+            }
+        }
+
+        func cost(_ row: Int, _ column: Int) -> Int {
+            guard abs(row - column) <= limit else { return limit + 1 }
+            return Int(costs[row * width + column - max(0, row - limit)])
+        }
+
+        func edits(removingFirst: Bool) -> [SourceEdit] {
+            var row = base.count, column = target.count
+            var endRow = row, endColumn = column
+            var edits: [SourceEdit] = []
+            func finishEdit() {
+                if row < endRow || column < endColumn {
+                    let removed = (base.startIndex + row) ..< (base.startIndex + endRow)
+                    let inserted = (target.startIndex + column) ..< (target.startIndex + endColumn)
+                    edits.append(SourceEdit(range: removed, replacement: Array(target[inserted])))
+                }
+            }
+            while row > 0 || column > 0 {
+                let distance = cost(row, column)
+                let remove = row > 0 && cost(row - 1, column) + 1 == distance
+                let insert = column > 0 && cost(row, column - 1) + 1 == distance
+                if removingFirst, remove {
+                    row -= 1
+                } else if !removingFirst, insert {
+                    column -= 1
+                } else if row > 0, column > 0,
+                          base[base.startIndex + row - 1] == target[target.startIndex + column - 1],
+                          cost(row - 1, column - 1) == distance
+                {
+                    finishEdit()
+                    row -= 1
+                    column -= 1
+                    endRow = row
+                    endColumn = column
+                } else if remove {
+                    row -= 1
+                } else {
+                    column -= 1
+                }
+            }
+            finishEdit()
+            return edits.reversed()
+        }
     }
 }

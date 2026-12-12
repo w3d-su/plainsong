@@ -85,6 +85,8 @@ struct DocumentJumpBar: View {
             Text(fileKind.displayName)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
+                // One line in a narrow window: the segments truncate first, then the column clips.
+                .fixedSize()
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .background(.quaternary, in: Capsule())
