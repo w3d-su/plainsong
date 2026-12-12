@@ -113,13 +113,12 @@ public struct MarkdownEditorView: View {
             // (DocumentSession.text is not @Published), so the editor schedules its
             // own highlight on every user edit here. `onChange(of: text)` below still
             // covers external replacements (file open), which do re-render this view.
-            // If SwiftUI also observes a local edit, the debounce/revision gate
-            // collapses the duplicate request before stale parser work applies.
+            // Schedule immediately even if SwiftUI never observes this write.
             text: Binding(
                 get: { text },
                 set: { newValue in
                     text = newValue
-                    scheduleHighlight()
+                    scheduleHighlight(localEdit: newValue)
                 }
             ),
             styledText: styledText,
@@ -146,13 +145,22 @@ public struct MarkdownEditorView: View {
                 scheduleHighlight()
                 return highlightRevision
             },
-            font: MarkdownSyntaxHighlighter.editorFont(named: fontName, size: fontSize)
-        ) { range in
-            Task { @MainActor in
-                updateVisibleRange(range)
+            font: MarkdownSyntaxHighlighter.editorFont(named: fontName, size: fontSize),
+            onVisibleRangeChange: { range in
+                Task { @MainActor in
+                    updateVisibleRange(range)
+                }
             }
-        }
-        .onChange(of: text) { _, _ in
+        )
+        .onChange(of: text) { _, source in
+            // A second revision here would drive another representable update for the same edit.
+            // Keep the selection-based fallback and fold reveal sensitive to the latest caret.
+            if highlightViewport.visibleRange != nil,
+               !developmentPresentation.enablesInlineFoldReveal,
+               highlightScheduler.consumeLocalEdit(source, bindingID: documentBindingID)
+            {
+                return
+            }
             scheduleHighlight()
         }
         .onChange(of: fileKind) { _, _ in
@@ -204,21 +212,25 @@ public struct MarkdownEditorView: View {
             return "\(observation.selection.location):\(observation.selection.length)"
         }
     #endif
+}
 
+extension MarkdownEditorView {
     /// Every text/settings change or viewport leaving its padded window bumps the revision and restarts the
     /// debounced request directly, so rapid typing cancels stale visible-range work
     /// before it reaches the parser and the final request always starts. The `@State`
     /// bump still drives the same SwiftUI update as before. Scheduling during IME
     /// composition is safe because `MarkdownTextView` blocks the apply while marked
     /// text exists.
-    private func scheduleHighlight() {
+    private func scheduleHighlight(localEdit: String? = nil) {
         highlightViewport.beginRequest(selection: selection)
         highlightRevision += 1
         // The closure captures this view value, including its fixed settings. Every update
-        // reinstalls the scheduling callback, and onChange(of: text) supersedes old work.
+        // reinstalls the scheduling callback, and external text changes supersede old work.
         // A stale value can survive only while input is deferred; the editing/marked-text
         // guards defer its apply too, until the subsequent update requests fresh settings.
-        highlightScheduler.restart(revision: highlightRevision) { revision in
+        highlightScheduler.restart(
+            revision: highlightRevision, localEdit: localEdit, bindingID: documentBindingID
+        ) { revision in
             await applyVisibleHighlight(for: revision)
         }
     }

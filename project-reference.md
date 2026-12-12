@@ -217,6 +217,10 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   highlight parse executes, with bounded pending work. The 20 ms debounce starts before
   waiting for cancelled parsing. Do not drive them with SwiftUI `.task(id:)`, which was
   observed to drop the final request of a burst (Decision Log 2026-10-01).
+  The binding setter still schedules the edit immediately. With a visible range and inline
+  fold reveal off, one SwiftUI observation of the same binding and shared UTF-8 buffer can
+  reuse that pending request until parsing starts. Other observations restart normally.
+  See [direct insertion and Return measurements](docs/perf/2026-12-12-direct-input.md).
 - No `DispatchQueue.global` ad-hoc usage in new code; use structured concurrency (`Task`,
   actors) except where AppKit delegates force otherwise.
 
@@ -427,9 +431,11 @@ replacement local to EditorKit.
   Its `frontmatter(in:)` block is also the one the math insertion guard (§6.4),
   frontmatter key completion and sibling key scraping (§6.5) read; the preview's
   `closedFrontmatterEnd` applies the same rule to `---` blocks.
-- Applying a highlight skips runs whose stored attributes already equal the new ones:
-  re-setting equal attributes still marks the run edited, and TextKit then re-typesets
-  every visible paragraph. The stored result is identical either way.
+- Applying a highlight skips runs whose attributes already match. For runs with an
+  explicit font, it also skips matching prefixes and suffixes so a heading change
+  does not make TextKit lay out the following plain paragraphs again. Runs without
+  an explicit font keep the original edit span for AppKit font substitution.
+  See the [layout measurements](docs/perf/2026-12-12-layout-spikes.md).
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
 - Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the
@@ -943,14 +949,15 @@ SVG children only as non-authoritative pending content, avoiding a temporary col
 `PerformanceTests` target with a large fixture (`Fixtures/large-1mb.md`).
 
 Editor main-thread rules (profiled 2026-10-18; evidence in `docs/perf-log.md`): no
-O(document) work per keystroke on the main thread. Publish native UTF-8 source strings,
-never the bridged `NSTextStorage` string: SwiftUI compares published text with `==`,
-which normalizes a bridged string from its first character. That native copy is the one
-O(document) step left per keystroke: one CoreFoundation pass (`ExactSourceText.nativeCopy`,
-~24 main-thread instructions per byte, ~1.5 ms per MiB of ASCII in Release; measuring the
-length with a second pass doubled it and made the first keystroke after an idle pause
-slow on cold caches, `docs/perf/2026-11-18-keystroke-native-copy.md`). Edit derived indexes in
-place. Release TextKit 2's cached text elements below the viewport once scrolling
+O(document) work per keystroke on the main thread except for the native source copy.
+SwiftUI can normalize an entire bridged string when comparing values. Publish native UTF-8
+while keeping the original bridged text for unpaired surrogates. For large macOS documents,
+`EditorNativeSourceCache` applies one processed, bounded character edit to the last native
+copy of the same storage. Swift can still copy its underlying buffer. Ambiguous edits, large
+ranges and invalid boundaries use the full `ExactSourceText.nativeCopy` path. See the
+[continuous typing measurements](docs/perf/2026-12-12-continuous-typing.md) and the
+[original copy measurements](docs/perf/2026-11-18-keystroke-native-copy.md).
+Edit derived indexes in place. Release TextKit 2's cached text elements below the viewport once scrolling
 settles (`EditorTextElementCacheTrimmer`): each edit rewrites the range of every cached
 element after it, so typing above a once-viewed document end cost ~50 ms per keystroke.
 Admit each chunk against the real live viewport and selected paragraphs immediately
