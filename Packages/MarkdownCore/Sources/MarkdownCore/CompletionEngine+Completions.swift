@@ -46,7 +46,15 @@ extension CompletionEngine {
                 order: offset
             )
         }
-        return ranked(candidates, query: context.query, workspace: workspace)
+        let matches = ranked(candidates, query: context.query, workspace: workspace)
+        guard !context.query.isEmpty, !matches.isEmpty else { return matches }
+        let typed = Completion(
+            label: context.query,
+            insertText: context.query,
+            kind: .language,
+            replacementRange: context.replacementRange
+        )
+        return [typed] + matches.filter { $0.label.caseInsensitiveCompare(context.query) != .orderedSame }
     }
 
     func linkCompletions(context: DestinationContext, workspace: CompletionWorkspace) -> [Completion] {

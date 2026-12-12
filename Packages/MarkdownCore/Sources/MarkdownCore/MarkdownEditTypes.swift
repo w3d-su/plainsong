@@ -57,22 +57,42 @@ public enum MarkdownEditing {
         _ command: MarkdownEditCommand,
         to text: String,
         selection: NSRange,
-        fileKind: FileKind = .markdown
+        fileKind: FileKind = .markdown,
+        afterTypingFence: Bool = false
     ) -> MarkdownEditResult? {
-        apply(command, source: .text(text), selection: selection, fileKind: fileKind)
+        apply(
+            command,
+            source: .text(text),
+            selection: selection,
+            fileKind: fileKind,
+            afterTypingFence: afterTypingFence
+        )
     }
 
     public static func apply(
         _ command: MarkdownEditCommand,
         in storage: NSMutableAttributedString,
         selection: NSRange,
-        fileKind: FileKind = .markdown
+        fileKind: FileKind = .markdown,
+        afterTypingFence: Bool = false
     ) -> MarkdownEditResult? {
-        apply(command, source: .storage(storage), selection: selection, fileKind: fileKind)
+        apply(
+            command,
+            source: .storage(storage),
+            selection: selection,
+            fileKind: fileKind,
+            afterTypingFence: afterTypingFence
+        )
     }
 
+    /// `afterTypingFence`: the caret ends a fence opener typed in this session, so Enter
+    /// closes it even where the lines below already read as balanced code blocks.
     private static func apply(
-        _ command: MarkdownEditCommand, source: EditingSource, selection: NSRange, fileKind: FileKind
+        _ command: MarkdownEditCommand,
+        source: EditingSource,
+        selection: NSRange,
+        fileKind: FileKind,
+        afterTypingFence: Bool
     ) -> MarkdownEditResult? {
         if !source.contains(selection) {
             guard command == .format(.insertInlineMath) || command == .format(.insertDisplayMath) else { return nil }
@@ -81,7 +101,7 @@ public enum MarkdownEditing {
         case let .insertNewline(fileKind):
             let text = source.string
             return TableEditing.handleEnter(in: text, selection: selection)
-                ?? CodeFenceEditing.handleEnter(in: text, selection: selection)
+                ?? CodeFenceEditing.handleEnter(in: text, selection: selection, afterTypingFence: afterTypingFence)
                 ?? ListEditing.handleEnter(in: text, selection: selection, fileKind: fileKind)
         case let .insertTab(backwards):
             let text = source.string

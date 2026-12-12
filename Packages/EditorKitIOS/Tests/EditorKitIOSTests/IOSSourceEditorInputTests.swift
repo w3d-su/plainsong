@@ -5,6 +5,21 @@ import XCTest
 
 final class IOSSourceEditorInputTests: XCTestCase {
     @MainActor
+    func testEnterPreservesExistingFencesWhenTypingOrRevisitingAnOpener() {
+        let harness = IOSEditorHarness(text: "\n```\ncode\n```")
+        harness.placeCaret(at: 0)
+        for key in ["`", "`", "`", "j", "s", "\n"] {
+            harness.textView.insertText(key)
+        }
+        XCTAssertEqual(harness.session.text, "```js\n\n```\n```\ncode\n```")
+
+        let existing = IOSEditorHarness(text: "```js\ncode\n```\n```")
+        existing.placeCaret(at: 5)
+        existing.textView.insertText("\n")
+        XCTAssertEqual(existing.session.text, "```js\n\ncode\n```\n```")
+    }
+
+    @MainActor
     func testTextKit2SurfaceAcceptsTraditionalChineseEmojiAndPasteOnceEach() {
         let harness = IOSEditorHarness(text: "")
         XCTAssertTrue(harness.controller.isTextKit2)

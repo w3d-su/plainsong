@@ -62,27 +62,45 @@ extension CompletionEngine {
         )
     }
 
+    /// Whether typing `typed` at the end of `linePrefix` should open the fence language
+    /// list: the line so far is a fence marker (``` or ~~~ after any indentation) and the
+    /// character starts or extends its info string. The bare marker opens nothing, so
+    /// Enter straight after typing ``` reaches the code fence helper instead of accepting
+    /// a language nobody chose. Whitespace ends the info string's first word and a marker
+    /// character lengthens the marker, so neither opens the list. Only the line's own text
+    /// is read: whether the line sits inside an open fence is decided by `complete`, off
+    /// the main actor.
+    public static func typingExtendsFenceInfo(linePrefix: String, typed: String) -> Bool {
+        guard typed.utf16.count == 1,
+              typed != "`",
+              typed != "~",
+              !typed.contains(where: \.isWhitespace)
+        else {
+            return false
+        }
+
+        return fenceInfoPrefix(in: linePrefix) != nil
+    }
+
+    /// The marker and info-string query of a line prefix that opens a fence, or nil when
+    /// the prefix is not a marker followed by an info string without whitespace.
+    static func fenceInfoPrefix(in linePrefix: String) -> FenceInfoPrefix? {
+        let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
+        let content = linePrefix[index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)...]
+        guard content.hasPrefix("```") || content.hasPrefix("~~~") else { return nil }
+
+        let query = String(content.dropFirst(FenceInfoPrefix.markerLength))
+        guard !query.contains(where: \.isWhitespace) else { return nil }
+        return FenceInfoPrefix(leadingWhitespace: leadingWhitespace, query: query)
+    }
+
     func fenceInfoContext(
         in text: String,
         linePrefix: String,
         lineStart: Int,
         cursor: Int
     ) -> CompletionContext? {
-        let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let contentStart = Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)
-        let content = String(linePrefix[contentStart...])
-        let marker: String
-
-        if content.hasPrefix("```") {
-            marker = "```"
-        } else if content.hasPrefix("~~~") {
-            marker = "~~~"
-        } else {
-            return nil
-        }
-
-        let query = String(content.dropFirst(marker.count))
-        guard !query.contains(where: \.isWhitespace) else { return nil }
+        guard let prefix = Self.fenceInfoPrefix(in: linePrefix) else { return nil }
 
         // Inside an open fence this line is code or the closing fence, and a closing fence
         // takes no info string: accepting a language there would turn it into a new
@@ -96,9 +114,9 @@ extension CompletionEngine {
             return nil
         }
 
-        let location = lineStart + leadingWhitespace + MarkdownTextEditingSupport.utf16Length(marker)
+        let location = lineStart + prefix.leadingWhitespace + FenceInfoPrefix.markerLength
         return CompletionContext(
-            query: query,
+            query: prefix.query,
             replacementRange: NSRange(location: location, length: cursor - location)
         )
     }

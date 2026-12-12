@@ -25,11 +25,11 @@ final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
 
-        let label = NSTextField(labelWithString: labelText)
+        let label = CompletionRowLabel(labelWithString: labelText)
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.lineBreakMode = .byTruncatingMiddle
 
-        let detail = NSTextField(labelWithString: detailText)
+        let detail = CompletionRowLabel(labelWithString: detailText)
         detail.font = .systemFont(ofSize: 11)
         detail.textColor = .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingTail
@@ -43,28 +43,91 @@ final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
     }
 }
 
+/// A completion row label that always draws in the normal background style.
+///
+/// AppKit gives the controls of a selected row in the key window the emphasized style,
+/// which draws label colors white for an accent-colored selection. STTextView draws its
+/// own selection instead, white in the light appearance, so the selected row's labels
+/// vanished there while accessibility still read them.
+final class CompletionRowLabel: NSTextField {
+    override static var cellClass: AnyClass? {
+        get { CompletionRowLabelCell.self }
+        set {}
+    }
+}
+
+final class CompletionRowLabelCell: NSTextFieldCell {
+    override var backgroundStyle: NSView.BackgroundStyle {
+        get { .normal }
+        set {}
+    }
+}
+
 @MainActor
 enum EditorCompletionSupport {
     static let recentCompletionLimit = 20
 
+    /// `` ` `` is no trigger: after ``` the language list waits for the first info
+    /// character (`linePrefixBeforeChange`), so Enter on a bare ``` closes the fence. Every
+    /// info character asks again, so the list narrows as the language is typed instead of
+    /// keeping the items it opened with.
     static func shouldTriggerCompletion(
         replacementString: String,
         emojiShortcodePrefixBeforeChange: @autoclosure () -> String?,
+        linePrefixBeforeChange: @autoclosure () -> String?,
         fileKind: FileKind
     ) -> Bool {
         guard replacementString.utf16.count == 1 else { return false }
 
         switch replacementString {
-        case "#", ">", "-", "`", "(", "/":
+        case "#", ">", "-", "(", "/":
             return true
         case "<":
             return fileKind == .mdx
         default:
-            return continuesEmojiShortcode(
+            if continuesEmojiShortcode(
                 replacementString: replacementString,
                 emojiShortcodePrefixBeforeChange: emojiShortcodePrefixBeforeChange
-            )
+            ) {
+                return true
+            }
+            guard let linePrefix = linePrefixBeforeChange() else { return false }
+            return CompletionEngine.typingExtendsFenceInfo(linePrefix: linePrefix, typed: replacementString)
         }
+    }
+
+    /// The caret's line up to the caret, or nil when the line starts more than `limit`
+    /// UTF-16 units back. A fence opener's prefix is short, and the bound keeps the
+    /// per-keystroke trigger check from walking a long line.
+    static func linePrefixBeforeSelection(
+        in textView: STTextView,
+        selection proposedSelection: NSRange? = nil,
+        limit: Int = 64
+    ) -> String? {
+        guard let textStorage = MarkdownTextView.textStorage(of: textView) else {
+            return nil
+        }
+
+        let storage = textStorage.mutableString
+        let rawSelection = proposedSelection ?? textView.selectedRange()
+        guard rawSelection.location != NSNotFound else {
+            return nil
+        }
+
+        let cursor = min(max(rawSelection.location, 0), storage.length)
+        var location = cursor
+        while location > 0 {
+            let previous = storage.character(at: location - 1)
+            if previous == 10 || previous == 13 {
+                break
+            }
+            if cursor - location == limit {
+                return nil
+            }
+            location -= 1
+        }
+
+        return storage.substring(with: NSRange(location: location, length: cursor - location))
     }
 
     static func emojiShortcodePrefixBeforeSelection(

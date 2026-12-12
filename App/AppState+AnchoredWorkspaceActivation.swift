@@ -363,52 +363,6 @@ extension AppState {
             recordKnownDiskText(text, for: canonicalURL)
         }
     }
-
-    /// Handles a background-observed possible external change to an anchored session.
-    ///
-    /// Performs one coherent authority-bound read and only advances the retained binding once
-    /// identity/SHA-256 arbitration accepts the observed version. A dirty conflict keeps the
-    /// previous proof until Reload or Keep Mine explicitly resolves it.
-    func handleAnchoredExternalChange(
-        for session: DocumentSession,
-        binding: AnchoredWorkspaceSessionFileBinding
-    ) {
-        let key = binding.location.fileURL
-        do {
-            let preparedRead = try prepareEditorImageAssetDocumentRead(
-                fileStore: fileStore,
-                at: binding.location
-            )
-            let observation = ObservedRetainedFileVersion(
-                location: binding.location,
-                result: preparedRead.result,
-                preparedImageAssetAuthority: preparedRead.preparedAuthority
-            )
-            let changed = observedRetainedFileVersionDiffers(observation, for: session)
-            guard reconcileObservedRetainedFileVersion(
-                observation,
-                for: session,
-                canonicalURL: key
-            ) else {
-                return
-            }
-            if changed {
-                adoptAnchoredFileBinding(
-                    AnchoredWorkspaceSessionFileBinding(
-                        location: binding.location,
-                        identity: observation.identity,
-                        sha256Digest: observation.sha256Digest
-                    ),
-                    for: session,
-                    preparedImageAssetAuthority: observation.preparedImageAssetAuthority
-                )
-            }
-        } catch WorkspaceAnchoredFileSystemError.missing {
-            markSessionDetachedFromMissingFile(session, url: key)
-        } catch {
-            // An unreadable/symlink/replaced namespace cannot authorize a binding update.
-        }
-    }
 }
 
 struct PreparedAnchoredFileSessionActivation {

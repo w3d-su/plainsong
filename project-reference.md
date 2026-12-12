@@ -453,6 +453,9 @@ replacement local to EditorKit.
 
 - **List continuation:** Enter inside `-`/`*`/`1.`/`- [ ]` list inserts next marker
   (renumbering ordered lists); Enter on an empty item removes the marker (exits list).
+  Both apply only with the caret at or after the end of the marker (and checkbox): before
+  or inside the marker, Enter is a plain newline, so no second marker lands in front of
+  the existing one.
   Tab / Shift-Tab indents/outdents list items, including every list item overlapped by
   a multi-line selection. An ordered marker has 1–9 digits (CommonMark §5.2); a longer
   number is paragraph text, which keeps the renumbering arithmetic far from `Int` overflow.
@@ -465,9 +468,19 @@ replacement local to EditorKit.
   A backtick typed at a bare caret straight after two backticks is not paired, so typing
   three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
-  cursor inside; language autocomplete fires after the opening fence. Inside an already
-  open fence of either marker (`~~~` included, any indentation) nothing is inserted:
-  the typed line is code or the closing fence.
+  cursor inside; so does Enter at the end of ``` ``` ``` followed by an info string without
+  a backtick (```` ```swift ````). Language autocomplete opens on the first info-string
+  character typed after the fence and narrows with each one, not on the bare fence, so
+  Enter right after ``` ``` ``` reaches this helper (⌃Space there still lists every
+  language). With the list open, Enter accepts the selected row. The first row keeps the
+  typed identifier, including its case. Use ↓ to choose another language, then Enter.
+  A second Enter closes a new fence. Inside an open block or on the opening line of an
+  existing closed block, Enter inserts an ordinary newline. A later unclosed block has
+  no effect. A fence-like line four or more columns deeper than the opener, such as
+  indented code below a new root-level fence, is that block's content and never its
+  closer. While the user is typing a new opener and its info string, the editor
+  distinguishes that opener from an existing one so it can preserve blocks below it,
+  including blocks whose opening and closing markers look identical.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
   image from clipboard saves it to `assets/` (configurable, relative to the file) and
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
@@ -491,7 +504,7 @@ replacement local to EditorKit.
 | Command | Shortcut | Behavior (toggle, selection-aware) |
 |---|---|---|
 | Bold | ⌘B | `**…**` |
-| Italic | ⌘I | `*…*` |
+| Italic | ⌘I | `*…*`; a `*` that is half of a `**` pair is bold, so Italic on `**word**` gives `***word***` and on `***word***` gives `**word**` |
 | Strikethrough | ⌃⌘X | `~~…~~` |
 | Inline code | (Format menu; ⌘E is Use Selection for Find) | `` `…` `` |
 | Use Selection for Find | ⌘E | set find pattern from selection; does not show bar |
@@ -531,15 +544,21 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Context | Trigger | Completions |
 |---|---|---|
 | Line start | typing `#`, `>`, `-` … | snippet list: headings, table skeleton, fenced block, task item, frontmatter block (only at file top) |
-| After ```` ``` ```` | fence info | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence |
+| After ```` ``` ```` | each info-string character (not the third `` ` ``) | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence |
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
 | Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
 | `.mdx` after `<` | `<` | component names found via regex-scan of `import` lines in the current file (Phase 1 scope) |
 
-Ranking: prefix match > fuzzy; recently used boosted. Max 50 items. Never block typing —
+Ranking: prefix match > fuzzy; recently used boosted. For fence languages with matches,
+the typed identifier appears once at the top, ahead of recently used alternatives.
+An unmatched identifier leaves the list closed. Max 50 items. Never block typing —
 compute async, cancel stale requests.
+
+Row labels keep their normal colors on the selected row: STTextView fills that row white in
+the light appearance and translucent in the dark one, so AppKit's emphasized (white) label
+style for a selected row would leave it looking empty.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
 and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
@@ -712,7 +731,7 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Swift→JS | `scrollToLine` | `{line, animated}` |
 | JS→Swift | `previewScrolled` | `{topVisibleLine}` (only while preview owns scroll) |
 | JS→Swift | `linkClicked` | `{href}` |
-| JS→Swift | `checkboxToggled` | `{renderID, line, checked, version}` → Swift requires the latest submitted render ID and version, its retained originating `DocumentSession` instance, and the current document/version to match (protocol v7). Retained error DOM keeps its original render ID. |
+| JS→Swift | `checkboxToggled` | `{renderID, line, checked, version}` → Swift requires the latest submitted render ID and version, its retained originating `DocumentSession` instance, and the current document/version to match (protocol v7). Retained error DOM keeps its original render ID. Swift finds `line` the way the parser counts it: only LF, CR and CRLF end a line, so U+2028, U+2029, U+0085, vertical tab and form feed do not. A task inside block quotes (`> - [ ] task`) writes back like any other. |
 | Swift→JS | `setTheme` | `{theme}` |
 | Swift→JS | `exportHTML` | `{exportID, renderID, phase, documentTitle, resourceOutcomes}`; `phase` is `discovery` or `finalization`. PreviewKit—not JS—supplies typed embed/omit outcomes in the finalization round; a repeated accepted image names its first outcome through `dataURIFrom` instead of repeating the data URI (protocol v8). |
 | JS→Swift | `exportHTMLResult` | `{exportID, renderID, state}` where `state.kind` is `resourcesNeeded`, `ready(html)`, or `failed`. `ready` is the shared export-ready barrier and is illegal for MDX stale/error DOM, before finalization, or before fonts/images settle. |
