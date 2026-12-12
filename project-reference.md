@@ -499,7 +499,7 @@ replacement local to EditorKit.
 | Replace | (Edit menu, no shortcut) | replace the current match and advance; only while the bar is visible and the row expanded |
 | Replace All | (Edit menu, no shortcut) | replace every match as one undo step; same eligibility as Replace |
 | Link | ⌘K | `[sel](cursor)` |
-| Insert Inline Math | (Format menu) | `$x$` with `x` selected, or wrap a single-line selection as `$sel$`; inside an existing formula selects its content instead; refused (beep, no edit) in frontmatter, code, or next to an unescaped `$` |
+| Insert Inline Math | (Format menu) | `$x$` with `x` selected, or wrap a single-line selection as `$sel$`; inside an existing formula selects its content instead; refused (beep, no edit) in frontmatter, code, next to an unescaped `$`, or when the selection to wrap contains CR, LF, CRLF or a literal `$` (including one followed by a combining mark) |
 | Insert Display Math | (Format menu) | `$$` block padded to paragraph breaks; inside an existing formula selects its content; refused (beep, no edit) in frontmatter, code, or on list/quote/heading/table lines |
 | Heading 1–6 | ⌘1…⌘6 | replace line prefix |
 | Paragraph | ⌘0 | strip heading prefix |
@@ -521,6 +521,9 @@ are discoverable and scriptable. Format menu actions route through the AppKit re
 chain so commands apply to the focused editor in the key window; if focus is in the
 sidebar or preview, the formatting command no-ops instead of falling back to another
 editor.
+
+If the editor rejects a math insertion, the original selection and undo history are preserved.
+Redo of an accepted math insertion reselects the formula content, including after a same-length replacement.
 
 ### 6.5 Completion engine
 

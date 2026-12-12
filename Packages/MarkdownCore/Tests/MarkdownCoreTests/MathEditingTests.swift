@@ -23,6 +23,12 @@ final class MathEditingTests: XCTestCase {
         )
     }
 
+    func testInlineMathRejectsLiteralDelimitersWithinGraphemeClusters() {
+        assertNoMathEdit(.insertInlineMath, from: "[[one\r\ntwo]]")
+        assertNoMathEdit(.insertInlineMath, from: "[[a$\u{0301}b]]")
+        assertMathEdit(.insertInlineMath, from: "[[a＄b]]", to: "$[[a＄b]]$")
+    }
+
     func testInlineMathMultiLineSelectionIsNoOp() {
         assertNoMathEdit(.insertInlineMath, from: "line [[one\ntwo]] end")
     }
