@@ -143,6 +143,9 @@ final class IOSDocumentRecoveryTests: XCTestCase {
         try await assertDiscardError(.corrupt) {
             _ = try await harness.store.loadRecovery(recordID: requested)
         }
+        // A discard must never follow the decoded ID to a correctly named sibling.
+        let sibling = directory.appendingPathComponent("\(misplaced.recordID.uuidString.lowercased()).recovery.json")
+        try original.write(to: sibling)
         try await assertDiscardError(.corrupt) {
             try await harness.store.discardRecovery(
                 recordID: requested, persistedText: misplaced.source, liveText: misplaced.source,
@@ -150,12 +153,14 @@ final class IOSDocumentRecoveryTests: XCTestCase {
             )
         }
         XCTAssertEqual(try Data(contentsOf: url), original)
+        XCTAssertEqual(try Data(contentsOf: sibling), original)
         try await assertDiscardError(.corrupt) {
             try await recovery.discardSuperseded(
                 recordID: requested, documentID: misplaced.documentID, newerVersion: misplaced.revisionVersion + 1
             )
         }
         XCTAssertEqual(try Data(contentsOf: url), original)
+        XCTAssertEqual(try Data(contentsOf: sibling), original)
     }
 
     @MainActor
