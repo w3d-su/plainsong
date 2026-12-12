@@ -9,6 +9,46 @@ import XCTest
 /// so it must leave the marked text, its range and the committed result alone.
 @MainActor
 final class WYSIWYGLayoutSwitchMarkedTextTests: XCTestCase {
+    func testImageLayoutSwitchDefersMarkerRemovalUntilCommitOrCancellation() async throws {
+        typealias Fixture = WYSIWYGImageThumbnailGateSupport
+        let end = Fixture.source.utf16.count
+        for returnsToWYSIWYG in [false, true] {
+            let editor = try Fixture.makeWindowedEditor(selection: NSRange(location: end, length: 0))
+            let textView = editor.textView
+            let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: textView))
+            let marker = try XCTUnwrap(Fixture.imageMarker(in: textView, range: Fixture.imageRange))
+            textView.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+
+            for enabled in returnsToWYSIWYG ? [false, true] : [false] {
+                XCTAssertTrue(textView.setWYSIWYGZeroWidthFoldingEnabled(enabled))
+                editor.coordinator.updateImageThumbnailPresentationConfiguration(
+                    enabled ? editor.configuration : nil,
+                    documentIdentity: EditorDocumentIdentity(rawValue: "test-document"),
+                    isPresentationEnabled: enabled,
+                    in: textView
+                )
+                textView.layoutSubtreeIfNeeded()
+                XCTAssertNil(textView.wysiwygZeroWidthContentStorageDelegate?.imagePresentationGeneration)
+                XCTAssertTrue(Fixture.imageMarker(in: textView, range: Fixture.imageRange) === marker)
+                XCTAssertEqual(textView.markedRange(), NSRange(location: end, length: 1))
+                XCTAssertEqual(storage.string, Fixture.source + "ㄓ")
+            }
+
+            if returnsToWYSIWYG {
+                textView.unmarkText()
+            } else {
+                textView.insertText("竹", replacementRange: .notFound)
+            }
+            for _ in 0 ..< 100 {
+                if Fixture.imageMarker(in: textView, range: Fixture.imageRange) == nil { break }
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            XCTAssertFalse(textView.hasMarkedText())
+            XCTAssertNil(Fixture.imageMarker(in: textView, range: Fixture.imageRange))
+            XCTAssertEqual(storage.string, returnsToWYSIWYG ? Fixture.source : Fixture.source + "竹")
+        }
+    }
+
     func testSwitchingLayoutWhileComposingZhuyinKeepsTheMarkedTextAndCommit() throws {
         let source = "Intro **bold** and [a link](https://example.com) tail\n"
         // Right after the hidden `](https://example.com)` while folded.

@@ -12,6 +12,7 @@ final class MarkdownSTTextView: STTextView {
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
+    var hasDeferredImageMarkerRemoval = false
     var replacePresentationSnapshot: EditorReplacePresentationSnapshot?
     private var previousTextContentStorageDelegate: NSTextContentStorageDelegate?
     /// Source lines for scroll sync and line numbers, edited in place as the text changes.

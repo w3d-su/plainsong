@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 @testable import Plainsong
 import XCTest
 
@@ -19,8 +20,6 @@ final class WYSIWYGPromotionAppStateTests: XCTestCase {
         XCTAssertFalse(appState.shouldUseWYSIWYGPresentation)
         XCTAssertNil(appState.wysiwygFallbackMessage)
         XCTAssertEqual(appState.layoutModeCommandTitle, "Show WYSIWYG")
-        XCTAssertEqual(appState.layoutModeToolbarTitle, "WYSIWYG")
-        XCTAssertFalse(appState.layoutModeToolbarHelp.contains("Experimental"))
 
         appState.cycleLayoutMode()
         XCTAssertEqual(appState.layoutMode, .wysiwyg)
@@ -49,6 +48,55 @@ final class WYSIWYGPromotionAppStateTests: XCTestCase {
         appState.cycleLayoutMode()
         XCTAssertEqual(appState.layoutMode, .sourceOnly)
     }
+
+    func testTurningOffWYSIWYGImmediatelyRestoresSourceInEveryWYSIWYGWindow() throws {
+        let (defaults, suiteName) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let owner = AppState(shownSession: DocumentSession(text: "**原文**"), userDefaults: defaults)
+        let sibling = owner.makeSiblingFacade(admitsFileOperations: true)
+        let preview = owner.makeSiblingFacade(admitsFileOperations: true)
+        preview.setLayoutMode(.sourcePreview)
+        for window in [owner, sibling] {
+            window.setLayoutMode(.wysiwyg)
+            XCTAssertTrue(window.shouldUseWYSIWYGPresentation)
+        }
+
+        sibling.preferences.setExperimentalWYSIWYGEnabled(false)
+
+        for window in [owner, sibling] {
+            XCTAssertEqual(window.layoutMode, .sourceOnly)
+            XCTAssertFalse(window.shouldUseWYSIWYGPresentation)
+            XCTAssertEqual(window.wysiwygFallbackMessage, disabledMessage)
+            XCTAssertEqual(window.layoutModeCommandTitle, "Show Preview")
+        }
+        XCTAssertEqual(owner.shownSession.text, "**原文**")
+        XCTAssertEqual(preview.layoutMode, .sourcePreview)
+        XCTAssertNil(preview.wysiwygFallbackMessage)
+        XCTAssertEqual(defaults.string(forKey: AppState.layoutModeDefaultsKey), EditorLayoutMode.sourceOnly.rawValue)
+    }
+
+    func testDirectWYSIWYGRequestWhileDisabledExplainsFallbackAndCanBeRetried() throws {
+        let (defaults, suiteName) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let state = AppState(shownSession: DocumentSession(text: "[原文](url)"), userDefaults: defaults)
+        state.preferences.setExperimentalWYSIWYGEnabled(false)
+        XCTAssertNil(state.wysiwygFallbackMessage)
+
+        state.setLayoutMode(.wysiwyg)
+
+        XCTAssertEqual(state.layoutMode, .sourceOnly)
+        XCTAssertEqual(state.wysiwygFallbackMessage, disabledMessage)
+        XCTAssertEqual(state.shownSession.text, "[原文](url)")
+        XCTAssertEqual(defaults.string(forKey: AppState.layoutModeDefaultsKey), EditorLayoutMode.sourceOnly.rawValue)
+        state.preferences.setExperimentalWYSIWYGEnabled(true)
+        XCTAssertEqual(state.layoutMode, .sourceOnly)
+        state.setLayoutMode(.wysiwyg)
+        XCTAssertTrue(state.shouldUseWYSIWYGPresentation)
+        XCTAssertNil(state.wysiwygFallbackMessage)
+    }
+
+    private let disabledMessage =
+        "WYSIWYG is turned off in Settings; falling back to source-only layout without changing source text."
 
     private func makeDefaults() throws -> (UserDefaults, String) {
         let suiteName = "PlainsongWYSIWYGPromotionTests.\(UUID().uuidString)"

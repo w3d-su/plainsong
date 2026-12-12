@@ -8,6 +8,9 @@ extension MarkdownSTTextView {
         generation: UInt64,
         forceReapply: Bool
     ) {
+        // A fresh plan can arrive before the post-composition cleanup task runs.
+        guard !hasMarkedText() else { return }
+        flushDeferredImageMarkerRemoval()
         guard let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage else {
             return
         }
@@ -57,7 +60,15 @@ extension MarkdownSTTextView {
         invalidatePresentationParagraphs(containing: changedRanges)
     }
 
+    func flushDeferredImageMarkerRemoval() {
+        guard hasDeferredImageMarkerRemoval else { return }
+        removeAllWYSIWYGImagePresentationMarkers()
+    }
+
     func removeAllWYSIWYGImagePresentationMarkers() {
+        // Context changes retire the generation immediately, but must not edit marked storage.
+        hasDeferredImageMarkerRemoval = hasMarkedText()
+        guard !hasDeferredImageMarkerRemoval else { return }
         guard let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage,
               textStorage.length > 0
         else {

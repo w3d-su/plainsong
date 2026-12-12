@@ -32,34 +32,6 @@ extension AppState {
         }
     }
 
-    var layoutModeToolbarTitle: String {
-        switch layoutMode {
-        case .sourcePreview:
-            "Source Only"
-        case .sourceOnly:
-            isExperimentalWYSIWYGAvailable ? "WYSIWYG" : "Preview"
-        case .wysiwyg:
-            "Source + Preview"
-        }
-    }
-
-    var layoutModeToolbarSystemImage: String {
-        switch layoutMode {
-        case .sourcePreview:
-            "doc.text"
-        case .sourceOnly:
-            isExperimentalWYSIWYGAvailable ? "textformat" : "sidebar.right"
-        case .wysiwyg:
-            "sidebar.right"
-        }
-    }
-
-    var layoutModeToolbarHelp: String {
-        isExperimentalWYSIWYGAvailable
-            ? "Cycle layout: source + preview, source only, WYSIWYG"
-            : "Toggle layout between source + preview and source only"
-    }
-
     func cycleLayoutMode() {
         setLayoutMode(layoutMode.next(isWYSIWYGAvailable: isExperimentalWYSIWYGAvailable))
     }

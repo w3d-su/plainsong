@@ -263,7 +263,8 @@ private struct EditorSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 468)
+        .frame(minHeight: 468, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
