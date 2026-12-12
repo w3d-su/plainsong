@@ -84,7 +84,9 @@ private extension ExactSourceText {
         }
         let removed = base[prefix ..< base.count - suffix]
         let inserted = target[prefix ..< target.count - suffix]
-        let minimum = abs(removed.count - inserted.count)
+        let (smaller, larger) = removed.count <= inserted.count ? (removed, inserted) : (inserted, removed)
+        // After trimming, a nonempty gap on both sides cannot be a single insertion or deletion.
+        let minimum = max(larger.count - smaller.count, smaller.isEmpty ? 0 : 2)
         let cellBudget = 4_000_000
         func fitsBudget(_ distance: Int) -> Bool {
             let context = min(prefix, distance) + min(suffix, distance)
@@ -92,7 +94,6 @@ private extension ExactSourceText {
             return removed.count + context + 1 <= cellBudget / width
         }
         guard minimum <= cellBudget, fitsBudget(minimum) else { return nil }
-        let (smaller, larger) = removed.count <= inserted.count ? (removed, inserted) : (inserted, removed)
         if smaller.isEmpty || Set(smaller).isDisjoint(with: larger) {
             guard fitsBudget(removed.count + inserted.count) else { return nil }
             func occursInGap(_ unit: UInt16) -> Bool {

@@ -45,6 +45,17 @@ final class ExactSourceReconciliationTests: XCTestCase {
         }
     }
 
+    func testEqualLengthShiftAtMinimumReplacementBudget() {
+        // Distance two needs five columns and one row each for the suffix and origin.
+        for count in [799_998, 799_999] {
+            let shared = String(repeating: "x", count: count - 1)
+            let base = "a" + shared
+            let proposal = shared + "b"
+            let merged = ExactSourceText.reconciling(base: base + "!", current: base + "?", proposed: proposal + "!")
+            XCTAssertEqual(merged, count == 799_998 ? proposal + "?" : nil)
+        }
+    }
+
     func testReplacementAroundOneRetainedUnitHonorsTheAlignmentBudget() {
         let prefix = String(repeating: "p", count: 1200)
         let suffix = String(repeating: "s", count: 1200)
