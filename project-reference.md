@@ -881,7 +881,9 @@ attempt without a Decision Log entry.
   scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
   in the saved appearance, and on every change. Windows, Settings, the editor's dynamic
   colors, and the preview's `prefers-color-scheme` follow it; hosted tests do not bind
-  it. Settings › General and View › Appearance edit it; View › Editor Theme lists the
+  it. Plainsong and Graphite resolve code and frontmatter backgrounds at draw time,
+  so switching appearance recolors existing highlights without a new highlight pass.
+  Settings › General and View › Appearance edit it; View › Editor Theme lists the
   same choices as the Editor picker. `ThemeMenus` and `LineBreakMenu` are the only menu
   views that observe `PlainsongPreferences`.
 - **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired
