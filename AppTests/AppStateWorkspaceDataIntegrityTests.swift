@@ -1135,7 +1135,7 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
             WorkspaceSessionEviction(url: cachedURL, requiresSave: false),
         ])
         appState.finishRetiredEditorDocumentSessionIfPossible(for: retired)
-        appState.retainMetadataOnlyForRetiredEditorSessions()
+        appState.pruneMetadataAfterRootRelease(releasing: [cached, retired])
 
         XCTAssertTrue(appState.registry.sessionCache[cachedURL] === cached)
         XCTAssertTrue(appState.retiredEditorDocumentSessions[retiredURL]?.session === retired)
