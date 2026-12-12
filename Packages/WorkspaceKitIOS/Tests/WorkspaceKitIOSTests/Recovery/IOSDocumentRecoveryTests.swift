@@ -4,24 +4,12 @@ import MarkdownCore
 import XCTest
 
 final class IOSDocumentRecoveryTests: XCTestCase {
+    @MainActor
     func testRecoverySurvivesStoreRecreationAndRejectsEarlyDiscard() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("plainsong-recovery-\(UUID().uuidString)", isDirectory: true)
         let first = IOSDocumentRecoveryStore(directory: directory)
-        let record = IOSRecoveryRecord(
-            recordID: UUID(),
-            operationID: UUID(),
-            documentID: UUID(),
-            revisionVersion: 3,
-            workspaceID: UUID(),
-            accessGeneration: 8,
-            resourceID: Data("file".utf8),
-            relativePathUTF8: Data("Note.md".utf8),
-            fileURLPath: "/Notes/Note.md",
-            source: "draft 繁中 👩🏽‍💻",
-            baseline: "base",
-            reason: .externalConflict
-        )
+        let record = conflictRecord()
         let receipt = try await first.persist(record)
         let second = IOSDocumentRecoveryStore(directory: directory)
         let listed = await second.list()
@@ -31,27 +19,21 @@ final class IOSDocumentRecoveryTests: XCTestCase {
         XCTAssertEqual(restored.documentID, record.documentID)
         XCTAssertEqual(restored.revisionVersion, 3)
 
-        do {
+        try await assertDiscardError(.contentNotConfirmed) {
             try await second.discard(
                 recordID: receipt.recordID,
                 persistedText: "nope",
                 liveText: record.source,
                 liveVersion: 3
             )
-            XCTFail("discard without the saved source must fail")
-        } catch let error as IOSRecoveryDiscardError {
-            XCTAssertEqual(error, .contentNotConfirmed)
         }
-        do {
+        try await assertDiscardError(.newerLocalRevision) {
             try await second.discard(
                 recordID: receipt.recordID,
                 persistedText: record.source,
                 liveText: "newer local",
                 liveVersion: 4
             )
-            XCTFail("a newer local revision must keep recovery")
-        } catch let error as IOSRecoveryDiscardError {
-            XCTAssertEqual(error, .newerLocalRevision)
         }
         let stillThere = await second.list()
         XCTAssertEqual(stillThere.records.count, 1)
@@ -155,37 +137,57 @@ final class IOSDocumentRecoveryTests: XCTestCase {
         let listing = await recovery.list()
         XCTAssertEqual(listing.corruptNames, [url.lastPathComponent])
         XCTAssertTrue(listing.records.isEmpty)
-        do {
+        try await assertDiscardError(.corrupt) {
             _ = try await recovery.load(requested)
-            XCTFail("the recovery store must reject a record under a different ID")
-        } catch {
-            XCTAssertEqual(error as? IOSRecoveryDiscardError, .corrupt)
         }
-        do {
+        try await assertDiscardError(.corrupt) {
             _ = try await harness.store.loadRecovery(recordID: requested)
-            XCTFail("read must not retarget a different record")
-        } catch {
-            XCTAssertEqual(error as? IOSRecoveryDiscardError, .corrupt)
         }
-        do {
+        try await assertDiscardError(.corrupt) {
             try await harness.store.discardRecovery(
                 recordID: requested, persistedText: misplaced.source, liveText: misplaced.source,
                 liveVersion: misplaced.revisionVersion
             )
-            XCTFail("matching text cannot authorize discarding a different recovery record")
-        } catch {
-            XCTAssertEqual(error as? IOSRecoveryDiscardError, .corrupt)
         }
         XCTAssertEqual(try Data(contentsOf: url), original)
-        do {
+        try await assertDiscardError(.corrupt) {
             try await recovery.discardSuperseded(
                 recordID: requested, documentID: misplaced.documentID, newerVersion: misplaced.revisionVersion + 1
             )
-            XCTFail("a later save cannot supersede a different recovery record")
-        } catch {
-            XCTAssertEqual(error as? IOSRecoveryDiscardError, .corrupt)
         }
         XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
+    @MainActor
+    private func assertDiscardError(
+        _ expected: IOSRecoveryDiscardError,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        operation: () async throws -> Void
+    ) async throws {
+        do {
+            try await operation()
+            XCTFail("Expected \(expected)", file: file, line: line)
+        } catch let error as IOSRecoveryDiscardError {
+            XCTAssertEqual(error, expected, file: file, line: line)
+        }
+    }
+
+    private func conflictRecord() -> IOSRecoveryRecord {
+        IOSRecoveryRecord(
+            recordID: UUID(),
+            operationID: UUID(),
+            documentID: UUID(),
+            revisionVersion: 3,
+            workspaceID: UUID(),
+            accessGeneration: 8,
+            resourceID: Data("file".utf8),
+            relativePathUTF8: Data("Note.md".utf8),
+            fileURLPath: "/Notes/Note.md",
+            source: "draft 繁中 👩🏽‍💻",
+            baseline: "base",
+            reason: .externalConflict
+        )
     }
 
     private func sampleRecord(source: String = "draft") -> IOSRecoveryRecord {
