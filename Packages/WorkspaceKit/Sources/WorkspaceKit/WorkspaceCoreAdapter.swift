@@ -11,23 +11,23 @@ enum WorkspaceCoreAdapter {
         snapshot: WorkspaceFileSnapshot,
         options: WorkspaceFileTree.Options
     ) -> WorkspaceFileTree {
-        let expectations = snapshot.entries.map(\.mutationExpectation)
+        let entries = snapshot.entries
+        func pureEntry(at index: Int) -> WorkspacePureEntry {
+            let entry = entries[index]
+            return WorkspacePureEntry(relativePath: entry.relativePath, kind: entry.kind, identity: entry.identity,
+                                      contentModificationDate: entry.contentModificationDate, sidecarIndex: index)
+        }
+        let projected = options.showAllFiles ? entries.indices.map(pureEntry) : entries.indices.compactMap { index in
+            entries[index].kind.isVisibleByDefault ? pureEntry(at: index) : nil
+        }
         let pure = WorkspacePureTree.reconcile(
             previousExpandedNodeIDs: previous?.expandedNodeIDs ?? [],
             previousSelectedNodeID: previous?.selectedNodeID,
-            entries: snapshot.entries.enumerated().map { index, entry in
-                WorkspacePureEntry(
-                    relativePath: entry.relativePath,
-                    kind: entry.kind,
-                    identity: entry.identity,
-                    contentModificationDate: entry.contentModificationDate,
-                    sidecarIndex: index
-                )
-            },
+            entries: projected,
             options: WorkspacePureTree.Options(showAllFiles: options.showAllFiles)
         )
         return WorkspaceFileTree(
-            root: macNode(pure.root, expectations: expectations),
+            root: macNode(pure.root, entries: entries),
             expandedNodeIDs: pure.expandedNodeIDs,
             selectedNodeID: pure.selectedNodeID
         )
@@ -35,24 +35,17 @@ enum WorkspaceCoreAdapter {
 
     private static func macNode(
         _ node: WorkspacePureNode,
-        expectations: [WorkspaceItemMutationExpectation?]
+        entries: [WorkspaceFileSnapshot.Entry]
     ) -> WorkspaceFileNode {
-        WorkspaceFileNode(
+        let index = node.sidecarIndex
+        return WorkspaceFileNode(
             id: node.id,
             name: node.name,
             relativePath: node.relativePath,
             kind: node.kind,
             contentModificationDate: node.contentModificationDate,
-            mutationExpectation: mutationExpectation(for: node, expectations: expectations),
-            children: node.children.map { macNode($0, expectations: expectations) }
+            mutationExpectation: entries.indices.contains(index) ? entries[index].mutationExpectation : nil,
+            children: node.children.map { macNode($0, entries: entries) }
         )
-    }
-
-    private static func mutationExpectation(
-        for node: WorkspacePureNode,
-        expectations: [WorkspaceItemMutationExpectation?]
-    ) -> WorkspaceItemMutationExpectation? {
-        guard expectations.indices.contains(node.sidecarIndex) else { return nil }
-        return expectations[node.sidecarIndex]
     }
 }
