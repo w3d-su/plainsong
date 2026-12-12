@@ -191,6 +191,36 @@ export function insertionSide(before: string, model: BlockTextModel, caret: numb
   return run && (run.textStart < start ? "before" : "after");
 }
 
+/** The change a composition made of the block's text `from`, which is `after` now, reaching
+ * at least to `caret`. WebKit turns a space beside the composed text into a no-break space,
+ * or one back, which is no change of the text. Undefined when nothing changed. */
+export function composedChange(from: string, after: string, caret: number): TextChange | undefined {
+  const [loose, looseAfter] = [from, after].map((text) => text.replaceAll(noBreakSpace, " "));
+  if (loose === looseAfter) return undefined;
+  const suffix = Math.min(commonSuffix(loose, looseAfter), Math.max(0, after.length - caret));
+  const start = Math.min(commonPrefix(loose, looseAfter), from.length - suffix, after.length - suffix);
+  return { start, end: from.length - suffix, text: after.slice(start, after.length - suffix) };
+}
+
+/** Puts back each space or no-break space of `from` that WebKit changed beside the text a
+ * composition wrote, which `change` places, in the text node it is in. The caret stays. */
+export function restoreSpaces(block: Element, from: string, change: TextChange): void {
+  const selection = getSelection();
+  const [node, offset] = [selection?.focusNode, selection?.focusOffset];
+  const written = { start: change.start, end: change.start + change.text.length };
+  const isSpace = (character: string | undefined) => character === " " || character === noBreakSpace;
+  for (const piece of domOwnTextPieces(block)) {
+    for (let index = piece.from; index < piece.to; index += 1) {
+      const at = piece.textStart + index - piece.from;
+      if (at >= written.start && at < written.end) continue;
+      const was = from[at < written.start ? at : at - written.end + change.end];
+      const now = piece.node.data[index];
+      if (was !== now && isSpace(was) && isSpace(now)) piece.node.replaceData(index, 1, was);
+    }
+  }
+  if (selection && node && offset !== undefined && selection.focusOffset !== offset) selection.collapse(node, offset);
+}
+
 /** The place of `change`, made in the block's text `before`, in its text `after`, or
  * undefined when the text it was in changed. */
 export function movedChange(change: TextChange, before: string, after: string): TextChange | undefined {

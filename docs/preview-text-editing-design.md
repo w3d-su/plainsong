@@ -158,7 +158,9 @@ verifies. A refused change leaves the DOM as it was.
 changes the text node itself. WebKit then registers no undo action. A composition cannot be
 cancelled: WebKit applies it, and the script reads the block when `compositionend` has run,
 takes the difference back out of the text node WebKit put it in, and applies it as typing
-there would be. Input, a press in the block, a new composition or the end of the session
+there would be. WebKit may turn a space beside the composed text into a no-break space or
+back; the difference reads the two alike, and the space goes back as it was, in its own text
+node. Input, a press in the block, a new composition or the end of the session
 that comes before that reads it first; input is then placed in the text the read left. A
 composition that changed an island or a nested block is refused, and the block it found is
 put back. A session that ends during a composition drops the marked text: the input method
@@ -707,7 +709,7 @@ after bold text), submits a render in the middle of each composition, and requir
 no source edit is made while text is marked, that the commit is exactly one edit of one
 character with no line ending, and that the block is still the one being edited.
 
-**It has not run.** The shell this was written in has no Accessibility event-posting
+**Only the owner runs it.** The shell this was written in has no Accessibility event-posting
 access, and asking for it opens a system prompt, so only the skip path is tested. The
 owner runs it:
 
@@ -722,6 +724,31 @@ Found while writing it: between the end of a composition and the reading of its 
 input that is not part of a composition (a Return, a key) was let through to WebKit. It
 is not now: such input reads the ended composition first, and is then handled as at any
 other time.
+
+**First run — 2026-12-12: failed in all five scenarios.** The owner ran it on a real Mac.
+What it showed, and what changed:
+
+- *The page.* After bold text, the source written looked right but did not match: the space
+  after the composed character was, almost certainly, a no-break space. WebKit rebalances the
+  whitespace beside text it composes, and the page took the changed space for part of the
+  composition, writing `台` and a no-break space over the space; at the end of bold text that
+  edit lay outside the bold text. A composition's change is now read with a space and a
+  no-break space alike, and the spaces WebKit changed go back in the text nodes they are in
+  (`composedChange`, `restoreSpaces` in `text-edit-view.ts`).
+- *The harness's timing.* In every scenario the marked text reached the page only after the
+  next key, and the harness, reading the page 0.4 s after the third key, found no
+  composition. It now waits for each key's update, pumping events meanwhile.
+- *The harness's input.* Each scenario had its own window and web view. In the second, the
+  input method took the first key as a full-width `ｗ`; in the third, as `ㄊ` typed without
+  marked text, which the page wrote as typing. One window and web view now serve every
+  scenario, as in the editor's harness, and a first key that is not `ㄊ` fails the scenario
+  as the harness's input.
+- *The commit.* Space and Return are pressed one at a time until the composition ends, since
+  a Return after that splits the block (PT13).
+
+The harness prints the composition, key and input events, the edits and the source, with
+no-break spaces and other invisible characters spelled out. The gate is still open: the owner
+runs it again.
 
 ### PT13 record, part 2 — 2026-12-12 (the page's side)
 

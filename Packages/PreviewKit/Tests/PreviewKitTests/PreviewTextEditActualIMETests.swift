@@ -17,6 +17,8 @@
     ///     PLAINSONG_RUN_ACTUAL_IME=1 swift test --filter PreviewTextEditActualIMETests
     @MainActor
     final class PreviewTextEditActualIMETests: XCTestCase {
+        private typealias Stage = PreviewTextEditIMEStage
+
         private static let source = "Intro\n\nHello **bold** world\n\nTail\n"
 
         /// Where the caret is when the composition starts, and the sources that may result.
@@ -63,63 +65,97 @@
             NSApplication.shared.setActivationPolicy(.regular)
             XCTAssertEqual(TISSelectInputSource(zhuyin), noErr)
             defer { TISSelectInputSource(original) }
+            // One window and one web view for every scenario, as the editor's harness has. With a
+            // new one for each, the first run (2026-12-12) had the input method take the first key
+            // of two scenarios as a full-width letter, or as a Zhuyin symbol with no marked text.
+            let stage = try await Stage.make(source: Self.source)
+            defer { stage.close() }
             for scenario in Self.scenarios {
-                try await run(scenario)
+                try await run(scenario, on: stage)
             }
         }
 
-        private func run(_ scenario: Scenario) async throws {
-            let stage = try await Stage.make(source: Self.source)
-            defer { stage.close() }
+        private func run(_ scenario: Scenario, on stage: Stage) async throws {
+            try await stage.reset()
             let editable = try await stage.string("""
             (() => {
-              const block = document.querySelector("#preview-root p:nth-of-type(2)");
+              const block = \(Stage.block);
               block.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
               block.focus();
               getSelection().collapse(\(scenario.node), \(scenario.offset));
-              window.__composition = [];
-              for (const type of ["compositionstart", "compositionupdate", "compositionend"]) {
-                block.addEventListener(type, (event) => window.__composition.push(type + "(" + event.data + ")"));
-              }
               return String(block.getAttribute("contenteditable"));
             })()
             """)
             XCTAssertEqual(editable, "plaintext-only", scenario.name)
+            stage.pump(0.4)
+            let committed = try await compose(scenario, on: stage)
+            try await report(scenario, on: stage)
+            if committed {
+                try await expectCommitted(scenario, on: stage)
+            }
+        }
 
-            // w, 9, 6 spell ㄊㄞˊ; space and Return choose and commit the candidate.
-            for (index, keyCode) in ([13, 25, 22] as [CGKeyCode]).enumerated() {
-                press(keyCode)
+        /// Types ㄊㄞˊ, with a render in the middle, and commits it. False, with the failure
+        /// recorded, when the input method did not compose it.
+        private func compose(_ scenario: Scenario, on stage: Stage) async throws -> Bool {
+            // w, 9, 6 spell ㄊㄞˊ.
+            for (index, key) in ([(13, "w"), (25, "9"), (22, "6")] as [(CGKeyCode, String)]).enumerated() {
+                stage.press(key.0)
                 if index == 1 {
                     // A render in the middle of the composition must leave it alone.
                     stage.render()
                 }
+                let updates = { (events: [String]) in events.filter { $0.hasPrefix("compositionupdate") } }
+                let events = try await stage.composition { updates($0).count > index }
+                guard events.first == "compositionstart()", updates(events).count > index else {
+                    XCTFail("\(scenario.name): no marked text after \(key.1): \(events)")
+                    return false
+                }
+                if index == 0, updates(events).first != "compositionupdate(ㄊ)" {
+                    XCTFail("\(scenario.name): the input method took w as \(events), not ㄊ")
+                    return false
+                }
+                XCTAssertFalse(events.contains { $0.hasPrefix("compositionend") }, "\(scenario.name): ended early")
+                XCTAssertEqual(stage.session.text, Self.source, "\(scenario.name): marked text is not in the source")
             }
-            let composing = try await stage.string("window.__composition.join(' ')")
-            XCTAssertTrue(composing.contains("compositionstart"), "\(scenario.name): no composition: \(composing)")
-            XCTAssertFalse(composing.contains("compositionend"), "\(scenario.name): ended early: \(composing)")
-            XCTAssertEqual(stage.session.text, Self.source, "\(scenario.name): marked text is not in the source")
-            // The last Return finds no composition when the candidate was committed earlier. It
-            // must not write a line ending either way.
+            // Space and Return choose the candidate and commit it, a key at a time until the
+            // composition ends: a Return after that is one of its own, which splits the block.
             for keyCode in [49, 36, 36] as [CGKeyCode] {
-                press(keyCode)
+                stage.press(keyCode)
+                let ended = { (events: [String]) in events.contains { $0.hasPrefix("compositionend") } }
+                if try await ended(stage.composition(seconds: 1.5, until: ended)) {
+                    try await stage.wait("\(scenario.name): the committed character reaches the source") {
+                        stage.session.text != Self.source
+                    }
+                    return true
+                }
+                XCTAssertEqual(stage.session.text, Self.source, "\(scenario.name): marked text is not in the source")
             }
-            try await stage.wait("\(scenario.name): the committed character reaches the source") {
-                stage.session.text != Self.source
+            XCTFail("\(scenario.name): the composition did not end after space, Return, Return")
+            return false
+        }
+
+        private func report(_ scenario: Scenario, on stage: Stage) async throws {
+            let composition = try await stage.string("window.__composition.join(' ')")
+            let input = try await stage.string("window.__input.join(' ')")
+            let edits = stage.edits.map { edit in
+                "\(edit.range.location)+\(edit.range.length)=\(Self.visible(edit.replacement))"
             }
-            try await expectCommitted(scenario, on: stage)
+            let label = "PREVIEW_TEXT_EDIT_ACTUAL_IME \(scenario.name)"
+            print("\(label): \(composition)")
+            print("\(label) input: \(input)")
+            print("\(label) edits: \(edits) source: \(Self.visible(stage.session.text))")
         }
 
         private func expectCommitted(_ scenario: Scenario, on stage: Stage) async throws {
             let committed = ["台", "臺"].first { character in
                 scenario.sources.contains { $0.replacingOccurrences(of: "%@", with: character) == stage.session.text }
             }
-            XCTAssertNotNil(committed, "\(scenario.name): unexpected source \(stage.session.text.debugDescription)")
+            XCTAssertNotNil(committed, "\(scenario.name): unexpected source \(Self.visible(stage.session.text))")
             XCTAssertEqual(stage.edits.count, 1, "\(scenario.name): a composition is one source edit")
-            let log = try await stage.string("window.__composition.join(' ')")
-            print("PREVIEW_TEXT_EDIT_ACTUAL_IME \(scenario.name): \(log)")
             let state = try await stage.string("""
             (() => {
-              const block = document.querySelector("#preview-root p:nth-of-type(2)");
+              const block = \(Stage.block);
               return [block.getAttribute("contenteditable"), block.textContent.length,
                 document.activeElement === block].join("|");
             })()
@@ -127,79 +163,16 @@
             XCTAssertEqual(state, "plaintext-only|17|true", scenario.name)
         }
 
-        /// The shipped page in a key window, with a session the page's edits are applied to.
-        @MainActor
-        private final class Stage {
-            let controller: PreviewController
-            let window: NSWindow
-            let session: DocumentSession
-            private(set) var edits: [PreviewTextEdit] = []
-
-            private init(controller: PreviewController, window: NSWindow, session: DocumentSession) {
-                self.controller = controller
-                self.window = window
-                self.session = session
-            }
-
-            static func make(source: String) async throws -> Stage {
-                let controller = try PreviewController(previewIndexURL: PreviewBundleFixture.indexURL())
-                let window = NSWindow(
-                    contentRect: NSRect(x: 80, y: 80, width: 640, height: 360),
-                    styleMask: [.titled],
-                    backing: .buffered,
-                    defer: false
-                )
-                window.isReleasedWhenClosed = false
-                window.contentView = PreviewWebHostView(webView: controller.webView)
-                let stage = Stage(controller: controller, window: window, session: DocumentSession(text: source))
-                controller.setTextEditingEnabled(true)
-                controller.onTextEdited = { [unowned stage] edit, session in
-                    stage.edits.append(edit)
-                    let text = session.text as NSString
-                    session.replaceText(text.replacingCharacters(in: edit.range, with: edit.replacement))
-                    stage.render()
-                    return true
-                }
-                window.makeKeyAndOrderFront(nil)
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                try await stage.wait("bundle ready") { controller.isReady }
-                stage.render()
-                try await stage.wait("first render") {
-                    controller.scrollDeliveryState.completedRenderID == controller.previewProvenanceForTesting.renderID
-                }
-                XCTAssertTrue(window.makeFirstResponder(controller.webView))
-                return stage
-            }
-
-            func close() {
-                window.orderOut(nil)
-                controller.shutdownForTesting()
-            }
-
-            func render() {
-                controller.render(
-                    DocumentTextChange(
-                        text: session.text,
-                        version: session.version,
-                        fileKind: session.fileKind,
-                        fileURL: nil
-                    ),
-                    for: session
-                )
-            }
-
-            func string(_ script: String) async throws -> String {
-                let value = try await PreviewHostedTestWait.javascript(script, in: controller.webView)
-                return try XCTUnwrap(value as? String, script)
-            }
-
-            func wait(_ description: String, condition: @escaping @MainActor () async throws -> Bool) async throws {
-                try await PreviewHostedTestWait.until(
-                    description,
-                    timeoutNanoseconds: 10_000_000_000,
-                    condition: condition
-                )
-            }
+        /// `text` with its line endings, and the characters that print as nothing or as a
+        /// space (a no-break space), spelled out.
+        private static func visible(_ text: String) -> String {
+            text.unicodeScalars.map { scalar -> String in
+                if scalar == "\n" { return "\\n" }
+                let properties = scalar.properties
+                let hidden = scalar.value < 0x20 || properties.generalCategory == .format
+                    || (properties.isWhitespace && scalar != " ")
+                return hidden ? "\\u{\(String(scalar.value, radix: 16))}" : String(scalar)
+            }.joined()
         }
 
         private static func enabledZhuyinInputSource() -> TISInputSource? {
@@ -227,17 +200,158 @@
             }
             return nil
         }
+    }
 
-        private func press(_ keyCode: CGKeyCode) {
-            let source = CGEventSource(stateID: .hidSystemState)
+    /// The shipped page in a key window, with a session the page's edits are applied to.
+    @MainActor
+    private final class PreviewTextEditIMEStage {
+        let controller: PreviewController
+        let window: NSWindow
+        let session: DocumentSession
+        let source: String
+        private(set) var edits: [PreviewTextEdit] = []
+
+        /// The page's second paragraph, the one every scenario types in.
+        static let block = ##"document.querySelector("#preview-root p:nth-of-type(2)")"##
+
+        private init(controller: PreviewController, window: NSWindow, source: String) {
+            self.controller = controller
+            self.window = window
+            self.source = source
+            session = DocumentSession(text: source)
+        }
+
+        static func make(source: String) async throws -> PreviewTextEditIMEStage {
+            let controller = try PreviewController(previewIndexURL: PreviewBundleFixture.indexURL())
+            let window = NSWindow(
+                contentRect: NSRect(x: 80, y: 80, width: 640, height: 360),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = PreviewWebHostView(webView: controller.webView)
+            let stage = PreviewTextEditIMEStage(controller: controller, window: window, source: source)
+            controller.setTextEditingEnabled(true)
+            controller.onTextEdited = { [unowned stage] edit, session in
+                stage.edits.append(edit)
+                let text = session.text as NSString
+                session.replaceText(text.replacingCharacters(in: edit.range, with: edit.replacement))
+                stage.render()
+                return true
+            }
+            window.makeKeyAndOrderFront(nil)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            try await stage.wait("bundle ready") { controller.isReady }
+            // The page's composition, key and input events, from the document so that they are
+            // all there whatever element they reach.
+            _ = try await stage.string("""
+            (() => {
+              window.__composition = [];
+              window.__input = [];
+              for (const type of ["compositionstart", "compositionupdate", "compositionend"]) {
+                document.addEventListener(type, (event) => window.__composition.push(
+                  type + "(" + event.data + ")"), true);
+              }
+              const flag = (event) => (event.isComposing ? "~" : "");
+              document.addEventListener("keydown", (event) => window.__input.push(event.key + flag(event)), true);
+              for (const type of ["beforeinput", "input"]) {
+                document.addEventListener(type, (event) => window.__input.push(
+                  type + ":" + event.inputType + "(" + (event.data ?? "") + ")" + flag(event)), true);
+              }
+              return "";
+            })()
+            """)
+            XCTAssertTrue(window.makeFirstResponder(controller.webView))
+            stage.pump(0.4)
+            return stage
+        }
+
+        /// The source back as it was, rendered, with no session and no events recorded.
+        func reset() async throws {
+            controller.webView.inputContext?.discardMarkedText()
+            pump(0.2)
+            // Escape ends the last scenario's session, so that the render writes the block again.
+            _ = try await string("""
+            (() => {
+              document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+              window.__composition = [];
+              window.__input = [];
+              return "";
+            })()
+            """)
+            edits.removeAll()
+            if session.text != source {
+                session.replaceText(source)
+            }
+            render()
+            try await wait("the source rendered again") { [self] in
+                guard controller.scrollDeliveryState.completedRenderID
+                    == controller.previewProvenanceForTesting.renderID
+                else { return false }
+                let shown = try await string("""
+                [\(Self.block).textContent,
+                  document.querySelector("#preview-root [contenteditable]") === null].join("|")
+                """)
+                return shown == "Hello bold world|true"
+            }
+        }
+
+        func close() {
+            window.orderOut(nil)
+            controller.shutdownForTesting()
+        }
+
+        func render() {
+            controller.render(
+                DocumentTextChange(
+                    text: session.text,
+                    version: session.version,
+                    fileKind: session.fileKind,
+                    fileURL: nil
+                ),
+                for: session
+            )
+        }
+
+        func string(_ script: String) async throws -> String {
+            let value = try await PreviewHostedTestWait.javascript(script, in: controller.webView)
+            return try XCTUnwrap(value as? String, script)
+        }
+
+        /// The composition events the page has had, once `done` holds of them or `seconds` have
+        /// passed, with events pumped meanwhile: WebKit hands the marked text to the page only
+        /// after the input method has had the key.
+        func composition(seconds: TimeInterval = 2, until done: ([String]) -> Bool) async throws -> [String] {
+            let deadline = Date(timeIntervalSinceNow: seconds)
+            while true {
+                let log = try await string("window.__composition.join('\\n')")
+                let events = log.isEmpty ? [] : log.components(separatedBy: "\n")
+                if done(events) || Date() >= deadline {
+                    return events
+                }
+                pump(0.1)
+            }
+        }
+
+        func wait(_ description: String, condition: @escaping @MainActor () async throws -> Bool) async throws {
+            try await PreviewHostedTestWait.until(
+                description,
+                timeoutNanoseconds: 10_000_000_000,
+                condition: condition
+            )
+        }
+
+        func press(_ keyCode: CGKeyCode) {
+            let events = CGEventSource(stateID: .hidSystemState)
             let processID = pid_t(ProcessInfo.processInfo.processIdentifier)
-            CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)?.postToPid(processID)
+            CGEvent(keyboardEventSource: events, virtualKey: keyCode, keyDown: true)?.postToPid(processID)
             pump(0.08)
-            CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)?.postToPid(processID)
+            CGEvent(keyboardEventSource: events, virtualKey: keyCode, keyDown: false)?.postToPid(processID)
             pump(0.4)
         }
 
-        private func pump(_ seconds: TimeInterval) {
+        func pump(_ seconds: TimeInterval) {
             let deadline = Date(timeIntervalSinceNow: seconds)
             while Date() < deadline {
                 if let event = NSApplication.shared.nextEvent(

@@ -11,13 +11,14 @@ import { type ChainHost, SourceChain } from "./text-edit-chain";
 import { type BlockKey, blockForKey, blockKey, editableBlockFor } from "./text-edit-dom";
 import { textEditGuard } from "./text-edit-guard";
 import { changeFor, insertedText, isCompositionInput, isInsertion } from "./text-edit-input";
-import { commonPrefix, commonSuffix, modelForBlock, planTextEdit } from "./text-edit-plan";
+import { modelForBlock, planTextEdit } from "./text-edit-plan";
 import type { EditScope } from "./text-edit-source";
 import { caretInEmptyBlock, removeElement, removePageOnlyBreaks } from "./text-edit-structure-dom";
 import { type StructureSession, StructureKeys } from "./text-edit-structure-keys";
 import {
   type Side,
   caretOffset,
+  composedChange,
   insertPending,
   insertionSide,
   islandsSignature,
@@ -25,6 +26,7 @@ import {
   ownText,
   placeCaret,
   preferredRun,
+  restoreSpaces,
   show,
   spacedPending,
   withPending,
@@ -318,11 +320,12 @@ export class TextEditSession implements StructureSession {
       else caretInEmptyBlock(block);
       return true;
     }
-    if (intact && after === from) return true;
     const caret = caretOffset(block) ?? after.length;
-    const suffix = Math.min(commonSuffix(from, after), Math.max(0, after.length - caret));
-    const start = Math.min(commonPrefix(from, after), from.length - suffix, after.length - suffix);
-    const end = from.length - suffix;
+    const change = composedChange(from, after, caret);
+    if (intact) restoreSpaces(block, from, change ?? { start: caret, end: caret, text: "" });
+    if (intact && !change) return true;
+    const at = Math.min(caret, from.length);
+    const { start, end } = change ?? { start: at, end: at };
     if (intact && end === start) {
       // Typed text: the caret stays in the text node WebKit put it in, which decides
       // between the two sides of a formatting boundary, as for typing.
@@ -335,7 +338,7 @@ export class TextEditSession implements StructureSession {
       placeCaret(block, start);
       if (!intact) return true;
     }
-    this.apply(active, { start, end, text: after.slice(start, after.length - suffix) });
+    if (change) this.apply(active, change);
     return true;
   }
 
