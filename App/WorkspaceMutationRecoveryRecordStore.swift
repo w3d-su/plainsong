@@ -49,7 +49,7 @@ final class WorkspaceMutationRecoveryRecordStore<Record: WorkspaceMutationRecove
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         let urls = try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: Array(keys),
                                                        options: .skipsHiddenFiles)
-        let records = try urls.filter { $0.pathExtension == "plist" }
+        let records = try urls.filter { $0.pathExtension.caseInsensitiveCompare("plist") == .orderedSame }
             .sorted { $0.lastPathComponent.utf8.lexicographicallyPrecedes($1.lastPathComponent.utf8) }
             .map { url in
                 let values = try url.resourceValues(forKeys: keys)

@@ -223,20 +223,26 @@ final class WorkspaceMutationTextRecoveryStoreTests: XCTestCase {
     }
 
     func testLoadRejectsUppercaseRecordFilenameAndPreservesIt() throws {
-        let fixture = try StoreFixture()
-        defer { fixture.cleanUp() }
-        let record = fixture.record(source: "Uppercase", updatedAt: 1)
-        let uppercaseURL = fixture.directoryURL.appendingPathComponent(record.id.uuidString + ".plist")
-        let bytes = try PropertyListEncoder().encode(record)
-        try bytes.write(to: uppercaseURL, options: .withoutOverwriting)
+        let id = try XCTUnwrap(UUID(uuidString: "AAAA0000-0000-0000-0000-000000000001"))
+        let lowercaseID = id.uuidString.lowercased()
+        for filename in [id.uuidString + ".plist", lowercaseID + ".PLIST", lowercaseID + ".Plist"] {
+            let fixture = try StoreFixture()
+            defer { fixture.cleanUp() }
+            let record = WorkspaceMutationTextRecoveryRecord(
+                id: id, originalURL: fixture.containerURL.appendingPathComponent("draft.md"),
+                fileKind: .markdown, source: "Uppercase", revision: 1, reason: .trash
+            )
+            let url = fixture.directoryURL.appendingPathComponent(filename)
+            let bytes = try PropertyListEncoder().encode(record)
+            try bytes.write(to: url, options: .withoutOverwriting)
 
-        // Removing or quarantining this ID would miss the file, and an update would add a second one.
-        XCTAssertThrowsError(try fixture.store.load()) { error in
-            XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
-            XCTAssertEqual((error as NSError).code, CocoaError.fileReadCorruptFile.rawValue)
+            XCTAssertThrowsError(try fixture.store.load(), filename) { error in
+                XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
+                XCTAssertEqual((error as NSError).code, CocoaError.fileReadCorruptFile.rawValue)
+            }
+            XCTAssertEqual(try fixture.recordFilenames(), [filename])
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
         }
-        XCTAssertEqual(try fixture.recordFilenames(), [uppercaseURL.lastPathComponent])
-        XCTAssertEqual(try Data(contentsOf: uppercaseURL), bytes)
     }
 
     func testUpsertCreatesMissingRecoveryDirectoryThroughSharedDurableHelper() throws {

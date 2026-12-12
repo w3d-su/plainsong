@@ -318,9 +318,9 @@ revision.
   detached document is shown, Open and Open Recent refuse to replace it and say its file is
   no longer on disk (Save Copy… or Close first). That includes a text-recovery copy
   restored at launch, which holds no write authority for its old path.
-- Each workspace recovery store names a record file only by its lowercase UUID,
-  so record IDs stay unique. Loading reports a recovery error for any other
-  spelling, including an uppercase UUID, and preserves the files for review.
+- Each macOS workspace recovery store names a record file by its lowercase UUID
+  followed by `.plist`, so record IDs stay unique. Loading reports a recovery
+  error for any other casing of the UUID or extension and preserves the files for review.
 - An active workspace search refreshes for document edits only after a 500 ms typing
   pause, and only while the Search navigator shows (an edit made while Files shows
   refreshes when Search shows again); typing never resets the search state.
