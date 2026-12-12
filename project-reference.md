@@ -208,7 +208,9 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   `renderComplete` or after a 2 s watchdog (a throwing md pipeline or a stale-dropped render
   posts nothing). Stale `renderComplete` responses still free the slot but are otherwise
   ignored. A session render whose (session, version, file, presented document, asset root,
-  theme, remote-image policy) equals the last submission is dropped as a duplicate.
+  theme, remote-image policy, line breaks) equals the last submission is dropped as a
+  duplicate. A queued render reads the last three when it is sent, and the submission
+  records the values it was sent with, so the key always names what the DOM shows.
 - Editor highlight requests restart through `EditorHighlightScheduler`: each request cancels
   the executing request and replaces the pending revision in the caller's turn. One runner
   waits for cancelled work to return before starting the latest request, so at most one
@@ -282,9 +284,10 @@ revision.
   Search) on macOS 27+, a fixed-width sidebar in an `HStack` before
   (R17), then the document column and a right inspector for frontmatter and file details.
   Inspector intent and width are per-window scene state; visibility is derived
-  (`docs/window-state-gates.md` §10.1). The `HStack` shell's window minimum is 780 pt
-  and the macOS 27 split shell's is 841 pt (320 pt sidebar, 0 pt measured chrome, and
-  the 521 pt Split floor). The inspector auto-collapses when the document column cannot fit it.
+  (`docs/window-state-gates.md` §10.1). The window sets no minimum size of its own. The
+  inspector auto-collapses when the document column cannot fit it beside Source (260 pt) and
+  Preview (260 pt, so 521 pt for Split); a narrower column squeezes Source and Preview evenly
+  and clips them (`docs/decisions/2026-12-07-no-window-minimum-size.md`).
 - Open folder: sidebar shows the tree; filter to show only markdown-related files by
   default (`.md`, `.markdown`, `.mdx`), toggle "Show all files". Images shown so they can
   be drag-inserted. In the default mode the scan skips `WorkspaceIgnoredDirectories`
@@ -640,6 +643,16 @@ Two unified pipelines selected by `fileKind`:
   `data-line` from AST `position` to block elements) → `rehype-stringify`.
 - `mdx`: same + `remark-mdx`; a custom remark plugin transforms `mdxJsxFlowElement` /
   `mdxJsxTextElement` / `mdxjsEsm` nodes into placeholder HTML (§9) instead of compiling.
+- Line breaks (§11): with `lineBreaks: "preserve"` both pipelines run `remarkLineBreaks`
+  (`src/line-breaks.ts`) before `remark-rehype` (and before the MDX placeholders). It turns
+  each line ending left in an mdast `text` node, which is only ever a soft line break, into a
+  `break` node, so it renders `<br>`. Code, inline code, math, raw HTML, frontmatter and MDX
+  expressions are not text nodes and keep their line endings. MDX `<pre>` and `<code>`
+  elements do hold text nodes, but they are code and a `<pre>` already shows its line
+  endings, so `remarkLineBreaks` skips them as well. `standard` (the default)
+  leaves CommonMark's soft breaks alone. The preserve pipelines are built on first use, and
+  a changed setting makes a new `SegmentedRenderer`, so no cached segment of the other
+  setting is reused.
 
 Both run through `SegmentedRenderer`. It cuts the text at verified block boundaries and
 re-renders only changed segments, returning the exact whole-render string. A cut inside an
@@ -706,7 +719,7 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Direction | Message | Payload |
 |---|---|---|
 | JS→Swift | `ready` | `{protocolVersion}` |
-| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages}`; `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
+| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, lineBreaks}` (`lineBreaks` is `standard` or `preserve`, protocol v9); `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
 | JS→Swift | `renderComplete` | `{renderID, version, blockCount}` |
 | Swift→JS | `scrollToLine` | `{line, animated}` |
 | JS→Swift | `previewScrolled` | `{topVisibleLine}` (only while preview owns scroll) |
@@ -881,8 +894,8 @@ attempt without a Decision Log entry.
   in the saved appearance, and on every change. Windows, Settings, the editor's dynamic
   colors, and the preview's `prefers-color-scheme` follow it; hosted tests do not bind
   it. Settings › General and View › Appearance edit it; View › Editor Theme lists the
-  same choices as the Editor picker (`ThemeMenus`, the only menu view that observes
-  `PlainsongPreferences`).
+  same choices as the Editor picker. `ThemeMenus` and `LineBreakMenu` are the only menu
+  views that observe `PlainsongPreferences`.
 - **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired
   with the editor settings bridge. Automatic (stored as `system`) follows the app
   appearance; export freezes it from `NSApp.effectiveAppearance`. User CSS overrides are
@@ -895,10 +908,19 @@ attempt without a Decision Log entry.
   after checking WebKit still answers it (`PreviewPlatform.setDrawsBaseBackground`).
   Without the key the page stays opaque and readable. Export and Print keep reading the
   Preview setting.
+- **Line breaks** (`docs/decisions/2026-12-06-preview-line-breaks.md`): Settings › Preview ›
+  Line breaks and Format ▸ Line Breaks choose how a single line ending inside a paragraph
+  shows: Standard Markdown (default; CommonMark's soft break, a space) or Preserve Single
+  Line Breaks (a line break, as on GitHub comments). It is display only: the source, the
+  source editor and WYSIWYG, which always shows the source's lines as Typora's editing view
+  does, never change. It reaches the live preview (`PreviewController.setLineBreaks`, then
+  a new render) and is frozen into HTML export, PDF export and Print at invocation, like
+  the theme. iOS always sends `standard`. Converting soft breaks to hard ones in the source
+  (a trailing backslash) is a separate, later command.
 - **Settings window (SwiftUI `Settings` scene):** General (appearance, default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
   and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
-  allow remote images), Files (image-paste asset folder pattern, default extension
+  allow remote images, line breaks), Files (image-paste asset folder pattern, default extension
   `.md`/`.mdx`). Plainsong > Check for Updates… and those update toggles stay hidden
   while `PLAINSONG_UPDATES_ENABLED` is NO. When updates are enabled, the automatic
   download toggle is disabled, and that preference is turned off, while automatic
