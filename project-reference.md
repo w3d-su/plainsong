@@ -458,10 +458,17 @@ replacement local to EditorKit.
   number is paragraph text, which keeps the renumbering arithmetic far from `Int` overflow.
   Every Enter helper (list, code fence, table) inserts the line's own terminator (the
   previous line's on the last line), so CRLF and CR documents never gain mixed endings.
+  On a line inside fenced code (either marker, any indentation) the list and table Enter
+  helpers do nothing, so a `diff` block's `- old` line or a Markdown table example stays
+  code and Enter is a plain newline.
 - **Auto-pairing:** `_`, `` ` ``, `(`, `[`, `{`, `"`, `<` (mdx) auto-close at the
   caret. `*` wraps a selection as italic (`*…*`) but does not auto-close at a bare
   caret so bullets and manually typed italics stay natural. Wrapping: with a selection,
   typing a pair character wraps the selection. Skip-over on closing char except for `*`.
+  At a bare caret, `_` and `"` straight after a letter, digit or combining mark do not
+  auto-close: CommonMark never opens emphasis with an intraword `_` (`snake_case`), and a
+  `"` there is an inch mark or a closing quote. An `_` also stays unpaired after
+  connector punctuation, including another `_` (`foo__bar`, `___`).
   A backtick typed at a bare caret straight after two backticks is not paired, so typing
   three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
@@ -473,7 +480,10 @@ replacement local to EditorKit.
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
-  `assets/` if outside the workspace).
+  `assets/` if outside the workspace). A URL here is `http(s)://` with a host, another
+  `scheme://…` with content after `://` (FTP, file or app links), or `mailto:` or `tel:`
+  with content after the colon. The schemes `javascript`, `vbscript` and `data` (any case)
+  always paste as text, as do `localhost:3000` and `Foo::bar`.
 - **Table helper:** Tab/Shift-Tab navigate cells. Enter at the end of the header adds
   the first body row below the delimiter. Enter at the end of a body row adds the next row. `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted
@@ -483,7 +493,10 @@ replacement local to EditorKit.
   row's own line terminator. A line with only escaped pipes or a lone outer pipe separates
   tables. The delimiter row must match the header's cell count. A delimiter cell contains
   hyphens with an optional colon at either end. Those characters are ordinary cell text
-  in the header and body. Pure formatting function lives in MarkdownCore.
+  in the header and body. Pure formatting function lives in MarkdownCore. Cell widths are
+  monospace cells per grapheme: two for East Asian Wide and Fullwidth characters (UAX #11)
+  and emoji, none for combining marks and invisible format characters, and one for
+  everything else, East Asian Ambiguous punctuation such as `’`, `—` and `…` included.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
 
 ### 6.4 Formatting commands & shortcuts
@@ -515,6 +528,13 @@ replacement local to EditorKit.
 | New file | ⌘N | workspace: dedup `Untitled.md` at root; single-file: save panel |
 | Save As… | ⇧⌘S | File menu: write the current text to the chosen file and keep editing it there; the original keeps its on-disk bytes. Uses Missing File Save Copy's write and ownership checks; choosing the current file is a plain Save; for a missing file it is that banner's Save Copy |
 | Print… | ⌘P | File menu: print the captured light-theme PDF through the standard panel |
+
+Code fence wraps the selection with each fence on a line of its own, or inserts an empty
+block at a bare caret. Text before the selection on its line stays above the opening
+fence, text after it moves below the closing fence, and a selection that ends with a line
+break closes on the next line. The closing fence always ends with a line break of its own
+there, so a blank line or the document's final line break after the selection stays. The
+fences use the line's own terminator. Selecting a whole block, fences included, unwraps it.
 
 All commands appear in the menu bar (Format menu) — menu first, shortcut second, so they
 are discoverable and scriptable. Format menu actions route through the AppKit responder
@@ -930,10 +950,11 @@ The 500 KB first-paint budget includes opening the editable document with counts
 The opening probe also checks that typing immediately and switching documents preserve the
 edited source and eventually publish its counts.
 
-Techniques: tree-sitter incremental edits (`InputEdit`), visible-range-first
-highlighting, a line-number gutter that draws only the visible viewport fragments from an
-incrementally edited line index, segment-cached preview renders, morphdom patching,
-render-version dropping, LRU sessions,
+Techniques: on the edit path tree-sitter parses, off the main thread, only the visible
+range expanded to whole lines plus fence and front-matter context, fresh each time (no
+incremental `InputEdit` tree reuse); visible-range-first highlighting, a line-number gutter
+that draws only the visible viewport fragments from an incrementally edited line index,
+segment-cached preview renders, morphdom patching, render-version dropping, LRU sessions,
 and bounded success-only Mermaid memoization by exact fence source + Mermaid-fence ordinal
 within a theme generation. The ordinal prevents duplicate Mermaid-generated SVG IDs when equal
 source appears more than once; inserting or removing a fence intentionally invalidates

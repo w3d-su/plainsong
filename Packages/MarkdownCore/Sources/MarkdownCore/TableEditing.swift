@@ -32,7 +32,15 @@ enum TableEditing {
         guard selection.length == 0,
               let block = TableBlock(containing: selection.location, in: text, for: .insertRow) else { return nil }
         let row = block.current.line
-        guard row.range != block.delimiter.range else { return nil }
+        guard row.range != block.delimiter.range,
+              // A table inside fenced code, such as a Markdown example, is code: Enter
+              // there is a plain newline.
+              MarkdownFenceScanner.openFence(
+                  in: text,
+                  before: row.range.location,
+                  indentation: .anyWhitespace
+              ) == nil
+        else { return nil }
 
         let inHeader = row.range.location < block.delimiter.range.location
         let insertion = inHeader ? block.delimiter.endLocation : selection.location
@@ -196,13 +204,7 @@ private struct TableBlock {
     }
 
     private func displayWidth(of string: String) -> Int {
-        string.unicodeScalars.reduce(0) { width, scalar in
-            if scalar.properties.isEmojiPresentation || scalar.value >= 0x1100 {
-                width + 2
-            } else {
-                width + 1
-            }
-        }
+        MonospaceDisplayWidth.cells(in: string)
     }
 
     private func separatorText(for alignment: MarkdownTableRowStructure.Alignment, width: Int) -> String {

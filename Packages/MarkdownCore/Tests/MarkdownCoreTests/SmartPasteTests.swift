@@ -14,6 +14,33 @@ final class SmartPasteTests: XCTestCase {
         XCTAssertFalse(SmartPaste.isSingleURL("https://"))
     }
 
+    func testSingleURLDetectorAcceptsSchemeLinksAndRejectsColonText() {
+        for link in [
+            "HTTPS://example.com", "ftp://example.com/file", "file:///Users/me/notes.md",
+            "obsidian://open?vault=notes", "x-devonthink-item://ABC", "mailto:hello@example.com",
+            "MAILTO:hello@example.com", "tel:+886212345678",
+        ] {
+            XCTAssertTrue(SmartPaste.isSingleURL(link), link)
+        }
+        for text in [
+            "Foo::bar", "std::vector", "localhost:3000", "key:value", "note:draft", "TODO:later",
+            "javascript:alert(1)", "data:text/plain,hi", "C:\\Users",
+        ] {
+            XCTAssertFalse(SmartPaste.isSingleURL(text), text)
+            XCTAssertNil(SmartPaste.linkReplacement(selection: "Selected text", url: text), text)
+        }
+    }
+
+    func testEmptyOrDisallowedLinksPasteAsText() {
+        for text in [
+            "mailto:", "tel:", "ftp://", "file://", "obsidian://", "mailto://", "tel://",
+            "javascript://%0aalert(1)", "vbscript://foo", "data://text/plain,hi", "JaVaScRiPt://foo",
+        ] {
+            XCTAssertFalse(SmartPaste.isSingleURL(text), text)
+            XCTAssertNil(SmartPaste.linkReplacement(selection: "Selected text", url: text), text)
+        }
+    }
+
     func testLinkReplacementRequiresNonEmptySelectionAndSingleURL() {
         XCTAssertEqual(
             SmartPaste.linkReplacement(selection: "Selected text", url: "https://example.com"),
