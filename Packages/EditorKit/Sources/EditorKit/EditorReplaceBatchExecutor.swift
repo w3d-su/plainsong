@@ -128,7 +128,9 @@ extension MarkdownTextViewCoordinator {
         return .success(source)
     }
 
-    private func insertAuthorizedBatch(
+    /// The one native insert of a prepared enclosing slice, inside the writer-authorized
+    /// closure. Format ▸ Line Breaks writes its combined edit through it as well.
+    func insertAuthorizedBatch(
         _ slice: String,
         enclosing: NSRange,
         postSelection: NSRange,
