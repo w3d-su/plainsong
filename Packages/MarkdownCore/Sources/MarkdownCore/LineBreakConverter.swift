@@ -44,7 +44,7 @@ private enum MarkdownLineBreakKind: Equatable {
     /// A backslash right before the line ending.
     case backslash
     /// Two or more spaces right before the line ending.
-    case spaces(count: Int)
+    case spaces
 }
 
 private struct LineBreakPlanner {
@@ -84,9 +84,9 @@ private struct LineBreakPlanner {
             }
             switch operation {
             case .softToHard:
-                hardenSoftBreak(after: line)
+                hardenSoftBreak(after: line, before: paragraph.lines[index + 1])
             case .hardToSoft:
-                softenHardBreak(after: line)
+                softenHardBreak(after: line, before: paragraph.lines[index + 1])
             case .softToParagraphs:
                 splitParagraph(paragraph, before: paragraph.lines[index + 1], after: line)
             }
@@ -95,7 +95,7 @@ private struct LineBreakPlanner {
 
     // MARK: - Operations
 
-    private mutating func hardenSoftBreak(after line: MarkdownParagraphLine) {
+    private mutating func hardenSoftBreak(after line: MarkdownParagraphLine, before next: MarkdownParagraphLine) {
         if opensDelimiterRun(endingAt: line.end, lineStart: line.contentStart)
             || endsInLiteralAutolink(at: line.end, lineStart: line.contentStart)
             || endsInMDXLessThan(line)
@@ -103,7 +103,9 @@ private struct LineBreakPlanner {
             skip(line, .inlineSyntax)
             return
         }
-        if isEmptyListItemMarker(from: line.contentStart, to: line.end) {
+        if isEmptyListItemMarker(from: line.contentStart, to: line.end)
+            || createsTable(header: line, before: next, headerEnd: line.end, appendingBackslash: true)
+        {
             // `* ` is paragraph text, as an empty item cannot interrupt a paragraph;
             // `* \` is an item that can.
             skip(line, .blockStructure)
@@ -112,7 +114,7 @@ private struct LineBreakPlanner {
         edits.append(LineBreakConversionEdit(range: NSRange(location: line.end, length: 0), replacement: "\\"))
     }
 
-    private mutating func softenHardBreak(after line: MarkdownParagraphLine) {
+    private mutating func softenHardBreak(after line: MarkdownParagraphLine, before next: MarkdownParagraphLine) {
         switch kind(of: line) {
         case .soft:
             return
@@ -124,27 +126,49 @@ private struct LineBreakPlanner {
                 skip(line, .inlineSyntax)
                 return
             }
+            let editStart = softEndingStart(before: backslash, lineStart: line.contentStart)
             if MarkdownParagraphScanner.startsBlockOnItsOwn(
                 at: line.contentStart,
-                lineEnd: backslash,
+                lineEnd: editStart,
                 units: units,
                 fileKind: fileKind
-            ) {
+            ) || createsTable(header: line, before: next, headerEnd: editStart, appendingBackslash: false) {
                 skip(line, .blockStructure)
                 return
             }
-            edits.append(LineBreakConversionEdit(range: NSRange(location: backslash, length: 1), replacement: ""))
-        case let .spaces(count):
-            // Without its spaces, a line ending in an odd run of backslashes would end in
-            // a backslash hard break; one space keeps the backslash literal.
-            let textEnd = line.end - count
-            let keepsOne = trailingBackslashCount(endingAt: textEnd, lineStart: line.contentStart) % 2 == 1
-            let kept = keepsOne ? 1 : 0
-            edits.append(LineBreakConversionEdit(
-                range: NSRange(location: textEnd + kept, length: count - kept),
-                replacement: ""
-            ))
+            removeEnding(from: editStart, to: line.end)
+        case .spaces:
+            removeEnding(from: softEndingStart(before: line.end, lineStart: line.contentStart), to: line.end)
         }
+    }
+
+    /// Removing a backslash can expose a second hard break made of spaces.
+    /// Keep a single space where an odd run of backslashes would otherwise be exposed.
+    private func softEndingStart(before end: Int, lineStart: Int) -> Int {
+        var start = end
+        while start > lineStart, units[start - 1] == MarkdownUnit.space {
+            start -= 1
+        }
+        guard end - start >= 2 else { return end }
+        return start + trailingBackslashCount(endingAt: start, lineStart: lineStart) % 2
+    }
+
+    private mutating func removeEnding(from start: Int, to end: Int) {
+        edits.append(LineBreakConversionEdit(range: NSRange(location: start, length: end - start), replacement: ""))
+    }
+
+    private func createsTable(
+        header: MarkdownParagraphLine,
+        before next: MarkdownParagraphLine,
+        headerEnd: Int,
+        appendingBackslash: Bool
+    ) -> Bool {
+        let scanner = MarkdownParagraphScanner(units: units, fileKind: fileKind)
+        guard scanner.looksLikeDelimiterRow(from: next.contentStart, to: next.end) else { return false }
+        guard let cells = scanner.delimiterRowCellCount(from: next.contentStart, to: next.end) else { return true }
+        return scanner.tableRowCellCount(
+            from: header.contentStart, to: headerEnd, appendingBackslash: appendingBackslash
+        ) == cells
     }
 
     /// A blank line with the paragraph's block quote markers, then the next line with
@@ -186,14 +210,10 @@ private struct LineBreakPlanner {
     // MARK: - Line breaks
 
     private func kind(of line: MarkdownParagraphLine) -> MarkdownLineBreakKind {
-        var spaces = 0
-        while line.end - spaces > line.contentStart, units[line.end - spaces - 1] == MarkdownUnit.space {
-            spaces += 1
+        if line.end > line.contentStart, units[line.end - 1] == MarkdownUnit.space {
+            return line.end - line.contentStart >= 2 && units[line.end - 2] == MarkdownUnit.space ? .spaces : .soft
         }
-        if spaces >= 2 {
-            return .spaces(count: spaces)
-        }
-        if spaces == 0, trailingBackslashCount(endingAt: line.end, lineStart: line.contentStart) % 2 == 1 {
+        if trailingBackslashCount(endingAt: line.end, lineStart: line.contentStart) % 2 == 1 {
             return .backslash
         }
         return .soft

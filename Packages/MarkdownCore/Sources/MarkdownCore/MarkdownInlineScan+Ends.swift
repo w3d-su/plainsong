@@ -4,9 +4,46 @@ import Foundation
 /// `MarkdownInlineScan`. Both may hold line endings, and a quoted part may hold the
 /// unit that would otherwise end them.
 extension MarkdownInlineScan {
+    /// A failed tag may still be a URI or email autolink. Only those can consume a
+    /// `>` after non-tag content, and neither can cross whitespace or another `<`.
+    mutating func tagOrAutolinkEnd(from start: Int) -> Int? {
+        if MarkdownUnit.isASCIILetter(text[start]), let end = openTagEnd(nameStart: start) {
+            return end
+        }
+        if text[start] == MarkdownUnit.slash, start + 1 < text.count, MarkdownUnit.isASCIILetter(text[start + 1]) {
+            var cursor = start + 2
+            while cursor < text.count, MarkdownParagraphScanner.isTagNameUnit(text[cursor]) {
+                cursor += 1
+            }
+            cursor = skipWhitespace(from: cursor)
+            if cursor < text.count, text[cursor] == MarkdownUnit.greaterThan { return cursor + 1 }
+        }
+        var cursor = start
+        while cursor < text.count, text[cursor] > MarkdownUnit.space, text[cursor] != 0x7F,
+              text[cursor] != MarkdownUnit.lessThan
+        {
+            if text[cursor] == MarkdownUnit.greaterThan {
+                let value = String(decoding: text[start ..< cursor], as: UTF16.self)
+                return Self.isAutolink(value) ? cursor + 1 : nil
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    private static func isAutolink(_ value: String) -> Bool {
+        if value.prefixMatch(of: /[a-zA-Z][a-zA-Z0-9+.\-]{1,31}:/) != nil { return true }
+        let parts = value.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              parts[0].wholeMatch(of: #/[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~\-]+/#) != nil else { return false }
+        return parts[1].split(separator: ".", omittingEmptySubsequences: false).allSatisfy { label in
+            label.wholeMatch(of: /[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?/) != nil
+        }
+    }
+
     /// The open tag (CommonMark §6.6) whose name starts at `nameStart`: the index after
     /// its `>`, or `nil` when it is not one.
-    mutating func openTagEnd(nameStart: Int) -> Int? {
+    private mutating func openTagEnd(nameStart: Int) -> Int? {
         var cursor = nameStart
         while cursor < text.count, MarkdownParagraphScanner.isTagNameUnit(text[cursor]) {
             cursor += 1

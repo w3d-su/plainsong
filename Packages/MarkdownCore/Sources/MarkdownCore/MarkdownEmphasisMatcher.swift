@@ -105,18 +105,23 @@ enum MarkdownCharacterGroup: Equatable {
 /// micromark resolves them, so the paragraph conversion can leave a line ending inside
 /// such a span alone.
 ///
-/// Whether a `[…]` pair is a link depends on definitions anywhere in the document, and
-/// a link's text is resolved on its own. The matcher runs twice, once with every pair a
-/// link and once with none, and returns both runs' spans, which cover what the preview
-/// pairs unless links and non-links in one paragraph pair differently.
+/// Inline links resolve their text independently in both passes. Other bracket
+/// pairs may be references to definitions elsewhere. Also protect spans found
+/// when all those pairs resolve, keeping nested pairs in closing order.
 enum MarkdownEmphasisMatcher {
     /// Above this many runs in one paragraph the matcher gives up (`nil`), and the
     /// caller treats every line ending as inside a span.
     static let maximumRuns = 1000
 
-    static func matchedSpans(runs: [MarkdownDelimiterRun], bracketPairs: [Range<Int>]) -> [Range<Int>]? {
+    static func matchedSpans(
+        runs: [MarkdownDelimiterRun],
+        inlineLinkTexts: [Range<Int>],
+        bracketPairs: [Range<Int>]
+    ) -> [Range<Int>]? {
         guard runs.count <= maximumRuns else { return nil }
-        return spans(of: runs, linkTexts: []) + spans(of: runs, linkTexts: bracketPairs)
+        let confirmed = spans(of: runs, linkTexts: inlineLinkTexts)
+        guard inlineLinkTexts.count < bracketPairs.count else { return confirmed }
+        return confirmed + spans(of: runs, linkTexts: bracketPairs)
     }
 
     private static func spans(of runs: [MarkdownDelimiterRun], linkTexts: [Range<Int>]) -> [Range<Int>] {

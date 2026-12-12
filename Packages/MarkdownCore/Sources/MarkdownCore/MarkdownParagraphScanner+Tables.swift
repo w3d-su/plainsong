@@ -36,7 +36,7 @@ extension MarkdownParagraphScanner {
 
     /// The cells of a table header row: split at each `|` not escaped by a backslash,
     /// code spans included, without empty outer cells. `nil` for a row with no text.
-    func tableRowCellCount(from start: Int, to end: Int) -> Int? {
+    func tableRowCellCount(from start: Int, to end: Int, appendingBackslash: Bool = false) -> Int? {
         var pipes: [Int] = []
         var index = start
         while index < end {
@@ -58,7 +58,8 @@ extension MarkdownParagraphScanner {
         if pipes.first == start {
             count -= 1
         }
-        if let last = pipes.last, last == trimmedEnd - 1, last != start || pipes.count > 1 {
+        // Adding a hard break marker after an outer pipe makes it an internal separator.
+        if !appendingBackslash, let last = pipes.last, last == trimmedEnd - 1, last != start || pipes.count > 1 {
             count -= 1
         }
         return count > 0 ? count : nil

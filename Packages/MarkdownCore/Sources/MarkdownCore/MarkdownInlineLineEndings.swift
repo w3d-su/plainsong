@@ -34,7 +34,11 @@ struct MarkdownInlineLineEndings {
 
         var inside = Array(repeating: false, count: breaks.count)
         if findsSpans {
-            if let spans = MarkdownEmphasisMatcher.matchedSpans(runs: scan.runs, bracketPairs: scan.bracketPairs) {
+            if let spans = MarkdownEmphasisMatcher.matchedSpans(
+                runs: scan.runs,
+                inlineLinkTexts: scan.inlineLinkTexts,
+                bracketPairs: scan.bracketPairs
+            ) {
                 for span in spans + scan.elementSpans {
                     for index in MarkdownInlineScan.breakIndices(
                         in: breaks,
@@ -63,11 +67,12 @@ struct MarkdownInlineScan {
     private(set) var runs: [MarkdownDelimiterRun] = []
     /// Closed `[…]` pairs in the order they close, so inner pairs come first.
     private(set) var bracketPairs: [Range<Int>] = []
+    /// The subset followed by a valid inline destination and optional title.
+    private(set) var inlineLinkTexts: [Range<Int>] = []
     /// MDX JSX elements, from the end of the opening tag to the start of the closing
     /// one; an element left open runs to the end of the text, as MDX rejects it.
     private(set) var elementSpans: [Range<Int>] = []
     private var openElements: [Int] = []
-    private let parenPartners: [Int: Int]
     /// Per backtick or dollar run length: the offset from which no closing run exists.
     private var unclosedRuns: [UInt16: [Int: Int]] = [:]
     /// Per HTML terminator: the offset from which it does not occur.
@@ -81,7 +86,6 @@ struct MarkdownInlineScan {
         self.breaks = breaks
         self.fileKind = fileKind
         isProtected = Array(repeating: false, count: breaks.count)
-        parenPartners = Self.parenPartners(in: text)
     }
 
     mutating func run() {
@@ -152,26 +156,25 @@ struct MarkdownInlineScan {
 
     /// Raw HTML or an autolink (CommonMark §6.5–6.6): from `<` to its terminator. A `<`
     /// that starts no tag, or whose terminator never comes, is literal. An open tag ends
-    /// after its quoted attribute values, which may hold `>` and line endings; where it
-    /// is not one, its first `>` ends it, as for an autolink.
+    /// after its quoted attribute values, which may hold `>` and line endings.
     private mutating func skipHTML(at index: Int) -> Int {
         let next = index + 1
         guard next < text.count else { return next }
-        if startsTagName(at: next), let end = openTagEnd(nameStart: next) {
+        if let end = tagOrAutolinkEnd(from: next) {
             protect(after: index, before: end)
             return end
         }
         let terminator: [UInt16]
         let searchStart: Int
         if hasPrefix("!--", at: next) {
+            if hasPrefix(">", at: index + 4) { return index + 5 }
+            if hasPrefix("->", at: index + 4) { return index + 6 }
             (terminator, searchStart) = (Array("-->".utf16), index + 4)
         } else if text[next] == MarkdownUnit.question {
             (terminator, searchStart) = (Array("?>".utf16), index + 2)
         } else if hasPrefix("![CDATA[", at: next) {
             (terminator, searchStart) = (Array("]]>".utf16), index + 9)
-        } else if startsTagName(at: next) || text[next] == MarkdownUnit.exclamation && startsTagName(at: next + 1)
-            || text[next] == MarkdownUnit.slash && startsTagName(at: next + 1)
-        {
+        } else if text[next] == MarkdownUnit.exclamation, startsTagName(at: next + 1) {
             (terminator, searchStart) = ([MarkdownUnit.greaterThan], next)
         } else {
             return next
@@ -219,17 +222,18 @@ struct MarkdownInlineScan {
     }
 
     /// Closes the innermost open `[`. The pair is protected, since a line break in a
-    /// link label changes which definition it matches, and so is an inline link's
-    /// `(…)` that follows: to its end where it is a destination and title, else to the
-    /// `)` that balances it.
+    /// link label changes which definition it matches. Only skip a following resource
+    /// if it parses as one. Ordinary parentheses can contain other inline constructs.
     private mutating func closeBracket(at index: Int, opener: Int?) -> Int {
         guard let opener else { return index + 1 }
-        bracketPairs.append(opener ..< index + 1)
+        let label = opener ..< index + 1
+        bracketPairs.append(label)
         protect(after: opener, before: index)
         let paren = index + 1
         if paren < text.count, text[paren] == MarkdownUnit.openParen,
-           let close = resourceEnd(after: paren) ?? parenPartners[paren]
+           let close = resourceEnd(after: paren)
         {
+            inlineLinkTexts.append(label)
             protect(after: paren, before: close)
             return close + 1
         }
@@ -302,28 +306,5 @@ struct MarkdownInlineScan {
             upper += 1
         }
         return low ..< upper
-    }
-
-    /// Each unescaped `(` with the `)` that balances it.
-    private static func parenPartners(in text: [UInt16]) -> [Int: Int] {
-        var partners: [Int: Int] = [:]
-        var open: [Int] = []
-        var index = 0
-        while index < text.count {
-            switch text[index] {
-            case MarkdownUnit.backslash:
-                index += 1
-            case MarkdownUnit.openParen:
-                open.append(index)
-            case MarkdownUnit.closeParen:
-                if let opener = open.popLast() {
-                    partners[opener] = index
-                }
-            default:
-                break
-            }
-            index += 1
-        }
-        return partners
     }
 }

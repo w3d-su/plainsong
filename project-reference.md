@@ -1277,6 +1277,10 @@ make format           # swiftformat . && swiftlint --fix
   that must match the preview's parser (such as the line-break paragraph scanner) keeps
   each case found by comparing against preview-src's remark pipeline as a regression in
   `LineBreakConversionDifferentialTests`, with the breaks the preview reads recorded.
+  After `npm ci` in `preview-src`, run `Scripts/check-line-breaks.sh [seed] [count]`
+  from the repository root to compare all three conversions with the installed remark
+  parsers and check idempotence. The default seed is 358 with 500 random documents
+  in addition to fixed regressions. Failures print the seed, input, operation and edits.
 - **EditorKit:** behavior tests via programmatic `NSTextView` interaction where feasible;
   IME marked-text regression tests (insert Zhuyin composition, assert no corruption).
 - **PreviewKit:** bridge protocol round-trip tests; path-containment tests for

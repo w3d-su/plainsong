@@ -20,7 +20,7 @@ extension MarkdownParagraphScanner {
     /// The leaf block starting at the cursor's next non-space unit, or `nil` for
     /// paragraph text. With `interruptsParagraph`, only blocks that may interrupt a
     /// paragraph count.
-    func leafStart(at cursor: MarkdownLineCursor, interruptsParagraph: Bool) -> MarkdownLeafStart? {
+    mutating func leafStart(at cursor: MarkdownLineCursor, interruptsParagraph: Bool) -> MarkdownLeafStart? {
         let next = cursor.nextNonspace
         let index = next.offset
         guard !cursor.isIndented, index < cursor.end else { return nil }
@@ -62,11 +62,11 @@ extension MarkdownParagraphScanner {
         units: [UInt16],
         fileKind: FileKind
     ) -> Bool {
-        MarkdownParagraphScanner(units: units, fileKind: fileKind, followsMDXAcrossLines: false)
-            .startsBlockAfterBlankLine(at: contentStart, lineEnd: lineEnd)
+        var scanner = MarkdownParagraphScanner(units: units, fileKind: fileKind, followsMDXAcrossLines: false)
+        return scanner.startsBlockAfterBlankLine(at: contentStart, lineEnd: lineEnd)
     }
 
-    func startsBlockAfterBlankLine(at contentStart: Int, lineEnd: Int) -> Bool {
+    mutating func startsBlockAfterBlankLine(at contentStart: Int, lineEnd: Int) -> Bool {
         var cursor = makeCursor(from: contentStart, to: lineEnd)
         guard let unit = cursor.current else { return false }
         if unit == MarkdownUnit.greaterThan || isThematicBreak(from: contentStart, to: lineEnd) {
@@ -83,7 +83,7 @@ extension MarkdownParagraphScanner {
     /// delimiter row included. A line that is paragraph text only by what ends it, such
     /// as `---\`, `<b>\` or a lone `\`, would change block when that ending goes.
     static func startsBlockOnItsOwn(at contentStart: Int, lineEnd: Int, units: [UInt16], fileKind: FileKind) -> Bool {
-        let scanner = MarkdownParagraphScanner(units: units, fileKind: fileKind, followsMDXAcrossLines: false)
+        var scanner = MarkdownParagraphScanner(units: units, fileKind: fileKind, followsMDXAcrossLines: false)
         if units[contentStart ..< lineEnd].allSatisfy(MarkdownUnit.isSpaceOrTab)
             || scanner.startsBlockAfterBlankLine(at: contentStart, lineEnd: lineEnd)
         {
@@ -167,8 +167,7 @@ extension MarkdownParagraphScanner {
     }
 
     private func isOrderedMarkerOne(at start: Int, length: Int) -> Bool {
-        let digits = units[start ..< start + length - 1]
-        return digits.last == 0x31 && digits.dropLast().allSatisfy { $0 == 0x30 }
+        length == 2 && units[start] == 0x31
     }
 
     // MARK: - Leaves

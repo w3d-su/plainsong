@@ -6,12 +6,21 @@ extension MarkdownParagraphScanner {
     /// are paragraph text. A tag or expression still open at the end of its line is
     /// followed to where it closes only outside containers, where no container prefix
     /// can sit inside it; elsewhere it is an unsure block.
-    func mdxFlowStart(at index: Int, lineEnd: Int) -> MarkdownLeafStart? {
-        let limit = followsMDXAcrossLines && !isInContainer ? units.count : lineEnd
+    mutating func mdxFlowStart(at index: Int, lineEnd: Int) -> MarkdownLeafStart? {
+        // A rejected multiline probe can contain another apparent opener on every
+        // line (e.g. inside a JS comment). Limit overlapping probes to their own
+        // line and use the same unsure-block fallback as inside containers.
+        let canLookAhead = followsMDXAcrossLines && !isInContainer && index >= mdxLookaheadEnd
+        let limit = canLookAhead ? units.count : lineEnd
         var balance = MarkdownMDXBalance(mode: .markup)
         var cursor = index
         while true {
-            guard startsMDXConstruct(at: cursor, limit: limit) else { return nil }
+            guard startsMDXConstruct(at: cursor, limit: limit) else {
+                if cursor > lineEnd {
+                    mdxLookaheadEnd = cursor
+                }
+                return nil
+            }
             repeat {
                 cursor = balance.step(units, at: cursor, end: limit)
             } while cursor < limit && !balance.isBalanced

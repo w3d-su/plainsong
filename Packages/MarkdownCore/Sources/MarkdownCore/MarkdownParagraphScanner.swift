@@ -31,6 +31,8 @@ struct MarkdownParagraphScanner {
     /// Whether an MDX tag or expression still open at the end of a line outside any
     /// container is followed to the line where it closes.
     let followsMDXAcrossLines: Bool
+    /// End of the last multiline MDX probe rejected because prose followed it.
+    var mdxLookaheadEnd = 0
     private var stack: [OpenContainer] = []
     private var leaf = OpenLeaf.none
     private var draft = ParagraphDraft()
@@ -210,7 +212,7 @@ struct MarkdownParagraphScanner {
         }
     }
 
-    private func startsBlock(at cursor: MarkdownLineCursor) -> Bool {
+    private mutating func startsBlock(at cursor: MarkdownLineCursor) -> Bool {
         guard !cursor.isIndented else { return false }
         if cursor.unit(at: cursor.nextNonspace.offset) == MarkdownUnit.greaterThan {
             return true
