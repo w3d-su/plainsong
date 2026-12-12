@@ -116,6 +116,13 @@ private struct BridgeBodyFields {
               let replacement = payload["replacement"] as? String,
               let expected = payload["expected"] as? String
         else { return nil }
+        // Missing or null is typing. A value the controller does not know refuses the edit,
+        // as any malformed field does.
+        var undoStep: TextEditUndoStep?
+        if let value = payload["undoStep"], !(value is NSNull) {
+            guard let name = value as? String, let step = TextEditUndoStep(rawValue: name) else { return nil }
+            undoStep = step
+        }
         return TextEditedPayload(
             renderID: renderID,
             version: version,
@@ -123,7 +130,8 @@ private struct BridgeBodyFields {
             offset: offset,
             length: length,
             replacement: replacement,
-            expected: expected
+            expected: expected,
+            undoStep: undoStep
         )
     }
 }

@@ -3,7 +3,7 @@
 // a line, Backspace at the start of a block joins it to the one before, and deleting a
 // block's last character removes it. A plan is accepted only when the edited source
 // parses to the blocks it was planned to make, with the text they are to show, and to
-// nothing else that differs. The page does not import this yet.
+// nothing else that differs. text-edit-structure-keys.ts shows the plans in the page.
 
 import {
   type Unit,

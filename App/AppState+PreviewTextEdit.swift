@@ -17,7 +17,8 @@ extension AppState {
                 sourceRevision: session.version,
                 range: edit.range,
                 expected: edit.expected,
-                replacement: edit.replacement
+                replacement: edit.replacement,
+                undoGrouping: edit.editorUndoGrouping
             ),
             authorization: EditorReplaceAuthorization { [weak self, weak session] in
                 MainActor.assumeIsolated {
@@ -31,5 +32,16 @@ extension AppState {
             return false
         }
         return true
+    }
+}
+
+extension PreviewTextEdit {
+    /// The editor's grouping for the step the preview asked for.
+    var editorUndoGrouping: EditorSourceEditUndoGrouping {
+        switch undoStep {
+        case nil: .typing
+        case .own: .ownStep
+        case .first: .startsStep
+        }
     }
 }

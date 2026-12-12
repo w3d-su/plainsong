@@ -1,7 +1,7 @@
 import morphdom from "morphdom";
 import { shouldUpdatePreviewElement } from "./mermaid-renderer";
 import { type MarkdownDOMSegment, markdownRangeHTML } from "./segmented-render";
-import { previewNodeKey } from "./text-edit-guard";
+import { keepsPageOnlyNode, pageOnlyAttribute, previewNodeKey } from "./text-edit-guard";
 
 export function patchMarkdownSegments(
   root: HTMLElement,
@@ -12,6 +12,8 @@ export function patchMarkdownSegments(
   if (!previous.length || !segments.length) return false;
   const nodeCount = previous[previous.length - 1].endNode;
   if (nodeCount !== root.childNodes.length) return false;
+  // A block the editing session put in the page only is no segment's node.
+  if (root.querySelector(`:scope > [${pageOnlyAttribute}]`)) return false;
 
   const limit = Math.min(previous.length, segments.length);
   let prefix = 0;
@@ -38,7 +40,11 @@ export function patchMarkdownSegments(
       } else {
         const sibling: ChildNode | null = live.nextSibling;
         if (live.nodeName === node.nodeName) {
-          morphdom(live, node, { getNodeKey: previewNodeKey, onBeforeElUpdated: shouldUpdatePreviewElement });
+          morphdom(live, node, {
+            getNodeKey: previewNodeKey,
+            onBeforeElUpdated: shouldUpdatePreviewElement,
+            onBeforeNodeDiscarded: keepsPageOnlyNode,
+          });
         } else {
           live.replaceWith(node);
         }

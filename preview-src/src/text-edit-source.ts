@@ -180,6 +180,21 @@ export function scopeForBlock(
 }
 
 /** Whether `next` starts on the line `previous` ends on or on the line after it. */
+/**
+ * Whether the tree has `neighbours` top-level blocks before and after the one that holds the
+ * block `key` names, as a scope with them needs. A region's tree that has not is a segment
+ * whose neighbour is in the next segment or the one before. Undefined when the block is not
+ * in the tree.
+ */
+export function neighboursIn(
+  tree: SourceNode, key: BlockKey, firstLine: number, neighbours: number,
+): { before: boolean; after: boolean } | undefined {
+  const children = tree.children ?? [];
+  const block = findSourceBlock(tree, key, firstLine);
+  const index = block ? children.findIndex((child) => contains(child, block)) : -1;
+  return index < 0 ? undefined : { before: index >= neighbours, after: index + neighbours < children.length };
+}
+
 function follows(previous: SourceNode, next: SourceNode): boolean {
   const end = previous.position?.end.line;
   const start = next.position?.start.line;

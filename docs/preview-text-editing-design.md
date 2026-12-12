@@ -240,10 +240,20 @@ typing in the editor is. The editor therefore keeps a run: its writes register n
 undo, and the run registers one action that removes all it has typed
 (`docs/decisions/2026-12-06-preview-typing-run-is-one-registered-undo.md`).
 
+A Return, a Shift-Return or a Backspace that changes the blocks (§2.10) is one step of its
+own, and must not join the run it follows: Return at the end of typed text is an
+insertion at the run's end. The page therefore says, for each edit, how it joins the stack
+(`undoStep`, protocol 12): `own` ends the run and is a step alone, `first` ends the run
+and starts a new one that the typing after it joins (the first text of an empty block,
+which writes the block), and no `undoStep` is typing
+(`docs/decisions/2026-12-12-preview-structure-edits-are-own-undo-steps.md`).
+
 ### 2.9 Protocol
 
 `PROTOCOL_VERSION` 10 (9 adds the preview's `lineBreaks` setting): `textEdited` (JS→Swift),
 and `textEdit` in `render`, which names the chain and the edit whose result the text is.
+11 adds `textEditing`, the switch, to `render` and `setTheme`; 12 adds `undoStep` to
+`textEdited` (§2.8).
 `BridgeMessage.swift` and `bridge.ts` change together (§17.5); the table is in
 `project-reference.md` §7.3.
 
@@ -292,6 +302,37 @@ was. A plan that fails is refused and the key does nothing.
   without text (the box of a task item is text unless something follows it) the item goes
   whole and is written back with its marker.
 - **During a composition** Return belongs to the input method and never splits.
+
+**The page's side** (`text-edit-structure-keys.ts`, `text-edit-structure-dom.ts`). The keys
+are read on `keydown`, which is cancelled, so WebKit inserts nothing; a key with ⌘ or ⌃,
+and any key in a composition, is left alone. `insertParagraph` and `insertLineBreak` that
+come without a key are Return and Shift-Return. A Return that comes after a composition
+has ended and before it was read only reads it. The page shows a plan at once, in elements
+shaped as the render of it will be, so the patch that follows finds them in place:
+
+- A split moves what follows the caret into a new element after the block, with the
+  formatting it is in, and the caret goes there. A new item copies the item's element; its
+  task box is unchecked and disabled until a render gives the item its line, as a toggle
+  names the line of the element it is in.
+- An empty block is an element in the page only, marked `data-text-edit-page-only`, with a
+  `<br>` that keeps it one line high. morphdom keys it, so the patch passes it by, and
+  leaves it in place (`onBeforeNodeDiscarded`); the segment patch is not used while one is
+  a top-level element. Its first text, typed or composed, writes it and takes the mark off.
+  The session's end takes it away. The empty block Return at the start of a block shows
+  before it is the block's until the caret leaves; a press in it puts the caret there.
+- A block whose last character was deleted stays where it was, empty: in the page only when
+  its source went, or the render's own empty element when its marker stayed.
+- A Shift-Return that waits is a pair of `<br>` in the page only; Backspace drops it, and
+  any other change than typing at it drops it first.
+- A join and a removal need the blocks beside the edited one. Their scope is found in the
+  block's segment of the last render, carried through the chain's edits since then, with
+  the segment beside it when a neighbour is there, and in the whole document only when the
+  render was not cut into segments.
+
+Not in this version: Backspace after a hard break deletes nothing (a deletion across an
+island is refused, §2.4; ⌘Z undoes a Shift-Return), and a heading or item left empty in the
+source cannot get the caret back once it has left it (a block without text does not start
+a session).
 
 Refused in the first version, so the key does nothing:
 
@@ -671,6 +712,32 @@ input that is not part of a composition (a Return, a key) was let through to Web
 is not now: such input reads the ended composition first, and is then handled as at any
 other time.
 
+### PT13 record, part 2 — 2026-12-12 (the page's side)
+
+The page uses the plans of part 1 (`text-edit-structure-keys.ts`, `text-edit-structure-dom.ts`,
+`text-edit-chain.ts`), and each structure edit is one undo step (protocol 12, §2.8).
+
+- **Cases.** `test/text-edit-session-structure.test.ts` runs §2.10 in the page: splits of a
+  paragraph, a heading, and tight, loose, ordered and task items; Return at the end and
+  its empty block written by typing and by a composition; leaving a list; Return at the
+  start and a press in its empty block; Shift-Return in the text, at the end with typing
+  and with a composition, and dropped with Backspace; the join and its refusals; a
+  paragraph and a heading left without text, written back and dropped; renders arriving
+  while an empty block is in the page, at the top level and in a list; keys in a
+  composition and with ⌘; a table cell; and the undo step of every edit.
+  `test/text-edit-chain.test.ts` has the scope with neighbours across segments and edits.
+- **WebKit.** `PreviewTextEditStructureHostedTests` sends the web view key events (Return,
+  Shift-Return, Backspace) in a real `WKWebView` with the shipped bundle: the source edits,
+  their undo steps, the renders that follow, the block still being edited, and the caret.
+- **Undo.** `EditorSourceEditUndoGroupingTests` shows an `own` edit after a typing run as a
+  step of its own, and a `first` edit joined by the typing after it.
+- **Time.** `docs/perf/2026-12-12-preview-structure-keys.md`: each plan takes about 1 ms
+  in `large-1mb.md`, and finding the scope with neighbours about 1–2.5 ms.
+
+The gate also asks for block quotes, which the planner's cases cover (part 1); the page
+does nothing different in them. Nothing that §2.10 asks is open. PT4's Return during an
+actual Zhuyin composition is the harness's, which the owner runs.
+
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).
@@ -679,7 +746,7 @@ other time.
    switch (PT6, PT11), then the actual-IME harness (PT4) as its own PR.
 4. Undo routing and scroll sync (PT5, PT7).
 5. Return, Shift-Return and empty blocks (PT13): the plans first, as a module the page
-   does not import, then the page's side.
+   does not import, then the page's side (part 2, protocol 12).
 6. Pointer behavior, accessibility, latency evidence, and the user-facing setting (PT8,
    PT9, PT10, PT12).
 

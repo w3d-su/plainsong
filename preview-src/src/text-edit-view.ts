@@ -3,7 +3,9 @@
 // makes to it.
 
 import { type DomTextPiece, domIslands, domOwnTextPieces, isInOwnText } from "./text-edit-dom";
-import { commonPrefix, commonSuffix } from "./text-edit-plan";
+import { isPageOnly } from "./text-edit-guard";
+import type { TextChange } from "./text-edit-active";
+import { type BlockTextModel, commonPrefix, commonSuffix } from "./text-edit-plan";
 
 const noBreakSpace = "\u{a0}";
 
@@ -79,13 +81,16 @@ export function rangeHoldsIsland(block: Element, range: AbstractRange): boolean 
   } catch {
     return true;
   }
-  return domIslands(block).some((island) => !island.matches('input[data-task-checkbox="true"]') && live.intersectsNode(island));
+  return domIslands(block).some((island) =>
+    !island.matches('input[data-task-checkbox="true"]') && !isPageOnly(island) && live.intersectsNode(island));
 }
 
 /** What a composition must leave alone: the block's islands and nested blocks. A diagram
- * in a nested block finishes rendering on its own, and no text can be typed in it. */
+ * in a nested block finishes rendering on its own, and no text can be typed in it. The
+ * line break that keeps an empty block one line high is not one: WebKit removes it when
+ * text is composed there. */
 export function islandsSignature(block: Element): string {
-  return domIslands(block).map(islandSignature).join("\u{0}");
+  return domIslands(block).filter((island) => !isPageOnly(island)).map(islandSignature).join("\u{0}");
 }
 
 function islandSignature(island: Element): string {
@@ -127,10 +132,17 @@ export function show(block: Element, text: string, bound: number, side?: Side): 
  * in the node the caret is in. */
 export function placeCaret(block: Element, caret: number, prefer?: Text): void {
   const selection = document.getSelection();
+  const target = pointAt(block, caret, prefer);
+  if (selection && target) selection.collapse(target.node, target.offset);
+}
+
+/** The DOM position of `caret` in the block's own text: in `prefer` when it is there, or
+ * else in the node the caret is in. */
+export function pointAt(block: Element, caret: number, prefer?: Text): { node: Text; offset: number } | undefined {
   const holding = domOwnTextPieces(block).filter((piece) => piece.textStart <= caret && caret <= pieceEnd(piece));
-  const focus = selection?.focusNode;
+  const focus = document.getSelection()?.focusNode;
   const target = holding.find((piece) => piece.node === prefer) ?? holding.find((piece) => piece.node === focus) ?? holding[0];
-  if (selection && target) selection.collapse(target.node, target.from + caret - target.textStart);
+  return target && { node: target.node, offset: target.from + caret - target.textStart };
 }
 
 function homePiece(pieces: DomTextPiece[], at: number, side: Side | undefined): DomTextPiece | undefined {
@@ -145,4 +157,51 @@ function homePiece(pieces: DomTextPiece[], at: number, side: Side | undefined): 
 
 function pieceEnd(piece: DomTextPiece): number {
   return piece.textStart + piece.to - piece.from;
+}
+
+/** The run of the text node the caret is in, which decides between the two sides of a
+ * formatting boundary. A text node starts where its run does: typing and pending
+ * whitespace are at the caret, after that start. */
+export function preferredRun(block: Element, model: BlockTextModel): number | undefined {
+  const focus = document.getSelection()?.focusNode;
+  const piece = domOwnTextPieces(block).find((candidate) => candidate.node === focus);
+  if (!piece) return undefined;
+  const index = model.runs.findIndex((run) => run.textStart <= piece.textStart && piece.textStart < run.textEnd);
+  return index < 0 ? undefined : index;
+}
+
+/** The text node of run `run` of `model` that holds `caret`, where the caret goes after a
+ * plan that names the run. */
+export function nodeOfRun(block: Element, model: BlockTextModel, run: number | undefined, caret: number): Text | undefined {
+  const target = run === undefined ? undefined : model.runs[run];
+  if (!target) return undefined;
+  return domOwnTextPieces(block).find((piece) =>
+    piece.textStart >= target.textStart && piece.textStart <= caret && caret <= pieceEnd(piece))?.node;
+}
+
+/** The side of a formatting boundary the planned edit inserted its text on: the text node
+ * before it when the run it went into starts before it. The page puts it there too. */
+export function insertionSide(before: string, model: BlockTextModel, caret: number): Side | undefined {
+  const after = model.text;
+  const suffix = Math.min(commonSuffix(before, after), Math.max(0, after.length - caret));
+  const start = Math.min(commonPrefix(before, after), before.length - suffix, after.length - suffix);
+  const end = after.length - suffix;
+  if (end === start) return undefined;
+  const run = model.runs.find((candidate) => candidate.textStart <= start && end <= candidate.textEnd);
+  return run && (run.textStart < start ? "before" : "after");
+}
+
+/** The place of `change`, made in the block's text `before`, in its text `after`, or
+ * undefined when the text it was in changed. */
+export function movedChange(change: TextChange, before: string, after: string): TextChange | undefined {
+  if (before === after) return change;
+  const prefix = commonPrefix(before, after);
+  const suffix = Math.min(commonSuffix(before, after), Math.min(before.length, after.length) - prefix);
+  const move = (offset: number) => {
+    if (offset <= prefix) return offset;
+    return offset >= before.length - suffix ? offset + after.length - before.length : undefined;
+  };
+  const start = move(change.start);
+  const end = move(change.end);
+  return start === undefined || end === undefined ? undefined : { start, end, text: change.text };
 }

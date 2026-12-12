@@ -2,7 +2,7 @@ import Foundation
 import MarkdownCore
 
 public enum PreviewBridge {
-    public static let protocolVersion = 11
+    public static let protocolVersion = 12
 }
 
 public enum BridgeMessageName: String, CaseIterable, Codable, Sendable {
@@ -189,6 +189,18 @@ public struct CheckboxToggledPayload: Codable, Equatable, Sendable {
     }
 }
 
+/// v12: how a text edit made in the preview groups with the editor's undo steps
+/// (`docs/preview-text-editing-design.md` §2.8). An edit without one is typing: an insertion
+/// continues the run of insertions it ends, or starts one.
+public enum TextEditUndoStep: String, Codable, Equatable, Sendable {
+    /// A step of its own, which nothing joins: Return, Shift-Return, and a Backspace that
+    /// joins or removes blocks.
+    case own
+    /// The first edit of a new step, which the typing after it joins: the first text of a
+    /// block that is in the page only.
+    case first
+}
+
 /// v10: one edit of the source, planned in the preview. `renderID` and `version` name the
 /// render the chain of edits started from. `offset` and `length` are a UTF-16 range of
 /// the source after the chain's earlier edits, and `expected` is the text that range holds.
@@ -200,6 +212,8 @@ public struct TextEditedPayload: Codable, Equatable, Sendable {
     public let length: Int
     public let replacement: String
     public let expected: String
+    /// v12: nil for typing.
+    public let undoStep: TextEditUndoStep?
 
     public init(
         renderID: Int,
@@ -208,7 +222,8 @@ public struct TextEditedPayload: Codable, Equatable, Sendable {
         offset: Int,
         length: Int,
         replacement: String,
-        expected: String
+        expected: String,
+        undoStep: TextEditUndoStep? = nil
     ) {
         self.renderID = renderID
         self.version = version
@@ -217,6 +232,7 @@ public struct TextEditedPayload: Codable, Equatable, Sendable {
         self.length = length
         self.replacement = replacement
         self.expected = expected
+        self.undoStep = undoStep
     }
 }
 
