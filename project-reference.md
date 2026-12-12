@@ -429,7 +429,9 @@ replacement local to EditorKit.
   `closedFrontmatterEnd` applies the same rule to `---` blocks.
 - Applying a highlight skips runs whose stored attributes already equal the new ones:
   re-setting equal attributes still marks the run edited, and TextKit then re-typesets
-  every visible paragraph. The stored result is identical either way.
+  every visible paragraph. Runs without an explicit paragraph style keep the editor's
+  default so highlighting a new viewport does not remove the configured line spacing
+  and move the selected line offscreen.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
 - Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the

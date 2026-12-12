@@ -74,6 +74,10 @@ extension MarkdownTextView {
             range: targetRange
         )
 
+        // setAttributes replaces the paragraph style too. Dropping the editor's line
+        // height shrinks the newly highlighted rows above the viewport, leaving the
+        // saved scroll origin past the last line.
+        let paragraphStyle = textView.defaultParagraphStyle
         textStorage.beginEditing()
         incoming.enumerateAttributes(
             in: NSRange(location: 0, length: incoming.length)
@@ -82,6 +86,10 @@ extension MarkdownTextView {
                 location: targetRange.location + range.location,
                 length: range.length
             )
+            var attributes = attributes
+            if attributes[.paragraphStyle] == nil {
+                attributes[.paragraphStyle] = paragraphStyle
+            }
             // Re-setting equal attributes still marks the run edited, and TextKit then
             // re-typesets every visible paragraph on each keystroke. Typing usually changes
             // the runs of one paragraph; the stored result is identical either way.
