@@ -1016,6 +1016,9 @@ editor *folds* markdown tokens via rendering, not text mutation:
   areas — write exploratory tests early. **IME correctness is non-negotiable: test with
   Traditional Chinese Zhuyin marked text at every change.** Pinyin is not tested
   (`docs/decisions/2026-11-17-zhuyin-only-ime-testing.md`).
+- Switching layouts or thumbnail contexts retires the image generation immediately.
+  While text is marked, defer removing image attributes until composition ends, before
+  applying any new markers.
 - WYSIWYG single Replace edits raw UTF-16 source only. When the current match is
   not the selection, the action only selects it and synchronously removes any image
   marker over it; folded owners reveal later through the existing debounced

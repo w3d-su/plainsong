@@ -194,6 +194,8 @@ never touched:
   - `testI8LoaderDecodePathRunsOffMainThread`
   - `testI8CacheByteBudgetIsThirtyTwoMebibytes` + `docs/perf-log.md` (32 MiB =
     `WorkspaceImageThumbnailProvider.defaultCacheByteBudget`)
+  - [2026-12-12 rerun](perf/2026-12-12-wysiwyg-promotion.md): recompute maxima
+    16.216–21.129 ms; in-flight typing probe at most 0.006 ms.
 
 ### I9 — Undo/redo
 - [x] Presentation never enters undo; editing alt/path after reveal undoes as plain text;

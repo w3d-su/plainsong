@@ -20,16 +20,17 @@ WYSIWYG mode is on (the new default). Select WYSIWYG from the toolbar layout pic
 ## 1. IME at fold boundaries (blocking)
 
 - [ ] **Zhuyin – Traditional:** compose and commit 中文 immediately before and after
-  `**bold**`, inside the bold text, at the start of a heading, before and after inline
+  `**bold**` and `*italic*`, inside the bold text, after `# `, before and after inline
   code, at the start and end of link text, right after a link's hidden `](url)`, and
-  immediately before and after an image thumbnail. Also cancel one composition with Esc.
+  immediately before and after a thumbnail and a missing-image placeholder. Pick a candidate
+  and also cancel one composition with Esc.
   Pass: committed text is exactly what you chose, no stray spaces or newlines, the caret
   stays where you typed, the candidate window sits at the caret, and folds come back after
   the commit.
 - [ ] **Harness rerun (owner-run, R9):**
   `cd Packages/EditorKit && PLAINSONG_RUN_ACTUAL_IME=1 swift test --filter WYSIWYGActualIMEEventGateTests`
   with Zhuyin enabled. Pass: 7 tests, 0 failures, none skipped. Pinyin is not tested
-  (`docs/decisions/2026-11-17-zhuyin-only-ime-testing.md`). The last run was 2026-07-12,
+  (`docs/decisions/2026-11-17-zhuyin-only-ime-testing.md`). The last owner run was 2026-07-12,
   before STTextView 2.4.1.
 
 ## 2. Pointer (blocking)
@@ -44,7 +45,8 @@ WYSIWYG mode is on (the new default). Select WYSIWYG from the toolbar layout pic
   word and paragraph selection.
 - [ ] In a document of about 1 MiB (`Fixtures/large-1mb.md`), click near the end. Pass:
   no visible pause (the known whole-document layout limit is gone).
-- [ ] With line numbers on (Settings › Editor), repeat a few clicks. Pass: same results.
+- [ ] With line numbers on (Settings › Editor), scroll and repeat a few clicks. Pass: same
+  results and the gutter never paints over the text (#273).
 
 ## 3. Copy and paste
 
@@ -65,6 +67,11 @@ WYSIWYG mode is on (the new default). Select WYSIWYG from the toolbar layout pic
 
 - [ ] A local PNG/JPEG/GIF/WebP in the workspace shows a bounded thumbnail; a missing file
   shows the alt placeholder without shifting other lines.
+- [ ] Put text on both sides of an inline image. Check the baseline about 18% of the image
+  height above its bottom edge (#274). Confirm this looks acceptable and neither the image
+  nor the placeholder overlaps adjacent lines.
+- [ ] In Glacier Glass, Dusk Glass and Frosted Glass, switch between Light and Dark
+  (#336/#337). Check folded text, links, selections and placeholder contrast.
 - [ ] Replace the image file in Finder. Pass: the thumbnail refreshes.
 - [ ] A remote `https:` image, an SVG and a reference image stay raw Markdown.
 - [ ] Open the same post as a single file (File › Open, not as a folder). Pass: images
@@ -87,6 +94,8 @@ WYSIWYG mode is on (the new default). Select WYSIWYG from the toolbar layout pic
 
 ## 8. Find and Replace in WYSIWYG
 
+- [ ] With ⌘F open, compose Zhuyin in the search field. Esc cancels the composition
+  before it closes the bar.
 - [ ] Find (⌘F) a word inside folded bold and inside link text. Pass: matches highlight
   and Return walks through them.
 - [ ] Replace on a match inside a folded span: the first press selects and reveals it, the
@@ -99,12 +108,17 @@ WYSIWYG mode is on (the new default). Select WYSIWYG from the toolbar layout pic
 - [ ] ⌘⇧P cycles source + preview → source only → WYSIWYG → source + preview, and the
   View menu item and toolbar picker show the current mode. No "Experimental" label appears
   anywhere (Settings, View menu, toolbar).
-- [ ] Switch layouts while text is selected and while composing with an IME. Pass: no
-  text change and no lost composition.
+- [ ] Switch layouts while text is selected. Pass: no text change or lost selection.
+- [ ] In a document with a thumbnail, start composing Zhuyin, switch between source and
+  WYSIWYG in each direction before committing, then choose a candidate. Repeat with Esc.
+  Pass: no lost composition, duplicate text or stale thumbnail.
+- [ ] Shrink the window below 300 pt and expand it again (#362). Text, caret and images
+  remain usable; scrolling and layout recover at full width.
 - [ ] Quit in WYSIWYG and relaunch. Pass: WYSIWYG restores with the same document.
 
 ## 10. Fallback
 
+- [ ] Read the entire WYSIWYG subtitle and footer in Settings › Editor. Nothing is clipped.
 - [ ] In WYSIWYG, turn off Settings › Editor › WYSIWYG mode. Pass: the window drops to
   source only, the fallback banner explains why, the text is unchanged, and ⌘⇧P now cycles
   only source + preview and source only. Turn it back on: WYSIWYG returns to the cycle.

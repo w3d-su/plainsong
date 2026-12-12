@@ -1,15 +1,15 @@
 # WYSIWYG leaves Experimental and becomes a normal layout choice, on by default
 
 > **Draft, pending the maintainer's sign-off.** Move this file to
-> `docs/decisions/<approval date>-wysiwyg-leaves-experimental.md` and fill in the dogfood
+> a dated `-wysiwyg-leaves-experimental.md` file under `docs/decisions/` and fill in the dogfood
 > evidence before the PR merges. It stays outside `docs/decisions/` until then because CI's
 > change contracts require every record there to carry its decision date.
 
-Approved: YYYY-MM-DD by <maintainer>, after the dogfood sign-off in
-`docs/wysiwyg-dogfood-checklist.md` (record: <link>).
+Approval pending. Record the date, maintainer and [signed dogfood record](wysiwyg-dogfood-checklist.md#record)
+here when the maintainer approves the promotion.
 
-Why: every gate in `docs/wysiwyg-release-checklist.md` A-F, `docs/image-thumbnail-gates.md`
-I0-I10 and `docs/link-folding-gates.md` L1-L9 was re-verified against `origin/main`
+Why: the [promotion audit](wysiwyg-promotion-audit.md) revisited the release, image and link
+gates against `origin/main`
 `1428bf1` on 2026-10-24 and again after merging `origin/main` `d9dc9221` on 2026-11-13
 (`docs/wysiwyg-promotion-audit.md`,
 `docs/perf/2026-11-13-wysiwyg-promotion-gates-after-main-merge.md`,
@@ -18,8 +18,8 @@ typing-path and cache-trimming work, the EditorKit gutter, whole-source resets,
 Replace/Find and the iOS move of the fold model into SyntaxKit. That audit added gates for
 cache trimming, the production viewport and pointer hits beside the gutter. The
 click-layout fix (#214) removed the last known limit: a WYSIWYG click no longer lays
-out the whole document. The owner reran the actual Zhuyin harness on <date>
-(<result>) and dogfooded WYSIWYG for real writing.
+out the whole document. The [December rerun](perf/2026-12-12-wysiwyg-promotion.md) covers
+the updated viewport and image layout. Owner Zhuyin results and real writing remain required.
 
 What changes: `Plainsong.settings.experimentalWYSIWYGEnabled` now defaults to `true`, so
 WYSIWYG is offered in the `⌘⇧P` cycle (source + preview → source only → WYSIWYG) and the

@@ -1,4 +1,35 @@
-# WYSIWYG Stable-Promotion Audit — 2026-10-24
+# WYSIWYG Stable-Promotion Audit — updated 2026-12-12
+
+## December candidate — owner sign-off still open
+
+Merged main `7df339a` into the promotion branch, retaining both preview line breaks
+(#347) and the stored WYSIWYG opt-out. The following checks supplement the earlier
+matrix; none substitutes for the [owner checklist](wysiwyg-dogfood-checklist.md).
+
+| Change | Regression coverage | Owner check |
+|---|---|---|
+| Gutter clipping (#273) | `EditorLineNumberGutterViewTests.testGutterNeverPaintsOutsideItsColumn`, `WYSIWYGLineNumberGutterPointerGateTests` | Scroll and click with line numbers |
+| Attachment descender and paragraph style (#274) | `WYSIWYGImagePaintedGeometryTests` checks ready and missing images | Accept the inline baseline about 18% above the bottom |
+| Appearance menu and glass themes (#336/#337) | `AppAppearanceTests`, `GlassThemeHostedTests`; Editor uses content height above a 468 pt minimum | Check contrast in both appearances, Settings footer and toggle |
+| Out-of-bounds AX selection and string requests (#354/#355) | `EditorAccessibilitySelectionTests`, `EditorAccessibilityStringTests` | VoiceOver across folds and images |
+| No minimum workspace size (#362) | Hosted small-window tests cover source + preview (split shell requires macOS 27) | Resize WYSIWYG below 300 pt and back |
+
+**Marked text:** switching layouts also reconfigures thumbnails. The earlier fold-only
+test missed the full-storage attribute removal during teardown and context creation.
+`WYSIWYGLayoutSwitchMarkedTextTests` now reproduces the premature removal on the old
+code and checks commit in source and cancellation after returning to WYSIWYG. Projection
+stops immediately; stale attributes are removed only after unmarking, before a fresh plan.
+
+**B1/I5/L5:** on macOS 26.6.2 with Traditional Zhuyin enabled, the first actual-event
+run failed at the heading boundary (unexpected committed text). The complete rerun
+passed 7/7, no skips, 20 scenarios in 63.3 s (`9754210`, STTextView 2.4.1). This was
+the opt-in CGEvent harness, not physical typing. Confirm the heading on a fresh launch.
+
+**B10/L8/I8:** [December measurements](perf/2026-12-12-wysiwyg-promotion.md) pass the
+one-paragraph gates. The [presented-range gate](perf/2026-12-01-wysiwyg-viewport-gate-presented-range.md)
+exceeded 50 ms once for a single file (59.950 ms); all three viewport-only reruns passed.
+
+## Original audit
 
 Re-verification of every gate in `docs/wysiwyg-release-checklist.md` (A, B1-B13, C, D),
 `docs/image-thumbnail-gates.md` (I0-I10) and `docs/link-folding-gates.md` (L1-L9) against
@@ -8,7 +39,7 @@ again after merging `origin/main` `d9dc9221` on 2026-11-13. Most evidence dates 
 June-July; the editor changed a lot since. This audit asks, per gate: does the cited
 evidence still run, does it still pass, and could a later change have invalidated it?
 
-**Result:** every functional gate still passes, and B10, L8 and I8 pass alone and in the
+**October–November result:** every functional gate still passes, and B10, L8 and I8 pass alone and in the
 full suite. The click-layout fix landed in #214 and its pointer gates pass on the merged
 branch. One blocker remains: the owner's dogfood sign-off
 (`docs/wysiwyg-dogfood-checklist.md`), which includes the owner-run actual-IME harness. No WYSIWYG product bug was found. Four test
@@ -102,7 +133,7 @@ the gate passes in the full suite. It was a test-suite artifact (finding 7).
 
 | # | Evidence rerun | Invalidated by a later change? | Status |
 |---|---|---|---|
-| B1 Zhuyin | Opt-in, skipped by default. Deterministic marked-text coverage passes: `WYSIWYGIMESpikeTests` (4), `testTrimIsRefusedDuringMarkedTextComposition`, the gutter keeps its width during marked text | STTextView 2.4.1 did not change `NSTextInputClient`, but the last real-IME run (2026-07-12) predates it, #180's typing changes and #189 | **Owner rerun required** (R9) |
+| B1 Zhuyin | Opt-in, skipped by default. Deterministic marked-text coverage passes: `WYSIWYGIMESpikeTests` (4), `testTrimIsRefusedDuringMarkedTextComposition`, the gutter keeps its width during marked text | STTextView 2.4.1 did not change `NSTextInputClient`, but the last owner IME run (2026-07-12) predates it, #180's typing changes and #189 | **Owner rerun required** (R9) |
 | B2 Pinyin | Same | Same | Dropped: Pinyin is not tested since 2026-11-17 (`docs/decisions/2026-11-17-zhuyin-only-ime-testing.md`) |
 | B3 Arrow near folds | Both cited tests pass | — | Holds |
 | B4 Reverse shift-selection | Both cited tests pass | — | Holds |
@@ -111,7 +142,7 @@ the gate passes in the full suite. It was a test-suite artifact (finding 7).
 | B7 Raw copy | Both cited tests pass | — | Holds |
 | B8 Paste | Passes | — | Holds |
 | B9 AX value | Passes | — | Holds |
-| B10 Visible-range perf | 24.8-27.6 ms over 3 isolated runs (was 26.964 ms); 27.4-33.3 ms on 2026-11-13, with the pre-merge build at 26.5-32.0 ms in the same session | The gate times one line; production requests the whole padded viewport, which STTextView 2.4 made taller. New production-viewport gate: 27.2-30.0 ms over a 6,324-unit request alone (27.7-29.6 ms on 2026-11-13). Its first sample was 107-143 ms in every full-suite run until the fixtures' leftover windows were hidden; 27.6-32.7 ms in 4 full-suite runs since. On 2026-12-01 the gate took its range from the presented layout instead of the raw one (finding 2): 6,232 units for a single file and 4,156 for a folder workspace, 29.7-38.5 and 25.4-31.6 ms alone at load 14-16 (`docs/perf/2026-12-01-wysiwyg-viewport-gate-presented-range.md`) | Holds (findings 2 and 7) |
+| B10 Visible-range perf | 20.7–26.5 ms on 2026-12-12 (see viewport exception above); 24.8-27.6 ms over 3 isolated runs (was 26.964 ms); 27.4-33.3 ms on 2026-11-13, with the pre-merge build at 26.5-32.0 ms in the same session | The gate times one line; production requests the whole padded viewport, which STTextView 2.4 made taller. New production-viewport gate: 27.2-30.0 ms over a 6,324-unit request alone (27.7-29.6 ms on 2026-11-13). Its first sample was 107-143 ms in every full-suite run until the fixtures' leftover windows were hidden; 27.6-32.7 ms in 4 full-suite runs since. On 2026-12-01 the gate took its range from the presented layout instead of the raw one (finding 2): 6,232 units for a single file and 4,156 for a folder workspace, 29.7-38.5 and 25.4-31.6 ms alone at load 14-16 (`docs/perf/2026-12-01-wysiwyg-viewport-gate-presented-range.md`) | Holds (findings 2 and 7) |
 | B11 Undo/redo | Both cited tests pass | — | Holds |
 | B12 Source regression | See "How it was run" | `make test` now includes PlainsongUITests, which this audit must not run | Holds locally; full suite is CI's |
 | B13 Geometry | Passes | — | Holds |
@@ -132,7 +163,7 @@ the gate passes in the full suite. It was a test-suite artifact (finding 7).
 |---|---|---|
 | D.1 `⌘⇧P` cycle | Enabled/disabled cycle and mechanism-failure tests pass on main. The 2026-06-27 manual label check used labels this PR changes | Holds; dogfood §9 rechecks labels |
 | D.2 Persisted enum + migration | Both migration tests and the persistence test pass. The persistence test toggled source only → source + preview, which assumed the off default; it now walks source only → WYSIWYG → source + preview | Holds |
-| D.3 Kill switch + recovery | Pass. The Settings switch stays as the kill switch, now on by default; an opt-out stored before the promotion is kept (`WYSIWYGPromotionAppStateTests`) | Holds |
+| D.3 Kill switch + recovery | New coverage for live Settings fan-out, direct refusal, banner and retry. The Settings switch stays as the kill switch, now on by default; an opt-out stored before the promotion is kept (`WYSIWYGPromotionAppStateTests`) | Holds |
 | D.4 Labeling | First two boxes are true of main. The third is this PR, pending sign-off | Open |
 
 ## E. Construct scope
@@ -154,7 +185,7 @@ single-file images, fenced code, tables, Mermaid/math and MDX stay raw (`testL1R
 | I5 IME | Opt-in; last owner run 2026-07-12 | **Owner rerun required** |
 | I6 Pointer | 4 cited tests pass | Holds; reran green after #214 |
 | I7 AX | 3 cited tests pass | Holds |
-| I8 Perf/memory | 16.2-17.3 ms over 3 runs (was 15.234 ms), 16.5-16.8 ms on 2026-11-13; in-flight typing, off-main decode, 32 MiB cache tests pass | Holds |
+| I8 Perf/memory | 16.2–21.1 ms on 2026-12-12; 16.2-17.3 ms over 3 runs (was 15.234 ms), 16.5-16.8 ms on 2026-11-13; in-flight typing, off-main decode, 32 MiB cache tests pass | Holds |
 | I9 Undo/redo | 3 cited tests pass | Holds |
 | I10 Security | 5 WorkspaceKit cited tests pass | Holds |
 
@@ -169,7 +200,7 @@ single-file images, fenced code, tables, Mermaid/math and MDX stay raw (`testL1R
 | L5 IME | Opt-in; last owner run 2026-07-06 | **Owner rerun required** |
 | L6 Pointer | 2 cited tests pass | Holds; reran green after #214 |
 | L7 AX | Passes | Holds |
-| L8 Perf | Failed once at 159.651 ms in the full suite at load 85-106 (the other samples were 24 and 30 ms); 15.6-16.0 ms over 3 isolated runs at load 12-14 (was 16.968 ms); 16.1-16.3 ms alone and 16.9-17.0 ms in 7 full-suite runs on 2026-11-13 | Holds (contention, R15) |
+| L8 Perf | 14.6–18.3 ms on 2026-12-12; failed once at 159.651 ms in the full suite at load 85-106 (the other samples were 24 and 30 ms); 15.6-16.0 ms over 3 isolated runs at load 12-14 (was 16.968 ms); 16.1-16.3 ms alone and 16.9-17.0 ms in 7 full-suite runs on 2026-11-13 | Holds (contention, R15) |
 | L9 Undo/redo | Passes | Holds |
 
 ## Findings and what this PR did

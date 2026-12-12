@@ -109,6 +109,7 @@ Each gate needs a named test (or recorded manual evidence) before it is checked.
   Evidence: `WYSIWYGLinkPerformanceGateTests.testL8LinkFoldingVisibleRangeRecomputeStaysUnderFiftyMilliseconds`
   and `docs/perf-log.md` (16.968 ms max on 2026-07-06; the existing fixture already contains
   repeated inline links and was not modified).
+  [2026-12-12 rerun](perf/2026-12-12-wysiwyg-promotion.md): 14.641–18.306 ms maxima.
 
 ### L9 — Undo/redo
 - [x] Link fold presentation never enters undo; editing a URL after reveal undoes as plain
