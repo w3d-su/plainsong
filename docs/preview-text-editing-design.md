@@ -158,7 +158,9 @@ verifies. A refused change leaves the DOM as it was.
 changes the text node itself. WebKit then registers no undo action. A composition cannot be
 cancelled: WebKit applies it, and the script reads the block when `compositionend` has run,
 takes the difference back out of the text node WebKit put it in, and applies it as typing
-there would be. Input, a press in the block, a new composition or the end of the session
+there would be. WebKit may turn a space beside the composed text into a no-break space or
+back; the difference reads the two alike, and the space goes back as it was, in its own text
+node. Input, a press in the block, a new composition or the end of the session
 that comes before that reads it first; input is then placed in the text the read left. A
 composition that changed an island or a nested block is refused, and the block it found is
 put back. A session that ends during a composition drops the marked text: the input method
@@ -240,10 +242,20 @@ typing in the editor is. The editor therefore keeps a run: its writes register n
 undo, and the run registers one action that removes all it has typed
 (`docs/decisions/2026-12-06-preview-typing-run-is-one-registered-undo.md`).
 
+A Return, a Shift-Return or a Backspace that changes the blocks (§2.10) is one step of its
+own, and must not join the run it follows: Return at the end of typed text is an
+insertion at the run's end. The page therefore says, for each edit, how it joins the stack
+(`undoStep`, protocol 12): `own` ends the run and is a step alone, `first` ends the run
+and starts a new one that the typing after it joins (the first text of an empty block,
+which writes the block), and no `undoStep` is typing
+(`docs/decisions/2026-12-12-preview-structure-edits-are-own-undo-steps.md`).
+
 ### 2.9 Protocol
 
 `PROTOCOL_VERSION` 10 (9 adds the preview's `lineBreaks` setting): `textEdited` (JS→Swift),
 and `textEdit` in `render`, which names the chain and the edit whose result the text is.
+11 adds `textEditing`, the switch, to `render` and `setTheme`; 12 adds `undoStep` to
+`textEdited` (§2.8).
 `BridgeMessage.swift` and `bridge.ts` change together (§17.5); the table is in
 `project-reference.md` §7.3.
 
@@ -292,6 +304,48 @@ was. A plan that fails is refused and the key does nothing.
   without text (the box of a task item is text unless something follows it) the item goes
   whole and is written back with its marker.
 - **During a composition** Return belongs to the input method and never splits.
+
+**The page's side** (`text-edit-structure-keys.ts`, `text-edit-structure-dom.ts`). The keys
+are read on `keydown`, which is cancelled, so WebKit inserts nothing; a key with ⌘ or ⌃,
+and any key in a composition, is left alone. `insertParagraph` and `insertLineBreak` that
+come without a key are Return and Shift-Return. A Return that comes after a composition
+has ended and before it was read only reads it. The page shows a plan at once, in elements
+shaped as the render of it will be, so the patch that follows finds them in place:
+
+- A split moves what follows the caret into a new element after the block, with the
+  formatting it is in, and the caret goes there. A new item copies the item's element; its
+  task box is unchecked and disabled until a render gives the item its line, as a toggle
+  names the line of the element it is in.
+- An empty block is an element in the page only, marked `data-text-edit-page-only`, with a
+  `<br>` that keeps it one line high. morphdom keys it, so the patch passes it by, and
+  leaves it in place (`onBeforeNodeDiscarded`), with the line ending after it: without that
+  the page's elements and the next render's stop pairing by place once the block goes, and
+  the patch replaces or moves the one being edited. The segment patch is not used while one
+  is a top-level element. Its first text, typed or composed, writes it and takes the mark off.
+  The session's end takes it away. The empty block Return at the start of a block shows
+  before it is the block's until the caret leaves; a press in it puts the caret there. It
+  leaves the page for each patch and goes back before the block after it: morphdom would
+  otherwise move the edited block, which the render has where the empty block is, and the
+  caret and the focus with it.
+- While a block is edited, headings are paired with the render's by their place, not by
+  their `id`: a split or a typed character changes a heading's `id`, and morphdom takes
+  the elements after a heading whose key changed out of their places.
+- A block whose last character was deleted stays where it was, empty: in the page only when
+  its source went, or the render's own empty element when its marker stayed.
+- A Shift-Return that waits is a pair of `<br>` in the page only; Backspace drops it, and
+  any other change than typing at it drops it first.
+- A join and a removal need the blocks beside the edited one. Their scope is found in the
+  block's segment of the last render, carried through the chain's edits since then, with
+  the segment beside it when a neighbour is there, and in the whole document when the
+  render was not cut into segments or an edit since reached a segment's bound. Text written
+  at a bound is the next segment's.
+- A press in a block before its render finds the block's line through the edits since the
+  render; a block written before it, on its line, moves it to a later line.
+
+Not in this version: Backspace after a hard break deletes nothing (a deletion across an
+island is refused, §2.4; ⌘Z undoes a Shift-Return), and a heading or item left empty in the
+source cannot get the caret back once it has left it (a block without text does not start
+a session).
 
 Refused in the first version, so the key does nothing:
 
@@ -645,17 +699,19 @@ test/text-edit-structure-sweep.test.ts --reporter=verbose`.
 Not done here: the page's side of all of it (the keys, the empty block in the page, the
 caret), which is the next PR, and each edit being one undo step.
 
-### PT4 record — 2026-12-06 (the harness; the gate is open)
+### PT4 record — 2026-12-06 (the harness), passed 2026-12-12
 
 `PreviewTextEditActualIMETests` is the opt-in harness: it selects the enabled Zhuyin input
 source, types `w 9 6` (ㄊㄞˊ) and commits with space and Return, by key events posted to
 the test process, as `WYSIWYGActualIMEEventGateTests` does for the editor. It runs five
 caret positions (the end, the start and the middle of a block, the end of bold text, just
-after bold text), submits a render in the middle of each composition, and requires that
-no source edit is made while text is marked, that the commit is exactly one edit of one
-character with no line ending, and that the block is still the one being edited.
+after bold text). In each it first types `x` elsewhere in the block and holds back the
+render of that edit until the composition is under way, so that a render of the page's own
+edit arrives in the middle of it. It requires that no source edit is made while text is
+marked, that the commit is exactly one edit of one character with no line ending, and that
+the block is still the one being edited.
 
-**It has not run.** The shell this was written in has no Accessibility event-posting
+**Only the owner runs it.** The shell this was written in has no Accessibility event-posting
 access, and asking for it opens a system prompt, so only the skip path is tested. The
 owner runs it:
 
@@ -671,6 +727,98 @@ input that is not part of a composition (a Return, a key) was let through to Web
 is not now: such input reads the ended composition first, and is then handled as at any
 other time.
 
+**First run — 2026-12-12: failed in all five scenarios.** The owner ran it on a real Mac.
+What it showed, and what changed:
+
+- *The page.* After bold text, the source written looked right but did not match: the space
+  after the composed character was, almost certainly, a no-break space. WebKit rebalances the
+  whitespace beside text it composes, and the page took the changed space for part of the
+  composition, writing `台` and a no-break space over the space; at the end of bold text that
+  edit lay outside the bold text. A composition's change is now read with a space and a
+  no-break space alike, and the spaces WebKit changed go back in the text nodes they are in
+  (`composedChange`, `restoreSpaces` in `text-edit-view.ts`).
+- *The harness's timing.* In every scenario the marked text reached the page only after the
+  next key, and the harness, reading the page 0.4 s after the third key, found no
+  composition. It now waits for each key's update, pumping events meanwhile.
+- *The harness's input.* Each scenario had its own window and web view. In the second, the
+  input method took the first key as a full-width `ｗ`; in the third, as `ㄊ` typed without
+  marked text, which the page wrote as typing. One window and web view now serve every
+  scenario, as in the editor's harness, and a first key that is not `ㄊ` fails the scenario
+  as the harness's input.
+- *The commit.* Space and Return are pressed one at a time until the composition ends, since
+  a Return after that splits the block (PT13).
+- *The render in the middle* (found in review). It was a render of the version already
+  shown, which the controller does not send again, so none arrived during a composition. It
+  is now the held render of the typed `x`; a run without keys shows the page keeps the
+  session, the focus and the caret through it.
+
+The harness prints the composition, key and input events, the edits and the source, with
+no-break spaces and other invisible characters spelled out.
+
+**Second and third runs — 2026-12-12, on `1ca675cd`: passed in all five scenarios, both
+times with the same output.** In each, the edits are the typed `x` and one `台`, and the
+source holds no no-break space.
+
+- *Marked text.* The marked text went `ㄊ`, `ㄊㄞ`, `台`, and it never reached the source.
+- *The held render.* It arrived after the second key and left the composition alone.
+- *The commit.* It took space (the candidate window), Return (the choice) and a second Return.
+  That last Return's `keydown` reaches the page after `compositionend` and is not marked as
+  composing; the page writes no line ending for it.
+- *Just after bold text.* WebKit put the character in the bold text (`**bold台**`), one of
+  the two sides the scenario allows.
+
+*The candidate window.* The owner saw it above the text, covering about half of it.
+WebKit's rect for the marked text is right: measured from the page (`markedRange`, then
+`firstRectForCharacterRange` through WKWebView's asynchronous text input calls), it is within
+a point of where `ㄊㄞ` is drawn. The harness window was at the bottom left of the screen.
+The text sat about 300 points above the Dock, and the input method seems to have moved its
+window up into the text for want of room below. The window is now high on the screen. The harness
+records where WebKit puts the marked text at the space, along with every window that opened or
+moved since the composition began, of any process but the stage's own window. It fails if one
+of them covers the text, and when it finds none it says so: the window is then checked by eye only.
+
+A fourth run (`efb20d60`) passed again. It looked only at windows of other processes that opened
+at the space, found none, and so checked nothing; the measurement above replaces it.
+
+**Owner sign-off — 2026-12-12: PT4 passes.** In the fourth run the owner saw the candidate
+window below the text, not covering it, which is where TextEdit puts it for the same input.
+The input method chooses that place from the rect WebKit gives, and the page gives the right
+one; it does not choose the side.
+
+### PT13 record, part 2 — 2026-12-12 (the page's side)
+
+The page uses the plans of part 1 (`text-edit-structure-keys.ts`, `text-edit-structure-dom.ts`,
+`text-edit-chain.ts`), and each structure edit is one undo step (protocol 12, §2.8).
+
+- **Cases.** `test/text-edit-session-structure.test.ts` runs §2.10 in the page: splits of a
+  paragraph, a heading, and tight, loose, ordered and task items; Return at the end and
+  its empty block written by typing and by a composition; leaving a list; Return at the
+  start and a press in its empty block; Shift-Return in the text, at the end with typing
+  and with a composition, and dropped with Backspace; the join and its refusals; a
+  paragraph and a heading left without text, written back and dropped; renders arriving
+  while an empty block is in the page, at the top level and in a list; keys in a
+  composition and with ⌘; a table cell; and the undo step of every edit.
+  `test/text-edit-session-structure-render.test.ts` has the renders that follow: with the
+  empty block before the block edited (a paragraph, an item, a line break in it), after a
+  heading's split and while an empty block follows a heading whose `id` changed, with the
+  caret still in the block; in the block after an empty block that a render passed by,
+  once the session has left it; Return and Shift-Return after the caret left a waiting break;
+  and a press in a block after a block was written before it, in a paragraph, a block
+  quote and the document's start. `test/text-edit-chain.test.ts` has the scope with
+  neighbours across segments and edits, and edits at a segment's bound.
+- **WebKit.** `PreviewTextEditStructureHostedTests` sends the web view key events (Return,
+  Shift-Return, Backspace) in a real `WKWebView` with the shipped bundle: the source edits,
+  their undo steps, the renders that follow, the block still being edited, and the caret.
+- **Undo.** `EditorSourceEditUndoGroupingTests` shows an `own` edit after a typing run as a
+  step of its own, and a `first` edit joined by the typing after it.
+- **Time.** `docs/perf/2026-12-12-preview-structure-keys.md`: each plan takes about 1 ms
+  in `large-1mb.md`, and finding the scope with neighbours about 1–2.5 ms.
+
+The gate also asks for block quotes, which the planner's cases cover (part 1); the page
+does nothing different in them. Nothing that §2.10 asks is open. PT4's Return during an
+actual Zhuyin composition passed in the harness (PT4 record): the Return that commits writes
+no line ending.
+
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).
@@ -679,7 +827,7 @@ other time.
    switch (PT6, PT11), then the actual-IME harness (PT4) as its own PR.
 4. Undo routing and scroll sync (PT5, PT7).
 5. Return, Shift-Return and empty blocks (PT13): the plans first, as a module the page
-   does not import, then the page's side.
+   does not import, then the page's side (part 2, protocol 12).
 6. Pointer behavior, accessibility, latency evidence, and the user-facing setting (PT8,
    PT9, PT10, PT12).
 

@@ -1,6 +1,21 @@
 import AppKit
 import STTextView
 
+/// How a source edit groups with the editor's undo steps (`docs/preview-text-editing-design.md`
+/// §2.8, §2.10).
+public enum EditorSourceEditUndoGrouping: Equatable, Sendable {
+    /// Typing: an insertion continues the run of insertions it ends, or starts one. Any
+    /// other edit is a step of its own.
+    case typing
+    /// A step of its own, which nothing joins, even when it inserts at the end of a run:
+    /// Return, Shift-Return, and a Backspace that joins or removes blocks.
+    case ownStep
+    /// The first edit of a new step: it never continues a run, and as an insertion it
+    /// starts one that the typing after it joins. The first text of a block that was in
+    /// the preview only.
+    case startsStep
+}
+
 /// One edit of the source planned outside the editor: an edit made in the preview
 /// (`docs/preview-text-editing-design.md` §2.7). The range is in UTF-16 units of the source
 /// at `sourceRevision`, and `expected` is the text that range holds.
@@ -10,19 +25,22 @@ public struct EditorSourceEditRequest: Equatable, Sendable {
     public let range: NSRange
     public let expected: String
     public let replacement: String
+    public let undoGrouping: EditorSourceEditUndoGrouping
 
     public init(
         documentIdentity: EditorDocumentIdentity?,
         sourceRevision: Int,
         range: NSRange,
         expected: String,
-        replacement: String
+        replacement: String,
+        undoGrouping: EditorSourceEditUndoGrouping = .typing
     ) {
         self.documentIdentity = documentIdentity
         self.sourceRevision = sourceRevision
         self.range = range
         self.expected = expected
         self.replacement = replacement
+        self.undoGrouping = undoGrouping
     }
 }
 
