@@ -1,6 +1,6 @@
 # Source editor line spacing during viewport highlights
 
-On 2026-12-12, compared `7df339a4` with `56af88be` on an Apple M4 Pro
+On 2026-12-12, compared `7df339a4` with `f42fca79` on an Apple M4 Pro
 (Virtual), macOS 26.6.2, Xcode 26.6. The fixture is the unframed table in
 `EditorTableViewportTests`: 1,024 emoji rows between the delimiter and the
 final mixed row, no trailing newline.
@@ -28,8 +28,8 @@ the medians of the four process percentiles, 100 samples per process.
 
 | Interval | Base p50 | Change p50 | Base p95 | Change p95 |
 | --- | ---: | ---: | ---: | ---: |
-| Insert through display call | 1.165 | 1.073 | 1.767 | 1.438 |
-| Apply highlight through display call | 5.698 | 5.096 | 7.701 | 6.769 |
+| Insert through display call | 1.081 | 1.023 | 1.649 | 1.422 |
+| Apply highlight through display call | 5.339 | 4.796 | 6.728 | 6.399 |
 
 Neither interval regressed in this probe. It does not measure physical
 keystroke-to-screen latency or end-to-end highlight scheduling, so it does
