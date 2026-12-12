@@ -1,36 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { block, caret, caretPlace, compose, edits, input, press, render, type, usePreviewPage } from "./text-edit-session-page";
+import {
+  applied, block, caret, caretPlace, compose, editing, edits, input, key, pageOnly, press, render, texts, type, usePreviewPage,
+} from "./text-edit-session-page";
 
 // docs/preview-text-editing-design.md §2.10 (gate PT13): Return, Shift-Return and Backspace
 // in the page. The planners are text-edit-structure.test.ts's; these tests check what the
 // page shows and sends, and that each structure edit is an undo step of its own.
 
 usePreviewPage();
-
-function key(target: Element, name: string, init: KeyboardEventInit = {}): boolean {
-  const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init });
-  target.dispatchEvent(event);
-  return event.defaultPrevented;
-}
-
-/** The block being edited. */
-function editing(): HTMLElement {
-  return document.querySelector<HTMLElement>("#preview-root [contenteditable]")!;
-}
-
-/** `text` with the edits sent, as Swift applies them. */
-function applied(text: string): string {
-  return edits().reduce((source, edit) => {
-    expect(source.slice(edit.offset, edit.offset + edit.length)).toBe(edit.expected);
-    return source.slice(0, edit.offset) + edit.replacement + source.slice(edit.offset + edit.length);
-  }, text);
-}
-
-function texts(selector: string): string[] {
-  return Array.from(document.querySelectorAll(`#preview-root ${selector}`), (element) => element.textContent?.trim() ?? "");
-}
-
-const pageOnly = "[data-text-edit-page-only]";
 
 describe("preview text edit structure keys", () => {
   it("splits a paragraph with Return as one undo step, and typing after it is typing", async () => {
@@ -147,6 +124,7 @@ describe("preview text edit structure keys", () => {
     const source = "Hello\n";
     await render(1, source);
     const paragraph = block("p");
+    const nodes = Array.from(paragraph.parentNode!.childNodes);
     press(paragraph);
     caret(paragraph.firstChild!, 0);
     key(paragraph, "Enter");
@@ -154,9 +132,9 @@ describe("preview text edit structure keys", () => {
     expect(editing()).toBe(paragraph);
     const ghost = paragraph.previousElementSibling as HTMLElement;
     expect(ghost.matches(`p${pageOnly}`)).toBe(true);
-    // Backspace at the start takes it away again.
+    // Backspace at the start takes it away again, with the line ending it came with.
     key(paragraph, "Backspace");
-    expect(paragraph.previousElementSibling).toBeNull();
+    expect(Array.from(paragraph.parentNode!.childNodes)).toEqual(nodes);
 
     key(paragraph, "Enter");
     press(paragraph.previousElementSibling!);

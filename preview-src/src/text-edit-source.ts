@@ -179,7 +179,6 @@ export function scopeForBlock(
   };
 }
 
-/** Whether `next` starts on the line `previous` ends on or on the line after it. */
 /**
  * Whether the tree has `neighbours` top-level blocks before and after the one that holds the
  * block `key` names, as a scope with them needs. A region's tree that has not is a segment
@@ -195,6 +194,7 @@ export function neighboursIn(
   return index < 0 ? undefined : { before: index >= neighbours, after: index + neighbours < children.length };
 }
 
+/** Whether `next` starts on the line `previous` ends on or on the line after it. */
 function follows(previous: SourceNode, next: SourceNode): boolean {
   const end = previous.position?.end.line;
   const start = next.position?.start.line;

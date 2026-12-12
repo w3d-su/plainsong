@@ -10,6 +10,7 @@ import { type ActiveBlock, type ActiveText, type SourceEdit, type TextChange, te
 import { type ChainHost, SourceChain } from "./text-edit-chain";
 import { type BlockKey, blockForKey, blockKey, editableBlockFor } from "./text-edit-dom";
 import { textEditGuard } from "./text-edit-guard";
+import { changeFor, insertedText, isCompositionInput, isInsertion } from "./text-edit-input";
 import { commonPrefix, commonSuffix, modelForBlock, planTextEdit } from "./text-edit-plan";
 import type { EditScope } from "./text-edit-source";
 import { caretInEmptyBlock, removeElement, removePageOnlyBreaks } from "./text-edit-structure-dom";
@@ -21,12 +22,9 @@ import {
   insertionSide,
   islandsSignature,
   movedChange,
-  ownOffset,
   ownText,
   placeCaret,
   preferredRun,
-  rangeHoldsIsland,
-  selectionRange,
   show,
   spacedPending,
   withPending,
@@ -36,12 +34,6 @@ export interface TextEditHost extends ChainHost {
   root: HTMLElement;
 }
 
-const insertions = new Set(["insertText", "insertReplacementText", "insertFromPaste", "insertFromYank"]);
-// Everything else is refused: formatting is not a text edit, and history belongs to the
-// editor's undo stack. Return and Shift-Return are the structure keys'.
-const deletions = /^delete(Content|Word|SoftLine|HardLine|EntireSoftLine|ByCut)/;
-// A composition's own input, which WebKit applies whatever the page does.
-const compositionInputs = new Set(["insertCompositionText", "deleteCompositionText", "insertFromComposition", "deleteByComposition"]);
 /** The `id` the edited block and its rendered element share during a patch. */
 const pairingID = "plainsong-text-edit-block";
 const taskCheckbox = ':scope > input[data-task-checkbox="true"]';
@@ -97,6 +89,7 @@ export class TextEditSession implements StructureSession {
   willRender(payload: RenderPayload): void {
     this.rendersOwnEdit = this.source.isOwn(payload);
     if (!this.rendersOwnEdit || previewLineBreaks(payload.lineBreaks) !== this.source.lineBreaks) this.end();
+    else this.structure.willPatch();
   }
 
   /**
@@ -244,7 +237,7 @@ export class TextEditSession implements StructureSession {
     const active = this.active;
     if (!active || !(event.target instanceof Node) || !active.block.contains(event.target)) return;
     // A composition cannot be cancelled. WebKit applies it, and `compositionEnd` reads it.
-    if (event.isComposing || compositionInputs.has(event.inputType) || active.composition?.ended === false) return;
+    if (event.isComposing || isCompositionInput(event) || active.composition?.ended === false) return;
     event.preventDefault();
     // Return and Shift-Return that are not keys: from the input method or the menu.
     if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
@@ -258,7 +251,7 @@ export class TextEditSession implements StructureSession {
     // The input's range is in the page as it is, with an ended composition that has not
     // been read: read it, then find the change's place in what the page shows then.
     const shown = ownText(active.block);
-    const change = this.changeFor(event, active);
+    const change = changeFor(event, active.block);
     this.readComposition();
     const moved = change && movedChange(change, shown, ownText(active.block));
     if (moved) this.apply(active, moved);
@@ -266,7 +259,7 @@ export class TextEditSession implements StructureSession {
 
   /** Input in an empty block: its first text, or Backspace that removes it. */
   private emptyInput(event: InputEvent): void {
-    const text = insertions.has(event.inputType) ? insertedText(event) : "";
+    const text = isInsertion(event) ? insertedText(event) : "";
     this.readComposition();
     const active = this.active;
     if (active?.kind === "empty") {
@@ -277,19 +270,6 @@ export class TextEditSession implements StructureSession {
     // The composition wrote the block: the text goes after it.
     const caret = active && text !== "" ? caretOffset(active.block) : undefined;
     if (active && caret !== undefined) this.apply(active, { start: caret, end: caret, text });
-  }
-
-  private changeFor(event: InputEvent, active: ActiveText): TextChange | undefined {
-    const inserts = insertions.has(event.inputType);
-    if (!inserts && !deletions.test(event.inputType)) return undefined;
-    const range = event.getTargetRanges?.()[0] ?? selectionRange();
-    if (!range || rangeHoldsIsland(active.block, range)) return undefined;
-    const start = ownOffset(active.block, range.startContainer, range.startOffset);
-    const end = ownOffset(active.block, range.endContainer, range.endOffset);
-    if (start === undefined || end === undefined || end < start) return undefined;
-    if (!inserts) return end > start ? { start, end, text: "" } : undefined;
-    const text = insertedText(event);
-    return text === "" && end === start ? undefined : { start, end, text };
   }
 
   private compositionStart(): void {
@@ -423,9 +403,3 @@ export class TextEditSession implements StructureSession {
   }
 }
 
-/** The text an input inserts. A line ending or a tab would be structure: pasted lines
- * become one. */
-function insertedText(event: InputEvent): string {
-  const data = event.data ?? event.dataTransfer?.getData("text/plain") ?? "";
-  return data.replace(/[\t\n\r]+/g, " ");
-}

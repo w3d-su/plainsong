@@ -61,6 +61,9 @@ export interface SourceEdit {
   offset: number;
   length: number;
   replacement: string;
+  /** For a block written before the source at `offset`: where in `replacement` that source
+   * goes on (text-edit-structure.ts). */
+  rest?: number;
 }
 
 export function textState(block: HTMLElement, model: BlockTextModel): ActiveText {

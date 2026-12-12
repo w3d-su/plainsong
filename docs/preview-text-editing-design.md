@@ -319,15 +319,24 @@ shaped as the render of it will be, so the patch that follows finds them in plac
   leaves it in place (`onBeforeNodeDiscarded`); the segment patch is not used while one is
   a top-level element. Its first text, typed or composed, writes it and takes the mark off.
   The session's end takes it away. The empty block Return at the start of a block shows
-  before it is the block's until the caret leaves; a press in it puts the caret there.
+  before it is the block's until the caret leaves; a press in it puts the caret there. It
+  leaves the page for each patch and goes back before the block after it: morphdom would
+  otherwise move the edited block, which the render has where the empty block is, and the
+  caret and the focus with it.
+- While a block is edited, headings are paired with the render's by their place, not by
+  their `id`: a split or a typed character changes a heading's `id`, and morphdom takes
+  the elements after a heading whose key changed out of their places.
 - A block whose last character was deleted stays where it was, empty: in the page only when
   its source went, or the render's own empty element when its marker stayed.
 - A Shift-Return that waits is a pair of `<br>` in the page only; Backspace drops it, and
   any other change than typing at it drops it first.
 - A join and a removal need the blocks beside the edited one. Their scope is found in the
   block's segment of the last render, carried through the chain's edits since then, with
-  the segment beside it when a neighbour is there, and in the whole document only when the
-  render was not cut into segments.
+  the segment beside it when a neighbour is there, and in the whole document when the
+  render was not cut into segments or an edit since reached a segment's bound. Text written
+  at a bound is the next segment's.
+- A press in a block before its render finds the block's line through the edits since the
+  render; a block written before it, on its line, moves it to a later line.
 
 Not in this version: Backspace after a hard break deletes nothing (a deletion across an
 island is refused, §2.4; ⌘Z undoes a Shift-Return), and a heading or item left empty in the
@@ -725,7 +734,13 @@ The page uses the plans of part 1 (`text-edit-structure-keys.ts`, `text-edit-str
   paragraph and a heading left without text, written back and dropped; renders arriving
   while an empty block is in the page, at the top level and in a list; keys in a
   composition and with ⌘; a table cell; and the undo step of every edit.
-  `test/text-edit-chain.test.ts` has the scope with neighbours across segments and edits.
+  `test/text-edit-session-structure-render.test.ts` has the renders that follow: with the
+  empty block before the block edited (a paragraph, an item, a line break in it), after a
+  heading's split and while an empty block follows a heading whose `id` changed, with the
+  caret still in the block; Return and Shift-Return after the caret left a waiting break;
+  and a press in a block after a block was written before it, in a paragraph, a block
+  quote and the document's start. `test/text-edit-chain.test.ts` has the scope with
+  neighbours across segments and edits, and edits at a segment's bound.
 - **WebKit.** `PreviewTextEditStructureHostedTests` sends the web view key events (Return,
   Shift-Return, Backspace) in a real `WKWebView` with the shipped bundle: the source edits,
   their undo steps, the renders that follow, the block still being edited, and the caret.

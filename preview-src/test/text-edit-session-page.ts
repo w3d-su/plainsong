@@ -77,3 +77,28 @@ export function compose(target: Element, commit: () => void) {
   expect(input(target, "insertCompositionText", "x")).toBe(false);
   target.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
 }
+
+export function key(target: Element, name: string, init: KeyboardEventInit = {}): boolean {
+  const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+/** The block being edited. */
+export function editing(): HTMLElement {
+  return document.querySelector<HTMLElement>("#preview-root [contenteditable]")!;
+}
+
+/** `text` with the edits sent, as Swift applies them. */
+export function applied(text: string): string {
+  return edits().reduce((source, edit) => {
+    expect(source.slice(edit.offset, edit.offset + edit.length)).toBe(edit.expected);
+    return source.slice(0, edit.offset) + edit.replacement + source.slice(edit.offset + edit.length);
+  }, text);
+}
+
+export function texts(selector: string): string[] {
+  return Array.from(document.querySelectorAll(`#preview-root ${selector}`), (element) => element.textContent?.trim() ?? "");
+}
+
+export const pageOnly = "[data-text-edit-page-only]";

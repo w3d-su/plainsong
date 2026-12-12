@@ -75,6 +75,9 @@ export type StructurePlan =
       preferredRun?: number;
       /** The text left in the block the caret was in, when the caret is in another now. */
       stays?: string;
+      /** For a block written before the source at the edit's offset: where in the
+       * replacement that source goes on. The block it starts is on a later line then. */
+      rest?: number;
     })
   /** Nothing is written yet: the page gets an empty block. After the block Return was in,
    * the caret goes into it; before it, the caret stays at the start of the block's text. */
@@ -299,7 +302,9 @@ export function planFill(pending: PendingBlock, text: string): StructurePlan {
     if (outline(before.tree, new Set()) !== outline(after.tree, new Set(), new Set(added))) continue;
     const block = blockOf(made);
     const model = islandList(block).length === 0 && modelIn(after.scope, after.tree, keyOf(after.tree, block, scope.line), text);
-    if (model) return { kind: "edit", offset: scope.offset + at, length: end - at, replacement, model, caret: text.length };
+    // A trail is what goes between the block and the source after it, which it is written before.
+    const rest = pending.trail === "" ? {} : { rest: lead.length + candidate.length + pending.trail.length };
+    if (model) return { kind: "edit", offset: scope.offset + at, length: end - at, replacement, model, caret: text.length, ...rest };
   }
   return rejected("no source edit starts a block with this text");
 }

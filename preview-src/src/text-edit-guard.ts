@@ -17,17 +17,18 @@ export function isPageOnly(node: Node): boolean {
   return node instanceof Element && node.hasAttribute(pageOnlyAttribute);
 }
 
-/** morphdom's key for a node: its `id`, as morphdom's own. While a heading is edited,
- * headings are matched by their place instead: a heading's `id` follows its text, and
- * morphdom replaces an element whose key changed where it would otherwise skip it. A block
- * in the page only has a key no render has: morphdom then passes it by, and offers it for
- * removal, which `keepsPageOnlyNode` refuses. */
+/** morphdom's key for a node: its `id`, as morphdom's own. While a block is edited,
+ * headings are matched by their place instead: a heading's `id` follows its text, which
+ * the edit or a split of the heading changed, and morphdom takes the elements after a
+ * heading whose key changed out of their places, the edited block with them. A block in the
+ * page only has a key no render has: morphdom then passes it by, and offers it for removal,
+ * which `keepsPageOnlyNode` refuses. */
 export function previewNodeKey(node: Node): string | undefined {
   if (!(node instanceof Element)) return undefined;
   const pageOnly = node.getAttribute(pageOnlyAttribute);
   if (pageOnly?.startsWith(pageOnlyBlockPrefix)) return `plainsong-text-edit-${pageOnly}`;
   const id = node.getAttribute("id") || undefined;
-  return id?.startsWith(headingIDPrefix) && textEditGuard.block?.matches("h1, h2, h3, h4, h5, h6") ? undefined : id;
+  return id?.startsWith(headingIDPrefix) && textEditGuard.block ? undefined : id;
 }
 
 /** morphdom's `onBeforeNodeDiscarded`: what the session put in the page stays. */

@@ -14,6 +14,17 @@ export interface ChainHost {
   post(payload: TextEditedPayload): void;
 }
 
+/** An edit the page shows and the last render's line numbers do not. */
+interface Unrendered {
+  sequence: number;
+  offset: number;
+  length: number;
+  replacement: string;
+  /** A block written before the line that starts at `from`: the source of that line is on
+   * the line that starts at `to` now. */
+  moved?: { from: number; to: number };
+}
+
 /** The edits sent since the last render that showed a change the preview did not make. */
 interface Chain {
   renderID: number;
@@ -28,7 +39,7 @@ export class SourceChain {
   /** The source of the last render patched, whose lines the page's `data-line`s count, and
    * the chain's edits after it, which the page shows and its line numbers do not. */
   private rendered = "";
-  private unrendered: Array<{ sequence: number; offset: number; length: number; replacement: string }> = [];
+  private unrendered: Unrendered[] = [];
   private fileKind: PreviewFileKind = "md";
   /** How the patched page shows a soft line break, which decides the blocks' own text. */
   private shownBreaks: PreviewLineBreaks = "standard";
@@ -95,8 +106,10 @@ export class SourceChain {
       expected: this.shadow.slice(edit.offset, edit.offset + edit.length),
       ...(undoStep ? { undoStep } : {}),
     });
+    const moved = edit.rest === undefined ? undefined
+      : { from: lineStartBefore(this.shadow, edit.offset), to: edit.offset + lineStartBefore(edit.replacement, edit.rest) };
     this.shadow = this.shadow.slice(0, edit.offset) + edit.replacement + this.shadow.slice(edit.offset + edit.length);
-    this.unrendered.push({ sequence: chain.posted, offset: edit.offset, length: edit.length, replacement: edit.replacement });
+    this.unrendered.push({ sequence: chain.posted, offset: edit.offset, length: edit.length, replacement: edit.replacement, moved });
   }
 
   /**
@@ -145,9 +158,9 @@ export class SourceChain {
   /**
    * The segment of the last render that has `line` of the shadow, with the chain's edits
    * since then in it. An edit is accepted only when it changes nothing around the blocks it
-   * was planned in, so the segment's bounds are still block bounds. A line in text an edit
-   * wrote is in the segment the edit was made in. Undefined when an edit spans a bound, or
-   * the render was not cut.
+   * was planned in, so the segment's bounds are still block bounds unless an edit reached
+   * one. Text an edit wrote at a bound is in the segment after it, which it starts. Undefined
+   * when an edit reached a bound from either side, or the render was not cut.
    */
   private region(line: number): SourceRegion | undefined {
     if (this.unrendered.length === 0) return this.host.region(this.shadow, line);
@@ -163,14 +176,21 @@ export class SourceChain {
     if (!found) return undefined;
     let from = found.offset;
     let to = found.offset + found.source.length;
+    // The document's end is no bound: what is written there is the last segment's.
+    const last = to === this.rendered.length;
     for (const edit of this.unrendered) {
       const delta = edit.replacement.length - edit.length;
-      if (edit.offset + edit.length <= from && edit.offset < from) {
+      const end = edit.offset + edit.length;
+      if (end < from) {
+        // Before the segment.
         from += delta;
         to += delta;
-      } else if (edit.offset >= from && edit.offset + edit.length <= to) {
+      } else if (edit.offset > to || (edit.offset === to && !last)) {
+        // After it, or the next segment's from its start.
+        continue;
+      } else if (edit.offset >= from && (end < to || last)) {
         to += delta;
-      } else if (edit.offset < to) {
+      } else {
         return undefined;
       }
     }
@@ -180,14 +200,19 @@ export class SourceChain {
   /**
    * `key` with its line in the shadow. The page's line numbers are the last render's, and an
    * edit since that added or removed a line ending moved the lines after it: the line `key`
-   * names there can hold another block of the same text. Undefined when an edit since
-   * covers the start of the block's line.
+   * names there can hold another block of the same text. So does a block written before
+   * the block, on its line. Undefined when an edit since covers the start of the block's
+   * line.
    */
   sourceKey(key: BlockKey): BlockKey | undefined {
     if (this.unrendered.length === 0) return key;
     let offset = lineStart(this.rendered, key.line);
     if (offset === undefined) return undefined;
     for (const edit of this.unrendered) {
+      if (edit.moved?.from === offset) {
+        offset = edit.moved.to;
+        continue;
+      }
       if (edit.offset >= offset) continue;
       if (edit.offset + edit.length > offset) return undefined;
       offset += edit.replacement.length - edit.length;
@@ -208,6 +233,11 @@ function lineStart(text: string, line: number): number | undefined {
     if (count === line) return match.index + match[0].length;
   }
   return undefined;
+}
+
+/** The offset at which the line `offset` of `text` is on starts. */
+function lineStartBefore(text: string, offset: number): number {
+  return offset === 0 ? 0 : Math.max(text.lastIndexOf("\n", offset - 1), text.lastIndexOf("\r", offset - 1)) + 1;
 }
 
 /** The 1-based line of `text` that `offset` is on. */

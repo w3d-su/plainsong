@@ -175,8 +175,20 @@ export class StructureKeys {
     if (ghost) removeElement(ghost.shell);
   }
 
+  /** Before the patch of a render the session keeps. The empty block before the active one
+   * leaves the page: no render has it, and the patch would move the active block to where
+   * the render has that, which takes the caret and the focus out of it. */
+  willPatch(): void {
+    if (this.ghost) removeElement(this.ghost.shell);
+  }
+
+  /** After the patch: the empty block goes back before the active one. */
   didRender(): void {
-    if (this.ghost && !this.ghost.shell.isConnected) this.ghost = undefined;
+    const ghost = this.ghost;
+    const active = this.session.current();
+    if (!ghost) return;
+    if (active?.kind === "text" && active.block.isConnected) unitElement(active.block).before(ghost.shell, "\n");
+    else this.ghost = undefined;
   }
 
   private backspace(): boolean {
@@ -203,10 +215,14 @@ export class StructureKeys {
   }
 
   /** The caret's place in the block's text once its pending whitespace and a waiting break
-   * are gone. Undefined when the selection is not a caret in the block's text. */
+   * are gone: the break's when the caret is still after it. Undefined when the selection is
+   * not a caret in the block's text. */
   private settle(active: ActiveText): number | undefined {
-    if (!document.getSelection()?.isCollapsed) return undefined;
-    const caret = active.waitingBreak?.caret ?? caretOffset(active.block);
+    const selection = document.getSelection();
+    const node = selection?.focusNode;
+    if (!selection?.isCollapsed || !node) return undefined;
+    const waiting = active.waitingBreak;
+    const caret = waiting && isAfterWaitingBreak(active.block, node, selection.focusOffset) ? waiting.caret : caretOffset(active.block);
     if (caret === undefined) return undefined;
     const pending = active.pending;
     const settled = !pending || caret <= pending.offset ? caret : caret - Math.min(caret - pending.offset, pending.length);

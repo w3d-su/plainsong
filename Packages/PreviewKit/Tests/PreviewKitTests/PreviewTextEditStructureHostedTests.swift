@@ -89,5 +89,37 @@
             XCTAssertEqual(fixture.undoSteps, [.own, nil, .own])
             XCTAssertEqual(fixture.refused, 0)
         }
+
+        /// The renders after Return keep the caret in the block being edited: with the empty
+        /// block Return at the start shows before it, and after a heading's split, which
+        /// changes the heading's anchor.
+        func testRendersAfterReturnKeepTheCaret() async throws {
+            let fixture = try await PreviewTextEditHostedFixture.make(source: "# Title\n\nBee\n")
+            defer { fixture.close() }
+            try await fixture.pressBlock("p", caretInLastTextNodeAt: 0)
+            fixture.press(.returnKey)
+            fixture.insert("z")
+            try await fixture.waitForSource("# Title\n\nzBee\n")
+            try await fixture.waitForRenderOfCurrentSource()
+            let state = try await fixture.string("""
+            (() => {
+              const block = document.querySelector("#preview-root [contenteditable]");
+              return [block.textContent, block.previousElementSibling.hasAttribute("data-text-edit-page-only"),
+                document.activeElement === block, block.contains(getSelection().focusNode)].join("|");
+            })()
+            """)
+            XCTAssertEqual(state, "zBee|true|true|true")
+            fixture.insert("!")
+            try await fixture.waitForSource("# Title\n\nz!Bee\n")
+
+            try await fixture.pressBlock("h1", caretInLastTextNodeAt: 2)
+            fixture.press(.returnKey)
+            try await fixture.waitForSource("# Ti\n\ntle\n\nz!Bee\n")
+            try await fixture.waitForRenderOfCurrentSource()
+            fixture.insert("?")
+            try await fixture.waitForSource("# Ti\n\n?tle\n\nz!Bee\n")
+            XCTAssertEqual(fixture.undoSteps, [nil, nil, .own, nil])
+            XCTAssertEqual(fixture.refused, 0)
+        }
     }
 #endif

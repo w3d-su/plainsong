@@ -124,10 +124,10 @@ export function joinBlocks(previous: HTMLElement, block: HTMLElement): void {
   removeElement(unitElement(block));
 }
 
-/** Removes an element and the line ending before it. */
+/** Removes an element and the line ending before it, or after it when it is the first. */
 export function removeElement(element: Element): void {
-  const before = element.previousSibling;
-  if (before?.nodeType === Node.TEXT_NODE && before.textContent?.trim() === "") before.remove();
+  const space = [element.previousSibling, element.nextSibling].find((node) => node !== null);
+  if (space?.nodeType === Node.TEXT_NODE && space.textContent?.trim() === "") space.remove();
   element.remove();
 }
 

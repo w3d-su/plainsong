@@ -16,12 +16,12 @@ const segments: SourceRegion[] = [
 ];
 
 /** The segments the host has, of the last render's text only. */
-function chain(): { chain: SourceChain; asked: Array<{ line: number; found: boolean }> } {
+function chain(text = document, parts = segments): { chain: SourceChain; asked: Array<{ line: number; found: boolean }> } {
   const asked: Array<{ line: number; found: boolean }> = [];
   const chain = new SourceChain({
     region: (source, line) => {
-      const found = source === document
-        ? segments.find((segment) => segment.line <= line && line < segment.line + segment.source.split("\n").length - 1)
+      const found = source === text
+        ? parts.find((segment) => segment.line <= line && line < segment.line + segment.source.split("\n").length - 1)
         : undefined;
       asked.push({ line, found: !!found });
       return found;
@@ -29,7 +29,7 @@ function chain(): { chain: SourceChain; asked: Array<{ line: number; found: bool
     post: (_payload: TextEditedPayload) => {},
   });
   const payload: RenderPayload = {
-    renderID: 1, version: 1, text: document, fileKind: "md", baseDir: null, assetRootID: "root",
+    renderID: 1, version: 1, text, fileKind: "md", baseDir: null, assetRootID: "root",
     theme: "light", allowRemoteImages: false, lineBreaks: "standard", textEditing: true,
   };
   chain.patched(payload, false);
@@ -88,5 +88,35 @@ describe("source chain scopes", () => {
     source.send({ offset: document.indexOf("Three") + 5, length: 2, replacement: "\n" });
     const scope = source.scope({ tag: "p", line: 3, ordinal: 0 }, 1)!;
     expect(scope.source).toBe("# One\n\nTwo\n\nThree");
+  });
+
+  // The second segment starts with a paragraph here, which text can be typed at the start of.
+  const paragraphs = "# One\n\nTwo\n\nThree\n\nFour\n\nFive";
+  const at = paragraphs.indexOf("Four");
+  const cutAtFour: SourceRegion[] = [
+    { source: paragraphs.slice(0, at), offset: 0, line: 1 },
+    { source: paragraphs.slice(at), offset: at, line: 7 },
+  ];
+
+  it("counts text typed at a segment's start in that segment only", () => {
+    const { chain: source } = chain(paragraphs, cutAtFour);
+    source.send({ offset: at, length: 0, replacement: "x" });
+    expect(source.scope({ tag: "p", line: 5, ordinal: 0 }, 1)!.source).toBe("\nTwo\n\nThree\n\nxFour");
+    expect(source.scope({ tag: "p", line: 7, ordinal: 0 })!.source).toBe("xFour");
+  });
+
+  it("finds the scope in the whole document after a join across a segment's bound", () => {
+    const { chain: source } = chain(paragraphs, cutAtFour);
+    // `Four` joined to `Three`: the blank line at the cut goes.
+    source.send({ offset: at - 2, length: 2, replacement: "" });
+    const scope = source.scope({ tag: "p", line: 5, ordinal: 0 }, 1)!;
+    expect(scope.source).toBe("\nTwo\n\nThreeFour\n\nFive");
+    expect(scope.offset).toBe(paragraphs.indexOf("\nTwo"));
+  });
+
+  it("counts text written at the end of the document in the last segment", () => {
+    const { chain: source } = chain(paragraphs, cutAtFour);
+    source.send({ offset: paragraphs.length, length: 0, replacement: "!" });
+    expect(source.scope({ tag: "p", line: 9, ordinal: 0 })!.source).toBe("\nFive!");
   });
 });
