@@ -622,6 +622,11 @@ names, and `completionWorkspace` republishes only when its value changes literal
   On iOS, PreviewKit also owns external browser opening; production scene observation
   must not open its informational external-link event a second time.
 
+- Export as PDF and Print share the [page planner](docs/decisions/2026-12-12-pdf-page-planning.md).
+  Only empty space can move across a page break. A line or atomic box starting at the
+  break belongs to the following page. The half-point tolerance for merging measured
+  spans never increases the capture height or raster area budget.
+
 ### 7.2 JS pipeline (preview-src)
 
 Two unified pipelines selected by `fileKind`:
