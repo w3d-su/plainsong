@@ -92,6 +92,17 @@ final class EditorCommandProxyReplacementTests: XCTestCase {
         XCTAssertEqual(editor.model.writerActivations, activations)
     }
 
+    func testDelayedClickRefusesAProjectedEditorBeforeWriterActivation() throws {
+        let editor = try makeEditor()
+        let activations = editor.model.writerActivations
+        XCTAssertTrue(editor.textView.setWYSIWYGZeroWidthFoldingEnabled(true))
+
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+
+        assertUntouched(editor)
+        XCTAssertEqual(editor.model.writerActivations, activations)
+    }
+
     /// Zhuyin composition: the editor refuses and its marked text stays intact.
     func testReplacementRefusesDuringComposition() throws {
         let end = (source as NSString).length
@@ -133,22 +144,58 @@ final class EditorCommandProxyReplacementTests: XCTestCase {
         assertUntouched(editor, selection: selection)
     }
 
+    func testRefusedNativeInsertionKeepsTheSelection() throws {
+        let selection = NSRange(location: 6, length: 3)
+        let editor = try makeEditor(selection: selection)
+        let refusing = RefusingTextDelegate()
+        editor.textView.textDelegate = refusing
+
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+
+        XCTAssertEqual(refusing.refusals, 1)
+        assertUntouched(editor, selection: selection)
+    }
+
     /// App rejected the publication and the editor restored its source: not reported as
     /// applied, so App falls back to its own replacement, and no undo step is left for it
     /// to follow (the single Replace contract).
     func testRejectedPublicationIsNotReportedAsAppliedAndLeavesNoUndoStep() throws {
-        let editor = try makeEditor()
+        let selection = NSRange(location: 6, length: 3)
+        let editor = try makeEditor(selection: selection)
         let undoManager = try XCTUnwrap(editor.textView.undoManager)
         editor.model.rejectsPublications = true
 
         XCTAssertFalse(editor.proxy.replace(request(in: editor)))
 
-        XCTAssertEqual(viewText(editor), source)
-        XCTAssertEqual(editor.model.source, source)
-        XCTAssertEqual(editor.model.revision, 0)
-        XCTAssertFalse(undoManager.canUndo)
+        assertUntouched(editor, selection: selection)
         XCTAssertFalse(undoManager.canRedo)
         XCTAssertTrue(undoManager.isUndoRegistrationEnabled)
+    }
+
+    func testRejectedLongerReplacementAtEndKeepsTheOriginalCaret() throws {
+        let selection = NSRange(location: 2, length: 0)
+        let editor = try makeEditor(selection: selection)
+        editor.model.rejectsPublications = true
+        let replacement = EditorTextReplacement(
+            bindingID: editor.model.bindingID,
+            revision: editor.model.revision,
+            range: NSRange(location: (source as NSString).length - 1, length: 1),
+            expected: "o",
+            replacement: "other"
+        )
+
+        XCTAssertFalse(editor.proxy.replace(replacement))
+        assertUntouched(editor, selection: selection)
+    }
+
+    func testUnconfirmedReplacementClampsSelectionToTheReconciledSource() throws {
+        let editor = try makeEditor(selection: NSRange(location: 6, length: 3))
+        editor.model.reconcilesPublication = { _ in "- [ ] on" }
+
+        XCTAssertFalse(editor.proxy.replace(request(in: editor)))
+
+        XCTAssertEqual(viewText(editor), "- [ ] on")
+        XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 6, length: 2))
     }
 
     /// After a rejected click, the next Undo reaches the typing before it.
@@ -159,9 +206,11 @@ final class EditorCommandProxyReplacementTests: XCTestCase {
         try typeKey("a", keyCode: 0, in: editor.textView)
         XCTAssertEqual(editor.model.source, source + "a")
         editor.model.rejectsPublications = true
+        let selection = editor.textView.selectedRange()
 
         XCTAssertFalse(editor.proxy.replace(request(in: editor)))
         XCTAssertEqual(viewText(editor), source + "a")
+        XCTAssertEqual(editor.textView.selectedRange(), selection)
 
         editor.model.rejectsPublications = false
         undoManager.undo()

@@ -23,42 +23,33 @@ extension MarkdownTextViewCoordinator {
             location: request.range.location,
             length: (request.replacement as NSString).length
         )
+        let previousSelection = textView.selectedRange()
         var preWriteRevision: Int?
         let opened = performPreflightedTextMutation(in: textView) {
             guard let snapshot = currentInstalledSourceSnapshot else { return }
             preWriteRevision = snapshot.revision
-            // A click is its own undo step, apart from any typing before or after it.
-            textView.breakUndoCoalescing()
-            // A rejected publication is restored inside the change notification, before
-            // STTextView registers the insert's undo group: without the guard that group
-            // stays as a no-op step, and App's fallback write would follow it. The native
-            // text equals this snapshot (checked above), so no copy of the view is needed.
-            EditorReplaceRejectedWriteUndo(
-                textView: textView,
-                coordinator: self,
+            insertAuthorizedReplacement(
+                request.replacement,
+                range: request.range,
                 preWriteSource: snapshot.source,
-                preWriteRevision: snapshot.revision
-            ).guarding {
-                EditingBehaviorsSupport.applyReplacement(
-                    request.replacement,
-                    replacementRange: request.range,
-                    newSelection: NSRange(location: NSMaxRange(written), length: 0),
-                    to: textView,
-                    editingGuard: editingBehaviorGuard
-                )
-            }
-            textView.breakUndoCoalescing()
+                preWriteRevision: snapshot.revision,
+                in: textView
+            )
         }
-        // Native insertion can be refused, and a rejected publication restores the old
-        // source: the outcome is what the view and App's snapshot show, not the call.
-        guard opened,
-              Self.storage(storage, holds: request.replacement, at: written),
-              let preWriteRevision,
-              let observed = currentInstalledSourceSnapshot
-        else {
+        guard opened, let preWriteRevision, installedDocument.installedBindingID == request.bindingID else {
             return false
         }
-        return observed.revision > preWriteRevision
+        // A rejected publication restores the source during insertText. Its proposed
+        // caret may now be past the end; only use it for a confirmed write.
+        guard let observed = currentInstalledSourceSnapshot,
+              observed.revision > preWriteRevision,
+              Self.storage(storage, holds: request.replacement, at: written)
+        else {
+            textView.textSelection = previousSelection.clamped(toLength: storage.length)
+            return false
+        }
+        textView.textSelection = NSRange(location: NSMaxRange(written), length: 0)
+        return true
     }
 
     /// The editor takes the edit only for the exact document and revision App read the
@@ -69,6 +60,7 @@ extension MarkdownTextViewCoordinator {
         in textView: STTextView
     ) -> Bool {
         guard textView.isEditable,
+              (textView as? MarkdownSTTextView)?.wysiwygZeroWidthContentStorageDelegate == nil,
               !textView.hasMarkedText(),
               !editingBehaviorGuard.isApplying,
               !hasPendingWriterLease,

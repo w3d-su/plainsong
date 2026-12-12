@@ -43,6 +43,35 @@ final class PreviewCheckboxEditorTests: XCTestCase {
         XCTAssertEqual(Self.text(in: editor.textView), source)
         XCTAssertFalse(session.isDirty)
         XCTAssertFalse(undoManager.canUndo)
+
+        XCTAssertTrue(undoManager.canRedo)
+        undoManager.redo()
+        XCTAssertEqual(session.text, "- [ ] one\n- [x] two")
+        XCTAssertEqual(Self.text(in: editor.textView), session.text)
+        XCTAssertTrue(session.isDirty)
+        XCTAssertFalse(undoManager.canRedo)
+    }
+
+    func testRefusalAfterASessionSwitchDoesNotApplyTheClickToEitherDocument() throws {
+        let original = DocumentSession(text: source, fileKind: .markdown)
+        let other = DocumentSession(text: "- [ ] uno\n- [ ] dos", fileKind: .markdown)
+        let appState = AppState(shownSession: original, shouldRestoreLastOpenedFile: false)
+        let editor = try mountEditor(for: original, in: appState)
+        editor.proxy.attach(
+            to: editor.textView,
+            fileKind: .markdown,
+            performCommand: { _ in },
+            performReplacement: { _ in
+                appState.setCurrentDocument(other)
+                return false
+            }
+        )
+
+        appState.setTaskCheckbox(line: 2, checked: true, version: 0, in: original, editor: editor.proxy)
+
+        XCTAssertTrue(appState.shownSession === other)
+        XCTAssertEqual(other.text, "- [ ] uno\n- [ ] dos")
+        XCTAssertEqual(original.text, source)
     }
 
     /// The preview already shows B while the editor still holds A (its switch to B is

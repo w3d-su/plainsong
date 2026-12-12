@@ -668,11 +668,12 @@ reinitializes Mermaid, clears both tables, and re-renders every visible diagram 
 the theme is baked into its SVG. Checkbox inputs remain enabled and clickable. A click
 reaches a mounted editor as a native one-character edit (`EditorCommandProxy.replace`),
 its own ⌘Z step once the editor has focus (the click leaves focus in the preview), with
-the caret after it; a rejected publication leaves no undo step. The editor takes it only
-with the clicked session's binding installed at the clicked revision, the expected
-character in place, and no marked text, pending writer lease or deferred document switch;
-otherwise App replaces the whole source text. A session fenced by an external reload or
-Keep Mine takes no click.
+the caret after it. A refused insertion or rejected publication preserves the selection
+and leaves no undo step. The editor takes it only with the clicked session's binding
+installed at the clicked revision, the expected character in place, and no WYSIWYG
+projection, marked text, pending writer lease or deferred document switch. Otherwise
+App replaces the whole source only if the clicked session is still shown at that revision.
+A session fenced by an external reload or Keep Mine takes no click.
 
 DOM update: render to HTML string → prepare Mermaid placeholders → `morphdom` patch
 against live DOM (retaining a changed diagram's prior SVG while pending) → resolve
