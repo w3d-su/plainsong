@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 
 private let epsilon: CGFloat = 0.5
+private let measurementTolerance: CGFloat = 0.001
 
 private extension [ExportPDFPagePlanner.Span] {
     func boundary(where matches: (Element) -> Bool) -> Int {
@@ -28,6 +29,11 @@ private extension [ExportPDFPagePlanner.Span] {
     }
 
     func intersects(_ bounds: Element) -> Bool {
+        // A rule thinner than the overlap tolerance can fill a whole short page.
+        if bounds.height <= epsilon {
+            let index = boundary { $0.maxY > bounds.minY }
+            return index < count && self[index].minY < bounds.maxY
+        }
         guard let first = firstBeyond(bounds.minY) else { return false }
         return first.minY < bounds.maxY - epsilon
     }
@@ -142,7 +148,7 @@ extension ExportPDFPagePlanner {
                     minY: max(0, spans.containing(run.minY)?.minY ?? run.minY),
                     maxY: min(end, spans.containing(run.maxY)?.maxY ?? run.maxY)
                 )
-            }.merged()
+            }.sorted { $0.minY < $1.minY }.merged()
             var windows: [Span] = []
             for (index, run) in runs.enumerated() {
                 let before = spans.boundary { $0.maxY > run.minY }
@@ -172,10 +178,10 @@ extension ExportPDFPagePlanner {
                     continue
                 }
                 let page = try nextPage(top: top, limit: limit)
-                guard page.rect.maxY > top + epsilon || page.rect.maxY == end else { throw .emptyDocument }
-                if !spans.intersects(Span(minY: page.rect.minY, maxY: page.rect.maxY)),
-                   let next = spans.firstBeyond(page.rect.maxY), next.minY > top
-                {
+                let occupied = spans.intersects(Span(minY: page.rect.minY, maxY: page.rect.maxY))
+                guard page.rect.maxY > top, occupied || page.rect.maxY > top + epsilon || page.rect.maxY == end
+                else { throw .emptyDocument }
+                if !occupied, let next = spans.firstBeyond(page.rect.maxY), next.minY > top {
                     top = next.minY
                     continue
                 }
@@ -206,7 +212,7 @@ extension ExportPDFPagePlanner {
         private func nextPage(top: CGFloat, limit: CGFloat) throws(ExportPDFCaptureError) -> Page {
             var width = captureWidth(for: baseline, contentWidth: contentWidth)
             while true {
-                let initial = try initialBounds(top: top, limit: limit, target: top + softBudget(width))
+                let initial = try initialBounds(top: top, limit: limit, width: width)
                 let bounds = assignGap(after: initial, limit: limit, width: width)
                 let measured = capture(bounds)
                 if measured > width {
@@ -221,9 +227,17 @@ extension ExportPDFPagePlanner {
         }
 
         private func initialBounds(
-            top: CGFloat, limit: CGFloat, target: CGFloat
+            top: CGFloat, limit: CGFloat, width: CGFloat
         ) throws(ExportPDFCaptureError) -> Span {
-            guard target < limit else { return Span(minY: top, maxY: limit) }
+            let target = top + softBudget(width)
+            // paginate stops within epsilon of the end. Only the paper aspect has slack.
+            if target >= limit - epsilon {
+                if limit <= top + hardBudget(width) { return Span(minY: top, maxY: limit) }
+                // With no rows to break at, share a real overflow across two usable pages.
+                if spans.isEmpty, limit - target > measurementTolerance {
+                    return Span(minY: top, maxY: min(target, top + (limit - top) / 2))
+                }
+            }
             let bounds = Span(minY: top, maxY: target)
             let index = spans.boundary { $0.maxY > target }
             guard let next = spans[index...].first, next.minY < limit - epsilon else { return bounds }
@@ -253,14 +267,14 @@ extension ExportPDFPagePlanner {
             if next.maxY - bounds.maxY <= nextHard { return bounds }
             let need = next.maxY - nextHard
             let hard = hardBudget(width)
-            if need <= top + hard { return Span(minY: top, maxY: need) }
+            if need <= top + hard { return Span(minY: top, maxY: min(limit, need)) }
             let boundary = spans.boundary { $0.minY >= bounds.maxY - epsilon }
             if let start = spans[..<boundary].last?.minY, start > top + epsilon, need <= start + hard,
                spans.intersects(Span(minY: top, maxY: start))
             {
                 return Span(minY: top, maxY: start)
             }
-            return Span(minY: top, maxY: min(next.minY, top + hard))
+            return Span(minY: top, maxY: min(limit, next.minY, top + hard))
         }
 
         private func fitHardBudget(_ bounds: Span) throws(ExportPDFCaptureError) -> Page {
@@ -276,7 +290,7 @@ extension ExportPDFPagePlanner {
                 }
             }
             if first.minY > bounds.minY + epsilon { consider(Span(minY: first.minY, maxY: bounds.maxY)) }
-            consider(Span(minY: max(bounds.minY, first.minY), maxY: first.maxY))
+            consider(Span(minY: max(bounds.minY, first.minY), maxY: min(first.maxY, bounds.maxY)))
             for span in spans[start...] {
                 if span.minY >= bounds.maxY - epsilon { break }
                 consider(Span(minY: bounds.minY, maxY: span.minY))
@@ -287,13 +301,16 @@ extension ExportPDFPagePlanner {
         }
 
         private func finishTail(_ pages: inout [Page], last: Span, end: CGFloat) throws(ExportPDFCaptureError) {
-            if let previous = pages.last, previous.rect.minY < last.maxY - epsilon {
+            if let previous = pages.last, previous.rect.minY < last.maxY {
                 let extended = Span(minY: previous.rect.minY, maxY: end)
                 let width = capture(extended)
-                if extended.height <= softBudget(width) {
+                let shortTail = last.maxY >= end - epsilon
+                if extended.height <= hardBudget(width), shortTail || extended.height <= softBudget(width) + epsilon {
                     pages[pages.count - 1] = page(extended, width: width)
                     return
                 }
+                // DOM rounding alone must not relocate a row already at the capture cap.
+                if shortTail { return }
                 while let final = pages.last, final.rect.maxY > last.minY {
                     pages.removeLast()
                     let prefix = Span(minY: final.rect.minY, maxY: last.minY)
@@ -312,7 +329,7 @@ extension ExportPDFPagePlanner {
             }
             let hard = hardBudget(capture(Span(minY: last.maxY, maxY: end)))
             var top = last.maxY
-            while top < end {
+            while top < end - epsilon {
                 let tail = Span(minY: top, maxY: min(end, top + hard))
                 guard tail.maxY > top else { throw .geometryUnstable }
                 pages.append(page(tail, width: capture(tail)))

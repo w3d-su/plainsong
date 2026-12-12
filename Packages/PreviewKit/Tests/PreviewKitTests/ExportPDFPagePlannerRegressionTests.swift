@@ -5,6 +5,105 @@ import XCTest
 final class ExportPDFPagePlannerRegressionTests: XCTestCase {
     private typealias Planner = ExportPDFPagePlanner
 
+    func testPrintAbsorbsFractionalRemainderAtPaperHeight() throws {
+        for end: CGFloat in [1032.2, 1032.5] {
+            let size = CGSize(width: 800, height: end)
+            let rows = [Planner.Span(minY: 0, maxY: 900), Planner.Span(minY: 1031.8, maxY: end)]
+            for spans in [rows, []] {
+                let painted = spans.isEmpty ? nil : end
+                let plan = try Planner.plan(
+                    contentSize: size, baselineWidth: 800, unsplittable: spans,
+                    widthExtents: [], targetAspect: 1.29, paintedBottom: painted
+                )
+                XCTAssertEqual(plan.pages.map(\.rect.maxY), [end])
+                ExportPDFPagePlannerTests.assertPlanInvariants(
+                    plan, contentSize: size, baselineWidth: 800, unsplittable: spans,
+                    aspect: 1.29, paintedBottom: painted
+                )
+            }
+        }
+    }
+
+    func testPaintedRoundingDoesNotCreateAPageOrMoveTheLastRow() throws {
+        let pdf = try Planner.plan(
+            contentSize: CGSize(width: 800, height: 14400.0001), baselineWidth: 800,
+            unsplittable: [.init(minY: 0, maxY: 14400)], widthExtents: [], paintedBottom: 14400.0001
+        )
+        XCTAssertEqual(pdf.pages.map(\.rect.maxY), [14400])
+        let printPlan = try Planner.plan(
+            contentSize: CGSize(width: 800, height: 1032.0001), baselineWidth: 800,
+            unsplittable: [.init(minY: 0, maxY: 1000), .init(minY: 1000, maxY: 1032)],
+            widthExtents: [], targetAspect: 1.29, paintedBottom: 1032.0001
+        )
+        XCTAssertEqual(printPlan.pages.map(\.rect.maxY), [1032.0001])
+    }
+
+    func testPaintedTailRoundingAfterAFullTailPage() throws {
+        let plan = try Planner.plan(
+            contentSize: CGSize(width: 800, height: 28800.0001), baselineWidth: 800,
+            unsplittable: [.init(minY: 0, maxY: 14400)], widthExtents: [], paintedBottom: 28800.0001
+        )
+        XCTAssertEqual(plan.pages.map(\.rect.maxY), [14400, 28800])
+    }
+
+    func testPDFKeepsFractionalEndWithinHardLimit() throws {
+        let size = CGSize(width: 800, height: 14400.25)
+        let rows = [Planner.Span(minY: 0, maxY: 14000), Planner.Span(minY: 14000, maxY: size.height)]
+        for spans in [rows, []] {
+            let plan = try Planner.plan(
+                contentSize: size, baselineWidth: 800, unsplittable: spans, widthExtents: []
+            )
+            ExportPDFPagePlannerTests.assertPlanInvariants(
+                plan, contentSize: size, baselineWidth: 800, unsplittable: spans
+            )
+            XCTAssertTrue(plan.pages.allSatisfy { $0.rect.height > 0.5 && $0.rect.height <= Planner.maximumSide })
+        }
+    }
+
+    func testHardBudgetFallbackClipsRowToDocumentEnd() throws {
+        let plan = try Planner.plan(
+            contentSize: CGSize(width: 320_000, height: 2700), baselineWidth: 800,
+            unsplittable: [.init(minY: 1000, maxY: 3000)],
+            widthExtents: [.init(minY: 0, maxY: 1000, maxX: 320_000)], targetAspect: 1.29
+        )
+        XCTAssertEqual(plan.pages.map(\.rect.maxY), [2700])
+    }
+
+    func testGapSplitAndFallbackStopAtTheWideRun() throws {
+        for limit: CGFloat in [1000, 14399.875] {
+            let row = Planner.Span(minY: limit + 0.25, maxY: limit + 14400.25)
+            let plan = try Planner.plan(
+                contentSize: CGSize(width: 1200, height: row.maxY), baselineWidth: 800,
+                unsplittable: [.init(minY: 0, maxY: 100), row],
+                widthExtents: [.init(minY: limit, maxY: row.maxY, maxX: 1200)], targetAspect: 1
+            )
+            XCTAssertEqual(plan.pages.first?.rect.maxY, limit)
+            XCTAssertEqual(plan.pages.last?.rect.minY, row.minY)
+        }
+    }
+
+    func testSnappingCanReverseWideRunStarts() throws {
+        let plan = try Planner.plan(
+            contentSize: CGSize(width: 1200, height: 1100), baselineWidth: 800,
+            unsplittable: [.init(minY: 0, maxY: 900), .init(minY: 1000, maxY: 1100)],
+            widthExtents: [
+                .init(minY: 1000.2, maxY: 1000.4, maxX: 1200),
+                .init(minY: 1000.6, maxY: 1050, maxX: 1200),
+            ], targetAspect: 1.29
+        )
+        XCTAssertEqual(plan.pages.map(\.rect.maxY), [1000, 1100])
+    }
+
+    func testThinOpeningRuleOnAShortPaperAspectStillMakesProgress() throws {
+        let plan = try Planner.plan(
+            contentSize: CGSize(width: 10, height: 3), baselineWidth: 10,
+            unsplittable: [.init(minY: 0, maxY: 0.25), .init(minY: 1, maxY: 3)],
+            widthExtents: [], targetAspect: 0.02
+        )
+        XCTAssertEqual(plan.pages.first?.rect.minY, 0)
+        XCTAssertEqual(plan.pages.last?.rect.maxY, 3)
+    }
+
     func testGapOwnershipCannotReachAcrossTheRowAtTheBreak() throws {
         let spans = [
             Planner.Span(minY: 0, maxY: 100),

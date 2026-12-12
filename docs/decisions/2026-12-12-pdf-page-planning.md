@@ -23,7 +23,8 @@ fresh. A font load or a different paper size can change the answer.
   additional `CGFloat` per extent. Many simultaneous overlaps still cost work
   proportional to the number of matching rectangles.
 - Merge touching wide extents before snapping their edges out of occupied spans.
-  After snapping, use the half-point overlap rule. Consecutive runs share at
+  Snapping can reverse nearby starts. Sort again before applying the half-point
+  overlap rule. Consecutive runs share at
   most one whitespace window. Generate windows in order and advance through
   them once as page tops move down the document.
 
@@ -47,6 +48,11 @@ one could split the row when the later one needed most of the next page.
 For a genuine gap, keep D4's order of preference for assigning it above, below,
 splitting, backing off and finally skipping whitespace. Truncate the preceding
 page at the exact start of a relocated final row to avoid repeating ink.
+
+The paper aspect can absorb the last half point of a page within its hard
+budget. A fractional painted edge at the capture cap cannot create a separate
+strip or move the last row. For a span-free document with a real overflow
+above the cap, split the remaining height evenly to avoid a sliver page.
 
 These changes cover the native planning step. WebKit still measures the DOM
 and captures each page, and the joiner still verifies page counts. The
