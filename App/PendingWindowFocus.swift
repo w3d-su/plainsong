@@ -37,14 +37,30 @@ final class PendingWindowFocus {
         deadline = nil
     }
 
+    func cancel(ifTarget target: NSWindow?) {
+        if window === target { cancel() }
+    }
+
     var pendingWindow: NSWindow? {
         guard let deadline, ContinuousClock.now < deadline else { return nil }
         return window
     }
 
     private func applyIfPending() {
-        let target = pendingWindow
+        guard let target = pendingWindow, target.attachedSheet == nil else {
+            cancel()
+            return
+        }
+        bringForward(target)
+    }
+
+    func bringForward(_ host: NSWindow) {
         cancel()
-        target?.makeKeyAndOrderFront(nil)
+        let router = KeyWindowRouter.shared
+        guard let facade = router.facade(for: host), !router.isClosing(facade) else { return }
+        if host.isMiniaturized {
+            host.deminiaturize(nil)
+        }
+        host.makeKeyAndOrderFront(nil)
     }
 }

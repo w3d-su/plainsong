@@ -70,6 +70,73 @@ final class WindowExternalEventSceneAppTests: WindowExternalEventSceneTestCase {
         try await waitUntilClosed(event.facade, "the unused event window closes")
     }
 
+    func testOpeningAShownMissingFileFocusesItsWindow() throws {
+        attachLaunchScene()
+        let file = try write("gone.md", "original")
+        try primary.open(url: file, rememberAsLastOpened: false, preserveWorkspace: false)
+        try FileManager.default.removeItem(at: file)
+        let other = try openNewWindow()
+
+        other.routeOpen(file)
+
+        XCTAssertTrue(KeyWindowRouter.shared.focusedWindowState === primary.windowState)
+        XCTAssertNil(other.presentedError)
+        XCTAssertTrue(other.isEmptyWorkspaceWindow)
+    }
+
+    func testStandaloneActivationChecksTheIdentityOfTheRead() throws {
+        attachLaunchScene()
+        let file = try write("original.md", "original")
+        let link = directory.appendingPathComponent("alias.md")
+        try FileManager.default.linkItem(at: file, to: link)
+        try primary.activateFileSession(url: file)
+        let other = try openNewWindow()
+
+        XCTAssertThrowsError(try other.activateFileSession(url: link)) { error in
+            XCTAssertTrue(error is DocumentShownInAnotherWindow)
+        }
+        XCTAssertTrue(other.isEmptyWorkspaceWindow)
+    }
+
+    func testAnUnreadableDocumentDoesNotAttachItsRootToTheEmptyWindow() async throws {
+        attachLaunchScene()
+        let root = try makeRoot("blog", files: ["a.md": "alpha"])
+        try await openRoot(root, in: primary)
+        let file = root.appendingPathComponent("bad.md")
+        try Data([0xFF]).write(to: file)
+        let other = try openNewWindow()
+        let before = other.workspaceRootContext
+
+        other.routeOpen(file)
+
+        XCTAssertEqual(other.presentedError?.title, "Could Not Open File")
+        XCTAssertTrue(other.isEmptyWorkspaceWindow)
+        XCTAssertTrue(other.workspaceRootContext === before)
+        XCTAssertEqual(primary.workspaceRootContext.facades.count, 1)
+    }
+
+    func testParentAliasesOpenAnchoredInTheExistingRoot() async throws {
+        attachLaunchScene()
+        let root = try makeRoot("Café", files: ["a.md": "a", "b.md": "b", "c.md": "c", "d.md": "d"])
+        try await openRoot(root, in: primary)
+        primary.openWorkspaceFile(root.appendingPathComponent("a.md"))
+        let link = directory.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+        var aliases = [link.appendingPathComponent("b.md"), directory.appendingPathComponent("Cafe\u{301}/c.md")]
+        if try root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+            .volumeSupportsCaseSensitiveNames == false
+        {
+            aliases.append(directory.appendingPathComponent("CAFÉ/d.md"))
+        }
+        for alias in aliases {
+            let other = try openNewWindow()
+            other.routeOpen(alias)
+            XCTAssertTrue(other.workspaceRootContext === primary.workspaceRootContext, alias.path)
+            XCTAssertNotNil(other.anchoredSessionFileBinding(for: other.shownSession), alias.path)
+            XCTAssertEqual(other.shownSession.fileURL?.lastPathComponent, alias.lastPathComponent)
+        }
+    }
+
     /// Trace S4: a folder beside a window that shows a document.
     func testAFolderOpensInTheEventSceneBesideABusyWindow() async throws {
         attachLaunchScene()

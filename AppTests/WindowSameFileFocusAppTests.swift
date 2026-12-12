@@ -4,6 +4,17 @@ import MarkdownCore
 import WorkspaceKit
 import XCTest
 
+private final class MinimizedWindow: NSWindow {
+    private var minimized = true
+    override var isMiniaturized: Bool {
+        minimized
+    }
+
+    override func deminiaturize(_: Any?) {
+        minimized = false
+    }
+}
+
 /// WD1 (`docs/window-state-gates.md` §4.1, W4 bullets 1–2): a request that would make a file
 /// current in window 2 while window 1 shows it brings window 1 forward. Window 2 keeps its
 /// document, gets no error, and installs nothing for the file.
@@ -175,6 +186,54 @@ final class WindowSameFileFocusAppTests: SharedRootAppTestCase {
         XCTAssertFalse(firstWindow.isVisible, "nothing moves until the app activates")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         XCTAssertTrue(firstWindow.isVisible, "activation brought window 1 forward")
+        XCTAssertNil(PendingWindowFocus.shared.pendingWindow)
+    }
+
+    func testFocusRestoresMinimizedWindowsImmediatelyOrAtActivation() {
+        for active in [true, false] {
+            let window = MinimizedWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 200, height: 120),
+                styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false
+            )
+            windows.append(window)
+            KeyWindowRouter.shared.attach(window, to: primary)
+            KeyWindowRouter.shared.testingAppIsActive = active
+            XCTAssertTrue(KeyWindowRouter.shared.focusIfPossible(primary.windowState))
+            if !active {
+                XCTAssertTrue(window.isMiniaturized)
+                NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            }
+            XCTAssertFalse(window.isMiniaturized)
+            XCTAssertTrue(window.isVisible)
+        }
+    }
+
+    func testApprovalAndUncheckedCloseCancelOnlyTheirOwnPendingFocus() {
+        let router = KeyWindowRouter.shared
+        router.testingAppIsActive = false
+        router.focus(primary.windowState)
+        router.noteCloseApproved(second)
+        XCTAssertTrue(PendingWindowFocus.shared.pendingWindow === firstWindow)
+        firstWindow.close()
+        XCTAssertNil(PendingWindowFocus.shared.pendingWindow)
+        PendingWindowFocus.shared.request(secondWindow)
+        router.noteCloseApproved(second)
+        XCTAssertNil(PendingWindowFocus.shared.pendingWindow)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        XCTAssertFalse(firstWindow.isVisible)
+        XCTAssertFalse(secondWindow.isVisible)
+    }
+
+    func testActivationIgnoresAReplacedWindow() {
+        let router = KeyWindowRouter.shared
+        router.testingAppIsActive = false
+        router.focus(primary.windowState)
+        XCTAssertTrue(PendingWindowFocus.shared.pendingWindow === firstWindow)
+        router.attach(makeWindow(), to: primary)
+
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+
+        XCTAssertFalse(firstWindow.isVisible)
         XCTAssertNil(PendingWindowFocus.shared.pendingWindow)
     }
 

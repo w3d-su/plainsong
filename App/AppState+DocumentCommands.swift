@@ -27,7 +27,7 @@ extension AppState {
         else {
             return
         }
-        guard shouldRestoreLastOpenedFile, shownSession.fileURL == nil else {
+        guard shouldRestoreLastOpenedFile, workspaceRootURL == nil, shownSession.fileURL == nil else {
             return
         }
         do {

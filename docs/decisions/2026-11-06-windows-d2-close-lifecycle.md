@@ -19,15 +19,14 @@ window open:
    state its prompt is rebuilt from (a change on disk). The LRU cannot drop it while it is
    dirty, because eviction saves first and that save is refused. Otherwise the close is
    refused. An untitled document has no URL, so it can never be warm and always refuses. A
-   document whose file is missing refuses too: every way back to a closed document (Open,
-   the sidebar, Search, the refusal's Show) reads its file first, so it could never be shown
-   again, and its unsaved text would fail every trim and block Quit. The refusal names the
+   document whose file is missing refuses too: ordinary opens need the file, and a
+   standalone document has no last-root refusal to bring it back. The refusal names the
    missing file, and the window keeps its banner, whose Save Copy and Close resolve it.
 4. The last window on a root runs D1b's release, which preflights, saves, and may refuse.
    Any other window leaves the shared root and releases its own documents from outside it
    (D1c), which may refuse too. The refusal names the document that blocks it. When no
-   window shows that document (a conflict WD8 kept warm when another window on the root
-   closed), the refusal's Show opens it in this window so the user can resolve it. Keeping
+   window shows that document, Show adopts its warm session and restores its prompts. This
+   works even when a missing file or quarantine prevents ordinary activation. Keeping
    such a document past the last release is left for later.
 
 `willClose` then finishes the close and cannot fail. It first leaves the registry

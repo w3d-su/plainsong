@@ -15,21 +15,19 @@ extension AppState {
     func routeOpen(_ url: URL, eventScene: ExternalEventScene? = nil) {
         do {
             try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
+            // A shown document remains reachable even if its file disappeared.
+            if let owner = windowShowingFile(at: url) {
+                focusWindowShowingDocument(DocumentShownInAnotherWindow(
+                    fileURL: url,
+                    target: RegisteredWindowState(window: owner)
+                ))
+                return
+            }
             let isDirectory = try SecurityScopedAccess.withAccess(to: url) {
                 try Self.isDirectory(url)
             }
-            if !isDirectory {
-                guard FileKind(url: url) != nil else {
-                    throw AppStateError.unsupportedFile(url)
-                }
-                // WD1, across every window including this one.
-                if let owner = windowShowingFile(at: url) {
-                    focusWindowShowingDocument(DocumentShownInAnotherWindow(
-                        fileURL: url,
-                        target: RegisteredWindowState(window: owner)
-                    ))
-                    return
-                }
+            if !isDirectory, FileKind(url: url) == nil {
+                throw AppStateError.unsupportedFile(url)
             }
             guard !isEmptyWorkspaceWindow,
                   WorkspaceWindowRequests.shared.canOpenNewWindow(for: registry)
@@ -87,18 +85,15 @@ extension AppState {
         let isDirectory = try SecurityScopedAccess.withAccess(to: url) {
             try Self.isDirectory(url)
         }
-        guard !isDirectory, let context = openWorkspaceRoot(containing: url),
-              let authority = context.registrationAuthority
+        guard !isDirectory, let (context, location) = openWorkspaceRoot(containing: url)
         else {
             try open(url: url, rememberAsLastOpened: true, preserveWorkspace: false)
             return
         }
         try refuseWindowFileOpenIfNeeded()
-        let location = try authority.canonicalizedLocation(forFileURL: url)
-        if workspaceRootContext !== context || workspaceRootURL == nil {
-            try openWorkspace(url: authority.originalRootURL, rememberAsLastOpened: false)
-        }
-        try activateAnchoredFileSession(at: location)
+        let activation = try prepareAnchoredFileSessionActivation(at: location)
+        try attachSharedWorkspace(context, url: location.rootAuthority.canonicalRootURL)
+        commitAnchoredFileSessionActivation(activation)
         synchronizeWorkspaceTreeSelection(for: shownSession)
         rememberLastOpenedFile(url)
         rememberRecentItem(url)
@@ -128,13 +123,20 @@ extension AppState {
         }
     }
 
-    /// The live root context, open in some window, whose root contains `url`.
-    func openWorkspaceRoot(containing url: URL) -> WorkspaceRootContext? {
-        registry.activeWorkspaceRoots.first { context in
-            guard !context.facades.isEmpty, let authority = context.registrationAuthority else {
-                return false
-            }
-            return (try? authority.canonicalizedLocation(forFileURL: url)) != nil
+    /// Resolve aliases of the parent before matching the root's literal spelling.
+    /// Only the retained root authority can admit the file and supply its location.
+    private func openWorkspaceRoot(
+        containing url: URL
+    ) -> (WorkspaceRootContext, WorkspaceFileSystemLocation)? {
+        let roots = registry.activeWorkspaceRoots
+        guard !roots.isEmpty else { return nil }
+        let candidate = (try? WorkspaceFileSystemLocation(fileURL: url).fileURL) ?? url
+        for context in roots where !context.facades.isEmpty {
+            guard let authority = context.registrationAuthority,
+                  let location = try? authority.canonicalizedLocation(forFileURL: candidate)
+            else { continue }
+            return (context, location)
         }
+        return nil
     }
 }

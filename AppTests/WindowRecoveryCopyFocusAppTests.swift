@@ -34,6 +34,82 @@ final class WindowRecoveryCopyFocusAppTests: SharedRootAppTestCase {
         try await assertTextRecoveryAction(.keepEditorCopy)
     }
 
+    func testClosingAndReclaimingTheWindowRestoresTheTextRecoveryAction() {
+        let session = DocumentSession(text: "draft", url: directory.appendingPathComponent("draft.md"))
+        let id = registerTextRecovery(for: session)
+        primary.setCurrentDocument(session)
+        XCTAssertNil(second.workspaceMutationReconciliationPrompt)
+
+        windows[0].performClose(nil)
+
+        XCTAssertFalse(KeyWindowRouter.shared.hasAttachedWindow(primary))
+        XCTAssertEqual(second.workspaceMutationReconciliationPrompt?.recoveryID, id)
+        second.workspaceMutationReconciliationPrompt = nil
+        XCTAssertNotNil(KeyWindowRouter.shared.claimOwner(primary))
+        XCTAssertEqual(primary.workspaceMutationReconciliationPrompt?.recoveryID, id)
+        primary.performWorkspaceMutationRecoverySecondaryAction()
+        XCTAssertTrue(primary.shownSession === session)
+    }
+
+    func testCloseRefusalShowsMissingWarmDocumentWithoutReopeningIt() async throws {
+        let session = try await backgroundDocument()
+        let url = try XCTUnwrap(session.fileURL)
+        try FileManager.default.removeItem(at: url)
+        primary.markSessionDetachedFromMissingFile(session, url: url)
+
+        try showCloseBlocker(session)
+
+        XCTAssertEqual(primary.missingFilePrompt?.fileURL, url)
+        XCTAssertEqual(session.text, "beta text")
+    }
+
+    func testCloseRefusalShowsQuarantinedWarmDocument() async throws {
+        let session = try await backgroundDocument()
+        primary.indeterminateWorkspaceMutationSessions.insert(ObjectIdentifier(session))
+
+        try showCloseBlocker(session)
+    }
+
+    func testCloseRefusalRestoresWarmWriteReconciliation() async throws {
+        let session = try await backgroundDocument()
+        let identity = ObjectIdentifier(session)
+        let location = try XCTUnwrap(primary.anchoredSessionFileBinding(for: session)?.location)
+        primary.indeterminateSessionWrites[identity] = WorkspaceIndeterminateFileWrite(
+            reason: .durabilityFailed, preparedMetadata: nil, recoveryArtifact: .none
+        )
+        primary.indeterminateSessionWriteContexts[identity] = IndeterminateSessionWriteContext(
+            location: location, preparedSHA256Digest: "abcd"
+        )
+
+        try showCloseBlocker(session)
+
+        XCTAssertEqual(primary.externalChangePrompt?.fileURL, location.fileURL)
+        XCTAssertNotNil(primary.indeterminateSessionWrites[identity])
+    }
+
+    private func backgroundDocument() async throws -> DocumentSession {
+        let root = try makeRoot("blog")
+        try await open(primary, root: root)
+        primary.workspaceWatcher?.stop()
+        primary.openWorkspaceFile(root.appendingPathComponent("b.md"))
+        let session = primary.shownSession
+        XCTAssertEqual(session.fileURL?.lastPathComponent, "b.md")
+        primary.openWorkspaceFile(root.appendingPathComponent("a.md"))
+        XCTAssertFalse(primary.shownSession === session)
+        return session
+    }
+
+    private func showCloseBlocker(_ session: DocumentSession) throws {
+        windows[0].performClose(nil)
+        let refusal = try XCTUnwrap(primary.presentedError)
+        XCTAssertEqual(refusal.title, "Could Not Close Window")
+        let show = try XCTUnwrap(refusal.showWindow)
+        primary.dismissError()
+        show()
+        XCTAssertTrue(primary.shownSession === session)
+        XCTAssertNil(primary.presentedError)
+    }
+
     private func assertTextRecoveryAction(_ action: WorkspaceMutationRecoverySecondaryAction) async throws {
         _ = try await showSharedA()
         let before = second.shownSession

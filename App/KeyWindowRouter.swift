@@ -269,8 +269,7 @@ final class KeyWindowRouter: ObservableObject {
             PendingWindowFocus.shared.request(host)
             return
         }
-        PendingWindowFocus.shared.cancel()
-        host.makeKeyAndOrderFront(nil)
+        PendingWindowFocus.shared.bringForward(host)
     }
 
     /// WD1 focus: only a window that is attached, not closing, and not presenting a sheet can
@@ -291,6 +290,7 @@ final class KeyWindowRouter: ObservableObject {
     /// here until `closeFacade` runs.
     func noteCloseApproved(_ facade: AppState) {
         closingFacades.insert(ObjectIdentifier(facade))
+        PendingWindowFocus.shared.cancel(ifTarget: windowsByFacade[ObjectIdentifier(facade)]?.window)
     }
 
     func isClosing(_ facade: AppState) -> Bool {
@@ -333,6 +333,7 @@ final class KeyWindowRouter: ObservableObject {
     func closeFacade(_ facade: AppState) {
         let identifier = ObjectIdentifier(facade)
         guard isTracked(facade) || windowsByFacade[identifier] != nil else { return }
+        PendingWindowFocus.shared.cancel(ifTarget: windowsByFacade[identifier]?.window)
         if isHome(facade) {
             // The shared foreground timer captured this façade. Give its document the
             // per-session background task before the home role moves.

@@ -365,7 +365,8 @@ revision.
 - One file is shown by at most one window (WD1). Any request that would make a file
   current in a window while another window shows it (Open…, Open Recent, Finder, the
   Dock, a sidebar click, the jump bar, a preview link, a search result, New File's save
-  panel) brings that window forward and changes nothing else. Hard links and case or
+  panel) restores that window if minimized and brings it forward, even when its file has
+  since disappeared. A pending focus is canceled on close. Hard links and case or
   normalization aliases are the same file. A window that is closing or has a sheet cannot
   come forward, so the request refuses instead. A background reload never moves focus.
 - The Open rule (`docs/window-state-gates.md` §5.2): File › Open…, Open Recent, the
@@ -374,7 +375,8 @@ revision.
   workspace window by z-order. An empty window (no document, no root) takes the open;
   otherwise a new window does (WD7). A folder that overlaps only this window's own root
   opens here instead. A root that some window has open is shared (WD2), and a single
-  file inside it opens as that root's document in the chosen window. If the open fails in
+  file inside it (including through a parent alias) opens as that root's document in the
+  chosen window. The file is read and validated before the window joins the root. If the open fails in
   a new window, that window closes and the error appears where the request came from; a
   new window that never appears is reported there too. The window that opens New File's
   chosen file empties it, after every refusal; until then its bytes stay. File › New Window
@@ -388,7 +390,8 @@ revision.
   authority, and prompt state (a warm conflicted session whose file is not missing, or a
   text-recovery copy); otherwise the close is refused. The last window on a root releases
   it (D1b) and may refuse; when the blocking document is in no window, the refusal's Show
-  opens it there. Then the window releases its editor installations and writer,
+  displays the retained session without reopening its file. Closing or reclaiming a window
+  refreshes the shared recovery prompt. The closing window releases its editor installations and writer,
   leaves every inventory (so the LRU counts its document again), cancels its search,
   completion, and Find work, and invalidates its preview. Every closed window keeps no
   document, the app-owned one included, so the next scene on it is empty. Closing the last
@@ -401,7 +404,8 @@ revision.
   no blank window is left; a late File › New Window stays. Finder, the Dock, and `open -a`
   arrive in a scene SwiftUI makes for each event, because close interception wraps window
   delegates: that scene is the open's new window, or closes as it appears when another
-  window takes the open.
+  window takes the open. An expired open or unused event scene releases only its own
+  unattached owner claim, so a retry can reclaim the owner.
 - Tabs: native window tabs (`NSWindow.tabbingMode`) deferred; Phase 1 uses sidebar
   selection to switch the single editor pane (like Typora). Files selections defer out of
   the native List update, read and verify the file off the main actor, and commit only the

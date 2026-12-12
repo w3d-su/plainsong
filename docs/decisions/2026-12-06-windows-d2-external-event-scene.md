@@ -39,7 +39,9 @@ z-order, with the home window as fallback, applies WD1 and then WD7.
   requested.
 - If the open lands anywhere else (an empty frontmost window, WD1 focus, a refusal), the scene
   is marked. Its window closes as it attaches while it is still empty, without asking
-  `windowShouldClose`. A mark has no deadline. (`closeWhenAttached`)
+  `windowShouldClose`. A sibling mark has no deadline. An unattached owner scene releases
+  its claim after three seconds, as an expired WD7 open does; a late window closes as a
+  retired scene. Neither timeout may release a newer claim. (`closeWhenAttached`)
 - If the event's scene is the only workspace window (launch, or every window closed), it takes
   the open itself.
 - A scene that already took a New Window or WD7 request keeps it. It is neither adopted nor

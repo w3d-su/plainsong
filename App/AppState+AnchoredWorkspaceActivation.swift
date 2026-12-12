@@ -194,20 +194,27 @@ extension AppState {
         at location: WorkspaceFileSystemLocation,
         expecting expectedIdentity: WorkspaceFileSystemIdentity? = nil
     ) throws {
+        let activation = try prepareAnchoredFileSessionActivation(at: location, expecting: expectedIdentity)
+        commitAnchoredFileSessionActivation(activation)
+    }
+
+    func prepareAnchoredFileSessionActivation(
+        at location: WorkspaceFileSystemLocation,
+        expecting expectedIdentity: WorkspaceFileSystemIdentity? = nil
+    ) throws -> PreparedAnchoredFileSessionActivation {
         let preparedRead = try prepareEditorImageAssetDocumentRead(
             fileStore: fileStore,
             at: location,
             expecting: expectedIdentity
         )
         let result = preparedRead.result
-        let activation = try prepareAnchoredFileSessionActivation(
+        return try prepareAnchoredFileSessionActivation(
             file: result.file,
             at: location,
             metadata: result.metadata,
             sha256Digest: result.sha256Digest,
             preparedImageAssetAuthority: preparedRead.preparedAuthority
         )
-        commitAnchoredFileSessionActivation(activation)
     }
 
     func proveSelectedRootStillNamesCapture(

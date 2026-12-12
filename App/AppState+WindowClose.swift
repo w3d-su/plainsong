@@ -58,6 +58,7 @@ extension AppState {
         clearWindowPrompts()
         releaseUnreferencedSessionOwnership(for: previous)
         reconcileSessionPolicyAfterEditorLeaseChange()
+        refreshWorkspaceMutationReconciliationPrompt()
         WindowPreviewControllers.invalidate(for: windowState)
     }
 
@@ -67,6 +68,7 @@ extension AppState {
         clearWindowPrompts()
         WindowOpenAdmission.set(windowState, admits: true)
         registry.register(windowState)
+        refreshWorkspaceMutationReconciliationPrompt()
     }
 
     private func clearWindowPrompts() {
@@ -95,8 +97,15 @@ extension AppState {
         else {
             return
         }
-        presentedError?.showWindow = { [weak self] in
-            self?.openWorkspaceFile(blockingURL)
+        // A normal open needs a readable, reusable file. A missing or quarantined
+        // document can only be shown from its retained session.
+        presentedError?.showWindow = { [weak self, weak blocking, weak root = workspaceRootContext] in
+            guard let self, let blocking, workspaceRootContext === root, workspaceRootURL != nil,
+                  registry.isWarmSession(blocking, at: blockingURL),
+                  !focusOtherWindowShowing(blocking)
+            else { return }
+            setCurrentDocument(blocking)
+            handleSessionAccess(url: blockingURL, isDirty: blocking.isDirty)
         }
     }
 
@@ -106,9 +115,8 @@ extension AppState {
     /// change on disk or a recovery record). The LRU cannot drop it while it stays dirty,
     /// because eviction saves first and that save is refused.
     ///
-    /// A missing file is not proof: every way back to a document (Open, the sidebar, Search,
-    /// the refusal's Show) reads its file first, so a closed detached document could never be
-    /// shown again, and its unsaved text would block every trim and Quit.
+    /// A missing file is not proof: ordinary opens read it first, and a standalone
+    /// document has no root whose close refusal could bring it back.
     func hasCloseRetentionProof(for session: DocumentSession) -> Bool {
         let sessionIdentity = ObjectIdentifier(session)
         if workspaceMutationTextRecoveryContexts[sessionIdentity] != nil,

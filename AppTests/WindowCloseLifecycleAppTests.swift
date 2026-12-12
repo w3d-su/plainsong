@@ -211,9 +211,8 @@ final class WindowCloseLifecycleAppTests: SharedRootAppTestCase {
         XCTAssertEqual(second.presentedError?.title, "Could Not Close Window")
     }
 
-    /// A document whose file is gone is not retention proof: every way back to it (Open, the
-    /// sidebar, Search, the refusal's Show) reads the file first, so a closed one could never
-    /// be shown again. The close refuses, and the window keeps the document and its banner,
+    /// A document whose file is gone is not retention proof: ordinary opens need the file.
+    /// The close refuses, and the window keeps the document and its banner,
     /// whose Save Copy and Close resolve it.
     func testAMissingFileDocumentRefusesTheCloseAndKeepsItsBanner() throws {
         let url = try writeLoose("gone.md", "original")

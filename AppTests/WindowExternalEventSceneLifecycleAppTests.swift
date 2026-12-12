@@ -95,6 +95,19 @@ final class WindowExternalEventSceneLifecycleAppTests: WindowExternalEventSceneT
         XCTAssertEqual(sceneRequests, 0)
     }
 
+    func testLaunchRestoreDoesNotReplaceAFolderBeforeItsFirstDocumentLoads() throws {
+        attachLaunchScene()
+        let root = try makeRoot("blog", files: ["a.md": "alpha"])
+        try primary.openWorkspace(url: root, rememberAsLastOpened: false)
+        try lastOpened.save(write("previous.md", "previous"))
+        XCTAssertNil(primary.shownSession.fileURL)
+
+        primary.restoreLastOpenedFileIfNeeded()
+
+        XCTAssertEqual(primary.workspaceRootURL, root)
+        XCTAssertNil(primary.shownSession.fileURL)
+    }
+
     /// A cold launch whose event gets a scene of its own beside the launch scene.
     func testAColdLaunchEventInItsOwnSceneOpensInTheLaunchWindow() async throws {
         let launch = makeScene()
@@ -179,7 +192,8 @@ final class WindowExternalEventSceneLifecycleAppTests: WindowExternalEventSceneT
         let event = try deliver(write("A.md", "alpha"))
         XCTAssertTrue(event.facade === primary)
         XCTAssertEqual(sibling.shownSession.text, "alpha")
-        KeyWindowRouter.shared.releaseUnattachedClaim(primary)
+        WorkspaceWindowRequests.shared.expireAllForTesting()
+        XCTAssertFalse(KeyWindowRouter.shared.isOwnerClaimed(primary))
         let reopened = makeScene()
         XCTAssertTrue(reopened.facade === primary)
         XCTAssertNotEqual(reopened.ownerClaimToken, event.ownerClaimToken)
@@ -201,8 +215,11 @@ final class WindowExternalEventSceneLifecycleAppTests: WindowExternalEventSceneT
         try sibling.open(url: write("B.md", "beta"), rememberAsLastOpened: false, preserveWorkspace: false)
         try closeOwnersWindow()
         bringToFront(sibling)
-        let retired = makeScene()
-        KeyWindowRouter.shared.releaseUnattachedClaim(primary)
+        let retired = try deliver(write("expired.md", "expired"))
+        WorkspaceWindowRequests.shared.expireAllForTesting()
+        XCTAssertFalse(KeyWindowRouter.shared.isOwnerClaimed(primary))
+        XCTAssertEqual(sibling.presentedError?.title, "Could Not Open File")
+        sibling.dismissError()
         let current = makeScene()
         XCTAssertTrue(retired.facade === primary)
         XCTAssertTrue(current.facade === primary)

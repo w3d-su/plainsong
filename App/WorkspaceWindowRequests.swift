@@ -130,13 +130,17 @@ final class WorkspaceWindowRequests {
     }
 
     /// The event's open went to another window (an empty frontmost window, WD1, a refusal), so
-    /// this scene's window closes as it attaches while still empty, with no deadline. A scene
+    /// this scene's window closes as it attaches while still empty. A scene
     /// that took a New Window or WD7 request was asked for: it keeps the request and stays.
     func closeWhenAttached(_ scene: ExternalEventScene) {
         blankScenes = blankScenes.filter { $0.value.facade != nil }
         let key = SceneKey(scene.facade, scene.ownerClaimToken)
         guard claims[key]?.facade !== scene.facade else { return }
         blankScenes[key] = BlankScene(facade: scene.facade)
+        // If the unused scene never attaches, it must not reserve the owner forever.
+        if let token = key.ownerClaimToken {
+            expire(token)
+        }
     }
 
     /// `facade`'s window attached. `ownerClaimToken` is its scene's claim token, nil for a
@@ -166,6 +170,7 @@ final class WorkspaceWindowRequests {
         /// Runs the three-second expiry now for every request still waiting or claimed.
         func expireAllForTesting() {
             let ids = waiting.map(\.id) + claims.values.map(\.request.id)
+                + blankScenes.keys.compactMap(\.ownerClaimToken)
             for id in ids {
                 expireNow(id)
             }
@@ -180,6 +185,13 @@ final class WorkspaceWindowRequests {
     }
 
     private func expireNow(_ id: UUID) {
+        if let blank = blankScenes.first(where: { $0.key.ownerClaimToken == id }),
+           let facade = blank.value.facade
+        {
+            blankScenes[blank.key] = nil
+            releaseOwnerClaim(id, for: facade)
+            return
+        }
         // A claim whose scene went away before its window attached never ran either, so it
         // stays until its own expiry reports it.
         let claimed = claims.first { $0.value.request.id == id }
@@ -191,10 +203,21 @@ final class WorkspaceWindowRequests {
         // for. A late window for an open would be blank, so it closes when it attaches. The
         // scene's own key keeps that from closing a later scene of the app-owned façade.
         if let claimed, let facade = claimed.value.facade, request?.action != nil {
-            blankScenes[claimed.key] = BlankScene(facade: facade)
+            if let token = claimed.key.ownerClaimToken {
+                releaseOwnerClaim(token, for: facade)
+            } else {
+                blankScenes[claimed.key] = BlankScene(facade: facade)
+            }
         }
         // The open never ran: say so where it was asked for, instead of leaving it silent.
         request?.onExpire?()
+    }
+
+    private func releaseOwnerClaim(_ token: UUID, for facade: AppState) {
+        let router = KeyWindowRouter.shared
+        // A retired scene closes at attach, before it could use the replacement's façade.
+        guard router.isCurrentOwnerClaim(token, facade: facade) else { return }
+        router.releaseUnattachedClaim(facade)
     }
 
     /// Deferred: `noteAttached` runs while SwiftUI reports the hosting window. The window

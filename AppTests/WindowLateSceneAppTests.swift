@@ -110,7 +110,7 @@ final class WindowLateSceneAppTests: XCTestCase {
         XCTAssertTrue(first.facade === primary, "the request went to a scene of the app-owned façade")
         WorkspaceWindowRequests.shared.expireAllForTesting()
         XCTAssertEqual(sibling.facade.presentedError?.title, "Could Not Open File")
-        KeyWindowRouter.shared.releaseUnattachedClaim(primary)
+        XCTAssertFalse(KeyWindowRouter.shared.isOwnerClaimed(primary))
 
         let reopened = makeScene()
         XCTAssertTrue(reopened.facade === primary)
