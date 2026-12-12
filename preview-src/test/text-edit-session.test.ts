@@ -69,7 +69,8 @@ describe("preview text edit session", () => {
     expect(paragraph.textContent).toBe("Hell bold end");
     expect(edits()).toEqual([expect.objectContaining({ offset: source.indexOf("Hello") + 4, length: 1, replacement: "", expected: "o" })]);
 
-    for (const refused of ["insertParagraph", "insertLineBreak", "formatBold", "historyUndo", "insertFromDrop"]) {
+    // Return and Shift-Return are text-edit-session-structure.test.ts's.
+    for (const refused of ["formatBold", "historyUndo", "insertFromDrop"]) {
       expect(input(paragraph, refused, refused === "insertFromDrop" ? "x" : null), refused).toBe(true);
     }
     // Across formatting: no source edit shows it.

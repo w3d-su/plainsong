@@ -2,16 +2,19 @@ import Foundation
 import MarkdownCore
 
 /// A source edit the preview planned: a UTF-16 range of the document's source, the text
-/// that range holds, and what replaces it.
+/// that range holds, what replaces it, and how it groups with the editor's undo steps.
 public struct PreviewTextEdit: Equatable, Sendable {
     public let range: NSRange
     public let expected: String
     public let replacement: String
+    /// Nil for typing.
+    public let undoStep: TextEditUndoStep?
 
-    public init(range: NSRange, expected: String, replacement: String) {
+    public init(range: NSRange, expected: String, replacement: String, undoStep: TextEditUndoStep? = nil) {
         self.range = range
         self.expected = expected
         self.replacement = replacement
+        self.undoStep = undoStep
     }
 }
 
@@ -63,7 +66,8 @@ extension PreviewController {
             let edit = PreviewTextEdit(
                 range: NSRange(location: payload.offset, length: payload.length),
                 expected: payload.expected,
-                replacement: payload.replacement
+                replacement: payload.replacement,
+                undoStep: payload.undoStep
             )
             textEdits.applyingFromVersion = versionBefore
             let applied = onTextEdited(edit, session) && session.version > versionBefore

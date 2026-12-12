@@ -9,7 +9,7 @@ import {
   shouldUpdatePreviewChildren,
   shouldUpdatePreviewElement,
 } from "./mermaid-renderer";
-import { previewNodeKey } from "./text-edit-guard";
+import { keepsPageOnlyNode, previewNodeKey } from "./text-edit-guard";
 
 export type PreparedMermaidBlocks = ReadonlyArray<
   MermaidBlockDescriptor | undefined
@@ -29,6 +29,7 @@ export function patchPreviewRoot(
     childrenOnly: true,
     getNodeKey: previewNodeKey,
     onBeforeElUpdated: shouldUpdatePreviewElement,
+    onBeforeNodeDiscarded: keepsPageOnlyNode,
     onBeforeElChildrenUpdated(live, next) {
       return math.updateChildren(live, next) && shouldUpdatePreviewChildren(live, next);
     },

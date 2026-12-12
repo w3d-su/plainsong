@@ -198,7 +198,8 @@ extension MarkdownTextViewCoordinator {
 
     /// The one native edit, inside the writer-authorized closure. An insertion, or a change
     /// at the end of the current run, is written without a native undo step and belongs to
-    /// the run's. Anything else is its own native step, as a single Replace is.
+    /// the run's. Anything else is its own native step, as a single Replace is, and so is an
+    /// edit that asks to be one. An edit that starts a step continues no run.
     private func insertSourceEdit(
         _ request: EditorSourceEditRequest,
         preWriteSource: String,
@@ -208,9 +209,10 @@ extension MarkdownTextViewCoordinator {
         editingBehaviorGuard.isApplying = true
         defer { editingBehaviorGuard.isApplying = false }
         let installation = currentDocumentBindingInstallation
-        let continued = sourceEditTypingRun.flatMap {
+        let grouping = request.undoGrouping
+        let continued = grouping == .typing ? sourceEditTypingRun.flatMap {
             $0.isContinued(by: request.range, atRevision: preWriteRevision, in: installation) ? $0 : nil
-        }
+        } : nil
         if continued == nil {
             endSourceEditTypingRun()
         }
@@ -218,7 +220,8 @@ extension MarkdownTextViewCoordinator {
             preWriteRevision: preWriteRevision,
             installation: installation,
             continuedRun: continued,
-            startsRun: continued == nil && request.range.length == 0 && !request.replacement.isEmpty
+            startsRun: continued == nil && grouping != .ownStep
+                && request.range.length == 0 && !request.replacement.isEmpty
         )
         guard continued != nil || write.startsRun else {
             textView.breakUndoCoalescing()

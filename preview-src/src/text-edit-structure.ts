@@ -3,7 +3,7 @@
 // a line, Backspace at the start of a block joins it to the one before, and deleting a
 // block's last character removes it. A plan is accepted only when the edited source
 // parses to the blocks it was planned to make, with the text they are to show, and to
-// nothing else that differs. The page does not import this yet.
+// nothing else that differs. text-edit-structure-keys.ts shows the plans in the page.
 
 import {
   type Unit,
@@ -75,6 +75,8 @@ export type StructurePlan =
       preferredRun?: number;
       /** The text left in the block the caret was in, when the caret is in another now. */
       stays?: string;
+      /** A block written before the source at the offset (its trail): where that source goes on. */
+      rest?: number;
     })
   /** Nothing is written yet: the page gets an empty block. After the block Return was in,
    * the caret goes into it; before it, the caret stays at the start of the block's text. */
@@ -299,7 +301,8 @@ export function planFill(pending: PendingBlock, text: string): StructurePlan {
     if (outline(before.tree, new Set()) !== outline(after.tree, new Set(), new Set(added))) continue;
     const block = blockOf(made);
     const model = islandList(block).length === 0 && modelIn(after.scope, after.tree, keyOf(after.tree, block, scope.line), text);
-    if (model) return { kind: "edit", offset: scope.offset + at, length: end - at, replacement, model, caret: text.length };
+    const rest = pending.trail === "" ? {} : { rest: lead.length + candidate.length + pending.trail.length };
+    if (model) return { kind: "edit", offset: scope.offset + at, length: end - at, replacement, model, caret: text.length, ...rest };
   }
   return rejected("no source edit starts a block with this text");
 }

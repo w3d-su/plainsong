@@ -1,6 +1,6 @@
 import type { PreviewLineBreaks } from "./line-breaks";
 
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 export const MESSAGE_NAMES = [
   "ready",
@@ -88,7 +88,14 @@ export interface TextEditedPayload {
   length: number;
   replacement: string;
   expected: string;
+  // v12: how the edit groups with the editor's undo steps. Missing is typing: an insertion
+  // continues the run of insertions it ends, or starts one. `own` is a step nothing joins
+  // (Return, Shift-Return, a Backspace that joins or removes blocks); `first` starts a step
+  // the typing after it joins (the first text of a block that is in the page only).
+  undoStep?: TextEditUndoStep;
 }
+
+export type TextEditUndoStep = "own" | "first";
 
 export interface SetThemePayload {
   theme: string;

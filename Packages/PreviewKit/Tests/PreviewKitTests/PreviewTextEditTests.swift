@@ -171,6 +171,52 @@ final class PreviewTextEditTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(BridgeMessage.self, from: data), .textEdited(expected))
     }
 
+    /// Protocol 12: an edit made by Return, Shift-Return or Backspace names its undo step.
+    func testInboundUndoStepIsReadAndAnUnknownOneRefusesTheEdit() throws {
+        let payload: [String: Any] = [
+            "renderID": 3, "version": 7, "sequence": 2, "offset": 5, "length": 0,
+            "replacement": "\n\n", "expected": "",
+        ]
+        for (value, step) in [("own", TextEditUndoStep.own), ("first", .first)] {
+            var named = payload
+            named["undoStep"] = value
+            let expected = TextEditedPayload(
+                renderID: 3, version: 7, sequence: 2, offset: 5, length: 0, replacement: "\n\n", expected: "",
+                undoStep: step
+            )
+            XCTAssertEqual(
+                BridgeMessage(inboundBridgeBody: ["name": "textEdited", "payload": named]),
+                .textEdited(expected)
+            )
+            let data = try JSONEncoder().encode(BridgeMessage.textEdited(expected))
+            XCTAssertEqual(try JSONDecoder().decode(BridgeMessage.self, from: data), .textEdited(expected))
+        }
+        var typing = payload
+        typing["undoStep"] = NSNull()
+        guard case let .textEdited(read) = BridgeMessage(inboundBridgeBody: ["name": "textEdited", "payload": typing])
+        else {
+            return XCTFail("a null step is typing")
+        }
+        XCTAssertNil(read.undoStep)
+        for value in ["typing", 1 as Any, true] {
+            var unknown = payload
+            unknown["undoStep"] = value
+            XCTAssertNil(BridgeMessage(inboundBridgeBody: ["name": "textEdited", "payload": unknown]), "\(value)")
+        }
+    }
+
+    func testTheUndoStepReachesTheApp() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        fixture.send(base, sequence: 1, offset: 5, replacement: "a")
+        fixture.controller.receive(.textEdited(TextEditedPayload(
+            renderID: base.renderID, version: base.version, sequence: 2, offset: 6, length: 0,
+            replacement: "\n\n", expected: "", undoStep: .own
+        )))
+        XCTAssertEqual(fixture.session.text, "Helloa\n\n")
+        XCTAssertEqual(fixture.applied.map(\.undoStep), [nil, .own])
+    }
+
     @MainActor
     private final class Fixture {
         let harness: RenderDispatchHarness

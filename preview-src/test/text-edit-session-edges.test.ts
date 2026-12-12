@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  applied,
   block,
   caret,
   caretPlace,
@@ -85,6 +86,48 @@ describe("preview text edit session at its edges", () => {
     });
     await vi.waitFor(() => expect(edits()).toEqual([expect.objectContaining({ offset: 0, length: 0, replacement: "臺" })]));
     expect(paragraph.textContent).toBe("臺Hello");
+  });
+
+  // WebKit rebalances the whitespace beside the text it composes: in the actual-Zhuyin run
+  // (PT4) the space after a composition came back a no-break space, and was written over.
+  it.each([
+    ["at the end of bold text", "bold", "Hello **bold臺** world\n"],
+    ["just after bold text", "after", "Hello **bold**臺 world\n"],
+  ] as const)("writes only the composed text %s, beside a space WebKit changed", async (_, where, expected) => {
+    const source = "Hello **bold** world\n";
+    await render(1, source);
+    const paragraph = block("p");
+    press(paragraph);
+    const bold = paragraph.querySelector("strong")!.firstChild as Text;
+    const after = paragraph.lastChild as Text;
+    const [node, offset] = where === "bold" ? [bold, 4] : [after, 0];
+    caret(node, offset);
+    compose(paragraph, () => {
+      node.insertData(offset, "臺");
+      after.data = after.data.replace(" ", " ");
+      caret(node, offset + 1);
+    });
+    await vi.waitFor(() => expect(edits()).toHaveLength(1));
+    expect(edits()[0]).toMatchObject({ length: 0, replacement: "臺" });
+    expect(applied(source)).toBe(expected);
+    expect(paragraph.textContent).toBe("Hello bold臺 world");
+    expect(paragraph.querySelector("strong")!.textContent).toBe(where === "bold" ? "bold臺" : "bold");
+  });
+
+  it("puts back a space WebKit changed for a composition that wrote nothing", async () => {
+    await render(1, "Hello **bold** world\n");
+    const paragraph = block("p");
+    press(paragraph);
+    const after = paragraph.lastChild as Text;
+    caret(after, 0);
+    compose(paragraph, () => {
+      after.data = after.data.replace(" ", " ");
+      caret(after, 0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(edits()).toEqual([]);
+    expect(paragraph.textContent).toBe("Hello bold world");
+    expect(caretPlace()).toEqual({ text: " world", offset: 0 });
   });
 
   it("edits a heading in place, its anchor and all", async () => {
