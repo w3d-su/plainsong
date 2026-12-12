@@ -289,3 +289,109 @@ extension LineBreakConversionDifferentialTests {
         ),
     ]
 }
+
+extension LineBreakConversionDifferentialTests {
+    func testESMContinuesAcrossBlankLinesUntilTheStatementEnds() {
+        let exports = [
+            doc("export const items = [", #"  "a","#, "", #"  "b","#, #"  "c""#, "]"),
+            doc("export const x = (", "  1", "", "  + 2", "  + 3", ")"),
+            doc("export const x =", "", "  a", "  + b"),
+            doc("export const x = a + // more", "", "  b", "  + c"),
+            doc("export const x = flag ?", "", "  a", "  : b"),
+            doc("export const f = x =>", "", "  x", "  + 1"),
+            doc("export const x", "", "  = a", "  + b"),
+            doc("export const x = flag ? { foo: 1 }", "", "  : b", "  + c"),
+            doc("import {x}", "", "from", "'a'"),
+            doc("export function f()", "", "{", "  return 2", "}"),
+            doc("export const x = a,", "", "  y = b", "  + c"),
+            doc("export const x = a &&", "", "  b", "  || c"),
+            doc("export const x = a ?", "  b :", "", "  c", "  + d"),
+        ]
+        for source in exports {
+            assertUntouched("ESM has no soft breaks", source, fileKind: .mdx)
+            XCTAssertEqual(
+                lineBreakResult(.softToHard, doc(source, "", "one", "two"), fileKind: .mdx),
+                doc(source, "", #"one\"#, "two")
+            )
+        }
+    }
+
+    func testMDXExpressionLineEndingsAreNotProse() {
+        let expressions = [
+            doc("text {(() => { return /}/ })()", #"? "yes" : "no"} done"#),
+            doc("text {(() => { if (a) /}/.test(x) })()", "&& 1} done"),
+            doc("text {x++ / f({ a: 1 / 2 })", "&& 1} done"),
+            doc("text {x-- / f({ a: 1 / 2 })", "&& 1} done"),
+            doc("text {`a ${`}`}`", "&& 1} done"),
+            doc(#"text {<Box title="a"#, #"}" />"#, "&& 1} done"),
+            doc("{", #""a \"#, #"}""#, "+ b", "}"),
+        ]
+        for expression in expressions {
+            for ending in ["\n", "\r", "\r\n"] {
+                let source = expression.replacingOccurrences(of: "\n", with: ending)
+                assertUntouched(expression, source, fileKind: .mdx)
+            }
+        }
+        let comment = "{x // }\r+ y} text\rnext"
+        XCTAssertEqual(lineBreakResult(.softToHard, comment, fileKind: .mdx), "{x // }\r+ y} text\\\rnext")
+    }
+
+    func testFailedInlineOpenersDoNotHideCodeOrLinks() {
+        for source in [
+            doc("[a](foo `code)", "bar` baz)"),
+            doc(#"[a](foo [b](/x "t))"#, #"u")"#),
+            doc("a <b `code>", "more`"),
+            doc("a </b `code>", "more`"),
+            doc("a <b`code>", "more`"),
+            doc("a <!--> `code -->", "more`"),
+            doc("a <!---> `code -->", "more`"),
+        ] {
+            assertUntouched("no soft break inside code or link title", source)
+        }
+    }
+
+    func testOverlappingMDXFlowProbesStopAtTheirOwnLine() {
+        for (opener, closer) in [("{/*", "*/ 1} prose"), ("<Box", "/> prose")] {
+            let width = opener.utf16.count
+            let source = String(repeating: opener + "\n", count: 1000) + closer
+            var scanner = MarkdownParagraphScanner(units: Array(source.utf16), fileKind: .mdx)
+            XCTAssertNil(scanner.mdxFlowStart(at: 0, lineEnd: width))
+            for start in stride(from: width + 1, to: 1000 * (width + 1), by: width + 1) {
+                guard case .unsureLeaf = scanner.mdxFlowStart(at: start, lineEnd: start + width) else {
+                    return XCTFail("Repeated multiline probe at offset \(start)")
+                }
+            }
+        }
+    }
+
+    func testConversionCannotCreateATable() {
+        let cases: [(LineBreakConversionOperation, String)] = [
+            (.softToHard, doc("a | b |", "--- | --- | ---")),
+            (.hardToSoft, doc(#"a | b | \"#, "--- | ---", "c | d")),
+            (.hardToSoft, doc(#"> a | b |  \"#, "> --- | ---", "> c | d")),
+        ]
+        for (operation, source) in cases {
+            let plan = lineBreakPlan(operation, source)
+            XCTAssertTrue(plan.isEmpty)
+            XCTAssertEqual(plan.skippedLineBreaks.map(\.reason), [.blockStructure])
+        }
+    }
+
+    func testLeadingZeroDoesNotInterruptAndMixedBracketsPreserveEmphasis() {
+        for marker in ["01.", "01)", "0001."] {
+            let source = doc("a", marker + " b", "c")
+            XCTAssertEqual(lineBreakResult(.softToParagraphs, source), doc("a", marker + " b", "", "c"))
+            XCTAssertEqual(lineBreakResult(.softToHard, source), doc("a\\", marker + " b\\", "c"))
+        }
+        let emphasis = doc("*a [b*](/u)", "[d*]")
+        XCTAssertEqual(lineBreakResult(.softToParagraphs, emphasis), emphasis)
+    }
+
+    func testSofteningAMixedHardBreakTakesOnePass() {
+        for (line, soft) in [(#"a  \"#, "a"), (#"a\   \"#, #"a\ "#), (#"a\\  \"#, #"a\\"#), (#"a \"#, "a ")] {
+            let result = lineBreakResult(.hardToSoft, doc(line, "b"))
+            XCTAssertEqual(result, doc(soft, "b"))
+            XCTAssertTrue(lineBreakPlan(.hardToSoft, result).isEmpty)
+        }
+    }
+}

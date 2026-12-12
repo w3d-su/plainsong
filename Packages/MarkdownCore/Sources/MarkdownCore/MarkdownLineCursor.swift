@@ -125,6 +125,7 @@ enum MarkdownUnit {
     static let dot: UInt16 = 0x2E
     static let slash: UInt16 = 0x2F
     static let colon: UInt16 = 0x3A
+    static let semicolon: UInt16 = 0x3B
     static let lessThan: UInt16 = 0x3C
     static let equals: UInt16 = 0x3D
     static let greaterThan: UInt16 = 0x3E

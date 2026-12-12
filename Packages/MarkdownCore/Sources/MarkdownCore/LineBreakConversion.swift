@@ -44,7 +44,8 @@ public struct LineBreakConversionSkip: Equatable, Sendable {
         /// next line would be a list item, a block quote, HTML, a definition, MDX ESM or
         /// JSX; without its backslash, a line would be blank, a setext underline, a table
         /// delimiter row or a block start; with one, an empty list item marker such as
-        /// `* ` would start a list item.
+        /// `* ` would start a list item. Changing a trailing backslash can also make
+        /// a header match a GFM table delimiter row.
         case blockStructure
     }
 
