@@ -20,6 +20,20 @@ final class IOSSourceEditorInputTests: XCTestCase {
     }
 
     @MainActor
+    func testTypingLanguageBeforeNewlineTracksOnlyTheInsertedTextUntilCaretMoves() {
+        let harness = IOSEditorHarness(text: "\n```\ncode\n```")
+        harness.placeCaret(at: 0)
+        for key in "```swift" {
+            harness.textView.insertText(String(key))
+        }
+        XCTAssertTrue(harness.controller.typedFenceOpener.ends(at: harness.textView.selectedRange))
+        harness.placeCaret(at: 0)
+        harness.placeCaret(at: 8)
+        harness.textView.insertText("\n")
+        XCTAssertEqual(harness.session.text, "```swift\n\n```\ncode\n```")
+    }
+
+    @MainActor
     func testTextKit2SurfaceAcceptsTraditionalChineseEmojiAndPasteOnceEach() {
         let harness = IOSEditorHarness(text: "")
         XCTAssertTrue(harness.controller.isTextKit2)

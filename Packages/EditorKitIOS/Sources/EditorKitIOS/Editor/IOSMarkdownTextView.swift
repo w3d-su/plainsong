@@ -3,6 +3,7 @@ import UIKit
 /// Source-mode editor surface. TextKit 2 only: no folds, attachments, or HTML editing.
 public final class IOSMarkdownTextView: UITextView {
     weak var editor: IOSSourceEditorController?
+    private(set) var nativeInsertion: (range: NSRange, text: String)?
     var viewportOverride: NSRange?
     var suppressesUndoRegistration = false
     let lineNumberGutter = IOSLineNumberGutterView()
@@ -96,6 +97,8 @@ public final class IOSMarkdownTextView: UITextView {
         if editor?.consumeReplacement(text, range: range) == true {
             return
         }
+        nativeInsertion = (range, text)
+        defer { nativeInsertion = nil }
         super.insertText(text)
     }
 
