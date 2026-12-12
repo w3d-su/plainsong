@@ -49,18 +49,21 @@ final class WorkspaceMutationRecoveryRecordStore<Record: WorkspaceMutationRecove
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         let urls = try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: Array(keys),
                                                        options: .skipsHiddenFiles)
-        var loadedIDs: Set<UUID> = []
         let records = try urls.filter { $0.pathExtension == "plist" }
             .sorted { $0.lastPathComponent.utf8.lexicographicallyPrecedes($1.lastPathComponent.utf8) }
             .map { url in
                 let values = try url.resourceValues(forKeys: keys)
+                // Accept only the name that `upsert`, `remove` and `quarantine` address. On a
+                // case-sensitive volume they would leave behind or duplicate any other spelling
+                // of the UUID. One accepted name per ID also keeps loaded IDs unique.
                 guard values.isRegularFile == true, values.isSymbolicLink != true,
-                      let filenameID = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
+                      let filenameID = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
+                      url.lastPathComponent == Self.recordFilename(for: filenameID)
                 else {
                     throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
                 }
                 let record = try decoder.decode(Record.self, from: Data(contentsOf: url))
-                guard record.id == filenameID, loadedIDs.insert(record.id).inserted else {
+                guard record.id == filenameID else {
                     throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
                 }
                 return record

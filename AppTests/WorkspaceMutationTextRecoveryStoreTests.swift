@@ -222,6 +222,23 @@ final class WorkspaceMutationTextRecoveryStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: second), otherBytes)
     }
 
+    func testLoadRejectsUppercaseRecordFilenameAndPreservesIt() throws {
+        let fixture = try StoreFixture()
+        defer { fixture.cleanUp() }
+        let record = fixture.record(source: "Uppercase", updatedAt: 1)
+        let uppercaseURL = fixture.directoryURL.appendingPathComponent(record.id.uuidString + ".plist")
+        let bytes = try PropertyListEncoder().encode(record)
+        try bytes.write(to: uppercaseURL, options: .withoutOverwriting)
+
+        // Removing or quarantining this ID would miss the file, and an update would add a second one.
+        XCTAssertThrowsError(try fixture.store.load()) { error in
+            XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
+            XCTAssertEqual((error as NSError).code, CocoaError.fileReadCorruptFile.rawValue)
+        }
+        XCTAssertEqual(try fixture.recordFilenames(), [uppercaseURL.lastPathComponent])
+        XCTAssertEqual(try Data(contentsOf: uppercaseURL), bytes)
+    }
+
     func testUpsertCreatesMissingRecoveryDirectoryThroughSharedDurableHelper() throws {
         let fixture = try StoreFixture(createDirectory: false)
         defer { fixture.cleanUp() }
