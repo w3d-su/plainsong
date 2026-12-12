@@ -485,6 +485,18 @@ replacement local to EditorKit.
   hyphens with an optional colon at either end. Those characters are ordinary cell text
   in the header and body. Pure formatting function lives in MarkdownCore.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
+- **Line-break conversions (engine; menu commands to come):** `LineBreakConverter` in
+  MarkdownCore plans soft → hard (append `\`, not two spaces), hard → soft (remove a
+  trailing `\` or the 2+ trailing spaces) and soft breaks → paragraphs (a blank line at
+  each soft break, keeping `>` markers and list indentation; a lazy line gains its
+  containers' prefix) over the selection's line breaks or the whole document. It returns
+  minimal edits for one change and one Undo step, keeps each line's `\n`, `\r\n` or `\r`,
+  and only touches breaks between two lines of one paragraph: never code, `$$` math, HTML
+  blocks, tables, frontmatter, MDX ESM/JSX/expressions, headings, thematic breaks,
+  definitions or a paragraph's last line. Breaks where the edit would change inline syntax
+  or block structure are skipped and reported with a reason. `MarkdownParagraphScanner`
+  finds paragraphs as the preview's micromark pipeline does and reports none where it is
+  unsure (`docs/decisions/2026-12-06-line-break-conversion-engine.md`).
 
 ### 6.4 Formatting commands & shortcuts
 
@@ -1261,7 +1273,14 @@ make format           # swiftformat . && swiftlint --fix
 
 - **MarkdownCore (highest coverage, pure Swift):** completion engine (table-driven tests
   per context), list continuation/renumber, table formatter, sync-map math, frontmatter
-  parse/writeback. Target ≥ 90% on this package.
+  parse/writeback, line-break conversions. Target ≥ 90% on this package. A source rule
+  that must match the preview's parser (such as the line-break paragraph scanner) keeps
+  each case found by comparing against preview-src's remark pipeline as a regression in
+  `LineBreakConversionDifferentialTests`, with the breaks the preview reads recorded.
+  After `npm ci` in `preview-src`, run `Scripts/check-line-breaks.sh [seed] [count]`
+  from the repository root to compare all three conversions with the installed remark
+  parsers and check idempotence. The default seed is 358 with 500 random documents
+  in addition to fixed regressions. Failures print the seed, input, operation and edits.
 - **EditorKit:** behavior tests via programmatic `NSTextView` interaction where feasible;
   IME marked-text regression tests (insert Zhuyin composition, assert no corruption).
 - **PreviewKit:** bridge protocol round-trip tests; path-containment tests for
