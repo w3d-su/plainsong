@@ -31,9 +31,14 @@ export function previewNodeKey(node: Node): string | undefined {
   return id?.startsWith(headingIDPrefix) && textEditGuard.block ? undefined : id;
 }
 
-/** morphdom's `onBeforeNodeDiscarded`: what the session put in the page stays. */
+/** morphdom's `onBeforeNodeDiscarded`: what the session put in the page stays, and so does
+ * the line ending after it, which the patch would otherwise take as the next element's
+ * place. Without it, the page's elements and the next render's no longer pair by place once
+ * the session takes the block away, and the patch replaces or moves the one being edited. */
 export function keepsPageOnlyNode(node: Node): boolean {
-  return !isPageOnly(node);
+  if (isPageOnly(node)) return false;
+  const before = node.previousSibling;
+  return !(node.nodeType === Node.TEXT_NODE && node.textContent?.trim() === "" && before && isPageOnly(before));
 }
 
 let pageOnlyBlocks = 0;

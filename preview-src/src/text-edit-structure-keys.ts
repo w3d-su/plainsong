@@ -87,7 +87,7 @@ export class StructureKeys {
 
   /** A press in the empty block before the active one: the caret goes there. */
   pointerDown(target: Node): boolean {
-    const ghost = this.ghost;
+    const ghost = this.shownGhost();
     const active = this.session.current();
     if (!ghost?.shell.contains(target) || active?.kind !== "text") return false;
     this.session.readComposition();
@@ -182,6 +182,13 @@ export class StructureKeys {
     if (this.ghost) removeElement(this.ghost.shell);
   }
 
+  /** The empty block before the active one, when the page has it. A patch that failed
+   * between `willPatch` and `didRender` left it out. */
+  private shownGhost(): Shell | undefined {
+    if (this.ghost && !this.ghost.shell.isConnected) this.ghost = undefined;
+    return this.ghost;
+  }
+
   /** After the patch: the empty block goes back before the active one. */
   didRender(): void {
     const ghost = this.ghost;
@@ -237,7 +244,7 @@ export class StructureKeys {
     const plan = planReturn(active.model, caret, preferredRun(block, active.model));
     if (plan.kind === "pending") {
       if (plan.side === "before") {
-        this.ghost ??= emptyBlockBeside(block, plan.block.kind, "before");
+        this.ghost = this.shownGhost() ?? emptyBlockBeside(block, plan.block.kind, "before");
         return;
       }
       this.clear();
@@ -282,7 +289,7 @@ export class StructureKeys {
 
   /** Backspace at the start of the text: the block joins the one before it. */
   private join(active: ActiveText): void {
-    const ghost = this.ghost;
+    const ghost = this.shownGhost();
     if (ghost && unitElement(active.block).previousElementSibling === ghost.shell) {
       this.clear();
       return;

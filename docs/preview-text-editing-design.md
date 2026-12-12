@@ -316,8 +316,10 @@ shaped as the render of it will be, so the patch that follows finds them in plac
   names the line of the element it is in.
 - An empty block is an element in the page only, marked `data-text-edit-page-only`, with a
   `<br>` that keeps it one line high. morphdom keys it, so the patch passes it by, and
-  leaves it in place (`onBeforeNodeDiscarded`); the segment patch is not used while one is
-  a top-level element. Its first text, typed or composed, writes it and takes the mark off.
+  leaves it in place (`onBeforeNodeDiscarded`), with the line ending after it: without that
+  the page's elements and the next render's stop pairing by place once the block goes, and
+  the patch replaces or moves the one being edited. The segment patch is not used while one
+  is a top-level element. Its first text, typed or composed, writes it and takes the mark off.
   The session's end takes it away. The empty block Return at the start of a block shows
   before it is the block's until the caret leaves; a press in it puts the caret there. It
   leaves the page for each patch and goes back before the block after it: morphdom would
@@ -737,7 +739,8 @@ The page uses the plans of part 1 (`text-edit-structure-keys.ts`, `text-edit-str
   `test/text-edit-session-structure-render.test.ts` has the renders that follow: with the
   empty block before the block edited (a paragraph, an item, a line break in it), after a
   heading's split and while an empty block follows a heading whose `id` changed, with the
-  caret still in the block; Return and Shift-Return after the caret left a waiting break;
+  caret still in the block; in the block after an empty block that a render passed by,
+  once the session has left it; Return and Shift-Return after the caret left a waiting break;
   and a press in a block after a block was written before it, in a paragraph, a block
   quote and the document's start. `test/text-edit-chain.test.ts` has the scope with
   neighbours across segments and edits, and edits at a segment's bound.

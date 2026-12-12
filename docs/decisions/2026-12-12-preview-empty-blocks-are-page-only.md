@@ -8,7 +8,10 @@ them, and every render in between patches the page around them.
 The page puts in an element shaped as the render's would be, marked
 `data-text-edit-page-only`, with a `<br>` that keeps it one line high. The mark is a
 morphdom key no render has, so morphdom passes the element by when it pairs the page with
-the render, and it refuses to discard it (`onBeforeNodeDiscarded`). The segment patch keeps
+the render, and it refuses to discard it (`onBeforeNodeDiscarded`), or the line ending
+after it. morphdom would take that line ending as the next element's place and remove it;
+once the session takes the element away, the page's blocks would then sit side by side
+without one, and the next patch would replace or move the block being edited. The segment patch keeps
 the page's nodes in step with its segments by count and position, so it is not used while
 such an element is at the top level: the whole-root patch runs, which is what a render
 that changes the blocks' number costs anyway. The session's end removes the element, and

@@ -20,6 +20,36 @@ function caretIn(element: Element): boolean {
   return !!focus && element.contains(focus);
 }
 
+/** The page's elements removed or moved while `run` runs. */
+async function removedDuring(run: () => Promise<void>): Promise<Node[]> {
+  const removed: Node[] = [];
+  const observer = new MutationObserver((records) => records.forEach((record) => removed.push(...record.removedNodes)));
+  observer.observe(document.getElementById("preview-root")!, { childList: true, subtree: true });
+  await run();
+  observer.takeRecords().forEach((record) => removed.push(...record.removedNodes));
+  observer.disconnect();
+  return removed;
+}
+
+/** Leaves the active block for `next`, and types `text` at `caret` there. */
+function typeIn(next: HTMLElement, caretAt: number, text: string): void {
+  press(next);
+  next.focus();
+  caret(next.firstChild!, caretAt);
+  type(next, text);
+}
+
+/** Renders the source after the edits sent, and checks the block being edited stays where
+ * it is with the caret and the focus. */
+async function renderKeeps(source: string, edited: HTMLElement): Promise<void> {
+  const removed = await removedDuring(() => render(10, applied(source), { textEdit: { renderID: 1, sequence: edits().length } }));
+  expect(removed).not.toContain(edited);
+  expect(edited.isConnected).toBe(true);
+  expect(editing()).toBe(edited);
+  expect(document.activeElement).toBe(edited);
+  expect(caretIn(edited)).toBe(true);
+}
+
 describe("preview text edit structure keys through renders", () => {
   it.each([
     ["A\n\nBee\n", "p", "> *", ["A", "·", "zBee"], "A\n\nz!Bee\n"],
@@ -144,5 +174,81 @@ describe("preview text edit structure keys through renders", () => {
     type(second, "!");
     expect(applied(source)).toBe("c\n\nb!\n");
     expect(edits()).toHaveLength(3);
+  });
+
+  // A render while a block in the page only is shown keeps the line ending after it, as the
+  // page's elements then pair with the next render's by place.
+  it.each([["p", "Bee"], ["h1", "# Bee"]])(
+    "keeps the next block, %s, through the renders after an empty block Return made was left",
+    async (selector, written) => {
+      const source = `Aa\n\n${written}\n\ntail\n`;
+      await render(1, source);
+      const first = block("p");
+      press(first);
+      caret(first.firstChild!, 2);
+      type(first, "s");
+      key(first, "Enter");
+      await render(2, applied(source), { textEdit: { renderID: 1, sequence: 1 } });
+      // The empty block is the second paragraph.
+      const next = document.querySelectorAll<HTMLElement>(`#preview-root ${selector}`)[selector === "p" ? 2 : 0];
+      typeIn(next, 3, "!");
+      expect(applied(source)).toBe(`Aas\n\n${written}!\n\ntail\n`);
+      await renderKeeps(source, next);
+    },
+  );
+
+  it.each([["p", "Bee"], ["h1", "# Bee"]])(
+    "keeps the next block, %s, through the renders after a paragraph left without text",
+    async (selector, written) => {
+      const source = `Z\n\nAa\n\n${written}\n`;
+      await render(1, source);
+      const emptied = document.querySelectorAll<HTMLElement>("#preview-root p")[1];
+      press(emptied);
+      caret(emptied.firstChild!, 2);
+      input(emptied, "deleteContentBackward", null, [emptied.firstChild!, 0, emptied.firstChild!, 2]);
+      await render(2, applied(source), { textEdit: { renderID: 1, sequence: 1 } });
+      const next = document.querySelectorAll<HTMLElement>(`#preview-root ${selector}`)[selector === "p" ? 2 : 0];
+      typeIn(next, 3, "!");
+      expect(applied(source)).toBe(`Z\n\n${written}!\n`);
+      await renderKeeps(source, next);
+    },
+  );
+
+  it("keeps the next block through the render after an empty block was written and left", async () => {
+    const source = "Aa\n\nBee\n";
+    await render(1, source);
+    const first = block("p");
+    const next = document.querySelectorAll<HTMLElement>("#preview-root p")[1];
+    press(first);
+    caret(first.firstChild!, 2);
+    type(first, "s");
+    key(first, "Enter");
+    const empty = editing();
+    await render(2, applied(source), { textEdit: { renderID: 1, sequence: 1 } });
+    type(empty, "x");
+    typeIn(next, 1, "!");
+    expect(applied(source)).toBe("Aas\n\nx\n\nB!ee\n");
+    await renderKeeps(source, next);
+  });
+
+  it("forgets the empty block before the block when a failed patch left it out of the page", async () => {
+    const source = "A\n\nBee\n";
+    await render(1, source);
+    const edited = document.querySelectorAll<HTMLElement>("#preview-root p")[1];
+    press(edited);
+    caret(edited.firstChild!, 0);
+    key(edited, "Enter");
+    const ghost = edited.previousElementSibling!;
+    expect(ghost.matches(pageOnly)).toBe(true);
+    // A patch that threw after taking it out, before putting it back.
+    ghost.remove();
+    key(edited, "Enter");
+    const shownAgain = edited.previousElementSibling!;
+    expect(shownAgain.matches(pageOnly)).toBe(true);
+    expect(shownAgain).not.toBe(ghost);
+    // Backspace at the start takes the one shown away, and joins nothing.
+    key(edited, "Backspace");
+    expect(shown("> *")).toEqual(["A", "Bee"]);
+    expect(edits()).toEqual([]);
   });
 });

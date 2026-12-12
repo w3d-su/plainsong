@@ -15,14 +15,16 @@ const segments: SourceRegion[] = [
   { source: document.slice(cut), offset: cut, line: 7 },
 ];
 
+function lineCount(source: string): number {
+  return source.split("\n").length - (source.endsWith("\n") ? 1 : 0);
+}
+
 /** The segments the host has, of the last render's text only. */
 function chain(text = document, parts = segments): { chain: SourceChain; asked: Array<{ line: number; found: boolean }> } {
   const asked: Array<{ line: number; found: boolean }> = [];
   const chain = new SourceChain({
     region: (source, line) => {
-      const found = source === text
-        ? parts.find((segment) => segment.line <= line && line < segment.line + segment.source.split("\n").length - 1)
-        : undefined;
+      const found = source === text ? parts.find((segment) => segment.line <= line && line < segment.line + lineCount(segment.source)) : undefined;
       asked.push({ line, found: !!found });
       return found;
     },
@@ -112,6 +114,8 @@ describe("source chain scopes", () => {
     const scope = source.scope({ tag: "p", line: 5, ordinal: 0 }, 1)!;
     expect(scope.source).toBe("\nTwo\n\nThreeFour\n\nFive");
     expect(scope.offset).toBe(paragraphs.indexOf("\nTwo"));
+    // `Five`, on line 7 now, has the joined block before it, which starts in the first segment.
+    expect(source.scope({ tag: "p", line: 7, ordinal: 0 }, 1)!.source).toBe("\nThreeFour\n\nFive");
   });
 
   it("counts text written at the end of the document in the last segment", () => {
