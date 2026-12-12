@@ -699,7 +699,7 @@ test/text-edit-structure-sweep.test.ts --reporter=verbose`.
 Not done here: the page's side of all of it (the keys, the empty block in the page, the
 caret), which is the next PR, and each edit being one undo step.
 
-### PT4 record — 2026-12-06 (the harness; the gate is open)
+### PT4 record — 2026-12-06 (the harness), passed 2026-12-12
 
 `PreviewTextEditActualIMETests` is the opt-in harness: it selects the enabled Zhuyin input
 source, types `w 9 6` (ㄊㄞˊ) and commits with space and Return, by key events posted to
@@ -780,6 +780,11 @@ of them covers the text, and when it finds none it says so: the window is then c
 A fourth run (`efb20d60`) passed again. It looked only at windows of other processes that opened
 at the space, found none, and so checked nothing; the measurement above replaces it.
 
+**Owner sign-off — 2026-12-12: PT4 passes.** In the fourth run the owner saw the candidate
+window below the text, not covering it, which is where TextEdit puts it for the same input.
+The input method chooses that place from the rect WebKit gives, and the page gives the right
+one; it does not choose the side.
+
 ### PT13 record, part 2 — 2026-12-12 (the page's side)
 
 The page uses the plans of part 1 (`text-edit-structure-keys.ts`, `text-edit-structure-dom.ts`,
@@ -811,7 +816,8 @@ The page uses the plans of part 1 (`text-edit-structure-keys.ts`, `text-edit-str
 
 The gate also asks for block quotes, which the planner's cases cover (part 1); the page
 does nothing different in them. Nothing that §2.10 asks is open. PT4's Return during an
-actual Zhuyin composition is the harness's, which the owner runs.
+actual Zhuyin composition passed in the harness (PT4 record): the Return that commits writes
+no line ending.
 
 ## 6. PR sequence
 
