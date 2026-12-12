@@ -49,7 +49,14 @@ public actor IOSDocumentRecoveryStore: IOSRecoveryPersisting {
         var records: [IOSRecoveryRecord] = []
         var corrupt: [String] = []
         for name in names where name.hasSuffix(".recovery.json") {
-            guard let record = try? readRecord(at: directory.appendingPathComponent(name)) else {
+            let url = directory.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: url), let record = try? decoder.decode(
+                      IOSRecoveryRecord.self,
+                      from: data
+                  ),
+                  record.formatVersion == 1,
+                  fileURL(recordID: record.recordID).lastPathComponent == name
+            else {
                 corrupt.append(name)
                 continue
             }
@@ -59,17 +66,11 @@ public actor IOSDocumentRecoveryStore: IOSRecoveryPersisting {
     }
 
     public func load(_ recordID: UUID) async throws -> IOSRecoveryRecord {
-        try readRecord(at: fileURL(recordID: recordID))
-    }
-
-    private func readRecord(at url: URL) throws -> IOSRecoveryRecord {
+        let url = fileURL(recordID: recordID)
         guard let data = try? Data(contentsOf: url) else {
             throw IOSRecoveryDiscardError.missing
         }
-        guard let record = try? decoder.decode(IOSRecoveryRecord.self, from: data),
-              record.formatVersion == 1,
-              fileURL(recordID: record.recordID).lastPathComponent == url.lastPathComponent
-        else {
+        guard let record = try? decoder.decode(IOSRecoveryRecord.self, from: data), record.formatVersion == 1 else {
             throw IOSRecoveryDiscardError.corrupt
         }
         return record
@@ -81,8 +82,7 @@ public actor IOSDocumentRecoveryStore: IOSRecoveryPersisting {
         liveText: String,
         liveVersion: Int
     ) async throws {
-        let url = fileURL(recordID: recordID)
-        let record = try readRecord(at: url)
+        let record = try await load(recordID)
         guard ExactSourceText.matches(persistedText, record.source) else {
             throw IOSRecoveryDiscardError.contentNotConfirmed
         }
@@ -90,21 +90,20 @@ public actor IOSDocumentRecoveryStore: IOSRecoveryPersisting {
         if liveIsNewer, !ExactSourceText.matches(liveText, record.source) {
             throw IOSRecoveryDiscardError.newerLocalRevision
         }
-        try remove(url)
+        do {
+            try FileManager.default.removeItem(at: fileURL(recordID: recordID))
+        } catch {
+            throw IOSDocumentFailure.recoveryFailed
+        }
     }
 
     public func discardSuperseded(recordID: UUID, documentID: UUID, newerVersion: Int) async throws {
-        let url = fileURL(recordID: recordID)
-        let record = try readRecord(at: url)
+        let record = try await load(recordID)
         guard record.documentID == documentID, record.revisionVersion < newerVersion else {
             throw IOSRecoveryDiscardError.newerLocalRevision
         }
-        try remove(url)
-    }
-
-    private func remove(_ url: URL) throws {
         do {
-            try FileManager.default.removeItem(at: url)
+            try FileManager.default.removeItem(at: fileURL(recordID: recordID))
         } catch {
             throw IOSDocumentFailure.recoveryFailed
         }
