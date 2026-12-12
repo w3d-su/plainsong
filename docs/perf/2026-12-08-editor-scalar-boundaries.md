@@ -19,7 +19,9 @@ The Release core probe uses 65,536 repetitions of `abc茶😀é\n` and alternat
 
 The largest measured median increase was about 155 ns for an attributed-string caret in the middle. The plain `a` probe calls `.type` directly to measure a refused command. Normal typing filters this character before command dispatch.
 
-The output audit found six existing cases in which Format Table changed the text correctly and restored the caret inside a supplementary scalar. For example, formatting `😀|x` above its delimiter row inserted a leading pipe and a space. The caret that was at offset 3 before `x` then split `😀`. Formatting now moves this caret to offset 4, after the emoji. The replay compares every replacement and selection across 13,174 valid inputs and checks that exactly those six carets moved.
+These are **warm** timings. The probe reuses one string. On a fresh non-ASCII Swift string, looking up the first nonzero UTF-16 offset can build a document-sized index (O(n)); live attributed storage checks adjacent UTF-16 units directly. See the [cold and warm follow-up](2026-12-12-quote-caret-boundaries.md).
+
+The output audit at `e560a2c7` found six existing cases in which Format Table changed the text correctly and restored the caret inside a supplementary scalar. For example, formatting `😀|x` above its delimiter row inserted a leading pipe and a space. The caret that was at offset 3 before `x` then split `😀`. Formatting now moves this caret to offset 4, after the emoji. The original 13,174 inputs missed quote carets that crossed a line break. The expanded replay also checks LF and CR quotes and rejects carets before the edited line, including within CRLF.
 
 The frame budget is 16 ms from keystroke to screen. These measurements end at command return. The pull request records the separate hosted typing comparison and the status of the display gate.
 
