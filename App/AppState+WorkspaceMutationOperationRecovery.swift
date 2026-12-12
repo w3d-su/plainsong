@@ -1194,120 +1194,6 @@ extension AppState {
         )
     }
 
-    struct WorkspaceMutationBookmarkAuthority {
-        let location: WorkspaceFileSystemLocation
-        let bookmarkData: Data
-        let displayURL: URL
-    }
-
-    struct RestoredMutationBookmarkAuthority {
-        /// An authority that could not be restored: no location, bookmark or display URL.
-        static let unavailable = RestoredMutationBookmarkAuthority(
-            location: nil,
-            refreshedBookmarkData: nil,
-            displayURL: nil
-        )
-
-        let location: WorkspaceFileSystemLocation?
-        let refreshedBookmarkData: Data?
-        let displayURL: URL?
-    }
-
-    /// Captures a restart-durable bookmark and proves that resolving that exact bookmark still
-    /// identifies the expected destination parent. The returned child location is rooted in
-    /// that resolved parent, so its retained descriptor continues naming the parent even if the
-    /// parent is subsequently moved. The caller's URL is never retained as authority.
-    func captureWorkspaceMutationBookmarkAuthority(
-        at destinationParentURL: URL,
-        destinationLeafName: String,
-        expectingParent parentExpectation: WorkspaceItemMutationExpectation
-    ) throws -> WorkspaceMutationBookmarkAuthority {
-        let bookmarkData = try workspaceMutationBookmarkAccess.makeBookmark(
-            for: destinationParentURL
-        )
-        let resolution = try workspaceMutationBookmarkAccess.resolveBookmark(bookmarkData)
-        guard let location = standaloneWorkspaceMutationChildLocation(
-            parentURL: resolution.fileURL,
-            leafName: destinationLeafName,
-            expectingParent: parentExpectation
-        ) else {
-            throw WorkspaceMutationOperationRecoveryError.invalidRecord(destinationParentURL)
-        }
-
-        guard resolution.isStale else {
-            return WorkspaceMutationBookmarkAuthority(
-                location: location,
-                bookmarkData: bookmarkData,
-                displayURL: resolution.fileURL
-            )
-        }
-
-        let refreshedBookmarkData = try workspaceMutationBookmarkAccess.makeBookmark(
-            for: resolution.fileURL
-        )
-        let refreshedResolution = try workspaceMutationBookmarkAccess.resolveBookmark(
-            refreshedBookmarkData
-        )
-        guard !refreshedResolution.isStale,
-              let refreshedLocation = standaloneWorkspaceMutationChildLocation(
-                  parentURL: refreshedResolution.fileURL,
-                  leafName: destinationLeafName,
-                  expectingParent: parentExpectation
-              )
-        else {
-            throw WorkspaceMutationOperationRecoveryError.invalidRecord(destinationParentURL)
-        }
-        return WorkspaceMutationBookmarkAuthority(
-            location: refreshedLocation,
-            bookmarkData: refreshedBookmarkData,
-            displayURL: refreshedResolution.fileURL
-        )
-    }
-
-    /// Captures durable authority for the source item itself and proves that bookmark resolution
-    /// still identifies the exact inode and kind expected by the relocation plan.
-    func captureWorkspaceMutationItemBookmarkAuthority(
-        at itemURL: URL,
-        expecting expectation: WorkspaceItemMutationExpectation
-    ) throws -> WorkspaceMutationBookmarkAuthority {
-        let bookmarkData = try workspaceMutationBookmarkAccess.makeBookmark(for: itemURL)
-        let resolution = try workspaceMutationBookmarkAccess.resolveBookmark(bookmarkData)
-        guard let location = standaloneWorkspaceMutationLocation(
-            at: resolution.fileURL,
-            expecting: expectation
-        ) else {
-            throw WorkspaceMutationOperationRecoveryError.invalidRecord(itemURL)
-        }
-
-        guard resolution.isStale else {
-            return WorkspaceMutationBookmarkAuthority(
-                location: location,
-                bookmarkData: bookmarkData,
-                displayURL: resolution.fileURL
-            )
-        }
-
-        let refreshedBookmarkData = try workspaceMutationBookmarkAccess.makeBookmark(
-            for: resolution.fileURL
-        )
-        let refreshedResolution = try workspaceMutationBookmarkAccess.resolveBookmark(
-            refreshedBookmarkData
-        )
-        guard !refreshedResolution.isStale,
-              let refreshedLocation = standaloneWorkspaceMutationLocation(
-                  at: refreshedResolution.fileURL,
-                  expecting: expectation
-              )
-        else {
-            throw WorkspaceMutationOperationRecoveryError.invalidRecord(itemURL)
-        }
-        return WorkspaceMutationBookmarkAuthority(
-            location: refreshedLocation,
-            bookmarkData: refreshedBookmarkData,
-            displayURL: refreshedResolution.fileURL
-        )
-    }
-
     func restoredCreationDestinationParentAuthority(
         from record: WorkspaceMutationOperationRecoveryRecord
     ) -> RestoredMutationBookmarkAuthority {
@@ -1354,101 +1240,17 @@ extension AppState {
         )
     }
 
-    func restoredWorkspaceMutationParentEntryAuthority(
-        bookmarkData: Data?,
-        recordedDisplayURL: URL?,
-        leafName: String?,
-        expectingParent parentExpectation: WorkspaceItemMutationExpectation
-    ) -> RestoredMutationBookmarkAuthority {
-        guard let bookmarkData,
-              let leafName,
-              let resolution = try? workspaceMutationBookmarkAccess
-                  .resolveBookmark(bookmarkData),
-              let location = standaloneWorkspaceMutationChildLocation(
-                  parentURL: resolution.fileURL,
-                  leafName: leafName,
-                  expectingParent: parentExpectation
-              )
-        else {
-            return .unavailable
-        }
-
-        if resolution.isStale {
-            guard let refreshedBookmarkData = try? workspaceMutationBookmarkAccess
-                .makeBookmark(for: resolution.fileURL),
-                let refreshedResolution = try? workspaceMutationBookmarkAccess
-                    .resolveBookmark(refreshedBookmarkData),
-                  !refreshedResolution.isStale,
-                  let refreshedLocation = standaloneWorkspaceMutationChildLocation(
-                      parentURL: refreshedResolution.fileURL,
-                      leafName: leafName,
-                      expectingParent: parentExpectation
-                  )
-            else {
-                return .unavailable
-            }
-            return RestoredMutationBookmarkAuthority(
-                location: refreshedLocation,
-                refreshedBookmarkData: refreshedBookmarkData,
-                displayURL: refreshedResolution.fileURL
-            )
-        }
-
-        let displayURLChanged = recordedDisplayURL != resolution.fileURL
-        return RestoredMutationBookmarkAuthority(
-            location: location,
-            refreshedBookmarkData: displayURLChanged ? bookmarkData : nil,
-            displayURL: resolution.fileURL
-        )
-    }
-
     func restoredRelocationSourceParentAuthority(
         from record: WorkspaceMutationOperationRecoveryRecord
     ) -> RestoredMutationBookmarkAuthority {
-        guard case let .relocation(context) = record.payload,
-              let bookmarkData = context.sourceParentBookmarkData,
-              let sourceLeafName = context.sourceLeafName,
-              let resolution = try? workspaceMutationBookmarkAccess
-                  .resolveBookmark(bookmarkData),
-              let location = standaloneWorkspaceMutationChildLocation(
-                  parentURL: resolution.fileURL,
-                  leafName: sourceLeafName,
-                  expectingParent:
-                  context.sourceLocatorParentExpectation.runtimeValue
-              )
-        else {
+        guard case let .relocation(context) = record.payload else {
             return .unavailable
         }
-
-        if resolution.isStale {
-            guard let refreshedBookmarkData = try? workspaceMutationBookmarkAccess.makeBookmark(
-                      for: resolution.fileURL
-                  ),
-                  let refreshedResolution = try? workspaceMutationBookmarkAccess.resolveBookmark(
-                      refreshedBookmarkData
-                  ),
-                  !refreshedResolution.isStale,
-                  let refreshedLocation = standaloneWorkspaceMutationChildLocation(
-                      parentURL: refreshedResolution.fileURL,
-                      leafName: sourceLeafName,
-                      expectingParent:
-                      context.sourceLocatorParentExpectation.runtimeValue
-                  )
-            else {
-                return .unavailable
-            }
-            return RestoredMutationBookmarkAuthority(
-                location: refreshedLocation,
-                refreshedBookmarkData: refreshedBookmarkData,
-                displayURL: refreshedResolution.fileURL
-            )
-        }
-
-        let displayURLChanged = context.sourceParentDisplayURL != resolution.fileURL
-        return RestoredMutationBookmarkAuthority(
-            location: location,
-            refreshedBookmarkData: displayURLChanged ? bookmarkData : nil,
-            displayURL: resolution.fileURL
+        return restoredWorkspaceMutationParentEntryAuthority(
+            bookmarkData: context.sourceParentBookmarkData,
+            recordedDisplayURL: context.sourceParentDisplayURL,
+            leafName: context.sourceLeafName,
+            expectingParent: context.sourceLocatorParentExpectation.runtimeValue
         )
     }
 
@@ -1458,49 +1260,11 @@ extension AppState {
         guard case let .relocation(context) = record.payload else {
             return .unavailable
         }
-        guard let bookmarkData = context.destinationParentBookmarkData,
-              let destinationLeafName = context.destinationLeafName,
-              let resolution = try? workspaceMutationBookmarkAccess
-                  .resolveBookmark(bookmarkData),
-              let location = standaloneWorkspaceMutationChildLocation(
-                  parentURL: resolution.fileURL,
-                  leafName: destinationLeafName,
-                  expectingParent:
-                  context.destinationLocatorParentExpectation.runtimeValue
-              )
-        else {
-            return .unavailable
-        }
-
-        if resolution.isStale {
-            guard let refreshedBookmarkData = try? workspaceMutationBookmarkAccess.makeBookmark(
-                      for: resolution.fileURL
-                  ),
-                  let refreshedResolution = try? workspaceMutationBookmarkAccess.resolveBookmark(
-                      refreshedBookmarkData
-                  ),
-                  !refreshedResolution.isStale,
-                  let refreshedLocation = standaloneWorkspaceMutationChildLocation(
-                      parentURL: refreshedResolution.fileURL,
-                      leafName: destinationLeafName,
-                      expectingParent:
-                      context.destinationLocatorParentExpectation.runtimeValue
-                  )
-            else {
-                return .unavailable
-            }
-            return RestoredMutationBookmarkAuthority(
-                location: refreshedLocation,
-                refreshedBookmarkData: refreshedBookmarkData,
-                displayURL: refreshedResolution.fileURL
-            )
-        }
-
-        let displayURLChanged = context.destinationParentDisplayURL != resolution.fileURL
-        return RestoredMutationBookmarkAuthority(
-            location: location,
-            refreshedBookmarkData: displayURLChanged ? bookmarkData : nil,
-            displayURL: resolution.fileURL
+        return restoredWorkspaceMutationParentEntryAuthority(
+            bookmarkData: context.destinationParentBookmarkData,
+            recordedDisplayURL: context.destinationParentDisplayURL,
+            leafName: context.destinationLeafName,
+            expectingParent: context.destinationLocatorParentExpectation.runtimeValue
         )
     }
 
@@ -1540,53 +1304,6 @@ extension AppState {
             bookmarkData: context.reportedTrashBookmarkData,
             recordedDisplayURL: context.reportedTrashURL,
             expecting: context.expectation.runtimeValue
-        )
-    }
-
-    func restoredWorkspaceMutationBookmarkAuthority(
-        bookmarkData: Data?,
-        recordedDisplayURL: URL?,
-        expecting expectation: WorkspaceItemMutationExpectation
-    ) -> RestoredMutationBookmarkAuthority {
-        guard let bookmarkData,
-              let resolution = try? workspaceMutationBookmarkAccess
-                  .resolveBookmark(bookmarkData),
-              let location = standaloneWorkspaceMutationLocation(
-                  at: resolution.fileURL,
-                  expecting: expectation
-              )
-        else {
-            return .unavailable
-        }
-
-        if resolution.isStale {
-            guard let refreshedBookmarkData =
-                try? workspaceMutationBookmarkAccess.makeBookmark(
-                    for: resolution.fileURL
-                ),
-                let refreshedResolution = try? workspaceMutationBookmarkAccess.resolveBookmark(
-                    refreshedBookmarkData
-                ),
-                !refreshedResolution.isStale,
-                let refreshedLocation = standaloneWorkspaceMutationLocation(
-                    at: refreshedResolution.fileURL,
-                    expecting: expectation
-                )
-            else {
-                return .unavailable
-            }
-            return RestoredMutationBookmarkAuthority(
-                location: refreshedLocation,
-                refreshedBookmarkData: refreshedBookmarkData,
-                displayURL: refreshedResolution.fileURL
-            )
-        }
-
-        let displayURLChanged = recordedDisplayURL != resolution.fileURL
-        return RestoredMutationBookmarkAuthority(
-            location: location,
-            refreshedBookmarkData: displayURLChanged ? bookmarkData : nil,
-            displayURL: resolution.fileURL
         )
     }
 
