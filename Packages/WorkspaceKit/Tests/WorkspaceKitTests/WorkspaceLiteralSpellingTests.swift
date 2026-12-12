@@ -281,14 +281,18 @@ final class WorkspaceLiteralSpellingTests: XCTestCase {
             isDirectory: false
         )
 
-        XCTAssertEqual(
-            WorkspaceDirectoryScanner.relativePath(
-                for: nfdChild,
-                root: nfcRoot,
-                preservesLiteralEntrySpelling: true
-            ),
-            ""
-        )
+        let relativePath = WorkspaceDirectoryScanner.relativePaths(under: nfcRoot, preservesLiteralEntrySpelling: true)
+        XCTAssertEqual(relativePath(nfdChild), "")
+    }
+
+    func testScannerKeepsExactSuffixBytesAcrossRepeatedSeparators() throws {
+        let root = try XCTUnwrap(URL(string: "file:///tmp/notes"))
+        let child = try XCTUnwrap(URL(string: "file:///tmp/notes//%CC%81part///caf%C3%A9.md"))
+        let sibling = try XCTUnwrap(URL(string: "file:///tmp/notes-old/article.md"))
+        let relativePath = WorkspaceDirectoryScanner.relativePaths(under: root, preservesLiteralEntrySpelling: true)
+        XCTAssertEqual(Array(relativePath(child).utf8), Array("\u{301}part/café.md".utf8))
+        XCTAssertEqual(relativePath(root), "")
+        XCTAssertEqual(relativePath(sibling), "")
     }
 }
 
