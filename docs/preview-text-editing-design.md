@@ -819,6 +819,29 @@ does nothing different in them. Nothing that §2.10 asks is open. PT4's Return d
 actual Zhuyin composition passed in the harness (PT4 record): the Return that commits writes
 no line ending.
 
+### PT10 baseline — 2026-12-12 (before any accessibility work)
+
+This is a probe, not a gate check, and it is not committed. The shipped page ran in a hosted
+window. A separate process read it through the accessibility API, as VoiceOver does. (Read
+from the test process itself, AppKit answers on the calling thread, which is not the main one.)
+
+- *Editable text: met by WebKit as it is.* The edited block is the focused element. Its role
+  is `AXTextArea` ("text entry area"), its value is the block's text and can be set, and its
+  selected range is the caret.
+- *Changes: probably not met.* VoiceOver speaks typed and deleted text from the information
+  that comes with `AXValueChanged`: `AXTextStateChangeType` edit, and `AXTextChangeValues`
+  with the text and `AXTextEditType` typing. WebKit's own typing posts it, as
+  `execCommand("insertText")` in a plain `contenteditable` page showed. The page cancels
+  `beforeinput` and writes text nodes itself, so its changes post `AXValueChanged` with no
+  information, as a script's write in the plain page does. WebKit writes marked text, so that
+  carries the information. The commit, which the page writes again, does not. Step 6 has to
+  supply what typing, deletion and commits would have told VoiceOver.
+- *Not read.* Deletion was not read: a synthetic `deleteContentBackward` has no target range,
+  so the page deleted nothing. Return was not read either.
+
+The owner's listening check with VoiceOver was put off on 2026-12-12. In a dev copy of the
+app, the window had been in Source mode, so the typing went to the editor.
+
 ## 6. PR sequence
 
 1. The planner as a module the page does not import yet (PT1).
