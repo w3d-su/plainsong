@@ -415,8 +415,10 @@ final class MarkdownEditingTests: XCTestCase {
         XCTAssertFalse(MarkdownEditing.shouldHandleBehavior(hasMarkedText: true))
         XCTAssertTrue(MarkdownEditing.shouldHandleBehavior(hasMarkedText: false))
     }
+}
 
-    private func assertEdit(
+private extension MarkdownEditingTests {
+    func assertEdit(
         _ command: MarkdownEditCommand,
         from rawInput: String,
         to rawExpected: String,
@@ -435,7 +437,7 @@ final class MarkdownEditingTests: XCTestCase {
         XCTAssertEqual(edit.newSelection, expected.selection, file: file, line: line)
     }
 
-    private func apply(_ edit: MarkdownEditResult, to text: String) -> String {
+    func apply(_ edit: MarkdownEditResult, to text: String) -> String {
         let mutableText = NSMutableString(string: text)
         mutableText.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
         return mutableText as String
