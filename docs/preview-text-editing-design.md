@@ -51,7 +51,8 @@ is shown, or a render brings a change the session did not make). The rendered HT
 has the attribute, so the pipeline's output, the snapshot tests and `morphdom`'s input are
 unchanged. Export and Print render the source in their own controller.
 
-A block's `data-line` counts lines in the source of the last render patched. Until the
+A block's `data-line` counts lines in the source of the last render patched, the edited
+block's and those of the blocks nested in it included (§2.6). Until the
 render of an edit arrives, an edit that added or removed a line ending (a soft line break
 deleted) has moved the lines after it in the source the page believes, and the line a
 `data-line` names there can hold another block of the same text. So the session keeps the
@@ -161,8 +162,16 @@ that text typed where plain text meets bold text has the formatting the source g
 
 A render must not touch the edited block: the control in §4.2 shows a render removing the
 editing attribute, the marked text and the composition. The patch therefore skips the
-session's block in `morphdom` (`onBeforeElUpdated`), except for a heading's `id`, which
-follows the text rendered. While a heading is edited, `morphdom` matches headings by their
+session's block in `morphdom` (`onBeforeElUpdated`), except for what the render changed
+around its text: a heading's `id`, which follows the text rendered, and the `data-line`s of
+the block and of the elements nested in it, paired in document order. Left behind, a line
+would name another block once the render's edits had moved the lines (§2.2), and the session
+would write into that block. Lines that do not pair by count and tag cannot be taken; no
+render of the session's own edits has them, since an edit keeps the block's islands and the
+tree around it. Should one come, the patch updates the block and the session ends. A render
+during a composition moves the lines too: the composition is not refused for them (§2.5),
+and the children it puts back take the lines the render gave the ones it found. While a
+heading is edited, `morphdom` matches headings by their
 place rather than their `id`: `morphdom` replaces an element whose key changed without
 asking. Where the
 segment patch replaces the block's element because its tag changed, the session ends. The

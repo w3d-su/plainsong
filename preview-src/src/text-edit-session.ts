@@ -5,7 +5,7 @@
 
 import type { PreviewFileKind, RenderPayload, TextEditedPayload } from "./bridge";
 import { type BlockKey, blockKey, domOwnTextPieces, editableBlockFor } from "./text-edit-dom";
-import { textEditGuard } from "./text-edit-guard";
+import { linedElementsIn, takeLines, textEditGuard } from "./text-edit-guard";
 import { type BlockTextModel, commonPrefix, commonSuffix, modelForBlock, planTextEdit } from "./text-edit-plan";
 import { type SourceRegion, scopeForBlock } from "./text-edit-source";
 import {
@@ -47,6 +47,9 @@ interface Composition {
   islands: string;
   /** Its children, put back before the composition is read or when it cannot be kept. */
   children: Node[];
+  /** The elements of its children with a source line, whose lines a render during the
+   * composition moves: the children put back take them. */
+  lined: Element[];
   caret: number | undefined;
   /** `compositionend` has come, and the composition is read before anything else. */
   ended: boolean;
@@ -124,6 +127,14 @@ export class TextEditSession {
     const sequence = this.rendersOwnEdit ? payload.textEdit?.sequence ?? 0 : Number.POSITIVE_INFINITY;
     this.unrendered = this.unrendered.filter((edit) => edit.sequence > sequence);
     if (this.rendersOwnEdit) {
+      const active = this.active;
+      if (active && !active.block.hasAttribute("contenteditable")) {
+        // The patch updated the block, whose lines did not pair with the render's
+        // (text-edit-guard.ts): it shows the render, with nothing of the session's to put back.
+        active.pending = undefined;
+        active.composition = undefined;
+        this.end();
+      }
       // The segment patch replaces an element whose tag changed, and the block with it.
       if (this.active && !this.host.root.contains(this.active.block)) this.end();
       return;
@@ -209,6 +220,7 @@ export class TextEditSession {
     active.block.removeAttribute("contenteditable");
     const composition = active.composition;
     if (composition) {
+      takeLines(composition.children, composition.lined);
       active.block.replaceChildren(...composition.children);
       active.pending = composition.pending;
     }
@@ -251,11 +263,13 @@ export class TextEditSession {
     if (!active) return;
     this.readComposition();
     const block = active.block;
+    const children = Array.from(block.childNodes);
     active.composition = {
       from: ownText(block),
       pending: active.pending,
       islands: islandsSignature(block),
-      children: Array.from(block.childNodes, (node) => node.cloneNode(true)),
+      children: children.map((node) => node.cloneNode(true)),
+      lined: linedElementsIn(children),
       caret: caretOffset(block),
       ended: false,
     };
@@ -295,6 +309,7 @@ export class TextEditSession {
     } else {
       // Marked text in an island or a nested block, or one that replaced one, is refused.
       // Text it replaced goes back to the text nodes it was in.
+      takeLines(composition.children, composition.lined);
       block.replaceChildren(...composition.children);
       active.pending = composition.pending;
       placeCaret(block, start);

@@ -83,15 +83,17 @@ export function rangeHoldsIsland(block: Element, range: AbstractRange): boolean 
 }
 
 /** What a composition must leave alone: the block's islands and nested blocks. A diagram
- * in a nested block finishes rendering on its own, and no text can be typed in it. */
+ * in a nested block finishes rendering on its own, and no text can be typed in it. Their
+ * lines are not part of it: a render during the composition moves them (text-edit-guard.ts). */
 export function islandsSignature(block: Element): string {
   return domIslands(block).map(islandSignature).join("\u{0}");
 }
 
 function islandSignature(island: Element): string {
   if (island.classList.contains("mermaid-rendered")) return "diagram";
-  if (!island.querySelector(".mermaid-rendered")) return island.outerHTML;
+  if (!island.hasAttribute("data-line") && !island.querySelector("[data-line], .mermaid-rendered")) return island.outerHTML;
   const copy = island.cloneNode(true) as Element;
+  for (const lined of [copy, ...copy.querySelectorAll("[data-line]")]) lined.removeAttribute("data-line");
   for (const diagram of Array.from(copy.querySelectorAll(".mermaid-rendered"))) diagram.replaceWith("diagram");
   return copy.outerHTML;
 }
