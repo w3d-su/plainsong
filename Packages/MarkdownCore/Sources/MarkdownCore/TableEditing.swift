@@ -226,6 +226,8 @@ private struct TableBlock {
 }
 
 private struct TableRow {
+    private static let whitespaces = CharacterSet.whitespaces
+
     let line: MarkdownLine
     let layout: MarkdownTableRowStructure.Layout
 
@@ -250,9 +252,14 @@ private struct TableRow {
                 hasDash = false
             case 45: hasDash = true
             case 9, 32, 58: break
+            // U+3000 is the last Foundation whitespace. Even a partial
+            // surrogate pair in a scan chunk rules out a delimiter cell.
+            case 128 ... 0x3000:
+                if !hasText, let scalar = Unicode.Scalar(unit) {
+                    hasText = !whitespaces.contains(scalar)
+                }
             default:
-                hasText = hasText || unit < 128 || Unicode.Scalar(unit)
-                    .map { !CharacterSet.whitespaces.contains($0) } == true
+                hasText = true
             }
             if hasPipe, hasText { return true }
             escaped = unit == 92 && !escaped
