@@ -74,6 +74,10 @@ extension MarkdownTextView {
             range: targetRange
         )
 
+        // setAttributes would drop the source line height, shrinking rows above the
+        // viewport and leaving the saved scroll origin past EOF. Folded presentations
+        // manage their own paragraph geometry (including image projections).
+        let sourceStyle = styledText.foldPlan == nil ? textView.defaultParagraphStyle : nil
         textStorage.beginEditing()
         incoming.enumerateAttributes(
             in: NSRange(location: 0, length: incoming.length)
@@ -82,6 +86,10 @@ extension MarkdownTextView {
                 location: targetRange.location + range.location,
                 length: range.length
             )
+            var attributes = attributes
+            if let sourceStyle, attributes[.paragraphStyle] == nil {
+                attributes[.paragraphStyle] = sourceStyle
+            }
             // Re-setting equal attributes still marks the run edited, and TextKit then
             // re-typesets every visible paragraph on each keystroke. Typing usually changes
             // the runs of one paragraph; the stored result is identical either way.
