@@ -20,12 +20,14 @@ enum TableEditing {
 
     static func handleTab(in text: String, selection: NSRange, backwards: Bool) -> MarkdownEditResult? {
         guard let block = TableBlock(containing: selection.location, in: text, for: .navigation) else { return nil }
-        // Returning nil at a table edge lets native input overwrite the selected cell.
-        let target = block.adjacentCell(at: selection.location, backwards: backwards) ?? selection
+        let target = block.adjacentCell(at: selection.location, backwards: backwards)
+        // Keep block indentation for selections extending into later list items.
+        if target == nil, NSMaxRange(selection) > block.current.line.fullEndLocation { return nil }
         return MarkdownTextEditingSupport.replacement(
             range: NSRange(location: selection.location, length: 0),
             string: "",
-            selection: target
+            // Declining a boundary key lets native input overwrite the selected cell.
+            selection: target ?? selection
         )
     }
 

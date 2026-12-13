@@ -261,6 +261,14 @@ final class MarkdownEditingTests: XCTestCase {
         )
     }
 
+    func testTabFromLastTableCellIntoListStillIndentsSelectedItems() {
+        assertEdit(
+            .insertTab(backwards: false),
+            from: "a|b\n---|---\nx|[[y\n- one\n- two]]",
+            to: "a|b\n---|---\n[[x|y\n    - one\n    - two]]"
+        )
+    }
+
     func testTableBehaviors() {
         assertEdit(
             .formatTable,
