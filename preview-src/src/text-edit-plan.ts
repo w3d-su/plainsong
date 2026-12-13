@@ -1,6 +1,6 @@
 // Preview text editing (docs/preview-text-editing-design.md §2.3, §2.4): maps the text a
 // preview block shows to UTF-16 ranges of the Markdown source, and plans the source edit
-// for a change of that text. The page does not import this yet.
+// for a change of that text.
 
 import type { BlockKey } from "./text-edit-dom";
 import {
@@ -290,14 +290,14 @@ function formattingAfter(model: BlockTextModel, from: number, to: number, length
   return [...before.slice(0, from), ...Array<string>(length).fill(inserted), ...before.slice(to)];
 }
 
-function commonPrefix(left: string, right: string): number {
+export function commonPrefix(left: string, right: string): number {
   const limit = Math.min(left.length, right.length);
   let length = 0;
   while (length < limit && left[length] === right[length]) length += 1;
   return length;
 }
 
-function commonSuffix(left: string, right: string): number {
+export function commonSuffix(left: string, right: string): number {
   const limit = Math.min(left.length, right.length);
   let length = 0;
   while (length < limit && left[left.length - 1 - length] === right[right.length - 1 - length]) length += 1;

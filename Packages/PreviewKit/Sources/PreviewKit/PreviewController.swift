@@ -77,6 +77,9 @@ public final class PreviewController: NSObject, ObservableObject {
     private(set) var allowRemoteImages = false
     /// Read when a render is sent (`setLineBreaks(_:)`).
     private(set) var lineBreaks = PreviewLineBreaks.standard
+    /// Whether the page may edit text. Off until the App turns it on, and never on in an
+    /// export controller or on iOS, which do not call `setTextEditingEnabled`.
+    private(set) var allowsTextEditing = false
     /// Export controllers never tell JavaScript that remote images are allowed.
     let locksRemoteImagesOff: Bool
     /// Nil for the export controller, which keeps the blocking list it was created with,
@@ -375,7 +378,11 @@ public final class PreviewController: NSObject, ObservableObject {
 
     private func sendPreviewSettings() {
         guard isReady else { return }
-        send(.setTheme(SetThemePayload(theme: theme, allowRemoteImages: allowRemoteImages)))
+        send(.setTheme(SetThemePayload(
+            theme: theme,
+            allowRemoteImages: allowRemoteImages,
+            textEditing: allowsTextEditing
+        )))
     }
 }
 
@@ -495,6 +502,14 @@ public extension PreviewController {
         // Until the page switches stylesheets, the old theme's body still paints over the
         // base background, so neither direction shows a frame of the wrong color.
         PreviewPlatform.setDrawsBaseBackground(!PreviewPlatform.transparentPageThemes.contains(theme), in: webView)
+        sendPreviewSettings()
+    }
+
+    /// Lets the page edit text and send `textEdited`
+    /// (`docs/preview-text-editing-design.md`).
+    func setTextEditingEnabled(_ isEnabled: Bool) {
+        guard isEnabled != allowsTextEditing else { return }
+        allowsTextEditing = isEnabled
         sendPreviewSettings()
     }
 

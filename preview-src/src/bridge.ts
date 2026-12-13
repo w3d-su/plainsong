@@ -1,6 +1,6 @@
 import type { PreviewLineBreaks } from "./line-breaks";
 
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 export const MESSAGE_NAMES = [
   "ready",
@@ -40,6 +40,8 @@ export interface RenderPayload {
   // v10: the text edit made in the preview whose result `text` is, when it is one. A render
   // without it carries a change the preview's edits did not make.
   textEdit?: TextEditReference | null;
+  // v11: whether text in the preview may be edited (`setTheme` carries it too).
+  textEditing?: boolean;
 }
 
 // An edit of a chain of text edits made in the preview: the render the chain started from,
@@ -91,6 +93,8 @@ export interface TextEditedPayload {
 export interface SetThemePayload {
   theme: string;
   allowRemoteImages: boolean;
+  // v11: whether text in the preview may be edited.
+  textEditing?: boolean;
 }
 
 export type ExportHTMLPhase = "discovery" | "finalization";
