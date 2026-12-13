@@ -14,6 +14,7 @@ final class WindowRecoveryCopyFocusAppTests: SharedRootAppTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
+        KeyWindowRouter.shared.resetFocusForTesting()
         KeyWindowRouter.shared.attach(makeWindow(), to: primary)
         KeyWindowRouter.shared.attach(makeWindow(), to: second)
     }
@@ -49,6 +50,85 @@ final class WindowRecoveryCopyFocusAppTests: SharedRootAppTestCase {
         XCTAssertEqual(primary.workspaceMutationReconciliationPrompt?.recoveryID, id)
         primary.performWorkspaceMutationRecoverySecondaryAction()
         XCTAssertTrue(primary.shownSession === session)
+    }
+
+    func testClosingAndReclaimingAnotherWindowPreservesKeepEditorCopy() throws {
+        let root = try makeRoot("blog")
+        let session = DocumentSession(text: "draft", url: root.appendingPathComponent("a.md"))
+        let id = try registerTrashRecovery(for: session, root: root)
+        second.setCurrentDocument(session)
+        XCTAssertEqual(second.workspaceMutationReconciliationPrompt?.secondaryAction, .keepEditorCopy)
+
+        windows[0].performClose(nil)
+
+        XCTAssertFalse(KeyWindowRouter.shared.hasAttachedWindow(primary))
+        XCTAssertEqual(second.workspaceMutationReconciliationPrompt?.recoveryID, id)
+        XCTAssertEqual(second.workspaceMutationReconciliationPrompt?.secondaryAction, .keepEditorCopy)
+        XCTAssertNotNil(KeyWindowRouter.shared.claimOwner(primary))
+        XCTAssertEqual(second.workspaceMutationReconciliationPrompt?.secondaryAction, .keepEditorCopy)
+    }
+
+    func testClosingAndReclaimingAnotherWindowDoesNotOfferAShownTextCopy() {
+        let session = DocumentSession(text: "draft", url: directory.appendingPathComponent("draft.md"))
+        registerTextRecovery(for: session)
+        second.setCurrentDocument(session)
+        XCTAssertNil(second.workspaceMutationReconciliationPrompt)
+
+        windows[0].performClose(nil)
+
+        XCTAssertFalse(KeyWindowRouter.shared.hasAttachedWindow(primary))
+        XCTAssertNil(second.workspaceMutationReconciliationPrompt)
+        XCTAssertNotNil(KeyWindowRouter.shared.claimOwner(primary))
+        XCTAssertNil(second.workspaceMutationReconciliationPrompt)
+        XCTAssertNil(primary.nextWorkspaceMutationTextRecoverySession())
+    }
+
+    func testHomeWindowKeepsTheOperationCopyShownByItsSibling() throws {
+        let root = try makeRoot("blog")
+        let session = DocumentSession(text: "draft", url: root.appendingPathComponent("a.md"))
+        registerTextRecovery(for: session)
+        try registerTrashRecovery(for: session, root: root)
+        second.setCurrentDocument(session)
+        let blank = primary.shownSession
+
+        primary.performWorkspaceMutationRecoverySecondaryAction()
+
+        XCTAssertTrue(primary.shownSession === blank)
+        XCTAssertTrue(second.shownSession === session)
+        XCTAssertNil(primary.workspaceMutationRecoveryIDBySession[ObjectIdentifier(session)])
+        XCTAssertEqual(second.missingFilePrompt?.fileURL, session.fileURL)
+        XCTAssertNil(primary.missingFilePrompt)
+    }
+
+    func testDisplayedTextCleanupSurvivesAnUnrelatedCloseAndPromotion() {
+        let session = DocumentSession(text: "draft", url: directory.appendingPathComponent("draft.md"))
+        let id = registerTextRecovery(for: session)
+        primary.workspaceMutationTextRecoveryContexts[ObjectIdentifier(session)]?.requiresExplicitStopTracking = true
+        second.setCurrentDocument(session)
+
+        windows[0].performClose(nil)
+
+        XCTAssertEqual(second.workspaceMutationReconciliationPrompt?.secondaryAction, .stopTracking)
+        XCTAssertNotNil(KeyWindowRouter.shared.claimOwner(primary))
+        primary.promoteNextWorkspaceMutationRecoverySessionIfNeeded()
+        XCTAssertEqual(second.workspaceMutationReconciliationPrompt?.recoveryID, id)
+        XCTAssertEqual(second.workspaceMutationReconciliationPrompt?.secondaryAction, .stopTracking)
+    }
+
+    func testAnUnseenCopyWaitsUntilTheDisplayedCopyLeavesItsWindow() {
+        let shown = DocumentSession(text: "draft", url: directory.appendingPathComponent("a.md"))
+        let waiting = DocumentSession(text: "other", url: directory.appendingPathComponent("b.md"))
+        registerTextRecovery(for: shown)
+        let id = registerTextRecovery(for: waiting)
+        second.setCurrentDocument(shown)
+
+        primary.refreshWorkspaceMutationReconciliationPrompt()
+
+        XCTAssertNil(primary.workspaceMutationReconciliationPrompt)
+        XCTAssertTrue(primary.nextWorkspaceMutationTextRecoverySession() === waiting)
+        _ = clearTextRecovery(for: shown)
+        second.setCurrentDocument(DocumentSession())
+        XCTAssertEqual(primary.workspaceMutationReconciliationPrompt?.recoveryID, id)
     }
 
     func testCloseRefusalShowsMissingWarmDocumentWithoutReopeningIt() async throws {
