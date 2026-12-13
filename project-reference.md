@@ -478,7 +478,8 @@ replacement local to EditorKit.
   indented code below a new root-level fence, is that block's content and never its
   closer. While the user is typing a new opener and its info string, the editor
   distinguishes that opener from an existing one so it can preserve blocks below it,
-  including blocks whose opening and closing markers look identical.
+  including blocks whose opening and closing markers look identical. Backspacing
+  within the info string keeps the new opener active, even just before a newline.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
   image from clipboard saves it to `assets/` (configurable, relative to the file) and
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF

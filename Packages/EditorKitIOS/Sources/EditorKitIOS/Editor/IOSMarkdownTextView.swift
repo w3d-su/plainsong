@@ -3,7 +3,8 @@ import UIKit
 /// Source-mode editor surface. TextKit 2 only: no folds, attachments, or HTML editing.
 public final class IOSMarkdownTextView: UITextView {
     weak var editor: IOSSourceEditorController?
-    private(set) var nativeInsertion: (range: NSRange, text: String)?
+    private var nativeInsertion: (range: NSRange, text: String)?
+    private var isDeletingBackward = false
     var viewportOverride: NSRange?
     var suppressesUndoRegistration = false
     let lineNumberGutter = IOSLineNumberGutterView()
@@ -100,6 +101,27 @@ public final class IOSMarkdownTextView: UITextView {
         nativeInsertion = (range, text)
         defer { nativeInsertion = nil }
         super.insertText(text)
+    }
+
+    override public func deleteBackward() {
+        isDeletingBackward = markedTextRange == nil
+        defer { isDeletingBackward = false }
+        super.deleteBackward()
+    }
+
+    /// UIKit can include an unchanged trailing newline in the processed batch.
+    /// Track the actual keystroke for the opener, but keep the batch for the line index.
+    func fenceReplacement(in range: NSRange, with text: String, changeInLength: Int) -> (range: NSRange, text: String) {
+        if let insertion = nativeInsertion,
+           insertion.range.location == range.location,
+           insertion.text.utf16.count - insertion.range.length == changeInLength
+        {
+            return insertion
+        }
+        if isDeletingBackward, changeInLength < 0, text == "\n" || text == "\r" || text == "\r\n" {
+            return (NSRange(location: range.location, length: -changeInLength), "")
+        }
+        return (range, text)
     }
 
     @objc private func performOutdentFromKeyCommand() {

@@ -20,6 +20,22 @@ final class IOSSourceEditorInputTests: XCTestCase {
     }
 
     @MainActor
+    func testBackspaceBeforeNewlineKeepsNewOpenerAboveExistingFence() {
+        for typo in ["x", "😀"] {
+            let harness = IOSEditorHarness(text: "\n```\ncode\n```")
+            harness.placeCaret(at: 0)
+            for key in "```swift" {
+                harness.textView.insertText(String(key))
+            }
+            harness.textView.insertText(typo)
+            harness.textView.deleteBackward()
+            XCTAssertEqual(harness.session.text, "```swift\n```\ncode\n```")
+            harness.textView.insertText("\n")
+            XCTAssertEqual(harness.session.text, "```swift\n\n```\n```\ncode\n```")
+        }
+    }
+
+    @MainActor
     func testTypingLanguageBeforeNewlineTracksOnlyTheInsertedTextUntilCaretMoves() {
         let harness = IOSEditorHarness(text: "\n```\ncode\n```")
         harness.placeCaret(at: 0)

@@ -357,15 +357,9 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
         let replacement = source.substring(with: edited)
         if isReconciling {
             typedFenceOpener = TypedFenceOpener()
-        } else if let insertion = textView.nativeInsertion,
-                  insertion.range.location == range.location,
-                  insertion.text.utf16.count - insertion.range.length == storage.changeInLength
-        {
-            // UIKit can include an unchanged trailing newline in editedRange. Only
-            // the typed text extends the opener; the line index still needs the batch.
-            typedFenceOpener.trackReplacement(in: insertion.range, with: insertion.text, storage: source)
         } else {
-            typedFenceOpener.trackReplacement(in: range, with: replacement, storage: source)
+            let edit = textView.fenceReplacement(in: range, with: replacement, changeInLength: storage.changeInLength)
+            typedFenceOpener.trackReplacement(in: edit.range, with: edit.text, storage: source)
         }
         let applied = lineIndex.replaceCharacters(in: range, with: replacement)
         if !applied || lineIndex.textUTF16Count != source.length {
