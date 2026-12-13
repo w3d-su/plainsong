@@ -475,7 +475,9 @@ replacement local to EditorKit.
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
   `assets/` if outside the workspace).
 - **Table helper:** Tab/Shift-Tab navigate cells. Tab at the last cell and Shift-Tab at
-  the first keep the current selection without inserting text. Enter at the end of the header adds
+  the first keep the current selection without inserting text. If the selection extends
+  into a list below the table, the same keys can still indent or outdent the selected
+  list items. Enter at the end of the header adds
   the first body row below the delimiter. Enter at the end of a body row adds the next row. `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted
   and treating escaped pipes as cell content. As in GFM, a table starts at the header row

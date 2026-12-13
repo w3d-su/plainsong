@@ -268,11 +268,16 @@ final class MarkdownEditingTests: XCTestCase {
         }
     }
 
-    func testTabFromLastTableCellIntoListStillIndentsSelectedItems() {
+    func testTableEdgeKeysStillIndentAndOutdentOverlappingLists() {
         assertEdit(
             .insertTab(backwards: false),
             from: "a|b\n---|---\nx|[[y\n- one\n- two]]",
             to: "a|b\n---|---\n[[x|y\n    - one\n    - two]]"
+        )
+        assertEdit(
+            .insertTab(backwards: true),
+            from: "[[a|b\n---|---\nx|y\n    - one\n    - two]]",
+            to: "[[a|b\n---|---\nx|y\n- one\n- two]]"
         )
     }
 
