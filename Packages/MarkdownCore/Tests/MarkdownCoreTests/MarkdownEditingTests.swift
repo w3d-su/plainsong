@@ -261,6 +261,13 @@ final class MarkdownEditingTests: XCTestCase {
         )
     }
 
+    func testTableEdgeSelectionIntoParagraphIsPreservedWhenNoListCanIndent() {
+        for backwards in [false, true] {
+            let input = backwards ? "[[a|b\n---|---\nx|y\nparagraph]]" : "a|b\n---|---\nx|[[y\nparagraph]]"
+            assertEdit(.insertTab(backwards: backwards), from: input, to: input)
+        }
+    }
+
     func testTabFromLastTableCellIntoListStillIndentsSelectedItems() {
         assertEdit(
             .insertTab(backwards: false),
