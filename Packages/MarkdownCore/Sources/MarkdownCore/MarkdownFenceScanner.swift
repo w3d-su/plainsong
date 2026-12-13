@@ -93,6 +93,27 @@ public enum MarkdownFenceScanner {
         }
     }
 
+    /// Whether Enter after the opening fence on the line starting at UTF-16 `lineStart`
+    /// should add a closing fence. That line must open a fence outside fenced code and
+    /// outside the frontmatter. An existing opener keeps its first matching closer.
+    /// For a freshly typed opener, preserve balanced blocks already present below it.
+    public static func openingFenceNeedsClosing(
+        in source: String,
+        lineStart: Int,
+        indentation: Indentation = .commonMark,
+        afterTypingFence: Bool = false
+    ) -> Bool {
+        guard !source.isEmpty, lineStart >= 0 else {
+            return false
+        }
+
+        return withScanUnits(of: source) { units in
+            openingFenceNeedsClosing(
+                in: units, lineStart: lineStart, indentation: indentation, afterTypingFence: afterTypingFence
+            )
+        }
+    }
+
     /// The UTF-16 range of the leading `---`/`+++` frontmatter block through its closing
     /// line's terminator, or `nil` when the first line opens no closed block.
     public static func frontmatterRange(in source: String) -> NSRange? {
@@ -147,6 +168,39 @@ extension MarkdownFenceScanner {
             scan.consumeLine()
         }
         return scan.openFence.map { units.publicFence($0) }
+    }
+
+    static func openingFenceNeedsClosing(
+        in units: MarkdownFenceScanUnits,
+        lineStart: Int,
+        indentation: Indentation,
+        afterTypingFence: Bool = false
+    ) -> Bool {
+        var scan = MarkdownFenceLineScan(units: units, indentation: indentation)
+        // A line start follows a one-unit terminator, so this is the line's own first unit.
+        let openingLine = units.unitLimit(beforeUTF16Offset: lineStart)
+        while scan.position < openingLine, scan.position < units.count {
+            scan.consumeLine()
+        }
+        // A position past the line means it sits inside the frontmatter.
+        guard scan.openFence == nil, scan.position == openingLine, openingLine < units.count else {
+            return false
+        }
+
+        scan.consumeLine()
+        guard scan.openFence?.lineStart == openingLine else {
+            return false
+        }
+        // From here on, judge closers against their own opening fence: an indented code
+        // line four or more columns deeper cannot close the block this Enter opens.
+        scan.closersStayWithinOpenerIndent = true
+        if afterTypingFence {
+            return scan.consumeRemainingLinesLeavesFenceUnbalanced()
+        }
+        while scan.position < units.count {
+            if scan.consumeLine() { return false }
+        }
+        return true
     }
 
     static func frontmatterRange(in units: MarkdownFenceScanUnits) -> NSRange? {

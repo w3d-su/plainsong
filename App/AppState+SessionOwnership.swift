@@ -459,57 +459,6 @@ extension AppState {
         )
     }
 
-    /// Handles a background-observed possible external change to an unanchored (single-file,
-    /// non-workspace) managed session using one coherent read of its retained authority.
-    func handleUnanchoredExternalChange(for session: DocumentSession) {
-        let sessionIdentity = ObjectIdentifier(session)
-        // An indeterminate write's own reconciliation flow owns this session's disk state;
-        // `save`/autosave already refuse independently while it is pending, and any retained
-        // proof here predates the indeterminate write, so this must not act on it.
-        guard indeterminateSessionWrites[sessionIdentity] == nil,
-              !indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
-        else {
-            return
-        }
-        guard case let .proven(proof)? =
-            unanchoredManagedSessionOwnershipProofs[sessionIdentity]
-        else {
-            guard let url = sessionStateURL(for: session) else { return }
-            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
-                markSessionDetachedFromMissingFile(session, url: url)
-                return
-            }
-            return
-        }
-
-        let url = proof.location.fileURL
-        do {
-            let observation = try observeRetainedFileVersion(for: session)
-            let changed = observedRetainedFileVersionDiffers(observation, for: session)
-            guard reconcileObservedRetainedFileVersion(
-                observation,
-                for: session,
-                canonicalURL: url
-            ) else {
-                return
-            }
-            if changed {
-                guard adoptObservedRetainedFileVersion(observation, for: session) else {
-                    recordExternalChangeConflict(
-                        observation,
-                        for: session,
-                        canonicalURL: url
-                    )
-                    return
-                }
-            }
-        } catch WorkspaceAnchoredFileSystemError.missing {
-            markSessionDetachedFromMissingFile(session, url: url)
-        } catch {
-            // An unreadable/symlink/replaced namespace cannot authorize a proof update.
-        }
-    }
-
     private func retainInstalledWorkspaceMembershipIfAvailable(
         for session: DocumentSession,
         proof: UnanchoredManagedSessionFileProof

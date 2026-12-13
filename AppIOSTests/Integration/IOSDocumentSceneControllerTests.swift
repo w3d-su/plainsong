@@ -357,6 +357,22 @@ final class IOSDocumentSceneControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testPreviewCheckboxFindsQuotedTaskAfterUnicodeSeparators() async throws {
+        let fixture = IOSSceneControllerFixture()
+        let source = "😀\u{2028}a\u{2029}b\u{0085}c\u{000B}d\u{000C}e\r\n> > 1. [X] task\r- [ ] next"
+        fixture.store.initialText = source
+        try await fixture.controller.openPickedURL(fixture.selectedURL, scope: .singleFile)
+        let revision = fixture.editor.snapshot.revision
+        fixture.controller.applyPreviewCheckbox(revision: revision, line: 2, checked: true)
+        XCTAssertTrue(fixture.editor.appliedEdits.isEmpty)
+        fixture.controller.applyPreviewCheckbox(revision: revision, line: 2, checked: false)
+
+        let edit = try XCTUnwrap(fixture.editor.appliedEdits.first)
+        XCTAssertEqual(edit.result.replacementRange, (source as NSString).range(of: "X"))
+        XCTAssertEqual(edit.result.replacementString, " ")
+    }
+
+    @MainActor
     func testStaleCheckboxRevisionCannotSubmitToTheWriterOrChangeSource() async throws {
         let fixture = IOSSceneControllerFixture()
         fixture.store.initialText = "- [ ] item\n"

@@ -94,8 +94,7 @@ extension MarkdownTextViewCoordinator {
         }
 
         guard !task.isCancelled,
-              completionRequestID == requestID,
-              !completions.isEmpty
+              completionRequestID == requestID
         else {
             return nil
         }
@@ -104,6 +103,14 @@ extension MarkdownTextViewCoordinator {
 
     func textView(_ textView: STTextView, insertCompletionItem item: any STCompletionItem) {
         guard let item = item as? MarkdownCompletionItem else { return }
+        if item.completion.kind == .language {
+            let range = item.completion.replacementRange
+            guard textView.selectedRange() == NSRange(location: NSMaxRange(range), length: 0),
+                  let storage = MarkdownTextView.textStorage(of: textView)?.mutableString,
+                  NSMaxRange(range) <= storage.length,
+                  storage.substring(with: range) != item.completion.insertText
+            else { return }
+        }
         guard performPreflightedTextMutation(in: textView, {
             EditorCompletionSupport.insert(
                 item.completion,

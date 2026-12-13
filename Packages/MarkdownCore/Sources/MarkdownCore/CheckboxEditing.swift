@@ -1,5 +1,27 @@
 import Foundation
 
+public extension MarkdownEditing {
+    /// The state character in a task on the preview's one-based source line. Only LF,
+    /// CR and CRLF end a line for the parser, unlike NSString's lineRange(for:).
+    static func previewCheckboxStateRange(in text: String, line: Int) -> Range<String.Index>? {
+        guard line > 0 else { return nil }
+        func isLineEnding(_ character: Character) -> Bool {
+            character == "\n" || character == "\r" || character == "\r\n"
+        }
+        var start = text.startIndex
+        for _ in 1 ..< line {
+            guard let newline = text[start...].firstIndex(where: isLineEnding) else { return nil }
+            start = text.index(after: newline)
+        }
+        let end = text[start...].firstIndex(where: isLineEnding) ?? text.endIndex
+        let pattern = #"\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[([ xX])\]"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(in: text, options: .anchored, range: NSRange(start ..< end, in: text))
+        else { return nil }
+        return Range(match.range(at: 1), in: text)
+    }
+}
+
 enum CheckboxEditing {
     static func toggle(in text: String, selection: NSRange) -> MarkdownEditResult? {
         let lines = MarkdownTextEditingSupport.lines(overlapping: selection, in: text)

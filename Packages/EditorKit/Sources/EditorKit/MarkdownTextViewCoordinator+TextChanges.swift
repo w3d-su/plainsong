@@ -41,17 +41,16 @@ extension MarkdownTextViewCoordinator {
         }
         // Every replacement, including programmatic updates, keeps the shared line index
         // (scroll sync, line numbers) in step without rescanning the document.
-        textView.lineIndexCache.textWillChange(
-            in: NSRange(affectedCharRange, in: textView.textContentManager),
-            replacementString: replacementString
-        )
+        let range = NSRange(affectedCharRange, in: textView.textContentManager)
+        textView.lineIndexCache.textWillChange(in: range, replacementString: replacementString)
         guard !isUpdating else {
+            textView.typedFenceOpener = TypedFenceOpener()
             return
         }
-        textView.confirmPotentialMarkedTextReplacementRange(NSRange(
-            affectedCharRange,
-            in: textView.textContentManager
-        ))
+        textView.typedFenceOpener.trackReplacement(
+            in: range, with: replacementString, storage: MarkdownTextView.textStorage(of: textView)?.mutableString
+        )
+        textView.confirmPotentialMarkedTextReplacementRange(range)
     }
 
     func textView(
@@ -72,6 +71,10 @@ extension MarkdownTextViewCoordinator {
             EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,
                 emojiShortcodePrefixBeforeChange: EditorCompletionSupport.emojiShortcodePrefixBeforeSelection(
+                    in: textView,
+                    selection: selection
+                ),
+                linePrefixBeforeChange: EditorCompletionSupport.linePrefixBeforeSelection(
                     in: textView,
                     selection: selection
                 ),
@@ -176,6 +179,7 @@ extension MarkdownTextViewCoordinator {
         (textView as? MarkdownSTTextView)?
             .clearPotentialMarkedTextReplacementRangeIfUnmarked()
         if let textView = textView as? MarkdownSTTextView {
+            textView.typedFenceOpener.selectionDidChange(to: textView.selectedRange())
             scheduleMarkedTextReplacementRangeCleanup(for: textView)
         }
         publishObservedSelection(textView.selectedRange())
