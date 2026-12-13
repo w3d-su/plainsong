@@ -20,8 +20,9 @@ final class MarkdownTableRowStructureTests: XCTestCase {
                     let anchor = editable.lastIndex { $0.location <= caret }
                     for backwards in [false, true] {
                         let target = anchor.map { $0 + (backwards ? -1 : 1) }
-                        let expected = target.flatMap { editable.indices.contains($0) ? editable[$0] : nil }
                         let selection = NSRange(location: caret, length: 0)
+                        let expected = target.flatMap { editable.indices.contains($0) ? editable[$0] : nil }
+                            ?? (row == rows[0] ? nil : selection)
                         let command = MarkdownEditCommand.insertTab(backwards: backwards)
                         let result = MarkdownEditing.apply(command, to: text, selection: selection)
                         let context = "\(ending.debugDescription), \(caret), \(backwards)"
@@ -29,6 +30,26 @@ final class MarkdownTableRowStructureTests: XCTestCase {
                     }
                 }
             }
+        }
+    }
+
+    func testRepeatedTabAtTableEdgesConsumesNativeInputWithoutReplacingSelection() throws {
+        let source = "中文|日本語\n---|---\n韓國|👍🏽尾"
+        let storage = NSMutableAttributedString(string: source)
+        for (key, start, edge) in [("\t", "韓國", "👍🏽尾"), ("\u{19}", "日本語", "中文")] {
+            let command = try XCTUnwrap(MarkdownEditCommand(typedText: key, fileKind: .markdown))
+            let initial = (source as NSString).range(of: start)
+            let selected = (source as NSString).range(of: edge)
+            let first = MarkdownEditing.apply(command, in: storage, selection: initial)
+            XCTAssertEqual(first?.newSelection, selected)
+
+            let expected = MarkdownEditResult(
+                replacementRange: NSRange(location: selected.location, length: 0),
+                replacementString: "",
+                newSelection: selected
+            )
+            XCTAssertEqual(MarkdownEditing.apply(command, in: storage, selection: selected), expected)
+            XCTAssertEqual(MarkdownEditing.apply(command, to: source, selection: selected), expected)
         }
     }
 
