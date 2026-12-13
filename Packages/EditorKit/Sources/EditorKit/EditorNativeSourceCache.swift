@@ -25,6 +25,7 @@ final class EditorNativeSourceCache {
             return ExactSourceText.nativeCopy(of: storage.mutableString)
         }
         if self.storage !== storage { observe(storage) }
+        if edit == nil, let source, sourceLength == storage.length { return source }
         if let updated = applyingEdit(in: storage) {
             source = updated
             incrementalCopies += 1
@@ -75,7 +76,10 @@ final class EditorNativeSourceCache {
         // A UTF-16 offset can land inside a surrogate pair. String replacement may
         // round that index down. Only splice at exact character boundaries.
         let unitsBefore = source.utf16
-        let first = unitsBefore.index(unitsBefore.startIndex, offsetBy: edit.previous.location)
+        let offset = edit.previous.location
+        let first = offset <= sourceLength / 2
+            ? unitsBefore.index(unitsBefore.startIndex, offsetBy: offset)
+            : unitsBefore.index(unitsBefore.endIndex, offsetBy: offset - sourceLength)
         let last = unitsBefore.index(first, offsetBy: edit.previous.length)
         guard let lower = first.samePosition(in: source),
               let upper = last.samePosition(in: source)

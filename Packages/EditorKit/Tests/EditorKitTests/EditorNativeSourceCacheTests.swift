@@ -44,6 +44,40 @@ final class EditorNativeSourceCacheTests: XCTestCase {
         try check(cache, storage)
     }
 
+    func testUnchangedReadsShareStorageButSameLengthTailEditPublishesNewBytes() throws {
+        let cache = EditorNativeSourceCache()
+        let storage = NSTextStorage(string: body + "臺")
+        let initial = try XCTUnwrap(cache.copy(from: storage))
+        storage.replaceCharacters(in: NSRange(location: storage.length - 1, length: 1), with: "台")
+        let changed = try XCTUnwrap(cache.copy(from: storage))
+        XCTAssertTrue(changed.utf8.elementsEqual((body + "台").utf8))
+        XCTAssertFalse(initial.utf8.elementsEqual(changed.utf8))
+        storage.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 0, length: 1))
+        let repeated = try XCTUnwrap(cache.copy(from: storage))
+        let sharesBuffer = changed.utf8.withContiguousStorageIfAvailable { first in
+            repeated.utf8.withContiguousStorageIfAvailable { second in
+                first.baseAddress == second.baseAddress
+            } ?? false
+        }
+        XCTAssertEqual(sharesBuffer, true)
+        storage.replaceCharacters(in: NSRange(location: storage.length, length: 0), with: "👩🏽‍💻")
+        try check(cache, storage)
+        XCTAssertEqual(cache.incrementalCopies, 2)
+    }
+
+    func testTailEditInsideGraphemeFallsBackToExactStorage() throws {
+        for cluster in ["e\u{301}", "\r\n", "👩‍💻"] {
+            let cache = EditorNativeSourceCache()
+            let storage = NSTextStorage(string: body + cluster)
+            try check(cache, storage)
+            let firstScalar = try XCTUnwrap(cluster.unicodeScalars.first)
+            let inside = storage.length - cluster.utf16.count + firstScalar.utf16.count
+            storage.replaceCharacters(in: NSRange(location: inside, length: 0), with: "中")
+            try check(cache, storage)
+            XCTAssertEqual(cache.incrementalCopies, 0, cluster.debugDescription)
+        }
+    }
+
     func testSeparateEditsAndChangingStorageCannotReuseAStaleSnapshot() throws {
         let cache = EditorNativeSourceCache()
         let first = NSTextStorage(string: "123\n" + body)

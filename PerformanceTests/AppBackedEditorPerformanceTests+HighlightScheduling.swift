@@ -19,19 +19,29 @@ extension AppBackedEditorPerformanceTests {
         XCTAssertTrue(editor.window.makeFirstResponder(view))
         let range = NSRange(location: 5 * paragraph.utf16.count + 4, length: 1)
         view.textSelection = NSRange(location: range.location, length: 0)
-        let initial = try await waitForHighlight(in: editor, after: nil)
-
-        // Prime the visible range. The initial viewport can expand after the first edit.
-        view.insertText("x", replacementRange: range)
-        let before = try await waitForHighlight(in: editor, after: initial)
-        let viewport = editor.coordinator.lastVisibleTextRange
+        var before = try await waitForHighlight(in: editor, after: nil)
+        var viewport = try XCTUnwrap(editor.coordinator.lastVisibleTextRange)
+        var stable = false
+        for replacement in ["x", "z", "x", "z", "x", "z"] {
+            view.insertText(replacement, replacementRange: range)
+            before = try await waitForHighlight(in: editor, after: before)
+            let current = try XCTUnwrap(editor.coordinator.lastVisibleTextRange)
+            if current == viewport, current.length > 0 {
+                stable = true
+                break
+            }
+            viewport = current
+        }
+        guard stable else { return XCTFail("Viewport did not settle before measuring highlight scheduling") }
+        let version = app.session.version
         view.insertText("y", replacementRange: range)
+        await settleScheduledSwiftUIUpdate(in: editor)
         let after = try await waitForHighlight(in: editor, after: before)
 
         XCTAssertEqual(editor.coordinator.lastVisibleTextRange, viewport)
         XCTAssertEqual(after, before + 1)
         XCTAssertEqual(app.session.text, (source as NSString).replacingCharacters(in: range, with: "y"))
-        XCTAssertEqual(app.session.version, 2)
+        XCTAssertEqual(app.session.version, version + 1)
     }
 
     private func waitForHighlight(in fixture: Fixture, after revision: Int?) async throws -> Int {

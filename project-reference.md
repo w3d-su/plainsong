@@ -219,7 +219,10 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   observed to drop the final request of a burst (Decision Log 2026-10-01).
   The binding setter still schedules the edit immediately. With a visible range and inline
   fold reveal off, one SwiftUI observation of the same binding and shared UTF-8 buffer can
-  reuse that pending request until parsing starts. Other observations restart normally.
+  reuse that pending request until parsing starts. Inactive requests never suppress an
+  observation. File kind, font, theme, appearance and presentation changes restart the
+  request. Parsing reads the scheduler's current configuration even when marked text or
+  a writer lease kept an older binding installed. Other observations restart normally.
   See [direct insertion and Return measurements](docs/perf/2026-12-12-direct-input.md).
 - No `DispatchQueue.global` ad-hoc usage in new code; use structured concurrency (`Task`,
   actors) except where AppKit delegates force otherwise.
@@ -431,11 +434,11 @@ replacement local to EditorKit.
   Its `frontmatter(in:)` block is also the one the math insertion guard (§6.4),
   frontmatter key completion and sibling key scraping (§6.5) read; the preview's
   `closedFrontmatterEnd` applies the same rule to `---` blocks.
-- Applying a highlight skips runs whose attributes already match. For runs with an
-  explicit font, it also skips matching prefixes and suffixes so a heading change
-  does not make TextKit lay out the following plain paragraphs again. Runs without
-  an explicit font keep the original edit span for AppKit font substitution.
-  See the [layout measurements](docs/perf/2026-12-12-layout-spikes.md).
+- Applying a highlight skips runs whose stored attributes already equal the new ones:
+  re-setting equal attributes still marks the run edited, and TextKit then re-typesets
+  every visible paragraph. Source runs without an explicit paragraph style keep the editor's
+  default so highlighting a new viewport does not remove the configured line spacing
+  and move the selected line offscreen.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
 - Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the
@@ -954,8 +957,11 @@ SwiftUI can normalize an entire bridged string when comparing values. Publish na
 while keeping the original bridged text for unpaired surrogates. For large macOS documents,
 `EditorNativeSourceCache` applies one processed, bounded character edit to the last native
 copy of the same storage. Swift can still copy its underlying buffer. Ambiguous edits, large
-ranges and invalid boundaries use the full `ExactSourceText.nativeCopy` path. See the
-[continuous typing measurements](docs/perf/2026-12-12-continuous-typing.md) and the
+ranges and invalid boundaries use the full `ExactSourceText.nativeCopy` path. Repeated
+reads of the same observed storage reuse the snapshot until a character edit or an
+open edit invalidates it. UTF-16 lookup starts at the nearer end of the prior source.
+See the [Release comparison of the three editor changes](docs/perf/2026-12-14-editor-ablation.md),
+the [continuous typing measurements](docs/perf/2026-12-12-continuous-typing.md) and the
 [original copy measurements](docs/perf/2026-11-18-keystroke-native-copy.md).
 Edit derived indexes in place. Release TextKit 2's cached text elements below the viewport once scrolling
 settles (`EditorTextElementCacheTrimmer`): each edit rewrites the range of every cached

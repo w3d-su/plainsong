@@ -1,11 +1,23 @@
 import Combine
+import Foundation
 import MarkdownCore
+
+struct EditorHighlightConfiguration: Equatable {
+    let fileKind: FileKind
+    let fontName: String
+    let fontSize: CGFloat
+    let editorTheme: MarkdownEditorTheme
+    let customTheme: CustomThemeDocument?
+    let appearanceID: String
+    let presentation: MarkdownEditorDevelopmentPresentation
+}
 
 @MainActor
 final class EditorHighlightScheduler: ObservableObject {
     typealias Debounce = HighlightScheduler.Debounce
     private let scheduler: HighlightScheduler
     private var pendingLocalEdit: (binding: EditorDocumentBindingID, source: String)?
+    var configuration: EditorHighlightConfiguration?
 
     init(debounce: @escaping Debounce = { await MarkdownEditorView.waitForHighlightDebounce() }) {
         scheduler = HighlightScheduler(debounce: debounce)
@@ -17,6 +29,7 @@ final class EditorHighlightScheduler: ObservableObject {
         bindingID: EditorDocumentBindingID? = nil,
         apply: @escaping @MainActor (Int) async -> Void
     ) {
+        guard scheduler.isActive else { return }
         pendingLocalEdit = nil
         if let localEdit, let bindingID {
             pendingLocalEdit = (bindingID, localEdit)

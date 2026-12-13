@@ -33,6 +33,21 @@ final class EditorHighlightSchedulerTests: XCTestCase {
         XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: nil))
     }
 
+    func testInactiveRestartCannotSuppressAnObservation() {
+        let scheduler = EditorHighlightScheduler()
+        let source = String(repeating: "paragraph\n", count: 500)
+        let binding = EditorDocumentBindingID()
+        scheduler.cancel()
+        scheduler.restart(revision: 1, localEdit: source, bindingID: binding) { _ in
+            XCTFail("Inactive scheduler applied a request")
+        }
+        XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: binding))
+        scheduler.activate()
+        scheduler.restart(revision: 2, localEdit: source, bindingID: binding) { _ in }
+        XCTAssertTrue(scheduler.consumeLocalEdit(source, bindingID: binding))
+        scheduler.cancel()
+    }
+
     func testStartedSupersededOrCancelledHighlightsCannotSuppressNewObservations() async throws {
         let scheduler = EditorHighlightScheduler(debounce: { true })
         let recorder = ApplyRecorder()
