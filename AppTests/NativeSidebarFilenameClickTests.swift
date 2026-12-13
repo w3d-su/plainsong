@@ -30,28 +30,15 @@ extension EditorFindHostedGateTests {
         hostedTimeoutDiagnostics.append {
             let deferral = FilesSelectionDeferral.latestDebugInstance
             return "Files selectedRow=\(list.selectedRow) issued=\(String(describing: deferral?.issued)) "
-                + "pending=\(String(describing: deferral?.pendingID)) attempts=\(String(describing: deferral?.openAttempts))"
+                + "pending=\(String(describing: deferral?.pendingID)) "
+                + "attempts=\(String(describing: deferral?.openAttempts))"
         }
         for (pick, item) in [("b.md", 2), ("a.md", 1), ("b.md", 2)].enumerated() {
             let (file, index) = item
             let row = list.rect(ofRow: index)
             // Hit the draggable icon/name, not empty space at the row's midpoint.
             let point = list.convert(NSPoint(x: row.minX + 72, y: row.midY), to: nil)
-            let down = try XCTUnwrap(NSEvent.mouseEvent(
-                with: .leftMouseDown, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: host.window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-            let up = try XCTUnwrap(NSEvent.mouseEvent(
-                with: .leftMouseUp, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: host.window.windowNumber, context: nil,
-                eventNumber: 1, clickCount: 1, pressure: 0
-            ))
-            NSApp.postEvent(up, atStart: false)
-            // Route through the real window so its hit view and drag recognizer participate.
-            host.window.sendEvent(down)
+            try await clickFilename(at: point, in: host.window)
             try await waitUntil("filename click opens \(file)") {
                 state.shownSession.fileURL?.lastPathComponent == file
                     && state.workspaceTree?.selectedNode?.name == file
@@ -64,6 +51,30 @@ extension EditorFindHostedGateTests {
             XCTAssertEqual(deferral.issued, pick + 1, "Native selection and the filename tap must enqueue once")
             XCTAssertEqual(deferral.openAttempts.filter(\.landed).count, pick + 1)
         }
+    }
+
+    private func clickFilename(at point: NSPoint, in window: NSWindow) async throws {
+        func mouseEvent(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil,
+                eventNumber: type == .leftMouseDown ? 0 : 1, clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0
+            ))
+        }
+
+        // A newly ordered window can lay out rows before a queued mouse-up maps
+        // back to the right window coordinates. Probe the conversion without clicking.
+        try await waitUntil("mouse-up round-trips to \(point)") {
+            let event = try XCTUnwrap(mouseEvent(.leftMouseUp).cgEvent)
+            return NSEvent(cgEvent: event)?.locationInWindow == point
+        }
+        let down = try mouseEvent(.leftMouseDown)
+        let up = try mouseEvent(.leftMouseUp)
+        // Queue the release for drag tracking, then let the window hit-test the label.
+        NSApp.postEvent(up, atStart: false)
+        window.sendEvent(down)
     }
 }
 

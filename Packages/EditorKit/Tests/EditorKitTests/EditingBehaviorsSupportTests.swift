@@ -64,6 +64,23 @@ final class EditingBehaviorsSupportTests: XCTestCase {
         XCTAssertEqual(Self.text(in: textView), "**word**")
     }
 
+    func testRepeatedTabAtTableEdgesDoesNotReplaceSelectedCell() {
+        let source = "中文|日本語\n---|---\n韓國|👍🏽尾"
+        let textView = STTextView(frame: .zero)
+        let delegate = ReentrantEditingBehaviorDelegate(fileKind: .markdown)
+        textView.textDelegate = delegate
+        for (key, start, edge) in [("\t", "韓國", "👍🏽尾"), ("\u{19}", "日本語", "中文")] {
+            textView.text = source
+            textView.textSelection = (source as NSString).range(of: start)
+            for _ in 0 ..< 2 {
+                textView.insertText(key, replacementRange: textView.selectedRange())
+                XCTAssertEqual(Self.text(in: textView), source)
+                XCTAssertEqual(textView.selectedRange(), (source as NSString).range(of: edge))
+            }
+            XCTAssertFalse(delegate.editingGuard.isApplying)
+        }
+    }
+
     func testAutoPairInsertionSurvivesSynchronousDelegateReentry() {
         let textView = STTextView(frame: .zero)
         let delegate = ReentrantEditingBehaviorDelegate(fileKind: .markdown)

@@ -208,7 +208,9 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   `renderComplete` or after a 2 s watchdog (a throwing md pipeline or a stale-dropped render
   posts nothing). Stale `renderComplete` responses still free the slot but are otherwise
   ignored. A session render whose (session, version, file, presented document, asset root,
-  theme, remote-image policy) equals the last submission is dropped as a duplicate.
+  theme, remote-image policy, line breaks) equals the last submission is dropped as a
+  duplicate. A queued render reads the last three when it is sent, and the submission
+  records the values it was sent with, so the key always names what the DOM shows.
 - Editor highlight requests restart through `EditorHighlightScheduler`: each request cancels
   the executing request and replaces the pending revision in the caller's turn. One runner
   waits for cancelled work to return before starting the latest request, so at most one
@@ -254,6 +256,9 @@ revision.
   a live pending selection for Refresh/retry. Cancelled, superseded, revoked or retired
   operations cannot keep an uninstalled scope; returned writers still drain safely.
 - iOS protects the recovery-first background flush with a UIKit background task. A fenced writer can retire after durable recovery and provider close. iCloud version conflicts require explicit selection and a coordinated recheck of the reviewed versions before resolution (Decision Log 2026-11-06).
+- iOS recovery reads and both discard paths check the record ID against the requested
+  filename. A mismatch is corrupt. Even a confirmed save or a newer checkpoint must
+  leave that file intact.
 - An iOS external reload rechecks its store's current proposal and lifecycle immediately
   before native installation, including proposals deferred before close. Closing holds
   the proposal without retiring its operation; failed close can resume it. Root watcher
@@ -318,6 +323,9 @@ revision.
   detached document is shown, Open and Open Recent refuse to replace it and say its file is
   no longer on disk (Save Copy… or Close first). That includes a text-recovery copy
   restored at launch, which holds no write authority for its old path.
+- Each macOS workspace recovery store names a record file by its lowercase UUID
+  followed by `.plist`, so record IDs stay unique. Loading reports a recovery
+  error for any other casing of the UUID or extension and preserves the files for review.
 - An active workspace search refreshes for document edits only after a 500 ms typing
   pause, and only while the Search navigator shows (an edit made while Files shows
   refreshes when Search shows again); typing never resets the search state.
@@ -427,7 +435,9 @@ replacement local to EditorKit.
   `closedFrontmatterEnd` applies the same rule to `---` blocks.
 - Applying a highlight skips runs whose stored attributes already equal the new ones:
   re-setting equal attributes still marks the run edited, and TextKit then re-typesets
-  every visible paragraph. The stored result is identical either way.
+  every visible paragraph. Source runs without an explicit paragraph style keep the editor's
+  default so highlighting a new viewport does not remove the configured line spacing
+  and move the selected line offscreen.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
 - Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the
@@ -482,7 +492,10 @@ replacement local to EditorKit.
   `scheme://…` with content after `://` (FTP, file or app links), or `mailto:` or `tel:`
   with content after the colon. The schemes `javascript`, `vbscript` and `data` (any case)
   always paste as text, as do `localhost:3000` and `Foo::bar`.
-- **Table helper:** Tab/Shift-Tab navigate cells. Enter at the end of the header adds
+- **Table helper:** Tab/Shift-Tab navigate cells. Tab at the last cell and Shift-Tab at
+  the first keep the current selection without inserting text. If the selection extends
+  into a list below the table, the same keys can still indent or outdent the selected
+  list items. Enter at the end of the header adds
   the first body row below the delimiter. Enter at the end of a body row adds the next row. `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted
   and treating escaped pipes as cell content. As in GFM, a table starts at the header row
@@ -496,6 +509,18 @@ replacement local to EditorKit.
   and emoji, none for combining marks and invisible format characters, and one for
   everything else, East Asian Ambiguous punctuation such as `’`, `—` and `…` included.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
+- **Line-break conversions (engine; menu commands to come):** `LineBreakConverter` in
+  MarkdownCore plans soft → hard (append `\`, not two spaces), hard → soft (remove a
+  trailing `\` or the 2+ trailing spaces) and soft breaks → paragraphs (a blank line at
+  each soft break, keeping `>` markers and list indentation; a lazy line gains its
+  containers' prefix) over the selection's line breaks or the whole document. It returns
+  minimal edits for one change and one Undo step, keeps each line's `\n`, `\r\n` or `\r`,
+  and only touches breaks between two lines of one paragraph: never code, `$$` math, HTML
+  blocks, tables, frontmatter, MDX ESM/JSX/expressions, headings, thematic breaks,
+  definitions or a paragraph's last line. Breaks where the edit would change inline syntax
+  or block structure are skipped and reported with a reason. `MarkdownParagraphScanner`
+  finds paragraphs as the preview's micromark pipeline does and reports none where it is
+  unsure (`docs/decisions/2026-12-06-line-break-conversion-engine.md`).
 
 ### 6.4 Formatting commands & shortcuts
 
@@ -649,6 +674,16 @@ Two unified pipelines selected by `fileKind`:
   `data-line` from AST `position` to block elements) → `rehype-stringify`.
 - `mdx`: same + `remark-mdx`; a custom remark plugin transforms `mdxJsxFlowElement` /
   `mdxJsxTextElement` / `mdxjsEsm` nodes into placeholder HTML (§9) instead of compiling.
+- Line breaks (§11): with `lineBreaks: "preserve"` both pipelines run `remarkLineBreaks`
+  (`src/line-breaks.ts`) before `remark-rehype` (and before the MDX placeholders). It turns
+  each line ending left in an mdast `text` node, which is only ever a soft line break, into a
+  `break` node, so it renders `<br>`. Code, inline code, math, raw HTML, frontmatter and MDX
+  expressions are not text nodes and keep their line endings. MDX `<pre>` and `<code>`
+  elements do hold text nodes, but they are code and a `<pre>` already shows its line
+  endings, so `remarkLineBreaks` skips them as well. `standard` (the default)
+  leaves CommonMark's soft breaks alone. The preserve pipelines are built on first use, and
+  a changed setting makes a new `SegmentedRenderer`, so no cached segment of the other
+  setting is reused.
 
 Both run through `SegmentedRenderer`. It cuts the text at verified block boundaries and
 re-renders only changed segments, returning the exact whole-render string. A cut inside an
@@ -715,7 +750,7 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Direction | Message | Payload |
 |---|---|---|
 | JS→Swift | `ready` | `{protocolVersion}` |
-| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages}`; `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
+| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, lineBreaks}` (`lineBreaks` is `standard` or `preserve`, protocol v9); `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
 | JS→Swift | `renderComplete` | `{renderID, version, blockCount}` |
 | Swift→JS | `scrollToLine` | `{line, animated}` |
 | JS→Swift | `previewScrolled` | `{topVisibleLine}` (only while preview owns scroll) |
@@ -889,9 +924,11 @@ attempt without a Decision Log entry.
   scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
   in the saved appearance, and on every change. Windows, Settings, the editor's dynamic
   colors, and the preview's `prefers-color-scheme` follow it; hosted tests do not bind
-  it. Settings › General and View › Appearance edit it; View › Editor Theme lists the
-  same choices as the Editor picker (`ThemeMenus`, the only menu view that observes
-  `PlainsongPreferences`).
+  it. Plainsong and Graphite resolve code and frontmatter backgrounds at draw time,
+  so switching appearance recolors existing highlights without a new highlight pass.
+  Settings › General and View › Appearance edit it; View › Editor Theme lists the
+  same choices as the Editor picker. `ThemeMenus` and `LineBreakMenu` are the only menu
+  views that observe `PlainsongPreferences`.
 - **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired
   with the editor settings bridge. Automatic (stored as `system`) follows the app
   appearance; export freezes it from `NSApp.effectiveAppearance`. User CSS overrides are
@@ -904,10 +941,19 @@ attempt without a Decision Log entry.
   after checking WebKit still answers it (`PreviewPlatform.setDrawsBaseBackground`).
   Without the key the page stays opaque and readable. Export and Print keep reading the
   Preview setting.
+- **Line breaks** (`docs/decisions/2026-12-06-preview-line-breaks.md`): Settings › Preview ›
+  Line breaks and Format ▸ Line Breaks choose how a single line ending inside a paragraph
+  shows: Standard Markdown (default; CommonMark's soft break, a space) or Preserve Single
+  Line Breaks (a line break, as on GitHub comments). It is display only: the source, the
+  source editor and WYSIWYG, which always shows the source's lines as Typora's editing view
+  does, never change. It reaches the live preview (`PreviewController.setLineBreaks`, then
+  a new render) and is frozen into HTML export, PDF export and Print at invocation, like
+  the theme. iOS always sends `standard`. Converting soft breaks to hard ones in the source
+  (a trailing backslash) is a separate, later command.
 - **Settings window (SwiftUI `Settings` scene):** General (appearance, default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
   and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
-  allow remote images), Files (image-paste asset folder pattern, default extension
+  allow remote images, line breaks), Files (image-paste asset folder pattern, default extension
   `.md`/`.mdx`). Plainsong > Check for Updates… and those update toggles stay hidden
   while `PLAINSONG_UPDATES_ENABLED` is NO. When updates are enabled, the automatic
   download toggle is disabled, and that preference is turned off, while automatic
@@ -1261,7 +1307,14 @@ make format           # swiftformat . && swiftlint --fix
 
 - **MarkdownCore (highest coverage, pure Swift):** completion engine (table-driven tests
   per context), list continuation/renumber, table formatter, sync-map math, frontmatter
-  parse/writeback. Target ≥ 90% on this package.
+  parse/writeback, line-break conversions. Target ≥ 90% on this package. A source rule
+  that must match the preview's parser (such as the line-break paragraph scanner) keeps
+  each case found by comparing against preview-src's remark pipeline as a regression in
+  `LineBreakConversionDifferentialTests`, with the breaks the preview reads recorded.
+  After `npm ci` in `preview-src`, run `Scripts/check-line-breaks.sh [seed] [count]`
+  from the repository root to compare all three conversions with the installed remark
+  parsers and check idempotence. The default seed is 358 with 500 random documents
+  in addition to fixed regressions. Failures print the seed, input, operation and edits.
 - **EditorKit:** behavior tests via programmatic `NSTextView` interaction where feasible;
   IME marked-text regression tests (insert Zhuyin composition, assert no corruption).
 - **PreviewKit:** bridge protocol round-trip tests; path-containment tests for

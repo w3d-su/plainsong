@@ -173,7 +173,7 @@ final class WindowStateRegistryAppTests: XCTestCase {
         appState.lastKnownDiskHashes[fixture.secondURL] = "hash"
         appState.detachedSessionURLs.insert(fixture.secondURL)
 
-        appState.retainMetadataOnlyForRetiredEditorSessions()
+        appState.pruneMetadataAfterRootRelease(releasing: [fixture.second])
 
         XCTAssertEqual(appState.pendingExternalTexts[fixture.secondURL], "disk")
         XCTAssertEqual(appState.lastKnownDiskHashes[fixture.secondURL], "hash")
@@ -181,7 +181,7 @@ final class WindowStateRegistryAppTests: XCTestCase {
         XCTAssertNotNil(appState.anchoredSessionFileBindings[identity])
 
         fixture.hideSecond()
-        appState.retainMetadataOnlyForRetiredEditorSessions()
+        appState.pruneMetadataAfterRootRelease(releasing: [fixture.second])
 
         XCTAssertNil(appState.pendingExternalTexts[fixture.secondURL])
         XCTAssertNil(appState.lastKnownDiskHashes[fixture.secondURL])
