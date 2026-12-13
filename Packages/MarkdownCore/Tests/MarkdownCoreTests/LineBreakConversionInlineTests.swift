@@ -3,6 +3,13 @@ import XCTest
 
 /// Line endings inside inline syntax are not converted; the ones next to it are.
 final class LineBreakConversionInlineTests: XCTestCase {
+    func testFootnoteBeforeParenthesesCanLeaveTheOuterLinkActive() {
+        let label = doc("Read [see [^1](note) and", "continue](/guide)")
+        assertUntouched("footnote in link", doc(label, "", "[^1]: Background"))
+        assertUntouched("code after footnote", doc("Read [^n](foo`one)", "two`", "", "[^n]: Note"))
+        assertUntouched("ordinary link without a definition", doc("Read [^1](/guide \"one", "two\")"))
+    }
+
     func testInnerLinksDeactivateEnclosingLinksButImagesDoNot() {
         let nested = doc("[outer *start [inner](/v)](/u)", "end*")
         XCTAssertEqual(lineBreakResult(.softToParagraphs, nested), nested)

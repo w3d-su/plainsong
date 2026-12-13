@@ -245,6 +245,13 @@ struct MarkdownInlineScan {
         if paren < text.count, text[paren] == MarkdownUnit.openParen,
            let close = resourceEnd(after: paren)
         {
+            // A definition elsewhere turns [^id](...) into a GFM footnote
+            // followed by ordinary text. That changes both the enclosing
+            // link's eligibility and the delimiters available inside (...).
+            if text[opener.offset + 1] == MarkdownUnit.caret {
+                isProtected = Array(repeating: true, count: breaks.count)
+                return text.count
+            }
             inlineLinkTexts.append(label)
             if !opener.isImage { lastLinkEnd = close + 1 }
             protect(after: paren, before: close)

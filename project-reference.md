@@ -256,6 +256,9 @@ revision.
   a live pending selection for Refresh/retry. Cancelled, superseded, revoked or retired
   operations cannot keep an uninstalled scope; returned writers still drain safely.
 - iOS protects the recovery-first background flush with a UIKit background task. A fenced writer can retire after durable recovery and provider close. iCloud version conflicts require explicit selection and a coordinated recheck of the reviewed versions before resolution (Decision Log 2026-11-06).
+- iOS recovery reads and both discard paths check the record ID against the requested
+  filename. A mismatch is corrupt. Even a confirmed save or a newer checkpoint must
+  leave that file intact.
 - An iOS external reload rechecks its store's current proposal and lifecycle immediately
   before native installation, including proposals deferred before close. Closing holds
   the proposal without retiring its operation; failed close can resume it. Root watcher
@@ -320,6 +323,9 @@ revision.
   detached document is shown, Open and Open Recent refuse to replace it and say its file is
   no longer on disk (Save Copy… or Close first). That includes a text-recovery copy
   restored at launch, which holds no write authority for its old path.
+- Each macOS workspace recovery store names a record file by its lowercase UUID
+  followed by `.plist`, so record IDs stay unique. Loading reports a recovery
+  error for any other casing of the UUID or extension and preserves the files for review.
 - An active workspace search refreshes for document edits only after a 500 ms typing
   pause, and only while the Search navigator shows (an edit made while Files shows
   refreshes when Search shows again); typing never resets the search state.
@@ -429,7 +435,9 @@ replacement local to EditorKit.
   `closedFrontmatterEnd` applies the same rule to `---` blocks.
 - Applying a highlight skips runs whose stored attributes already equal the new ones:
   re-setting equal attributes still marks the run edited, and TextKit then re-typesets
-  every visible paragraph. The stored result is identical either way.
+  every visible paragraph. Source runs without an explicit paragraph style keep the editor's
+  default so highlighting a new viewport does not remove the configured line spacing
+  and move the selected line offscreen.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
 - Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the
@@ -474,7 +482,10 @@ replacement local to EditorKit.
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
   `assets/` if outside the workspace).
-- **Table helper:** Tab/Shift-Tab navigate cells. Enter at the end of the header adds
+- **Table helper:** Tab/Shift-Tab navigate cells. Tab at the last cell and Shift-Tab at
+  the first keep the current selection without inserting text. If the selection extends
+  into a list below the table, the same keys can still indent or outdent the selected
+  list items. Enter at the end of the header adds
   the first body row below the delimiter. Enter at the end of a body row adds the next row. `Format Table`
   command (⌥⌘F) realigns pipes, preserving edge cells when outer pipes are omitted
   and treating escaped pipes as cell content. As in GFM, a table starts at the header row
@@ -911,7 +922,9 @@ attempt without a Decision Log entry.
   scene binds it and again in `applicationWillFinishLaunching`, so the first window opens
   in the saved appearance, and on every change. Windows, Settings, the editor's dynamic
   colors, and the preview's `prefers-color-scheme` follow it; hosted tests do not bind
-  it. Settings › General and View › Appearance edit it; View › Editor Theme lists the
+  it. Plainsong and Graphite resolve code and frontmatter backgrounds at draw time,
+  so switching appearance recolors existing highlights without a new highlight pass.
+  Settings › General and View › Appearance edit it; View › Editor Theme lists the
   same choices as the Editor picker. `ThemeMenus` and `LineBreakMenu` are the only menu
   views that observe `PlainsongPreferences`.
 - **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired

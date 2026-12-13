@@ -44,30 +44,7 @@ public struct WorkspaceDirectoryScanner: Sendable {
         // Compatibility-only snapshot callers do not retain an authority. Keep their historic
         // alias resolution; WS3B's authority-bearing `snapshotCapture` below deliberately
         // receives the literal spelling unchanged.
-        let root = root.standardizedFileURL
-        try Task.checkCancellation()
-
-        return try await withThrowingTaskGroup(of: WorkspaceFileSnapshot.self) { group in
-            group.addTask(priority: .utility) {
-                let authority = try WorkspaceFileSystemRootAuthority(rootURL: root)
-                try authority.validateCanonicalBinding()
-                let snapshot = try Self.makeSnapshot(
-                    root: root,
-                    rootAuthority: authority,
-                    entryVisitHook: entryVisitHook,
-                    preservesLiteralEntrySpelling: false
-                )
-                try authority.validateCanonicalBinding()
-                return snapshot
-            }
-            defer { group.cancelAll() }
-
-            guard let snapshot = try await group.next() else {
-                throw CancellationError()
-            }
-            try Task.checkCancellation()
-            return snapshot
-        }
+        try await capture(root: root.standardizedFileURL, pruning: .none, preservesLiteralEntrySpelling: false).snapshot
     }
 
     /// Captures root authority and enumerates its canonical spelling on the same utility task.
@@ -82,32 +59,25 @@ public struct WorkspaceDirectoryScanner: Sendable {
         root: URL,
         pruning: WorkspaceScanPruning
     ) async throws -> WorkspaceDirectorySnapshotCapture {
-        try Task.checkCancellation()
+        try await capture(root: root, pruning: pruning, preservesLiteralEntrySpelling: true)
+    }
 
-        return try await withThrowingTaskGroup(of: WorkspaceDirectorySnapshotCapture.self) { group in
-            group.addTask(priority: .utility) {
-                let authority = try WorkspaceFileSystemRootAuthority(rootURL: root)
-                try authority.validateCanonicalBinding()
-                let snapshot = try Self.makeSnapshot(
-                    root: authority.canonicalRootURL,
-                    rootAuthority: authority,
-                    entryVisitHook: entryVisitHook,
-                    preservesLiteralEntrySpelling: true,
-                    pruning: pruning
-                )
-                try authority.validateCanonicalBinding()
-                return WorkspaceDirectorySnapshotCapture(
-                    snapshot: snapshot,
-                    rootAuthority: authority
-                )
-            }
-            defer { group.cancelAll() }
-
-            guard let capture = try await group.next() else {
-                throw CancellationError()
-            }
-            try Task.checkCancellation()
-            return capture
+    private func capture(
+        root: URL,
+        pruning: WorkspaceScanPruning,
+        preservesLiteralEntrySpelling: Bool
+    ) async throws -> WorkspaceDirectorySnapshotCapture {
+        try await WorkspaceFileSystemRootAuthority.withCapturedRoot(rootURL: root) { authority in
+            try authority.validateCanonicalBinding()
+            let snapshot = try Self.makeSnapshot(
+                root: preservesLiteralEntrySpelling ? authority.canonicalRootURL : root,
+                rootAuthority: authority,
+                entryVisitHook: entryVisitHook,
+                preservesLiteralEntrySpelling: preservesLiteralEntrySpelling,
+                pruning: pruning
+            )
+            try authority.validateCanonicalBinding()
+            return WorkspaceDirectorySnapshotCapture(snapshot: snapshot, rootAuthority: authority)
         }
     }
 
@@ -141,7 +111,7 @@ public struct WorkspaceDirectoryScanner: Sendable {
         }
 
         let resourceKeys = Set(keys)
-        let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(root.path(percentEncoded: false))
+        let pathForEntry = relativePaths(under: root, preservesLiteralEntrySpelling: preservesLiteralEntrySpelling)
         var entries: [WorkspaceFileSnapshot.Entry] = []
         var siblings: [ListedEntry] = []
         var parentPath: Substring = ""
@@ -164,33 +134,30 @@ public struct WorkspaceDirectoryScanner: Sendable {
                 continue
             }
 
-            let relativePath = Self.relativePath(
-                for: url,
-                rootPath: rootPath,
-                preservesLiteralEntrySpelling: preservesLiteralEntrySpelling
-            )
+            let relativePath = pathForEntry(url)
             guard !relativePath.isEmpty else { continue }
+            let separator = relativePath.lastPathSeparatorIndex
+            let parent = relativePath[..<(separator ?? relativePath.startIndex)]
+            let start = separator.map { relativePath.utf8.index(after: $0) } ?? relativePath.startIndex
+            let name = String(relativePath[start...])
             // Before the per-entry anchored inspection: an ignored tree such as
             // `node_modules` is most of a web project's entries.
             let isDirectory = values.isDirectory == true
-            if pruning.skipsEntry(named: url.lastPathComponent, relativePath: relativePath, isDirectory: isDirectory) {
+            if pruning.skipsEntry(named: name, relativePath: relativePath, isDirectory: isDirectory) {
                 if isDirectory {
                     enumerator.skipDescendants()
                 }
                 continue
             }
-            let separator = relativePath.lastPathSeparatorIndex
-            let parent = relativePath[..<(separator ?? relativePath.startIndex)]
             if siblings.count == 64 || !parent.utf8.elementsEqual(parentPath.utf8) {
                 try appendSiblings(siblings, root: rootAuthority, to: &entries)
                 siblings.removeAll(keepingCapacity: true)
                 parentPath = parent
             }
-            let start = separator.map { relativePath.utf8.index(after: $0) } ?? relativePath.startIndex
             siblings.append(ListedEntry(
                 url: url,
                 relativePath: relativePath,
-                name: String(relativePath[start...]),
+                name: name,
                 modified: values.contentModificationDate
             ))
         }
@@ -266,29 +233,25 @@ public struct WorkspaceDirectoryScanner: Sendable {
         }
     }
 
-    static func relativePath(
-        for url: URL,
-        root: URL,
+    static func relativePaths(
+        under root: URL,
         preservesLiteralEntrySpelling: Bool
-    ) -> String {
-        // Strip only separator syntax; unlike `standardizedFileURL`, this preserves every
-        // Unicode code unit in the root and entry names.
-        relativePath(
-            for: url, rootPath: WorkspaceRootContainment.normalizedDirectoryPath(root.path(percentEncoded: false)),
-            preservesLiteralEntrySpelling: preservesLiteralEntrySpelling
-        )
-    }
-
-    private static func relativePath(
-        for url: URL,
-        rootPath: String,
-        preservesLiteralEntrySpelling: Bool
-    ) -> String {
-        let filePath = WorkspaceRootContainment.normalizedDirectoryPath(
-            (preservesLiteralEntrySpelling ? url : url.standardizedFileURL)
-                .path(percentEncoded: false)
-        )
-        return WorkspaceLiteralFileURL.relativePath(of: filePath, containedIn: rootPath) ?? ""
+    ) -> (URL) -> String {
+        let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(root.path(percentEncoded: false))
+        let prefix = rootPath == "/" ? "/" : rootPath + "/"
+        return { url in
+            let filePath = WorkspaceRootContainment.normalizedDirectoryPath(
+                (preservesLiteralEntrySpelling ? url : url.standardizedFileURL).path(percentEncoded: false)
+            )
+            // The separator belongs to the prefix so sibling names stay distinct.
+            if rootPath.hasLeadingPathSeparator, filePath.utf8.starts(with: prefix.utf8) {
+                let start = filePath.utf8.index(filePath.startIndex, offsetBy: prefix.utf8.count)
+                let suffix = filePath[start...]
+                return suffix.containsPathSeparator ? suffix.splitOnPathSeparator()
+                    .joined(separator: "/") : String(suffix)
+            }
+            return WorkspaceLiteralFileURL.relativePath(of: filePath, containedIn: rootPath) ?? ""
+        }
     }
 
     private static func identity(from expectation: WorkspaceItemMutationExpectation) -> String {

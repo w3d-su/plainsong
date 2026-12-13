@@ -189,6 +189,62 @@ final class WorkspaceMutationTextRecoveryStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.directoryURL.path))
     }
 
+    func testLoadRejectsDuplicateIDsAndPreservesBothRecords() throws {
+        let fixture = try StoreFixture()
+        defer { fixture.cleanUp() }
+        let record = try WorkspaceMutationTextRecoveryRecord(
+            id: XCTUnwrap(UUID(uuidString: "AAAA0000-0000-0000-0000-000000000001")),
+            originalURL: fixture.containerURL.appendingPathComponent("draft.md"), fileKind: .markdown,
+            source: "First draft", revision: 1, reason: .trash
+        )
+        try fixture.store.upsert(record)
+        let first = fixture.directoryURL.appendingPathComponent(
+            WorkspaceMutationTextRecoveryStore.recordFilename(for: record.id)
+        )
+        let second = fixture.containerURL.appendingPathComponent(record.id.uuidString + ".plist")
+        let other = WorkspaceMutationTextRecoveryRecord(
+            id: record.id, originalURL: record.originalURL, fileKind: record.fileKind,
+            source: "Second draft", revision: 2, reason: record.reason
+        )
+        let originalBytes = try Data(contentsOf: first)
+        let otherBytes = try PropertyListEncoder().encode(other)
+        try otherBytes.write(to: second)
+
+        // Supply both spellings even on a case-insensitive test volume.
+        let store = WorkspaceMutationTextRecoveryStore(
+            directoryURL: fixture.directoryURL, fileManager: RecoveryDirectoryListing(entries: [first, second])
+        )
+        XCTAssertThrowsError(try store.load()) { error in
+            XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
+            XCTAssertEqual((error as NSError).code, CocoaError.fileReadCorruptFile.rawValue)
+        }
+        XCTAssertEqual(try Data(contentsOf: first), originalBytes)
+        XCTAssertEqual(try Data(contentsOf: second), otherBytes)
+    }
+
+    func testLoadRejectsUppercaseRecordFilenameAndPreservesIt() throws {
+        let id = try XCTUnwrap(UUID(uuidString: "AAAA0000-0000-0000-0000-000000000001"))
+        let lowercaseID = id.uuidString.lowercased()
+        for filename in [id.uuidString + ".plist", lowercaseID + ".PLIST", lowercaseID + ".Plist"] {
+            let fixture = try StoreFixture()
+            defer { fixture.cleanUp() }
+            let record = WorkspaceMutationTextRecoveryRecord(
+                id: id, originalURL: fixture.containerURL.appendingPathComponent("draft.md"),
+                fileKind: .markdown, source: "Uppercase", revision: 1, reason: .trash
+            )
+            let url = fixture.directoryURL.appendingPathComponent(filename)
+            let bytes = try PropertyListEncoder().encode(record)
+            try bytes.write(to: url, options: .withoutOverwriting)
+
+            XCTAssertThrowsError(try fixture.store.load(), filename) { error in
+                XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
+                XCTAssertEqual((error as NSError).code, CocoaError.fileReadCorruptFile.rawValue)
+            }
+            XCTAssertEqual(try fixture.recordFilenames(), [filename])
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        }
+    }
+
     func testUpsertCreatesMissingRecoveryDirectoryThroughSharedDurableHelper() throws {
         let fixture = try StoreFixture(createDirectory: false)
         defer { fixture.cleanUp() }
@@ -200,6 +256,20 @@ final class WorkspaceMutationTextRecoveryStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: fixture.directoryURL.path
         ))
+    }
+}
+
+private final class RecoveryDirectoryListing: FileManager, @unchecked Sendable {
+    let entries: [URL]
+
+    init(entries: [URL]) {
+        self.entries = entries
+    }
+
+    override func contentsOfDirectory(
+        at _: URL, includingPropertiesForKeys _: [URLResourceKey]?, options _: DirectoryEnumerationOptions
+    ) throws -> [URL] {
+        entries
     }
 }
 
