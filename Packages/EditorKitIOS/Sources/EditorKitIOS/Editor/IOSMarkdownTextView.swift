@@ -4,7 +4,7 @@ import UIKit
 public final class IOSMarkdownTextView: UITextView {
     weak var editor: IOSSourceEditorController?
     private var nativeInsertion: (range: NSRange, text: String)?
-    private var isDeletingBackward = false
+    private var deletionEnd: Int?
     var viewportOverride: NSRange?
     var suppressesUndoRegistration = false
     let lineNumberGutter = IOSLineNumberGutterView()
@@ -104,22 +104,27 @@ public final class IOSMarkdownTextView: UITextView {
     }
 
     override public func deleteBackward() {
-        isDeletingBackward = markedTextRange == nil
-        defer { isDeletingBackward = false }
+        if markedTextRange == nil, selectedRange.location != NSNotFound {
+            deletionEnd = NSMaxRange(selectedRange)
+        }
+        defer { deletionEnd = nil }
         super.deleteBackward()
     }
 
-    /// UIKit can include an unchanged trailing newline in the processed batch.
+    /// UIKit can include the entire unchanged line prefix and terminator in the batch.
     /// Track the actual keystroke for the opener, but keep the batch for the line index.
     func fenceReplacement(in range: NSRange, with text: String, changeInLength: Int) -> (range: NSRange, text: String) {
         if let insertion = nativeInsertion,
-           insertion.range.location == range.location,
+           insertion.range.location >= range.location,
+           NSMaxRange(insertion.range) <= NSMaxRange(range),
            insertion.text.utf16.count - insertion.range.length == changeInLength
         {
             return insertion
         }
-        if isDeletingBackward, changeInLength < 0, text == "\n" || text == "\r" || text == "\r\n" {
-            return (NSRange(location: range.location, length: -changeInLength), "")
+        if let deletionEnd, changeInLength < 0,
+           deletionEnd <= NSMaxRange(range), deletionEnd + changeInLength >= range.location
+        {
+            return (NSRange(location: deletionEnd + changeInLength, length: -changeInLength), "")
         }
         return (range, text)
     }
