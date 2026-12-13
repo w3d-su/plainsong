@@ -1,15 +1,15 @@
 # Tab at the first and last cells of a table
 
 - Date: 2026-12-13
-- Baseline: `7df339a4`. Candidate: `06b16b4`.
+- Baseline: `7df339a4`. Candidate: `b31cffe`.
 - Environment: Apple M4 Pro (Virtual), macOS 26.6.2, Xcode 26.6, Swift Release.
 - Fixture: `中文|日本語\n---|---\n韓國|👍🏽尾`, LF, no final newline.
 
 | Command on selected text | Baseline median (µs/call) | Candidate median (µs/call) |
 | --- | ---: | ---: |
-| Shift-Tab on 中文 | 2.47 | 1.98 |
-| Tab on 👍🏽尾 | 2.35 | 1.99 |
-| Tab on 韓國 (in-range control) | 1.92 | 1.98 |
+| Shift-Tab on 中文 | 2.52 | 2.21 |
+| Tab on 👍🏽尾 | 2.54 | 2.13 |
+| Tab on 韓國 (in-range control) | 2.14 | 2.10 |
 
 Used the [navigation replay](../evidence/2026-12-08-table-navigation-prefix/replay.sh)
 compiler command (`swiftc -O -whole-module-optimization`) with the above fixture
