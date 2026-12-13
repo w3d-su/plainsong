@@ -33,6 +33,20 @@ final class IOSSourceEditorInputTests: XCTestCase {
     }
 
     @MainActor
+    func testRepeatedTabAtLastTableCellDoesNotPublishAnEdit() {
+        let source = "中文|日本語\n---|---\n韓國|👍🏽尾"
+        let harness = IOSEditorHarness(text: source)
+        let version = harness.session.version
+        harness.placeCaret(at: (source as NSString).range(of: "韓國").location)
+        for _ in 0 ..< 2 {
+            harness.textView.insertText("\t")
+            XCTAssertEqual(harness.textView.selectedRange, (source as NSString).range(of: "👍🏽尾"))
+            XCTAssertEqual(harness.textView.textStorage.string, source)
+            XCTAssertEqual(harness.session.version, version)
+        }
+    }
+
+    @MainActor
     func testEnterTabPairFenceAndTableUseMarkdownEditingOnce() throws {
         let list = IOSEditorHarness(text: "- 中文 item")
         list.placeCaret(at: iosUTF16("- 中文 item"))
