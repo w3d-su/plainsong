@@ -34,6 +34,12 @@ struct PreviewTextEditState {
             webView.window
         }
     }
+
+    extension PreviewController: PreviewUndoRouting {
+        var textEditUndoManager: UndoManager? {
+            allowsTextEditing ? textEditUndoManagerProvider?() : nil
+        }
+    }
 #endif
 
 extension PreviewController {

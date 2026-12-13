@@ -50,6 +50,13 @@ final class EditorPreviewScrollCoordinator: ObservableObject {
         isEditorScrollForwardingEnabled = isEnabled
     }
 
+    /// A text edit made in the preview is about to be written to the editor. The preview
+    /// owns the scroll while it is typed in, so the editor's viewport change is not sent
+    /// back to it.
+    func previewWillEditText() {
+        setScrollOwner(.preview)
+    }
+
     func previewScrolled(to line: Int) {
         guard scrollOwner != .editor else { return }
 

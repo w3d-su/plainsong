@@ -13,6 +13,9 @@ public final class PreviewController: NSObject, ObservableObject {
     public var onCheckboxToggled: ((Int, Bool, Int, DocumentSession) -> Void)?
     /// Applies a source edit the preview planned and says whether it was applied.
     public var onTextEdited: ((PreviewTextEdit, DocumentSession) -> Bool)?
+    /// The undo stack text edits are steps of: the editor's. Undo and redo asked for while
+    /// the preview has the focus go to it.
+    public var textEditUndoManagerProvider: (() -> UndoManager?)?
     var renderCompletionObserver: ((RenderCompletePayload) -> Void)?
     /// Diagnostics only: reports each render JavaScript completed, with the time it was
     /// handed to JavaScript. Nil outside a measurement, so a render pays one comparison.
@@ -335,6 +338,7 @@ public final class PreviewController: NSObject, ObservableObject {
         onLinkClicked = nil
         onCheckboxToggled = nil
         onTextEdited = nil
+        textEditUndoManagerProvider = nil
         renderCompletionObserver = nil
         iosDocumentIdentity = nil
         eventHub.invalidate()

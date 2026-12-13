@@ -206,6 +206,31 @@ final class EditorSourceEditExecutorTests: XCTestCase {
         XCTAssertFalse(fixture.window.firstResponder === fixture.textView)
     }
 
+    /// Undo asked for in the preview reaches the editor's stack only where an edit would be
+    /// delivered (gate PT5): not for another document, and not while the editor composes.
+    func testTheEditorsUndoManagerIsReachedOnlyWhereAnEditWouldBeDelivered() throws {
+        let fixture = try makeFixture("Hello\n")
+        fixture.textView.setAccessibilityIdentifier(EditorAccessibility.textViewIdentifier)
+        let installation = try XCTUnwrap(fixture.coordinator.currentDocumentBindingInstallation)
+        let editorUndo = try XCTUnwrap(fixture.textView.undoManager)
+        func undoManager(in window: NSWindow, _ installations: Set<EditorDocumentBindingInstallation>) -> UndoManager? {
+            EditorSourceEditDispatcher.undoManager(ofEditorIn: window, installations: installations)
+        }
+
+        XCTAssertTrue(undoManager(in: fixture.window, [installation]) === editorUndo)
+        XCTAssertNil(undoManager(in: fixture.window, []), "The editor shows another document")
+        let empty = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        empty.isReleasedWhenClosed = false
+        XCTAssertNil(undoManager(in: empty, [installation]))
+
+        fixture.textView.setMarkedText(
+            "ㄊ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: 5, length: 0)
+        )
+        XCTAssertNil(undoManager(in: fixture.window, [installation]), "Not while the editor composes")
+    }
+
     private func makeFixture(_ source: String) throws -> Fixture {
         let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: source)
         XCTAssertTrue(fixture.window.makeFirstResponder(nil))
