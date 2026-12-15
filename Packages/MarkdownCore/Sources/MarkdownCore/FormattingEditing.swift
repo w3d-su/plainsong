@@ -156,6 +156,7 @@ enum FormattingEditing {
             return nil
         }
 
+        let marker = "> "
         let allQuoted = lines
             .allSatisfy { quotePrefixRange(in: $0.text) != nil || MarkdownTextEditingSupport.isBlank($0.text) }
         let transformed = MarkdownTextEditingSupport.joinedLineText(lines, in: text) { line in
@@ -171,16 +172,21 @@ enum FormattingEditing {
             if MarkdownTextEditingSupport.isBlank(line.text) {
                 return line.text
             }
-            return "> \(line.text)"
+            return marker + line.text
         }
 
         let original = MarkdownTextEditingSupport.substring(replacementRange, in: text)
         guard original != transformed else { return nil }
 
-        let delta = MarkdownTextEditingSupport.utf16Length(transformed) - replacementRange.length
-        let newSelection = selection.length == 0
-            ? shifted(selection, by: delta, afterOrAt: replacementRange.location)
-            : NSRange(location: replacementRange.location, length: MarkdownTextEditingSupport.utf16Length(transformed))
+        let newSelection: NSRange
+        if selection.length > 0 {
+            newSelection = NSRange(location: replacementRange.location, length: transformed.utf16.count)
+        } else if let prefix = quotePrefixRange(in: original) {
+            let range = NSRange(location: replacementRange.location + prefix.location, length: prefix.length)
+            newSelection = mapped(selection, replacing: range, withLength: 0)
+        } else {
+            newSelection = NSRange(location: selection.location + marker.utf16.count, length: 0)
+        }
         return MarkdownTextEditingSupport.replacement(
             range: replacementRange,
             string: transformed,
@@ -266,10 +272,5 @@ enum FormattingEditing {
         }
         let start = map(selection.location)
         return NSRange(location: start, length: max(0, map(NSMaxRange(selection)) - start))
-    }
-
-    private static func shifted(_ selection: NSRange, by delta: Int, afterOrAt location: Int) -> NSRange {
-        guard selection.location >= location else { return selection }
-        return NSRange(location: max(0, selection.location + delta), length: selection.length)
     }
 }
