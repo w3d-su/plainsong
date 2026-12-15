@@ -11,7 +11,8 @@ final class WorkspacePathIdentityTests: XCTestCase {
             "A2B02.md", "a02b2.md", "a2b10.md", "A2b2.MD",
             "١", "１２", "٠", "é", "e\u{0301}", "Å", "A\u{030a}", "SS", "ß", "文2", "文10", "👩‍💻",
         ]
-        let paths = (ascii + names).map { (path: $0, key: WorkspacePathOrder.Key($0)) }
+        let paths = (ascii + names)
+            .map { (path: $0, key: WorkspacePathOrder.SiblingKey($0, siblingName: $0, parent: "")) }
         for first in paths {
             for second in paths {
                 let comparison = first.path.compare(second.path, options: [.caseInsensitive, .numeric])

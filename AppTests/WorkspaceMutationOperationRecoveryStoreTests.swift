@@ -1890,6 +1890,41 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testRefreshRejectsAChangedParentDuringCaptureAndRestore() throws {
+        let fixture = try OperationStoreFixture()
+        defer { fixture.cleanUp() }
+        let original = fixture.containerURL
+        let other = fixture.directoryURL
+        let expected = try WorkspaceFileSystemRootAuthority(rootURL: original).directoryMutationExpectation
+        let stale = Data("stale-parent".utf8)
+        let fresh = Data("fresh-parent".utf8)
+        let access = RecordingWorkspaceMutationBookmarkAuthorityAccess(
+            bookmarkDataQueue: [stale, fresh, fresh],
+            resolutions: [
+                stale: .init(fileURL: original, isStale: true),
+                fresh: .init(fileURL: other, isStale: false),
+            ]
+        )
+        let app = fixture.appState(bookmarkAccess: access)
+
+        XCTAssertThrowsError(try app.captureWorkspaceMutationBookmarkAuthority(
+            at: original, destinationLeafName: "draft.md", expectingParent: expected
+        )) { error in
+            guard case let WorkspaceMutationOperationRecoveryError.invalidRecord(url) = error else {
+                return XCTFail("Unexpected capture error: \(error)")
+            }
+            XCTAssertEqual(url, original)
+        }
+        let restored = app.restoredWorkspaceMutationParentEntryAuthority(
+            bookmarkData: stale, recordedDisplayURL: original, leafName: "draft.md", expectingParent: expected
+        )
+        XCTAssertNil(restored.location)
+        XCTAssertNil(restored.refreshedBookmarkData)
+        XCTAssertNil(restored.displayURL)
+        XCTAssertEqual(access.resolveCallData, [stale, fresh, stale, fresh])
+    }
+
+    @MainActor
     func testCaptureRejectsRefreshedBookmarkThatRemainsStale() throws {
         let fixture = try OperationStoreFixture()
         defer { fixture.cleanUp() }
