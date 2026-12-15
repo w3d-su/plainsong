@@ -239,6 +239,8 @@ extension MarkdownTextViewCoordinator {
         }
 
         cancelDeferredDocumentTransition()
+        let sourceReplaced = documentTransition.preparedNativeSourceGeneration == candidate.generation
+            && !installedDocument.canProveCurrentSource(for: candidate)
         documentTransition.preparedNativeSourceGeneration = nil
         if currentDocumentIdentity != candidate.documentIdentity
             || installedDocument.installedBindingID != candidate.documentBinding?.id
@@ -246,6 +248,9 @@ extension MarkdownTextViewCoordinator {
             invalidateDeferredReconciledSourcePresentation()
         }
         let (installation, bindingTransition) = installedDocument.install(candidate)
+        if bindingTransition.revoked != nil || sourceReplaced {
+            discardSourceHistory(in: textView)
+        }
         // Any queued selection receipt addressed the binding that was installed before
         // this exact transition. Invalidate it before the new binding can be observed.
         invalidateDeferredSelectionPublication()

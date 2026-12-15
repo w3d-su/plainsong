@@ -35,6 +35,14 @@ extension MarkdownTextViewCoordinator {
         requestReconciledSourcePresentation()
     }
 
+    /// A reused editor's undo ranges belong to the old source, even after a new
+    /// native edit puts a valid action on top of them.
+    func discardSourceHistory(in textView: STTextView) {
+        lastNativeEdit = nil
+        textView.breakUndoCoalescing()
+        textView.undoManager?.removeAllActions()
+    }
+
     /// The single whole-source assignment. `textView.text =` erases every storage
     /// attribute — highlighting, WYSIWYG folds, link folding, image markers and Find
     /// decoration — so every call site routes through here: `isUpdating` covers the
@@ -103,6 +111,7 @@ extension MarkdownTextViewCoordinator {
         }
 
         if !nativeTextMatches(textView, snapshot.source) {
+            discardSourceHistory(in: textView)
             assignWholeSource(snapshot.source, to: textView)
         }
         installedDocument.acceptSourceSnapshot(snapshot)

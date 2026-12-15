@@ -65,5 +65,10 @@ extension EditorFindHostedGateTests {
         XCTAssertNil(target(undo), "The installed source is already stale")
         try await waitUntil("whole source replacement installs") { editor.text == "different source" }
         XCTAssertNil(target(undo), "Do not expose an older native step for a non-native write")
+        editor.insertText("D", replacementRange: NSRange(location: 0, length: 1))
+        XCTAssertEqual(app.shownSession.text, "Different source")
+        XCTAssertTrue(try XCTUnwrap(target(undo)).tryToPerform(undo, with: undoItem))
+        XCTAssertEqual(app.shownSession.text, "different source")
+        XCTAssertFalse(editor.validateMenuItem(undoItem), "A second undo must not reach the old source")
     }
 }
