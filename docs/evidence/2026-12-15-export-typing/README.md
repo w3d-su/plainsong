@@ -27,7 +27,8 @@ It synthesizes the missing timestamps and launch metadata. Its output is never e
 
 Use an interactive macOS arm64 session with Xcode, XcodeGen and a two-level CPU supporting the
 existing `ThreadCounters` probe. Leave the desktop idle. The runner acquires
-`/private/tmp/plainsong-xcodebuild-test.lock` itself and exits 75 on contention. Run it directly.
+`/private/tmp/plainsong-xcodebuild-test.lock` itself. Run it directly. It waits for an active
+native run to finish before creating its scratch directory. Use `--no-wait` to exit 75 on contention.
 
 ```sh
 python3 -B "$evidence/replay.py" --run
@@ -68,6 +69,8 @@ input schedule at 1,500 keys, about 120 seconds. An overrun fails the experiment
 Its seventh changed file, `MarkdownTextView+HighlightApply.swift`, already matches main.
 The editor arms retain main's newer syntax theme and MarkdownCore changes. The combined arm
 is a synthetic overlay of the nine files. Use `--four` to estimate the two individual effects.
+The later PDF-first update on #390 (`c3d42bb2`) has identical app and package sources.
+The harness uses the earlier test file because the patch sets the PDF-first order itself.
 
 `probe.patch` changes only three files under the scratch `PerformanceTests` directory. The runner
 checks their patched hashes and all Swift test sources across builds. It checks the Release

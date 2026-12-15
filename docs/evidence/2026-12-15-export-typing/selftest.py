@@ -62,6 +62,20 @@ class ReplayChecks(unittest.TestCase):
             archive.write_bytes(gzip.compress(("\n".join(lines) + "\n").encode()))
             return analyze.read(archive)
 
+    def test_busy_admission(self):
+        lease = object()
+        exclusive = replay.fcntl.LOCK_EX
+        attempt = exclusive | replay.fcntl.LOCK_NB
+        with mock.patch.object(replay.fcntl, "flock", side_effect=[BlockingIOError(), None]) as lock:
+            with contextlib.redirect_stdout(io.StringIO()):
+                replay.acquire(lease, no_wait=False)
+            self.assertEqual(lock.call_args_list, [mock.call(lease, attempt), mock.call(lease, exclusive)])
+        with mock.patch.object(replay.fcntl, "flock", side_effect=BlockingIOError()) as lock:
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                replay.acquire(lease, no_wait=True)
+            self.assertEqual(stopped.exception.code, 75)
+            lock.assert_called_once_with(lease, attempt)
+
     def test_archive_arithmetic(self):
         launches = self.read(PAIR, self.samples)
         output = io.StringIO()

@@ -173,15 +173,22 @@ def measure(work, output, manifest, options):
     print("Validated", len(manifest["launches"]), "launches.", summary)
 
 
+def acquire(lease, no_wait):
+    try:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        if no_wait:
+            print("Shared Xcode lock busy. No build started.", file=sys.stderr)
+            raise SystemExit(75)
+        print("Waiting for the shared Xcode lock.", flush=True)
+        fcntl.flock(lease, fcntl.LOCK_EX)
+
+
 def experiment(options):
     require(platform.system() == "Darwin" and platform.machine() == "arm64", "Requires arm64 macOS")
     require(os.environ.get("PLAINSONG_XCODEBUILD_LOCK", LOCK) == LOCK, f"Use {LOCK}")
     with open(LOCK, "a") as lease:
-        try:
-            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("Shared Xcode lock busy. No build started.", file=sys.stderr)
-            raise SystemExit(75)
+        acquire(lease, options.no_wait)
         output = Path(tempfile.mkdtemp(prefix="export-typing-", dir=options.scratch.resolve()))
         free = shutil.disk_usage(output).free
         print("Evidence", output, f"({free / 2**30:.2f} GiB free)", flush=True)
@@ -208,6 +215,7 @@ if __name__ == "__main__":
     action.add_argument("--run", action="store_true", help="build and measure under the shared Xcode lock")
     parser.add_argument("--scratch", type=Path, default=Path("/private/tmp"), help="existing APFS parent for --run")
     parser.add_argument("--four", action="store_true", help="include editor-only and export-only arms")
+    parser.add_argument("--no-wait", action="store_true", help="exit 75 if another native run holds the lock")
     parser.add_argument("--full-pdf", action="store_true", help="replace 132,076 B PDF input with 1,048,962 B")
     parser.add_argument("--packages", type=Path, help="APFS-clone a matching Xcode SourcePackages directory")
     parser.add_argument("--max-load", type=float, help="optional one-minute ceiling before each launch")
