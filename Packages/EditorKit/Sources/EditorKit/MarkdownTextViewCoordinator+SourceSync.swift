@@ -9,6 +9,7 @@ extension MarkdownTextViewCoordinator {
         Task { @MainActor [weak textView] in
             await Task.yield()
             textView?.clearPotentialMarkedTextReplacementRangeIfUnmarked()
+            textView?.flushDeferredImageMarkerRemoval()
         }
     }
 

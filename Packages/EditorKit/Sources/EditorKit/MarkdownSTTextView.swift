@@ -12,6 +12,7 @@ final class MarkdownSTTextView: STTextView {
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
+    var hasDeferredImageMarkerRemoval = false
     var replacePresentationSnapshot: EditorReplacePresentationSnapshot?
     private var previousTextContentStorageDelegate: NSTextContentStorageDelegate?
     /// Source lines for scroll sync and line numbers, edited in place as the text changes.
@@ -417,7 +418,7 @@ final class MarkdownSTTextView: STTextView {
     }
 }
 
-/// Caret edge-snapping for the non-user-facing WYSIWYG development hook.
+/// Caret edge-snapping for the WYSIWYG presentation.
 ///
 /// When a *collapsed* caret would rest strictly inside a folded (zero-width) delimiter
 /// run, it is relocated to that run's edge so it never visually sits on hidden

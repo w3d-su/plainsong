@@ -125,7 +125,9 @@ final class PlainsongPreferences: ObservableObject {
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
         previewLineBreaks = userDefaults.string(forKey: Keys.previewLineBreaks)
             .flatMap(PreviewLineBreaks.init(rawValue:)) ?? .standard
-        experimentalWYSIWYGEnabled = userDefaults.object(forKey: Keys.experimentalWYSIWYGEnabled) as? Bool ?? false
+        // On by default since WYSIWYG left Experimental; a stored `false` (someone who turned
+        // the Experimental mode off) is kept.
+        experimentalWYSIWYGEnabled = userDefaults.object(forKey: Keys.experimentalWYSIWYGEnabled) as? Bool ?? true
         assetFolderRelativePath = Self.normalizedAssetFolder(
             userDefaults.string(forKey: Keys.assetFolderRelativePath)
                 ?? Self.defaultAssetFolderRelativePath
@@ -347,6 +349,7 @@ final class PlainsongPreferences: ObservableObject {
         static let previewTheme = "Plainsong.settings.previewTheme"
         static let allowsRemoteImages = "Plainsong.settings.allowsRemoteImages"
         static let previewLineBreaks = "Plainsong.settings.previewLineBreaks"
+        /// Named before the promotion; renaming it would drop explicit opt-outs.
         static let experimentalWYSIWYGEnabled = "Plainsong.settings.experimentalWYSIWYGEnabled"
         static let assetFolderRelativePath = "Plainsong.settings.assetFolderRelativePath"
         static let defaultFileExtension = "Plainsong.settings.defaultFileExtension"
