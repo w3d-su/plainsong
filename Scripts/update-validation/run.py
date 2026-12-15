@@ -121,7 +121,7 @@ def validated_plan(products, scheme, arm, run, feed):
     return plan
 
 
-def reuse_products(directory, gate, pairs):
+def reuse_products(directory):
     original = directory.resolve()
     if original.parent != (ROOT / "build").resolve() or not original.name.startswith("update-validation-"):
         raise ValueError("expected an original update validation directory under build/")
@@ -133,11 +133,7 @@ def reuse_products(directory, gate, pairs):
     run = str(uuid.UUID(url.path.lstrip("/").partition("/")[0]))
     plans = {arm: validated_plan(original / folder, "PerformanceTests", arm, run, feed)
              for arm, folder in (("A", "A"), ("B", "derived/Build/Products"))}
-    work = Path(tempfile.mkdtemp(prefix="repeat-", dir=original))
-    print(f"Update validation evidence in {work}", flush=True)
-    save(work / "run.json", {**metadata, "repeat": {"gate": gate, "pairs": pairs}})
-    address = ("127.0.0.1", url.port)
-    return work, plans, run, address, url.path
+    return original, metadata, plans, run, url.port
 
 
 def hosted(plan, prefix, workload, variables):
@@ -163,14 +159,14 @@ def recover(work, plan, run):
     print(f"Hosted recovery matched across processes. {result}", flush=True)
 
 
-def probe(work, plan, run, address, path, pair, workload, arm):
+def probe(work, plan, run, server, path, pair, workload, arm):
     prefix = work / f"{pair}-{workload}-{arm}"
     print(f"Running {prefix.name}", flush=True)
     load = os.getloadavg()
     requests = []
     exit_code = 0
     try:
-        with FeedServer(address, HeldRequest).observe() as requests:
+        with server.observe() as requests:
             try:
                 log = hosted(plan, prefix, workload, {"UPDATE_ARM": arm, "UPDATE_RUN": run})
             except subprocess.CalledProcessError as error:
@@ -191,19 +187,19 @@ def probe(work, plan, run, address, path, pair, workload, arm):
     return result
 
 
-def smoke(work, plans, run, address, path):
+def smoke(work, plans, run, server, path):
     for arm in "AB":
-        probe(work, plans[arm], run, address, path, 0, "smoke", arm)
+        probe(work, plans[arm], run, server, path, 0, "smoke", arm)
     print("Updater smoke test passed. A made no request, B held its Sparkle request open.", flush=True)
 
 
-def measure(work, plans, run, address, path, pairs):
+def measure(work, plans, run, server, path, pairs):
     samples = []
     failures = []
     for pair in range(pairs + 1):
         for workload in ("typing", "memory"):
             for arm in order(pair):
-                result = probe(work, plans[arm], run, address, path, pair, workload, arm)
+                result = probe(work, plans[arm], run, server, path, pair, workload, arm)
                 if result["breaches"]:
                     failures.append(f"{pair}-{workload}-{arm}: {', '.join(result['breaches'])}")
                 if pair:
@@ -218,6 +214,13 @@ def measure(work, plans, run, address, path, pairs):
         raise ValueError("Performance budget exceeded. " + ", ".join(failures))
 
 
+def run_probes(args, work, plans, run, server):
+    path = f"/{run}/appcast.xml"
+    smoke(work, plans, run, server, path)
+    if args.gate != "smoke":
+        measure(work, plans, run, server, path, args.pairs)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gate", choices=["recovery", "smoke", "performance", "both"])
@@ -230,16 +233,25 @@ def main():
     if args.reuse_products:
         if args.prepare_only or args.gate not in ("smoke", "performance"):
             parser.error("--reuse-products requires smoke or performance without --prepare-only")
-        work, plans, run, address, path = reuse_products(args.reuse_products, args.gate, args.pairs)
-    else:
-        (ROOT / "build").mkdir(exist_ok=True)
-        work = Path(tempfile.mkdtemp(prefix="update-validation-", dir=ROOT / "build"))
-        print(f"Update validation evidence in {work}", flush=True)
-        run = str(uuid.uuid4())
-        with FeedServer(("127.0.0.1", 0), HeldRequest) as server:
-            address = server.server_address
-        path = f"/{run}/appcast.xml"
-        feed = f"http://localhost:{address[1]}{path}"
+        original, metadata, plans, run, port = reuse_products(args.reuse_products)
+        try:
+            listener = FeedServer(("127.0.0.1", port), HeldRequest)
+        except OSError as error:
+            raise OSError(f"Cannot bind the saved loopback port {port}. "
+                          f"Free it or rebuild without --reuse-products. {error}") from error
+        with listener as server:
+            work = Path(tempfile.mkdtemp(prefix="repeat-", dir=original))
+            print(f"Update validation evidence in {work}", flush=True)
+            save(work / "run.json", {**metadata, "repeat": {"gate": args.gate, "pairs": args.pairs}})
+            run_probes(args, work, plans, run, server)
+        return
+
+    (ROOT / "build").mkdir(exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="update-validation-", dir=ROOT / "build"))
+    print(f"Update validation evidence in {work}", flush=True)
+    run = str(uuid.uuid4())
+    with FeedServer(("127.0.0.1", 0), HeldRequest) as server:
+        feed = f"http://localhost:{server.server_port}/{run}/appcast.xml"
         project(work / "source", run, feed)
         save(work / "run.json", {"revision": git("rev-parse", "HEAD"), "changes": git("status", "--short"),
                                  "platform": platform.platform(), "destination": DESTINATION, "feed": feed,
@@ -252,13 +264,11 @@ def main():
             return
         plans = {"A": build(work, "A", run, feed, False, snapshot=True),
                  "B": build(work, "B", run, feed, False)}
-    smoke(work, plans, run, address, path)
-    if args.gate != "smoke":
-        measure(work, plans, run, address, path, args.pairs)
+        run_probes(args, work, plans, run, server)
 
 
 if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        sys.exit(f"Update validation failed. Inspect the evidence directory. {error}")
+        sys.exit(f"Update validation failed. {error}")

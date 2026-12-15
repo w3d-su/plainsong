@@ -142,8 +142,10 @@ quit, such as a save that cannot complete.
    On 2026-12-15 this check failed with HTTP 404 at the shipped URL. The raw branch
    file was available and matched `de3e8284` byte for byte (6,136 bytes, SHA-256
    `f25fcb1d13dee0908fec035ae6af9f7323ba9c1256395c23e85de251bed7b300`).
-   Public delivery remains open until the owner verifies the deployment and the
-   endpoint returns the published bytes.
+   The published `v0.9.0-beta.1` release asset had the same SHA-256. The repository
+   reported `has_pages: false`. The owner can enable Pages from the root of
+   `gh-pages` and repeat the read-only check. Public delivery remains open until
+   the endpoint returns the published bytes.
 4. `generate_appcast` takes each item's `sparkle:minimumSystemVersion` from the app's
    `LSMinimumSystemVersion` (14.0, `project-reference.md` §1). A tag with a hyphen (`v0.9.0-beta.1`)
    carries `<sparkle:channel>beta</sparkle:channel>` (U-D5), so only users who turned on
@@ -354,6 +356,11 @@ directory from a local `smoke`, `performance` or `both` run as `--reuse-products
 The runner checks the host IDs, test plans, feed and arms again and writes new evidence
 under `DIR/repeat-…`. The measurements describe the original products, including their
 original source changes. Rebuild after a Swift, dependency or project change.
+The runner reserves one IPv4 loopback listener before project generation and keeps
+it until the run ends. Each measurement gets a fresh request log and waits for its
+handlers to finish. Reuse binds the port embedded in the two hosts before creating
+the repeat directory or launching either host. If it is busy, wait for it to become
+available or omit `--reuse-products` to build on a newly allocated port.
 On a shared Mac, wait for package and hosted compilation to finish and use the same
 lock as the iOS runners. Check for concurrent compilers outside the lock as well.
 

@@ -4,12 +4,14 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -53,6 +55,29 @@ def wait_for(predicate):
 
 
 class UpdateValidationTests(unittest.TestCase):
+    def test_fresh_run_keeps_the_same_port_through_build_smoke_and_measurement(self):
+        def check_build(work, arm, run, feed, recovery, **options):
+            address = ("127.0.0.1", urlsplit(feed).port)
+            with socket.socket() as competitor, self.assertRaises(OSError):
+                competitor.bind(address)
+            return arm
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            stack.enter_context(patch.object(runner, "ROOT", Path(directory)))
+            stack.enter_context(patch.object(sys, "argv", ["run.py", "performance", "--pairs", "1"]))
+            stack.enter_context(patch.object(runner, "git", return_value="fixture"))
+            project = stack.enter_context(patch.object(runner, "project"))
+            build = stack.enter_context(patch.object(runner, "build", side_effect=check_build))
+            smoke = stack.enter_context(patch.object(runner, "smoke"))
+            measure = stack.enter_context(patch.object(runner, "measure"))
+            runner.main()
+            self.assertEqual(build.call_count, 2)
+            server = smoke.call_args.args[3]
+            self.assertIs(server, measure.call_args.args[3])
+            self.assertEqual(server.server_address[1], urlsplit(project.call_args.args[2]).port)
+            self.assertEqual(server.fileno(), -1)
+
     def test_runner_rejects_an_owner_host_public_url_or_wrong_arm_before_launch(self):
         feed = "http://localhost:1234/test/appcast.xml"
         info = {"SUFeedURL": feed, "SUEnableAutomaticChecks": True, "SUAutomaticallyUpdate": False,
@@ -107,7 +132,9 @@ class UpdateValidationTests(unittest.TestCase):
             original = root / "build/update-validation-test"
             original.mkdir(parents=True)
             identifier = "6738ab19-256d-46a7-ac14-244aa2bb4037"
-            feed = f"http://localhost:1234/{identifier}/appcast.xml"
+            occupied = stack.enter_context(FeedServer(("127.0.0.1", 0), HeldRequest))
+            port = occupied.server_port
+            feed = f"http://localhost:{port}/{identifier}/appcast.xml"
             runner.save(original / "run.json", {"revision": "prior", "destination": runner.DESTINATION,
                                                 "configuration": "Release", "feed": feed})
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -115,20 +142,28 @@ class UpdateValidationTests(unittest.TestCase):
             stack.enter_context(patch.object(sys, "argv", ["run.py", "performance", "--pairs", "1",
                                                             "--reuse-products", str(original)]))
             build = stack.enter_context(patch.object(runner, "build"))
-            validated = stack.enter_context(patch.object(runner, "validated_plan", side_effect=["off", "on"] * 2))
+            validated = stack.enter_context(patch.object(runner, "validated_plan", side_effect=["off", "on"] * 3))
             smoke = stack.enter_context(patch.object(runner, "smoke"))
             measure = stack.enter_context(patch.object(runner, "measure"))
+            with self.assertRaisesRegex(OSError, str(port)):
+                runner.main()
+            occupied.server_close()
+            smoke.assert_not_called()
+            measure.assert_not_called()
+            self.assertFalse(list(original.glob("repeat-*")))
             runner.main()
             runner.main()
-            self.assertEqual([call.args[2] for call in validated.call_args_list], list("ABAB"))
+            self.assertEqual([call.args[2] for call in validated.call_args_list], list("ABABAB"))
             self.assertEqual(smoke.call_count, 2)
-            self.assertEqual(measure.call_args.args[1:], ({"A": "off", "B": "on"}, identifier, ("127.0.0.1", 1234),
+            server = smoke.call_args.args[3]
+            self.assertEqual(server.server_address, ("127.0.0.1", port))
+            self.assertEqual(measure.call_args.args[1:], ({"A": "off", "B": "on"}, identifier, server,
                                                          f"/{identifier}/appcast.xml", 1))
             reports = list(original.glob("repeat-*/run.json"))
             self.assertEqual(len(reports), 2)
             self.assertEqual(json.loads(reports[0].read_text())["revision"], "prior")
             with self.assertRaises(ValueError):
-                runner.reuse_products(root, "performance", 1)
+                runner.reuse_products(root)
             build.assert_not_called()
 
     def test_smoke_validates_live_request_without_accepting_measurements(self):
@@ -160,6 +195,7 @@ class UpdateValidationTests(unittest.TestCase):
                              [("A", True, False), ("A", False, True), ("B", False, False)])
             self.assertEqual(recovery.call_args.args[1], "recovery")
             self.assertEqual(smoke.call_args.args[1], {"A": "off", "B": "on"})
+            self.assertEqual(smoke.call_args.args[3].fileno(), -1)
             measure.assert_not_called()
 
     def test_refusal_retry_and_matching_fresh_process_are_required(self):
@@ -189,6 +225,7 @@ class UpdateValidationTests(unittest.TestCase):
 
     def test_real_loopback_request_is_held_and_disconnect_is_observed(self):
         server = FeedServer(("127.0.0.1", 0), HeldRequest)
+        self.addCleanup(server.server_close)
         with server.observe() as requests:
             client = get_feed(server.server_address)
             self.addCleanup(client.close)
@@ -204,6 +241,21 @@ class UpdateValidationTests(unittest.TestCase):
         self.assertEqual(observation(log, requests, "B", "typing", PATH)["metrics"]["marked_max_ms"], 6)
         with self.assertRaisesRegex(ValueError, "span"):
             observation(sample(start=start, end=late), requests, "B", "typing", PATH)
+
+    def test_observation_drains_live_handlers_before_reusing_the_listener(self):
+        with FeedServer(("127.0.0.1", 0), HeldRequest) as server:
+            with server.observe() as first:
+                client = get_feed(server.server_address)
+                self.addCleanup(client.close)
+                wait_for(lambda: len(first) == 1)
+                self.assertNotIn("end", first[0])
+            self.assertIn("end", first[0])
+            with socket.socket() as competitor, self.assertRaises(OSError):
+                competitor.bind(server.server_address)
+            with server.observe() as second:
+                self.assertEqual(second, [])
+                self.assertFalse(server.finished.is_set())
+                self.assertEqual(len(first), 1)
 
     def test_skips_missing_samples_and_nonfinite_values_fail(self):
         for invalid in ("", sample() * 2, sample("A"), sample("B", "memory"), sample(start=30),
@@ -241,19 +293,11 @@ class UpdateValidationTests(unittest.TestCase):
     def test_runner_writes_evidence_for_every_arm_excluding_warmups_from_summary(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             work = Path(directory)
-            with FeedServer(("127.0.0.1", 0), HeldRequest) as server:
-                address = server.server_address
-
-            def observe_server(*args):
-                nonlocal server
-                server = FeedServer(*args)
-                return server
-
             def host(plan, prefix, workload, variables):
                 values = "" if workload == "smoke" else None
                 if plan == "A":
                     return sample(plan, workload, values)
-                client = get_feed(address)
+                client = get_feed(server.server_address)
                 self.addCleanup(client.close)
                 wait_for(lambda: len(server.requests) == 1)
                 start = uptime()
@@ -262,11 +306,11 @@ class UpdateValidationTests(unittest.TestCase):
                 client.close()
                 return sample(plan, workload, values, start=start, end=end)
 
-            with patch.object(runner, "hosted", side_effect=host), patch.object(runner, "FeedServer", observe_server):
+            with patch.object(runner, "hosted", side_effect=host), FeedServer(("127.0.0.1", 0), HeldRequest) as server:
                 plans = {"A": "A", "B": "B"}
-                runner.smoke(work, plans, "test", address, PATH)
+                runner.smoke(work, plans, "test", server, PATH)
                 self.assertFalse((work / "summary.json").exists())
-                runner.measure(work, plans, "test", address, PATH, 1)
+                runner.measure(work, plans, "test", server, PATH, 1)
             report = json.loads((work / "summary.json").read_text())
             self.assertEqual([row["pair"] for row in report["samples"]], [1] * 4)
             self.assertEqual(len(list(work.glob("*.requests.json"))), 10)
@@ -291,10 +335,10 @@ class UpdateValidationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             work = Path(directory)
-            with patch.object(runner, "hosted", side_effect=host), patch.object(runner, "FeedServer") as server:
-                server.return_value.observe.side_effect = observe
+            with patch.object(runner, "hosted", side_effect=host), FeedServer(("127.0.0.1", 0), HeldRequest) as server:
+                server.observe = observe
                 with self.assertRaisesRegex(ValueError, "Performance budget exceeded"):
-                    runner.measure(work, {"A": "A", "B": "B"}, "test", ("127.0.0.1", 0), PATH, 1)
+                    runner.measure(work, {"A": "A", "B": "B"}, "test", server, PATH, 1)
             report = json.loads((work / "summary.json").read_text())
             self.assertEqual(report["failures"], ["0-typing-A: marked_max_ms", "1-memory-B: host_rss_mib"])
             self.assertEqual(len(report["samples"]), 4)
@@ -304,13 +348,14 @@ class UpdateValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             work = Path(directory)
             (work / "1-typing-A.log").write_text(sample("A"))
-            with patch.object(runner, "hosted", side_effect=subprocess.CalledProcessError(65, "xcodebuild")):
+            with FeedServer(("127.0.0.1", 0), HeldRequest) as server, \
+                    patch.object(runner, "hosted", side_effect=subprocess.CalledProcessError(65, "xcodebuild")):
                 with self.assertRaisesRegex(ValueError, "outside the performance budgets"):
-                    runner.probe(work, "A", "test", ("127.0.0.1", 0), PATH, 1, "typing", "A")
+                    runner.probe(work, "A", "test", server, PATH, 1, "typing", "A")
             self.assertEqual(json.loads((work / "1-typing-A.json").read_text())["xcodebuild_exit"], 65)
 
     def test_interruption_keeps_complete_pairs_and_does_not_claim_the_requested_total(self):
-        def probe(work, plan, run, address, path, pair, workload, arm):
+        def probe(work, plan, run, server, path, pair, workload, arm):
             if pair == 2:
                 raise ValueError("interrupted")
             result = observation(sample(arm, workload), [REQUEST] if arm == "B" else [], arm, workload, path)
@@ -319,7 +364,7 @@ class UpdateValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             work = Path(directory)
             with patch.object(runner, "probe", side_effect=probe), self.assertRaisesRegex(ValueError, "interrupted"):
-                runner.measure(work, {"A": "A", "B": "B"}, "test", ("127.0.0.1", 0), PATH, 20)
+                runner.measure(work, {"A": "A", "B": "B"}, "test", None, PATH, 20)
             report = json.loads((work / "summary.json").read_text())
             self.assertEqual((report["pairs"], report["requested_pairs"]), (1, 20))
             self.assertEqual(len(report["samples"]), 4)

@@ -1,5 +1,6 @@
 """Read hosted update probes and independently witness each loopback request."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import math
@@ -44,21 +45,22 @@ class HeldRequest(BaseHTTPRequestHandler):
 
 
 class FeedServer(ThreadingHTTPServer):
-    daemon_threads = False
+    def process_request(self, request, client_address):
+        self.handlers.submit(self.process_request_thread, request, client_address)
 
     @contextmanager
     def observe(self):
         self.requests = []
         self.finished = threading.Event()
-        worker = threading.Thread(target=self.serve_forever, args=(0.05,))
-        worker.start()
-        try:
-            yield self.requests
-        finally:
-            self.shutdown()
-            self.finished.set()
-            worker.join()
-            self.server_close()
+        with ThreadPoolExecutor() as self.handlers:
+            worker = threading.Thread(target=self.serve_forever, args=(0.05,))
+            worker.start()
+            try:
+                yield self.requests
+            finally:
+                self.shutdown()
+                self.finished.set()
+                worker.join()
 
 
 def recovery_evidence(prepare, relaunch):
