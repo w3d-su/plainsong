@@ -1,15 +1,17 @@
 # Fence language completion after combining #344 and #387
 
 On December 15, 2026, the baseline was #387 at `395d040b2be2bc9545d9873c398c688cabc8bf91`.
-The candidate was the pending merge of #344 at `ddfe639f30a2cafd02cc893a9cfe808e7ac8f495`
-into that baseline on `phase3-completion-integration`. Its Git tree before this
-measurement entry and its evidence was `df62d765835b007f736d60af04d4feaefc15817a`.
+The first candidate combined #344 at `ddfe639f30a2cafd02cc893a9cfe808e7ac8f495`
+with that baseline on `phase3-completion-integration`. Commit `6c61eb4f`
+contains the measured code and the initial evidence.
 The 19 changed production files in the three measured packages have manifest
 SHA-256 `3fb1c782e3aafe6abd3295d17ee8a0ec656cb35d4528b7fdbdf8c5631877eeed`.
 
 ```sh
-git diff --name-only 395d040b -- Packages/MarkdownCore/Sources Packages/EditorKit/Sources \
-  Packages/WorkspaceKit/Sources | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256
+git diff --name-only 395d040b 6c61eb4f -- Packages/MarkdownCore/Sources Packages/EditorKit/Sources \
+  Packages/WorkspaceKit/Sources | LC_ALL=C sort | while read -r sourceFile; do
+    git show "6c61eb4f:$sourceFile" | shasum -a 256 | sed "s|  -$|  $sourceFile|"
+  done | shasum -a 256
 ```
 
 The machine was an Apple M1 Pro with 16 GB of memory on macOS 27.0 (26A428),
@@ -54,16 +56,19 @@ An additional explicit file list included `AppIOSTests`, outside `.swiftlint.yml
 It reported a type body length error on `IOSDocumentSceneControllerTests`,
 which came unchanged from #344.
 
-`git merge-tree --write-tree` succeeded against the remote `main` tip
-`c8eda469a28c9f457c3e6eb58aaa18e139c6b727` with merge base `109a5f0d`.
-The simulated result for the measured tree was `f38b899996b394a37f35e041f2de8af006fa01a5`.
-The tests exercised the pending two-parent integration. The simulated tree
-also contains subsequent changes on `main` and was checked for merge conflicts only.
+Commit `df313285` merged `main` at `c8eda469a28c9f457c3e6eb58aaa18e139c6b727`
+into the first candidate. Its tree matches the output of
+`git merge-tree --write-tree c8eda469 6c61eb4f`.
+The 149 focused tests and the initial wall-time comparison used the first
+candidate. The path query follow-up below used the merge with `main`.
 
-```sh
-git merge-tree --write-tree --merge-base="$(git merge-base origin/main HEAD MERGE_HEAD)" \
-  origin/main "$(git write-tree)"
-```
+On the merged sources, `make test` passed PreviewKit (265 tests, three skipped)
+and stopped in EditorKit (650 tests, seven skipped) when timing checks for
+Replace typing, image folding and link folding exceeded their limits. All
+five tests in those three classes passed in isolation with the same build.
+Separate runs passed for MarkdownCore (563), WorkspaceKit (466, one skipped),
+SyntaxKit (66), WorkspaceCore (36), the tooling and sandbox checks, and all
+301 preview tests. The aggregate run remains a failure.
 
 ## Measurement scope
 
@@ -108,8 +113,68 @@ to the end of that document. The path queries use 10,000 permuted Markdown paths
 
 The combined `po` and `ps7` medians rose by about 51% and 69%. The one-minute
 load average ranged from 174.20 to 225.40 at process starts. Both arms showed
-large outliers. A quiet-machine rerun is needed to tell whether those increases
-are reproducible. These timings do not establish a speedup or rule out a regression.
+large outliers. The original probe measured only wall time.
+
+## Path queries after merging main
+
+The earlier 51% and 69% increases did not recur under low scheduler noise.
+On December 15, a separate probe compared #387 (`395d040b`, A) with the
+integration after merging main (`df313285`, B). The MarkdownCore source tree
+at `40df8a9e` has the same Git ID, `633becb80b597d2a2d59b5ed0661510f010428bd`.
+It used the [original path workload](../evidence/2026-12-12-completion-scaling/Probe.swift)
+with 10,000 paths, multiplier 7,919, recent ID `filePath:posts/7.md` and inputs
+`[link](./po` and `[link](./ps7`. All 50 ordered results matched across arms,
+including IDs, kinds, labels, insertions, details and UTF-16 ranges. Every
+timed call checked equality with its reference result outside the timed region.
+
+The destination context returns before the fence checks. Only the language
+branch calls `languages(keeping:)`. In the two probe object files, the ARM64
+instruction bytes for the ranking initializer, `add`, its specialized `offer`,
+`fuzzyMatches` and `results` matched exactly. Their relocation targets matched
+after normalizing the two module names and private symbol discriminators.
+
+Both sets of unmodified engine sources and their local dependencies were
+compiled separately as `BaselineCore` and `CombinedCore` with Swift 6.4,
+`-swift-version 6 -O -whole-module-optimization -target arm64-apple-macosx14.0`.
+One executable linked both modules and ran the queries on one thread. It warmed
+up four blocks and measured 64, alternating ABBA and BAAB every two blocks
+and reversing query order each block. Each call to `complete` used
+`CLOCK_PROCESS_CPUTIME_ID` inside `CLOCK_UPTIME_RAW` wall timestamps.
+The gap includes time off CPU and clock overhead. The original run has no
+CPU samples from which to reconstruct its exact scheduling delays.
+
+The [raw blocks](../evidence/2026-12-15-completion-integration/path-queries.tsv)
+give CPU time, wall time and the change in involuntary context switches
+(`nivcsw`) in execution order. Under contention the first run used default
+priority and the second used user-interactive QoS. The two paced runs kept
+that QoS and slept 16 ms (`paced`) or 100 ms (`sparse`) before each call,
+outside timing. The table pools these four runs, 512 calls per arm per query.
+Times are medians in milliseconds. Paired change is the median of the
+within-block ratios of B to A totals, expressed as a percentage change.
+
+| Query | A CPU | B CPU | Paired CPU change | A wall | B wall | A wall minus CPU | B wall minus CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `po` | 7.086 | 6.949 | −0.55% | 18.681 | 18.325 | 11.366 | 10.655 |
+| `ps7` | 6.162 | 6.108 | +0.15% | 15.041 | 16.179 | 9.012 | 10.098 |
+
+In 2,016 of the 2,048 calls, the gap exceeded 5% of wall time. The slowest
+`ps7` call on B took 727.679 ms of wall time and 5.936 ms of process CPU.
+
+The fifth run (`quiet`) repeated the default probe after a four-second
+interval with 21% CPU idle. The low-noise subset required **all four calls**
+in a block to have an absolute wall–CPU gap at most 5% of wall time.
+For each query, 26 of 64 blocks qualified, giving 52 calls per arm. The
+individual medians and the paired changes describe different summaries.
+
+| Query | A wall (ms) | B wall (ms) | Paired wall change | Paired CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| `po` | 5.947 | 5.955 | −0.78% | −0.67% |
+| `ps7` | 5.121 | 5.179 | −0.14% | +0.04% |
+
+Including all 64 blocks in the fifth run gave paired wall changes of −0.78%
+and −0.71%, respectively. Neither query showed a material ranking regression.
+Scheduler contention is consistent with the earlier spread. These results
+cover engine calls only.
 
 ## Reproduction
 
