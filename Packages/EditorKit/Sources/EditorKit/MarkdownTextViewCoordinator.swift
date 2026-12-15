@@ -90,6 +90,10 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var asynchronousTextMutationLeaseCount = 0
     var isNativeSourceSynchronized = true
     var documentTransition = EditorDocumentTransitionState()
+    /// Format ▸ Line Breaks: the confirmation sheet, replaceable in tests.
+    var lineBreakConversionPresenter: any EditorLineBreakConversionPresenting =
+        EditorLineBreakConversionAlertPresenter()
+    var isLineBreakConversionSheetOpen = false
 
     var hasPendingWriterLease: Bool {
         isSourceSynchronizationPending || asynchronousTextMutationLeaseCount > 0
