@@ -34,6 +34,15 @@ final class MarkdownFenceScannerOpeningFenceTests: XCTestCase {
         XCTAssertFalse(MarkdownFenceScanner.openingFenceNeedsClosing(in: "```", lineStart: -1))
         XCTAssertFalse(MarkdownFenceScanner.openingFenceNeedsClosing(in: "", lineStart: 0))
     }
+
+    func testFenceCompletionRequiresAnExistingLineStart() {
+        for indentation in [MarkdownFenceScanner.Indentation.commonMark, .anyWhitespace] {
+            XCTAssertFalse(MarkdownFenceScanner.canStartFence(in: "", lineStart: 0, indentation: indentation))
+            XCTAssertFalse(MarkdownFenceScanner.canStartFence(in: "a\r\n", lineStart: 3, indentation: indentation))
+            XCTAssertFalse(MarkdownFenceScanner.canStartFence(in: "```", lineStart: -1, indentation: indentation))
+            XCTAssertTrue(MarkdownFenceScanner.canStartFence(in: "```", lineStart: 0, indentation: indentation))
+        }
+    }
 }
 
 extension MarkdownFenceScannerOpeningFenceTests {

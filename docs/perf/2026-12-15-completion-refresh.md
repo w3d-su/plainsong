@@ -1,5 +1,14 @@
 # Completion during rapid typing
 
+**Historical snapshot of PR #387 at `b1441758`.** The local results below
+predate the [PR #395 integration](2026-12-15-fence-completion.md).
+At `2a09e3d6`, [the #395 CI run](https://github.com/w3d-su/plainsong/actions/runs/49518234216)
+had 15 successful checks and a neutral CodeQL summary. The
+[search job](https://github.com/w3d-su/plainsong/actions/runs/49518234216/job/152453149498)
+passed all four workspace search UI cases on macOS 15.8.3, including
+`testShortcutKeyboardActivationAndEscapeTransitions` in 62.530 seconds.
+The earlier failure on macOS 27.0 remains part of the local record.
+
 On December 15, 2026 the median time for a component query near the top of
 the 1 MiB fixture was 0.0725 ms with the installed native source and 0.9083 ms
 with the text storage string. This measures the engine on two representations
@@ -10,12 +19,13 @@ The [typing gate](../release-performance.md) remains open.
 
 The hosted baseline is `109a5f0d16fb79661f11a60bd222cdedbbbf4d80`, the
 same revision as the [original comparison](2026-12-12-completion-scaling.md).
-The candidate is `395d040b2be2bc9545d9873c398c688cabc8bf91` plus the local
-review changes. The seven changed production files relative to that commit
+The candidate was `395d040b2be2bc9545d9873c398c688cabc8bf91` plus the local
+review changes published as `b14417581ea8a998b15cf046beb654dc58f7b43a`.
+The seven changed production files relative to `395d040b`
 have manifest SHA-256
 `c1e5e0d74ccb090c6d93e084de6f0f778952adc882bf4e20cd455bf581085490`.
-Recreate the fingerprint from the candidate checkout with
-`git diff --name-only 395d040b -- 'Packages/*/Sources/**' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`.
+Recreate the fingerprint from a clean `b1441758` checkout with
+`git diff --name-only 395d040b b1441758 -- 'Packages/*/Sources/**' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`.
 
 The Mac had an 8-core Apple M1 Pro, 16 GB of memory, macOS 27.0 (26A428),
 Xcode 27.0 (27A5194q) and Swift 6.4 arm64. The Release runs used the shared
@@ -235,7 +245,8 @@ cause remains unresolved. This comparison makes no claim about `main`.
 Across the six package bundles, the app, performance and UI shards, the
 candidate had **3,268 passes, 33 skips and one failure** in 3,302 Debug
 cases. This tally counts each case once, excludes isolated retries and
-keeps the failed combined command separate. The full suite is still red.
+keeps the failed combined command separate. The local #387 suite failed
+on the workspace search UI case.
 
-The local changes have no new CI results. This run did not cover the iOS
+CI results were unavailable at the time of this run. It did not cover the iOS
 simulator, a physical iOS device or the opt-in real input method tests.

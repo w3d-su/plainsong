@@ -171,7 +171,7 @@ extension MarkdownFenceScanner {
     }
 
     static func canStartFence(in source: String, lineStart: Int, indentation: Indentation) -> Bool {
-        guard lineStart > 0 else { return lineStart == 0 }
+        guard lineStart > 0 else { return lineStart == 0 && !source.isEmpty }
         return withScanUnits(of: source) { units in
             scanToOpeningLine(in: units, lineStart: lineStart, indentation: indentation) != nil
         }

@@ -77,7 +77,8 @@ The integration at `b0463e55` includes the queued refresh from `b1441758`
 and restores per-character typing in the cancellation and Return test.
 It also checks rapid edits after the initial BOM. In the
 [two repeat runs](../evidence/2026-12-15-fence-completion/rapid-repeats.json)
-the ten trigger and selection cases each passed 25 times on both builds.
+the ten trigger and selection cases each passed 25 times on `b0463e55`
+and 25 times on `e58d043a`, for 500 executions across both builds.
 The cancellation case that failed 23 times in the earlier run now passed
 all 50 attempts with automatic lookups enabled.
 
@@ -265,7 +266,8 @@ on H. All measured edits stayed below the 16 ms budget.
 | Automatic pair | 4.835 | 4.080 | 3.729 | 5.210 | 5.830 | 4.895 |
 | Slowest marked-text update | 4.931 | 5.427 | 5.256 | 7.925 | 5.847 | 5.985 |
 
-The ordinary insertion median across H launches was higher than main's.
+The ordinary insertion median across H launches was 0.555 ms higher than
+main's. The two slower H blocks differed by +2.120 and +1.632 ms.
 Within blocks H was slower than main twice and slower than B four times.
 The median of the six paired differences was −0.159 ms against main and
 +0.321 ms against B. Automatic pairing had paired medians of −0.890 and
@@ -274,3 +276,7 @@ of −0.067 and −0.141 ms. These small samples establish a pass for the two
 measured tests. Order, load and the differing directions of the ordinary
 insertion results leave the size and direction of any change uncertain.
 Physical input, popup latency and display presentation remain unmeasured.
+The [typing gate](../release-performance.md) remains open. Staying under
+16 ms in a hosted test cannot waive a regression. The
+[cancellation follow-up](2026-12-15-completion-cancellation.md) repeats the
+comparison with these three binaries and the review fixes in a fourth arm.

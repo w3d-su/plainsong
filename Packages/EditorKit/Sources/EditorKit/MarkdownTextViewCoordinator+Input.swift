@@ -25,14 +25,20 @@ extension MarkdownTextViewCoordinator {
         textView.imageFileDropHandler = nil
     }
 
-    func cancelCompletionRequest() {
-        guard completionRequest != nil || completionAfterEdit != nil else { return }
+    func cancelCompletionRequest(in textView: STTextView? = nil) {
         let view = completionRequest?.textView ?? completionAfterEdit
-        invalidateCompletionItems()
-        view?.cancelComplete(nil)
+        if completionRequest != nil || completionAfterEdit != nil || proposedCompletion != nil {
+            invalidateCompletionItems()
+        }
+        if let view {
+            view.cancelComplete(nil)
+        } else if let textView, textView.isCompletionActive {
+            textView.cancelComplete(nil)
+        }
     }
 
     func invalidateCompletionItems() {
+        proposedCompletion = nil
         completionAfterEdit = nil
         completionTriggerTask?.cancel()
         completionTriggerTask = nil
@@ -95,7 +101,7 @@ extension MarkdownTextViewCoordinator {
     ) async -> [any STCompletionItem]? {
         guard !Task.isCancelled else { return nil }
         guard !textView.hasMarkedText() else {
-            cancelCompletionRequest()
+            cancelCompletionRequest(in: textView)
             return nil
         }
         invalidateCompletionItems()
@@ -118,11 +124,7 @@ extension MarkdownTextViewCoordinator {
 
         guard completionRequest === request else { return nil }
         completionTask = nil
-        guard !task.isCancelled, !Task.isCancelled else {
-            completionRequest = nil
-            return nil
-        }
-        guard request.matches(textView), !completions.isEmpty else {
+        guard !task.isCancelled, !Task.isCancelled, request.matches(textView), !completions.isEmpty else {
             cancelCompletionRequest()
             return nil
         }
@@ -163,8 +165,8 @@ extension MarkdownTextViewCoordinator {
         completionRequest = request
         completionTriggerTask = Task { @MainActor [weak self, weak textView] in
             await Task.yield()
-            guard !Task.isCancelled, let self, completionRequest === request else { return }
-            guard let textView, request.matches(textView) else {
+            guard let self, completionRequest === request else { return }
+            guard !Task.isCancelled, let textView, request.matches(textView) else {
                 cancelCompletionRequest()
                 return
             }

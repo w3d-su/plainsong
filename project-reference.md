@@ -587,8 +587,11 @@ An unmatched identifier or a sole case-insensitive exact match closes the list.
 Compute asynchronously and show at most 50 rows including the typed identifier.
 A single non-whitespace character typed at the same caret refreshes a queued
 or running request or a visible list. A dismissed list alone does not trigger a
-refresh. Invalidate previous items as soon as an edit starts. Keep the window
-open for the new results and close it when none match. Cancel queued and running
+refresh. A native trigger belongs only to the replacement that passed preflight.
+An abandoned edit cannot trigger suggestions on a later change. Invalidate previous
+items as soon as an edit starts. Keep the window open for the new results and close
+it when none match or the current lookup is cancelled. A superseded lookup cannot
+close its successor's window. Cancel queued and running
 work when the selection leaves the request, composition starts, the source or
 binding changes, the user dismisses the list or the view is dismantled.
 Returning to the old caret cannot revive an item. Reuse the installed source

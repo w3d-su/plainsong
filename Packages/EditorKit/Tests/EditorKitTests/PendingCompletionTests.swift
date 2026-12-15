@@ -61,4 +61,62 @@ final class PendingCompletionTests: XCTestCase {
             XCTAssertEqual(result, .completed)
         }
     }
+
+    func testUnownedPopupClosesOnCaretMovementOrOrdinaryInput() {
+        for moveCaret in [false, true] {
+            let (textView, coordinator) = pendingLink()
+            textView.shouldDimissCompletionOnSelectionChange = false
+            textView.showingSuggestions = true
+            coordinator.invalidateCompletionItems()
+            if moveCaret {
+                textView.textSelection = NSRange(location: 2, length: 0)
+            } else {
+                textView.insertText("a", replacementRange: .notFound)
+                XCTAssertEqual(textView.text, "[link](a)")
+            }
+            XCTAssertFalse(textView.isCompletionActive)
+            XCTAssertNil(coordinator.completionTriggerTask)
+            XCTAssertNil(coordinator.completionRequest)
+        }
+    }
+
+    func testCancelledTriggerClosesOnlyItsOwnPopup() async throws {
+        for superseded in [false, true] {
+            let (textView, coordinator) = pendingLink()
+            textView.showingSuggestions = true
+            coordinator.requestCompletion(afterApplyingChangeIn: textView)
+            let original = try XCTUnwrap(coordinator.completionTriggerTask)
+            if superseded {
+                coordinator.requestCompletion(afterApplyingChangeIn: textView)
+            } else {
+                original.cancel()
+            }
+            await original.value
+            await coordinator.completionTriggerTask?.value
+            XCTAssertTrue(original.isCancelled)
+            XCTAssertEqual(textView.isCompletionActive, superseded)
+            XCTAssertEqual(coordinator.completionRequest != nil, superseded)
+            XCTAssertEqual(textView.requestCount, superseded ? 1 : 0)
+        }
+    }
+
+    func testAbandonedPreflightCannotTriggerAnUnrelatedChange() {
+        for useNativeInput in [false, true] {
+            let (textView, coordinator) = pendingLink()
+            coordinator.cancelCompletionRequest()
+            textView.shouldDimissCompletionOnSelectionChange = false
+            let range = CompletionSupportTests.insertionTextRange(in: textView)
+            XCTAssertTrue(textView.shouldChangeText(in: range, replacementString: "/"))
+            XCTAssertNil(coordinator.completionAfterEdit)
+            if useNativeInput {
+                textView.insertText("a", replacementRange: .notFound)
+            } else {
+                textView.replaceCharacters(in: range, with: "a")
+            }
+            XCTAssertEqual(textView.text, "[link](a)")
+            XCTAssertNil(coordinator.completionAfterEdit)
+            XCTAssertNil(coordinator.completionTriggerTask)
+            XCTAssertNil(coordinator.completionRequest)
+        }
+    }
 }

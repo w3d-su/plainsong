@@ -2,16 +2,22 @@ import AppKit
 import MarkdownCore
 import STTextView
 
+struct ProposedCompletionEdit {
+    weak var textView: STTextView?
+    weak var range: NSTextRange?
+    let replacement: String
+}
+
 extension MarkdownTextViewCoordinator {
     func textViewWillChangeText(_ notification: Notification) {
-        if completionAfterEdit == nil || isUpdating || completionAfterEdit !== notification.object as? STTextView {
-            cancelCompletionRequest()
+        let textView = notification.object as? STTextView
+        let applyingPair = editingBehaviorGuard.isApplying && completionAfterEdit === textView
+        if isUpdating || (proposedCompletion == nil && !applyingPair) {
+            cancelCompletionRequest(in: textView)
         }
-        guard !isUpdating else {
-            return
-        }
+        guard !isUpdating else { return }
 
-        if let textView = notification.object as? MarkdownSTTextView {
+        if let textView = textView as? MarkdownSTTextView {
             textView.capturePotentialMarkedTextReplacementRange(textView.selectedRange())
         }
         isNativeSourceSynchronized = false
@@ -42,6 +48,16 @@ extension MarkdownTextViewCoordinator {
         willChangeTextIn affectedCharRange: NSTextRange,
         replacementString: String
     ) {
+        if let proposal = proposedCompletion {
+            if proposal.textView === textView, proposal.range === affectedCharRange,
+               proposal.replacement == replacementString, !textView.hasMarkedText()
+            {
+                invalidateCompletionItems()
+                completionAfterEdit = textView
+            } else {
+                cancelCompletionRequest(in: textView)
+            }
+        }
         guard let textView = textView as? MarkdownSTTextView else {
             return
         }
@@ -68,6 +84,7 @@ extension MarkdownTextViewCoordinator {
             return authorizeReentrantReplacement(in: textView)
         }
 
+        proposedCompletion = nil
         let fileKind = commandProxy?.currentFileKind() ?? .markdown
         let selection = NSRange(affectedCharRange, in: textView.textContentManager)
         if let textView = textView as? MarkdownSTTextView {
@@ -98,7 +115,15 @@ extension MarkdownTextViewCoordinator {
             fileKind: fileKind,
             editingGuard: editingBehaviorGuard
         )
-        return applyProposedChange(proposedBehavior, to: textView, triggerCompletion: shouldTriggerCompletion)
+        let allowNativeInput = applyProposedChange(
+            proposedBehavior, to: textView, triggerCompletion: shouldTriggerCompletion
+        )
+        if allowNativeInput, shouldTriggerCompletion, !isUpdating, let replacementString {
+            proposedCompletion = ProposedCompletionEdit(
+                textView: textView, range: affectedCharRange, replacement: replacementString
+            )
+        }
+        return allowNativeInput
     }
 
     private func authorizeReentrantReplacement(in textView: STTextView) -> Bool {
@@ -139,7 +164,7 @@ extension MarkdownTextViewCoordinator {
             isUserEditing = true
         }
 
-        if triggerCompletion, !isUpdating {
+        if triggerCompletion, !isUpdating, case .textMutation = proposedBehavior {
             invalidateCompletionItems()
             completionAfterEdit = textView
         }
@@ -180,8 +205,8 @@ extension MarkdownTextViewCoordinator {
 
     func textViewDidChangeSelection(_ notification: Notification) {
         guard let textView = notification.object as? STTextView else { return }
-        if completionRequest?.matches(textView) == false {
-            cancelCompletionRequest()
+        if completionAfterEdit == nil, completionRequest?.matches(textView) != true {
+            cancelCompletionRequest(in: textView)
         }
         guard !isUpdating else { return }
 
