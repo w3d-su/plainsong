@@ -87,6 +87,8 @@ public struct CompletionEngine: Sendable {
         let terminator = storage.rangeOfCharacter(from: Self.lineEndings, options: .backwards,
                                                   range: NSRange(location: 0, length: cursor))
         let start = terminator.location == NSNotFound ? 0 : NSMaxRange(terminator)
+        if start == cursor, cursor > 0, cursor < storage.length,
+           storage.character(at: cursor - 1) == 13, storage.character(at: cursor) == 10 { return [] }
         let prefix = storage.substring(with: NSRange(location: start, length: cursor - start))
         guard let context = CompletionContext.find(in: text, prefix: prefix, cursor: cursor, workspace: workspace)
         else { return [] }

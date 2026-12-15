@@ -245,7 +245,7 @@ struct MarkdownFenceLineScan {
     /// line starts with anything else or the indentation rule rejects it.
     private func fenceRunStart(at lineStart: Int) -> Int? {
         let count = units.count
-        var index = lineStart
+        var index = lineStart == 0 ? units.byteOrderMarkLength : lineStart
         var spaces = 0
         while index < count {
             let unit = units[index]

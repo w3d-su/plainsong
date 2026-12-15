@@ -167,11 +167,13 @@ extension CompletionSupportTests {
         let textView = CompletionProbeTextView(frame: .zero)
         let (coordinator, previous) = try await languageSuggestion(in: textView)
         textView.textDelegate = coordinator
+        textView.shouldDimissCompletionOnSelectionChange = false
         textView.showingSuggestions = true
         textView.insertText("i", replacementRange: textView.selectedRange())
 
         let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: 2)
         XCTAssertEqual(result, .completed)
+        XCTAssertTrue(textView.showingSuggestions)
         coordinator.textView(textView, insertCompletionItem: previous)
         XCTAssertEqual(Self.text(in: textView), "```swi")
         XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
@@ -180,6 +182,53 @@ extension CompletionSupportTests {
         try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
         XCTAssertEqual(Self.text(in: textView), "```swift")
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 8, length: 0))
+    }
+
+    func testTypingWhileLoadingAndBeforeRefreshRunsUsesLastPrefix() async throws {
+        let textView = CompletionProbeTextView(frame: .zero)
+        let (coordinator, old) = try await languageSuggestion(in: textView)
+        textView.textDelegate = coordinator
+        let loading = Task { @MainActor in [Completion]() }
+        coordinator.completionTask = loading
+        textView.insertText("i", replacementRange: textView.selectedRange())
+        XCTAssertTrue(loading.isCancelled)
+        let pending = try XCTUnwrap(coordinator.completionTriggerTask)
+        textView.insertText("f", replacementRange: textView.selectedRange())
+        XCTAssertTrue(pending.isCancelled)
+        coordinator.textView(textView, insertCompletionItem: old)
+        XCTAssertEqual(Self.text(in: textView), "```swif")
+        let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: 2)
+        XCTAssertEqual(result, .completed)
+        let latest = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
+        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
+        XCTAssertEqual(Self.text(in: textView), "```swift")
+    }
+
+    func testQueuedTriggerCannotSurviveReplacementOrRevocation() async throws {
+        let textView = CompletionProbeTextView(frame: .zero)
+        let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: textView)
+        coordinator.requestCompletion(afterApplyingChangeIn: textView)
+        let replaced = try XCTUnwrap(coordinator.completionTriggerTask)
+        coordinator.assignWholeSource("another document", to: textView)
+        XCTAssertTrue(replaced.isCancelled)
+        coordinator.requestCompletion(afterApplyingChangeIn: textView)
+        let revoked = try XCTUnwrap(coordinator.completionTriggerTask)
+        coordinator.revokeInstalledDocumentBinding()
+        await replaced.value
+        await revoked.value
+        XCTAssertTrue(revoked.isCancelled)
+        XCTAssertEqual(textView.requestCount, 0)
+    }
+
+    func testReturningToOriginalCaretDoesNotReviveItem() async throws {
+        let textView = STTextView(frame: .zero)
+        let (coordinator, item) = try await languageSuggestion(in: textView)
+        textView.textDelegate = coordinator
+        textView.textSelection = NSRange(location: 2, length: 0)
+        textView.textSelection = NSRange(location: 5, length: 0)
+        coordinator.textView(textView, insertCompletionItem: item)
+        XCTAssertEqual(Self.text(in: textView), "```sw")
+        XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
     }
 
     func testCoordinatorReturnsMDXComponentItemsInTagContext() async {
@@ -332,6 +381,7 @@ extension CompletionSupportTests {
 @MainActor
 private final class CompletionProbeTextView: STTextView {
     let requestedCompletion = XCTestExpectation(description: "The editor requested completions")
+    var requestCount = 0
     var showingSuggestions = false
 
     override var isCompletionActive: Bool {
@@ -339,6 +389,12 @@ private final class CompletionProbeTextView: STTextView {
     }
 
     override func complete(_: Any?) {
+        requestCount += 1
         requestedCompletion.fulfill()
+    }
+
+    override func cancelComplete(_ sender: Any?) {
+        showingSuggestions = false
+        super.cancelComplete(sender)
     }
 }

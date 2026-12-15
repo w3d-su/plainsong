@@ -540,19 +540,25 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 
 Ranking preserves prefix over fuzzy matches, recent-item boosts, natural label order
 and source order for ties. Retain at most 50 ranked results. Compute asynchronously.
-Only accept a suggestion for its originating text view, selection and current request
-outside marked text. Invalidate requests on edits, source replacement and document
-or binding changes. Writer authorization still applies at insertion.
+Continue filtering while a request is queued, computing or visible. Invalidate the
+previous items as soon as an edit starts. Keep the window open for the new results
+and close it when none match. Cancel queued and running work when the selection
+leaves the request, composition starts, the source or binding changes, the user
+dismisses the list or the view is dismantled. Returning to the old caret cannot
+revive an item. Reuse the installed source snapshot while its revision and native
+buffer are synchronized. Writer authorization still applies at insertion.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
 and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
 siblings, no digest); a typing pause recomputes only heading anchors and MDX component
 names, and `completionWorkspace` republishes only when its value changes literally.
-The document scan skips closed leading frontmatter and fenced examples. It counts
-CRLF as one line break. ATX heading suggestions reserve earlier anchors in document
+The document scan skips closed leading frontmatter and fenced examples, including
+an opening fence after a leading BOM. It counts CRLF as one line break and offers
+no completions between its two units. ATX heading suggestions reserve earlier anchors in document
 order, including generated suffixes and literal titles such as `title-1`. For plain
 text, match the preview's contextual lowercase and whitespace rules and distinguish
-composed and decomposed spellings. The preview derives the final IDs from rendered
+composed and decomposed spellings. Replace NUL with U+FFFD before lowercasing.
+The preview derives the final IDs from rendered
 heading text. Completion uses the source title, so inline markup can still change
 the rendered slug.
 
