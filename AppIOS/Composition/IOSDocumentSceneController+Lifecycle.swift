@@ -45,14 +45,16 @@ extension IOSDocumentSceneController {
                 publish()
                 return false
             }
-            do { try await Task.sleep(nanoseconds: 10_000_000) } catch {
+            do { try await Task.sleep(nanoseconds: 10_000_000) }
+            catch {
                 isShuttingDown = false
                 updateEditorAccess()
                 return false
             }
         }
         _ = await documents.flushForBackground()
-        do { try await closeCurrent() } catch {
+        do { try await closeCurrent() }
+        catch {
             isShuttingDown = false
             updateEditorAccess()
             return false
