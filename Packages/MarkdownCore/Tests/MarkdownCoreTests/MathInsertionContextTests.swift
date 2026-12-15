@@ -213,6 +213,22 @@ extension MathInsertionContextTests {
         )
     }
 
+    func testDollarBlockRequiresOnlyWhitespaceAroundMarker() {
+        for line in [String(repeating: "abc", count: 4096) + "$$", "$$ text", "字$$"] {
+            assertMathEdit(
+                .insertInlineMath,
+                from: line + "\n<caret>body",
+                to: line + "\n$[[x]]$body"
+            )
+        }
+        assertMathEdit(
+            .insertInlineMath,
+            from: "\u{3000}$$\t\nx<caret>\n$$\u{A0}",
+            to: "\u{3000}$$\t\n[[x]]\n$$\u{A0}",
+            expectSelectionOnly: true
+        )
+    }
+
     func testDollarBlockWithCRLFSelectsInner() {
         assertMathEdit(
             .insertDisplayMath,

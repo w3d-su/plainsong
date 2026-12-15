@@ -107,13 +107,27 @@ enum MathInsertionContext {
             if symbol == dollar {
                 guard run.count == 2, indent.count < 4 || indent.prefix(4).contains(where: { units[$0] != 32 })
                 else { return false }
-                return string(in: range, units: units, text: text).trimmingCharacters(in: .whitespaces) == "$$"
+                var needsUnicodeCheck = false
+                for index in range where !run.contains(index) {
+                    let unit = units[index]
+                    if unit == 32 || unit == 9 { continue }
+                    if unit < 0x80 { return false }
+                    needsUnicodeCheck = true
+                }
+                return !needsUnicodeCheck ||
+                    string(in: range, units: units, text: text).trimmingCharacters(in: .whitespaces) == "$$"
             }
             return run.count >= 3 && indent.count <= 3 && indent.allSatisfy { units[$0] == 32 }
         }
 
         var remainder: Range<Int> {
             run.upperBound ..< range.upperBound
+        }
+
+        func isFormula(in units: MarkdownFenceScanUnits, text: String) -> Bool {
+            if symbol == dollar { return true }
+            let info = string(in: remainder, units: units, text: text).trimmingCharacters(in: .whitespaces)
+            return info.split(whereSeparator: { $0 == " " || $0 == "\t" }).first?.lowercased() == "math"
         }
     }
 
@@ -157,10 +171,8 @@ enum MathInsertionContext {
             } else {
                 if line.symbol == backtick,
                    units.firstIndex(of: 0x60, from: line.run.upperBound, before: lineEnd) != lineEnd { continue }
-                let info = string(in: line.remainder, units: units, text: text).trimmingCharacters(in: .whitespaces)
-                let word = info.split(whereSeparator: { $0 == " " || $0 == "\t" }).first
                 openRegion = OpenRegion(marker: line.symbol, length: line.run.count,
-                                        isFormula: line.symbol == dollar || word?.lowercased() == "math",
+                                        isFormula: line.isFormula(in: units, text: text),
                                         start: line.range.lowerBound, innerStart: cursor)
             }
         }
