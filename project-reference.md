@@ -483,7 +483,10 @@ replacement local to EditorKit.
   language). When no alternatives remain (e.g. `swift`), the list closes and the first
   Enter closes a new fence. With the list open, Enter accepts the selected row. The first row keeps the
   typed identifier, including its case. Use ↓ to choose another language, then Enter.
-  A second Enter closes a new fence. Inside an open block or on the opening line of an
+  A second Enter closes a new fence. Language completion and Enter ignore one leading
+  document BOM before a fence. The BOM stays in the file and contributes no indentation.
+  A fence example inside a closed frontmatter block offers no language suggestions.
+  Inside an open block or on the opening line of an
   existing closed block, Enter inserts an ordinary newline. A later unclosed block has
   no effect. A fence-like line four or more columns deeper than the opener, such as
   indented code below a new root-level fence, is that block's content and never its

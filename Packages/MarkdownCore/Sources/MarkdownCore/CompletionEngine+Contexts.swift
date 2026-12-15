@@ -45,9 +45,12 @@ struct CompletionContext {
         }
 
         let content = content(of: prefix)
-        if let query = fenceInfo(in: content),
-           MarkdownFenceScanner
-               .openFence(in: text, before: cursor - prefix.utf16.count, indentation: .anyWhitespace) == nil
+        let fenceContent = CodeFenceEditing.prefixAfterDocumentBOM(prefix, endingAt: cursor)
+            .map { Self.content(of: $0) } ?? content
+        if let query = fenceInfo(in: fenceContent),
+           MarkdownFenceScanner.canStartFence(
+               in: text, lineStart: cursor - prefix.utf16.count, indentation: .anyWhitespace
+           )
         {
             return context(.language, replacing: query)
         }

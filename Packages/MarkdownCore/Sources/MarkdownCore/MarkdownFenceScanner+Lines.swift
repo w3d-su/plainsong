@@ -257,13 +257,14 @@ struct MarkdownFenceLineScan {
     /// is a fence line.
     private mutating func readFenceLine() -> FenceLine? {
         let count = units.count
-        guard let runStart = fenceRunStart(at: position) else {
+        let indentationStart = position == 0 ? units.byteOrderMarkLength : position
+        guard let runStart = fenceRunStart(at: indentationStart) else {
             position = units.fullLineEnd(terminatorAt: nextTerminator(from: position))
             return nil
         }
 
         let marker = units[runStart]
-        let indent = indentColumns(from: position, to: runStart)
+        let indent = indentColumns(from: indentationStart, to: runStart)
         var index = runStart
         while index < count, units[index] == marker {
             index += 1

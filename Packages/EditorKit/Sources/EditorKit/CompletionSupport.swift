@@ -148,6 +148,9 @@ enum EditorCompletionSupport {
             location -= 1
         }
 
+        if location == 0, cursor > 0, storage.character(at: 0) == 0xFEFF {
+            location += 1
+        }
         return storage.substring(with: NSRange(location: location, length: cursor - location))
     }
 

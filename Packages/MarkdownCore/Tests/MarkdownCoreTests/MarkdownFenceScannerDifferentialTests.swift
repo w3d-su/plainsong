@@ -246,7 +246,9 @@ struct ReferenceFenceModel {
         var open: MarkdownFence?
 
         mutating func consume(_ line: Line, indentation: MarkdownFenceScanner.Indentation) -> Bool {
-            guard let fence = ReferenceFenceModel.fenceLine(line.scalars, indentation: indentation) else {
+            let prefixLength = line.start == 0 && line.scalars.first == "\u{FEFF}" ? 1 : 0
+            let content = Array(line.scalars.dropFirst(prefixLength))
+            guard let fence = ReferenceFenceModel.fenceLine(content, indentation: indentation) else {
                 return false
             }
             let marker: MarkdownFence.Marker = fence.marker == "`" ? .backtick : .tilde

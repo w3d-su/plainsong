@@ -62,6 +62,10 @@ extension MarkdownFenceScannerOpeningFenceTests {
 
     static let cases: [Case] = [
         Case("bare fence at the end", "‸```", true),
+        Case("BOM before a bare fence", "‸\u{FEFF}```", true),
+        Case("second BOM is content", "‸\u{FEFF}\u{FEFF}```", false),
+        Case("BOM does not indent the opener", "‸\u{FEFF}```sw\r\n    ```", indentation: .anyWhitespace, true),
+        Case("three spaces can close after BOM", "‸\u{FEFF}```sw\r\n   ```", indentation: .anyWhitespace, false),
         Case("labelled fence at the end", "‸```swift", true),
         Case("labelled fence before an empty last line", "intro\n‸```swift\n", true),
         Case("opening line of a closed block", "‸```swift\nlet a = 1\n```", false),
