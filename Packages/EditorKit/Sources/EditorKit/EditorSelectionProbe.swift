@@ -139,6 +139,25 @@ public enum EditorSelectionProbe {
         return editorTextView(focusedIn: window)
     }
 
+    /// Preview may use the native stack only when this editor published the current revision.
+    /// A whole-source assignment can leave an older, unrelated undo action on the view.
+    public static func previewUndoTarget(
+        in window: NSWindow,
+        installations: Set<EditorDocumentBindingInstallation>
+    ) -> NSResponder? {
+        guard let editor = EditorReplaceCommandDispatcher.installedEditor(in: window),
+              editor.isEditable, !editor.hasMarkedText(),
+              let coordinator = editor.textDelegate as? MarkdownTextViewCoordinator,
+              coordinator.isPreparedDocumentInstalled, coordinator.canProveCurrentInstalledSource(),
+              let installation = coordinator.currentDocumentBindingInstallation,
+              installations.contains(installation),
+              let edit = coordinator.lastNativeEdit,
+              edit.binding == installation.bindingID,
+              edit.revision == coordinator.currentInstalledSourceSnapshot?.revision
+        else { return nil }
+        return editor
+    }
+
     /// Window-scoped counterpart of `keyWindowEditorTextView()`.
     public static func editorTextView(focusedIn window: NSWindow) -> NSView? {
         guard let first = window.firstResponder else {

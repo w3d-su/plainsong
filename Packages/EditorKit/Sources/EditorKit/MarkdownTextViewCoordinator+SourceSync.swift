@@ -188,6 +188,11 @@ extension MarkdownTextViewCoordinator {
     ) -> Bool {
         switch publicationResult {
         case let .accepted(snapshot, sourceWasReconciled):
+            if let binding = installedDocument.installedBindingID, !sourceWasReconciled {
+                lastNativeEdit = (binding, snapshot.revision)
+            } else {
+                lastNativeEdit = nil
+            }
             if sourceWasReconciled,
                !nativeSourceStringMatches(nativeText, snapshot.source)
             {
