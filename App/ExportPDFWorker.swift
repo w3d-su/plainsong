@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 import os
 import PreviewKit
 
@@ -15,11 +16,21 @@ final class ExportPDFWorker: Sendable {
         process.isRunning
     }
 
-    func capture(_ request: ExportPDFRequest) async throws -> ExportPDFArtifact {
+    func capture(_ change: DocumentTextChange, workspaceRootURL: URL?,
+                 theme: String, lineBreaks: PreviewLineBreaks) async throws -> ExportPDFArtifact
+    {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async { [self] in
+                    let location = PreviewController.exportAssetContext(
+                        fileURL: change.fileURL,
+                        workspaceRootURL: workspaceRootURL
+                    )
+                    let request = ExportPDFRequest(
+                        text: change.text, version: change.version, fileKind: change.fileKind, fileURL: change.fileURL,
+                        assets: location, theme: theme, lineBreaks: lineBreaks
+                    )
                     let result = Result { try run(request) }
                     if let reason = stopReason.withLock({ $0 }) {
                         continuation.resume(throwing: reason)
@@ -70,7 +81,7 @@ final class ExportPDFWorker: Sendable {
         }
         if let reason = stopReason.withLock({ $0 }) { throw reason }
         try channel.send(request)
-        let artifact = try receive(on: channel, access: request.assetAccess)
+        let artifact = try receive(on: channel, access: request.assets.makeExportAccess())
         process.waitUntilExit()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
             throw CocoaError(.fileReadCorruptFile)
@@ -85,8 +96,8 @@ final class ExportPDFWorker: Sendable {
             if let reason = stopReason.withLock({ $0 }) { throw reason }
             switch try channel.receive(ExportPDFMessage.self) {
             case let .asset(url):
-                let bytes = try? access.map { try PreviewController.exportAssetBytes(at: url, within: $0) }
-                try channel.send(ExportPDFAsset(data: bytes))
+                let asset = try? access.map { try PreviewController.exportAsset(at: url, within: $0) }
+                try channel.send(ExportPDFAsset(url: asset?.url, data: asset?.data))
             case let .renderFailed(reason):
                 throw ExportHTMLStopReason.renderFailed(reason: reason)
             case let .captureFailed(error):

@@ -192,12 +192,10 @@ extension AppState {
             } else {
                 let worker = ExportPDFWorker()
                 exportHTMLOperations.pdfWorker = worker
-                let change = snapshot.textChange
-                document = try await worker.capture(ExportPDFRequest(
-                    text: change.text, version: change.version, fileKind: change.fileKind,
-                    fileURL: change.fileURL, workspaceRootURL: snapshot.workspaceRootURL,
+                document = try await worker.capture(
+                    snapshot.textChange, workspaceRootURL: snapshot.workspaceRootURL,
                     theme: snapshot.theme.rawValue, lineBreaks: snapshot.lineBreaks
-                ))
+                )
             }
         } catch {
             return exportPDFCaptureFailure(error, for: snapshot)

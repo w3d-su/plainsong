@@ -5,31 +5,34 @@ import PreviewKitContracts
 /// allowed root the `asset://` handler may serve and the workspace-relative base
 /// directory relative image URLs resolve against. Moved out of PreviewController.swift
 /// to keep it under the file-length budget.
-extension PreviewController {
-    public nonisolated static func exportAssetAccess(
-        fileURL: URL?, workspaceRootURL: URL?
-    ) -> PreviewAssetAccessContext? {
-        guard let root = assetContext(fileURL: fileURL, workspaceRootURL: workspaceRootURL).allowedRoot else {
-            return nil
-        }
-        return PreviewAssetAccessContext(
-            allowedRoot: root, rootToken: UUID(), grantIdentity: UUID(), accessGeneration: 1
-        )
-    }
-
-    public nonisolated static func exportAssetBytes(at url: URL,
-                                                    within access: PreviewAssetAccessContext) throws -> Data
+public extension PreviewController {
+    nonisolated static func exportAsset(at url: URL,
+                                        within access: PreviewAssetAccessContext) throws
+        -> (url: URL, data: Data)
     {
         guard url.isFileURL else { throw PreviewAssetReadFailure.outsideRoot }
         let file = try AssetContainment.fileURL(url, isContainedIn: access.allowedRoot)
+        guard AssetURLPolicy.isSVG(file) == AssetURLPolicy.isSVG(url) else {
+            throw AssetURLPolicyError.kindChangedDuringRead
+        }
         if AssetURLPolicy.isSVG(file) {
-            return try DirectPreviewAssetReader.svgBytes(
+            let data = try DirectPreviewAssetReader.svgBytes(
                 at: file, maximumByteCount: Int(AssetURLPolicy.maximumPreviewByteCount(for: file))
             )
+            return (file, data)
         }
-        return try AssetURLPolicy.loadAsset(at: file).data
+        return try (file, AssetURLPolicy.loadAsset(at: file).data)
     }
 
+    nonisolated static func exportAssetContext(fileURL: URL?, workspaceRootURL: URL?) -> PreviewAssetContext {
+        let location = assetContext(fileURL: fileURL, workspaceRootURL: workspaceRootURL)
+        return PreviewAssetContext(
+            allowedRoot: location.allowedRoot?.resolvingSymlinksInPath(), baseDir: location.baseDir
+        )
+    }
+}
+
+extension PreviewController {
     nonisolated static func assetContext(fileURL: URL?, workspaceRootURL: URL?) -> PreviewAssetContext {
         guard let fileURL = fileURL?.standardizedFileURL else {
             return PreviewAssetContext(allowedRoot: workspaceRootURL?.standardizedFileURL, baseDir: nil)
@@ -69,9 +72,16 @@ extension PreviewController {
     }
 }
 
-struct PreviewAssetContext: Equatable {
+public struct PreviewAssetContext: Codable, Equatable, Sendable {
     let allowedRoot: URL?
     let baseDir: String?
+
+    public func makeExportAccess() -> PreviewAssetAccessContext? {
+        guard let allowedRoot else { return nil }
+        return PreviewAssetAccessContext(
+            allowedRoot: allowedRoot, rootToken: UUID(), grantIdentity: UUID(), accessGeneration: 1
+        )
+    }
 }
 
 private extension URL {

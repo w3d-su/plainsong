@@ -48,6 +48,24 @@ extension PreviewController {
         _ change: DocumentTextChange,
         assetAccess: PreviewAssetAccessContext?
     ) async -> PreviewExportRenderResult {
+        await renderForExport(
+            change, assetAccess: assetAccess,
+            assetContext: Self.grantedAssetContext(fileURL: change.fileURL, access: assetAccess)
+        )
+    }
+
+    public func renderForExport(
+        _ change: DocumentTextChange,
+        assetContext: PreviewAssetContext
+    ) async -> PreviewExportRenderResult {
+        await renderForExport(change, assetAccess: assetContext.makeExportAccess(), assetContext: assetContext)
+    }
+
+    private func renderForExport(
+        _ change: DocumentTextChange,
+        assetAccess: PreviewAssetAccessContext?,
+        assetContext: PreviewAssetContext
+    ) async -> PreviewExportRenderResult {
         guard !Task.isCancelled else {
             return .failed(reason: "cancelled", renderID: -1)
         }
@@ -64,7 +82,7 @@ extension PreviewController {
             change,
             session: nil,
             identity: nil,
-            assetContext: Self.grantedAssetContext(fileURL: change.fileURL, access: assetAccess),
+            assetContext: assetContext,
             assetRootID: installation.token
         )
         return await awaitExportRender(renderID)

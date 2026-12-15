@@ -7,13 +7,9 @@ struct ExportPDFRequest: Codable, Sendable {
     let version: Int
     let fileKind: FileKind
     let fileURL: URL?
-    let workspaceRootURL: URL?
+    let assets: PreviewAssetContext
     let theme: String
     let lineBreaks: PreviewLineBreaks
-
-    var assetAccess: PreviewAssetAccessContext? {
-        PreviewController.exportAssetAccess(fileURL: fileURL, workspaceRootURL: workspaceRootURL)
-    }
 }
 
 struct ExportPDFArtifact: Sendable {
@@ -31,6 +27,7 @@ enum ExportPDFMessage: Codable, Sendable {
 }
 
 struct ExportPDFAsset: Codable, Sendable {
+    let url: URL?
     let data: Data?
 }
 

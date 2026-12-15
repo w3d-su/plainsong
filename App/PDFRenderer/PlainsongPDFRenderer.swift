@@ -14,12 +14,13 @@ private actor PDFChannel: PreviewAssetReading {
         try Task.checkCancellation()
         guard !finished else { throw CancellationError() }
         try transport.send(ExportPDFMessage.asset(request.resolvedURL))
-        guard let bytes = try transport.receive(ExportPDFAsset.self).data else {
+        let asset = try transport.receive(ExportPDFAsset.self)
+        guard let url = asset.url, let bytes = asset.data else {
             throw PreviewAssetReadFailure.unavailable
         }
         guard bytes.count <= request.maximumByteCount else { throw PreviewAssetReadFailure.tooLarge }
         return PreviewAssetReadResult(
-            requestID: request.requestID, coordinatedURL: request.resolvedURL, bytes: bytes, access: request.access
+            requestID: request.requestID, coordinatedURL: url, bytes: bytes, access: request.access
         )
     }
 
@@ -65,7 +66,7 @@ private enum PlainsongPDFRenderer {
         let change = DocumentTextChange(
             text: request.text, version: request.version, fileKind: request.fileKind, fileURL: request.fileURL
         )
-        let render = await controller.renderForExport(change, assetAccess: request.assetAccess)
+        let render = await controller.renderForExport(change, assetContext: request.assets)
         switch render {
         case let .failed(reason, _):
             try await channel.finish(.renderFailed(reason))

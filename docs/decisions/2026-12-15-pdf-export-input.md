@@ -10,8 +10,10 @@ The only environment variable supplied by the app is its temporary directory.
 With an empty environment the WebKit content rule store failed to initialize.
 HTML and Print retain their existing controller lifetimes.
 
-The app sends a frozen source revision, file kind and URL, workspace root,
-resolved theme and line-break preference over anonymous pipes. The app keeps
+The app sends a frozen source revision, file kind and URL, canonical asset root,
+relative document directory, resolved theme and line-break preference over
+anonymous pipes. The app resolves the root and relative path together while
+it holds the directory grant. The app keeps
 the panel URL, overwrite identity, document session and workspace access.
 The renderer uses the existing PreviewKit factory, blocked network rules and
 nonpersistent data store, waits for the exact render and the matching HTML
@@ -22,7 +24,8 @@ existing notices.
 Local images can depend on a workspace grant held by the app. The renderer
 uses PreviewKit's injected reader for both scheme loads and export resolution.
 The app derives the root from its own snapshot, checks containment again and
-serves only bounded image reads on a background queue. No bookmarks or
+serves only bounded image reads on a background queue. It returns the resolved
+URL with each read so validation uses the actual image type. No bookmarks or
 temporary source documents cross the process boundary. PreviewKit still
 checks the returned asset and enforces its export budgets.
 

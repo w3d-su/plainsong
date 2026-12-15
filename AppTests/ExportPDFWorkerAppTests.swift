@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 import PDFKit
 @testable import Plainsong
 import PreviewKit
@@ -104,19 +105,38 @@ final class ExportPDFWorkerAppTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), original)
     }
 
+    func testNestedDocumentUsesItsOwnBaseDirectoryAndRejectsAnEscapingLink() async throws {
+        let source = "# Nested\n\n![inside](pixel.png)\n\n![escape](outside.png)\n"
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(name: "assets/article.md", text: source)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let outside = fixture.root.deletingLastPathComponent().appendingPathComponent("\(UUID()).png")
+        try FileManager.default.copyItem(at: fixture.root.appendingPathComponent("assets/pixel.png"), to: outside)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createSymbolicLink(
+            at: fixture.root.appendingPathComponent("assets/outside.png"), withDestinationURL: outside
+        )
+        let destination = fixture.exportsDirectory.appendingPathComponent("nested.pdf")
+        let recorder = fixture.record(returning: [destination])
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+        guard case .exported(_, 1, []) = recorder.results.first?.result else {
+            return XCTFail("Expected only the contained image, got \(recorder.results)")
+        }
+        XCTAssertTrue(try XCTUnwrap(PDFDocument(url: destination)?.string).contains("Nested"))
+    }
+
     func testHostRejectsOutsideAndSymlinkedAssets() throws {
         let fixture = try ExportHTMLCommandAppTests().makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let image = fixture.root.appendingPathComponent("assets/pixel.png")
         let link = fixture.exportsDirectory.appendingPathComponent("link.png")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: image)
-        let access = try XCTUnwrap(PreviewController.exportAssetAccess(
+        let access = try XCTUnwrap(PreviewController.exportAssetContext(
             fileURL: fixture.exportsDirectory.appendingPathComponent("document.md"), workspaceRootURL: nil
-        ))
-        XCTAssertThrowsError(try PreviewController.exportAssetBytes(at: image, within: access))
-        XCTAssertThrowsError(try PreviewController.exportAssetBytes(at: link, within: access))
+        ).makeExportAccess())
+        XCTAssertThrowsError(try PreviewController.exportAsset(at: image, within: access))
+        XCTAssertThrowsError(try PreviewController.exportAsset(at: link, within: access))
         let remote = try XCTUnwrap(URL(string: "https://example.invalid/remote.png"))
-        XCTAssertThrowsError(try PreviewController.exportAssetBytes(at: remote, within: access))
+        XCTAssertThrowsError(try PreviewController.exportAsset(at: remote, within: access))
     }
 
     func testIncompleteFrameCannotBecomeAnArtifact() throws {
@@ -129,12 +149,9 @@ final class ExportPDFWorkerAppTests: XCTestCase {
 
     func testDeadlineStopsTheProcessAndReportsTimeout() async throws {
         let worker = ExportPDFWorker(timeout: .milliseconds(1))
-        let request = ExportPDFRequest(
-            text: "# Deadline", version: 1, fileKind: .markdown, fileURL: nil, workspaceRootURL: nil,
-            theme: "light", lineBreaks: .standard
-        )
+        let request = DocumentTextChange(text: "# Deadline", version: 1, fileKind: .markdown, fileURL: nil)
         do {
-            _ = try await worker.capture(request)
+            _ = try await worker.capture(request, workspaceRootURL: nil, theme: "light", lineBreaks: .standard)
             XCTFail("The deadline expired before WebKit could produce an artifact")
         } catch {
             XCTAssertEqual(error as? ExportHTMLStopReason, .renderFailed(reason: "timeout"))
