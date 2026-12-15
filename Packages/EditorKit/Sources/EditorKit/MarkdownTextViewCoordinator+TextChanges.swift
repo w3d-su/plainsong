@@ -4,7 +4,9 @@ import STTextView
 
 extension MarkdownTextViewCoordinator {
     func textViewWillChangeText(_ notification: Notification) {
-        cancelCompletionRequest()
+        if completionAfterEdit == nil || isUpdating || completionAfterEdit !== notification.object as? STTextView {
+            cancelCompletionRequest()
+        }
         guard !isUpdating else {
             return
         }
@@ -30,6 +32,9 @@ extension MarkdownTextViewCoordinator {
         }
         reportVisibleRangeIfNeeded(in: textView)
         schedulePendingNavigationAfterInput(in: textView)
+        if completionAfterEdit === textView, !editingBehaviorGuard.isApplying {
+            requestCompletion(afterApplyingChangeIn: textView)
+        }
     }
 
     func textView(
@@ -71,7 +76,8 @@ extension MarkdownTextViewCoordinator {
         let shouldTriggerCompletion = replacementString.map {
             if let request = completionRequest, request.selection == selection,
                $0.count == 1, !$0.contains(where: \.isWhitespace), request.matches(textView),
-               completionTask?.isCancelled == false || textView.isCompletionActive { return true }
+               completionTriggerTask?.isCancelled == false || completionTask?.isCancelled == false ||
+               textView.isCompletionActive { return true }
             return EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,
                 emojiShortcodePrefixBeforeChange: EditorCompletionSupport.emojiShortcodePrefixBeforeSelection(
@@ -133,16 +139,19 @@ extension MarkdownTextViewCoordinator {
             isUserEditing = true
         }
 
+        if triggerCompletion, !isUpdating {
+            invalidateCompletionItems()
+            completionAfterEdit = textView
+        }
         let shouldAllowNativeInput = applyPreflightedEditingBehavior(
             proposedBehavior,
             to: textView
         )
 
-        if triggerCompletion {
-            requestCompletion(afterApplyingChangeIn: textView)
-        }
-
         if !shouldAllowNativeInput {
+            if completionAfterEdit === textView {
+                requestCompletion(afterApplyingChangeIn: textView)
+            }
             (textView as? MarkdownSTTextView)?
                 .discardUnconfirmedMarkedTextReplacementRange()
         }
@@ -170,9 +179,11 @@ extension MarkdownTextViewCoordinator {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard !isUpdating, let textView = notification.object as? STTextView else {
-            return
+        guard let textView = notification.object as? STTextView else { return }
+        if completionRequest?.matches(textView) == false {
+            cancelCompletionRequest()
         }
+        guard !isUpdating else { return }
 
         if syncTextFromTextViewIfNeeded(textView) {
             isUserEditing = true

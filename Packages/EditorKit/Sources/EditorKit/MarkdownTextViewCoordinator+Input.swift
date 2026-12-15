@@ -26,11 +26,28 @@ extension MarkdownTextViewCoordinator {
     }
 
     func cancelCompletionRequest() {
-        guard let request = completionRequest else { return }
+        guard completionRequest != nil || completionAfterEdit != nil else { return }
+        let view = completionRequest?.textView ?? completionAfterEdit
+        invalidateCompletionItems()
+        view?.cancelComplete(nil)
+    }
+
+    func invalidateCompletionItems() {
+        completionAfterEdit = nil
+        completionTriggerTask?.cancel()
+        completionTriggerTask = nil
         completionRequest = nil
         completionTask?.cancel()
         completionTask = nil
-        request.textView?.cancelComplete(nil)
+    }
+
+    func completionSource(in textView: STTextView) -> String {
+        if textView.textDelegate === self, canProveCurrentInstalledSource(),
+           let snapshot = currentInstalledSourceSnapshot
+        {
+            return snapshot.source
+        }
+        return MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
     }
 
     func performCommand(_ command: MarkdownEditCommand, in textView: STTextView) {
@@ -81,10 +98,10 @@ extension MarkdownTextViewCoordinator {
             cancelCompletionRequest()
             return nil
         }
-        completionTask?.cancel()
+        invalidateCompletionItems()
         let request = EditorCompletionRequest(in: textView)
         completionRequest = request
-        let text = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
+        let text = completionSource(in: textView)
         let cursor = request.selection.location
         var workspace = completionWorkspace
         workspace.recentlyUsedCompletionIDs = recentCompletionIDs
@@ -141,9 +158,16 @@ extension MarkdownTextViewCoordinator {
     }
 
     func requestCompletion(afterApplyingChangeIn textView: STTextView) {
-        Task { @MainActor [weak textView] in
+        invalidateCompletionItems()
+        let request = EditorCompletionRequest(in: textView)
+        completionRequest = request
+        completionTriggerTask = Task { @MainActor [weak self, weak textView] in
             await Task.yield()
-            guard let textView, !textView.hasMarkedText() else { return }
+            guard !Task.isCancelled, let self, completionRequest === request else { return }
+            guard let textView, request.matches(textView) else {
+                cancelCompletionRequest()
+                return
+            }
             textView.complete(nil)
         }
     }

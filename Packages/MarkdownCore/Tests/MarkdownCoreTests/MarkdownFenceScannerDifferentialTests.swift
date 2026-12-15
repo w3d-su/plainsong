@@ -189,10 +189,8 @@ struct ReferenceFenceModel {
         self.lines = lines
         utf16Length = units.count
 
-        // A leading U+FEFF is skipped before the opener only.
-        let opener = lines.first.map { $0.scalars.first == "\u{FEFF}" ? Array($0.scalars.dropFirst()) : $0.scalars }
         var frontmatterLineCount = 0
-        if let opener, let marker = Self.frontmatterMarker(opener) {
+        if let opener = lines.first, let marker = Self.frontmatterMarker(opener.scalars) {
             for (offset, line) in lines.enumerated().dropFirst() where Self.frontmatterMarker(line.scalars) == marker {
                 frontmatterLineCount = offset + 1
                 break
@@ -246,9 +244,7 @@ struct ReferenceFenceModel {
         var open: MarkdownFence?
 
         mutating func consume(_ line: Line, indentation: MarkdownFenceScanner.Indentation) -> Bool {
-            let prefixLength = line.start == 0 && line.scalars.first == "\u{FEFF}" ? 1 : 0
-            let content = Array(line.scalars.dropFirst(prefixLength))
-            guard let fence = ReferenceFenceModel.fenceLine(content, indentation: indentation) else {
+            guard let fence = ReferenceFenceModel.fenceLine(line.scalars, indentation: indentation) else {
                 return false
             }
             let marker: MarkdownFence.Marker = fence.marker == "`" ? .backtick : .tilde
@@ -267,7 +263,8 @@ struct ReferenceFenceModel {
     }
 
     static func line(_ units: [UInt16], _ start: Int, _ contentEnd: Int, _ fullEnd: Int) -> Line {
-        let content = String(decoding: units[start ..< contentEnd], as: UTF16.self)
+        let contentStart = start == 0 && units.first == 0xFEFF ? 1 : start
+        let content = String(decoding: units[contentStart ..< contentEnd], as: UTF16.self)
         return Line(start: start, fullEnd: fullEnd, scalars: Array(content.unicodeScalars))
     }
 

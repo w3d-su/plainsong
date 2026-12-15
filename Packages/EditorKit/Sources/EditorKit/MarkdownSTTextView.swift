@@ -69,6 +69,7 @@ final class MarkdownSTTextView: STTextView {
     override static func scrollableTextView(frame: NSRect = .zero) -> NSScrollView {
         let scrollView = EditorScrollView(frame: frame)
         let textView = MarkdownSTTextView()
+        textView.shouldDimissCompletionOnSelectionChange = false
         scrollView.clipsToBounds = true
         scrollView.wantsLayer = true
         scrollView.hasVerticalScroller = true
@@ -132,6 +133,11 @@ final class MarkdownSTTextView: STTextView {
         }
 
         super.keyDown(with: event)
+    }
+
+    override func cancelComplete(_ sender: Any?) {
+        (textDelegate as? MarkdownTextViewCoordinator)?.invalidateCompletionItems()
+        super.cancelComplete(sender)
     }
 
     /// Escape closes the find bar when nothing more local owns it.

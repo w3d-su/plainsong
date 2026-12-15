@@ -44,6 +44,30 @@ final class CompletionScalingTests: XCTestCase {
         XCTAssertEqual(MDXImportParser.componentNames(in: text), ["Real"])
     }
 
+    func testLeadingBOMDoesNotExposeFencedExamples() {
+        for marker in ["```", "~~~"] {
+            let source = "\u{FEFF}   \(marker)js\r\nimport Fake from 'x'\r\n# Fake\r\n\(marker)\r\n" +
+                "import Real from 'y'\r\n# Real"
+            let document = CompletionDocument(text: source, fileKind: .mdx)
+            XCTAssertEqual(document.componentNames, ["Real"])
+            XCTAssertEqual(document.headingAnchors, ["#real"])
+            XCTAssertEqual(MarkdownFenceScanner.openFence(in: source, before: 12)?.openingLineStart, 0)
+        }
+    }
+
+    func testHeadingNULPreservesFollowingTextAndContextualLowercase() {
+        let text = "# A\0B\n# ab\n# ΟΣ\0Α\n# ΟΣ\u{FFFD}Α"
+        XCTAssertEqual(CompletionDocument(text: text, fileKind: .markdown).headingAnchors,
+                       ["#ab", "#ab-1", "#οςα", "#οςα-1"])
+    }
+
+    func testCursorCannotSplitCRLF() {
+        let text = "🙂\r\n#"
+        XCTAssertTrue(complete(text, cursor: 3, workspace: .empty).isEmpty)
+        XCTAssertFalse(complete(text, cursor: 4, workspace: .empty).isEmpty)
+        XCTAssertFalse(complete("🙂\r", cursor: 3, workspace: .empty).isEmpty)
+    }
+
     func testComponentQueryReplacesOnlyTypedUTF16Units() {
         let text = "import Panel from 'ui'\r\n🙂 <Pa"
         let result = complete(text, workspace: CompletionWorkspace(currentFilePath: "a.mdx", componentNames: ["Panel"]))

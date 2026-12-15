@@ -28,7 +28,7 @@ final class TypedFenceCompletionTests: XCTestCase {
         }
     }
 
-    func testTypingEachInfoCharacterRequestsCompletionAfterTheDocumentBOM() async {
+    func testRapidTypingAfterTheDocumentBOMOnlyOpensTheLatestRequest() async throws {
         let view = CompletionProbeTextView(frame: .zero)
         let opener = "\u{FEFF}  ```"
         view.text = opener
@@ -39,17 +39,21 @@ final class TypedFenceCompletionTests: XCTestCase {
         )
         view.textDelegate = coordinator
         let language = "Swift"
-        view.requestedCompletion.expectedFulfillmentCount = language.count
+        var pending: Task<Void, Never>?
         for key in language {
             view.insertText(String(key), replacementRange: .notFound)
+            if let pending {
+                XCTAssertTrue(pending.isCancelled)
+            }
+            pending = try XCTUnwrap(coordinator.completionTriggerTask)
         }
-        let result = await XCTWaiter.fulfillment(of: [view.requestedCompletion], timeout: 2)
-        XCTAssertEqual(result, .completed)
+        await pending?.value
+        XCTAssertEqual(view.requestCount, 1)
         XCTAssertEqual(view.text, opener + language)
     }
 
     func testReturnKeepsSwAfterCancellingAndReopeningAtTheSameCaret() async throws {
-        let (view, coordinator) = fenceForManualCompletion("sw")
+        let (view, coordinator) = typeFence("sw")
         let first = try await suggestions(in: view, coordinator: coordinator)
         let stale = try XCTUnwrap(first.last)
         XCTAssertEqual(stale.id, "language:swift")
@@ -83,11 +87,13 @@ final class TypedFenceCompletionTests: XCTestCase {
         XCTAssertEqual(coordinator.recentCompletionIDs, ["language:ts", "language:swift"])
     }
 
-    func testExactSwiftDismissesPrefixSuggestionsAndFirstReturnClosesTheFence() async throws {
-        let (view, coordinator) = fenceForManualCompletion("Sw")
+    func testTypingSwiftDismissesPrefixSuggestionsAndFirstReturnClosesTheFence() async throws {
+        let (view, coordinator) = typeFence("Sw")
         let rows = try await suggestions(in: view, coordinator: coordinator)
         XCTAssertEqual(rows.map(\.id), ["language:Sw", "language:swift"])
-        view.insertText("ift", replacementRange: .notFound)
+        for key in "ift" {
+            view.insertText(String(key), replacementRange: .notFound)
+        }
         let exact = try await suggestions(in: view, coordinator: coordinator)
         XCTAssertTrue(exact.isEmpty)
         XCTAssertNil(coordinator.completionRequest)
@@ -96,7 +102,7 @@ final class TypedFenceCompletionTests: XCTestCase {
         XCTAssertEqual(coordinator.recentCompletionIDs, ["language:ts", "language:swift"])
     }
 
-    private func fenceForManualCompletion(_ language: String) -> (MarkdownSTTextView, MarkdownTextViewCoordinator) {
+    private func typeFence(_ language: String) -> (MarkdownSTTextView, MarkdownTextViewCoordinator) {
         let view = MarkdownSTTextView(frame: .zero)
         view.text = prefix + suffix
         view.textSelection = NSRange(location: prefix.utf16.count, length: 0)
@@ -106,10 +112,9 @@ final class TypedFenceCompletionTests: XCTestCase {
         )
         coordinator.recentCompletionIDs = ["language:ts", "language:swift"]
         view.textDelegate = coordinator
-        for key in "```" {
+        for key in "```" + language {
             view.insertText(String(key), replacementRange: .notFound)
         }
-        view.insertText(language, replacementRange: .notFound)
         return (view, coordinator)
     }
 

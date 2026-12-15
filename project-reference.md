@@ -585,11 +585,16 @@ identifier appears once at the top with its original case, ahead of recent match
 Accepting that row dismisses the request without editing or updating recent items.
 An unmatched identifier or a sole case-insensitive exact match closes the list.
 Compute asynchronously and show at most 50 rows including the typed identifier.
-A single non-whitespace character typed at the same caret refreshes a pending
-request or a visible list. A dismissed list alone does not trigger a refresh.
-Only accept a suggestion for its originating text view, selection and current request
-outside marked text. Invalidate requests on edits, source replacement and document
-or binding changes. Writer authorization still applies at insertion.
+A single non-whitespace character typed at the same caret refreshes a queued
+or running request or a visible list. A dismissed list alone does not trigger a
+refresh. Invalidate previous items as soon as an edit starts. Keep the window
+open for the new results and close it when none match. Cancel queued and running
+work when the selection leaves the request, composition starts, the source or
+binding changes, the user dismisses the list or the view is dismantled.
+Returning to the old caret cannot revive an item. Reuse the installed source
+snapshot while its revision and native buffer are synchronized. Only accept a
+suggestion for its originating text view, selection and current request outside
+marked text. Writer authorization still applies at insertion.
 
 Row labels keep their normal colors on the selected row: STTextView fills that row white in
 the light appearance and translucent in the dark one, so AppKit's emphasized (white) label
@@ -599,11 +604,13 @@ Workspace paths and sibling frontmatter keys are read once per installed workspa
 and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
 siblings, no digest); a typing pause recomputes only heading anchors and MDX component
 names, and `completionWorkspace` republishes only when its value changes literally.
-The document scan skips closed leading frontmatter and fenced examples. It counts
-CRLF as one line break. ATX heading suggestions reserve earlier anchors in document
+The document scan skips closed leading frontmatter and fenced examples, including
+an opening fence after a leading BOM. It counts CRLF as one line break and offers
+no completions between its two units. ATX heading suggestions reserve earlier anchors in document
 order, including generated suffixes and literal titles such as `title-1`. For plain
 text, match the preview's contextual lowercase and whitespace rules and distinguish
-composed and decomposed spellings. The preview derives the final IDs from rendered
+composed and decomposed spellings. Replace NUL with U+FFFD before lowercasing.
+The preview derives the final IDs from rendered
 heading text. Completion uses the source title, so inline markup can still change
 the rendered slug.
 
