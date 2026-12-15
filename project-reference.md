@@ -740,6 +740,14 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Swift→JS | `exportHTML` | `{exportID, renderID, phase, documentTitle, resourceOutcomes}`; `phase` is `discovery` or `finalization`. PreviewKit—not JS—supplies typed embed/omit outcomes in the finalization round; a repeated accepted image names its first outcome through `dataURIFrom` instead of repeating the data URI (protocol v8). |
 | JS→Swift | `exportHTMLResult` | `{exportID, renderID, state}` where `state.kind` is `resourcesNeeded`, `ready(html)`, or `failed`. `ready` is the shared export-ready barrier and is illegal for MDX stale/error DOM, before finalization, or before fonts/images settle. |
 
+For `checkboxToggled`, Swift counts lines the way the Markdown parser does. Only
+LF, CR and CRLF end a line. U+2028, U+2029, U+0085, vertical tab and form feed
+remain inside the line. On Mac and iOS, a task may follow several list and quote
+markers on one line (`1. > - [ ] task`). Only the task state changes. Text after
+the task, including more brackets, stays untouched. An initial BOM is ignored.
+An unchecked space or tab and a checked `x` or `X` keep their spelling until
+the state changes.
+
 ### 7.4 Build
 
 `make preview-bundle`: `npm ci && node build.mjs` → `App/Resources/preview/`. esbuild emits two
