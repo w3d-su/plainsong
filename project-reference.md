@@ -794,7 +794,9 @@ remain inside the line. On Mac and iOS, a task may follow several list and quote
 markers on one line (`1. > - [ ] task`). Only the task state changes. Text after
 the task, including more brackets, stays untouched. An initial BOM is ignored.
 An unchecked space or tab and a checked `x` or `X` keep their spelling until
-the state changes.
+the state changes. On both platforms, the preview sends the requested state
+but cancels the browser's default toggle. The checkmark changes when the
+updated source renders, so a refused edit leaves the displayed state intact.
 
 ### 7.4 Build
 
