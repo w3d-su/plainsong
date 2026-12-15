@@ -625,6 +625,13 @@ names, and `completionWorkspace` republishes only when its value changes literal
 
 ### 7.1 Web view setup
 
+- In macOS split view, Undo and Redo from the focused preview use the same native
+  history and Edit menu validation as Source, without moving focus. Only the editor
+  that published the current document revision in that window is eligible. A
+  whole-source write does not register an undo step. Switching document bindings
+  or installing different source from outside the editor discards stale undo and
+  redo ranges. Keep Mine with unchanged source preserves history. Formatting and
+  Find remain focus-specific.
 - One `WKWebView` per editor pane loads the bundled `index.html` once and
   stays alive (re-render via JS, never reload the page per keystroke). Only the editor
   view's `@StateObject` state owns its `PreviewController`: closures stored on the

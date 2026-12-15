@@ -18,6 +18,7 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     }
 
     var isUpdating = false
+    var lastNativeEdit: (binding: EditorDocumentBindingID, revision: Int)?
     var isUserEditing = false
     var lastAppliedHighlightRevision: Int?
     /// Reconciliation-only restart; ordinary accepted edits keep their existing route.
