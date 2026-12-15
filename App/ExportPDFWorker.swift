@@ -64,7 +64,8 @@ final class ExportPDFWorker: Sendable {
             throw CocoaError(.fileWriteUnknown)
         }
         process.executableURL = executable
-        process.environment = ["TMPDIR": NSTemporaryDirectory()]
+        let home = NSHomeDirectory()
+        process.environment = ["HOME": home, "CFFIXED_USER_HOME": home, "TMPDIR": NSTemporaryDirectory()]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

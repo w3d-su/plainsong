@@ -6,8 +6,8 @@ On macOS, File → Export as PDF starts a one-use renderer after the save sheet
 returns and the app inspects the destination. The renderer is an executable in
 the app's `Contents/MacOS` directory. It inherits the app sandbox. It has no
 login item, listening port, persistent process or separate update channel.
-The only environment variable supplied by the app is its temporary directory.
-With an empty environment the WebKit content rule store failed to initialize.
+The app supplies only its sandbox home and temporary directory in the helper
+environment. With no home path, WebKit could not open its content rule store.
 HTML and Print retain their existing controller lifetimes.
 
 The app sends a frozen source revision, file kind and URL, canonical asset root,
