@@ -28,7 +28,8 @@ def extract(log, host):
                 require(line.count(marker) == 1, f"Joined records in {log}")
                 data = line.partition(marker)[2]
                 records.append(("paced " if marker == "REVIEW384 " else "") + data)
-    require(records and records[0] == f"host {host.resolve()}", f"Wrong test host in {log}")
+    require(records and records[0].startswith("host /")
+            and Path(records[0].removeprefix("host ")).resolve() == host.resolve(), f"Wrong test host in {log}")
     return records
 
 

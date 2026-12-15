@@ -151,6 +151,13 @@ class ReplayChecks(unittest.TestCase):
                     f"{case} passed (1 second).\nExecuted 1 test, with 0 failures\n** TEST EXECUTE SUCCEEDED **")
             log.write_text(text)
             self.assertEqual(analyze.extract(log, host), [f"host {host}", "paced return insert 2"])
+            alias = Path(folder) / "alias"
+            alias.symlink_to(Path(folder).resolve(), target_is_directory=True)
+            aliased_host = alias / "main" / analyze.HOST
+            log.write_text(text.replace(str(host), str(aliased_host)))
+            self.assertEqual(analyze.extract(log, host)[0], f"host {aliased_host}")
+            with self.assertRaises(ValueError):
+                analyze.extract(log, Path(folder) / "editor" / analyze.HOST)
             with self.assertRaises(ValueError):
                 analyze.extract(log, host.parent)
             log.write_text(text.replace("passed", "skipped"))
