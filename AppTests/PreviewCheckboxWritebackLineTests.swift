@@ -36,6 +36,12 @@ final class PreviewCheckboxWritebackLineTests: XCTestCase {
         )
     }
 
+    func testRedundantClicksPreserveTaskSpelling() {
+        XCTAssertEqual(writeback("- - [X] done", line: 1, checked: true), "- - [X] done")
+        XCTAssertEqual(writeback("> - [\t] open", line: 1, checked: false), "> - [\t] open")
+        XCTAssertEqual(writeback("> - [\t] open", line: 1, checked: true), "> - [x] open")
+    }
+
     func testWritebackLeavesLinesWithoutATaskMarkerAlone() {
         for text in ["> quoted [ ] text", "plain [ ] text", "> - plain item"] {
             XCTAssertEqual(writeback(text, line: 1, checked: true), text)

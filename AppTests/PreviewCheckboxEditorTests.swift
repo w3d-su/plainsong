@@ -26,6 +26,17 @@ final class PreviewCheckboxEditorTests: XCTestCase {
         try assertNativeToggle(source, line: 2, checked: true, expected: "- [ ] one\n- [x] two", caret: 14)
     }
 
+    func testNestedTaskUndoRestoresTheOriginalTabWithoutChangingItsNeighbor() throws {
+        let prefix = "- [ ] 🌿\u{2028}- [ ] embedded\r\n  1. > - ["
+        try assertNativeToggle(
+            prefix + "\t] task [ ] later",
+            line: 2,
+            checked: true,
+            expected: prefix + "x] task [ ] later",
+            caret: prefix.utf16.count + 1
+        )
+    }
+
     func testQuotedTaskPreservesCRLFAndRestoresUppercaseStateOnUndo() throws {
         let prefix = "前言😀\r\n> > 1. ["
         try assertNativeToggle(

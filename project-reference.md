@@ -785,10 +785,13 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 
 For `checkboxToggled`, Swift counts lines the way the Markdown parser does. Only
 LF, CR and CRLF end a line. U+2028, U+2029, U+0085, vertical tab and form feed
-remain inside the line. A task inside a block quote (`> - [ ] task`) writes back
-like any other task. `MarkdownEditing.previewCheckboxStateRange` locates the state
-character in the full source. A missing marker or an unchanged state leaves the
-source and Undo history untouched. Both `[X]` and `[x]` mean checked.
+remain inside the line. On Mac and iOS, a task may follow several list and quote
+markers on one line (`1. > - [ ] task`). Only the task state changes. Text after
+the task, including more brackets, stays untouched. An initial BOM is ignored.
+An unchecked space or tab and a checked `x` or `X` keep their spelling until
+the state changes. `MarkdownEditing.previewCheckboxStateRange` locates the state
+character in the full source. A missing marker or an unchanged state leaves
+the source and Undo history untouched.
 
 ### 7.4 Build
 
