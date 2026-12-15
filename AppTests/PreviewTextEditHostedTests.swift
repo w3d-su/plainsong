@@ -7,8 +7,8 @@ import WebKit
 import XCTest
 
 /// Text edits planned in the preview, in the production `WorkspaceWindow`
-/// (`docs/preview-text-editing-design.md` §2.7, gates PT2 and PT3). No page sends the
-/// message yet, so the tests hand it to the controller as the bridge would.
+/// (`docs/preview-text-editing-design.md` §2.7, gates PT2, PT3 and PT5). The tests hand
+/// the message to the controller as the bridge would, so the page's timing plays no part.
 @MainActor
 extension EditorFindHostedGateTests {
     /// Ten keystrokes planned on one render are one step of the editor's undo stack, and
@@ -48,6 +48,65 @@ extension EditorFindHostedGateTests {
         )))
         XCTAssertEqual(session.text, source)
         XCTAssertFalse(editor.undoManager?.canUndo == true)
+    }
+
+    /// Undo asked for while the preview has the focus reaches the editor's stack
+    /// (gate PT5), through the responder chain the Edit menu uses.
+    func testUndoAndRedoFromTheFocusedPreviewUndoSourceEdits() async throws {
+        let hosted = try await makePreviewTextEditHost()
+        let (controller, session) = (hosted.controller, hosted.session)
+        let source = session.text
+        let insertion = (source as NSString).range(of: "Hello").upperBound
+        controller.setTextEditingEnabled(true)
+        XCTAssertTrue(hosted.window.makeFirstResponder(controller.webView))
+
+        let base = try await settledRender(of: controller, session: session)
+        for (index, character) in ["a", "b"].enumerated() {
+            controller.receive(.textEdited(TextEditedPayload(
+                renderID: base.renderID, version: base.version, sequence: index + 1,
+                offset: insertion + index, length: 0, replacement: character, expected: ""
+            )))
+        }
+        XCTAssertEqual(session.text, "# Title\n\nHelloab\n")
+
+        // The Edit menu's items, as the focused preview validates them: the editor's stack.
+        let editorUndo = try XCTUnwrap(hosted.editor.undoManager)
+        let host = try XCTUnwrap(controller.webView.superview as? PreviewWebHostView)
+        let undoItem = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        XCTAssertTrue(host.validateUserInterfaceItem(undoItem))
+        XCTAssertEqual(undoItem.title, editorUndo.undoMenuItemTitle)
+        XCTAssertFalse(host.validateUserInterfaceItem(redoItem))
+
+        XCTAssertEqual(hosted.window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil), true)
+        XCTAssertEqual(session.text, source, "The typed run is undone as one step")
+        XCTAssertTrue(host.validateUserInterfaceItem(redoItem))
+        XCTAssertEqual(redoItem.title, editorUndo.redoMenuItemTitle)
+        XCTAssertEqual(hosted.window.firstResponder?.tryToPerform(Selector(("redo:")), with: nil), true)
+        XCTAssertEqual(session.text, "# Title\n\nHelloab\n")
+        XCTAssertTrue(hosted.window.firstResponder === controller.webView)
+    }
+
+    /// An edit typed in the editor is undone from the focused preview too: both panes' edits
+    /// are steps of one stack (gate PT5, "from either pane").
+    func testAnEditTypedInTheEditorIsUndoneFromTheFocusedPreview() async throws {
+        let hosted = try await makePreviewTextEditHost()
+        let (controller, session) = (hosted.controller, hosted.session)
+        let source = session.text
+        let insertion = (source as NSString).range(of: "Hello").upperBound
+        controller.setTextEditingEnabled(true)
+
+        XCTAssertTrue(hosted.window.makeFirstResponder(hosted.editor))
+        let editor = try XCTUnwrap(hosted.editor as? NSTextInputClient)
+        editor.insertText("!", replacementRange: NSRange(location: insertion, length: 0))
+        try await waitUntil("the editor's edit reaches the session") {
+            session.text == "# Title\n\nHello!\n"
+        }
+
+        XCTAssertTrue(hosted.window.makeFirstResponder(controller.webView))
+        XCTAssertEqual(hosted.window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil), true)
+        try await waitUntil("the undo reaches the session") { session.text == source }
+        XCTAssertTrue(hosted.window.firstResponder === controller.webView)
     }
 
     /// The range must hold what the preview expects, and an edit planned on one document
