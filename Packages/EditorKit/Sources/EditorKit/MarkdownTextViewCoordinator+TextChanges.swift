@@ -4,6 +4,7 @@ import STTextView
 
 extension MarkdownTextViewCoordinator {
     func textViewWillChangeText(_ notification: Notification) {
+        cancelCompletionRequest()
         guard !isUpdating else {
             return
         }
@@ -69,7 +70,9 @@ extension MarkdownTextViewCoordinator {
             textView.capturePotentialMarkedTextReplacementRange(selection)
         }
         let shouldTriggerCompletion = replacementString.map {
-            EditorCompletionSupport.shouldTriggerCompletion(
+            if completionRequest != nil, $0.count == 1, !$0.contains(where: \.isWhitespace),
+               textView.isCompletionActive { return true }
+            return EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,
                 emojiShortcodePrefixBeforeChange: EditorCompletionSupport.emojiShortcodePrefixBeforeSelection(
                     in: textView,

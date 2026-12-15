@@ -3,13 +3,32 @@ import MarkdownCore
 import STTextView
 
 @MainActor
-final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
-    let id: String
-    let completion: Completion
+final class EditorCompletionRequest {
+    weak var textView: STTextView?
+    let selection: NSRange
 
-    init(completion: Completion) {
-        id = completion.id
+    init(in textView: STTextView) {
+        self.textView = textView
+        selection = textView.selectedRange()
+    }
+
+    func matches(_ view: STTextView) -> Bool {
+        textView === view && selection == view.selectedRange() && !view.hasMarkedText()
+    }
+}
+
+@MainActor
+final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
+    var id: String {
+        completion.id
+    }
+
+    let completion: Completion
+    let request: EditorCompletionRequest
+
+    init(completion: Completion, request: EditorCompletionRequest) {
         self.completion = completion
+        self.request = request
     }
 
     var view: NSView {
@@ -127,12 +146,11 @@ enum EditorCompletionSupport {
         existing: [String],
         limit: Int = recentCompletionLimit
     ) -> [String] {
+        guard limit > 0 else { return [] }
         var updated = [completionID]
-        for id in existing where id != completionID {
-            updated.append(id)
-            if updated.count == limit {
-                break
-            }
+        for id in existing {
+            if updated.count == limit { break }
+            if !updated.contains(id) { updated.append(id) }
         }
         return updated
     }

@@ -1,82 +1,79 @@
 import Foundation
 
-struct ScoredCompletion {
-    let completion: Completion
-    let score: Int
-    let order: Int
-}
+struct CompletionRanking {
+    private static let limit = 50
+    private let query: String
+    private let range: NSRange
+    private var boosts: [String: Int] = [:]
+    private var best: [(score: Int, completion: Completion)] = []
 
-extension CompletionEngine {
-    func ranked(
-        _ candidates: [RankedCompletion],
-        query: String,
-        workspace: CompletionWorkspace
-    ) -> [Completion] {
-        let normalizedQuery = normalized(query)
-        var recentIDRanks: [String: Int] = [:]
-        for (idRank, id) in workspace.recentlyUsedCompletionIDs.enumerated() where recentIDRanks[id] == nil {
-            recentIDRanks[id] = idRank
+    init(context: CompletionContext, recentIDs: [String]) {
+        query = Self.normalized(context.query)
+        range = context.replacementRange
+        for (rank, id) in recentIDs.prefix(250).enumerated() where boosts[id] == nil {
+            boosts[id] = 250 - rank
+        }
+    }
+
+    var results: [Completion] {
+        Task.isCancelled ? [] : best.map(\.completion)
+    }
+
+    mutating func add(_ values: [String], kind: Completion.Kind, dotSlash: Bool = false) {
+        for (index, value) in values.enumerated() {
+            if index.isMultiple(of: 64), Task.isCancelled { return }
+            offer(value) { range in
+                let label = dotSlash ? "./" + value : value
+                let insertion = kind == .frontmatterKey ? value + ": " : label
+                return Completion(id: dotSlash ? "\(kind.rawValue):\(value)" : nil, label: label,
+                                  insertText: insertion, kind: kind, replacementRange: range)
+            }
+        }
+    }
+
+    mutating func offer(_ value: String, makeCompletion: (NSRange) -> Completion) {
+        var score = 0
+        if !query.isEmpty {
+            let match = Self.normalized(value)
+            let prefix = match.hasPrefix(query)
+            guard prefix || fuzzyMatches(match) else { return }
+            score = prefix ? 1000 : 0
         }
 
-        let scored = candidates.compactMap { candidate -> ScoredCompletion? in
-            let score: Int
-            if normalizedQuery.isEmpty {
-                score = 1000
+        let completion = makeCompletion(range)
+        score += boosts[completion.id] ?? 0
+        func precedes(_ entry: (score: Int, completion: Completion)) -> Bool {
+            if score != entry.score { return score > entry.score }
+            let label = entry.completion.label
+            return completion.label != label && completion.label.localizedStandardCompare(label) == .orderedAscending
+        }
+
+        if best.count == Self.limit, let last = best.last {
+            guard precedes(last) else { return }
+            best.removeLast()
+        }
+        var lower = 0
+        var upper = best.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if precedes(best[middle]) {
+                upper = middle
             } else {
-                let matchText = normalized(candidate.matchText)
-                if matchText.hasPrefix(normalizedQuery) {
-                    score = 2000
-                } else if fuzzyMatches(query: normalizedQuery, candidate: matchText) {
-                    score = 1000
-                } else {
-                    return nil
-                }
+                lower = middle + 1
             }
-
-            let recentBoost = recentIDRanks[candidate.completion.id].map { max(0, 250 - $0) } ?? 0
-            return ScoredCompletion(
-                completion: candidate.completion,
-                score: score + recentBoost,
-                order: candidate.order
-            )
         }
-
-        return scored.sorted { lhs, rhs in
-            if lhs.score != rhs.score {
-                return lhs.score > rhs.score
-            }
-            if lhs.completion.label != rhs.completion.label {
-                return lhs.completion.label.localizedStandardCompare(rhs.completion.label) == .orderedAscending
-            }
-            return lhs.order < rhs.order
-        }
-        .prefix(50)
-        .map(\.completion)
+        best.insert((score, completion), at: lower)
     }
 
-    func unique(_ values: [String]) -> [String] {
-        var seen: Set<String> = []
-        var result: [String] = []
-        for value in values where !seen.contains(value) {
-            seen.insert(value)
-            result.append(value)
-        }
-        return result
+    private static func normalized(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    func normalized(_ string: String) -> String {
-        string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    func fuzzyMatches(query: String, candidate: String) -> Bool {
-        guard !query.isEmpty else { return true }
-
-        var candidateIndex = candidate.startIndex
+    private func fuzzyMatches(_ candidate: String) -> Bool {
+        var remaining = candidate[...]
         for character in query {
-            guard let match = candidate[candidateIndex...].firstIndex(of: character) else {
-                return false
-            }
-            candidateIndex = candidate.index(after: match)
+            guard let match = remaining.firstIndex(of: character) else { return false }
+            remaining = remaining[match...].dropFirst()
         }
         return true
     }

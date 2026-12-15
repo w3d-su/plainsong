@@ -536,15 +536,25 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
 | Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
-| `.mdx` after `<` | `<` | component names found via regex-scan of `import` lines in the current file (Phase 1 scope) |
+| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, excluding type-only imports |
 
-Ranking: prefix match > fuzzy; recently used boosted. Max 50 items. Never block typing —
-compute async, cancel stale requests.
+Ranking preserves prefix over fuzzy matches, recent-item boosts, natural label order
+and source order for ties. Retain at most 50 ranked results. Compute asynchronously.
+Only accept a suggestion for its originating text view, selection and current request
+outside marked text. Invalidate requests on edits, source replacement and document
+or binding changes. Writer authorization still applies at insertion.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
 and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
 siblings, no digest); a typing pause recomputes only heading anchors and MDX component
 names, and `completionWorkspace` republishes only when its value changes literally.
+The document scan skips closed leading frontmatter and fenced examples. It counts
+CRLF as one line break. ATX heading suggestions reserve earlier anchors in document
+order, including generated suffixes and literal titles such as `title-1`. For plain
+text, match the preview's contextual lowercase and whitespace rules and distinguish
+composed and decomposed spellings. The preview derives the final IDs from rendered
+heading text. Completion uses the source title, so inline markup can still change
+the rendered slug.
 
 ---
 
