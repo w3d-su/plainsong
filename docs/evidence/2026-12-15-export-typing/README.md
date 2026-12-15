@@ -114,6 +114,10 @@ The printed evidence directory retains raw logs, admission readings and `manifes
 commits, commands, source and binary hashes, available bytes and tool versions. The runner removes
 its private builds and Xcode result bundles on normal exit or a handled failure. A failed or
 skipped launch stops the series. Keep the logs and report incomplete coverage separately.
+Each `EXPORT_INPUT` or `REVIEW384` record ends with ` END_SAMPLE`. This keeps
+unrelated process diagnostics outside the parsed values even when they share
+a line. The verifier rejects missing terminators and joined records. It resolves
+the logged absolute app path and the expected one before comparing them.
 
 ```sh
 run=/private/tmp/export-typing-REPLACE_WITH_PRINTED_SUFFIX

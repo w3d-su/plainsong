@@ -25,8 +25,10 @@ def extract(log, host):
     for line in text.splitlines():
         for marker in ("EXPORT_INPUT ", "REVIEW384 "):
             if marker in line:
-                require(line.count(marker) == 1, f"Joined records in {log}")
-                data = line.partition(marker)[2]
+                require(line.count("EXPORT_INPUT ") + line.count("REVIEW384 ") == 1
+                        and line.count(" END_SAMPLE") == 1, f"Incomplete or joined records in {log}")
+                data, ending, _ = line.partition(marker)[2].partition(" END_SAMPLE")
+                require(ending, f"Missing record terminator in {log}")
                 records.append(("paced " if marker == "REVIEW384 " else "") + data)
     require(records and records[0].startswith("host /")
             and Path(records[0].removeprefix("host ")).resolve() == host.resolve(), f"Wrong test host in {log}")

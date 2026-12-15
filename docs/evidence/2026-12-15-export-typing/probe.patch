@@ -48,7 +48,7 @@
 -                    print("REVIEW384 \(scenario) \(action) \(index) \(update) \(display) \(handler) \(handlerCPU) \(cpu) \(updates) \(work(initial, handled)) \(work(handled, finished))")
 +                    print("REVIEW384 \(scenario) \(action) \(index) \(update) \(display) \(handler) " +
 +                        "\(handlerCPU) \(cpu) \(updates) \(work(initial, handled)) " +
-+                        "\(work(handled, finished))")
++                        "\(work(handled, finished)) END_SAMPLE")
                  }
 --- a/PerformanceTests/AppBackedEditorPerformanceTests+ExportInput.swift
 +++ b/PerformanceTests/AppBackedEditorPerformanceTests+ExportInput.swift
@@ -56,12 +56,15 @@
          }
 +        XCTAssertEqual(Self.exportTypingConfiguration, "Release")
 +        let full = ProcessInfo.processInfo.environment["PLAINSONG_FULL_PDF"] == "1"
-+        print("EXPORT_INPUT host \(Bundle.main.bundleURL.resolvingSymlinksInPath().path)")
-+        print("EXPORT_INPUT run \(Self.exportTypingConfiguration) \(Self.oneMinuteLoad())")
++        print("EXPORT_INPUT host \(Bundle.main.bundleURL.resolvingSymlinksInPath().path) END_SAMPLE")
++        print("EXPORT_INPUT run \(Self.exportTypingConfiguration) \(Self.oneMinuteLoad()) END_SAMPLE")
 +        try await measurePacedReturn()
          let source = try Self.fixtureText("Fixtures/large-1mb.md")
          let paragraph = "An ordinary paragraph with enough words to fill a line.\n"
-@@ -32,5 +37,6 @@
+@@ -30,7 +35,8 @@
+         editor.window.displayIfNeeded()
+-        print("EXPORT_INPUT load \(Self.oneMinuteLoad()) \(source.utf8.count) \(english.utf8.count)")
++        print("EXPORT_INPUT load \(Self.oneMinuteLoad()) \(source.utf8.count) \(english.utf8.count) END_SAMPLE")
          try await typeReturnPairs(in: editing, label: "idle", start: .now, offset: offset)
 +        XCTAssertTrue(editing.session.text.utf8.elementsEqual(english.utf8))
          let end = try XCTUnwrap(source.range(of: "## Section 00161"))
@@ -70,8 +73,10 @@
 +        for product in [ExportCommandProduct.pdf, .html] {
 +            let document = product == .html || full ? source : String(source[..<end.lowerBound])
              let exporting = try await makeAppFixture(
-@@ -45,12 +51,10 @@
-             print("EXPORT_INPUT source \(label) \(document.utf8.count)")
+@@ -44,13 +50,11 @@
+             let label = product.pathExtension
+-            print("EXPORT_INPUT source \(label) \(document.utf8.count)")
++            print("EXPORT_INPUT source \(label) \(document.utf8.count) END_SAMPLE")
 -            if product == .html {
 -                try await recordExportInputWindow(.html, label: "cold", exporting: exporting)
 -            }
@@ -83,7 +88,7 @@
              XCTAssertTrue(editing.session.text.utf8.elementsEqual(english.utf8))
              XCTAssertTrue(exporting.session.text.utf8.elementsEqual(document.utf8))
          }
-+        print("EXPORT_INPUT complete")
++        print("EXPORT_INPUT complete END_SAMPLE")
      }
 @@ -69,3 +73,6 @@
              let controller = state?.exportHTMLOperations.offscreenController
@@ -109,20 +114,23 @@
 +        XCTAssertEqual(render.version, exporting.session.version)
          let sent = (render.sentUptime - uptime) * 1000
          let rendered = (render.completedUptime - uptime) * 1000
-@@ -98,5 +107,6 @@
+@@ -98,7 +107,8 @@
          try FileManager.default.removeItem(at: destination)
 +        let trace = slices.filter { $0.wallMilliseconds >= 2 && $0.startMilliseconds < finished }
          print("EXPORT_INPUT export \(label) \(inspected) \(sent) \(rendered) \(prepared) \(finished) \(cpu) " +
 -            "\(omissions) \(bytes) \(Self.oneMinuteLoad())")
 -        for slice in slices where slice.wallMilliseconds >= 2 && slice.startMilliseconds < finished {
-+            "\(omissions) \(bytes) \(Self.oneMinuteLoad()) \(admitted) \(trace.count)")
++            "\(omissions) \(bytes) \(Self.oneMinuteLoad()) \(admitted) \(trace.count) END_SAMPLE")
 +        for slice in trace {
              print("EXPORT_INPUT slice \(label) \(slice.startMilliseconds) \(slice.wallMilliseconds) " +
+-                "\(slice.cpuMilliseconds)")
++                "\(slice.cpuMilliseconds) END_SAMPLE")
+         }
 @@ -116,3 +126,6 @@
              let adding = position.isMultiple(of: 2)
 -            if adding, position >= 32, box == nil || box?.finishedAt.map({ $0 < scheduled }) == true { return }
 +            if adding, position >= 32, box == nil || box?.finishedAt.map({ $0 <= scheduled }) == true {
-+                print("EXPORT_INPUT end \(label) \(position)")
++                print("EXPORT_INPUT end \(label) \(position) END_SAMPLE")
 +                return
 +            }
              let event = try XCTUnwrap(NSEvent.keyEvent(
@@ -149,6 +157,6 @@
 +            let beganAt = Self.exportTypingMilliseconds(began - start)
 +            let displayAt = Self.exportTypingMilliseconds(displayed - start)
 +            print("EXPORT_INPUT key \(label) \(position) \(deadline) \(armed) \(beganAt) \(handler) " +
-+                "\(handlerCPU) \(update) \(displayAt) \(cpu)")
++                "\(handlerCPU) \(update) \(displayAt) \(cpu) END_SAMPLE")
              XCTAssertEqual(view.selectedRange(), NSRange(location: offset + (adding ? 1 : 0), length: 0))
              XCTAssertEqual(app.session.version, version + position + 1)

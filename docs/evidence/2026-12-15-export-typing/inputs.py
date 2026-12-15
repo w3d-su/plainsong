@@ -34,8 +34,8 @@ PACED = "PerformanceTests/ReviewTyping.swift"
 SCHEDULED = "PerformanceTests/AppBackedEditorPerformanceTests+ExportInput.swift"
 PROBES = {
     SUPPORT: "3864d24f3cc6b37fc7ef8dad6b5d29710939e6c102bc5f364fad85a76c586dd1",
-    PACED: "1504bea91a62a3948a5390fbd7d2bae596ad92aba440ddc3c60aee90279aaa8c",
-    SCHEDULED: "24b0376bb45a7f29c28cd8955e3895e1656a8a007f628df11753f6895df6e9c4",
+    PACED: "392f62a0ea05595ab078451145df71ae22fa7a995425fd8c754ea63c5621f14c",
+    SCHEDULED: "f2aee26d1848329e5b62d9701c427ce0208cc54af59688e4d125d5051eda405a",
 }
 PAIR = "main combined combined main combined main main combined".split()
 FOUR = ("main editor combined export editor export main combined "

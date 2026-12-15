@@ -147,7 +147,8 @@ class ReplayChecks(unittest.TestCase):
             log = Path(folder) / "test.log"
             host = Path(folder).resolve() / "main" / analyze.HOST
             case = f"Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests {analyze.METHOD}]'"
-            text = (f"{case} started.\ninterop: EXPORT_INPUT host {host}\nREVIEW384 return insert 2\n"
+            text = (f"{case} started.\ninterop: EXPORT_INPUT host {host} END_SAMPLE\n"
+                    "REVIEW384 return insert 2 END_SAMPLEssertions.webkit\n"
                     f"{case} passed (1 second).\nExecuted 1 test, with 0 failures\n** TEST EXECUTE SUCCEEDED **")
             log.write_text(text)
             self.assertEqual(analyze.extract(log, host), [f"host {host}", "paced return insert 2"])
@@ -160,6 +161,10 @@ class ReplayChecks(unittest.TestCase):
                 analyze.extract(log, Path(folder) / "editor" / analyze.HOST)
             with self.assertRaises(ValueError):
                 analyze.extract(log, host.parent)
+            for damaged in ["2", "2 END_SAMPLE EXPORT_INPUT complete END_SAMPLE"]:
+                log.write_text(text.replace("2 END_SAMPLE", damaged))
+                with self.assertRaises(ValueError):
+                    analyze.extract(log, host)
             log.write_text(text.replace("passed", "skipped"))
             with self.assertRaises(ValueError):
                 analyze.extract(log, host)
@@ -177,6 +182,7 @@ class ReplayChecks(unittest.TestCase):
                 record = row.replace("/example/", str(cwd.parent) + "/")
                 lines.append(record.replace("paced ", "REVIEW384 ") if record.startswith("paced ")
                              else "EXPORT_INPUT " + record)
+            lines[1:] = [item + " END_SAMPLE" for item in lines[1:]]
             lines.extend([case + " passed (1 second).", "Executed 1 test, with 0 failures", "** TEST EXECUTE SUCCEEDED **"])
             log.write_text("\n".join(lines))
 
