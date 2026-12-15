@@ -322,6 +322,9 @@ final class PerformanceBudgetTests: XCTestCase {
     }
 
     func testZZZMemoryWithEightWarmSessionsAndTwoLiveWebViewsStaysUnderBudget() async throws {
+        #if PLAINSONG_UPDATE_VALIDATION
+            let updateProbe = try await UpdateValidationProbe.begin()
+        #endif
         let sessions = try Self.makeWarmDocumentSessions()
         XCTAssertEqual(sessions.count, 8)
 
@@ -385,6 +388,11 @@ final class PerformanceBudgetTests: XCTestCase {
 
         let residentMemory = Self.residentMemoryMegabytes()
         let webKitHelperMemory = Self.webKitHelperResidentMemoryMegabytes(excluding: baselineWebKitHelperPIDs)
+        #if PLAINSONG_UPDATE_VALIDATION
+            updateProbe.finish("memory", values: [
+                residentMemory, webKitHelperMemory.megabytes, Double(webKitHelperMemory.processCount),
+            ])
+        #endif
         let totalResidentMemory = residentMemory + webKitHelperMemory.megabytes
         withExtendedLifetime(sessions) {
             withExtendedLifetime(previewSurface) {

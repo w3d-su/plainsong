@@ -1254,6 +1254,10 @@ make format           # swiftformat . && swiftlint --fix
   which adds the new DMG to the published `appcast.xml` and signs it. The feed is
   attached to the draft release. The owner publishes the release and then runs the
   **Publish appcast** workflow, which copies the feed to `gh-pages` and holds no key.
+  The workflow also checks the public HTTPS response against the committed bytes,
+  including on a no-change retry. `python3 Scripts/ci/check_public_appcast.py` runs
+  the read-only remote check. For the isolated hosted recovery and updater probes,
+  see `docs/auto-update-plan.md` §5.1.
   No workflow with a `pull_request` trigger may read that secret. Without it, or
   without a `SUPublicEDKey` in the app, the tag job builds no feed, and fails if the
   build has updates on. The script fails if the new download comes out unsigned (the
