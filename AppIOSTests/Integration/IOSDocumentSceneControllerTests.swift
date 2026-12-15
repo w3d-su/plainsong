@@ -379,6 +379,7 @@ final class IOSDocumentSceneControllerTests: XCTestCase {
     @MainActor
     func testPreviewCheckboxFindsQuotedTaskAfterUnicodeSeparators() async throws {
         let fixture = IOSSceneControllerFixture()
+        fixture.editor.isFocused = true
         let source = "😀\u{2028}a\u{2029}b\u{0085}c\u{000B}d\u{000C}e\r\n> > 1. [X] task\r- [ ] next"
         fixture.store.initialText = source
         try await fixture.controller.openPickedURL(fixture.selectedURL, scope: .singleFile)
@@ -395,6 +396,7 @@ final class IOSDocumentSceneControllerTests: XCTestCase {
     @MainActor
     func testStaleCheckboxRevisionCannotSubmitToTheWriterOrChangeSource() async throws {
         let fixture = IOSSceneControllerFixture()
+        fixture.controller.canClaimPreviewFocus = { true }
         fixture.store.initialText = "- [ ] item\n"
         try await fixture.controller.openPickedURL(fixture.selectedURL, scope: .singleFile)
         let oldRevision = fixture.editor.snapshot.revision
@@ -403,6 +405,7 @@ final class IOSDocumentSceneControllerTests: XCTestCase {
 
         fixture.controller.applyPreviewCheckbox(revision: oldRevision, line: 1, checked: true)
 
+        XCTAssertFalse(fixture.editor.isFocused)
         XCTAssertTrue(fixture.editor.appliedEdits.isEmpty)
         XCTAssertEqual(fixture.editor.binding.session.text, current)
     }
@@ -410,6 +413,7 @@ final class IOSDocumentSceneControllerTests: XCTestCase {
     @MainActor
     func testReadOnlyAndMarkedTextCheckboxRequestsHaveNoWriterOrSelectionEffects() async throws {
         let fixture = IOSSceneControllerFixture()
+        fixture.controller.canClaimPreviewFocus = { true }
         fixture.store.initialText = "- [ ] item\n"
         try await fixture.controller.openPickedURL(fixture.selectedURL, scope: .singleFile)
         let handle = try XCTUnwrap(fixture.controller.handle)
@@ -423,6 +427,7 @@ final class IOSDocumentSceneControllerTests: XCTestCase {
         fixture.editor.hasMarkedText = true
         fixture.controller.applyPreviewCheckbox(revision: revision, line: 1, checked: true)
 
+        XCTAssertFalse(fixture.editor.isFocused)
         XCTAssertTrue(fixture.editor.appliedEdits.isEmpty)
         XCTAssertEqual(fixture.editor.binding.session.text, "- [ ] item\n")
         XCTAssertEqual(fixture.editor.selection, NSRange(location: 6, length: 4))
@@ -432,6 +437,7 @@ final class IOSDocumentSceneControllerTests: XCTestCase {
     @MainActor
     func testCheckboxWriterRefusalDoesNotBypassNativeAuthorityByMutatingTheSession() async throws {
         let fixture = IOSSceneControllerFixture()
+        fixture.editor.isFocused = true
         fixture.store.initialText = "- [ ] item\n"
         try await fixture.controller.openPickedURL(fixture.selectedURL, scope: .singleFile)
         fixture.editor.selection = NSRange(location: 6, length: 4)
