@@ -76,6 +76,12 @@ public struct CompletionEngine: Sendable {
 
     public init() {}
 
+    public static func typingExtendsFenceInfo(linePrefix: @autoclosure () -> String?, typed: String) -> Bool {
+        guard typed.utf16.count == 1, typed != "`", typed != "~", !typed.contains(where: \.isWhitespace),
+              let prefix = linePrefix() else { return false }
+        return CompletionContext.fenceInfo(in: CompletionContext.content(of: prefix)) != nil
+    }
+
     public func complete(
         text: String,
         cursor: Int,

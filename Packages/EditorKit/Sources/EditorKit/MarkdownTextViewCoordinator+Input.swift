@@ -117,6 +117,14 @@ extension MarkdownTextViewCoordinator {
               completionRequest === item.request, item.request.matches(textView),
               !editingBehaviorGuard.isApplying else { return }
         cancelCompletionRequest()
+        if item.completion.kind == .language {
+            let range = item.completion.replacementRange
+            guard textView.selectedRange() == NSRange(location: NSMaxRange(range), length: 0),
+                  let storage = MarkdownTextView.textStorage(of: textView)?.mutableString,
+                  NSMaxRange(range) <= storage.length,
+                  storage.substring(with: range) != item.completion.insertText
+            else { return }
+        }
         guard performPreflightedTextMutation(in: textView, {
             EditorCompletionSupport.insert(
                 item.completion,

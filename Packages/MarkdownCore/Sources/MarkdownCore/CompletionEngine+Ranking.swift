@@ -19,6 +19,14 @@ struct CompletionRanking {
         Task.isCancelled ? [] : best.map(\.completion)
     }
 
+    func languages(keeping identifier: String) -> [Completion] {
+        guard !identifier.isEmpty else { return results }
+        let alternatives = results.filter { $0.label.caseInsensitiveCompare(identifier) != .orderedSame }
+        guard !alternatives.isEmpty else { return [] }
+        let typed = Completion(label: identifier, insertText: identifier, kind: .language, replacementRange: range)
+        return [typed] + alternatives.prefix(Self.limit - 1)
+    }
+
     mutating func add(_ values: [String], kind: Completion.Kind, dotSlash: Bool = false) {
         for (index, value) in values.enumerated() {
             if index.isMultiple(of: 64), Task.isCancelled { return }

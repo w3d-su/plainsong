@@ -107,30 +107,6 @@ extension AppState {
         moveCurrentAutosaveToBackground(for: session)
     }
 
-    func retiredEditorDocumentSession(
-        for canonicalURL: URL
-    ) -> RetiredEditorDocumentSession? {
-        retiredEditorDocumentSessions[canonicalURL]
-    }
-
-    func validateCanonicalSessionOwnership(
-        at canonicalURL: URL,
-        cachedSession: DocumentSession?
-    ) throws {
-        guard let retirement = retiredEditorDocumentSessions[canonicalURL] else { return }
-        if let cachedSession, cachedSession !== retirement.session {
-            assertionFailure("Duplicate active and retired sessions share one physical URL")
-            throw AppStateError.duplicateSessionOwnership(canonicalURL)
-        }
-        if registry.sessions(from: [.windowDocuments]).contains(where: { shown in
-            shown !== retirement.session
-                && sessionStateURL(for: shown).map { exactFileURLSpellingMatches($0, canonicalURL) } == true
-        }) {
-            assertionFailure("Current and retired sessions share one physical URL")
-            throw AppStateError.duplicateSessionOwnership(canonicalURL)
-        }
-    }
-
     func discardRetiredEditorDocumentSession(
         _ session: DocumentSession,
         canonicalURL: URL
@@ -460,21 +436,6 @@ extension AppState {
             urls.insert(stateURL)
         }
         return urls
-    }
-
-    func nodeForCurrentDocument(in tree: WorkspaceFileTree) -> WorkspaceFileNode? {
-        guard let location = retainedManagedSessionLocation(for: shownSession),
-              let authority = workspaceSearchRootAuthority,
-              workspaceInstalledCaptureGeneration == workspaceGeneration,
-              location.rootAuthority == authority
-        else {
-            return nil
-        }
-        return firstNode(
-            in: tree.root,
-            canonicalRelativePath: location.relativePath,
-            rootURL: authority.originalRootURL
-        )
     }
 
     func firstNode(

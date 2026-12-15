@@ -67,10 +67,6 @@ struct EditorFindUIState: Equatable {
         selectAllRequestID &+= 1
     }
 
-    mutating func requestFocusOnly() {
-        focusRequestID &+= 1
-    }
-
     /// Abandon any unapplied focus request without advancing `focusRequestID`
     /// (so workspace-search / other owners keep token independence).
     mutating func supersedePendingFocus() {

@@ -113,6 +113,11 @@ cd preview-src && npm run typecheck
 - **單檔模式與同目錄圖片：** 沙盒只授權存取你開啟的那個檔案，因此旁邊以相對路徑
   引用的 `asset://` 圖片可能無法載入。請將所在資料夾作為工作區開啟，以取得目錄權限。
 - **MDX 元件以佔位卡片呈現**（import 顯示為標籤，JSX 顯示為元件卡片）；元件不會被執行。
+- **`.md` 檔案中的原始 HTML 不會被渲染。** 預覽與 HTML/PDF 匯出會略過寫在 Markdown 裡的
+  HTML：`<kbd>`、`<sub>`、`<br>` 這類行內標籤會消失、只留下其中的文字；`<details>`、
+  `<p align="center">`、`<img width="200">` 這類 HTML 區塊則整段省略（區塊開頭與結尾兩行
+  之間的 Markdown 仍會渲染）。原始檔不會被更動。`.mdx` 檔案中的小寫 HTML 元素會經過
+  sanitizer 後渲染。
 - **匯入的主題只會套用在編輯器。** 主題是一份從 Settings ▸ Editor 匯入的 JSON 色盤（僅接受
   `#RRGGBB` 或 `#RRGGBBAA`；文字、游標與背景必須不透明）。預覽維持內建配色。
   不支援使用者 CSS 與個別字型設定。

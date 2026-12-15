@@ -17,45 +17,68 @@ final class CompletionSupportTests: XCTestCase {
         XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "#",
             emojiShortcodePrefixBeforeChange: immediateTriggerPrefix(),
+            linePrefixBeforeChange: immediateTriggerPrefix(),
             fileKind: .markdown
         ))
         XCTAssertFalse(didEvaluateImmediateTriggerPrefix)
         XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
-            replacementString: "`",
-            emojiShortcodePrefixBeforeChange: nil,
-            fileKind: .markdown
-        ))
-        XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "<",
             emojiShortcodePrefixBeforeChange: nil,
+            linePrefixBeforeChange: nil,
             fileKind: .mdx
         ))
         XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "<",
             emojiShortcodePrefixBeforeChange: nil,
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
+    }
+
+    func testCoordinatorOpensLanguageListOnFirstInfoCharacterNotThirdBacktick() async {
+        for (source, typed, expected) in [
+            ("intro\n``", "`", false),
+            ("intro\n```", "s", true),
+            ("intro\nword", "s", false),
+        ] {
+            let textView = CompletionProbeTextView(frame: .zero)
+            textView.requestedCompletion.isInverted = !expected
+            textView.text = source
+            textView.textSelection = NSRange(location: source.utf16.count, length: 0)
+            let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: textView)
+            _ = coordinator.textView(
+                textView,
+                shouldChangeTextIn: Self.insertionTextRange(in: textView),
+                replacementString: typed
+            )
+            let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: expected ? 2 : 0.1)
+            XCTAssertEqual(result, .completed, source)
+        }
     }
 
     func testEmojiCompletionRequiresColonPlusTwoCharacters() {
         XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: ":",
             emojiShortcodePrefixBeforeChange: nil,
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
         XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "s",
             emojiShortcodePrefixBeforeChange: "",
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
         XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "m",
             emojiShortcodePrefixBeforeChange: "s",
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
         XCTAssertFalse(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "a",
             emojiShortcodePrefixBeforeChange: nil,
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
     }
@@ -71,6 +94,7 @@ final class CompletionSupportTests: XCTestCase {
         XCTAssertTrue(EditorCompletionSupport.shouldTriggerCompletion(
             replacementString: "m",
             emojiShortcodePrefixBeforeChange: emojiPrefix,
+            linePrefixBeforeChange: nil,
             fileKind: .markdown
         ))
     }
@@ -119,6 +143,18 @@ final class CompletionSupportTests: XCTestCase {
         XCTAssertEqual(Self.text(in: textView), "title: body")
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 7, length: 0))
         XCTAssertFalse(editingGuard.isApplying)
+    }
+
+    func testLanguageRowFromBeforeAnotherKeystrokeCannotReplaceTheNewQuery() async throws {
+        let view = MarkdownSTTextView(frame: .zero)
+        view.text = "```s"
+        view.textSelection = NSRange(location: 4, length: 0)
+        let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: view)
+        let row = try await languageRow("swift", in: view, coordinator: coordinator)
+        view.insertText("w", replacementRange: view.selectedRange())
+        coordinator.textView(view, insertCompletionItem: row)
+        XCTAssertEqual(Self.text(in: view), "```sw")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 5, length: 0))
     }
 
     func testRecentCompletionIDsMoveSelectedItemToFrontAndStayBounded() {
@@ -176,8 +212,8 @@ extension CompletionSupportTests {
         XCTAssertEqual(Self.text(in: textView), "```swi")
         XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
 
-        let latest = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
-        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
+        let latest = try await languageRow("swift", in: textView, coordinator: coordinator)
+        coordinator.textView(textView, insertCompletionItem: latest)
         XCTAssertEqual(Self.text(in: textView), "```swift")
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 8, length: 0))
     }
@@ -219,9 +255,10 @@ extension CompletionSupportTests {
         coordinator.assignWholeSource("```js", to: textView)
         coordinator.textView(textView, insertCompletionItem: item)
         XCTAssertEqual(Self.text(in: textView), "```js")
-        let latest = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
+        let latest = try await languageRow("jsx", in: textView, coordinator: coordinator)
         coordinator.revokeInstalledDocumentBinding()
-        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
+        coordinator.textView(textView, insertCompletionItem: latest)
+        XCTAssertEqual(Self.text(in: textView), "```js")
         XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
     }
 
@@ -251,11 +288,11 @@ extension CompletionSupportTests {
         coordinator.textView(textView, insertCompletionItem: item)
         XCTAssertEqual(Self.text(in: textView), "```sw")
         textView.textSelection = NSRange(location: 5, length: 0)
-        let latest = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
+        let latest = try await languageRow("swift", in: textView, coordinator: coordinator)
         coordinator.textView(textView, insertCompletionItem: item)
         XCTAssertEqual(Self.text(in: textView), "```sw")
         XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
-        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
+        coordinator.textView(textView, insertCompletionItem: latest)
         XCTAssertEqual(Self.text(in: textView), "```swift")
         XCTAssertEqual(coordinator.recentCompletionIDs, ["language:swift"])
     }
@@ -266,8 +303,18 @@ extension CompletionSupportTests {
         textView.text = "```sw"
         textView.textSelection = NSRange(location: 5, length: 0)
         let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: textView)
+        return try await (coordinator, languageRow("swift", in: textView, coordinator: coordinator))
+    }
+
+    private func languageRow(
+        _ name: String,
+        in textView: STTextView,
+        coordinator: MarkdownTextViewCoordinator
+    ) async throws
+        -> any STCompletionItem
+    {
         let items = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
-        return try (coordinator, XCTUnwrap(items?.first))
+        return try XCTUnwrap(items?.first { ($0 as? MarkdownCompletionItem)?.id == "language:\(name)" })
     }
 
     func testCoordinatorDoesNotReturnMDXComponentItemsInsideFencedCode() async {
@@ -294,6 +341,7 @@ extension CompletionSupportTests {
         )
 
         XCTAssertNil(items)
+        XCTAssertNil(coordinator.completionRequest)
     }
 
     private static func text(in textView: STTextView) -> String {

@@ -726,23 +726,6 @@ private extension AppState {
         return updated
     }
 
-    func workspaceTrashExpectedRecoveryIsRestored(
-        _ context: WorkspaceTrashRecoveryContext,
-        recoveryLocation: WorkspaceFileSystemLocation
-    ) -> Bool {
-        let recoveryState = workspaceMutationExactExpectationState(
-            at: recoveryLocation,
-            expecting: context.expectation,
-            parentExpectation: nil
-        )
-        return workspaceMutationExactExpectationState(
-            at: context.source,
-            expecting: context.expectation,
-            parentExpectation: context.sourceParentExpectation
-        ) == .expected &&
-            (recoveryState == .missing || recoveryState == .different)
-    }
-
     func workspaceTrashSourceIsSoleExpectedLocationImpl(
         _ context: WorkspaceTrashRecoveryContext
     ) -> Bool {
@@ -827,17 +810,5 @@ private extension AppState {
             return false
         }
         return lhsParent == rhsParent
-    }
-
-    func workspaceTrashRecoveryLocationIsClear(
-        _ context: WorkspaceTrashRecoveryContext
-    ) -> Bool {
-        guard let recoveryLocation = context.recoveryLocation else { return true }
-        let state = workspaceMutationExactExpectationState(
-            at: recoveryLocation,
-            expecting: context.expectation,
-            parentExpectation: nil
-        )
-        return state == .missing || state == .different
     }
 }

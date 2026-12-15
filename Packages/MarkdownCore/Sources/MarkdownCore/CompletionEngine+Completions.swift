@@ -43,6 +43,7 @@ extension CompletionEngine {
             if !image { ranking.add(workspace.currentFileHeadingAnchors, kind: .headingAnchor) }
         case .language:
             ranking.add(Self.languageIDs, kind: .language)
+            return ranking.languages(keeping: context.query)
         case .component:
             ranking.add(unique(workspace.componentNames + MDXImportParser.componentNames(in: text)), kind: .component)
         case .frontmatter:

@@ -10,6 +10,17 @@ struct CompletionContext {
     let query: String
     let replacementRange: NSRange
 
+    static func content(of prefix: String) -> Substring {
+        let indent = MarkdownTextEditingSupport.leadingWhitespaceLength(in: prefix)
+        return prefix[prefix.utf16.index(prefix.startIndex, offsetBy: indent)...]
+    }
+
+    static func fenceInfo(in content: Substring) -> Substring? {
+        guard content.hasPrefix("```") || content.hasPrefix("~~~") else { return nil }
+        let query = content.dropFirst(3)
+        return query.contains(where: \.isWhitespace) ? nil : query
+    }
+
     static func find(in text: String, prefix: String, cursor: Int, workspace: CompletionWorkspace) -> Self? {
         func context(_ source: Source, replacing suffix: Substring, skipping count: Int = 0) -> Self {
             let length = suffix.utf16.count
@@ -33,14 +44,12 @@ struct CompletionContext {
             return context(.emoji, replacing: prefix[colon...], skipping: 1)
         }
 
-        let indent = MarkdownTextEditingSupport.leadingWhitespaceLength(in: prefix)
-        let content = prefix[prefix.utf16.index(prefix.startIndex, offsetBy: indent)...]
-        if content.hasPrefix("```") || content.hasPrefix("~~~"),
-           !content.dropFirst(3).contains(where: \.isWhitespace),
+        let content = content(of: prefix)
+        if let query = fenceInfo(in: content),
            MarkdownFenceScanner
                .openFence(in: text, before: cursor - prefix.utf16.count, indentation: .anyWhitespace) == nil
         {
-            return context(.language, replacing: content.dropFirst(3))
+            return context(.language, replacing: query)
         }
         if content.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }),
            let block = MarkdownFenceScanner.frontmatter(in: text), block.format == .yaml,
