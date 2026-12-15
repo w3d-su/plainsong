@@ -582,6 +582,8 @@ identifier appears once at the top with its original case, ahead of recent match
 Accepting that row dismisses the request without editing or updating recent items.
 An unmatched identifier or a sole case-insensitive exact match closes the list.
 Compute asynchronously and show at most 50 rows including the typed identifier.
+A single non-whitespace character typed at the same caret refreshes a pending
+request or a visible list. A dismissed list alone does not trigger a refresh.
 Only accept a suggestion for its originating text view, selection and current request
 outside marked text. Invalidate requests on edits, source replacement and document
 or binding changes. Writer authorization still applies at insertion.
