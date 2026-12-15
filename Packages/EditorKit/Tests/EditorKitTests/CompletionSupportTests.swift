@@ -46,13 +46,12 @@ final class CompletionSupportTests: XCTestCase {
             textView.text = source
             textView.textSelection = NSRange(location: source.utf16.count, length: 0)
             let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: textView)
-            _ = coordinator.textView(
-                textView,
-                shouldChangeTextIn: Self.insertionTextRange(in: textView),
-                replacementString: typed
-            )
+            textView.textDelegate = coordinator
+            textView.insertText(typed, replacementRange: textView.selectedRange())
+            XCTAssertEqual(Self.text(in: textView), source + typed)
             let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: expected ? 2 : 0.1)
             XCTAssertEqual(result, .completed, source)
+            XCTAssertEqual(coordinator.completionRequest != nil, expected, source)
         }
     }
 
