@@ -48,7 +48,7 @@ extension EditorDocumentBindingLifecycleTests {
             text: Binding(get: { model.sourceA }, set: { model.sourceA = $0 }),
             identity: EditorDocumentIdentity(rawValue: "link"), bindingID: EditorDocumentBindingID(), model: model
         )
-        let fixture = try makeFixture(representable: view, source: model.sourceA)
+        let fixture = try makeFixture(representable: view, source: model.sourceA, window: makeCompletionTestWindow())
         let textView = fixture.textView
         let coordinator = fixture.coordinator
         defer {
@@ -115,11 +115,21 @@ extension EditorDocumentBindingLifecycleTests {
         XCTAssertNil(coordinator.completionRequest)
     }
 
-    private func waitForCompletion(_ condition: () -> Bool) async throws {
+    func waitForCompletion(_ condition: @escaping () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(2)
         while !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertTrue(condition())
     }
+}
+
+@MainActor
+func makeCompletionTestWindow() -> ReplaceDispatchKeyWindow {
+    let window = ReplaceDispatchKeyWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 560, height: 100),
+        styleMask: [.titled, .closable], backing: .buffered, defer: false
+    )
+    window.isDesignatedKey = true
+    return window
 }

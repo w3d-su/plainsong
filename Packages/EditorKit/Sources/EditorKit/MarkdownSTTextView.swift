@@ -8,6 +8,7 @@ final class MarkdownSTTextView: STTextView {
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
+    private var completionWindowObserver: CoordinatorNotificationObserver?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
@@ -138,6 +139,12 @@ final class MarkdownSTTextView: STTextView {
         super.cancelComplete(sender)
     }
 
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { cancelComplete(nil) }
+        return resigned
+    }
+
     /// Escape closes the find bar when nothing more local owns it.
     ///
     /// Order matters and is deliberately conservative. An active IME composition and an open
@@ -192,12 +199,19 @@ final class MarkdownSTTextView: STTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
 
-        if window != nil {
+        if let window {
+            completionWindowObserver = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancelComplete(nil) }
+            })
             windowAttachmentHandler?(self)
             // Leaving the last window removed the selection observer; a custom color
             // set before that would no longer repaint new selections.
             refreshEditorSelectionColor()
         } else {
+            completionWindowObserver = nil
+            cancelComplete(nil)
             removeEditorSelectionColorObserver()
         }
     }

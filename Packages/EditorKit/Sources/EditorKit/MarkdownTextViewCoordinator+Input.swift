@@ -92,15 +92,30 @@ extension MarkdownTextViewCoordinator {
     func textView(
         _ textView: STTextView,
         completionItemsAtLocation _: any NSTextLocation
+    ) -> [any STCompletionItem]? {
+        guard let request = completionRequest, let results = request.pendingPresentation,
+              request.matches(textView) else { return nil }
+        request.pendingPresentation = nil
+        return request.items(for: results)
+    }
+
+    func textView(
+        _ textView: STTextView,
+        completionItemsAtLocation _: any NSTextLocation
     ) async -> [any STCompletionItem]? {
         guard !Task.isCancelled else { return nil }
-        guard !textView.hasMarkedText() else {
+        let request = EditorCompletionRequest(in: textView)
+        guard request.matches(textView) else {
             cancelCompletionRequest()
             return nil
         }
         invalidateCompletionItems()
-        let request = EditorCompletionRequest(in: textView)
         completionRequest = request
+        guard let results = await completions(for: request, in: textView) else { return nil }
+        return request.items(for: results)
+    }
+
+    private func completions(for request: EditorCompletionRequest, in textView: STTextView) async -> [Completion]? {
         let text = completionSource(in: textView)
         let cursor = request.selection.location
         var workspace = completionWorkspace
@@ -118,15 +133,11 @@ extension MarkdownTextViewCoordinator {
 
         guard completionRequest === request else { return nil }
         completionTask = nil
-        guard !task.isCancelled, !Task.isCancelled else {
-            completionRequest = nil
-            return nil
-        }
-        guard request.matches(textView), !completions.isEmpty else {
+        guard !task.isCancelled, !Task.isCancelled, request.matches(textView), !completions.isEmpty else {
             cancelCompletionRequest()
             return nil
         }
-        return completions.map { MarkdownCompletionItem(completion: $0, request: request) }
+        return completions
     }
 
     func textView(_ textView: STTextView, insertCompletionItem item: any STCompletionItem) {
@@ -155,12 +166,18 @@ extension MarkdownTextViewCoordinator {
         completionRequest = request
         completionTriggerTask = Task { @MainActor [weak self, weak textView] in
             await Task.yield()
-            guard !Task.isCancelled, let self, completionRequest === request else { return }
-            guard let textView, request.matches(textView) else {
+            guard let self, completionRequest === request else { return }
+            completionTriggerTask = nil
+            guard !Task.isCancelled, let textView, request.matches(textView) else {
                 cancelCompletionRequest()
                 return
             }
+            guard let results = await completions(for: request, in: textView) else { return }
+            request.pendingPresentation = results
             textView.complete(nil)
+            if completionRequest === request, request.pendingPresentation != nil {
+                cancelCompletionRequest()
+            }
         }
     }
 

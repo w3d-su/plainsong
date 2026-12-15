@@ -4,7 +4,9 @@ import STTextView
 
 extension MarkdownTextViewCoordinator {
     func textViewWillChangeText(_ notification: Notification) {
-        if completionAfterEdit == nil || isUpdating || completionAfterEdit !== notification.object as? STTextView {
+        if completionAfterEdit == nil || isUpdating || completionAfterEdit !== notification.object as? STTextView
+            || completionAfterEdit?.hasMarkedText() == true
+        {
             cancelCompletionRequest()
         }
         guard !isUpdating else {
@@ -75,8 +77,11 @@ extension MarkdownTextViewCoordinator {
             textView.capturePotentialMarkedTextReplacementRange(selection)
         }
         let shouldTriggerCompletion = replacementString.map {
-            if completionRequest?.matches(textView) == true, $0.count == 1, !$0.contains(where: \.isWhitespace),
-               completionTriggerTask != nil || completionTask != nil || textView.isCompletionActive { return true }
+            if let request = completionRequest, request.matches(textView),
+               completionTriggerTask != nil || completionTask != nil || textView.isCompletionActive
+            {
+                return request.continuesFiltering($0, replacing: selection)
+            }
             return EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,
                 emojiShortcodePrefixBeforeChange: EditorCompletionSupport.emojiShortcodePrefixBeforeSelection(
@@ -111,6 +116,7 @@ extension MarkdownTextViewCoordinator {
         _ proposedBehavior: EditingBehaviorProposal, to textView: STTextView, triggerCompletion: Bool
     ) -> Bool {
         if case .selectionOnly = proposedBehavior {
+            cancelCompletionRequest()
             // Skip-over is selection-only. It must not enter the native-source
             // publication state machine or acquire source mutation authority.
             (textView as? MarkdownSTTextView)?
@@ -127,6 +133,7 @@ extension MarkdownTextViewCoordinator {
                 in: textView,
                 allowsPendingStalePublication: true
             ) else {
+                cancelCompletionRequest()
                 (textView as? MarkdownSTTextView)?
                     .discardUnconfirmedMarkedTextReplacementRange()
                 return false
@@ -137,6 +144,8 @@ extension MarkdownTextViewCoordinator {
         if triggerCompletion, !isUpdating {
             invalidateCompletionItems()
             completionAfterEdit = textView
+        } else if completionAfterEdit != nil {
+            cancelCompletionRequest()
         }
         let shouldAllowNativeInput = applyPreflightedEditingBehavior(
             proposedBehavior,

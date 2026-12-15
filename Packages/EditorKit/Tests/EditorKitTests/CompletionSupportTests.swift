@@ -151,7 +151,7 @@ extension CompletionSupportTests {
         textView.text = source
         textView.textSelection = NSRange(location: source.utf16.count, length: 0)
         let coordinator = Self.makeCoordinator(fileKind: .mdx, textView: textView)
-
+        coordinator.updateCompletionWorkspace(CompletionWorkspace(currentFilePath: "page.mdx"))
         let shouldChange = coordinator.textView(
             textView,
             shouldChangeTextIn: Self.insertionTextRange(in: textView),
@@ -349,10 +349,7 @@ extension CompletionSupportTests {
         MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
     }
 
-    private static func makeCoordinator(
-        fileKind: FileKind,
-        textView: STTextView
-    ) -> MarkdownTextViewCoordinator {
+    private static func makeCoordinator(fileKind: FileKind, textView: STTextView) -> MarkdownTextViewCoordinator {
         let coordinator = MarkdownTextViewCoordinator(
             text: .constant(text(in: textView)),
             selection: .constant(textView.selectedRange())
@@ -389,6 +386,7 @@ private final class CompletionProbeTextView: STTextView {
     }
 
     override func complete(_: Any?) {
+        _ = textDelegate?.textView(self, completionItemsAtLocation: textContentManager.documentRange.endLocation)
         requestCount += 1
         requestedCompletion.fulfill()
     }

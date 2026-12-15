@@ -540,13 +540,17 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 
 Ranking preserves prefix over fuzzy matches, recent-item boosts, natural label order
 and source order for ties. Retain at most 50 ranked results. Compute asynchronously.
-Continue filtering while a request is queued, computing or visible. Invalidate the
-previous items as soon as an edit starts. Keep the window open for the new results
-and close it when none match. Cancel queued and running work when the selection
-leaves the request, composition starts, the source or binding changes, the user
-dismisses the list or the view is dismantled. Returning to the old caret cannot
-revive an item. Reuse the installed source snapshot while its revision and native
-buffer are synchronized. Writer authorization still applies at insertion.
+Continue filtering while a request is queued, computing or visible, including
+when Backspace shortens a prefix at the caret. Invalidate the previous items
+as soon as an edit starts. Keep the window open for the next results. Close it
+immediately on a link or component closing delimiter so Return reaches the editor.
+At line start `>` still requests snippets. End the session if the edit is rejected,
+the native view cannot present the results or no items match. Cancel queued and
+running work when the selection moves independently, composition starts, the source
+or binding changes, the user dismisses the list, the editor loses focus, the window
+resigns key or the view detaches. Returning to the old caret cannot revive an item.
+Reuse the installed source snapshot while its revision and native buffer are
+synchronized. Writer authorization still applies at insertion.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
 and current file (keys from a `---` block that closes within the first 32 KiB of up to 50

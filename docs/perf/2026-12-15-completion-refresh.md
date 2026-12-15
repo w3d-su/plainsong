@@ -10,11 +10,11 @@ The [typing gate](../release-performance.md) remains open.
 
 The hosted baseline is `109a5f0d16fb79661f11a60bd222cdedbbbf4d80`, the
 same revision as the [original comparison](2026-12-12-completion-scaling.md).
-The candidate is `395d040b2be2bc9545d9873c398c688cabc8bf91` plus the local
-review changes. The seven changed production files relative to that commit
+The measured candidate was committed as `b14417581ea8a998b15cf046beb654dc58f7b43a`.
+The seven changed production files relative to `395d040b2be2bc9545d9873c398c688cabc8bf91`
 have manifest SHA-256
 `c1e5e0d74ccb090c6d93e084de6f0f778952adc882bf4e20cd455bf581085490`.
-Recreate the fingerprint from the candidate checkout with
+Recreate the fingerprint from a clean checkout at `b1441758` with
 `git diff --name-only 395d040b -- 'Packages/*/Sources/**' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`.
 
 The Mac had an 8-core Apple M1 Pro, 16 GB of memory, macOS 27.0 (26A428),
@@ -235,7 +235,14 @@ cause remains unresolved. This comparison makes no claim about `main`.
 Across the six package bundles, the app, performance and UI shards, the
 candidate had **3,268 passes, 33 skips and one failure** in 3,302 Debug
 cases. This tally counts each case once, excludes isolated retries and
-keeps the failed combined command separate. The full suite is still red.
-
-The local changes have no new CI results. This run did not cover the iOS
+keeps the failed combined command separate. The local UI failure remains
+unexplained. This run did not cover the iOS
 simulator, a physical iOS device or the opt-in real input method tests.
+
+## CI after publication
+
+[GitHub Actions run 49506141566](https://github.com/w3d-su/plainsong/actions/runs/49506141566)
+passed all 15 jobs for `b1441758`, including the
+[hosted search shard](https://github.com/w3d-su/plainsong/actions/runs/49506141566/job/152411577222)
+that runs `WorkspaceSearchAcceptanceTests`. The remote pass and the local
+failure describe separate runs. Neither measures keystroke-to-screen latency.
