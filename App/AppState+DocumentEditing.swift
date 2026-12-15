@@ -62,14 +62,39 @@ extension AppState {
         }
     }
 
-    func setTaskCheckbox(line: Int, checked: Bool, version: Int, in session: DocumentSession) {
-        guard session === shownSession, version == session.version else { return }
-        var updatedText = session.text
-        guard let checkboxRange = MarkdownEditing.previewCheckboxStateRange(in: updatedText, line: line) else { return }
+    func setTaskCheckbox(
+        line: Int,
+        checked: Bool,
+        version: Int,
+        in session: DocumentSession,
+        editor: EditorCommandProxy? = nil
+    ) {
+        var canApplyClick: Bool {
+            session === shownSession && session.version == version && !isExternalSourceMutationFenced(for: session)
+        }
+        guard canApplyClick else { return }
+        var source = session.text
+        guard let checkboxRange = MarkdownEditing.previewCheckboxStateRange(in: source, line: line) else { return }
+
+        let currentState = String(source[checkboxRange])
+        let isChecked = currentState == "x" || currentState == "X"
+        guard isChecked != checked else { return }
         let desiredState = checked ? "x" : " "
-        guard updatedText[checkboxRange] != desiredState else { return }
-        updatedText.replaceSubrange(checkboxRange, with: desiredState)
-        replaceDocumentText(updatedText)
+
+        if let editor, let bindingID = registeredEditorDocumentBindingID(for: session) {
+            let replacement = EditorTextReplacement(
+                bindingID: bindingID,
+                revision: version,
+                range: NSRange(checkboxRange, in: source),
+                expected: currentState,
+                replacement: desiredState
+            )
+            if editor.replace(replacement) { return }
+            guard canApplyClick else { return }
+        }
+
+        source.replaceSubrange(checkboxRange, with: desiredState)
+        replaceDocumentText(source, in: session)
     }
 
     func openPreviewLink(_ href: String) {

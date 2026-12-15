@@ -123,7 +123,8 @@ extension MarkdownTextViewCoordinator {
             preWriteRevision = revision
             controller.armReplacementPublication()
             insertAuthorizedReplacement(
-                plan,
+                plan.replacement,
+                range: plan.match.range,
                 preWriteSource: preWriteSource,
                 preWriteRevision: revision,
                 in: textView
@@ -168,9 +169,10 @@ extension MarkdownTextViewCoordinator {
         return .unverifiedWrite
     }
 
-    /// The one native edit, inside the writer-authorized closure.
-    private func insertAuthorizedReplacement(
-        _ plan: EditorReplaceOneMatchPlan,
+    /// Single Replace and preview clicks share one native undo step per authorized edit.
+    func insertAuthorizedReplacement(
+        _ replacement: String,
+        range: NSRange,
         preWriteSource: String,
         preWriteRevision: Int,
         in textView: STTextView
@@ -185,7 +187,7 @@ extension MarkdownTextViewCoordinator {
             preWriteSource: preWriteSource,
             preWriteRevision: preWriteRevision
         ).guarding {
-            textView.insertText(plan.replacement, replacementRange: plan.match.range)
+            textView.insertText(replacement, replacementRange: range)
         }
         // Close any group the insert joined, even if a caller dispatches Replace while
         // STTextView is processing a key event, so later typing is its own undo step.

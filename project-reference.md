@@ -733,7 +733,17 @@ invalidates every shifted following ordinal. Concurrent identical misses coalesc
 separate in-flight table with the same 64-entry bound. Failed renders remain
 `.mermaid-error`, are not cached, and retry on the next render. A preview-theme change
 reinitializes Mermaid, clears both tables, and re-renders every visible diagram because
-the theme is baked into its SVG. Checkbox inputs remain enabled and clickable.
+the theme is baked into its SVG. Checkbox inputs remain enabled and clickable. A click
+reaches a mounted editor as a native one-character edit (`EditorCommandProxy.replace`),
+its own ⌘Z step once the editor has focus (the click leaves focus in the preview), with
+the caret after it. A refused insertion or rejected publication preserves the selection
+and leaves no undo step. The editor takes it only with the clicked session's binding
+installed at the clicked revision, the expected character in place, and no WYSIWYG
+projection, marked text, pending writer lease or deferred document switch. The editor
+checks the binding and revision again after writer activation. If the editor is absent
+or refuses the click, App uses the same source range for a whole-source update. After
+a refusal, App rechecks that the same session is still shown at the clicked revision
+and that neither an external reload nor Keep Mine fences the edit.
 
 DOM update: render to HTML string → prepare Mermaid placeholders → `morphdom` patch
 against live DOM (retaining a changed diagram's prior SVG while pending) → resolve
@@ -776,7 +786,9 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 For `checkboxToggled`, Swift counts lines the way the Markdown parser does. Only
 LF, CR and CRLF end a line. U+2028, U+2029, U+0085, vertical tab and form feed
 remain inside the line. A task inside a block quote (`> - [ ] task`) writes back
-like any other task.
+like any other task. `MarkdownEditing.previewCheckboxStateRange` locates the state
+character in the full source. A missing marker or an unchanged state leaves the
+source and Undo history untouched. Both `[X]` and `[x]` mean checked.
 
 ### 7.4 Build
 
@@ -828,8 +840,10 @@ block-level element.
 - Editor viewport traffic carries no completion: one `scrollToLine` is in flight and only
   the newest line waits. Document navigation keeps its render barrier and receipt, and
   discards waiting viewport lines so they cannot scroll back over it.
-- Cursor-follow option: "typewriter sync" — on text edit, preview scrolls to the edited
-  line (on by default, like Typora).
+- The "typewriter sync" preference (on by default) turns scroll sync on and off. While
+  typing, the preview follows only the editor's visible top line, as on iOS; the caret
+  line is not sent. Sending both gave the preview two targets per keystroke, and it showed
+  both, one frame apart (`docs/decisions/2026-12-05-preview-follows-editor-viewport.md`).
 
 ---
 
