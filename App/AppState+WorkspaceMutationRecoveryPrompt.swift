@@ -3,15 +3,24 @@ import MarkdownCore
 
 @MainActor
 extension AppState {
+    /// The banner belongs to the registry. Its home and the window showing the copy can differ.
+    private var shownOperationRecovery: (session: DocumentSession, recovery: WorkspaceMutationRecoveryContext)? {
+        for window in registry.connectedWindows {
+            let session = window.shownSession
+            if let id = workspaceMutationRecoveryIDBySession[ObjectIdentifier(session)],
+               let recovery = workspaceMutationRecoveries[id]
+            {
+                return (session, recovery)
+            }
+        }
+        return nil
+    }
+
     func refreshWorkspaceMutationReconciliationPrompt() {
-        let sessionIdentity = ObjectIdentifier(shownSession)
-        let recovery: WorkspaceMutationRecoveryContext? =
-            workspaceMutationRecoveryIDBySession[sessionIdentity]
-                .flatMap { workspaceMutationRecoveries[$0] }
-                ?? nextWorkspaceMutationRecovery()
-        if let recovery {
+        let shown = shownOperationRecovery
+        if let recovery = shown?.recovery ?? nextWorkspaceMutationRecovery() {
             let secondaryAction: WorkspaceMutationRecoverySecondaryAction =
-                if workspaceMutationRecoveryIDBySession[sessionIdentity] == recovery.id {
+                if shown != nil {
                     .keepEditorCopy
                 } else if !recovery.remainingSessions.isEmpty {
                     .showEditorCopy
@@ -26,13 +35,15 @@ extension AppState {
             )
             return
         }
-        workspaceMutationReconciliationPrompt = textRecoveryPrompt(for: sessionIdentity)
+        workspaceMutationReconciliationPrompt = textRecoveryPrompt()
     }
 
-    private func textRecoveryPrompt(for sessionIdentity: ObjectIdentifier) -> WorkspaceMutationReconciliationPrompt? {
-        if let textRecovery = workspaceMutationTextRecoveryContexts[sessionIdentity],
-           textRecovery.requiresExplicitStopTracking
-        {
+    private func textRecoveryPrompt() -> WorkspaceMutationReconciliationPrompt? {
+        let windows = registry.connectedWindows
+        for window in windows {
+            guard let textRecovery = workspaceMutationTextRecoveryContexts[ObjectIdentifier(window.shownSession)],
+                  textRecovery.requiresExplicitStopTracking
+            else { continue }
             return WorkspaceMutationReconciliationPrompt(
                 recoveryID: textRecovery.recoveryID,
                 operation: .textRecovery,
@@ -40,7 +51,8 @@ extension AppState {
                 secondaryAction: .stopTracking
             )
         }
-        guard !isActionableWorkspaceMutationTextRecoverySession(shownSession),
+        // Do not cover a displayed copy's Save Copy / Close controls with the next copy.
+        guard !windows.contains(where: { isActionableWorkspaceMutationTextRecoverySession($0.shownSession) }),
               let textRecoverySession = nextWorkspaceMutationTextRecoverySession(),
               let textRecovery = workspaceMutationTextRecoveryContexts[
                   ObjectIdentifier(textRecoverySession)
@@ -58,8 +70,8 @@ extension AppState {
 
     func reconcileCurrentWorkspaceMutationRecovery() {
         guard let recoveryID =
-            workspaceMutationRecoveryIDBySession[ObjectIdentifier(shownSession)]
-                ?? workspaceMutationReconciliationPrompt?.recoveryID
+            workspaceMutationReconciliationPrompt?.recoveryID
+                ?? shownOperationRecovery?.recovery.id
                 ?? nextWorkspaceMutationRecovery()?.id
         else {
             refreshWorkspaceMutationReconciliationPrompt()
@@ -146,6 +158,7 @@ extension AppState {
                 refreshWorkspaceMutationReconciliationPrompt()
                 return
             }
+            guard !focusOtherWindowShowing(session) else { return }
             showRecoverySession(session)
         case .stopTracking:
             guard recovery.remainingSessions.isEmpty else {
@@ -172,6 +185,7 @@ extension AppState {
         case .stopTracking:
             stopTrackingWorkspaceMutationTextRecovery(for: session)
         case .keepEditorCopy, .showEditorCopy:
+            guard !focusOtherWindowShowing(session) else { return }
             showRecoverySession(session)
         }
     }
@@ -184,9 +198,8 @@ extension AppState {
     }
 
     func keepCurrentWorkspaceMutationEditorCopy() {
-        let session = shownSession
-        let sessionIdentity = ObjectIdentifier(session)
-        guard workspaceMutationRecoveryIDBySession[sessionIdentity] != nil,
+        guard let (session, recovery) = shownOperationRecovery,
+              recovery.id == workspaceMutationReconciliationPrompt?.recoveryID,
               let oldURL = sessionStateURL(for: session)
         else {
             refreshWorkspaceMutationReconciliationPrompt()
@@ -217,7 +230,10 @@ extension AppState {
             return
         }
         if let recovery = nextWorkspaceMutationRecovery() {
-            if let nextSession = recovery.remainingSessions.first {
+            // WD1: a recovery copy another window already shows stays there.
+            if let nextSession = recovery.remainingSessions.first,
+               otherWindowShowingFile(location: nil, fileURL: nil, identity: nil, session: nextSession) == nil
+            {
                 showRecoverySession(nextSession)
             } else {
                 refreshWorkspaceMutationReconciliationPrompt()
@@ -225,10 +241,16 @@ extension AppState {
             return
         }
         if let nextSession = nextWorkspaceMutationTextRecoverySession() {
+            // WD1: a recovery copy another window already shows stays there.
+            guard otherWindowShowingFile(location: nil, fileURL: nil, identity: nil, session: nextSession) == nil
+            else {
+                refreshWorkspaceMutationReconciliationPrompt()
+                return
+            }
             showRecoverySession(nextSession)
             return
         }
-        workspaceMutationReconciliationPrompt = nil
+        refreshWorkspaceMutationReconciliationPrompt()
         restoreWorkspaceMutationTextRecoveryIfNeeded()
     }
 }

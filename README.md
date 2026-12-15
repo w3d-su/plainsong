@@ -20,6 +20,9 @@ Features is on `main`; a published build can lag behind it.
   math, Mermaid diagrams, and code highlighting are bundled, so it works offline.
 - **Files:** open one file or a folder workspace with a file tree (create, rename, move,
   move to Trash). Autosave, Save As, and a banner when the file changes on disk.
+- **Multiple windows:** **File ▸ New Window** (⇧⌘N) opens an empty window, and each
+  window edits its own document. Two windows can work in the same folder. Opening a file
+  that another window already shows brings that window forward.
 - **Find and Replace** in the document, and **workspace search** (⇧⌘F) across the folder.
 - **Completion** for snippets, link and image paths, heading anchors, fence languages,
   frontmatter keys, emoji shortcodes, and MDX component names.
@@ -137,9 +140,8 @@ supported. Live fixture coverage: `Fixtures/math.md`.
 - **Very large documents (about 1 MiB):** typing and scrolling work but are not instant.
   After each typing pause the preview re-renders only the blocks you changed; a document
   with link reference definitions or footnotes still re-renders whole.
-- **One window:** Plainsong works in a single workspace window, without window tabs. A
-  second, independent window is in progress
-  ([`docs/window-state-gates.md`](docs/window-state-gates.md)).
+- **Windows:** There are no window tabs yet, and a relaunch reopens only the last file or
+  folder, in one window ([`docs/window-state-gates.md`](docs/window-state-gates.md)).
 - **Sidebar:** The sidebar is fixed-width on macOS 14–26. On macOS 27+ it is resizable
   (220–320 pt) and collapsible with ⌃⌘S.
 
