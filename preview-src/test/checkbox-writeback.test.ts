@@ -42,6 +42,26 @@ async function waitForRender(renderID: number) {
 }
 
 describe("checkbox DOM provenance", () => {
+  for (const kind of ["md", "mdx"] as const) {
+    it(`reports the parser line of nested ${kind} task markers`, async () => {
+      const tasks = [
+        "- - [ ] nested", "> - - [ ] quoted", "1. > - [x] child", "- > - [ ] nested",
+        "- [ ] outer\n  1. - [x] deep", "1. 2. [x] single", "-\t- [\t] tab",
+      ];
+      for (const [index, task] of tasks.entries()) {
+        const renderID = 30 + index;
+        render(renderID, `🌿\u2028intro\r\n\r\n${task}`, kind);
+        await waitForRender(renderID);
+        const boxes = document.querySelectorAll<HTMLInputElement>("input[data-task-checkbox]");
+        expect(boxes.length).toBe(task.includes("\n") ? 2 : 1);
+        boxes[boxes.length - 1].click();
+        expect(messages.filter((message) => message.name === "checkboxToggled").at(-1)?.payload).toEqual({
+          renderID, version: 0, line: task.includes("\n") ? 4 : 3, checked: !task.includes("[x]"),
+        });
+      }
+    });
+  }
+
   it("keeps the old render ID when a same-version MDX document retains the old DOM", async () => {
     render(10, "- [ ] original");
     await waitForRender(10);
