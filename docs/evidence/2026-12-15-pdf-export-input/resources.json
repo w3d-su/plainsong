@@ -1,0 +1,54 @@
+{
+  "sha256": "29dfe35fbcb8307f45e2b144287ab930e9efb86b07271deacbd7e3bb81b042ac",
+  "executableBytes": 3876864,
+  "entitlements": {
+    "com.apple.security.app-sandbox": true,
+    "com.apple.security.inherit": true
+  },
+  "runs": [
+    {
+      "container": true,
+      "bytes": 847850,
+      "version": 11,
+      "pdfSHA256": "8fb05a9567747ebf772fa41dea1f24280dbfd3ec5563af030bd73002f5676336",
+      "sourceBytes": 132076,
+      "omissions": 160,
+      "userMs": 360.587,
+      "systemMs": 108.078,
+      "maxRSSBytes": 91242496
+    },
+    {
+      "container": true,
+      "bytes": 6588806,
+      "version": 11,
+      "pdfSHA256": "b021c76971b3ebc505f835eb404f89b0ca98ba7a0cefa6eb635e65cf39ffbcd0",
+      "sourceBytes": 1048962,
+      "omissions": 1274,
+      "userMs": 2097.917,
+      "systemMs": 441.677,
+      "maxRSSBytes": 137134080
+    },
+    {
+      "container": true,
+      "bytes": 6588806,
+      "version": 11,
+      "pdfSHA256": "90ec501aaae25a7a767c36cdef1a391ee42f8f98df5e586e01599e7a26857269",
+      "sourceBytes": 1048962,
+      "omissions": 1274,
+      "userMs": 2081.8940000000002,
+      "systemMs": 435.183,
+      "maxRSSBytes": 138526720
+    },
+    {
+      "container": true,
+      "bytes": 847850,
+      "version": 11,
+      "pdfSHA256": "b836bcbe5c9aa2b7d5bad06cf1f91d0267fb3d1c9e0820b1371481f95f662da9",
+      "sourceBytes": 132076,
+      "omissions": 160,
+      "userMs": 355.591,
+      "systemMs": 55.67,
+      "maxRSSBytes": 92389376
+    }
+  ]
+}

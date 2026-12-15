@@ -1,0 +1,61 @@
+import contextlib
+import gzip
+import io
+import itertools
+from pathlib import Path
+import tempfile
+import unittest
+
+import compare
+
+
+class AnalysisTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.directory.cleanup)
+        root = Path(cls.directory.name)
+        cls.inputs, cls.replay = compare.load_harness(root)
+        cls.original = root / "original.gz"
+        cls.original.write_bytes(compare.git("show", f"{compare.G}:{compare.HARNESS}/samples.txt.gz"))
+        cls.control = root / "control.gz"
+        rows = gzip.decompress(cls.original.read_bytes()).decode().splitlines()[1:]
+        groups = itertools.groupby((row.split(" ", 2) for row in rows), key=lambda row: row[:2])
+        controls = {"main": [], "pdf": []}
+        for (_, arm), group in groups:
+            if arm in ("main", "combined"):
+                name = "main" if arm == "main" else "pdf"
+                controls[name].append([row[2].replace("/combined/", "/pdf/") for row in group])
+        cls.records = ["PDF1 short"]
+        for index, arm in enumerate(compare.ORDER, 1):
+            cls.records.extend(f"{index} {arm} {row}" for row in controls[arm].pop(0))
+
+    def summarize(self, rows):
+        self.control.write_bytes(gzip.compress(("\n".join(rows) + "\n").encode()))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            compare.summarize(self.control, self.replay)
+        return output.getvalue()
+
+    def test_original_g_report(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.replay.analyze.report(self.replay.analyze.read(self.original))
+        self.assertEqual(output.getvalue().encode(), compare.git("show", f"{compare.G}:{compare.HARNESS}/summary.tsv"))
+
+    def test_solo_pdf_below_trace_threshold(self):
+        rows = [row.rsplit(" ", 1)[0] + " 0" if row.startswith("2 pdf export pdf ") else row
+                for row in self.records if not row.startswith("2 pdf slice pdf ")]
+        result = self.summarize(rows)
+        self.assertTrue(any(row.startswith("2\tpdf\t") and row.endswith("\t-\t-") for row in result.splitlines()))
+
+    def test_missing_input_or_receipt(self):
+        self.summarize(self.records)
+        for prefix in ["2 pdf key pdf 0 ", "3 pdf export pdf-keys ", "4 main complete", "7 main host "]:
+            with self.subTest(prefix=prefix):
+                rows = [row for row in self.records if not row.startswith(prefix)]
+                self.assertEqual(len(rows), len(self.records) - 1)
+                with self.assertRaises(ValueError):
+                    self.summarize(rows)
+
+
+if __name__ == "__main__":
+    unittest.main()
