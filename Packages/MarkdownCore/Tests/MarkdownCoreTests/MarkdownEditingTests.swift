@@ -274,6 +274,26 @@ final class MarkdownEditingTests: XCTestCase {
         )
     }
 
+    func testTableEdgeSelectionIntoParagraphIsPreservedWhenNoListCanIndent() {
+        for backwards in [false, true] {
+            let input = backwards ? "[[a|b\n---|---\nx|y\nparagraph]]" : "a|b\n---|---\nx|[[y\nparagraph]]"
+            assertEdit(.insertTab(backwards: backwards), from: input, to: input)
+        }
+    }
+
+    func testTableEdgeKeysStillIndentAndOutdentOverlappingLists() {
+        assertEdit(
+            .insertTab(backwards: false),
+            from: "a|b\n---|---\nx|[[y\n- one\n- two]]",
+            to: "a|b\n---|---\n[[x|y\n    - one\n    - two]]"
+        )
+        assertEdit(
+            .insertTab(backwards: true),
+            from: "[[a|b\n---|---\nx|y\n    - one\n    - two]]",
+            to: "[[a|b\n---|---\nx|y\n- one\n- two]]"
+        )
+    }
+
     func testTableBehaviors() {
         assertEdit(
             .formatTable,
@@ -420,8 +440,10 @@ final class MarkdownEditingTests: XCTestCase {
         XCTAssertFalse(MarkdownEditing.shouldHandleBehavior(hasMarkedText: true))
         XCTAssertTrue(MarkdownEditing.shouldHandleBehavior(hasMarkedText: false))
     }
+}
 
-    private func assertEdit(
+private extension MarkdownEditingTests {
+    func assertEdit(
         _ command: MarkdownEditCommand,
         from rawInput: String,
         to rawExpected: String,
@@ -440,7 +462,7 @@ final class MarkdownEditingTests: XCTestCase {
         XCTAssertEqual(edit.newSelection, expected.selection, file: file, line: line)
     }
 
-    private func apply(_ edit: MarkdownEditResult, to text: String) -> String {
+    func apply(_ edit: MarkdownEditResult, to text: String) -> String {
         let mutableText = NSMutableString(string: text)
         mutableText.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
         return mutableText as String
