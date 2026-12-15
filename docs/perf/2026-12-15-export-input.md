@@ -10,11 +10,13 @@ from PR 384. The [typing gate](../release-performance.md) remains open.
 
 ## Release comparison
 
-HTML spent less time on the main thread and had shorter input delays in
-this run. PDF also used less main-thread CPU, but its worst input delay
-grew. **PDF input remains a possible regression.** Both export formats had
-events at or above 16 ms on the candidate. Neither result demonstrates a physical
-keystroke-to-screen pass.
+Both eight-launch comparisons showed lower main-thread CPU for HTML and
+PDF and shorter HTML input delays. **PDF input remains sensitive to the
+run.** Its worst delay grew in the first comparison and fell in the
+[lower-load replay](#lower-load-replay). HTML still had events at or
+above 16 ms in both comparisons. The physical typing gate remains open.
+
+### Initial run
 
 Eight fresh processes ran in the order baseline, candidate, candidate,
 baseline, candidate, baseline, baseline, candidate. All eight completed.
@@ -122,6 +124,29 @@ startup work, load and an indirect regression unresolved. A quieter
 counterbalanced run with PDF first and a trace of the pre-dispatch interval
 would help distinguish them.
 
+## Lower-load replay
+
+The standalone script completed all eight launches in the same order with
+the same workloads. One-minute load at entry ranged from 8.98 to 12.97.
+`cmp` confirmed identical test executables. Each row reports
+median main-thread CPU without input and deadline-to-display timings with
+input, in ms. Each group again contains four processes.
+
+| Product | Build | Main CPU | Events | Total p95 | Total max | Total ≥16 | Backspace p95 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| HTML | Baseline | 264.647 | 96 | 51.443 | 128.318 | 10 | 77.827 |
+| HTML | Candidate | 120.477 | 92 | 15.078 | 68.072 | 4 | 13.641 |
+| PDF | Baseline | 87.464 | 60 | 13.972 | 18.477 | 1 | 6.832 |
+| PDF | Candidate | 60.561 | 58 | 7.412 | 9.998 | 0 | 7.236 |
+
+All four late candidate HTML events fell between dispatch and the prepared
+callback. The slowest was Return 14 in launch 5, with 61.860 ms of wait
+and 6.212 ms through display after the handler began. Six late baseline
+events overlapped finalization. PDF had no late candidate events in this
+replay, though Backspace p95 rose by 0.404 ms. The earlier 114.427 ms
+outlier did not recur. Workload order was unchanged, so the contribution
+of previous exports and system load remains uncertain.
+
 ## Where the main thread was busy
 
 One exploratory Release launch timed three synchronous steps in the real
@@ -228,10 +253,11 @@ an APFS build directory. The [replay script](../evidence/2026-12-15-export-input
 assembles a disposable baseline from Git, adds the shared test, then overlays
 the three production files for the candidate. It reuses one Derived Data
 directory and clones each Release product before alternating launches.
-The measured run used separate build and launch commands in the worktree.
-I verified the replay script's syntax and source assembly, including the
-generated project, package pins, preview resources and fixture. I did not
-repeat the complete build with the standalone script.
+The first run used separate build and launch commands in the worktree.
+The lower-load replay used the standalone script from start to finish.
+Its [second archive](../evidence/2026-12-15-export-input/quiet-samples.txt.gz)
+contains 768 key rows, 40 exports and 727 run-loop intervals. Rebuilding
+the archive from the eight logs reproduced both the bytes and the summary.
 
 The archived rows in [samples.txt.gz](../evidence/2026-12-15-export-input/samples.txt.gz)
 come from the `EXPORT_INPUT` log lines with a launch number and build label
@@ -257,6 +283,7 @@ to identify those wholly before dispatch or overlapping finalization.
 ```sh
 evidence=docs/evidence/2026-12-15-export-input
 python3 "$evidence/summarize.py"
+python3 "$evidence/summarize.py" --samples "$evidence/quiet-samples.txt.gz"
 bash "$evidence/replay.sh"
 git diff --binary --full-index c8eda469 -- App Packages/PreviewKit/Sources | shasum -a 256
 shasum -a 256 PerformanceTests/AppBackedEditorPerformanceTests+ExportInput.swift
@@ -266,8 +293,10 @@ The production diff SHA-256 is
 `da695f1da7d5dd932b653c14b98ce2980807f5ef19bef2fc5917d951cf867900`.
 The test SHA-256 is
 `9d6f7cf74c5dd51994fb7cfd5aed747c7b922c9a61882a7510763f4e98b43eaf`.
-The archive SHA-256 is
+The initial archive SHA-256 is
 `8d958eb56ac9aa69591bd8097917b351e5b539d4a24478fc5e1c4b3694632be0`.
+The replay archive SHA-256 is
+`48a078b4793c0ff2f56404d04b206cfb3cf8b79406f5ba453ce2e4881e324078`.
 
 ## Functional checks
 

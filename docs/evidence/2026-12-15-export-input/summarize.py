@@ -129,5 +129,8 @@ if __name__ == "__main__":
         records = list(samples(sys.argv[3:]))
         summarize(records, complete=True)
         Path(sys.argv[2]).write_bytes(gzip.compress("".join(records).encode(), mtime=0))
+    elif sys.argv[1:2] == ["--samples"]:
+        with gzip.open(sys.argv[2], "rt") as archive:
+            summarize(archive, complete=True)
     else:
         summarize(samples(sys.argv[1:]), complete=len(sys.argv) == 1)
