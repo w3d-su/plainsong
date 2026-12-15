@@ -6,6 +6,8 @@ On macOS, File → Export as PDF starts a one-use renderer after the save sheet
 returns and the app inspects the destination. The renderer is an executable in
 the app's `Contents/MacOS` directory. It inherits the app sandbox. It has no
 login item, listening port, persistent process or separate update channel.
+The only environment variable supplied by the app is its temporary directory.
+With an empty environment the WebKit content rule store failed to initialize.
 HTML and Print retain their existing controller lifetimes.
 
 The app sends a frozen source revision, file kind and URL, workspace root,
@@ -47,7 +49,8 @@ pagination began.
   feature they may never use. Waiting until a gap in typing would shift the
   stall to a later keystroke.
 - A sandboxed XPC prototype reached the controller factory but its WebContent
-  process failed to launch on the test Mac.
+  process failed to launch on the test Mac. The inherited helper works with
+  the app's existing permissions and the offline export policy.
 - A separate process adds executable size, cold-start time and transient memory.
   It also means a subsequent HTML export may still pay its own WebKit startup.
   Compare both products and include total export duration in performance reviews.
@@ -56,3 +59,11 @@ Hosted tests that inspect the DOM or inject a capture fault explicitly retain
 an in-process controller. The normal command, parity checks and input replay
 use the bundled renderer. The physical typing and real save-panel acceptance
 criteria in [the export specification](../export-gates.md) remain separate.
+
+Xcode's test action adds test-manager and file-system exceptions to sandboxed
+executables. An inheriting helper with those additional sandbox entitlements
+failed during system initialization before `main`. For local ad hoc test
+builds the embed phase detects the test-manager entitlement and restores the
+renderer copy's two checked-in entitlements before Xcode signs the host.
+It skips distribution identities, hardened builds, stripped builds and helpers
+without XCTest exceptions. The release script verifies the final helper.

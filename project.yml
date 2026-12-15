@@ -95,6 +95,23 @@ targets:
       - package: WorkspaceKit
       - package: Sparkle
         product: Sparkle
+    postBuildScripts:
+      - name: Remove XCTest-only exceptions from the ad hoc PDF test helper
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - "$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/PlainsongPDFRenderer"
+          - "$(SRCROOT)/App/PDFRenderer/PlainsongPDFRenderer.entitlements"
+        script: |
+          set -eu
+          [ "${EXPANDED_CODE_SIGN_IDENTITY:-}" = "-" ] || exit 0
+          [ "${PLAINSONG_STRIP_SHIPPED_BINARY:-}" = "NO" ] || exit 0
+          [ "${ENABLE_HARDENED_RUNTIME:-}" != "YES" ] || exit 0
+          helper="$SCRIPT_INPUT_FILE_0"
+          /usr/bin/codesign -dvv "$helper" 2>&1 | /usr/bin/grep -qx 'Signature=adhoc' || exit 0
+          /usr/bin/codesign -d --entitlements - --xml "$helper" 2>/dev/null |
+            /usr/bin/grep -q '<string>com.apple.testmanagerd</string>' || exit 0
+          /usr/bin/codesign --force --sign - --preserve-metadata=identifier --entitlements "$SCRIPT_INPUT_FILE_1" "$helper"
+          /usr/bin/codesign --verify --strict "$helper"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.plainsong.editor
