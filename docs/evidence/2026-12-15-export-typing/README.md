@@ -132,6 +132,11 @@ first scheduled pair plus all events reaching 16 ms. Medians use the middle two 
 even samples and p95 uses nearest rank. The worst Backspace uses deadline through display for
 scheduled runs and start through display for paced runs. Events from one process are correlated.
 
-These diagnostics leave the [physical typing gate](../../release-performance.md) and hardware
-IME checks open. Record the actual revision, workload, machine, load, coverage, tails and
-limitations in a separate dated report under `docs/perf/` after the exclusive run.
+The [December 15 report](../../perf/2026-12-15-export-typing.md) links the completed four-build
+run, its inputs, results and limitations. Recompute the committed summary without Xcode using
+the command below. These diagnostics leave the [physical typing gate](../../release-performance.md)
+and hardware IME checks open.
+
+```sh
+python3 -B "$evidence/analyze.py" "$evidence/samples.txt.gz" | cmp - "$evidence/summary.tsv"
+```
