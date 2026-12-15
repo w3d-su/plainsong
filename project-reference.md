@@ -679,9 +679,11 @@ range and shifts the retained suffix's source lines after insertions or deletion
 See `docs/decisions/2026-12-01-preview-markdown-dom.md`.
 
 During preview text editing, each applied render updates source lines inside the active
-block without replacing its text or moving the caret. Restoring an input method's saved
-children also restores their current source lines. If the nested elements no longer pair
-by count and tag, the rendered block replaces the live content and editing ends.
+block without replacing its text or moving the caret. The saved composition receives
+the same line updates and segment shifts, even for temporarily detached children.
+If the nested elements no longer pair by count and tag, the rendered block replaces
+the live content and editing ends. Swift ignores `textEdited` before chain admission
+while preview editing is disabled.
 
 Each segment or whole render typesets equal plain-text formulas once per display mode.
 The bridge carries the serialized KaTeX fragments separately and keeps a live formula's

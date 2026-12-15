@@ -230,9 +230,12 @@ final class PreviewTextEditTests: XCTestCase {
             harness.controller
         }
 
-        init(testCase: XCTestCase, text: String) {
+        init(testCase: XCTestCase, text: String, textEditing: Bool = true) {
             harness = RenderDispatchHarness(testCase: testCase)
             session = DocumentSession(text: text)
+            if textEditing {
+                controller.setTextEditingEnabled(true)
+            }
             controller.onTextEdited = { [unowned self] edit, session in
                 guard !appRefuses else { return false }
                 applied.append(edit)
@@ -287,5 +290,26 @@ final class PreviewTextEditTests: XCTestCase {
                 expected: ""
             )))
         }
+    }
+}
+
+extension PreviewTextEditTests {
+    func testDisabledEditingIgnoresValidEditsBeforeAndDuringAChain() throws {
+        let fixture = Fixture(testCase: self, text: "Hello", textEditing: false)
+        let base = try fixture.showDocument()
+        XCTAssertFalse(fixture.controller.allowsTextEditing)
+        fixture.send(base, sequence: 1, offset: 5, replacement: "?")
+        XCTAssertTrue(fixture.applied.isEmpty)
+        XCTAssertEqual(fixture.session.text, "Hello")
+        XCTAssertEqual(fixture.session.version, base.version)
+
+        fixture.controller.setTextEditingEnabled(true)
+        fixture.send(base, sequence: 1, offset: 5, replacement: "!")
+        XCTAssertEqual(fixture.session.text, "Hello!")
+        fixture.controller.setTextEditingEnabled(false)
+        fixture.send(base, sequence: 2, offset: 6, replacement: "?")
+        XCTAssertEqual(fixture.applied.count, 1)
+        XCTAssertEqual(fixture.session.text, "Hello!")
+        XCTAssertEqual(fixture.harness.sentRenders.count, 1)
     }
 }

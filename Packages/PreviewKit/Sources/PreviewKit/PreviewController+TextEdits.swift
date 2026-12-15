@@ -50,7 +50,7 @@ extension PreviewController {
     /// renders the document again so the preview shows the source it has. iOS presents no
     /// `DocumentSession` here, and no edit is applied there.
     func handleTextEdited(_ payload: TextEditedPayload, session: DocumentSession?, nextRenderID: Int) {
-        guard let session else { return }
+        guard allowsTextEditing, let session else { return }
         let versionBefore = session.version
         let refusal = textEdits.chain.admit(
             payload,

@@ -1,7 +1,7 @@
 import morphdom from "morphdom";
 import { shouldUpdatePreviewElement } from "./mermaid-renderer";
 import { type MarkdownDOMSegment, markdownRangeHTML } from "./segmented-render";
-import { keepsPageOnlyNode, pageOnlyAttribute, previewNodeKey } from "./text-edit-guard";
+import { keepsPageOnlyNode, pageOnlyAttribute, previewNodeKey, textEditGuard } from "./text-edit-guard";
 
 export function patchMarkdownSegments(
   root: HTMLElement,
@@ -71,11 +71,17 @@ function matches(previous: MarkdownDOMSegment, next: MarkdownDOMSegment): boolea
 }
 
 function shiftSourceLines(start: ChildNode, delta: number): void {
+  const active = textEditGuard.active;
   for (let node: ChildNode | null = start; node; node = node.nextSibling) {
     if (!(node instanceof HTMLElement)) continue;
     if (node.hasAttribute("data-line")) shiftLine(node, delta);
-    for (const element of node.querySelectorAll<HTMLElement>("[data-line]")) shiftLine(element, delta);
+    shiftDescendants(node, delta);
+    if (active?.composition && node.contains(active.block)) shiftDescendants(active.composition.snapshot, delta);
   }
+}
+
+function shiftDescendants(block: HTMLElement, delta: number): void {
+  for (const element of block.querySelectorAll<HTMLElement>("[data-line]")) shiftLine(element, delta);
 }
 
 function shiftLine(element: HTMLElement, delta: number): void {

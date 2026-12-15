@@ -3,16 +3,23 @@
 // marked text, and end a composition.
 
 import { headingIDPrefix } from "./heading-anchors";
+import type { ActiveBlock } from "./text-edit-active";
 
-export const textEditGuard: { block: Element | undefined } = { block: undefined };
+export const textEditGuard = {
+  active: undefined as ActiveBlock | undefined,
+  get block() { return this.active?.block; },
+};
 
 export function shouldUpdateEditedBlock(block: Element, rendered: Element): boolean {
-  const current = block.querySelectorAll("[data-line]");
   const next = rendered.querySelectorAll("[data-line]");
-  if (current.length !== next.length || Array.from(current).some((element, index) => element.tagName !== next[index].tagName)) {
-    return true;
+  const snapshot = textEditGuard.active?.composition?.snapshot;
+  for (const target of snapshot ? [block, snapshot] : [block]) {
+    const current = target.querySelectorAll("[data-line]");
+    if (current.length !== next.length || Array.from(current).some((element, index) => element.tagName !== next[index].tagName)) {
+      return true;
+    }
+    current.forEach((element, index) => takeLine(element, next[index]));
   }
-  current.forEach((element, index) => takeLine(element, next[index]));
   return false;
 }
 
@@ -20,16 +27,6 @@ function takeLine(element: Element, source: Element): void {
   const line = source.getAttribute("data-line");
   if (line === null) element.removeAttribute("data-line");
   else if (element.getAttribute("data-line") !== line) element.setAttribute("data-line", line);
-}
-
-export function snapshotChildren(block: HTMLElement): () => void {
-  const live = block.querySelectorAll("[data-line]");
-  const copy = block.cloneNode(true) as HTMLElement;
-  const saved = copy.querySelectorAll("[data-line]");
-  return () => {
-    saved.forEach((element, index) => takeLine(element, live[index]));
-    block.replaceChildren(...copy.childNodes);
-  };
 }
 
 /** Marks what the editing session puts in the page that no render has (§2.10): an empty

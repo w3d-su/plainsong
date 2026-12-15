@@ -16,6 +16,7 @@ extension EditorFindHostedGateTests {
     func testPreviewTextEditsAreWrittenThroughTheEditorAsOneUndoStep() async throws {
         let hosted = try await makePreviewTextEditHost()
         let (controller, session, editor) = (hosted.controller, hosted.session, hosted.editor)
+        controller.setTextEditingEnabled(true)
         let source = session.text
         let insertion = (source as NSString).range(of: "Hello").upperBound
 
@@ -114,6 +115,7 @@ extension EditorFindHostedGateTests {
     func testPreviewTextEditsAreRefusedForAnotherRangeOrDocument() async throws {
         let hosted = try await makePreviewTextEditHost()
         let (controller, session) = (hosted.controller, hosted.session)
+        controller.setTextEditingEnabled(true)
         let source = session.text
         let hello = (source as NSString).range(of: "Hello")
 

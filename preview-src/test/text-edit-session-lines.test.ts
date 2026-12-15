@@ -198,6 +198,31 @@ describe("preview text edit session lines in a document patched by segments", ()
     expect(edits().at(-1)).toMatchObject({ sequence: 3, offset: 22, length: 0, replacement: "Z" });
   });
 
+  it.each(["focusout", "compositionend"])("restores detached lines after a suffix shift and %s", async (event) => {
+    const list = "- parent\n  - same\n- other\n- same\n";
+    const source = `a\nb\nc\n\n${prose}\n\n${list}`;
+    await render(1, source);
+    joinLines(elements("p")[0]);
+    const parent = elements("li")[0];
+    press(parent);
+    caret(parent.firstChild!, 6);
+    parent.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    parent.querySelector("ul")!.remove();
+    (parent.firstChild as Text).appendData("ㄊ");
+    const text = `ac\n\n${prose}\n\n${list}`;
+    expect(await renderParsing(2, text, 1)).not.toContain("parent");
+    parent.dispatchEvent(event === "focusout" ? new FocusEvent(event, { bubbles: true })
+      : new CompositionEvent(event, { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const nested = elements("li")[1];
+    expect.soft(nested.dataset.line).toBe(String(text.split("\n").indexOf("  - same") + 1));
+    press(nested);
+    caret(nested.firstChild!, 4);
+    type(nested, "Z");
+    expect(edits().at(-1)).toMatchObject({ sequence: 2, offset: text.indexOf("  - same") + 8, replacement: "Z" });
+    expect(applied(source)).toBe(text.replace("  - same", "  - sameZ"));
+  });
+
   it("puts back a composition's nested blocks with the lines a segment patch shifted", async () => {
     const list = "- parent\n  - same\n- same\n";
     await render(1, `a\nb\nc\n\n${prose}\n\n${list}`);
