@@ -330,12 +330,6 @@ final class IOSProductionRuntime: ObservableObject {
             conflictCopy?.draft?.id == nil && !isReviewingCloudVersions
     }
 
-    var canClaimPreviewFocus: Bool {
-        isSceneActive && scene.layout.showsPreview && canClaimCommandFocus &&
-            !isOpening && pickerRequest == nil && !showOpenChoices && scene.presentedError == nil &&
-            authoring.linkDraft == nil && !exporter.isPresented && conflictCopy?.isSaving != true
-    }
-
     /// The iCloud versions sheet is view-local state, so the banner reports it.
     func beginCloudVersionReview() {
         prepareForReadOnlyPresentation()
@@ -558,6 +552,12 @@ extension IOSProductionRuntime {
 
     private func show(_ error: Error, title: String) {
         scene.presentedError = IOSShellError(title: title, message: IOSOperationFeedback.message(for: error))
+    }
+
+    var canClaimPreviewFocus: Bool {
+        isSceneActive && scene.layout.showsPreview && canClaimCommandFocus &&
+            !isOpening && pickerRequest == nil && !showOpenChoices && scene.presentedError == nil &&
+            authoring.linkDraft == nil && !exporter.isPresented && conflictCopy?.isSaving != true
     }
 
     /// A read-only modal owns no source command route. Retire a yielded focus
