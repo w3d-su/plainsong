@@ -299,8 +299,7 @@ final class IOSProductionRuntime: ObservableObject {
                 return
             }
             // Focus held by an older binding is not transferred to its replacement;
-            // the source claims the route when it next begins editing. The source
-            // was resigned when it was replaced, so the next tap is that event.
+            // beginning to edit the source or tapping a preview task claims it.
             guard current.revision.documentID == focus.identity,
                   current.bindingID == focus.bindingID
             else { return }
@@ -329,6 +328,12 @@ final class IOSProductionRuntime: ObservableObject {
     private var canClaimCommandFocus: Bool {
         scene.presentation == nil && !recentPresentation.isActive && recovery?.isPresented != true &&
             conflictCopy?.draft?.id == nil && !isReviewingCloudVersions
+    }
+
+    var canClaimPreviewFocus: Bool {
+        isSceneActive && scene.layout.showsPreview && canClaimCommandFocus &&
+            !isOpening && pickerRequest == nil && !showOpenChoices && scene.presentedError == nil &&
+            authoring.linkDraft == nil && !exporter.isPresented && conflictCopy?.isSaving != true
     }
 
     /// The iCloud versions sheet is view-local state, so the banner reports it.
