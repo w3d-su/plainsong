@@ -1,4 +1,4 @@
-import { textEditGuard } from "./text-edit-guard";
+import { shouldUpdateEditedBlock, textEditGuard } from "./text-edit-guard";
 import { sanitizedMermaidNodes } from "./mermaid-sanitize";
 
 export const MERMAID_RENDER_CACHE_CAPACITY = 64;
@@ -244,11 +244,8 @@ export function shouldUpdatePreviewElement(
   fromElement: Element,
   toElement: Element,
 ): boolean {
-  if (fromElement === textEditGuard.block) {
-    // The session owns the block's text. A heading's anchor follows the text rendered.
-    if (fromElement.id !== toElement.id) fromElement.id = toElement.id;
-    return false;
-  }
+  // The session owns the block's text.
+  if (fromElement === textEditGuard.block) return shouldUpdateEditedBlock(fromElement, toElement);
   if (
     !(fromElement instanceof HTMLElement) ||
     !(toElement instanceof HTMLElement)

@@ -9,7 +9,7 @@ import { previewLineBreaks } from "./line-breaks";
 import { type ActiveBlock, type ActiveText, type SourceEdit, type TextChange, textState } from "./text-edit-active";
 import { type ChainHost, SourceChain } from "./text-edit-chain";
 import { type BlockKey, blockForKey, blockKey, editableBlockFor } from "./text-edit-dom";
-import { textEditGuard } from "./text-edit-guard";
+import { snapshotChildren, textEditGuard } from "./text-edit-guard";
 import { changeFor, insertedText, isCompositionInput, isInsertion } from "./text-edit-input";
 import { modelForBlock, planTextEdit } from "./text-edit-plan";
 import type { EditScope } from "./text-edit-source";
@@ -126,7 +126,11 @@ export class TextEditSession implements StructureSession {
     if (active?.block.id === pairingID) active.block.removeAttribute("id");
     // The patch replaced the block after all (the segment patch replaces an element whose
     // tag changed, and the block with it): there is nothing left to edit.
-    if (active && !this.host.root.contains(active.block)) this.end();
+    if (active && (!this.host.root.contains(active.block) || !active.block.hasAttribute("contenteditable"))) {
+      clearTimeout(this.compositionTimer);
+      this.structure.clear();
+      this.leave();
+    }
     this.structure.didRender();
   }
 
@@ -213,7 +217,7 @@ export class TextEditSession implements StructureSession {
     this.leave();
     const block = active.block;
     const composition = active.composition;
-    if (composition) block.replaceChildren(...composition.children);
+    composition?.restoreChildren();
     if (active.kind === "empty" && active.shell) {
       removeElement(active.shell);
     } else {
@@ -285,7 +289,7 @@ export class TextEditSession implements StructureSession {
       from: ownText(block),
       pending: active.kind === "text" ? active.pending : undefined,
       islands: islandsSignature(block),
-      children: Array.from(block.childNodes, (node) => node.cloneNode(true)),
+      restoreChildren: snapshotChildren(block),
       caret: caretOffset(block),
       ended: false,
     };
@@ -315,7 +319,7 @@ export class TextEditSession implements StructureSession {
     const intact = islandsSignature(block) === composition.islands;
     if (active.kind === "empty") {
       // The composed text is the block's first: the block is written with it.
-      block.replaceChildren(...composition.children);
+      composition.restoreChildren();
       if (intact && after !== "") this.structure.fill(active, after.replace(/[\t\n\r]+/g, " "));
       else caretInEmptyBlock(block);
       return true;
@@ -333,7 +337,7 @@ export class TextEditSession implements StructureSession {
     } else {
       // Marked text in an island or a nested block, or one that replaced one, is refused.
       // Text it replaced goes back to the text nodes it was in.
-      block.replaceChildren(...composition.children);
+      composition.restoreChildren();
       active.pending = composition.pending;
       placeCaret(block, start);
       if (!intact) return true;

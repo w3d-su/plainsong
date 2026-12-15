@@ -74,6 +74,30 @@
             XCTAssertEqual(fixture.refused, 0)
         }
 
+        func testEditingNestedItemAfterParentLosesLinesLeavesIdenticalSiblingAlone() async throws {
+            let fixture = try await PreviewTextEditHostedFixture.make(source: "- a\n  b\n  c\n  - same\n- same\n")
+            defer { fixture.close() }
+            let selection = try await fixture.string("""
+            (() => {
+              const parent = document.querySelector("#preview-root li");
+              parent.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+              parent.focus();
+              getSelection().setBaseAndExtent(parent.firstChild, 1, parent.firstChild, 4);
+              return getSelection().getRangeAt(0).toString();
+            })()
+            """)
+            XCTAssertEqual(selection, "\nb\n")
+            fixture.insert("X")
+            try await fixture.waitForSource("- aXc\n  - same\n- same\n")
+            try await fixture.waitForRenderOfCurrentSource()
+
+            try await fixture.pressBlock("li li", caretInLastTextNodeAt: 4)
+            fixture.insert("Z")
+            try await fixture.waitForSource("- aXc\n  - sameZ\n- same\n")
+            try await fixture.waitForRenderOfCurrentSource()
+            XCTAssertEqual(fixture.refused, 0)
+        }
+
         func testARenderOfAnotherChangeEndsTheSession() async throws {
             let fixture = try await PreviewTextEditHostedFixture.make(source: Self.source)
             defer { fixture.close() }

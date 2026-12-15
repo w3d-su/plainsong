@@ -15,7 +15,7 @@ export interface Composition {
   /** Its islands and nested blocks, which a composition must leave alone. */
   islands: string;
   /** Its children, put back before the composition is read or when it cannot be kept. */
-  children: Node[];
+  restoreChildren: () => void;
   caret: number | undefined;
   /** `compositionend` has come, and the composition is read before anything else. */
   ended: boolean;

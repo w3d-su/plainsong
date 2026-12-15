@@ -95,8 +95,9 @@ export function islandsSignature(block: Element): string {
 
 function islandSignature(island: Element): string {
   if (island.classList.contains("mermaid-rendered")) return "diagram";
-  if (!island.querySelector(".mermaid-rendered")) return island.outerHTML;
+  if (!island.hasAttribute("data-line") && !island.querySelector("[data-line], .mermaid-rendered")) return island.outerHTML;
   const copy = island.cloneNode(true) as Element;
+  for (const lined of [copy, ...copy.querySelectorAll("[data-line]")]) lined.removeAttribute("data-line");
   for (const diagram of Array.from(copy.querySelectorAll(".mermaid-rendered"))) diagram.replaceWith("diagram");
   return copy.outerHTML;
 }

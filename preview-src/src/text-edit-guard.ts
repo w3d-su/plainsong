@@ -6,6 +6,32 @@ import { headingIDPrefix } from "./heading-anchors";
 
 export const textEditGuard: { block: Element | undefined } = { block: undefined };
 
+export function shouldUpdateEditedBlock(block: Element, rendered: Element): boolean {
+  const current = block.querySelectorAll("[data-line]");
+  const next = rendered.querySelectorAll("[data-line]");
+  if (current.length !== next.length || Array.from(current).some((element, index) => element.tagName !== next[index].tagName)) {
+    return true;
+  }
+  current.forEach((element, index) => takeLine(element, next[index]));
+  return false;
+}
+
+function takeLine(element: Element, source: Element): void {
+  const line = source.getAttribute("data-line");
+  if (line === null) element.removeAttribute("data-line");
+  else if (element.getAttribute("data-line") !== line) element.setAttribute("data-line", line);
+}
+
+export function snapshotChildren(block: HTMLElement): () => void {
+  const live = block.querySelectorAll("[data-line]");
+  const copy = block.cloneNode(true) as HTMLElement;
+  const saved = copy.querySelectorAll("[data-line]");
+  return () => {
+    saved.forEach((element, index) => takeLine(element, live[index]));
+    block.replaceChildren(...copy.childNodes);
+  };
+}
+
 /** Marks what the editing session puts in the page that no render has (§2.10): an empty
  * block that Return started or whose text was deleted, and the line breaks that keep an
  * empty line one line high. Its value names the element. A patch leaves it where it is. */

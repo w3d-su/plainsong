@@ -655,6 +655,11 @@ For segmented Markdown with ordinary blocks, the bridge parses and patches the c
 range and shifts the retained suffix's source lines after insertions or deletions.
 See `docs/decisions/2026-12-01-preview-markdown-dom.md`.
 
+During preview text editing, each applied render updates source lines inside the active
+block without replacing its text or moving the caret. Restoring an input method's saved
+children also restores their current source lines. If the nested elements no longer pair
+by count and tag, the rendered block replaces the live content and editing ends.
+
 Each segment or whole render typesets equal plain-text formulas once per display mode.
 The bridge carries the serialized KaTeX fragments separately and keeps a live formula's
 children when its complete markup matches. Source positions belong to each occurrence.
