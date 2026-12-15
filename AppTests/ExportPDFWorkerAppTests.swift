@@ -2,7 +2,7 @@ import Foundation
 import MarkdownCore
 import PDFKit
 @testable import Plainsong
-import PreviewKit
+@testable import PreviewKit
 import XCTest
 
 @MainActor
@@ -30,6 +30,33 @@ final class ExportPDFWorkerAppTests: XCTestCase {
         let document = try XCTUnwrap(PDFDocument(url: destination))
         XCTAssertTrue(try XCTUnwrap(document.string).contains("Worker heading"))
         XCTAssertEqual(fixture.session.text, source)
+    }
+
+    func testFollowingHTMLUsesANewWorkerAndMatchesTheInProcessReference() async throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(
+            text: "# Shared snapshot\n\n![local](assets/pixel.png)\n\n![missing](absent.png)\n\n臺灣"
+        )
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let state = fixture.appState
+        let pdf = fixture.exportsDirectory.appendingPathComponent("first.pdf")
+        let html = fixture.exportsDirectory.appendingPathComponent("second.html")
+        let reference = fixture.exportsDirectory.appendingPathComponent("reference.html")
+        let recorder = fixture.record(returning: [pdf, html, reference])
+        var timings: [PreviewRenderTiming] = []
+        state.exportHTMLOperations.pdfRenderTimingObserver = { timings.append($0) }
+        try await XCTUnwrap(state.exportCurrentDocumentAsPDF()).value
+        try await XCTUnwrap(state.exportCurrentDocumentAsHTML()).value
+        XCTAssertEqual(timings.map(\.version), Array(repeating: fixture.session.version, count: 2))
+        XCTAssertTrue(recorder.controllers.isEmpty)
+        XCTAssertNil(state.exportHTMLOperations.pdfWorker)
+        state.exportHTMLOperations.inspectHTMLControllerInProcess = true
+        try await XCTUnwrap(state.exportCurrentDocumentAsHTML()).value
+        XCTAssertTrue(try XCTUnwrap(recorder.controllers.first).isInvalidated)
+        XCTAssertEqual(try Data(contentsOf: html), try Data(contentsOf: reference))
+        XCTAssertEqual(recorder.results.count, 3)
+        for result in recorder.results {
+            guard case .exported(_, 1, []) = result.result else { return XCTFail("Expected one omitted image") }
+        }
     }
 
     func testInvalidMDXAndCancelledPanelCannotReplaceADestination() async throws {
@@ -216,6 +243,32 @@ final class ExportPDFWorkerAppTests: XCTestCase {
         XCTAssertFalse(worker.isRunning)
         XCTAssertEqual(recorder.results.map(\.result), [.stopped(.cancelled)])
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testIdleRendererSurvivesParentCheckAndExitsOnClosedInput() async throws {
+        let child = Process()
+        child.executableURL = try XCTUnwrap(Bundle.main.url(forAuxiliaryExecutable: "PlainsongPDFRenderer"))
+        child.environment = ["HOME": NSHomeDirectory(), "CFFIXED_USER_HOME": NSHomeDirectory(),
+                             "TMPDIR": NSTemporaryDirectory()]
+        let input = Pipe()
+        child.standardInput = input
+        child.standardOutput = Pipe()
+        child.standardError = FileHandle.nullDevice
+        try child.run()
+        defer { if child.isRunning { kill(child.processIdentifier, SIGKILL) } }
+        // Keep the channel blocked beyond the first parent-liveness callback.
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertTrue(child.isRunning)
+        try input.fileHandleForWriting.close()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while child.isRunning, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(child.isRunning)
+        if !child.isRunning {
+            XCTAssertEqual(child.terminationReason, .exit)
+            XCTAssertEqual(child.terminationStatus, EXIT_FAILURE)
+        }
     }
 
     func testRegistryTeardownCancelsItsTask() {

@@ -20,6 +20,16 @@ the pinned dependency checkouts on APFS. `--full-pdf` selects the complete
 of the temporary build and retained logs. The script prints that directory
 when it acquires the shared Xcode test lock.
 
+The review replay also accepts `--max-load N` to bound the one-minute load
+at each launch. The pinned admission check times out after two minutes.
+Use `--direct` when Xcode aborts in `IDELaunchServicesLauncher` before
+executing a test. Both arms then use their built host and Xcode's bundled
+XCTest injection library with the same named test. The command checks the
+process exit status, the XCTest selected-suite receipt, the method and the
+test count. Direct launches have no xcodebuild execution footer or xcresult.
+The manifest records the launcher and load ceiling. The same artifact and
+fixture checks run in both modes.
+
 ## Controls
 
 `startup.json` contains the first PDF operation in two instrumented launches
@@ -42,7 +52,7 @@ text-section hashes across launches. The same 38 test sources run on both sides.
 to G's probe also accepts the child controller's original render timestamps.
 The main build has an unused observer slot for source compatibility. The
 app's receipt time never substitutes for WebKit dispatch or completion.
-For a PDF export without typing, the parser on both sides also accepts a
+For an export without typing, the parser on both sides also accepts a
 positive CPU total with zero main-loop intervals reaching G's 2 ms trace
 cutoff. A dash denotes an absent interval maximum. Key counts, deadlines,
 display times and export validation follow G unchanged.

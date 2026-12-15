@@ -93,7 +93,12 @@ extension AppState {
 
     private func performExport(_ snapshot: ExportHTMLOperationSnapshot) async -> ExportHTMLOperationResult {
         if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
-        if snapshot.product == .pdf, !exportHTMLOperations.inspectPDFControllerInProcess {
+        let inProcess = switch snapshot.product {
+        case .print: true
+        case .pdf: exportHTMLOperations.inspectPDFControllerInProcess
+        case .html: exportHTMLOperations.inspectHTMLControllerInProcess
+        }
+        if !inProcess {
             return await runExportHTMLOperation(snapshot, controller: nil)
         }
         do {
@@ -223,55 +228,9 @@ extension AppState {
         await exportHTMLOperations.didInspectDestination?()
         if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
 
-        if snapshot.product == .pdf {
-            return await writeExportPDF(
-                snapshot, controller: controller, destinationURL: destinationURL, disposition: disposition
-            )
-        }
-        guard let controller else { return .stopped(.renderFailed(reason: "missing-export-controller")) }
-        return await writeExportHTML(
-            snapshot, controller: controller, destinationURL: destinationURL, disposition: disposition
+        return await writeRenderedExport(
+            snapshot, controller: controller, destinationURL: destinationURL, kind: kind, disposition: disposition
         )
-    }
-
-    private func writeExportHTML(
-        _ snapshot: ExportHTMLOperationSnapshot,
-        controller: PreviewController,
-        destinationURL: URL,
-        disposition: ExportArtifactDisposition
-    ) async -> ExportHTMLOperationResult {
-        let export: PreviewHTMLExportResult
-        switch await renderStaticExportHTML(snapshot, controller: controller) {
-        case let .success(rendered):
-            export = rendered
-        case let .failure(stop):
-            return .stopped(stop)
-        }
-
-        await exportHTMLOperations.didPrepareArtifact?()
-
-        // Final fence: no suspension separates it from this synchronous one-shot write.
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .stopped(stop)
-        }
-        guard case let .ready(html, _, _) = export else {
-            return .stopped(.renderFailed(reason: "missing-export-result"))
-        }
-        let request = ExportArtifactWriteRequest(
-            destinationURL: destinationURL,
-            kind: .html,
-            disposition: disposition,
-            bytes: Data(html.utf8)
-        )
-        let outcome: ExportArtifactWriteOutcome = if let injected = exportHTMLOperations.injectedWriteOutcome {
-            injected
-        } else {
-            writeExportArtifact(request, exportSource: snapshot.session)
-        }
-        if case let .committed(commit) = outcome {
-            return .exported(commit, omittedImageCount: export.omittedImageCount)
-        }
-        return .written(outcome)
     }
 
     /// Renders the snapshot on the dedicated controller, waits for that exact `renderComplete`,

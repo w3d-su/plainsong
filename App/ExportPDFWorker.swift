@@ -3,7 +3,8 @@ import MarkdownCore
 import os
 import PreviewKit
 
-/// A worker owns one launch. Only the I/O queue configures and starts the process.
+/// A worker owns one PlainsongPDFRenderer launch. HTML returns at its export barrier.
+/// PDF continues through capture. Only the I/O queue configures and starts the process.
 /// Publish it under the lock *after* run returns, so cancelling a slow launch never
 /// blocks the editor or touches a partially configured Process.
 final class ExportPDFWorker: Sendable {
@@ -35,7 +36,8 @@ final class ExportPDFWorker: Sendable {
     }
 
     func capture(_ change: DocumentTextChange, workspaceRootURL: URL?,
-                 theme: String, lineBreaks: PreviewLineBreaks) async throws -> ExportPDFArtifact
+                 theme: String, lineBreaks: PreviewLineBreaks,
+                 output: ExportRendererOutput = .pdf) async throws -> ExportRenderArtifact
     {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -46,7 +48,8 @@ final class ExportPDFWorker: Sendable {
                         workspaceRootURL: workspaceRootURL
                     )
                     let request = ExportPDFRequest(
-                        text: change.text, version: change.version, fileKind: change.fileKind, fileURL: change.fileURL,
+                        output: output, text: change.text, version: change.version, fileKind: change.fileKind,
+                        fileURL: change.fileURL,
                         assets: location, theme: theme, lineBreaks: lineBreaks
                     )
                     let result = Result { try run(request) }
@@ -94,7 +97,7 @@ final class ExportPDFWorker: Sendable {
         }
     }
 
-    private func run(_ request: ExportPDFRequest) throws -> ExportPDFArtifact {
+    private func run(_ request: ExportPDFRequest) throws -> ExportRenderArtifact {
         guard let executable = Bundle.main.url(forAuxiliaryExecutable: "PlainsongPDFRenderer") else {
             throw CocoaError(.executableNotLoadable)
         }
@@ -129,16 +132,21 @@ final class ExportPDFWorker: Sendable {
         }
         if let stopReason { throw stopReason }
         try channel.send(request)
-        let artifact = try receive(on: channel, access: request.assets.makeExportAccess())
+        let artifact = try receive(on: channel, access: request.assets.makeExportAccess(), format: request.output)
         guard exited.wait(timeout: .now() + .seconds(5)) == .success,
-              process.terminationReason == .exit, process.terminationStatus == 0
+              process.terminationReason == .exit, process.terminationStatus == 0,
+              artifact.timing?.version == request.version
         else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return artifact
     }
 
-    func receive(on channel: ExportPDFTransport, access: PreviewAssetAccessContext?) throws -> ExportPDFArtifact {
+    func receive(
+        on channel: ExportPDFTransport,
+        access: PreviewAssetAccessContext?,
+        format: ExportRendererOutput = .pdf
+    ) throws -> ExportRenderArtifact {
         var budget = ExportPDFAssetBudget()
         while true {
             let message = try channel.receive(ExportPDFMessage.self)
@@ -151,9 +159,16 @@ final class ExportPDFWorker: Sendable {
             case let .renderFailed(reason):
                 throw ExportHTMLStopReason.renderFailed(reason: reason)
             case let .captureFailed(error):
+                guard format == .pdf else { throw CocoaError(.fileReadCorruptFile) }
                 throw error
             case let .ready(bytes, omissions, pages, timing):
-                return try channel.receiveArtifact(bytes: bytes, omissions: omissions, pages: pages, timing: timing)
+                return try channel.receiveArtifact(
+                    for: format,
+                    bytes: bytes,
+                    omissions: omissions,
+                    pages: pages,
+                    timing: timing
+                )
             }
         }
     }

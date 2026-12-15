@@ -41,11 +41,13 @@ class AnalysisTests(unittest.TestCase):
             self.replay.analyze.report(self.replay.analyze.read(self.original))
         self.assertEqual(output.getvalue().encode(), compare.git("show", f"{compare.G}:{compare.HARNESS}/summary.tsv"))
 
-    def test_solo_pdf_below_trace_threshold(self):
-        rows = [row.rsplit(" ", 1)[0] + " 0" if row.startswith("2 pdf export pdf ") else row
-                for row in self.records if not row.startswith("2 pdf slice pdf ")]
-        result = self.summarize(rows)
-        self.assertTrue(any(row.startswith("2\tpdf\t") and row.endswith("\t-\t-") for row in result.splitlines()))
+    def test_solo_export_below_trace_threshold(self):
+        for product in ("pdf", "html"):
+            rows = [row.rsplit(" ", 1)[0] + " 0" if row.startswith(f"2 pdf export {product} ") else row
+                    for row in self.records if not row.startswith(f"2 pdf slice {product} ")]
+            result = self.summarize(rows)
+            self.assertTrue(any(row.startswith("2\tpdf\t") and row.split("\t")[4] == product
+                                and row.endswith("\t-\t-") for row in result.splitlines()))
 
     def test_missing_input_or_receipt(self):
         self.summarize(self.records)

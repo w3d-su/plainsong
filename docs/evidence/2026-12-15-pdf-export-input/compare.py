@@ -24,19 +24,25 @@ def git(*args):
     return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=ROOT)
 
 
-def load_harness(directory):
+def load_harness(directory, direct=False):
     for name in ("inputs.py", "analyze.py", "replay.py", "probe.patch"):
         (directory / name).write_bytes(git("show", f"{G}:{HARNESS}/{name}"))
     analyzer = directory / "analyze.py"
     text = analyzer.read_text()
     for original, replacement in (
-        ("and cpu > 0 and count > 0", 'and cpu > 0 and (count > 0 or label == "pdf")'),
+        ("and cpu > 0 and count > 0", 'and cpu > 0 and (count > 0 or label in ("pdf", "html"))'),
         ("max(row[1] for row in slices)", 'max((row[1] for row in slices), default="-")'),
         ("max(row[2] for row in slices)", 'max((row[2] for row in slices), default="-")'),
     ):
         if text.count(original) != 1:
             raise ValueError("The pinned interval analysis changed")
         text = text.replace(original, replacement)
+    if direct:
+        # The direct host emits XCTest's own suite receipt, without xcodebuild's footer.
+        footer = 'and "** TEST EXECUTE SUCCEEDED **" in text'
+        if text.count(footer) != 1:
+            raise ValueError("The pinned launch receipt changed")
+        text = text.replace(footer, """and "Test Suite 'Selected tests' passed at " in text""")
     analyzer.write_text(text)
     sys.path.insert(0, str(directory))
     import inputs
@@ -146,6 +152,25 @@ def executable_text(helper, inputs):
     return inputs.sha(subprocess.check_output(["otool", "-arch", "arm64", "-X", "-s", "__TEXT", "__text", helper]))
 
 
+def direct_launch(folder, replay, full):
+    """Run the built, signed XCTest host when Xcode's LaunchServices launcher aborts."""
+    developer = Path(subprocess.check_output(["xcode-select", "-p"], text=True).strip())
+    platform = developer / "Platforms/MacOSX.platform/Developer"
+    products = folder / "Release"
+    host = folder / replay.analyze.HOST
+    frameworks = host / "Contents/Frameworks"
+    environment = dict(os.environ,
+                       DYLD_FRAMEWORK_PATH=f"{products}:{products}/PackageFrameworks:"
+                                           f"{developer.parent}/SharedFrameworks:{platform}/Library/Frameworks",
+                       DYLD_LIBRARY_PATH=f"{products}:{platform}/usr/lib",
+                       DYLD_INSERT_LIBRARIES=str(frameworks / "libXCTestBundleInject.dylib"),
+                       XCTestConfigurationFilePath="", XCInjectBundleInto="unused",
+                       XCTestBundlePath="Contents/PlugIns/PerformanceTests.xctest",
+                       XCInjectBundle=str(host / "Contents/PlugIns/PerformanceTests.xctest"),
+                       PLAINSONG_EXPORT_INPUT="1", PLAINSONG_FULL_PDF="1" if full else "0")
+    return [str(folder / replay.APP_BINARY), "-XCTest", "PerformanceTests." + replay.analyze.CASE], environment
+
+
 def measure(work, output, manifest, options, inputs, replay):
     full = options.full_pdf
     records = ["PDF1 full" if full else "PDF1 short"]
@@ -163,8 +188,10 @@ def measure(work, output, manifest, options, inputs, replay):
             inputs.require(executable_text(helper, inputs) == product["helperText"], "Changed renderer code")
         command = ["xcodebuild", "-xctestrun", str(spec), *replay.SETTINGS, "-derivedDataPath", str(work / "DD"),
                    "test-without-building", "-only-testing:PerformanceTests/" + replay.analyze.CASE]
+        if options.direct:
+            command, environment = direct_launch(folder, replay, full)
         log = output / f"launch-{index:02}-{arm}.log"
-        load = replay.admit(output, None)
+        load = replay.admit(output, options.max_load)
         replay.run(command, work / "source", log, 360 if full else 150, environment)
         rows = replay.analyze.extract(log, folder / replay.analyze.HOST)
         replay.analyze.parse(rows, arm, full)
@@ -185,9 +212,11 @@ def main():
     parser.add_argument("--scratch", type=Path, default=Path("/private/tmp"))
     parser.add_argument("--packages", type=Path)
     parser.add_argument("--full-pdf", action="store_true")
+    parser.add_argument("--direct", action="store_true", help="launch both built XCTest hosts directly")
+    parser.add_argument("--max-load", type=float, help="one-minute load ceiling for every launch")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        inputs, replay = load_harness(Path(temp))
+        inputs, replay = load_harness(Path(temp), options.direct)
         if options.summarize:
             return summarize(options.summarize, replay)
         with open(replay.LOCK, "a") as lease:
@@ -200,6 +229,7 @@ def main():
             print(output, flush=True)
             manifest = dict(main=BASE, pdf=candidate, harness=G, order=ORDER, fullPDF=options.full_pdf,
                             products={}, launches=[], fixture=inputs.FIXTURE_SHA,
+                            direct=options.direct, maxLoad=options.max_load,
                             started=datetime.datetime.now().astimezone().isoformat(),
                             macOS=subprocess.check_output(["sw_vers"], text=True).strip(),
                             xcode=subprocess.check_output(["xcodebuild", "-version"], text=True).strip())

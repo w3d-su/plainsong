@@ -42,6 +42,7 @@ final class ExportHTMLOfflineTests: XCTestCase {
             store.proxyConfigurations = proxies
             return store
         }
+        fixture.appState.exportHTMLOperations.inspectHTMLControllerInProcess = true
         fixture.appState.exportHTMLOperations.websiteDataStoreProvider = proxyDataStore
         fixture.appState.exportHTMLOperations.destinationChooser = { _ in destination }
         try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsHTML()).value

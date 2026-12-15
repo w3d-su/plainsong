@@ -34,3 +34,22 @@ the renderer signature on each architecture. Preserve the identifier when
 adding the Developer ID timestamp and sign the renderer before the app.
 Local XCTest entitlement repair accepts ad hoc or development identities
 only, preserves the selected identity and skips hardened or stripped builds.
+
+## Keep PDF followed by HTML off the editor's main thread
+
+[The original paired runs](../perf/2026-12-15-pdf-export-input.md) showed
+a regression when HTML followed PDF. Creating a controller after the save
+sheet would still start WebKit on the editor's main thread. Prewarming it
+would charge unrelated edits for work the user may never request.
+
+Use the same one-use renderer for each file command. The binary retains
+its signing identifier and name. HTML returns the standalone UTF-8 bytes
+from the existing correlated export barrier and skips PDF capture. The
+editor checks the expected format, length, framing and revision. HTML
+cannot carry PDF page metadata. Both products go through the same final
+ownership and revision checks and one-shot writer. A cancelled save sheet
+launches neither renderer. Print keeps the in-process AppKit controller.
+
+This adds a process launch to each HTML export. Compare duration as well
+as input latency. The in-process reference remains available to hosted
+tests that inspect WebKit, supply a proxy or inject capture errors.

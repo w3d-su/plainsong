@@ -616,14 +616,15 @@ names, and `completionWorkspace` republishes only when its value changes literal
   when another document is shown. If only the https-image exception fails, the preference
   is treated as off. Export keeps the blocking list for its whole life and will not tell
   JavaScript that remote images are allowed.
-- **PDF export on Mac** starts one sandbox-inheriting `PlainsongPDFRenderer` after
+- **PDF and HTML export on Mac** starts one sandbox-inheriting `PlainsongPDFRenderer` after
   destination inspection. It owns the dedicated offscreen `PreviewController` and
-  the correlated render, HTML barrier and PDF capture. The app retains the workspace
+  the correlated render and HTML barrier. HTML returns the serialized document
+  at that point. PDF continues through capture. The app retains the workspace
   grant, checks image requests against the snapshot's root, and owns the final
   revision check and one-shot write. The worker bounds frames, transfers and image
   requests, stops on a new source revision or quit, and escalates an ignored stop
-  after 500 ms. HTML and Print stay in the app. See the
-  [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md).
+  after 500 ms. Print stays in the app. See the [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md)
+  and [transfer limits](docs/decisions/2026-12-16-export-renderer-boundaries.md).
 - **Local assets:** custom scheme `asset://` via `WKURLSchemeHandler`. JS rewrites
   relative image/link `src` to `asset://<workspace-relative-path>`; the handler resolves
   against the current file's directory / workspace root. Render payloads carry an opaque

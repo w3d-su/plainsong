@@ -30,7 +30,7 @@ final class ExportPDFTransportTests: XCTestCase {
         try assertRefused(pages: (1 ... ExportPDFMessage.maximumShrunkPages + 1).map {
             ExportPDFShrunkPage(pageNumber: $0, scale: 0.25)
         })
-        for length in [-1, 0, ExportPDFMessage.maximumPDFBytes + 1, Int.max] {
+        for length in [-1, 0, ExportRendererOutput.pdf.maximumBytes + 1, Int.max] {
             try assertRefused(bytes: length)
         }
         try assertRefused(omissions: -1)
@@ -39,14 +39,34 @@ final class ExportPDFTransportTests: XCTestCase {
     func testValidMetadataSurvivesAndTrailingBytesDoNot() throws {
         let pages = [ExportPDFShrunkPage(pageNumber: 2, scale: 0.25)]
         let channel = try fileChannel()
-        try channel.send(ExportPDFMessage.ready(bytes: 5, omissions: 1, shrunkPages: pages, timing: nil))
-        try channel.output.write(contentsOf: Data("%PDF-".utf8))
+        let data = Data("%PDF-1.7\n%%EOF\n".utf8)
+        try channel.send(ExportPDFMessage.ready(bytes: data.count, omissions: 1, shrunkPages: pages, timing: nil))
+        try channel.output.write(contentsOf: data)
         let artifact = try ExportPDFWorker().receive(on: channel, access: nil)
         XCTAssertEqual(artifact.shrunkPages, pages)
         XCTAssertEqual(artifact.omittedImageCount, 1)
         try channel.output.write(contentsOf: Data([0]))
         try channel.input.seek(toOffset: 0)
         XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil))
+    }
+
+    func testHostRejectsWrongProductTruncatedBodyAndInvalidHTML() throws {
+        let html = Data("<!DOCTYPE html>\n<html></html>\n".utf8)
+        let pdf = Data("%PDF-1.7\n%%EOF\n".utf8)
+        XCTAssertTrue(ExportRendererOutput.html.accepts(html))
+        XCTAssertTrue(ExportRendererOutput.pdf.accepts(pdf))
+        XCTAssertFalse(ExportRendererOutput.pdf.accepts(html))
+        XCTAssertFalse(ExportRendererOutput.html.accepts(pdf))
+        XCTAssertFalse(ExportRendererOutput.pdf.accepts(pdf.dropLast(2)))
+        XCTAssertFalse(ExportRendererOutput.html.accepts(html.dropLast()))
+        var invalidHTML = html
+        invalidHTML[17] = 0xFF
+        XCTAssertFalse(ExportRendererOutput.html.accepts(invalidHTML))
+        let channel = try fileChannel()
+        try channel.send(ExportPDFMessage.ready(bytes: html.count, omissions: 0,
+                                                shrunkPages: [.init(pageNumber: 1, scale: 0.5)], timing: nil))
+        try channel.output.write(contentsOf: html)
+        XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil, format: .html))
     }
 
     func testAssetRefusalsRoundTripWithoutCollapsingSizeOrContainment() throws {

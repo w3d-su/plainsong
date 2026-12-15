@@ -19,7 +19,7 @@ def digest(binary):
 
 
 def capture(host, container, document=None):
-    request = dict(text=document or "# Release PDF\n\n測試 123\n", version=11, fileKind="markdown", theme="light",
+    request = dict(output="pdf", text=document or "# Release PDF\n\n測試 123\n", version=11, fileKind="markdown", theme="light",
                    lineBreaks="standard", assets={})
     data = plistlib.dumps(request, fmt=plistlib.FMT_BINARY)
     flags = ["--container"] if container else []

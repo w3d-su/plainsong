@@ -8,9 +8,37 @@ protocol ExportPDFFrame: Codable, Sendable {
     static var maximumFrameBytes: Int { get }
 }
 
+/// The renderer already produces the completed standalone HTML before PDF capture.
+/// Only the host selects which bytes to return and which limits to enforce.
+enum ExportRendererOutput: String, Codable, Sendable {
+    case html
+    case pdf
+
+    var maximumBytes: Int {
+        switch self {
+        case .html: 64 * 1024 * 1024
+        case .pdf: 128 * 1024 * 1024
+        }
+    }
+
+    func accepts(_ data: Data) -> Bool {
+        switch self {
+        case .html:
+            return data.starts(with: "<!DOCTYPE html>\n".utf8)
+                && data.suffix(8).elementsEqual("</html>\n".utf8)
+                && String(data: data, encoding: .utf8) != nil
+        case .pdf:
+            let trailer = data.suffix(32)
+            guard let end = trailer.lastIndex(where: { ![9, 10, 13, 32].contains($0) }) else { return false }
+            return data.starts(with: "%PDF-".utf8) && trailer[...end].suffix(5).elementsEqual("%%EOF".utf8)
+        }
+    }
+}
+
 struct ExportPDFRequest: ExportPDFFrame {
     static let maximumFrameBytes = 129 * 1024 * 1024
 
+    let output: ExportRendererOutput
     let text: String
     let version: Int
     let fileKind: FileKind
@@ -20,7 +48,7 @@ struct ExportPDFRequest: ExportPDFFrame {
     let lineBreaks: PreviewLineBreaks
 }
 
-struct ExportPDFArtifact: Sendable {
+struct ExportRenderArtifact: Sendable {
     let data: Data
     let omittedImageCount: Int
     let shrunkPages: [ExportPDFShrunkPage]
@@ -29,7 +57,6 @@ struct ExportPDFArtifact: Sendable {
 
 enum ExportPDFMessage: ExportPDFFrame {
     static let maximumFrameBytes = 1024 * 1024
-    static let maximumPDFBytes = 128 * 1024 * 1024
     static let maximumShrunkPages = 4096
 
     case asset(URL)
@@ -68,18 +95,19 @@ struct ExportPDFTransport: Sendable {
         return try PropertyListDecoder().decode(type, from: read(count))
     }
 
-    func receiveArtifact(bytes: Int, omissions: Int, pages: [ExportPDFShrunkPage],
-                         timing: PreviewRenderTiming?) throws -> ExportPDFArtifact
+    func receiveArtifact(for format: ExportRendererOutput, bytes: Int, omissions: Int, pages: [ExportPDFShrunkPage],
+                         timing: PreviewRenderTiming?) throws -> ExportRenderArtifact
     {
-        guard (1 ... ExportPDFMessage.maximumPDFBytes).contains(bytes), omissions >= 0,
+        guard (1 ... format.maximumBytes).contains(bytes), omissions >= 0,
+              format == .pdf || pages.isEmpty,
               pages.count <= ExportPDFMessage.maximumShrunkPages,
               pages.allSatisfy({ $0.pageNumber > 0 && $0.scale.isFinite && $0.scale > 0 && $0.scale < 1 })
         else { throw CocoaError(.fileReadCorruptFile) }
         let data = try read(bytes)
-        guard data.starts(with: "%PDF-".utf8), try input.read(upToCount: 1) == nil else {
+        guard format.accepts(data), try input.read(upToCount: 1) == nil else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        return ExportPDFArtifact(data: data, omittedImageCount: omissions, shrunkPages: pages, timing: timing)
+        return ExportRenderArtifact(data: data, omittedImageCount: omissions, shrunkPages: pages, timing: timing)
     }
 
     private func read(_ count: Int) throws -> Data {

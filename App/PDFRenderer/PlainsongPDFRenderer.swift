@@ -59,7 +59,9 @@ private enum PlainsongPDFRenderer {
         guard parent > 1 else { exit(EXIT_FAILURE) }
         let monitor = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "app.plainsong.pdf-renderer.parent"))
         monitor.schedule(deadline: .now() + 1, repeating: .seconds(1))
-        monitor.setEventHandler { if getppid() != parent { _exit(EXIT_FAILURE) } }
+        monitor.setEventHandler { @Sendable in
+            if getppid() != parent { _exit(EXIT_FAILURE) }
+        }
         monitor.resume()
         defer { monitor.cancel() }
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -101,6 +103,13 @@ private enum PlainsongPDFRenderer {
             let export = await controller.exportHTML(matchingRenderID: renderID)
             if case let .failed(reason, _, _) = export {
                 return try await channel.finish(.renderFailed(reason))
+            }
+            if request.output == .html, case let .ready(html, _, _) = export {
+                let data = Data(html.utf8)
+                return try await channel.finish(
+                    .ready(bytes: data.count, omissions: export.omittedImageCount, shrunkPages: [], timing: timing),
+                    data: data
+                )
             }
             let document: ExportPDFDocument
             do {
