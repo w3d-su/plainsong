@@ -261,3 +261,43 @@ describe("preview text edit session", () => {
     expect(document.querySelector("[contenteditable]")).toBeNull();
   });
 });
+
+// `project-reference.md` §7.2: with `preserve` a soft line break shows as `<br>`.
+describe("preview text edit session: preserved line breaks", () => {
+  it("edits each line of a paragraph, on the side of the break the caret is", async () => {
+    const lines = "line one\nline two\n";
+    await render(1, lines, { lineBreaks: "preserve" });
+    const paragraph = block("p");
+    expect(paragraph.innerHTML).toBe("line one<br>\nline two");
+    press(paragraph);
+    expect(paragraph.getAttribute("contenteditable")).toBe("plaintext-only");
+    caret(paragraph.firstChild!, 8);
+    type(paragraph, "A");
+    caret(paragraph.lastChild!, 1);
+    type(paragraph, "B");
+    expect(paragraph.innerHTML).toBe("line oneA<br>\nBline two");
+    expect(edits().map(({ offset, replacement }) => ({ offset, replacement }))).toEqual([
+      { offset: 8, replacement: "A" },
+      { offset: 10, replacement: "B" },
+    ]);
+    // The break itself is not text: deleting across it is refused, as at a hard break.
+    expect(input(paragraph, "deleteContentBackward", null, [paragraph.firstChild!, 9, paragraph.lastChild!, 1])).toBe(true);
+    expect(edits()).toHaveLength(2);
+  });
+
+  it("ends when a render shows soft line breaks another way, so no block keeps the old way", async () => {
+    const list = "- item\n  - nested a\n    nested b\n";
+    await render(1, list);
+    const item = block("li");
+    press(item);
+    caret(item.firstChild!, 4);
+    type(item, "X");
+    // The App renders the same text again after the setting changes, named after the chain.
+    await render(2, list.replace("item", "itemX"), { lineBreaks: "preserve", textEdit: { renderID: 1, sequence: 1 } });
+    expect(item.hasAttribute("contenteditable")).toBe(false);
+    expect(item.querySelector("li")!.innerHTML).toBe("nested a<br>\nnested b");
+    // The block is edited with the page's setting from then on.
+    press(item.querySelector("li")!);
+    expect(item.querySelector("li")!.getAttribute("contenteditable")).toBe("plaintext-only");
+  });
+});

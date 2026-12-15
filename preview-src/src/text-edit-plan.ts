@@ -40,6 +40,10 @@ export interface BlockTextModel {
   /** The scope's tree outside the block, and the block's islands. An edit keeps both. */
   outside: string;
   islands: string;
+  /** Where in `text` the soft line breaks a `preserve` page shows as `<br>` are. They are
+   * not in `text`, so an edit keeps them where they are. Empty with `standard`, where a
+   * soft line break is the LF in `text`. */
+  breaks: number[];
 }
 
 export type TextEditPlan =
@@ -77,6 +81,8 @@ export function modelIn(scope: EditScope, tree: SourceNode, key: BlockKey, ownTe
   const base = positionBase(scope.source);
   const numbers = new Map<SourceNode, number>();
   const runs: TextRun[] = [];
+  const breaks: number[] = [];
+  const preserve = scope.lineBreaks === "preserve";
   let text = "";
   collectRuns(block, (node, ancestors) => {
     // micromark keeps a soft line break's CR LF or CR in the value. Parsing the preview's
@@ -85,18 +91,30 @@ export function modelIn(scope: EditScope, tree: SourceNode, key: BlockKey, ownTe
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
     const aligned = from === undefined || to === undefined ? undefined : alignRun(value, scope.source, from + base, to + base);
-    runs.push({
-      node,
-      textStart: text.length,
-      textEnd: text.length + value.length,
-      charStart: aligned?.start,
-      charEnd: aligned?.end,
-      formatting: formattingKey(ancestors, scope.source, numbers),
-    });
-    text += value;
+    const formatting = formattingKey(ancestors, scope.source, numbers);
+    // With `preserve` the page shows each line ending in a text node as a `<br>`
+    // (`remarkLineBreaks`), which is not own text: each line of the value is a run of its
+    // own, and the line ending's source belongs to no character, as an island's does.
+    const lines = preserve ? value.split("\n") : [value];
+    let at = 0;
+    for (const [index, line] of lines.entries()) {
+      if (index > 0) breaks.push(text.length);
+      if (line !== "" || lines.length === 1) {
+        runs.push({
+          node,
+          textStart: text.length,
+          textEnd: text.length + line.length,
+          charStart: aligned?.start.slice(at, at + line.length),
+          charEnd: aligned?.end.slice(at, at + line.length),
+          formatting,
+        });
+      }
+      text += line;
+      at += line.length + 1;
+    }
   });
   if (text !== ownText) return undefined;
-  return { scope, key, text, runs, outside: signature(ownTree(tree, scope), block), islands: islands(block) };
+  return { scope, key, text, runs, outside: signature(ownTree(tree, scope), block), islands: islands(block), breaks };
 }
 
 const asciiPunctuation = /[!-/:-@[-`{-~]/;
@@ -188,6 +206,8 @@ function planExact(
     // The text the edit leaves keeps its formatting, and the typed text takes the run's. A
     // `*` typed at the end of bold `b` must not land after the bold (`**b***`).
     const formatting = formattingAfter(model, prefix, removedEnd, inserted.length, run.formatting);
+    // A run never spans a `preserve` line break: the breaks after it move with the edit.
+    const breaks = model.breaks.map((offset) => (offset >= run.textEnd ? offset + inserted.length - (removedEnd - prefix) : offset));
     const from = prefix - run.textStart;
     const to = removedEnd - run.textStart;
     if (value.slice(0, from) + inserted + value.slice(to) === "") continue;
@@ -201,7 +221,7 @@ function planExact(
         const end = rangeEnd ?? rangeStart;
         if (end < rangeStart) continue;
         for (const candidate of replacements(source, inserted, value, from, charStart, charEnd, rangeStart)) {
-          const next = verified(model, source.slice(0, candidate.offset) + candidate.replacement + source.slice(end), target, formatting);
+          const next = verified(model, source.slice(0, candidate.offset) + candidate.replacement + source.slice(end), target, formatting, breaks);
           if (next) {
             return {
               kind: "edit",
@@ -267,16 +287,18 @@ function replacements(
 
 /**
  * The model of the same block with `source` as its scope, when that source shows `text` in
- * the block, each character formatted as `formatting` says, and changes nothing else: the
- * scope's tree outside the block and the block's islands are the same. The block's inline
+ * the block, each character formatted as `formatting` says, its `preserve` line breaks at
+ * `breaks`, and changes nothing else: the scope's tree outside the block and the block's
+ * islands are the same. The block's inline
  * structure may differ where the formatting does not: `www.e` becomes a link whatever is
  * escaped, and `formattingKey` leaves such links out.
  */
-function verified(model: BlockTextModel, source: string, text: string, formatting: string[]): BlockTextModel | undefined {
+function verified(model: BlockTextModel, source: string, text: string, formatting: string[], breaks: number[]): BlockTextModel | undefined {
   // There is a model only when the block's text nodes spell `text`. A typed `*b*` shows
   // `b`, and a typed `[x]` that a definition makes a reference is an island.
   const next = modelForBlock({ ...model.scope, source }, model.key, text);
   if (!next || next.outside !== model.outside || next.islands !== model.islands) return undefined;
+  if (next.breaks.join(",") !== breaks.join(",")) return undefined;
   for (const run of next.runs) {
     for (let index = run.textStart; index < run.textEnd; index++) if (formatting[index] !== run.formatting) return undefined;
   }
