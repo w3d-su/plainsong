@@ -620,7 +620,9 @@ names, and `completionWorkspace` republishes only when its value changes literal
   destination inspection. It owns the dedicated offscreen `PreviewController` and
   the correlated render, HTML barrier and PDF capture. The app retains the workspace
   grant, checks image requests against the snapshot's root, and owns the final
-  revision check and one-shot write. HTML and Print stay in the app. See the
+  revision check and one-shot write. The worker bounds frames, transfers and image
+  requests, stops on a new source revision or quit, and escalates an ignored stop
+  after 500 ms. HTML and Print stay in the app. See the
   [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md).
 - **Local assets:** custom scheme `asset://` via `WKURLSchemeHandler`. JS rewrites
   relative image/link `src` to `asset://<workspace-relative-path>`; the handler resolves
@@ -1286,7 +1288,11 @@ make format           # swiftformat . && swiftlint --fix
   path adds `-o runtime --timestamp`. Both paths then run `codesign --verify --strict`
   on each nested item including the embedded PDF renderer and `codesign --verify --deep --strict`
   on the finished app (verification only). The renderer's signature must carry exactly
-  the sandbox and inheritance entitlements. A shipped plist whose `PLAINSONG_UPDATES_ENABLED` is not `NO`
+  the sandbox and inheritance entitlements. Check its signing identifier per slice
+  and, for Developer ID, the authority, hardened runtime and secure timestamp.
+  The release switch strips the app and renderer after dSYM generation. Both dSYMs
+  must match every architecture and ship only in the private symbol archive.
+  A shipped plist whose `PLAINSONG_UPDATES_ENABLED` is not `NO`
   must have the pinned EdDSA public key (compared as decoded bytes), the expected HTTPS
   feed, `SURequireSignedFeed`, and `SUVerifyUpdateBeforeExtraction`; the script's
   `--self-test` also requires `project.yml` to carry that key and feed. The key check matches Sparkle 2.10.0: trim

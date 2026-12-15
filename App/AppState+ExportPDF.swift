@@ -192,6 +192,16 @@ extension AppState {
             } else {
                 let worker = ExportPDFWorker()
                 exportHTMLOperations.pdfWorker = worker
+                // Subscribe synchronously before launch. Dirty documents don't publish
+                // objectWillChange on every edit, but every revision reaches this stream.
+                let changes = shownSession.textChanges(includeCurrent: false)
+                let revisionWatch = Task {
+                    for await change in changes where change.version != snapshot.textChange.version {
+                        worker.stop(.documentChanged)
+                        break
+                    }
+                }
+                defer { revisionWatch.cancel() }
                 document = try await worker.capture(
                     snapshot.textChange, workspaceRootURL: snapshot.workspaceRootURL,
                     theme: snapshot.theme.rawValue, lineBreaks: snapshot.lineBreaks

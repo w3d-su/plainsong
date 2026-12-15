@@ -159,6 +159,73 @@ final class ExportPDFWorkerAppTests: XCTestCase {
         XCTAssertFalse(worker.isRunning)
     }
 
+    func testEditingDirtySourceStopsRendererBeforePublication() async throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let state = fixture.appState
+        fixture.session.replaceText("# Dirty")
+        let destination = fixture.exportsDirectory.appendingPathComponent("edited.pdf")
+        let original = Data("Previous PDF".utf8)
+        try original.write(to: destination)
+        let recorder = fixture.record(returning: [destination])
+        let task = try XCTUnwrap(state.exportCurrentDocumentAsPDF())
+        try await waitForWorker(state)
+        let worker = try XCTUnwrap(state.exportHTMLOperations.pdfWorker)
+        fixture.session.replaceText("# Newer revision")
+        await task.value
+        XCTAssertEqual(worker.stopReason, .documentChanged)
+        XCTAssertFalse(worker.isRunning)
+        XCTAssertEqual(recorder.results.map(\.result), [.stopped(.documentChanged)])
+        XCTAssertEqual(try Data(contentsOf: destination), original)
+    }
+
+    func testDeadlineEscalatesWhenRendererDoesNotExitGracefully() async {
+        let worker = ExportPDFWorker(timeout: .milliseconds(20)) { process in
+            // Simulate a helper that never responds to the graceful stop.
+            XCTAssertEqual(kill(process.processIdentifier, SIGSTOP), 0)
+        }
+        let request = DocumentTextChange(text: "# Stalled", version: 1, fileKind: .markdown, fileURL: nil)
+        let start = ContinuousClock.now
+        do {
+            _ = try await worker.capture(request, workspaceRootURL: nil, theme: "light", lineBreaks: .standard)
+            XCTFail("A stalled renderer returned an artifact")
+        } catch {
+            XCTAssertEqual(error as? ExportHTMLStopReason, .renderFailed(reason: "timeout"))
+        }
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .milliseconds(500))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+        XCTAssertFalse(worker.isRunning)
+    }
+
+    func testConfirmedQuitCancelsAllRegisteredWindowExports() async throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let state = fixture.appState
+        let sibling = state.makeSiblingFacade(admitsFileOperations: true)
+        sibling.shownSession = fixture.session
+        sibling.exportHTMLOperations.activeTask = Task { try? await Task.sleep(for: .seconds(10)) }
+        let destination = fixture.exportsDirectory.appendingPathComponent("quit.pdf")
+        let recorder = fixture.record(returning: [destination])
+        let task = try XCTUnwrap(state.exportCurrentDocumentAsPDF())
+        try await waitForWorker(state)
+        let worker = try XCTUnwrap(state.exportHTMLOperations.pdfWorker)
+        state.stopExportsForTermination()
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertEqual(sibling.exportHTMLOperations.activeTask?.isCancelled, true)
+        await task.value
+        XCTAssertFalse(worker.isRunning)
+        XCTAssertEqual(recorder.results.map(\.result), [.stopped(.cancelled)])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testRegistryTeardownCancelsItsTask() {
+        let task = Task<Void, Never> { try? await Task.sleep(for: .seconds(10)) }
+        var registry: ExportHTMLOperationRegistry? = ExportHTMLOperationRegistry()
+        registry?.activeTask = task
+        registry = nil
+        XCTAssertTrue(task.isCancelled)
+    }
+
     private func waitForWorker(_ state: AppState) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         while state.exportHTMLOperations.pdfWorker?.isRunning != true,

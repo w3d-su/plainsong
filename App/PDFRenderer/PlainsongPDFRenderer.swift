@@ -3,8 +3,27 @@ import MarkdownCore
 import PreviewKit
 
 private actor PDFChannel: PreviewAssetReading {
-    private let transport = ExportPDFTransport(input: .standardInput, output: .standardOutput)
+    // Blocking pipe reads and multi-megabyte writes must not occupy the cooperative pool.
+    private let queue = DispatchSerialQueue(label: "app.plainsong.pdf-renderer.channel", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        queue.asUnownedSerialExecutor()
+    }
+
+    private let transport: ExportPDFTransport
     private var finished = false
+
+    init() throws {
+        // Keep the protocol private before AppKit (or a stray print) can write to stdout.
+        let descriptor = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3)
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let stream = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        let sink = open("/dev/null", O_WRONLY | O_CLOEXEC)
+        guard sink >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(sink) }
+        guard dup2(sink, STDOUT_FILENO) >= 0,
+              fcntl(descriptor, F_SETNOSIGPIPE, 1) != -1 else { throw CocoaError(.fileWriteUnknown) }
+        transport = ExportPDFTransport(input: .standardInput, output: stream)
+    }
 
     func request() throws -> ExportPDFRequest {
         try transport.receive(ExportPDFRequest.self)
@@ -14,14 +33,14 @@ private actor PDFChannel: PreviewAssetReading {
         try Task.checkCancellation()
         guard !finished else { throw CancellationError() }
         try transport.send(ExportPDFMessage.asset(request.resolvedURL))
-        let asset = try transport.receive(ExportPDFAsset.self)
-        guard let url = asset.url, let bytes = asset.data else {
-            throw PreviewAssetReadFailure.unavailable
+        switch try transport.receive(ExportPDFAsset.self) {
+        case let .failure(error): throw error
+        case let .image(url, bytes):
+            guard bytes.count <= request.maximumByteCount else { throw PreviewAssetReadFailure.tooLarge }
+            return PreviewAssetReadResult(
+                requestID: request.requestID, coordinatedURL: url, bytes: bytes, access: request.access
+            )
         }
-        guard bytes.count <= request.maximumByteCount else { throw PreviewAssetReadFailure.tooLarge }
-        return PreviewAssetReadResult(
-            requestID: request.requestID, coordinatedURL: url, bytes: bytes, access: request.access
-        )
     }
 
     func finish(_ message: ExportPDFMessage, data: Data? = nil) throws {
@@ -34,9 +53,17 @@ private actor PDFChannel: PreviewAssetReading {
 @main
 private enum PlainsongPDFRenderer {
     @MainActor static func main() {
+        guard let channel = try? PDFChannel() else { exit(EXIT_FAILURE) }
+        // Cover a parent crash or quit racing launch, even when the channel is idle during capture.
+        let parent = getppid()
+        guard parent > 1 else { exit(EXIT_FAILURE) }
+        let monitor = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "app.plainsong.pdf-renderer.parent"))
+        monitor.schedule(deadline: .now() + 1, repeating: .seconds(1))
+        monitor.setEventHandler { if getppid() != parent { _exit(EXIT_FAILURE) } }
+        monitor.resume()
+        defer { monitor.cancel() }
         NSApplication.shared.setActivationPolicy(.prohibited)
         Task { @MainActor in
-            let channel = PDFChannel()
             do {
                 let request = try await channel.request()
                 try await render(request, channel: channel)

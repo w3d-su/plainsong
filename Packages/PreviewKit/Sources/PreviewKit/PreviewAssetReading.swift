@@ -43,7 +43,7 @@ public struct PreviewAssetReadResult: Sendable {
     }
 }
 
-public enum PreviewAssetReadFailure: Error, Equatable, Sendable {
+public enum PreviewAssetReadFailure: Error, Equatable, Sendable, Codable {
     case unavailable
     case accessChanged
     case outsideRoot

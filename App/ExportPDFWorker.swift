@@ -3,19 +3,35 @@ import MarkdownCore
 import os
 import PreviewKit
 
+/// A worker owns one launch. Only the I/O queue configures and starts the process.
+/// Publish it under the lock *after* run returns, so cancelling a slow launch never
+/// blocks the editor or touches a partially configured Process.
 final class ExportPDFWorker: Sendable {
+    private struct State {
+        var process: Process?
+        var stopReason: ExportHTMLStopReason?
+        var terminating = false
+    }
+
     private static let deadlines = DispatchQueue(label: "app.plainsong.pdf-renderer.deadlines")
     private let io = DispatchQueue(label: "app.plainsong.pdf-renderer.io", qos: .userInitiated)
-    private let process = Process()
-    private let stopReason = OSAllocatedUnfairLock<ExportHTMLStopReason?>(initialState: nil)
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let timeout: DispatchTimeInterval
+    private let requestExit: @Sendable (Process) -> Void
 
-    init(timeout: DispatchTimeInterval = .seconds(180)) {
+    init(timeout: DispatchTimeInterval = .seconds(180),
+         requestExit: @escaping @Sendable (Process) -> Void = { $0.terminate() })
+    {
         self.timeout = timeout
+        self.requestExit = requestExit
     }
 
     var isRunning: Bool {
-        process.isRunning
+        state.withLock { $0.process?.isRunning == true }
+    }
+
+    var stopReason: ExportHTMLStopReason? {
+        state.withLock { $0.stopReason }
     }
 
     func capture(_ change: DocumentTextChange, workspaceRootURL: URL?,
@@ -34,7 +50,7 @@ final class ExportPDFWorker: Sendable {
                         assets: location, theme: theme, lineBreaks: lineBreaks
                     )
                     let result = Result { try run(request) }
-                    if let reason = stopReason.withLock({ $0 }) {
+                    if let reason = stopReason {
                         continuation.resume(throwing: reason)
                     } else {
                         continuation.resume(with: result)
@@ -47,12 +63,35 @@ final class ExportPDFWorker: Sendable {
     }
 
     func stop(_ reason: ExportHTMLStopReason = .cancelled) {
-        let first = stopReason.withLock { current in
-            guard current == nil else { return false }
-            current = reason
+        state.withLock { $0.stopReason = $0.stopReason ?? reason }
+        terminate()
+    }
+
+    /// The app's run loop may stop before the normal grace period elapses.
+    func stopForTermination() {
+        state.withLock { $0.stopReason = $0.stopReason ?? .cancelled }
+        forceExit()
+    }
+
+    private func terminate() {
+        let sent = state.withLock { state in
+            guard !state.terminating, let process = state.process, process.isRunning else { return false }
+            state.terminating = true
+            requestExit(process)
             return true
         }
-        if first, process.isRunning { process.terminate() }
+        if sent {
+            Self.deadlines.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
+                self?.forceExit()
+            }
+        }
+    }
+
+    private func forceExit() {
+        state.withLock { state in
+            guard let process = state.process, process.isRunning else { return }
+            kill(process.processIdentifier, SIGKILL)
+        }
     }
 
     private func run(_ request: ExportPDFRequest) throws -> ExportPDFArtifact {
@@ -65,54 +104,81 @@ final class ExportPDFWorker: Sendable {
         guard fcntl(channel.output.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
             throw CocoaError(.fileWriteUnknown)
         }
+        let process = Process()
         process.executableURL = executable
         let home = NSHomeDirectory()
         process.environment = ["HOME": home, "CFFIXED_USER_HOME": home, "TMPDIR": NSTemporaryDirectory()]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        if let reason = stopReason.withLock({ $0 }) { throw reason }
+        if let stopReason { throw stopReason }
+        let exited = DispatchGroup()
+        exited.enter()
+        process.terminationHandler = { _ in exited.leave() }
         try process.run()
+        state.withLock { $0.process = process }
         let watchdog = DispatchWorkItem { [weak self] in self?.stop(.renderFailed(reason: "timeout")) }
         Self.deadlines.asyncAfter(deadline: .now() + timeout, execute: watchdog)
         defer {
             watchdog.cancel()
             try? channel.output.close()
             try? channel.input.close()
-            if process.isRunning { process.terminate() }
-            process.waitUntilExit()
+            terminate()
+            if exited.wait(timeout: .now() + .seconds(1)) == .timedOut { forceExit() }
+            state.withLock { $0.process = nil }
         }
-        if let reason = stopReason.withLock({ $0 }) { throw reason }
+        if let stopReason { throw stopReason }
         try channel.send(request)
         let artifact = try receive(on: channel, access: request.assets.makeExportAccess())
-        process.waitUntilExit()
-        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+        guard exited.wait(timeout: .now() + .seconds(5)) == .success,
+              process.terminationReason == .exit, process.terminationStatus == 0
+        else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return artifact
     }
 
-    private func receive(
-        on channel: ExportPDFTransport, access: PreviewAssetAccessContext?
-    ) throws -> ExportPDFArtifact {
+    func receive(on channel: ExportPDFTransport, access: PreviewAssetAccessContext?) throws -> ExportPDFArtifact {
+        var budget = ExportPDFAssetBudget()
         while true {
-            if let reason = stopReason.withLock({ $0 }) { throw reason }
-            switch try channel.receive(ExportPDFMessage.self) {
+            let message = try channel.receive(ExportPDFMessage.self)
+            if let stopReason { throw stopReason }
+            switch message {
             case let .asset(url):
-                let asset = try? access.map { try PreviewController.exportAsset(at: url, within: $0) }
-                try channel.send(ExportPDFAsset(url: asset?.url, data: asset?.data))
+                try autoreleasepool {
+                    try channel.send(budget.read(url, access: access))
+                }
             case let .renderFailed(reason):
                 throw ExportHTMLStopReason.renderFailed(reason: reason)
             case let .captureFailed(error):
                 throw error
             case let .ready(bytes, omissions, pages, timing):
-                guard bytes > 0, omissions >= 0 else { throw ExportPDFCaptureError.emptyDocument }
-                let data = try channel.read(bytes)
-                guard data.starts(with: "%PDF-".utf8), try channel.input.read(upToCount: 1) == nil else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                return ExportPDFArtifact(data: data, omittedImageCount: omissions, shrunkPages: pages, timing: timing)
+                return try channel.receiveArtifact(bytes: bytes, omissions: omissions, pages: pages, timing: timing)
             }
         }
+    }
+}
+
+/// Both scheme loads and HTML resource discovery can request the same raster.
+/// Bound repeated reads separately from PreviewKit's distinct-image embed budget.
+struct ExportPDFAssetBudget {
+    private var requests = 8192
+    private var remainingBytes = 256 * 1024 * 1024
+
+    mutating func read(_ url: URL, access: PreviewAssetAccessContext?) throws -> ExportPDFAsset {
+        guard requests > 0 else { throw CocoaError(.fileReadTooLarge) }
+        requests -= 1
+        guard let access else { return .failure(.unavailable) }
+        let asset: (url: URL, data: Data)
+        do {
+            asset = try PreviewController.exportAsset(at: url, within: access)
+        } catch let failure as PreviewAssetReadFailure {
+            return .failure(failure)
+        } catch {
+            return .failure(.providerFailed)
+        }
+        guard asset.data.count <= remainingBytes else { throw CocoaError(.fileReadTooLarge) }
+        remainingBytes -= asset.data.count
+        return .image(asset.url, asset.data)
     }
 }

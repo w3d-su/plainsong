@@ -50,6 +50,8 @@ DERIVED_DATA="$OUT_DIR/DerivedData"
 APP_PATH="$DERIVED_DATA/Build/Products/Release/Plainsong.app"
 EXECUTABLE_PATH="$APP_PATH/Contents/MacOS/Plainsong"
 DSYM_PATH="$APP_PATH.dSYM"
+RENDERER_PATH="$APP_PATH/Contents/MacOS/PlainsongPDFRenderer"
+RENDERER_DSYM="$(dirname "$APP_PATH")/PlainsongPDFRenderer.dSYM"
 if [[ "$UNSIGNED" == "1" ]]; then
     DMG_PATH="$OUT_DIR/Plainsong-$MARKETING_VERSION-$BUILD_NUMBER-unsigned.dmg"
 else
@@ -77,13 +79,13 @@ else
         CODE_SIGN_STYLE=Manual
         CODE_SIGN_IDENTITY="$PLAINSONG_SIGNING_IDENTITY"
         ENABLE_HARDENED_RUNTIME=YES
-        OTHER_CODE_SIGN_FLAGS=--timestamp
+        'OTHER_CODE_SIGN_FLAGS=$(inherited) --timestamp'
     )
 fi
 # Strip the shipped executable (docs/decisions/2026-10-22-release-strips-symbols-keeps-dsym.md):
 # the unstripped universal binary was 32.2 MiB, 14 MiB of it symbol tables.
 # project.yml turns this switch into DEPLOYMENT_POSTPROCESSING=YES,
-# STRIP_INSTALLED_PRODUCT=YES and STRIP_STYLE=all on the app target alone, so
+# STRIP_INSTALLED_PRODUCT=YES and STRIP_STYLE=all on the app and renderer targets only, so
 # the build itself strips the way an archive does: Xcode writes the dSYM from
 # the linked binary first, strips second and signs last, so the signature
 # covers the stripped bytes. (Passing those STRIP_* settings here would apply
@@ -112,7 +114,7 @@ resign_sparkle_and_verify() {
     local downloader="$root/XPCServices/Downloader.xpc"
     local autoupdate="$root/Autoupdate"
     local updater_app="$root/Updater.app"
-    local renderer="$APP_PATH/Contents/MacOS/PlainsongPDFRenderer"
+    local renderer="$RENDERER_PATH"
     local item
     if [[ ! -x "$renderer" ]]; then
         echo "error: PDF renderer missing: $renderer" >&2
@@ -139,6 +141,8 @@ resign_sparkle_and_verify() {
         codesign --force --sign "$PLAINSONG_SIGNING_IDENTITY" -o runtime --timestamp "$autoupdate"
         codesign --force --sign "$PLAINSONG_SIGNING_IDENTITY" -o runtime --timestamp "$updater_app"
         codesign --force --sign "$PLAINSONG_SIGNING_IDENTITY" -o runtime --timestamp "$framework"
+        codesign --force --sign "$PLAINSONG_SIGNING_IDENTITY" -o runtime --timestamp \
+            -i app.plainsong.editor.PDFRenderer --entitlements App/PDFRenderer/PlainsongPDFRenderer.entitlements "$renderer"
         codesign --force --sign "$PLAINSONG_SIGNING_IDENTITY" -o runtime --timestamp --preserve-metadata=entitlements "$APP_PATH"
     fi
 
@@ -146,14 +150,11 @@ resign_sparkle_and_verify() {
     for item in "$installer" "$downloader" "$autoupdate" "$updater_app" "$framework" "$renderer" "$APP_PATH"; do
         codesign --verify --strict --verbose=2 "$item"
     done
-    codesign -d --entitlements - --xml "$renderer" | python3 -c '
-import plistlib
-import sys
-expected = {"com.apple.security.app-sandbox", "com.apple.security.inherit"}
-actual = plistlib.loads(sys.stdin.buffer.read())
-if set(actual) != expected or not all(value is True for value in actual.values()):
-    sys.exit("error: the PDF renderer must carry only sandbox and inheritance entitlements")
-'
+    if [[ "$UNSIGNED" == "1" ]]; then
+        python3 Scripts/verify-pdf-renderer.py "$renderer"
+    else
+        python3 Scripts/verify-pdf-renderer.py "$renderer" --developer-id
+    fi
     # Verification only. Signing above never passes --deep.
     codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 }
@@ -163,22 +164,22 @@ resign_sparkle_and_verify
 echo "==> Verify shipped update configuration"
 Scripts/check-shipped-update-configuration.sh "$APP_PATH/Contents/Info.plist"
 
-echo "==> Verify the dSYM matches the stripped executable"
-if [[ ! -d "$DSYM_PATH" ]]; then
-    echo "error: no dSYM at $DSYM_PATH; crash reports from this build could not be symbolicated" >&2
-    exit 1
-fi
-# One "UUID: <uuid> (<arch>)" line per slice; compare the uuid/arch pairs only.
-app_uuids="$(dwarfdump --uuid "$EXECUTABLE_PATH" | awk '{print $2, $3}' | sort)"
-dsym_uuids="$(dwarfdump --uuid "$DSYM_PATH" | awk '{print $2, $3}' | sort)"
-if [[ -z "$app_uuids" || "$app_uuids" != "$dsym_uuids" ]]; then
-    echo "error: dSYM UUIDs do not match the executable" >&2
-    echo "  executable: $app_uuids" >&2
-    echo "  dSYM:       $dsym_uuids" >&2
-    exit 1
-fi
-echo "$app_uuids" | sed 's/^/    /'
-echo "    executable: $(stat -f%z "$EXECUTABLE_PATH") bytes"
+verify_dsym() {
+    local executable="$1" symbols="$2" binary_uuids symbol_uuids
+    echo "==> Verify $symbols"
+    # Compare UUID/architecture pairs for all slices, ignoring paths.
+    binary_uuids="$(dwarfdump --uuid "$executable" | awk '{print $2, $3}' | sort)"
+    symbol_uuids="$(dwarfdump --uuid "$symbols" | awk '{print $2, $3}' | sort)"
+    if [[ -z "$binary_uuids" || "$binary_uuids" != "$symbol_uuids" ]]; then
+        echo "error: dSYM UUIDs do not match $executable" >&2
+        exit 1
+    fi
+    echo "$binary_uuids" | sed 's/^/    /'
+    echo "    executable: $(stat -f%z "$executable") bytes"
+}
+
+verify_dsym "$EXECUTABLE_PATH" "$DSYM_PATH"
+verify_dsym "$RENDERER_PATH" "$RENDERER_DSYM"
 
 if [[ "$UNSIGNED" == "1" ]]; then
     echo "==> Skipping notarization (unsigned alpha); Gatekeeper will block first launch on other Macs"
@@ -217,7 +218,8 @@ echo "==> Checksum"
 
 echo "==> Archive dSYM (keep privately; not a release asset)"
 rm -f "$DSYM_ZIP_PATH"
-ditto -c -k --keepParent "$DSYM_PATH" "$DSYM_ZIP_PATH"
+archive="$PWD/$DSYM_ZIP_PATH"
+(cd "$(dirname "$APP_PATH")" && /usr/bin/zip -qry "$archive" "$(basename "$DSYM_PATH")" "$(basename "$RENDERER_DSYM")")
 
 echo "==> Done: $DMG_PATH"
 echo "    dSYM: $DSYM_ZIP_PATH (symbolication only; docs/release-engineering-plan.md P3)"

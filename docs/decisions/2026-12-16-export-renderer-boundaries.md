@@ -1,0 +1,36 @@
+# Bound the export renderer and verify both shipped binaries
+
+The app accepts a 1 MiB control frame, a PDF up to 128 MiB and at most
+4,096 scaled pages with positive page numbers and finite factors strictly
+between zero and one. Verify these before reading the payload. Invalid
+metadata or an incomplete transfer fails before the destination write.
+The full fixture previously returned about 6.6 MB of PDF and 1,274 omissions.
+These ceilings allow larger inputs while bounding the editor's exposure
+to an incorrect length or repeated requests.
+
+In the other direction, allow 129 MiB for the source plist (twice the
+64 MiB HTML budget for UTF-16 plus metadata), and the existing 10 MiB
+raster limit plus 64 KiB for the asset envelope. Limit an operation to
+8,192 requests including misses and 256 MiB of image replies. Scheme loads
+and discovery can request the same image. PreviewKit still independently
+enforces the 32 MiB distinct image and 64 MiB HTML budgets. A single frame
+limit would either reject ordinary images or let a control header reserve
+space intended for document data.
+
+Both ends use dedicated serial queues. The renderer reserves the original
+stdout pipe before AppKit starts. Its export controller loads only the
+blocking rule and leaves live rule cleanup to the host. Watch the exporting
+session's revision stream only during a transfer. Keep the final revision
+and ownership check even when cancellation wins. Quit stops all connected
+windows after any termination veto. The renderer also checks for a lost
+parent during long captures. Ordinary stops escalate after 500 ms and
+cleanup waits are bounded. Waiting for a broken pipe alone leaves an idle
+renderer running until its next send.
+
+Keep the strip settings local to the two shipping targets. A global
+override would also strip SwiftPM intermediates. Check both dSYMs against
+the embedded binaries, keep them private in the same archive and check
+the renderer signature on each architecture. Preserve the identifier when
+adding the Developer ID timestamp and sign the renderer before the app.
+Local XCTest entitlement repair accepts ad hoc or development identities
+only, preserves the selected identity and skips hardened or stripped builds.

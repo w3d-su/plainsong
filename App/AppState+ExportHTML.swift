@@ -374,6 +374,15 @@ extension AppState {
         ).map { .notice($0) }
     }
 
+    /// Quit can still be vetoed in applicationShouldTerminate. Only stop the windows
+    /// once the app actually terminates, without waiting on an AppKit sheet or I/O.
+    func stopExportsForTermination() {
+        for window in registry.connectedWindows {
+            window.exportHTMLOperations.pdfWorker?.stopForTermination()
+            window.exportHTMLOperations.activeTask?.cancel()
+        }
+    }
+
     func cancelExportHTML() {
         exportHTMLOperations.activeTask?.cancel()
         exportHTMLOperations.presentedPanel?.cancel(nil)

@@ -177,7 +177,13 @@ enum ExportHTMLOperationResult: Equatable {
 
 /// App-owned bookkeeping for Export as HTML…: the monotonic operation counter, the one
 /// active operation, and the seams hosted tests use instead of a real save panel.
-struct ExportHTMLOperationRegistry {
+@MainActor
+final class ExportHTMLOperationRegistry {
+    deinit {
+        activeTask?.cancel()
+        pdfWorker?.stop()
+    }
+
     var lastOperationID: UInt64 = 0
     var activeOperationID: UInt64?
     var contextStopReason: ExportHTMLStopReason?

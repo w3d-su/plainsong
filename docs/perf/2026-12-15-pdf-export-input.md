@@ -150,8 +150,9 @@ typing budget remains open.
 ## Renderer cost
 
 The [standalone measurements](../evidence/2026-12-15-pdf-export-input/resources.json)
-used the stripped Release executable in a fresh sandboxed parent for each
-render. The parent ran the short, full, full and short fixtures in order
+used the Release helper in a fresh sandboxed parent for each render. At this
+revision the strip switch applied only to the host app. The measured helper
+was unstripped. The parent ran the short, full, full and short fixtures in order
 with no workspace grant. Each PDF had the expected image omission count.
 The ranges cover two observations per size.
 
@@ -178,8 +179,8 @@ Release series at `9a0f821f` stopped during the second launch with a
 `CancellationError`. None of those partial runs enter the tables.
 
 The [non-test Release check](../evidence/2026-12-15-pdf-export-input/renderer.json)
-verified the unmodified embedded executable in a locally signed, stripped
-arm64 app with updates disabled. The renderer was 3,876,864 bytes and had
+verified the unstripped embedded executable in a locally signed arm64 app
+with its main executable stripped and updates disabled. The renderer was 3,876,864 bytes and had
 only the app-sandbox and inheritance entitlements. An older queued host sent
 the pre-asset-context request and the renderer refused it. With the current
 request, two launches with the sandbox home returned 10,556-byte PDFs for

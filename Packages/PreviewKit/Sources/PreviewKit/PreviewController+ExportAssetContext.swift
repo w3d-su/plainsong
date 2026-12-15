@@ -11,9 +11,14 @@ public extension PreviewController {
         -> (url: URL, data: Data)
     {
         guard url.isFileURL else { throw PreviewAssetReadFailure.outsideRoot }
-        let file = try AssetContainment.fileURL(url, isContainedIn: access.allowedRoot)
+        let file: URL
+        do {
+            file = try AssetContainment.fileURL(url, isContainedIn: access.allowedRoot)
+        } catch AssetURLResolverError.pathEscapesRoot {
+            throw PreviewAssetReadFailure.outsideRoot
+        }
         guard AssetURLPolicy.isSVG(file) == AssetURLPolicy.isSVG(url) else {
-            throw AssetURLPolicyError.kindChangedDuringRead
+            throw PreviewAssetReadFailure.unsupportedType
         }
         if AssetURLPolicy.isSVG(file) {
             let data = try DirectPreviewAssetReader.svgBytes(
@@ -21,7 +26,11 @@ public extension PreviewController {
             )
             return (file, data)
         }
-        return try (file, AssetURLPolicy.loadAsset(at: file).data)
+        do {
+            return try (file, AssetURLPolicy.loadAsset(at: file).data)
+        } catch let error as AssetURLPolicyError {
+            throw DirectPreviewAssetReader.failure(for: error)
+        }
     }
 
     nonisolated static func exportAssetContext(fileURL: URL?, workspaceRootURL: URL?) -> PreviewAssetContext {
