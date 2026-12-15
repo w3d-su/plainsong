@@ -120,3 +120,21 @@ requires the same image omission counts as the scheduled experiment. The
 renderer runs alone without typing, a file destination or the editor. These
 samples exclude independent WebKit services and cannot measure the peak
 of the whole app or its incremental memory cost relative to `main`.
+
+For the parent-death control, pass `--parent-exit` to `check-helper.py`.
+The probe verifies its idle renderer still belongs to the disposable host
+after two seconds, terminates that host, keeps the input pipe open and
+waits at most five seconds for EOF and removal of the child process.
+Run it against a build with the parent monitor.
+
+Use `--offline` to exercise WebKit's content rule in the isolated renderer.
+The normal Markdown pipeline drops raw image tags. This separate probe
+changes only the bootstrap in the disposable preview copy, leaving its
+content security policy and the renderer binary intact. It starts an
+HTTPS image load against a loopback TCP recorder that closes every
+connection. Only the image's error event loads the real preview bundle.
+Require both a complete PDF and a complete HTML document with no connection
+to the recorder. Before and after these exports, an unfiltered WebKit view
+in the same sandboxed parent must reach the recorder using the same page
+and send the ready message. The recorder counts TCP connections, including
+retries, without serving content.

@@ -623,7 +623,9 @@ names, and `completionWorkspace` republishes only when its value changes literal
   grant, checks image requests against the snapshot's root, and owns the final
   revision check and one-shot write. The worker bounds frames, transfers and image
   requests, stops on a new source revision or quit, and escalates an ignored stop
-  after 500 ms. Print stays in the app. See the [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md)
+  after 500 ms. Print stays in the app. Offscreen Mac PDF captures queue a
+  no-op WebKit reply per page to avoid stalls during long paints. Each page
+  retains its 60-second deadline. See the [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md)
   and [transfer limits](docs/decisions/2026-12-16-export-renderer-boundaries.md).
 - **Local assets:** custom scheme `asset://` via `WKURLSchemeHandler`. JS rewrites
   relative image/link `src` to `asset://<workspace-relative-path>`; the handler resolves

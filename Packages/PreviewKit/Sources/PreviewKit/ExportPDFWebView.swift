@@ -49,6 +49,11 @@ extension PreviewController {
     /// here ends on whichever comes first; a late WebKit completion is then ignored.
     func captureExportPDFPiece(_ configuration: WKPDFConfiguration) async throws -> Data {
         let box = PendingExportPDFPieceBox()
+        defer {
+            if pdfPieceCapture.pending === box.piece {
+                pdfPieceCapture.pending = nil
+            }
+        }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard !Task.isCancelled else {
@@ -63,18 +68,19 @@ extension PreviewController {
                     do { try await Task.sleep(nanoseconds: timeout) } catch { return }
                     piece.resolve(.failure(ExportPDFCaptureError.captureFailed("timeout")))
                 }
-                let finish: @MainActor (Result<Data, Error>) -> Void = { [weak self] result in
-                    piece.resolve(result)
-                    if self?.pdfPieceCapture.pending === piece {
-                        self?.pdfPieceCapture.pending = nil
-                    }
-                }
+                let finish: @MainActor (Result<Data, Error>) -> Void = { piece.resolve($0) }
                 if let capturer = pdfPieceCapture.capturer {
                     capturer(configuration, finish)
                 } else {
                     webView.createPDF(configuration: configuration) { result in
                         Task { @MainActor in finish(result) }
                     }
+                    #if os(macOS)
+                        // Offscreen WebContent can stall mid-paint on a long document.
+                        // Queue a no-op with a reply after createPDF to keep work pending.
+                        // Only createPDF supplies page data. Keep the original deadline.
+                        webView.evaluateJavaScript("void 0", completionHandler: { _, _ in })
+                    #endif
                 }
             }
         } onCancel: {

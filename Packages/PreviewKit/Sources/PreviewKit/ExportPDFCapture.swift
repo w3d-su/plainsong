@@ -138,6 +138,7 @@ extension PreviewController {
             } catch {
                 try checkExportAlive()
                 try Task.checkCancellation()
+                if let failure = error as? ExportPDFCaptureError { throw failure }
                 throw ExportPDFCaptureError.captureFailed(error.localizedDescription)
             }
             // One planned page must come back as exactly one PDF page: a piece WebKit

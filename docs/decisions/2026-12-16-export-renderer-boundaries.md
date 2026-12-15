@@ -53,3 +53,21 @@ launches neither renderer. Print keeps the in-process AppKit controller.
 This adds a process launch to each HTML export. Compare duration as well
 as input latency. The in-process reference remains available to hosted
 tests that inspect WebKit, supply a proxy or inject capture errors.
+
+## Keep long offscreen page captures responsive on Mac
+
+The 1,048,962-byte fixture stalled during PDF painting on macOS 27. The
+unmodified Release renderer at `e85557de` failed twice at the first full
+document in the short/full/full/short probe. Allowing an inactive web view
+to keep scheduling work did not fix it. In the same session, queuing a
+no-op JavaScript evaluation with a reply immediately after each real
+`createPDF` request completed both sequences, including four full documents
+with 1,274 omissions each. The host was busy. This is an observed workaround,
+not a guarantee about the order or lifetime of WebKit's internal assertions.
+
+Use that extra request only on Mac, for captures on an offscreen controller.
+It reads no document data and changes no DOM. Ignore its result. Only the
+PDF callback supplies page bytes, and each piece must still parse as one
+page. Keep the 60-second deadline, preserve the typed failure if it fires
+and release the pending capture on every exit. Increasing the deadline
+would delay error recovery without addressing a stalled paint.
