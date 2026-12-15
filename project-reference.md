@@ -991,6 +991,12 @@ with the default timing probe and investigate compression in separate memory run
 The earlier E9 bursts lack these counters and their after-idle overruns remain open
 (`docs/perf/2026-11-28-idle-first-keystroke.md`).
 
+Mac HTML and PDF export prepare the placeholder count off the main actor. HTML
+uses the same UTF-8 buffer for counting and writing. Check the snapshot again
+after preparation and keep the final check and one-shot write synchronous.
+The [export input probe](docs/perf/2026-12-15-export-input.md) measures scheduled
+Return and Backspace pairs in a second editor through the end of each export.
+
 M5 planning note: the highlight budget is accepted only from visible-range-first
 highlighting instrumentation, not from the historical 250 KB full-document inline
 parsing cutoff. The memory budget is scoped to deterministic app host-process RSS.

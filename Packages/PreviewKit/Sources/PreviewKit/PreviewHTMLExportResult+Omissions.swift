@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-extension PreviewHTMLExportResult {
+public extension PreviewHTMLExportResult {
     /// The opening tag the static serializer writes for each image that D3 replaced by an inert
     /// placeholder (`placeholderElement` in `preview-src/src/export-html-assets.ts`: class, then
     /// `role="img"`, then the alt-text label).
@@ -9,7 +9,7 @@ extension PreviewHTMLExportResult {
     /// Sanitized document content cannot produce this tag. Markdown drops raw HTML, and the MDX
     /// sanitizer drops `role` (`mdxSanitizeSchema`). In text and attribute values, `<` and `"`
     /// are escaped, so the literal tag never appears as data.
-    static let omittedImagePlaceholderTag = #"<span class="export-image-placeholder" role="img""#
+    internal static let omittedImagePlaceholderTag = #"<span class="export-image-placeholder" role="img""#
 
     /// How many images the D3 asset policy replaced by inert placeholders in a ready export.
     ///
@@ -19,33 +19,34 @@ extension PreviewHTMLExportResult {
     ///
     /// It is derived from the returned HTML alone and needs no bridge change. A failed export
     /// has no document, so it reports `0`.
-    public var omittedImageCount: Int {
+    var omittedImageCount: Int {
         guard case let .ready(html, _, _) = self else { return 0 }
-        return Self.occurrences(of: Self.omittedImagePlaceholderTag, in: html)
+        if let count = html.utf8.withContiguousStorageIfAvailable({ bytes in
+            Self.countOmissions(in: UnsafeRawBufferPointer(bytes))
+        }) {
+            return count
+        }
+        return Data(html.utf8).withUnsafeBytes(Self.countOmissions)
     }
 
-    static func occurrences(of marker: String, in text: String) -> Int {
-        var text = text
-        let needle = Array(marker.utf8)
-        guard !needle.isEmpty else { return 0 }
-        return text.withUTF8 { haystack in
-            guard let base = haystack.baseAddress, haystack.count >= needle.count else { return 0 }
-            return needle.withUnsafeBufferPointer { needleBuffer in
-                var count = 0
-                var offset = 0
-                while haystack.count - offset >= needleBuffer.count,
-                      let found = memmem(
-                          base + offset,
-                          haystack.count - offset,
-                          needleBuffer.baseAddress,
-                          needleBuffer.count
-                      )
-                {
-                    count += 1
-                    offset = UnsafeRawPointer(found) - UnsafeRawPointer(base) + needleBuffer.count
-                }
-                return count
+    nonisolated func prepareFileExport(includeHTML: Bool) async -> (html: Data?, omittedImageCount: Int) {
+        guard includeHTML, case let .ready(html, _, _) = self else { return (nil, omittedImageCount) }
+        let bytes = Data(html.utf8)
+        return (bytes, bytes.withUnsafeBytes(Self.countOmissions))
+    }
+
+    private static func countOmissions(in haystack: UnsafeRawBufferPointer) -> Int {
+        guard let base = haystack.baseAddress else { return 0 }
+        return Array(omittedImagePlaceholderTag.utf8).withUnsafeBytes { needle in
+            var count = 0
+            var offset = 0
+            while haystack.count - offset >= needle.count,
+                  let found = memmem(base + offset, haystack.count - offset, needle.baseAddress, needle.count)
+            {
+                count += 1
+                offset = UnsafeRawPointer(found) - base + needle.count
             }
+            return count
         }
     }
 }

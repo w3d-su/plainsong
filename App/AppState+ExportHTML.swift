@@ -231,10 +231,14 @@ extension AppState {
             return .stopped(stop)
         }
 
+        let prepared = await export.prepareFileExport(includeHTML: snapshot.product == .html)
+        if let stop = exportHTMLStopReason(for: snapshot) {
+            return .stopped(stop)
+        }
         if snapshot.product == .pdf {
             return await writeExportPDF(
                 snapshot, controller: controller, destinationURL: destinationURL,
-                disposition: disposition, export: export
+                disposition: disposition, omittedImageCount: prepared.omittedImageCount
             )
         }
         if let pause = exportHTMLOperations.didPrepareArtifact {
@@ -245,14 +249,14 @@ extension AppState {
         if let stop = exportHTMLStopReason(for: snapshot) {
             return .stopped(stop)
         }
-        guard case let .ready(html, _, _) = export else {
+        guard let bytes = prepared.html else {
             return .stopped(.renderFailed(reason: "missing-export-result"))
         }
         let request = ExportArtifactWriteRequest(
             destinationURL: destinationURL,
             kind: .html,
             disposition: disposition,
-            bytes: Data(html.utf8)
+            bytes: bytes
         )
         let outcome: ExportArtifactWriteOutcome = if let injected = exportHTMLOperations.injectedWriteOutcome {
             injected
@@ -260,7 +264,7 @@ extension AppState {
             writeExportArtifact(request, exportSource: snapshot.session)
         }
         if case let .committed(commit) = outcome {
-            return .exported(commit, omittedImageCount: export.omittedImageCount)
+            return .exported(commit, omittedImageCount: prepared.omittedImageCount)
         }
         return .written(outcome)
     }
