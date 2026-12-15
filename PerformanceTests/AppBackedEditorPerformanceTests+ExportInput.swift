@@ -31,7 +31,9 @@ extension AppBackedEditorPerformanceTests {
         print("EXPORT_INPUT load \(Self.oneMinuteLoad()) \(source.utf8.count) \(english.utf8.count)")
         try await typeReturnPairs(in: editing, label: "idle", start: .now, offset: offset)
         let end = try XCTUnwrap(source.range(of: "## Section 00161"))
-        for product in [ExportCommandProduct.html, .pdf] {
+        let pdfFirst = ProcessInfo.processInfo.environment["PLAINSONG_EXPORT_PDF_FIRST"] == "1"
+        let products: [ExportCommandProduct] = pdfFirst ? [.pdf, .html] : [.html, .pdf]
+        for product in products {
             let document = product == .html ? source : String(source[..<end.lowerBound])
             let exporting = try await makeAppFixture(
                 source: document, directoryPrefix: "ExportInput", fileName: "export.md"

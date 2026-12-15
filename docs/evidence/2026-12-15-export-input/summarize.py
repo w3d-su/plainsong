@@ -33,12 +33,15 @@ def summarize(rows, complete=False):
     slices = defaultdict(list)
     keys = defaultdict(list)
     loads = {}
+    products = defaultdict(list)
     for row in rows:
         launch, arm, kind, label, *fields = row.split()
         if kind == "load":
             if (launch, arm) in loads:
                 raise ValueError(f"Duplicate launch {launch} {arm}")
             loads[launch, arm] = float(label)
+        elif kind == "source":
+            products[launch, arm].append(label)
         elif kind == "export":
             if (launch, arm, label) in exports:
                 raise ValueError(f"Duplicate export {launch} {arm} {label}")
@@ -52,6 +55,10 @@ def summarize(rows, complete=False):
         order = "before after after before after before before after".split()
         if list(loads) != [(str(index), arm) for index, arm in enumerate(order, start=1)]:
             raise ValueError("Expected eight launches in replay order")
+        product_order = products[next(iter(loads))]
+        if sorted(product_order) != ["html", "pdf"] or any(products[key] != product_order for key in loads):
+            raise ValueError("Expected the same two products in the same order in every launch")
+        print("Export order", *product_order)
     windows = defaultdict(list)
     groups = defaultdict(list)
     traces = []
@@ -69,7 +76,9 @@ def summarize(rows, complete=False):
         for label in ("idle", "html", "pdf"):
             finish = math.inf
             if label != "idle":
-                _, sent, _, ready, finish, *_ = exports[launch, arm, label + "-keys"]
+                inspected, sent, rendered, ready, finish, *_ = exports[launch, arm, label + "-keys"]
+                phases = ((inspected, "beforeInspection"), (sent, "awaitingDispatch"),
+                          (rendered, "rendering"), (ready, "afterRender"), (finish, "finishing"))
             events = keys[launch, arm, label]
             if len(events) < 32 or len(events) % 2 or (math.isfinite(finish) and 40 + 80 * len(events) < finish):
                 raise ValueError(f"Missing scheduled events in {launch} {arm} {label}")
@@ -87,6 +96,9 @@ def summarize(rows, complete=False):
                 metrics = delay, handler, update, display, cpu, due
                 groups[arm, label, "both"].append(metrics)
                 groups[arm, label, "backspace" if index % 2 else "return"].append(metrics)
+                if label != "idle":
+                    phase = next(name for boundary, name in phases if deadline < boundary)
+                    groups[arm, label, phase].append(metrics)
                 if label == "pdf":
                     groups[arm, label, "preSend" if deadline < sent else "postSend"].append(metrics)
                     if index < 2:

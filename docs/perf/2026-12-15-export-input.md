@@ -10,11 +10,12 @@ from PR 384. The [typing gate](../release-performance.md) remains open.
 
 ## Release comparison
 
-Both eight-launch comparisons showed lower main-thread CPU for HTML and
-PDF and shorter HTML input delays. **PDF input remains sensitive to the
-run.** Its worst delay grew in the first comparison and fell in the
-[lower-load replay](#lower-load-replay). HTML still had events at or
-above 16 ms in both comparisons. The physical typing gate remains open.
+All three eight-launch comparisons showed lower median main-thread CPU for
+HTML and PDF and lower HTML input p95. **PDF input remains sensitive to the
+run.** Its worst delay grew in the initial and [PDF-first](#pdf-first-replay)
+comparisons and fell in the [lower-load replay](#lower-load-replay). HTML
+still had events at or above 16 ms in every comparison. The physical typing
+gate remains open.
 
 ### Initial run
 
@@ -147,6 +148,74 @@ replay, though Backspace p95 rose by 0.404 ms. The earlier 114.427 ms
 outlier did not recur. Workload order was unchanged, so the contribution
 of previous exports and system load remains uncertain.
 
+## Locating delays before PDF dispatch
+
+The review follow-up on `c1830582` splits scheduled deadlines at destination
+inspection, render dispatch, render completion and the prepared callback.
+Each event belongs to the phase containing its deadline, even when it waits
+until a later phase. The earlier overlap analysis uses the end of the display
+call instead. The `afterRender` interval includes serialization and PDF capture
+as well as file preparation. These intervals locate delays without attributing
+them to a particular call.
+
+The table shows events reaching 16 ms over all PDF events in that phase,
+recomputed from the original busy archive. Classification uses unrounded times.
+
+| Scheduled deadline | Baseline | Candidate |
+| --- | ---: | ---: |
+| Start to destination inspection | 2/3 | 3/4 |
+| Inspection to dispatch | 1/9 | 4/12 |
+| Dispatch to render completion | 0/15 | 0/13 |
+| Render completion to prepared callback | 0/48 | 0/47 |
+| Prepared callback to finish | 2/2 | No deadlines |
+
+All seven candidate misses came before dispatch. The 102.173 ms wait began
+after inspection. The lower-load archive had zero candidate PDF misses and
+four candidate HTML misses, two during rendering and two after render completion
+but before the prepared callback. The production scheduling and timing limits
+remain unchanged.
+
+`bash docs/evidence/2026-12-15-export-input/replay.sh --pdf-first` runs the
+PDF pair ahead of the HTML warm-up and pair in every launch. The default
+keeps the original order. The script compares the two test executables and
+checks the first product in each log. The summary rejects missing or mixed
+product orders. The revised test SHA-256 is
+`e9b698bac1a43ecd0df38490e8286d9fbb5996273f9a3b99c0257d783e67ae29`.
+
+## PDF-first replay
+
+All eight launches completed in the original build order with PDF first.
+The one-minute load at entry ranged from 14.51 to 50.99. Both test binaries
+had SHA-256 `e4345452c5e5a036b66e1cd84bf8526cb7befca1696bb418add3b8920577c3dc`.
+The table uses the same units and deadlines as the lower-load comparison.
+The PDF run without input now includes first use of the export renderer.
+
+| Product | Build | Main CPU | Events | Total p95 | Total max | Total ≥16 | Backspace p95 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | Baseline | — | 128 | 18.782 | 32.670 | 14 | 16.319 |
+| Idle | Candidate | — | 128 | 21.025 | 45.642 | 38 | 18.894 |
+| PDF | Baseline | 140.872 | 66 | 19.710 | 23.140 | 4 | 12.709 |
+| PDF | Candidate | 125.725 | 70 | 13.663 | 67.526 | 3 | 19.381 |
+| HTML | Baseline | 259.486 | 105 | 60.006 | 153.991 | 13 | 112.680 |
+| HTML | Candidate | 128.129 | 101 | 33.945 | 120.241 | 14 | 24.705 |
+
+Two candidate PDF deadlines still missed 16 ms before dispatch without
+any preceding HTML export. In launch 5 the first Return was due at 40 ms,
+before destination inspection finished at 78.911 ms. In launch 2 the first
+Backspace was due at 120 ms, after inspection and before dispatch at
+237.430 ms. It waited 30.022 ms and took 37.504 ms through display, with
+6.324 ms of main-thread CPU in the latter interval. The third miss was
+Backspace 9 in launch 2, due at 760 ms, after render completion and before
+the prepared callback. It took 19.381 ms including a 4.426 ms wait.
+
+Earlier HTML work is unnecessary for a slow first PDF pair. The candidate's
+worst PDF delay and Backspace p95 rose even though overall PDF p95 fell.
+Idle misses also varied across builds. Four processes per build, changing
+load and the different warm-up order leave the cause unresolved. A trace of
+the main thread during early dispatch and the hosted update would help
+separate time spent waiting from CPU work. The production code is unchanged
+from `c1830582`.
+
 ## Where the main thread was busy
 
 One exploratory Release launch timed three synchronous steps in the real
@@ -192,7 +261,7 @@ completion. The test checks the omission count, nonempty file, session
 versions, final text and caret. It cancels scheduled autosave, statistics
 and workspace completion work in the typing fixture after each event.
 
-Each process first measures 32 idle events, warms HTML once, then runs
+In the default order each process measures 32 idle events, warms HTML once, then runs
 HTML alone, HTML with input, PDF alone and PDF with input. HTML uses
 `Fixtures/large-1mb.md` (1,048,962 bytes, 1,274 missing images). PDF uses
 the same file up to `## Section 00161` (132,076 bytes, 160 missing images).
@@ -258,6 +327,10 @@ The lower-load replay used the standalone script from start to finish.
 Its [second archive](../evidence/2026-12-15-export-input/quiet-samples.txt.gz)
 contains 768 key rows, 40 exports and 727 run-loop intervals. Rebuilding
 the archive from the eight logs reproduced both the bytes and the summary.
+The [PDF-first archive](../evidence/2026-12-15-export-input/pdf-first-samples.txt.gz)
+has 768 key rows, 40 exports and 856 run-loop intervals. Recreating it from
+the eight logs reproduced the bytes and the summary. Its SHA-256 is
+`f057427525bfe116d4cf0534cdc92e500c6bc3a1d2abcc6db5bf39d9f23872d1`.
 
 The archived rows in [samples.txt.gz](../evidence/2026-12-15-export-input/samples.txt.gz)
 come from the `EXPORT_INPUT` log lines with a launch number and build label
@@ -284,14 +357,16 @@ to identify those wholly before dispatch or overlapping finalization.
 evidence=docs/evidence/2026-12-15-export-input
 python3 "$evidence/summarize.py"
 python3 "$evidence/summarize.py" --samples "$evidence/quiet-samples.txt.gz"
+python3 "$evidence/summarize.py" --samples "$evidence/pdf-first-samples.txt.gz"
 bash "$evidence/replay.sh"
+bash "$evidence/replay.sh" --pdf-first
 git diff --binary --full-index c8eda469 -- App Packages/PreviewKit/Sources | shasum -a 256
 shasum -a 256 PerformanceTests/AppBackedEditorPerformanceTests+ExportInput.swift
 ```
 
 The production diff SHA-256 is
 `da695f1da7d5dd932b653c14b98ce2980807f5ef19bef2fc5917d951cf867900`.
-The test SHA-256 is
+The test SHA-256 for the two original archives was
 `9d6f7cf74c5dd51994fb7cfd5aed747c7b922c9a61882a7510763f4e98b43eaf`.
 The initial archive SHA-256 is
 `8d958eb56ac9aa69591bd8097917b351e5b539d4a24478fc5e1c4b3694632be0`.

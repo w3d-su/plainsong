@@ -996,6 +996,8 @@ uses the same UTF-8 buffer for counting and writing. Check the snapshot again
 after preparation and keep the final check and one-shot write synchronous.
 The [export input probe](docs/perf/2026-12-15-export-input.md) measures scheduled
 Return and Backspace pairs in a second editor through the end of each export.
+Run its replay with `--pdf-first` to isolate PDF startup from a preceding HTML
+export. The summary groups deadlines by export phase and checks the product order.
 
 M5 planning note: the highlight budget is accepted only from visible-range-first
 highlighting instrumentation, not from the historical 250 KB full-document inline

@@ -1,6 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 
+pdf_first=0
+expected_first=html
+if [[ $# == 1 && $1 == --pdf-first ]]; then
+    pdf_first=1
+    expected_first=pdf
+elif [[ $# != 0 ]]; then
+    echo "Usage: bash replay.sh [--pdf-first]" >&2
+    exit 2
+fi
+
 evidence="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$evidence/../../.." && pwd)"
 base=c8eda469a28c9f457c3e6eb58aaa18e139c6b727
@@ -33,6 +43,8 @@ for file in App/AppState+ExportHTML.swift App/AppState+ExportPDF.swift \
     cp "$root/$file" "$file"
 done
 build_arm after
+test_binary=Release/Plainsong.app/Contents/PlugIns/PerformanceTests.xctest/Contents/MacOS/PerformanceTests
+cmp "$scratch/before/$test_binary" "$scratch/after/$test_binary"
 
 logs=()
 launch=0
@@ -40,10 +52,13 @@ for arm in before after after before after before before after; do
     launch=$((launch + 1))
     log="$scratch/full-$arm-$launch.log"
     echo "Launch $launch $arm"
-    TEST_RUNNER_PLAINSONG_EXPORT_INPUT=1 xcodebuild -xctestrun "$scratch/$arm"/PerformanceTests_*.xctestrun \
+    TEST_RUNNER_PLAINSONG_EXPORT_INPUT=1 TEST_RUNNER_PLAINSONG_EXPORT_PDF_FIRST="$pdf_first" \
+        xcodebuild -xctestrun "$scratch/$arm"/PerformanceTests_*.xctestrun \
         "${settings[@]}" test-without-building \
         -only-testing:PerformanceTests/AppBackedEditorPerformanceTests/testReturnAndBackspaceDuringExport \
         >"$log" 2>&1
+    first_product=$(awk -F 'EXPORT_INPUT source ' '/EXPORT_INPUT source / {split($2, fields, " "); print fields[1]; exit}' "$log")
+    test "$first_product" = "$expected_first"
     logs+=("$log")
 done
 python3 "$evidence/summarize.py" --archive "$scratch/samples.txt.gz" "${logs[@]}"
