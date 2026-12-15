@@ -223,16 +223,18 @@ describe("preview text edit session at its edges", () => {
     expect(paragraph.hasAttribute("contenteditable")).toBe(false);
   });
 
-  it("ends when a render of its own edits replaces the block", async () => {
+  it("does not let a render of an earlier edit replace the block", async () => {
     await render(1, "Hello\n");
     const paragraph = block("p");
     press(paragraph);
     caret(paragraph.firstChild!, 5);
     type(paragraph, "!?");
+    // The page is ahead of it, so it is not shown, and the block is not replaced.
     await render(2, "# Hello!\n", { textEdit: { renderID: 1, sequence: 1 } });
-    expect(paragraph.isConnected).toBe(false);
+    expect(paragraph.isConnected).toBe(true);
+    expect(paragraph.getAttribute("contenteditable")).toBe("plaintext-only");
     const { textEditGuard } = await import("../src/text-edit-guard");
-    expect(textEditGuard.block).toBeUndefined();
+    expect(textEditGuard.block).toBe(paragraph);
   });
   it("reads a composition at a formatting boundary as typing there would be", async () => {
     await render(1, "c**d**\n\n**b** c\n");

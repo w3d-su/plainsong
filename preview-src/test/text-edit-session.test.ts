@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TextEditReference } from "../src/bridge";
+import { SegmentedRenderer } from "../src/segmented-render";
 import { block, caret, caretPlace, edits, input, press, render, type, usePreviewPage } from "./text-edit-session-page";
 
 // docs/preview-text-editing-design.md §2.2, §2.5, §2.6 (gates PT6 and PT11): the editing
@@ -159,6 +160,83 @@ describe("preview text edit session", () => {
     caret(block("p").firstChild!, 5);
     type(block("p"), "!");
     expect(edits().at(-1)).toMatchObject({ renderID: 4, version: 4, sequence: 1 });
+  });
+
+  it("does not show a render of an edit the page has since built on", async () => {
+    await render(1, source);
+    const [first, second] = [block("p"), block("p:last-of-type")];
+    press(first);
+    caret(first.firstChild!, 5);
+    type(first, "!");
+    press(second);
+    caret(second.firstChild!, 4);
+    type(second, "?");
+    second.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    const afterFirst = `${source.slice(0, 14)}!${source.slice(14)}`;
+
+    // Shown, this render would take the second block back to the text before its edit.
+    await render(2, afterFirst, { textEdit: { renderID: 1, sequence: 1 } });
+    expect(second.textContent).toBe("Tail? link text");
+
+    const afterSecond = afterFirst.replace("Tail", "Tail?");
+    await render(3, afterSecond, { textEdit: { renderID: 1, sequence: 2 } });
+    expect(first.textContent).toBe("Hello! bold end");
+    expect(second.textContent).toBe("Tail? link text");
+  });
+
+  it("keeps an edited heading, whose id changes with its text", async () => {
+    await render(1, "# Title\n\nBody\n");
+    const heading = block("h1");
+    press(heading);
+    caret(heading.firstChild!, 5);
+    type(heading, "s");
+    await render(2, "# Titles\n\nBody\n", { textEdit: { renderID: 1, sequence: 1 } });
+    expect(block("h1")).toBe(heading);
+    expect(heading.getAttribute("contenteditable")).toBe("plaintext-only");
+    expect(heading.id).toBe("plainsong-heading-titles");
+    expect(document.querySelectorAll("#preview-root h1")).toHaveLength(1);
+
+    // A paragraph has no id of its own, and is left without one.
+    press(block("p"));
+    caret(block("p").firstChild!, 4);
+    type(block("p"), "!");
+    await render(3, "# Titles\n\nBody!\n", { textEdit: { renderID: 1, sequence: 2 } });
+    expect(block("p").getAttributeNames().sort()).toEqual(["contenteditable", "data-line"]);
+    expect(heading.hasAttribute("contenteditable")).toBe(false);
+  });
+
+  it("keeps the edited block when only a part of a long document is patched", async () => {
+    const section = (index: number) =>
+      `## Section ${index}\n\n${`Paragraph ${index} has ordinary words to fill a segment. `.repeat(12)}\n\nEnd ${index}.\n\n`;
+    const long = Array.from({ length: 12 }, (_, index) => section(index)).join("");
+    const segmented = new SegmentedRenderer("md");
+    await segmented.render(long);
+    expect(segmented.assembledSegmentCount).toBeGreaterThan(2);
+    await render(1, long);
+    const heading = Array.from(document.querySelectorAll<HTMLElement>("#preview-root h2"))[6];
+    const paragraph = heading.nextElementSibling as HTMLElement;
+    press(paragraph);
+    caret(paragraph.firstChild!, 9);
+    type(paragraph, "!");
+    const offset = long.indexOf("Paragraph 6") + 9;
+    expect(edits()).toEqual([expect.objectContaining({ offset, replacement: "!" })]);
+    const edited = `${long.slice(0, offset)}!${long.slice(offset)}`;
+    await render(2, edited, { textEdit: { renderID: 1, sequence: 1 } });
+    expect(heading.nextElementSibling).toBe(paragraph);
+    expect(paragraph.getAttribute("contenteditable")).toBe("plaintext-only");
+    expect(paragraph.textContent!.startsWith("Paragraph! 6 has")).toBe(true);
+
+    // The heading of the same part is edited next, and a later part changes with it.
+    press(heading);
+    caret(heading.firstChild!, 9);
+    type(heading, "x");
+    const headingOffset = edited.indexOf("## Section 6") + 12;
+    const next = `${edited.slice(0, headingOffset)}x${edited.slice(headingOffset)}`;
+    await render(3, next, { textEdit: { renderID: 1, sequence: 2 } });
+    expect(Array.from(document.querySelectorAll("#preview-root h2"))[6]).toBe(heading);
+    expect(heading.id).toBe("plainsong-heading-section-6x");
+    expect(heading.getAttribute("contenteditable")).toBe("plaintext-only");
+    expect(paragraph.hasAttribute("contenteditable")).toBe(false);
   });
 
   it("opens a link and edits nothing in an island", async () => {

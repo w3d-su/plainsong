@@ -124,18 +124,19 @@ describe("preview text edit session lines", () => {
     }],
   ] as const) {
     it(`ends when the render's block has other nested blocks, and shows that block over ${name}`, async () => {
-      await render(1, "- Hello\n");
+      await render(1, "- Hello\n  - nested\n");
       const item = elements("li")[0];
       press(item);
       caret(item.firstChild!, 5);
       type(item, "!?");
       hold(item);
-      // Named after the first edit, a render whose item has a list the page's has not, as no
-      // render of the session's own edits does: its lines cannot be paired with the page's.
-      await render(2, "- Hello!\n  - nested\n", { textEdit: { renderID: 1, sequence: 1 } });
+      await render(2, "- Hello!\n", { textEdit: { renderID: 1, sequence: 1 } });
+      expect(item.hasAttribute("contenteditable")).toBe(true);
+      item.querySelector("ul")!.remove();
+      await render(3, "- Hello!?\n  - nested\n", { textEdit: { renderID: 1, sequence: 2 } });
       expect(elements("li")[0]).toBe(item);
       expect(item.hasAttribute("contenteditable")).toBe(false);
-      expect(item.firstChild!.textContent).toBe("Hello!\n");
+      expect(item.firstChild!.textContent).toBe("Hello!?\n");
       expect(lines(...elements("li"))).toEqual(["1", "2"]);
       const { textEditGuard } = await import("../src/text-edit-guard");
       expect(textEditGuard.block).toBeUndefined();
@@ -187,7 +188,6 @@ describe("preview text edit session lines in a document patched by segments", ()
     const parent = elements("li")[0];
     press(parent);
     caret(parent.firstChild!, 6);
-    type(parent, "!");
     parent.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     (parent.firstChild as Text).appendData("ㄊ");
     // The render of the first edit: the list's segment is the one shown, its lines shifted.
@@ -202,7 +202,6 @@ describe("preview text edit session lines in a document patched by segments", ()
     press(nested);
     caret(nested.firstChild!, 4);
     type(nested, "Z");
-    const shadow = text.replace("- parent", "- parent!");
-    expect(edits().at(-1)).toMatchObject({ sequence: 3, offset: shadow.indexOf("  - same") + 8, length: 0, replacement: "Z" });
+    expect(edits().at(-1)).toMatchObject({ sequence: 2, offset: text.indexOf("  - same") + 8, length: 0, replacement: "Z" });
   });
 });
