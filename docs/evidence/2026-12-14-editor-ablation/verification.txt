@@ -1,0 +1,78 @@
+format
+0/1375 files formatted, 2 files skipped.
+
+lint
+Done linting! Found 464 violations, 0 serious in 1049 files.
+
+full-test
+** TEST BUILD SUCCEEDED **
+Test Suite 'PreviewKitTests.xctest' passed at 2026-12-14 04:25:32.489.
+	 Executed 265 tests, with 3 tests skipped and 0 failures (0 unexpected) in 44.869 (44.970) seconds
+** TEST EXECUTE SUCCEEDED **
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testBindingObservationConsumesOnlyOnePendingLocalEdit]' passed (0.024 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testCancelDropsBothExecutingAndPendingRequestsAndAllowsRestart]' passed (0.059 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testChangedSourceOrBindingCannotConsumeLocalEdit]' passed (0.001 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testEveryStartedSupersededRequestIsCancelled]' passed (0.637 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testFinalDebounceCompletesWhileCancelledParseIsStillReturning]' passed (0.074 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testInactiveRestartCannotSuppressAnObservation]' passed (0.001 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testProductionDebounceAppliesOnlyTheFinalRevisionOfABurst]' passed (0.142 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testQueuedViewportRestartAfterDisappearIsIgnoredUntilAppearance]' passed (0.050 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testRapidRestartsKeepOneInFlightAndApplyExactlyTheFinalRevision]' passed (0.040 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testStartedSupersededOrCancelledHighlightsCannotSuppressNewObservations]' passed (0.014 seconds).
+Test Case '-[EditorKitTests.EditorHighlightSchedulerTests testSupersessionDuringParseWaitsForCancelledParseBeforeStartingFinalRequest]' passed (0.047 seconds).
+Test Case '-[EditorKitTests.EditorNativeSourceCacheTests testBatchOpenTransactionAndOversizedParagraphMatchFullRead]' passed (0.025 seconds).
+Test Case '-[EditorKitTests.EditorNativeSourceCacheTests testDeletingHalfOfASurrogatePairDoesNotPublishTheUnchangedEmoji]' passed (0.005 seconds).
+Test Case '-[EditorKitTests.EditorNativeSourceCacheTests testHighlightingAndCanonicalEquivalencePreserveExactBytes]' passed (0.006 seconds).
+Test Case '-[EditorKitTests.EditorNativeSourceCacheTests testSeparateEditsAndChangingStorageCannotReuseAStaleSnapshot]' passed (0.009 seconds).
+Test Case '-[EditorKitTests.EditorNativeSourceCacheTests testTailEditInsideGraphemeFallsBackToExactStorage]' passed (0.049 seconds).
+Test Case '-[EditorKitTests.EditorNativeSourceCacheTests testTypingPublishesTheActualStorageEditWithoutRecopyingEveryParagraph]' passed (0.007 seconds).
+Test Case '-[EditorKitTests.EditorNativeSourceCacheTests testUnchangedReadsShareStorageButSameLengthTailEditPublishesNewBytes]' passed (0.006 seconds).
+Test Case '-[EditorKitTests.HighlightInvalidationTests testMissingFontKeepsTheFullRunForFontSubstitution]' passed (0.006 seconds).
+Test Case '-[EditorKitTests.HighlightInvalidationTests testReapplyingPlainStyleReplacesOneChangedRunAndSkipsEqualRuns]' passed (0.004 seconds).
+Test Case '-[EditorKitTests.HighlightInvalidationTests testRemovingAHeadingRestoresPlainTextWithTheConfiguredLineSpacing]' passed (0.007 seconds).
+Test Case '-[EditorKitTests.HighlightInvalidationTests testReplacingAMultilineRunPreservesFindAndImageMarkers]' passed (0.002 seconds).
+Test Case '-[EditorKitTests.MarkdownEditorPresentationModeTests testSwitchingPresentationModeFoldsAndUnfoldsWithoutAnEdit]' passed (0.184 seconds).
+Test Case '-[EditorKitTests.MarkdownEditorPresentationModeTests testZhuyinCommitUsesSourceModeAndFontSelectedWhileMarked]' passed (0.164 seconds).
+Test Suite 'EditorKitTests.xctest' passed at 2026-12-14 04:27:03.192.
+	 Executed 646 tests, with 7 tests skipped and 0 failures (0 unexpected) in 86.368 (86.598) seconds
+** TEST EXECUTE SUCCEEDED **
+fatal: not a git repository (or any of the parent directories): .git
+make[3]: *** [test-packages-tooling] Error 128
+make[2]: *** [test-packages-lane-editor] Error 2
+make[1]: *** [run-package-tests] Error 2
+make: *** [test-packages] Error 2
+Test Suite 'PlainsongTests.xctest' passed at 2026-12-14 04:33:49.301.
+	 Executed 1264 tests, with 14 tests skipped and 0 failures (0 unexpected) in 295.572 (296.008) seconds
+Test Suite 'PerformanceTests.xctest' passed at 2026-12-14 04:34:24.338.
+	 Executed 49 tests, with 8 tests skipped and 0 failures (0 unexpected) in 31.659 (31.744) seconds
+** TEST SUCCEEDED **
+ Test Files  28 passed (28)
+      Tests  299 passed (299)
+
+tooling
+Ran 86 tests in 36.099s
+OK
+Ran 24 tests in 3.597s
+OK
+Ran 23 tests in 11.008s
+OK
+
+remaining
+Test Suite 'MarkdownCoreTests.xctest' passed at 2026-12-14 04:47:02.317.
+	 Executed 477 tests, with 0 failures (0 unexpected) in 30.871 (30.995) seconds
+** TEST EXECUTE SUCCEEDED **
+Test Suite 'WorkspaceKitTests.xctest' passed at 2026-12-14 04:47:12.537.
+	 Executed 459 tests, with 1 test skipped and 0 failures (0 unexpected) in 7.324 (7.481) seconds
+** TEST EXECUTE SUCCEEDED **
+Test Suite 'SyntaxKitTests.xctest' passed at 2026-12-14 04:47:33.125.
+	 Executed 66 tests, with 0 failures (0 unexpected) in 0.861 (0.882) seconds
+** TEST EXECUTE SUCCEEDED **
+Test Suite 'WorkspaceCoreTests.xctest' passed at 2026-12-14 04:47:35.449.
+	 Executed 35 tests, with 0 failures (0 unexpected) in 0.080 (0.091) seconds
+** TEST EXECUTE SUCCEEDED **
+Ran 2 tests in 6.891s
+OK
+
+PASS: default root admits rule (b), nil root refuses, unauthorized publication and outside writes are denied, operation paths are absent
+PASS: file-only grant: sibling create refused, two durable saves committed
+PASS: sandboxed single-file save

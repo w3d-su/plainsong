@@ -23,13 +23,8 @@ public struct MarkdownEditorView: View {
     private static let highlightService = MarkdownHighlightService()
     nonisolated static let highlightDebounceNanoseconds: UInt64 = 20_000_000
 
-    private let fileKind: FileKind
-    private let fontName: String
-    private let fontSize: CGFloat
-    private let editorTheme: MarkdownEditorTheme
+    private let configuration: EditorHighlightConfiguration
     private let syntaxTheme: MarkdownSyntaxTheme?
-    private let customTheme: CustomThemeDocument?
-    private let appearanceID: String
     private let showsLineNumbers: Bool
     private let focusRequestID: Int
     private let documentIdentity: EditorDocumentIdentity?
@@ -43,7 +38,6 @@ public struct MarkdownEditorView: View {
     private let completionWorkspace: CompletionWorkspace
     private let imageAssetInserter: EditorImageAssetInserter?
     private let imageAssetContextID: String?
-    private let developmentPresentation: MarkdownEditorDevelopmentPresentation
     private let developmentImageThumbnails: EditorImageThumbnailConfiguration?
     private let onWYSIWYGMechanismFailure: ((String) -> Void)?
 
@@ -74,13 +68,16 @@ public struct MarkdownEditorView: View {
         onWYSIWYGMechanismFailure: ((String) -> Void)? = nil
     ) {
         _text = text
-        self.fileKind = fileKind
-        self.fontName = fontName
-        self.fontSize = fontSize
-        self.editorTheme = editorTheme
+        configuration = EditorHighlightConfiguration(
+            fileKind: fileKind,
+            fontName: fontName,
+            fontSize: fontSize,
+            editorTheme: editorTheme,
+            customTheme: customTheme,
+            appearanceID: appearanceID,
+            presentation: developmentPresentation
+        )
         self.syntaxTheme = syntaxTheme
-        self.customTheme = customTheme
-        self.appearanceID = appearanceID
         self.showsLineNumbers = showsLineNumbers
         self.focusRequestID = focusRequestID
         self.documentIdentity = documentIdentity
@@ -94,7 +91,6 @@ public struct MarkdownEditorView: View {
         self.completionWorkspace = completionWorkspace
         self.imageAssetInserter = imageAssetInserter
         self.imageAssetContextID = imageAssetContextID
-        self.developmentPresentation = developmentPresentation
         self.developmentImageThumbnails = developmentImageThumbnails
         self.onWYSIWYGMechanismFailure = onWYSIWYGMechanismFailure
     }
@@ -113,19 +109,18 @@ public struct MarkdownEditorView: View {
             // (DocumentSession.text is not @Published), so the editor schedules its
             // own highlight on every user edit here. `onChange(of: text)` below still
             // covers external replacements (file open), which do re-render this view.
-            // If SwiftUI also observes a local edit, the debounce/revision gate
-            // collapses the duplicate request before stale parser work applies.
+            // Schedule immediately even if SwiftUI never observes this write.
             text: Binding(
                 get: { text },
                 set: { newValue in
                     text = newValue
-                    scheduleHighlight()
+                    scheduleHighlight(localEdit: newValue)
                 }
             ),
             styledText: styledText,
             selection: $selection,
             showsLineNumbers: showsLineNumbers,
-            editorTheme: editorTheme,
+            editorTheme: configuration.editorTheme,
             syntaxTheme: syntaxTheme,
             focusRequestID: focusRequestID,
             documentIdentity: documentIdentity,
@@ -139,43 +134,49 @@ public struct MarkdownEditorView: View {
             completionWorkspace: completionWorkspace,
             imageAssetInserter: imageAssetInserter,
             imageAssetContextID: imageAssetContextID,
-            isWYSIWYGZeroWidthFoldingEnabled: developmentPresentation.enablesInlineFoldReveal,
+            isWYSIWYGZeroWidthFoldingEnabled: configuration.presentation.enablesInlineFoldReveal,
             imageThumbnailPresentationConfiguration: developmentImageThumbnails,
             onWYSIWYGMechanismFailure: onWYSIWYGMechanismFailure,
             onReconciledSourcePresentationInvalidated: {
                 scheduleHighlight()
                 return highlightRevision
             },
-            font: MarkdownSyntaxHighlighter.editorFont(named: fontName, size: fontSize)
-        ) { range in
-            Task { @MainActor in
-                updateVisibleRange(range)
+            font: MarkdownSyntaxHighlighter.editorFont(named: configuration.fontName, size: configuration.fontSize),
+            onVisibleRangeChange: { range in
+                Task { @MainActor in
+                    updateVisibleRange(range)
+                }
             }
-        }
-        .onChange(of: text) { _, _ in
+        )
+        .onChange(of: text) { _, source in
+            // A second revision here would drive another representable update for the same edit.
+            // Keep the selection-based fallback and fold reveal sensitive to the latest caret.
+            if highlightViewport.visibleRange != nil,
+               !configuration.presentation.enablesInlineFoldReveal,
+               highlightScheduler.consumeLocalEdit(source, bindingID: documentBindingID)
+            {
+                return
+            }
             scheduleHighlight()
         }
-        .onChange(of: fileKind) { _, _ in
-            activeCommandProxy.update(fileKind: fileKind)
+        .onChange(of: configuration) { previous, current in
+            highlightScheduler.configuration = current
+            if previous.fileKind != current.fileKind {
+                activeCommandProxy.update(fileKind: current.fileKind)
+            }
             scheduleHighlight()
         }
         .onChange(of: documentIdentity) { _, _ in
             scheduleHighlight()
         }
-        .onChange(of: appearanceID) { _, _ in
-            scheduleHighlight()
-        }
-        .onChange(of: developmentPresentation) { _, _ in
-            // The fold plan belongs to the highlight; the last one was made for the old mode.
-            scheduleHighlight()
-        }
         .onChange(of: selection) { _, _ in
-            guard developmentPresentation.enablesInlineFoldReveal else { return }
+            guard configuration.presentation.enablesInlineFoldReveal else { return }
             scheduleHighlight()
         }
         .onAppear {
             highlightScheduler.activate()
-            activeCommandProxy.update(fileKind: fileKind)
+            highlightScheduler.configuration = configuration
+            activeCommandProxy.update(fileKind: configuration.fileKind)
             scheduleHighlight()
         }
         .onDisappear {
@@ -204,21 +205,21 @@ public struct MarkdownEditorView: View {
             return "\(observation.selection.location):\(observation.selection.length)"
         }
     #endif
+}
 
+extension MarkdownEditorView {
     /// Every text/settings change or viewport leaving its padded window bumps the revision and restarts the
     /// debounced request directly, so rapid typing cancels stale visible-range work
     /// before it reaches the parser and the final request always starts. The `@State`
     /// bump still drives the same SwiftUI update as before. Scheduling during IME
     /// composition is safe because `MarkdownTextView` blocks the apply while marked
     /// text exists.
-    private func scheduleHighlight() {
+    private func scheduleHighlight(localEdit: String? = nil) {
         highlightViewport.beginRequest(selection: selection)
         highlightRevision += 1
-        // The closure captures this view value, including its fixed settings. Every update
-        // reinstalls the scheduling callback, and onChange(of: text) supersedes old work.
-        // A stale value can survive only while input is deferred; the editing/marked-text
-        // guards defer its apply too, until the subsequent update requests fresh settings.
-        highlightScheduler.restart(revision: highlightRevision) { revision in
+        highlightScheduler.restart(
+            revision: highlightRevision, localEdit: localEdit, bindingID: documentBindingID
+        ) { revision in
             await applyVisibleHighlight(for: revision)
         }
     }
@@ -250,20 +251,20 @@ public struct MarkdownEditorView: View {
         }
 
         let source = text
-        let kind = fileKind
+        let current = highlightScheduler.configuration ?? configuration
         let requestedRange = highlightViewport.requestedRange ?? Self.highlightRequestRange(
             visibleRange: highlightViewport.visibleRange,
             selection: selection
         )
         let highlighted = await Self.highlightService.highlight(
             source,
-            fileKind: kind,
+            fileKind: current.fileKind,
             visibleRange: requestedRange,
-            theme: editorTheme,
-            customTheme: customTheme,
-            fontName: fontName,
-            fontSize: fontSize,
-            developmentPresentation: developmentPresentation,
+            theme: current.editorTheme,
+            customTheme: current.customTheme,
+            fontName: current.fontName,
+            fontSize: current.fontSize,
+            developmentPresentation: current.presentation,
             selection: selection
         )
 
