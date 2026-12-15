@@ -4,6 +4,8 @@ import os
 import PreviewKit
 
 final class ExportPDFWorker: Sendable {
+    private static let deadlines = DispatchQueue(label: "app.plainsong.pdf-renderer.deadlines")
+    private let io = DispatchQueue(label: "app.plainsong.pdf-renderer.io", qos: .userInitiated)
     private let process = Process()
     private let stopReason = OSAllocatedUnfairLock<ExportHTMLStopReason?>(initialState: nil)
     private let timeout: DispatchTimeInterval
@@ -22,7 +24,7 @@ final class ExportPDFWorker: Sendable {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async { [self] in
+                io.async { [self] in
                     let location = PreviewController.exportAssetContext(
                         fileURL: change.fileURL,
                         workspaceRootURL: workspaceRootURL
@@ -72,7 +74,7 @@ final class ExportPDFWorker: Sendable {
         if let reason = stopReason.withLock({ $0 }) { throw reason }
         try process.run()
         let watchdog = DispatchWorkItem { [weak self] in self?.stop(.renderFailed(reason: "timeout")) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
+        Self.deadlines.asyncAfter(deadline: .now() + timeout, execute: watchdog)
         defer {
             watchdog.cancel()
             try? channel.output.close()
