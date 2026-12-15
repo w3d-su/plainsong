@@ -220,12 +220,8 @@ extension AppState {
             return .stopped(.destinationRefused(failure))
         }
 
-        if let pause = exportHTMLOperations.didInspectDestination {
-            await pause()
-        }
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .stopped(stop)
-        }
+        await exportHTMLOperations.didInspectDestination?()
+        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
 
         if snapshot.product == .pdf {
             return await writeExportPDF(
@@ -252,9 +248,7 @@ extension AppState {
             return .stopped(stop)
         }
 
-        if let pause = exportHTMLOperations.didPrepareArtifact {
-            await pause()
-        }
+        await exportHTMLOperations.didPrepareArtifact?()
 
         // Final fence: no suspension separates it from this synchronous one-shot write.
         if let stop = exportHTMLStopReason(for: snapshot) {

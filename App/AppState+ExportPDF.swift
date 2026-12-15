@@ -202,9 +202,7 @@ extension AppState {
         }
         if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
         if let timing = document.timing { exportHTMLOperations.pdfRenderTimingObserver?(timing) }
-        if let pause = exportHTMLOperations.didPrepareArtifact {
-            await pause()
-        }
+        await exportHTMLOperations.didPrepareArtifact?()
         if let stop = exportHTMLStopReason(for: snapshot) {
             return .stopped(stop)
         }
