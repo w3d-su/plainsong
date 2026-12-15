@@ -409,4 +409,3 @@ export class TextEditSession implements StructureSession {
     return true;
   }
 }
-
