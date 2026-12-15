@@ -135,13 +135,23 @@ final class CompletionSupportTests: XCTestCase {
         XCTAssertFalse(updated.contains("filePath:post-20.md"))
     }
 
+    func testRecentIDsRespectSmallLimitsAndOlderDuplicates() {
+        for limit in [-1, 0, 1, 2, 3] {
+            XCTAssertEqual(EditorCompletionSupport.recentCompletionIDs(
+                selecting: "first", existing: ["second", "second", "first", "third"], limit: limit
+            ), Array(["first", "second", "third"].prefix(max(0, limit))))
+        }
+    }
+}
+
+extension CompletionSupportTests {
     func testCoordinatorRequestsCompletionAfterMDXComponentTrigger() async {
         let textView = CompletionProbeTextView(frame: .zero)
         let source = "import Card from \"./Card\"\n\n"
         textView.text = source
         textView.textSelection = NSRange(location: source.utf16.count, length: 0)
         let coordinator = Self.makeCoordinator(fileKind: .mdx, textView: textView)
-
+        coordinator.updateCompletionWorkspace(CompletionWorkspace(currentFilePath: "page.mdx"))
         let shouldChange = coordinator.textView(
             textView,
             shouldChangeTextIn: Self.insertionTextRange(in: textView),
@@ -149,8 +159,76 @@ final class CompletionSupportTests: XCTestCase {
         )
 
         XCTAssertFalse(shouldChange)
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(textView.completeCallCount, 1)
+        let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: 2)
+        XCTAssertEqual(result, .completed)
+    }
+
+    func testTypingIntoAnOpenListRefreshesTheReplacementRange() async throws {
+        let textView = CompletionProbeTextView(frame: .zero)
+        let (coordinator, previous) = try await languageSuggestion(in: textView)
+        textView.textDelegate = coordinator
+        textView.shouldDimissCompletionOnSelectionChange = false
+        textView.showingSuggestions = true
+        textView.insertText("i", replacementRange: textView.selectedRange())
+
+        let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: 2)
+        XCTAssertEqual(result, .completed)
+        XCTAssertTrue(textView.showingSuggestions)
+        coordinator.textView(textView, insertCompletionItem: previous)
+        XCTAssertEqual(Self.text(in: textView), "```swi")
+        XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
+
+        let latest = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
+        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
+        XCTAssertEqual(Self.text(in: textView), "```swift")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 8, length: 0))
+    }
+
+    func testTypingWhileLoadingAndBeforeRefreshRunsUsesLastPrefix() async throws {
+        let textView = CompletionProbeTextView(frame: .zero)
+        let (coordinator, old) = try await languageSuggestion(in: textView)
+        textView.textDelegate = coordinator
+        let loading = Task { @MainActor in [Completion]() }
+        coordinator.completionTask = loading
+        textView.insertText("i", replacementRange: textView.selectedRange())
+        XCTAssertTrue(loading.isCancelled)
+        let pending = try XCTUnwrap(coordinator.completionTriggerTask)
+        textView.insertText("f", replacementRange: textView.selectedRange())
+        XCTAssertTrue(pending.isCancelled)
+        coordinator.textView(textView, insertCompletionItem: old)
+        XCTAssertEqual(Self.text(in: textView), "```swif")
+        let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: 2)
+        XCTAssertEqual(result, .completed)
+        let latest = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
+        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
+        XCTAssertEqual(Self.text(in: textView), "```swift")
+    }
+
+    func testQueuedTriggerCannotSurviveReplacementOrRevocation() async throws {
+        let textView = CompletionProbeTextView(frame: .zero)
+        let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: textView)
+        coordinator.requestCompletion(afterApplyingChangeIn: textView)
+        let replaced = try XCTUnwrap(coordinator.completionTriggerTask)
+        coordinator.assignWholeSource("another document", to: textView)
+        XCTAssertTrue(replaced.isCancelled)
+        coordinator.requestCompletion(afterApplyingChangeIn: textView)
+        let revoked = try XCTUnwrap(coordinator.completionTriggerTask)
+        coordinator.revokeInstalledDocumentBinding()
+        await replaced.value
+        await revoked.value
+        XCTAssertTrue(revoked.isCancelled)
+        XCTAssertEqual(textView.requestCount, 0)
+    }
+
+    func testReturningToOriginalCaretDoesNotReviveItem() async throws {
+        let textView = STTextView(frame: .zero)
+        let (coordinator, item) = try await languageSuggestion(in: textView)
+        textView.textDelegate = coordinator
+        textView.textSelection = NSRange(location: 2, length: 0)
+        textView.textSelection = NSRange(location: 5, length: 0)
+        coordinator.textView(textView, insertCompletionItem: item)
+        XCTAssertEqual(Self.text(in: textView), "```sw")
+        XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
     }
 
     func testCoordinatorReturnsMDXComponentItemsInTagContext() async {
@@ -171,6 +249,74 @@ final class CompletionSupportTests: XCTestCase {
 
         let completions = items?.compactMap { ($0 as? MarkdownCompletionItem)?.completion } ?? []
         XCTAssertTrue(completions.contains { $0.label == "Card" && $0.kind == .component })
+    }
+
+    func testAcceptingAnOldItemCannotOverwriteASameLengthEdit() async throws {
+        let textView = STTextView(frame: .zero)
+        let (coordinator, item) = try await languageSuggestion(in: textView)
+        textView.textDelegate = coordinator
+        textView.insertText("js", replacementRange: NSRange(location: 3, length: 2))
+        textView.textSelection = NSRange(location: 5, length: 0)
+        coordinator.textView(textView, insertCompletionItem: item)
+        XCTAssertEqual(Self.text(in: textView), "```js")
+        XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
+    }
+
+    func testReplacedSourceAndRevokedBindingRejectItemsWithAnIdenticalSelection() async throws {
+        let textView = STTextView(frame: .zero)
+        let (coordinator, item) = try await languageSuggestion(in: textView)
+        coordinator.assignWholeSource("```js", to: textView)
+        coordinator.textView(textView, insertCompletionItem: item)
+        XCTAssertEqual(Self.text(in: textView), "```js")
+        let latest = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
+        coordinator.revokeInstalledDocumentBinding()
+        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
+        XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
+    }
+
+    func testItemCannotCrossViewsOrReplaceMarkedTextAtTheSameCaret() async throws {
+        let textView = STTextView(frame: .zero)
+        let (coordinator, item) = try await languageSuggestion(in: textView)
+        let other = STTextView(frame: .zero)
+        other.text = "```sw"
+        other.textSelection = textView.selectedRange()
+        coordinator.textView(other, insertCompletionItem: item)
+        XCTAssertEqual(Self.text(in: other), "```sw")
+
+        textView.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0),
+                               replacementRange: NSRange(location: 4, length: 1))
+        XCTAssertTrue(textView.hasMarkedText())
+        XCTAssertEqual(textView.selectedRange(), other.selectedRange())
+        coordinator.textView(textView, insertCompletionItem: item)
+        XCTAssertEqual(Self.text(in: textView), "```sㄓ")
+        XCTAssertTrue(textView.hasMarkedText())
+        XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
+    }
+
+    func testMovedCaretAndSupersededRequestsCannotUseOldItems() async throws {
+        let textView = STTextView(frame: .zero)
+        let (coordinator, item) = try await languageSuggestion(in: textView)
+        textView.textSelection = NSRange(location: 2, length: 0)
+        coordinator.textView(textView, insertCompletionItem: item)
+        XCTAssertEqual(Self.text(in: textView), "```sw")
+        textView.textSelection = NSRange(location: 5, length: 0)
+        let latest = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
+        coordinator.textView(textView, insertCompletionItem: item)
+        XCTAssertEqual(Self.text(in: textView), "```sw")
+        XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)
+        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(latest?.first))
+        XCTAssertEqual(Self.text(in: textView), "```swift")
+        XCTAssertEqual(coordinator.recentCompletionIDs, ["language:swift"])
+    }
+
+    private func languageSuggestion(in textView: STTextView) async throws
+        -> (MarkdownTextViewCoordinator, any STCompletionItem)
+    {
+        textView.text = "```sw"
+        textView.textSelection = NSRange(location: 5, length: 0)
+        let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: textView)
+        let items = await coordinator.textView(textView, completionItemsAtLocation: Self.textLocation(in: textView))
+        return try (coordinator, XCTUnwrap(items?.first))
     }
 
     func testCoordinatorDoesNotReturnMDXComponentItemsInsideFencedCode() async {
@@ -203,10 +349,7 @@ final class CompletionSupportTests: XCTestCase {
         MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
     }
 
-    private static func makeCoordinator(
-        fileKind: FileKind,
-        textView: STTextView
-    ) -> MarkdownTextViewCoordinator {
+    private static func makeCoordinator(fileKind: FileKind, textView: STTextView) -> MarkdownTextViewCoordinator {
         let coordinator = MarkdownTextViewCoordinator(
             text: .constant(text(in: textView)),
             selection: .constant(textView.selectedRange())
@@ -234,9 +377,22 @@ final class CompletionSupportTests: XCTestCase {
 
 @MainActor
 private final class CompletionProbeTextView: STTextView {
-    var completeCallCount = 0
+    let requestedCompletion = XCTestExpectation(description: "The editor requested completions")
+    var requestCount = 0
+    var showingSuggestions = false
+
+    override var isCompletionActive: Bool {
+        showingSuggestions
+    }
 
     override func complete(_: Any?) {
-        completeCallCount += 1
+        _ = textDelegate?.textView(self, completionItemsAtLocation: textContentManager.documentRange.endLocation)
+        requestCount += 1
+        requestedCompletion.fulfill()
+    }
+
+    override func cancelComplete(_ sender: Any?) {
+        showingSuggestions = false
+        super.cancelComplete(sender)
     }
 }

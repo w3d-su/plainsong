@@ -138,6 +138,7 @@ struct MarkdownFenceLineScan {
         /// First unit of the closing fence line.
         let closingLineStart: Int
         let closingEnd: Int
+        let lineCount: Int
         /// Just past the closing fence line's terminator, or the end of the source.
         let end: Int
 
@@ -244,7 +245,7 @@ struct MarkdownFenceLineScan {
     /// line starts with anything else or the indentation rule rejects it.
     private func fenceRunStart(at lineStart: Int) -> Int? {
         let count = units.count
-        var index = lineStart
+        var index = lineStart == 0 ? units.byteOrderMarkLength : lineStart
         var spaces = 0
         while index < count {
             let unit = units[index]
@@ -292,10 +293,12 @@ extension MarkdownFenceScanUnits {
         }
         let contentStart = fullLineEnd(terminatorAt: openingEnd)
         var lineStart = contentStart
+        var lineCount = 1
         while lineStart < count {
+            lineCount += 1
             if let closingEnd = delimiterEnd(at: lineStart, marker: marker) {
                 return .init(marker: marker, openingEnd: openingEnd, contentStart: contentStart,
-                             closingLineStart: lineStart, closingEnd: closingEnd,
+                             closingLineStart: lineStart, closingEnd: closingEnd, lineCount: lineCount,
                              end: fullLineEnd(terminatorAt: closingEnd))
             }
             var cursor = lineStart
@@ -308,7 +311,7 @@ extension MarkdownFenceScanUnits {
             lineStart = fullLineEnd(terminatorAt: cursor)
         }
         return .init(marker: marker, openingEnd: openingEnd, contentStart: contentStart,
-                     closingLineStart: count, closingEnd: count, end: count)
+                     closingLineStart: count, closingEnd: count, lineCount: lineCount, end: count)
     }
 
     private func delimiterEnd(at start: Int, marker: UInt16) -> Int? {
