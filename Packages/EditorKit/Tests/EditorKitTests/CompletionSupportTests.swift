@@ -378,7 +378,7 @@ extension CompletionSupportTests {
 }
 
 @MainActor
-private final class CompletionProbeTextView: STTextView {
+final class CompletionProbeTextView: STTextView {
     let requestedCompletion = XCTestExpectation(description: "The editor requested completions")
     var showingSuggestions = false
 

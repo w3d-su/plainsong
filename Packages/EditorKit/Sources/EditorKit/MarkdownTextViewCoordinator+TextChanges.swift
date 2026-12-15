@@ -69,8 +69,9 @@ extension MarkdownTextViewCoordinator {
             textView.capturePotentialMarkedTextReplacementRange(selection)
         }
         let shouldTriggerCompletion = replacementString.map {
-            if completionRequest != nil, $0.count == 1, !$0.contains(where: \.isWhitespace),
-               textView.isCompletionActive { return true }
+            if let request = completionRequest, request.selection == selection,
+               $0.count == 1, !$0.contains(where: \.isWhitespace), request.matches(textView),
+               completionTask?.isCancelled == false || textView.isCompletionActive { return true }
             return EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,
                 emojiShortcodePrefixBeforeChange: EditorCompletionSupport.emojiShortcodePrefixBeforeSelection(
