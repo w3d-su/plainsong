@@ -616,6 +616,12 @@ names, and `completionWorkspace` republishes only when its value changes literal
   when another document is shown. If only the https-image exception fails, the preference
   is treated as off. Export keeps the blocking list for its whole life and will not tell
   JavaScript that remote images are allowed.
+- **PDF export on Mac** starts one sandbox-inheriting `PlainsongPDFRenderer` after
+  destination inspection. It owns the dedicated offscreen `PreviewController` and
+  the correlated render, HTML barrier and PDF capture. The app retains the workspace
+  grant, checks image requests against the snapshot's root, and owns the final
+  revision check and one-shot write. HTML and Print stay in the app. See the
+  [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md).
 - **Local assets:** custom scheme `asset://` via `WKURLSchemeHandler`. JS rewrites
   relative image/link `src` to `asset://<workspace-relative-path>`; the handler resolves
   against the current file's directory / workspace root. Render payloads carry an opaque
@@ -1278,8 +1284,9 @@ make format           # swiftformat . && swiftlint --fix
   `Downloader.xpc` (`--preserve-metadata=entitlements`), `Autoupdate`, `Updater.app`,
   and `Sparkle.framework`, then the app. Signing never uses `--deep`. The Developer ID
   path adds `-o runtime --timestamp`. Both paths then run `codesign --verify --strict`
-  on each nested item and `codesign --verify --deep --strict` on the finished app
-  (verification only). A shipped plist whose `PLAINSONG_UPDATES_ENABLED` is not `NO`
+  on each nested item including the embedded PDF renderer and `codesign --verify --deep --strict`
+  on the finished app (verification only). The renderer's signature must carry exactly
+  the sandbox and inheritance entitlements. A shipped plist whose `PLAINSONG_UPDATES_ENABLED` is not `NO`
   must have the pinned EdDSA public key (compared as decoded bytes), the expected HTTPS
   feed, `SURequireSignedFeed`, and `SUVerifyUpdateBeforeExtraction`; the script's
   `--self-test` also requires `project.yml` to carry that key and feed. The key check matches Sparkle 2.10.0: trim

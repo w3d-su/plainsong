@@ -9,6 +9,26 @@ import XCTest
 
 @MainActor
 final class ExportPDFOfflineTests: XCTestCase {
+    func testIsolatedPDFMakesNoRequestsToTheLoopbackRecorder() async throws {
+        let proxy = try ExportHTTPProxyClient()
+        let image = "http://127.0.0.1:\(proxy.port)/worker-image.png"
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(text: "# Isolated PDF\n\n![image](\(image))")
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        fixture.appState.preferences.setAllowsRemoteImages(true)
+        let destination = fixture.exportsDirectory.appendingPathComponent("offline-worker.pdf")
+        let recorder = fixture.record(returning: [destination])
+        let before = try await proxy.requests()
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+        let after = try await proxy.requests()
+        XCTAssertEqual(after, before)
+        guard case .exported(_, 1, _) = recorder.results.first?.result else {
+            return XCTFail("Expected a PDF with one omitted network image, got \(recorder.results)")
+        }
+        _ = try await URLSession.shared.data(from: XCTUnwrap(URL(string: image)))
+        let control = try await proxy.requests()
+        XCTAssertEqual(control.last, "GET /worker-image.png")
+    }
+
     func testPDFCaptureIssuesZeroHTTPRequestsWithLiveRemotePreferenceOn() async throws {
         let support = ExportHTMLCommandAppTests()
         let fixture = try support.makeFixture(text: """
@@ -41,6 +61,7 @@ final class ExportPDFOfflineTests: XCTestCase {
             return store
         }
         fixture.appState.exportHTMLOperations.websiteDataStoreProvider = proxyDataStore
+        fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
         fixture.appState.exportHTMLOperations.destinationChooser = { _ in destination }
         try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
         try await assertNoNewRequests()
@@ -70,7 +91,7 @@ final class ExportPDFOfflineTests: XCTestCase {
         ))
         let deadline = Date().addingTimeInterval(10)
         var requests = try await proxy.requests()
-        while requests.isEmpty, Date() < deadline {
+        while requests.count == baselineCount, Date() < deadline {
             try await Task.sleep(nanoseconds: 50_000_000)
             requests = try await proxy.requests()
         }

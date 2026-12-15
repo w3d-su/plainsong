@@ -194,6 +194,9 @@ struct ExportHTMLOperationRegistry {
     var panelWindowProvider: (@MainActor () -> NSWindow?)?
     /// The current operation's dedicated offscreen controller (diagnostics and tests only).
     weak var offscreenController: PreviewController?
+    var inspectPDFControllerInProcess = false
+    var pdfRenderTimingObserver: (@MainActor (PreviewRenderTiming) -> Void)?
+    weak var pdfWorker: ExportPDFWorker?
     /// Test seam: replaces the `NSSavePanel` sheet. Return `nil` to cancel.
     var destinationChooser: (@MainActor (ExportHTMLDestinationRequest) async -> URL?)?
     /// Test seam: injects a typed writer outcome without touching a destination.

@@ -1,0 +1,104 @@
+import Foundation
+import os
+import PreviewKit
+
+final class ExportPDFWorker: Sendable {
+    private let process = Process()
+    private let stopReason = OSAllocatedUnfairLock<ExportHTMLStopReason?>(initialState: nil)
+    private let timeout: DispatchTimeInterval
+
+    init(timeout: DispatchTimeInterval = .seconds(180)) {
+        self.timeout = timeout
+    }
+
+    var isRunning: Bool {
+        process.isRunning
+    }
+
+    func capture(_ request: ExportPDFRequest) async throws -> ExportPDFArtifact {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async { [self] in
+                    let result = Result { try run(request) }
+                    if let reason = stopReason.withLock({ $0 }) {
+                        continuation.resume(throwing: reason)
+                    } else {
+                        continuation.resume(with: result)
+                    }
+                }
+            }
+        } onCancel: {
+            self.stop()
+        }
+    }
+
+    func stop(_ reason: ExportHTMLStopReason = .cancelled) {
+        let first = stopReason.withLock { current in
+            guard current == nil else { return false }
+            current = reason
+            return true
+        }
+        if first, process.isRunning { process.terminate() }
+    }
+
+    private func run(_ request: ExportPDFRequest) throws -> ExportPDFArtifact {
+        guard let executable = Bundle.main.url(forAuxiliaryExecutable: "PlainsongPDFRenderer") else {
+            throw CocoaError(.executableNotLoadable)
+        }
+        let input = Pipe()
+        let output = Pipe()
+        let channel = ExportPDFTransport(input: output.fileHandleForReading, output: input.fileHandleForWriting)
+        guard fcntl(channel.output.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        process.executableURL = executable
+        process.environment = [:]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        if let reason = stopReason.withLock({ $0 }) { throw reason }
+        try process.run()
+        let watchdog = DispatchWorkItem { [weak self] in self?.stop(.renderFailed(reason: "timeout")) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
+        defer {
+            watchdog.cancel()
+            try? channel.output.close()
+            try? channel.input.close()
+            if process.isRunning { process.terminate() }
+            process.waitUntilExit()
+        }
+        if let reason = stopReason.withLock({ $0 }) { throw reason }
+        try channel.send(request)
+        let artifact = try receive(on: channel, access: request.assetAccess)
+        process.waitUntilExit()
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return artifact
+    }
+
+    private func receive(
+        on channel: ExportPDFTransport, access: PreviewAssetAccessContext?
+    ) throws -> ExportPDFArtifact {
+        while true {
+            if let reason = stopReason.withLock({ $0 }) { throw reason }
+            switch try channel.receive(ExportPDFMessage.self) {
+            case let .asset(url):
+                let bytes = try? access.map { try PreviewController.exportAssetBytes(at: url, within: $0) }
+                try channel.send(ExportPDFAsset(data: bytes))
+            case let .renderFailed(reason):
+                throw ExportHTMLStopReason.renderFailed(reason: reason)
+            case let .captureFailed(error):
+                throw error
+            case let .ready(bytes, omissions, pages, timing):
+                guard bytes > 0, omissions >= 0 else { throw ExportPDFCaptureError.emptyDocument }
+                let data = try channel.read(bytes)
+                guard data.starts(with: "%PDF-".utf8), try channel.input.read(upToCount: 1) == nil else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return ExportPDFArtifact(data: data, omittedImageCount: omissions, shrunkPages: pages, timing: timing)
+            }
+        }
+    }
+}

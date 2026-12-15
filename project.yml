@@ -45,6 +45,26 @@ settings:
     CURRENT_PROJECT_VERSION: 1
 
 targets:
+  PlainsongPDFRenderer:
+    type: tool
+    platform: macOS
+    sources:
+      - App/PDFRenderer/PlainsongPDFRenderer.swift
+      - App/ExportPDFTransport.swift
+    dependencies:
+      - package: MarkdownCore
+      - package: PreviewKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.plainsong.editor.PDFRenderer
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        INFOPLIST_KEY_LSBackgroundOnly: YES
+        CODE_SIGN_ENTITLEMENTS: App/PDFRenderer/PlainsongPDFRenderer.entitlements
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
+        SKIP_INSTALL: YES
   Plainsong:
     type: application
     platform: macOS
@@ -54,6 +74,7 @@ targets:
           - "Info.plist"
           - "*.entitlements"
           - "Resources/preview"
+          - "PDFRenderer"
       - path: App/Resources/preview
         type: folder
         buildPhase: resources
@@ -62,6 +83,12 @@ targets:
       - path: LICENSE
         buildPhase: resources
     dependencies:
+      - target: PlainsongPDFRenderer
+        embed: true
+        link: false
+        codeSign: true
+        copy:
+          destination: executables
       - package: MarkdownCore
       - package: EditorKit
       - package: PreviewKit

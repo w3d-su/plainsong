@@ -6,6 +6,30 @@ import PreviewKitContracts
 /// directory relative image URLs resolve against. Moved out of PreviewController.swift
 /// to keep it under the file-length budget.
 extension PreviewController {
+    public nonisolated static func exportAssetAccess(
+        fileURL: URL?, workspaceRootURL: URL?
+    ) -> PreviewAssetAccessContext? {
+        guard let root = assetContext(fileURL: fileURL, workspaceRootURL: workspaceRootURL).allowedRoot else {
+            return nil
+        }
+        return PreviewAssetAccessContext(
+            allowedRoot: root, rootToken: UUID(), grantIdentity: UUID(), accessGeneration: 1
+        )
+    }
+
+    public nonisolated static func exportAssetBytes(at url: URL,
+                                                    within access: PreviewAssetAccessContext) throws -> Data
+    {
+        guard url.isFileURL else { throw PreviewAssetReadFailure.outsideRoot }
+        let file = try AssetContainment.fileURL(url, isContainedIn: access.allowedRoot)
+        if AssetURLPolicy.isSVG(file) {
+            return try DirectPreviewAssetReader.svgBytes(
+                at: file, maximumByteCount: Int(AssetURLPolicy.maximumPreviewByteCount(for: file))
+            )
+        }
+        return try AssetURLPolicy.loadAsset(at: file).data
+    }
+
     nonisolated static func assetContext(fileURL: URL?, workspaceRootURL: URL?) -> PreviewAssetContext {
         guard let fileURL = fileURL?.standardizedFileURL else {
             return PreviewAssetContext(allowedRoot: workspaceRootURL?.standardizedFileURL, baseDir: nil)

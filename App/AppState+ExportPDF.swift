@@ -165,6 +165,9 @@ extension AppState {
         if error is CancellationError {
             return .stopped(.cancelled)
         }
+        if let reason = error as? ExportHTMLStopReason {
+            return .stopped(reason)
+        }
         if let captureError = error as? ExportPDFCaptureError {
             return .stopped(.captureFailed(captureError))
         }
@@ -173,17 +176,34 @@ extension AppState {
 
     func writeExportPDF(
         _ snapshot: ExportHTMLOperationSnapshot,
-        controller: PreviewController,
+        controller: PreviewController?,
         destinationURL: URL,
-        disposition: ExportArtifactDisposition,
-        export: PreviewHTMLExportResult
+        disposition: ExportArtifactDisposition
     ) async -> ExportHTMLOperationResult {
-        let document: ExportPDFDocument
+        let document: ExportPDFArtifact
         do {
-            document = try await controller.captureExportPDF()
+            if let controller {
+                let export = try await renderStaticExportHTML(snapshot, controller: controller).get()
+                let capture = try await controller.captureExportPDF()
+                document = ExportPDFArtifact(
+                    data: capture.data, omittedImageCount: export.omittedImageCount,
+                    shrunkPages: capture.shrunkPages, timing: nil
+                )
+            } else {
+                let worker = ExportPDFWorker()
+                exportHTMLOperations.pdfWorker = worker
+                let change = snapshot.textChange
+                document = try await worker.capture(ExportPDFRequest(
+                    text: change.text, version: change.version, fileKind: change.fileKind,
+                    fileURL: change.fileURL, workspaceRootURL: snapshot.workspaceRootURL,
+                    theme: snapshot.theme.rawValue, lineBreaks: snapshot.lineBreaks
+                ))
+            }
         } catch {
             return exportPDFCaptureFailure(error, for: snapshot)
         }
+        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
+        if let timing = document.timing { exportHTMLOperations.pdfRenderTimingObserver?(timing) }
         if let pause = exportHTMLOperations.didPrepareArtifact {
             await pause()
         }
@@ -204,7 +224,7 @@ extension AppState {
         if case let .committed(commit) = outcome {
             return .exported(
                 commit,
-                omittedImageCount: export.omittedImageCount,
+                omittedImageCount: document.omittedImageCount,
                 shrunkPages: document.shrunkPages
             )
         }

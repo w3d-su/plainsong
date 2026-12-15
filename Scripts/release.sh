@@ -112,7 +112,12 @@ resign_sparkle_and_verify() {
     local downloader="$root/XPCServices/Downloader.xpc"
     local autoupdate="$root/Autoupdate"
     local updater_app="$root/Updater.app"
+    local renderer="$APP_PATH/Contents/MacOS/PlainsongPDFRenderer"
     local item
+    if [[ ! -x "$renderer" ]]; then
+        echo "error: PDF renderer missing: $renderer" >&2
+        exit 1
+    fi
     for item in "$installer" "$downloader" "$autoupdate" "$updater_app" "$framework"; do
         if [[ ! -e "$item" ]]; then
             echo "error: Sparkle item missing: $item" >&2
@@ -137,10 +142,18 @@ resign_sparkle_and_verify() {
         codesign --force --sign "$PLAINSONG_SIGNING_IDENTITY" -o runtime --timestamp --preserve-metadata=entitlements "$APP_PATH"
     fi
 
-    echo "==> Verify Sparkle and app signatures"
-    for item in "$installer" "$downloader" "$autoupdate" "$updater_app" "$framework" "$APP_PATH"; do
+    echo "==> Verify Sparkle, PDF renderer and app signatures"
+    for item in "$installer" "$downloader" "$autoupdate" "$updater_app" "$framework" "$renderer" "$APP_PATH"; do
         codesign --verify --strict --verbose=2 "$item"
     done
+    codesign -d --entitlements - --xml "$renderer" | python3 -c '
+import plistlib
+import sys
+expected = {"com.apple.security.app-sandbox", "com.apple.security.inherit"}
+actual = plistlib.loads(sys.stdin.buffer.read())
+if set(actual) != expected or not all(value is True for value in actual.values()):
+    sys.exit("error: the PDF renderer must carry only sandbox and inheritance entitlements")
+'
     # Verification only. Signing above never passes --deep.
     codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 }

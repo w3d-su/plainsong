@@ -1,0 +1,155 @@
+import Foundation
+import PDFKit
+@testable import Plainsong
+import PreviewKit
+import XCTest
+
+@MainActor
+final class ExportPDFWorkerAppTests: XCTestCase {
+    func testCommandCapturesTheExactRevisionWithLocalImagesAndNoHostWebView() async throws {
+        let source = "# Worker heading\n\n![local](assets/pixel.png)\n\n![missing](assets/absent.png)\n"
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(text: source)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let destination = fixture.exportsDirectory.appendingPathComponent("isolated.pdf")
+        let state = fixture.appState
+        let recorder = fixture.record(returning: [destination])
+        var timings: [PreviewRenderTiming] = []
+        state.exportHTMLOperations.didInspectDestination = { [weak state] in
+            XCTAssertNil(state?.exportHTMLOperations.pdfWorker)
+            XCTAssertNil(state?.exportHTMLOperations.offscreenController)
+        }
+        state.exportHTMLOperations.pdfRenderTimingObserver = { timings.append($0) }
+        try await XCTUnwrap(state.exportCurrentDocumentAsPDF()).value
+        guard case .exported(_, 1, []) = recorder.results.first?.result else {
+            return XCTFail("Expected precisely one missing image, got \(recorder.results)")
+        }
+        XCTAssertEqual(timings.map(\.version), [fixture.session.version])
+        XCTAssertTrue(recorder.controllers.isEmpty)
+        XCTAssertNil(state.exportHTMLOperations.pdfWorker)
+        let document = try XCTUnwrap(PDFDocument(url: destination))
+        XCTAssertTrue(try XCTUnwrap(document.string).contains("Worker heading"))
+        XCTAssertEqual(fixture.session.text, source)
+    }
+
+    func testInvalidMDXAndCancelledPanelCannotReplaceADestination() async throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(
+            name: "broken.mdx",
+            text: "# Broken\n\n<Component unclosed\n"
+        )
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let destination = fixture.exportsDirectory.appendingPathComponent("invalid.pdf")
+        let original = Data("Original".utf8)
+        try original.write(to: destination)
+        let recorder = fixture.record(returning: [nil, destination])
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+        XCTAssertEqual(
+            recorder.results.map(\.result),
+            [.stopped(.cancelled), .stopped(.renderFailed(reason: "mdx-stale-or-error"))]
+        )
+        XCTAssertEqual(try Data(contentsOf: destination), original)
+    }
+
+    func testCancellationAndWorkspaceChangeWhileRenderingWriteNothing() async throws {
+        for cancel in [true, false] {
+            let fixture = try ExportHTMLCommandAppTests().makeFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            let state = fixture.appState
+            let destination = fixture.exportsDirectory.appendingPathComponent("cancelled.pdf")
+            let recorder = fixture.record(returning: [destination])
+            let task = try XCTUnwrap(state.exportCurrentDocumentAsPDF())
+            try await waitForWorker(state)
+            if cancel {
+                state.cancelExportHTML()
+            } else {
+                state.workspaceRootURL = nil
+            }
+            await task.value
+            XCTAssertEqual(recorder.results.map(\.result), [.stopped(cancel ? .cancelled : .workspaceChanged)])
+            XCTAssertNil(state.exportHTMLOperations.pdfWorker)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        }
+    }
+
+    func testSupersedingAWorkerDoesNotCancelItsReplacement() async throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let earlier = fixture.exportsDirectory.appendingPathComponent("earlier.pdf")
+        let later = fixture.exportsDirectory.appendingPathComponent("later.pdf")
+        let state = fixture.appState
+        let recorder = fixture.record(returning: [earlier, later])
+        let first = try XCTUnwrap(state.exportCurrentDocumentAsPDF())
+        try await waitForWorker(state)
+        let second = try XCTUnwrap(state.exportCurrentDocumentAsPDF())
+        await first.value
+        await second.value
+        XCTAssertEqual(recorder.results.count, 2)
+        XCTAssertTrue(recorder.results.contains { $0.result == .stopped(.superseded) })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: earlier.path))
+        XCTAssertNotNil(PDFDocument(url: later))
+    }
+
+    func testEditAfterWorkerReturnsPreservesExistingPDF() async throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let destination = fixture.exportsDirectory.appendingPathComponent("preserved.pdf")
+        let original = Data("Previous PDF".utf8)
+        try original.write(to: destination)
+        let recorder = fixture.record(returning: [destination])
+        fixture.appState.exportHTMLOperations.didPrepareArtifact = { [session = fixture.session] in
+            session.replaceText("# Edited")
+        }
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+        XCTAssertEqual(recorder.results.map(\.result), [.stopped(.documentChanged)])
+        XCTAssertEqual(try Data(contentsOf: destination), original)
+    }
+
+    func testHostRejectsOutsideAndSymlinkedAssets() throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = fixture.root.appendingPathComponent("assets/pixel.png")
+        let link = fixture.exportsDirectory.appendingPathComponent("link.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: image)
+        let access = try XCTUnwrap(PreviewController.exportAssetAccess(
+            fileURL: fixture.exportsDirectory.appendingPathComponent("document.md"), workspaceRootURL: nil
+        ))
+        XCTAssertThrowsError(try PreviewController.exportAssetBytes(at: image, within: access))
+        XCTAssertThrowsError(try PreviewController.exportAssetBytes(at: link, within: access))
+        let remote = try XCTUnwrap(URL(string: "https://example.invalid/remote.png"))
+        XCTAssertThrowsError(try PreviewController.exportAssetBytes(at: remote, within: access))
+    }
+
+    func testIncompleteFrameCannotBecomeAnArtifact() throws {
+        let pipe = Pipe()
+        let channel = ExportPDFTransport(input: pipe.fileHandleForReading, output: pipe.fileHandleForWriting)
+        try channel.output.write(contentsOf: Data([0, 0, 0, 0, 0, 0, 0, 48, 1, 2, 3]))
+        try channel.output.close()
+        XCTAssertThrowsError(try channel.receive(ExportPDFMessage.self))
+    }
+
+    func testDeadlineStopsTheProcessAndReportsTimeout() async throws {
+        let worker = ExportPDFWorker(timeout: .milliseconds(1))
+        let request = ExportPDFRequest(
+            text: "# Deadline", version: 1, fileKind: .markdown, fileURL: nil, workspaceRootURL: nil,
+            theme: "light", lineBreaks: .standard
+        )
+        do {
+            _ = try await worker.capture(request)
+            XCTFail("The deadline expired before WebKit could produce an artifact")
+        } catch {
+            XCTAssertEqual(error as? ExportHTMLStopReason, .renderFailed(reason: "timeout"))
+        }
+        XCTAssertFalse(worker.isRunning)
+    }
+
+    private func waitForWorker(_ state: AppState) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while state.exportHTMLOperations.pdfWorker?.isRunning != true,
+              state.exportHTMLOperations.activeOperationID != nil, ContinuousClock.now < deadline
+        {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertEqual(state.exportHTMLOperations.pdfWorker?.isRunning, true)
+        XCTAssertNil(state.exportHTMLOperations.offscreenController)
+    }
+}
