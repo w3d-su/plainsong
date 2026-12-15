@@ -5,6 +5,83 @@ import XCTest
 
 final class IOSSourceEditorInputTests: XCTestCase {
     @MainActor
+    func testEnterPreservesExistingFencesWhenTypingOrRevisitingAnOpener() {
+        let harness = IOSEditorHarness(text: "\n```\ncode\n```")
+        harness.placeCaret(at: 0)
+        for key in ["`", "`", "`", "j", "s", "\n"] {
+            harness.textView.insertText(key)
+        }
+        XCTAssertEqual(harness.session.text, "```js\n\n```\n```\ncode\n```")
+
+        let existing = IOSEditorHarness(text: "```js\ncode\n```\n```")
+        existing.placeCaret(at: 5)
+        existing.textView.insertText("\n")
+        XCTAssertEqual(existing.session.text, "```js\n\ncode\n```\n```")
+    }
+
+    @MainActor
+    func testBackspaceAboveExistingFenceWithLongTail() {
+        let tail = String(repeating: String(repeating: "a", count: 63) + "\n", count: 1600)
+        let original = "\n```\ncode\n```\n" + tail
+        let harness = IOSEditorHarness(text: original)
+        harness.placeCaret(at: 0)
+        for key in "```swift" {
+            harness.textView.insertText(String(key))
+        }
+        // Reproduce iOS 27's whole-line storage batches even on runtimes that only
+        // include the trailing newline when driving UITextView directly.
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.willProcessEditingNotification,
+            object: harness.textView.textStorage,
+            queue: nil
+        ) { notification in
+            guard let storage = notification.object as? NSTextStorage,
+                  storage.editedMask.contains(.editedCharacters) else { return }
+            let line = (storage.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
+            storage.edited(.editedAttributes, range: line, changeInLength: 0)
+        }
+        harness.textView.insertText("x")
+        XCTAssertTrue(harness.controller.typedFenceOpener.ends(at: harness.textView.selectedRange))
+        harness.textView.deleteBackward()
+        NotificationCenter.default.removeObserver(observer)
+        XCTAssertTrue(harness.controller.typedFenceOpener.ends(at: harness.textView.selectedRange))
+        for key in "\nlet n = 1" {
+            harness.textView.insertText(String(key))
+        }
+        XCTAssertTrue(harness.session.text.utf8.elementsEqual(("```swift\nlet n = 1\n```" + original).utf8))
+    }
+
+    @MainActor
+    func testBackspaceBeforeNewlineKeepsNewOpenerAboveExistingFence() {
+        for typo in ["x", "😀"] {
+            let harness = IOSEditorHarness(text: "\n```\ncode\n```")
+            harness.placeCaret(at: 0)
+            for key in "```swift" {
+                harness.textView.insertText(String(key))
+            }
+            harness.textView.insertText(typo)
+            harness.textView.deleteBackward()
+            XCTAssertEqual(harness.session.text, "```swift\n```\ncode\n```")
+            harness.textView.insertText("\n")
+            XCTAssertEqual(harness.session.text, "```swift\n\n```\n```\ncode\n```")
+        }
+    }
+
+    @MainActor
+    func testTypingLanguageBeforeNewlineTracksOnlyTheInsertedTextUntilCaretMoves() {
+        let harness = IOSEditorHarness(text: "\n```\ncode\n```")
+        harness.placeCaret(at: 0)
+        for key in "```swift" {
+            harness.textView.insertText(String(key))
+        }
+        XCTAssertTrue(harness.controller.typedFenceOpener.ends(at: harness.textView.selectedRange))
+        harness.placeCaret(at: 0)
+        harness.placeCaret(at: 8)
+        harness.textView.insertText("\n")
+        XCTAssertEqual(harness.session.text, "```swift\n\n```\ncode\n```")
+    }
+
+    @MainActor
     func testTextKit2SurfaceAcceptsTraditionalChineseEmojiAndPasteOnceEach() {
         let harness = IOSEditorHarness(text: "")
         XCTAssertTrue(harness.controller.isTextKit2)

@@ -513,29 +513,6 @@ extension AppState {
 
 @MainActor
 extension AppState {
-    func workspaceSaveCopyLocationsMayAlias(
-        _ lhs: WorkspaceFileSystemLocation,
-        _ rhs: WorkspaceFileSystemLocation,
-        parentIsCaseSensitive: Bool
-    ) -> Bool {
-        if lhs.rootAuthority != rhs.rootAuthority {
-            return workspaceSaveCopyFileURLsMayAlias(
-                lhs.fileURL,
-                rhs.fileURL,
-                parentIsCaseSensitive: parentIsCaseSensitive
-            )
-        }
-        let lhsKey = workspaceSaveCopyAliasKey(
-            lhs.relativePath,
-            parentIsCaseSensitive: parentIsCaseSensitive
-        )
-        let rhsKey = workspaceSaveCopyAliasKey(
-            rhs.relativePath,
-            parentIsCaseSensitive: parentIsCaseSensitive
-        )
-        return lhsKey.utf8.elementsEqual(rhsKey.utf8)
-    }
-
     /// Save Copy must not turn an ancestor of another retained location into a regular file or
     /// publish below an owned path. Either shape can make the existing authority unreachable,
     /// so ownership uses the same component-bounded symmetric reservation as namespace moves.

@@ -2,91 +2,30 @@ import Foundation
 
 public enum MDXImportParser {
     public static func componentNames(in text: String) -> [String] {
-        var names: [String] = []
-        var seen: Set<String> = []
-
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false).prefix(200) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard line.hasPrefix("import "),
-                  let fromRange = line.range(of: " from ")
-            else {
-                continue
-            }
-
-            let clauseStart = line.index(line.startIndex, offsetBy: "import ".count)
-            let clause = String(line[clauseStart ..< fromRange.lowerBound])
-            for name in importedComponentNames(from: clause) where !seen.contains(name) {
-                seen.insert(name)
-                names.append(name)
-            }
-        }
-
-        return names
-    }
-}
-
-private extension MDXImportParser {
-    static func importedComponentNames(from clause: String) -> [String] {
-        let trimmedClause = clause.trimmingCharacters(in: .whitespaces)
-        guard !trimmedClause.hasPrefix("type ") else { return [] }
-
-        // Braces identify the named group; comma splitting first would split pure named imports.
-        if trimmedClause.hasPrefix("{") {
-            return namedComponentNames(from: trimmedClause)
-        }
-
-        if let openBrace = trimmedClause.firstIndex(of: "{") {
-            var defaultClause = String(trimmedClause[..<openBrace]).trimmingCharacters(in: .whitespaces)
-            if defaultClause.hasSuffix(",") {
-                defaultClause.removeLast()
-            }
-            return defaultComponentName(from: defaultClause) +
-                namedComponentNames(from: String(trimmedClause[openBrace...]))
-        }
-
-        if let comma = trimmedClause.firstIndex(of: ",") {
-            return defaultComponentName(from: String(trimmedClause[..<comma])) +
-                namedComponentNames(from: String(trimmedClause[trimmedClause.index(after: comma)...]))
-        }
-
-        return defaultComponentName(from: trimmedClause)
+        CompletionDocument(text: text, headings: false, imports: true).componentNames
     }
 
-    static func defaultComponentName(from clause: String) -> [String] {
-        let trimmed = clause.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return [] }
-
-        let name: String = if trimmed.hasPrefix("* as ") {
-            String(trimmed.dropFirst("* as ".count))
-        } else {
-            trimmed
+    static func names(on line: Substring) -> [String] {
+        guard line.hasPrefix("import") else { return [] }
+        let words = line.split(whereSeparator: \.isWhitespace)
+        guard words.first == "import", words.count >= 4, words[1] != "type" else { return [] }
+        let separator = words.indices.dropFirst(2).dropLast().first { index in
+            let module = words[index + 1]
+            return words[index] == "from" && (module.first == "'" || module.first == "\"")
         }
-
-        return isComponentName(name) ? [name] : []
-    }
-
-    static func namedComponentNames(from clause: String) -> [String] {
-        guard let openBrace = clause.firstIndex(of: "{"),
-              let closeBrace = clause[openBrace...].firstIndex(of: "}")
-        else {
-            return []
+        guard let separator else { return [] }
+        let clause = line[words[1].startIndex ..< words[separator].startIndex]
+        let brace = clause.firstIndex(of: "{") ?? clause.endIndex
+        var bindings = clause[..<brace].split(separator: ",")
+        if let close = clause[brace...].firstIndex(of: "}") {
+            bindings += clause[clause.index(after: brace) ..< close].split(separator: ",")
         }
-
-        let imports = clause[clause.index(after: openBrace) ..< closeBrace]
-        return imports.split(separator: ",").compactMap { rawImport -> String? in
-            var name = rawImport.trimmingCharacters(in: .whitespaces)
-            if name.hasPrefix("type ") {
-                return nil
-            }
-            if let aliasRange = name.range(of: " as ") {
-                name = String(name[aliasRange.upperBound...])
-            }
-            return isComponentName(name) ? name : nil
+        return bindings.compactMap { binding in
+            let tokens = binding.split(whereSeparator: \.isWhitespace)
+            guard tokens.count == 1 || (tokens.count == 3 && tokens[1] == "as"),
+                  let name = tokens.last, let first = name.unicodeScalars.first,
+                  CharacterSet.uppercaseLetters.contains(first) else { return nil }
+            return String(name)
         }
-    }
-
-    static func isComponentName(_ name: String) -> Bool {
-        guard let firstScalar = name.unicodeScalars.first else { return false }
-        return CharacterSet.uppercaseLetters.contains(firstScalar)
     }
 }

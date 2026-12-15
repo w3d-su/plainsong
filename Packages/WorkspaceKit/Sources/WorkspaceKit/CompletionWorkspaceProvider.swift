@@ -117,15 +117,14 @@ public struct CompletionWorkspaceProvider: Sendable {
 
     /// Combines a cached base with metadata derived from the current text only.
     public func workspace(base: CompletionWorkspaceBase, currentText: String) -> CompletionWorkspace {
-        CompletionWorkspace(
+        let document = CompletionDocument(text: currentText, fileKind: base.currentFileKind)
+        return CompletionWorkspace(
             currentFilePath: base.currentFilePath,
             markdownFilePaths: base.markdownFilePaths,
             imageFilePaths: base.imageFilePaths,
-            currentFileHeadingAnchors: headingAnchors(in: currentText),
+            currentFileHeadingAnchors: document.headingAnchors,
             frontmatterKeys: base.frontmatterKeys,
-            componentNames: base.currentFileKind == .mdx
-                ? MDXImportParser.componentNames(in: currentText)
-                : []
+            componentNames: document.componentNames
         )
     }
 
@@ -136,11 +135,11 @@ public struct CompletionWorkspaceProvider: Sendable {
         tree: WorkspaceFileTree?
     ) throws -> CompletionWorkspace {
         guard let rootURL, let currentFileURL, let tree else {
+            let document = CompletionDocument(text: currentText, fileKind: currentFileURL.flatMap(FileKind.init(url:)))
             return CompletionWorkspace(
                 currentFilePath: currentFileURL?.lastPathComponent,
-                currentFileHeadingAnchors: headingAnchors(in: currentText),
-                componentNames: currentFileURL
-                    .flatMap(FileKind.init(url:)) == .mdx ? MDXImportParser.componentNames(in: currentText) : []
+                currentFileHeadingAnchors: document.headingAnchors,
+                componentNames: document.componentNames
             )
         }
 
@@ -283,47 +282,5 @@ private extension CompletionWorkspaceProvider {
 
     func byteOrderedPath(_ first: String, _ second: String) -> Bool {
         WorkspacePathByteKey(first) < WorkspacePathByteKey(second)
-    }
-
-    func headingAnchors(in text: String) -> [String] {
-        var anchors: [String] = []
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = String(rawLine)
-            let markerCount = line.prefix { $0 == "#" }.count
-            guard (1 ... 6).contains(markerCount),
-                  line.dropFirst(markerCount).first?.isWhitespace == true
-            else {
-                continue
-            }
-
-            let heading = line.dropFirst(markerCount).trimmingCharacters(in: .whitespaces)
-            let anchor = slug(for: heading)
-            if !anchor.isEmpty {
-                anchors.append("#\(anchor)")
-            }
-        }
-        return anchors
-    }
-
-    func slug(for heading: String) -> String {
-        var result = ""
-        var previousWasSeparator = false
-
-        for scalar in heading.lowercased().unicodeScalars {
-            if CharacterSet.alphanumerics.contains(scalar) {
-                result.unicodeScalars.append(scalar)
-                previousWasSeparator = false
-            } else if CharacterSet.whitespacesAndNewlines.contains(scalar) || scalar == "-" || scalar == "_" {
-                if !result.isEmpty, !previousWasSeparator {
-                    result.append("-")
-                    previousWasSeparator = true
-                }
-            }
-        }
-
-        while result.hasSuffix("-") {
-            result.removeLast()
-        }
-        return result
     }
 }

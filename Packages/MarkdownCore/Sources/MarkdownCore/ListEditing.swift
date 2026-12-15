@@ -6,6 +6,10 @@ enum ListEditing {
 
         let line = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
         guard let item = MarkdownListItem(line.text) else { return nil }
+        // Before or inside the marker the caret is not in the item's content, so a marker
+        // inserted there would land in front of the existing one (`- - item`). Leave the
+        // newline to the text view.
+        guard selection.location >= line.range.location + item.prefixLength else { return nil }
 
         if item.isEmpty {
             return exitEmptyItem(item, line: line)

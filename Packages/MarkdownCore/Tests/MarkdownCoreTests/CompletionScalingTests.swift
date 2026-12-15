@@ -1,0 +1,97 @@
+import MarkdownCore
+import XCTest
+
+final class CompletionScalingTests: XCTestCase {
+    func testInvalidImportsDoNotDiscardLaterNames() {
+        let source = """
+        import from 'incomplete'
+        import  from 'empty'
+        import { Broken from 'missing-brace'
+        import type Props from 'types'
+        import * as Tools from 'tools'
+        import Card, * as Panels from 'cards'
+        import { Card, lower as Tile, type Hidden } from 'more'
+        """
+        XCTAssertEqual(MDXImportParser.componentNames(in: source), ["Tools", "Card", "Panels", "Tile"])
+    }
+
+    func testImportLimitIncludesBlankLinesAndCountsCRLFOnce() {
+        for newline in ["\n", "\r", "\r\n"] {
+            let text = "\u{FEFF}import First from 'first'" + String(repeating: newline, count: 199)
+                + "\timport { 中 as Last } from 'last'" + newline + "import Extra from 'extra'"
+            XCTAssertEqual(MDXImportParser.componentNames(in: text), ["First", "Last"])
+        }
+    }
+
+    func testFromInsideBracesAndTabsAreValidInSingleLineImports() {
+        let text = "import\t{ from as From, A as B }\tfrom\t'ui/{icons}'\nimport\ttype\t{ C } from 'types'"
+        XCTAssertEqual(MDXImportParser.componentNames(in: text), ["From", "B"])
+    }
+
+    func testImportExamplesAndFrontmatterAreNotComponents() {
+        let text = """
+        ---
+        description: |
+          import Hidden from 'hidden'
+        ---
+        ~~~js
+        import Example from 'example'
+        ~~~
+        import Real from 'real'
+        ```tsx
+        import ExampleTwo from 'example'
+        """
+        XCTAssertEqual(MDXImportParser.componentNames(in: text), ["Real"])
+    }
+
+    func testComponentQueryReplacesOnlyTypedUTF16Units() {
+        let text = "import Panel from 'ui'\r\n🙂 <Pa"
+        let result = complete(text, workspace: CompletionWorkspace(currentFilePath: "a.mdx", componentNames: ["Panel"]))
+        XCTAssertEqual(result, [Completion(label: "Panel", insertText: "Panel", kind: .component,
+                                           replacementRange: NSRange(location: text.utf16.count - 2, length: 2))])
+    }
+
+    func testLatePrefixAndRecentMatchesDisplaceEarlierFuzzyResults() {
+        let paths = (0 ..< 200).reversed().map { "assets/post\($0).md" } +
+            (0 ..< 80).reversed().map { "post\($0).md" }
+        let workspace = CompletionWorkspace(
+            markdownFilePaths: paths,
+            imageFilePaths: ["post999.png", "post1.png"],
+            recentlyUsedCompletionIDs: ["filePath:assets/post1.md", "imagePath:post999.png", "filePath:post75.md",
+                                        "imagePath:post999.png"]
+        )
+        let source = "🙂 [page](./Po"
+        let matches = complete(source, workspace: workspace)
+        let labels = (0 ..< 80).map { "./post\($0).md" } + ["./post1.png"]
+        let ordered = labels.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        XCTAssertEqual(matches.map(\.label), ["./post999.png", "./post75.md"] + ordered.prefix(48))
+        XCTAssertTrue(matches.allSatisfy {
+            $0.replacementRange == NSRange(location: source.utf16.count - 4, length: 4)
+        })
+        XCTAssertEqual(
+            complete("![](./Po", workspace: workspace).map(\.id),
+            ["imagePath:post999.png", "imagePath:post1.png"]
+        )
+    }
+
+    func testTiesAtTheCapRetainTheOriginalSpellingAndSourceOrder() {
+        let spellings = (0 ..< 110).map { $0.isMultiple(of: 2) ? "é.md" : "e\u{301}.md" }
+        let workspace = CompletionWorkspace(markdownFilePaths: spellings, imageFilePaths: ["é.md"])
+        let matches = complete("[doc](", workspace: workspace)
+        XCTAssertEqual(matches.map { Array($0.insertText.utf8) }, spellings.prefix(50).map { Array($0.utf8) })
+        XCTAssertTrue(matches.allSatisfy { $0.kind == .filePath })
+    }
+
+    func testNonPathIdentifiersRemainStableForRecentSuggestions() {
+        let workspace = CompletionWorkspace(
+            frontmatterKeys: ["other"],
+            recentlyUsedCompletionIDs: ["frontmatterKey:other: "]
+        )
+        XCTAssertEqual(complete("---\n\n---", cursor: 4, workspace: workspace).first?.id, "frontmatterKey:other: ")
+        XCTAssertEqual(complete("🙂 :sm", workspace: workspace).first?.id, "emoji:smile")
+    }
+
+    private func complete(_ text: String, cursor: Int? = nil, workspace: CompletionWorkspace) -> [Completion] {
+        CompletionEngine().complete(text: text, cursor: cursor ?? text.utf16.count, workspace: workspace)
+    }
+}

@@ -4,6 +4,7 @@ import STTextView
 
 extension MarkdownTextViewCoordinator {
     func textViewWillChangeText(_ notification: Notification) {
+        cancelCompletionRequest()
         guard !isUpdating else {
             return
         }
@@ -41,17 +42,16 @@ extension MarkdownTextViewCoordinator {
         }
         // Every replacement, including programmatic updates, keeps the shared line index
         // (scroll sync, line numbers) in step without rescanning the document.
-        textView.lineIndexCache.textWillChange(
-            in: NSRange(affectedCharRange, in: textView.textContentManager),
-            replacementString: replacementString
-        )
+        let range = NSRange(affectedCharRange, in: textView.textContentManager)
+        textView.lineIndexCache.textWillChange(in: range, replacementString: replacementString)
         guard !isUpdating else {
+            textView.typedFenceOpener = TypedFenceOpener()
             return
         }
-        textView.confirmPotentialMarkedTextReplacementRange(NSRange(
-            affectedCharRange,
-            in: textView.textContentManager
-        ))
+        textView.typedFenceOpener.trackReplacement(
+            in: range, with: replacementString, storage: MarkdownTextView.textStorage(of: textView)?.mutableString
+        )
+        textView.confirmPotentialMarkedTextReplacementRange(range)
     }
 
     func textView(
@@ -69,9 +69,16 @@ extension MarkdownTextViewCoordinator {
             textView.capturePotentialMarkedTextReplacementRange(selection)
         }
         let shouldTriggerCompletion = replacementString.map {
-            EditorCompletionSupport.shouldTriggerCompletion(
+            if let request = completionRequest, request.selection == selection,
+               $0.count == 1, !$0.contains(where: \.isWhitespace), request.matches(textView),
+               completionTask?.isCancelled == false || textView.isCompletionActive { return true }
+            return EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,
                 emojiShortcodePrefixBeforeChange: EditorCompletionSupport.emojiShortcodePrefixBeforeSelection(
+                    in: textView,
+                    selection: selection
+                ),
+                linePrefixBeforeChange: EditorCompletionSupport.linePrefixBeforeSelection(
                     in: textView,
                     selection: selection
                 ),
@@ -176,10 +183,12 @@ extension MarkdownTextViewCoordinator {
         (textView as? MarkdownSTTextView)?
             .clearPotentialMarkedTextReplacementRangeIfUnmarked()
         if let textView = textView as? MarkdownSTTextView {
+            textView.typedFenceOpener.selectionDidChange(to: textView.selectedRange())
             scheduleMarkedTextReplacementRangeCleanup(for: textView)
         }
         publishObservedSelection(textView.selectedRange())
-        scrollProxy?.emitVisibleLine(containingUTF16Offset: textView.selectedRange().location, in: textView)
+        // Scroll sync follows the visible top only. Also reporting the caret line sent the
+        // preview two targets per keystroke, and it showed both, one frame apart.
         reportVisibleRangeIfNeeded(in: textView)
         schedulePendingNavigationAfterInput(in: textView)
     }

@@ -13,6 +13,7 @@ extension IOSSourceEditorController {
     }
 
     func fenceInstallation() {
+        typedFenceOpener = TypedFenceOpener()
         countStatisticsAfterComposition()
         scheduler.cancel()
         scheduler.activate()

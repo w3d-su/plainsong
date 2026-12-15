@@ -258,7 +258,7 @@ final class EditorReplaceWriteOutcomeTests: XCTestCase {
     }
 }
 
-private final class RefusingTextDelegate: STTextViewDelegate {
+final class RefusingTextDelegate: STTextViewDelegate {
     var refusals = 0
 
     func textView(
