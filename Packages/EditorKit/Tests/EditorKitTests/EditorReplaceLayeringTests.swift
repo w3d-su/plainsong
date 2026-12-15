@@ -118,6 +118,13 @@ final class EditorReplaceLayeringTests: XCTestCase {
         XCTAssertEqual(failures, [])
     }
 
+    func testOnlyTheMacAppEmbedsThePDFRenderer() throws {
+        let dependencies = try projectManifest().targetDependencies
+        XCTAssertEqual(dependencies["PlainsongPDFRenderer"], ["package: MarkdownCore", "package: PreviewKit"])
+        let clients = dependencies.filter { $0.value.contains("target: PlainsongPDFRenderer") }
+        XCTAssertEqual(Set(clients.keys), ["Plainsong"])
+    }
+
     /// R2: no new Swift/npm dependency or project-target change. Pins the
     /// dependency declarations themselves; a later PR that adds one updates
     /// this list together with its Decision Log row (`project-reference.md` §17.7).
@@ -165,7 +172,7 @@ final class EditorReplaceLayeringTests: XCTestCase {
         XCTAssertEqual(project.targets, [
             "IOSAcceptanceUITests", "PerformanceTests", "Plainsong", "PlainsongTests",
             "PlainsongUITests", "PlainsongIOS", "PlainsongIOSTests",
-            "IOSPreviewTestHost", "IOSPreviewTests",
+            "IOSPreviewTestHost", "IOSPreviewTests", "PlainsongPDFRenderer",
         ])
         let baselineDependencies: Set = [
             "package: EditorKit",
@@ -174,6 +181,7 @@ final class EditorReplaceLayeringTests: XCTestCase {
             "package: WorkspaceKit",
             "sdk: PDFKit.framework",
             "target: Plainsong",
+            "target: PlainsongPDFRenderer",
             "target: PlainsongIOS",
             "target: IOSPreviewTestHost",
             "package: SyntaxKit",
