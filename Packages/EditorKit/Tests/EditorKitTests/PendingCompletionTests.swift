@@ -1,0 +1,59 @@
+@testable import EditorKit
+import Foundation
+import MarkdownCore
+import STTextView
+import SwiftUI
+import XCTest
+
+@MainActor
+final class PendingCompletionTests: XCTestCase {
+    private func pendingLink() -> (CompletionProbeTextView, MarkdownTextViewCoordinator) {
+        let textView = CompletionProbeTextView(frame: .zero)
+        textView.text = "[link]()"
+        textView.textSelection = NSRange(location: 7, length: 0)
+        let coordinator = MarkdownTextViewCoordinator(
+            text: .constant("[link]()"),
+            selection: .constant(textView.selectedRange())
+        )
+        coordinator.updateCompletionWorkspace(CompletionWorkspace(markdownFilePaths: ["alpha.md", "test.md"]))
+        textView.textDelegate = coordinator
+        coordinator.completionRequest = EditorCompletionRequest(in: textView)
+        coordinator.completionTask = Task { @MainActor in [] }
+        return (textView, coordinator)
+    }
+
+    func testTypingWhileLinkCompletionsArePendingRequestsTheNewPrefix() async throws {
+        let (textView, coordinator) = pendingLink()
+        let pending = try XCTUnwrap(coordinator.completionTask)
+        XCTAssertFalse(textView.isCompletionActive)
+        textView.insertText("a", replacementRange: textView.selectedRange())
+        XCTAssertTrue(pending.isCancelled)
+        XCTAssertNil(coordinator.completionRequest)
+        XCTAssertEqual(textView.text, "[link](a)")
+        let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: 2)
+        XCTAssertEqual(result, .completed)
+        let manager = textView.textContentManager
+        let location = try XCTUnwrap(manager.location(manager.documentRange.location, offsetBy: 8))
+        let items = await coordinator.textView(textView, completionItemsAtLocation: location)
+        let row = try XCTUnwrap(items?.first as? MarkdownCompletionItem)
+        XCTAssertEqual(row.completion.replacementRange, NSRange(location: 7, length: 1))
+        coordinator.textView(textView, insertCompletionItem: row)
+        XCTAssertEqual(textView.text, "[link](alpha.md)")
+    }
+
+    func testCancelledOrMovedRequestDoesNotReopen() async {
+        for moveCaret in [false, true] {
+            let (textView, coordinator) = pendingLink()
+            textView.requestedCompletion.isInverted = true
+            if moveCaret {
+                textView.textSelection = NSRange(location: 2, length: 0)
+            } else {
+                coordinator.completionTask?.cancel()
+            }
+            textView.insertText("a", replacementRange: textView.selectedRange())
+            XCTAssertNil(coordinator.completionRequest)
+            let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: 0.1)
+            XCTAssertEqual(result, .completed)
+        }
+    }
+}
