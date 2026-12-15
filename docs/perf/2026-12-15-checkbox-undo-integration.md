@@ -1,5 +1,29 @@
 # Native checkbox undo and ordinary typing
 
+## Scope of the original comparison
+
+The integration at `e40ee845` includes all of #389 (`f2585937`), #346
+(`f4a0ca78`) and #392 (`3aa61588`). #392 subsequently landed on `main`
+as `0ee9e8bb`. The integration also carries #389's completion and fence
+changes, App removals, iOS input changes, preview bundle and acceptance
+manifest. #346 changes scroll sync independently of task editing. With
+typewriter sync enabled, typing and deleting follow the editor's visible
+top line. A selection change no longer sends the caret line to the preview.
+The [scroll decision](../decisions/2026-12-05-preview-follows-editor-viewport.md)
+explains the change and the separate checkbox focus behavior.
+
+The five series below had one-minute launch loads of 15.312–80.893 on
+eight cores. Revisions, build paths and run order also changed between
+series. Keep B's 19.806 ms miss and the Debug 45.791 ms observation in
+the record. These runs cannot establish a regression-free typing path or
+close the physical keystroke-to-screen gate.
+
+The [writer review](2026-12-15-checkbox-writer-review.md) records a new
+comparison with load checks before each launch and the post-activation
+storage check in F. It also covers the isolated Debug replay.
+
+## Revisions
+
 The first December 15, 2026 comparison uses main `c8eda469`, the completion integration
 `d3789457` (B) and `0aadc594` (F). B is the closer control. F combines the
 native replacement from `f4a0ca78` with the shared task range lookup, checks

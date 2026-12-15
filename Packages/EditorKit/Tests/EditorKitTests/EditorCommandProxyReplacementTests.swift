@@ -110,6 +110,28 @@ final class EditorCommandProxyReplacementTests: XCTestCase {
         XCTAssertTrue(editor.model.publications.isEmpty)
     }
 
+    func testWriterActivationChangingOnlyTheNativeCharacterRefusesTheClick() throws {
+        let selection = NSRange(location: 2, length: 0)
+        let editor = try makeEditor(selection: selection)
+        let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: editor.textView))
+        let click = request(in: editor)
+        let activations = editor.model.writerActivations
+        editor.model.onWriterActivation = {
+            storage.replaceCharacters(in: click.range, with: "X")
+        }
+        defer { editor.model.onWriterActivation = nil }
+
+        XCTAssertFalse(editor.proxy.replace(click))
+
+        XCTAssertEqual(editor.model.writerActivations, activations + 1)
+        XCTAssertEqual(viewText(editor), "- [ ] one\n- [X] two")
+        XCTAssertEqual(editor.model.source, source)
+        XCTAssertEqual(editor.model.revision, 0)
+        XCTAssertTrue(editor.model.publications.isEmpty)
+        XCTAssertEqual(editor.textView.selectedRange(), selection)
+        XCTAssertFalse(editor.textView.undoManager?.canUndo == true)
+    }
+
     func testWriterSynchronizationToNewRevisionRefusesSameTextClick() throws {
         let editor = try makeEditor()
         let click = request(in: editor)

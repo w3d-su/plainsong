@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import MarkdownCore
 @testable import Plainsong
+@testable import PreviewKit
 import SwiftUI
 import XCTest
 
@@ -24,6 +25,50 @@ final class PreviewCheckboxEditorTests: XCTestCase {
 
     func testMountedEditorTogglesTheCheckboxAsOneUndoStep() throws {
         try assertNativeToggle(source, line: 2, checked: true, expected: "- [ ] one\n- [x] two", caret: 14)
+    }
+
+    func testWebViewClickKeepsPreviewFocusUntilEditorUndoAndRedo() async throws {
+        let session = DocumentSession(text: source, fileKind: .markdown)
+        let appState = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        let preview = PreviewController()
+        defer { preview.shutdownForTesting() }
+        let editor = try mountEditor(for: session, in: appState, preview: preview)
+        let window = try XCTUnwrap(editor.textView.window)
+        let rendered = expectation(description: "Both tasks rendered")
+        preview.renderCompletionObserver = { _ in rendered.fulfill() }
+        preview.render(session.currentTextChange, for: session)
+        await fulfillment(of: [rendered], timeout: 5)
+
+        XCTAssertTrue(window.makeFirstResponder(preview.webView))
+        let focus = try XCTUnwrap(window.firstResponder as? NSView)
+        XCTAssertTrue(focus === preview.webView || focus.isDescendant(of: preview.webView))
+        let clicked = expectation(description: "Preview click published")
+        preview.onCheckboxToggled = { line, checked, version, document in
+            XCTAssertTrue(window.firstResponder === focus)
+            appState.setTaskCheckbox(line: line, checked: checked, version: version, in: document, editor: editor.proxy)
+            clicked.fulfill()
+        }
+        _ = try await preview.webView.evaluateJavaScriptReply(
+            "document.querySelectorAll('input[data-task-checkbox]')[1].click()"
+        )
+        await fulfillment(of: [clicked], timeout: 5)
+        XCTAssertTrue(window.firstResponder === focus)
+        XCTAssertEqual(session.version, 1)
+        XCTAssertEqual(session.text, "- [ ] one\n- [x] two")
+        XCTAssertEqual(Self.text(in: editor.textView), session.text)
+
+        XCTAssertTrue(window.makeFirstResponder(editor.textView))
+        XCTAssertTrue(window.firstResponder === editor.textView)
+        XCTAssertTrue(window.firstResponder?.tryToPerform(NSSelectorFromString("undo:"), with: nil) == true)
+        XCTAssertEqual(session.text, source)
+        XCTAssertEqual(session.version, 2)
+        XCTAssertFalse(session.isDirty)
+        XCTAssertFalse(editor.textView.undoManager?.canUndo == true)
+        XCTAssertTrue(window.firstResponder?.tryToPerform(NSSelectorFromString("redo:"), with: nil) == true)
+        XCTAssertEqual(session.text, "- [ ] one\n- [x] two")
+        XCTAssertEqual(session.version, 3)
+        XCTAssertEqual(Self.text(in: editor.textView), session.text)
+        XCTAssertTrue(session.isDirty)
     }
 
     func testNestedTaskUndoRestoresTheOriginalTabWithoutChangingItsNeighbor() throws {
@@ -243,19 +288,33 @@ final class PreviewCheckboxEditorTests: XCTestCase {
             replacementRange: .notFound
         )
         XCTAssertTrue(editor.textView.hasMarkedText())
-        defer { editor.textView.unmarkText() }
 
         appState.setTaskCheckbox(line: 2, checked: true, version: 0, in: session, editor: editor.proxy)
 
         XCTAssertEqual(session.text, "- [ ] one\n- [x] two")
+        XCTAssertEqual(session.version, 1)
+        editor.representable.updateRepresentedTextView(editor.scrollView, coordinator: editor.coordinator)
         XCTAssertTrue(editor.textView.hasMarkedText())
         XCTAssertEqual(editor.textView.markedRange(), NSRange(location: end, length: 1))
         XCTAssertEqual(Self.text(in: editor.textView), source + "ㄊ")
+        XCTAssertTrue(editor.coordinator.hasPendingWriterLease)
+
+        editor.textView.insertText("臺", replacementRange: .notFound)
+        XCTAssertFalse(editor.textView.hasMarkedText())
+        XCTAssertEqual(session.text, "- [ ] one\n- [x] two臺")
+        XCTAssertEqual(session.version, 2)
+        editor.representable.updateRepresentedTextView(editor.scrollView, coordinator: editor.coordinator)
+        XCTAssertEqual(Self.text(in: editor.textView), "- [ ] one\n- [x] two臺")
+        XCTAssertEqual(session.text, Self.text(in: editor.textView))
+        XCTAssertEqual(editor.coordinator.currentInstalledSourceSnapshot?.revision, session.version)
+        XCTAssertFalse(editor.coordinator.hasPendingWriterLease)
     }
 
     // MARK: - Helpers
 
     private struct MountedEditor {
+        let representable: MarkdownTextView
+        let scrollView: NSScrollView
         let textView: MarkdownSTTextView
         let coordinator: MarkdownTextViewCoordinator
         let proxy: EditorCommandProxy
@@ -275,7 +334,9 @@ final class PreviewCheckboxEditorTests: XCTestCase {
 
     /// The editor `DocumentEditor` mounts: App's binding and source contract, with the
     /// command proxy the preview's checkbox callback receives.
-    private func mountEditor(for session: DocumentSession, in appState: AppState) throws -> MountedEditor {
+    private func mountEditor(
+        for session: DocumentSession, in appState: AppState, preview: PreviewController? = nil
+    ) throws -> MountedEditor {
         let binding = appState.editorDocumentBinding(for: session)
         let proxy = EditorCommandProxy()
         let frame = NSRect(x: 0, y: 0, width: 640, height: 240)
@@ -303,14 +364,23 @@ final class PreviewCheckboxEditorTests: XCTestCase {
             defer: false
         )
         window.isReleasedWhenClosed = false
-        window.contentView = scrollView
+        if let preview {
+            let panes = NSStackView(views: [scrollView, preview.webView])
+            panes.distribution = .fillEqually
+            window.contentView = panes
+        } else {
+            window.contentView = scrollView
+        }
         window.orderFront(nil)
         windows.append(window)
         representable.updateRepresentedTextView(scrollView, coordinator: coordinator)
         _ = window.makeFirstResponder(textView)
         textView.undoManager?.removeAllActions()
         XCTAssertTrue(appState.isEditorDocumentBindingInstalled(binding.id, session: session))
-        return MountedEditor(textView: textView, coordinator: coordinator, proxy: proxy)
+        return MountedEditor(
+            representable: representable, scrollView: scrollView, textView: textView, coordinator: coordinator,
+            proxy: proxy
+        )
     }
 
     private static func text(in textView: MarkdownSTTextView) -> String {

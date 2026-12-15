@@ -29,7 +29,9 @@ extension MarkdownTextViewCoordinator {
         var preWriteRevision: Int?
         let opened = performPreflightedTextMutation(in: textView) {
             guard canTakeTextReplacement(request, in: textView),
-                  let snapshot = currentInstalledSourceSnapshot
+                  let snapshot = currentInstalledSourceSnapshot,
+                  MarkdownTextView.textStorage(of: textView) === storage,
+                  Self.storage(storage, holds: request.expected, at: request.range)
             else { return }
             preWriteRevision = snapshot.revision
             insertAuthorizedReplacement(
