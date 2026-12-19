@@ -1236,6 +1236,9 @@ make bootstrap        # brew install xcodegen swiftformat swiftlint node; npm ci
 make generate         # Scripts/generate-project.sh: xcodegen generate, then installs the committed Package.resolved (run after editing project.yml)
 make preview-bundle   # build preview-src → App/Resources/preview/ (commit the output)
 make build            # xcodebuild -scheme Plainsong build
+make test-plan        # preview checks for staged, unstaged and untracked changes
+make test-changed     # run the selected checks once
+make test-watch       # run on save until Ctrl-C, with optional TEST_FILE or TEST_BASE
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
 make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
@@ -1244,6 +1247,11 @@ cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this se
 make format           # swiftformat . && swiftlint --fix
 ```
 
+- The [local edit loop](docs/local-testing.md) selects the owning suite for source
+  edits and can focus individual XCTest classes or Vitest files. `TEST_FILE`
+  overrides the diff. `TEST_BASE` adds branch commits since the merge base.
+  These checks provide early feedback. Keep the complete `make test` run in §17.
+  Full Mac runs, XCUITest and simulator runs require a manual invocation.
 - CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux
   release binaries in the Ubuntu `lint` job (`.github/workflows/ci.yml`, mirrored by
   `SWIFTFORMAT_VERSION` and `SWIFTLINT_VERSION` in the Makefile), not via Homebrew, so lint
