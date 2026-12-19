@@ -113,6 +113,26 @@ final class CompletionFenceTriggerTests: XCTestCase {
         XCTAssertEqual(textView.text, "```swift\n\n```" + existingBlock)
     }
 
+    func testFenceOnlyPrefixSkipsOrdinaryTextAndPreservesBoundaries() {
+        let view = STTextView(frame: .zero)
+        let ticks = String(repeating: "\u{60}", count: 3)
+        let longest = ticks + String(repeating: "x", count: 61)
+        for (source, expected) in [
+            ("", nil as String?), ("   ", nil), ("a regular line", nil), ("中😀", nil),
+            ("\t\t", nil), ("~~", nil), ("~~~", "~~~"), ("\t~x~", nil),
+            ("x" + ticks, nil), ("x\r\n  " + ticks, "  " + ticks),
+            ("\u{FEFF}\t~~~sw", "\t~~~sw"), ("a\n\u{FEFF}~~~", nil),
+            ("\u{FEFF}\u{FEFF}~~~", nil), (longest, longest), (longest + "x", nil),
+        ] {
+            view.text = source
+            let range = NSRange(location: source.utf16.count, length: 0)
+            let prefix = EditorCompletionSupport.linePrefixBeforeSelection(
+                in: view, selection: range, requiringFence: true
+            )
+            XCTAssertEqual(prefix, expected, source)
+        }
+    }
+
     func testLinePrefixBeforeSelectionStopsAtLineStartAndStaysBounded() {
         let textView = STTextView(frame: .zero)
         textView.text = "intro\r\n  ```sw"

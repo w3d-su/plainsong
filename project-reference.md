@@ -635,22 +635,30 @@ identifier appears once at the top with its original case, ahead of recent match
 Accepting that row dismisses the request without editing or updating recent items.
 An unmatched identifier or a sole case-insensitive exact match closes the list.
 Compute asynchronously and show at most 50 rows including the typed identifier.
-A single non-whitespace character typed at the same caret refreshes a queued
-or running request or a visible list. Manual completion captures the view and
-selection before STTextView queues the lookup. A late callback cannot replace
-a newer edit's request. A dismissed list alone does not trigger a refresh.
-A native trigger belongs only to the replacement that passed preflight.
-An abandoned edit cannot trigger suggestions on a later change. Invalidate previous
-items as soon as an edit starts. Keep the window open for the new results and close
-it when none match or the current lookup is cancelled. A superseded lookup cannot
-close its successor's window. Cancel queued and running work and dismiss any
-remaining list when the selection leaves the request, composition starts, the
-source or binding changes (even with identical text), the user dismisses the
-list or the view is dismantled.
-Returning to the old caret cannot revive an item. Reuse the installed source
-snapshot while its revision and native buffer are synchronized. Only accept a
-suggestion for its originating text view, selection and current request outside
-marked text. Writer authorization still applies at insertion.
+Manual and automatic completion share one queued request. The editor must be
+editable, selectable and first responder in its key window, with an empty
+selection and no marked text. A single non-whitespace character at the same
+caret refreshes a pending or visible list. A closing `)` ends the list immediately.
+A closing `>` ends MDX component suggestions but can continue a snippet or a
+link destination. Skipping over a paired closer also ends the list. A dismissed
+list alone never triggers a refresh.
+
+A native trigger belongs only to the replacement that passed writer preflight.
+An abandoned edit cannot trigger suggestions on a later change. Reuse the
+installed source snapshot while its revision and native buffer are synchronized.
+Invalidate old items when an edit starts, keeping the window for new results.
+Return and Tab during a refresh reach the editor once if the displayed rows
+belong to the previous edit. Close the list if no results match, if TextKit
+cannot present them, or if the current request is cancelled. A late result
+cannot close or replace its successor.
+
+Cancel pending work and dismiss the list when focus or key-window status is
+lost, the editor is disabled or detached, the selection leaves the request,
+composition starts, writer preflight fails, the source or binding changes
+(even with identical text), or the user dismisses the list. Returning to the
+old caret or window cannot revive an item. Only accept an item from the
+current request for the originating editor and selection. Writer authorization
+still applies at insertion.
 
 Row labels keep their normal colors on the selected row: STTextView fills that row white in
 the light appearance and translucent in the dark one, so AppKit's emphasized (white) label

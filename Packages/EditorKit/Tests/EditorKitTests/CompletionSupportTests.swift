@@ -242,11 +242,11 @@ extension CompletionSupportTests {
     func testQueuedTriggerCannotSurviveReplacementOrRevocation() async throws {
         let textView = CompletionProbeTextView(frame: .zero)
         let coordinator = Self.makeCoordinator(fileKind: .markdown, textView: textView)
-        coordinator.requestCompletion(afterApplyingChangeIn: textView)
+        coordinator.requestCompletion(in: textView)
         let replaced = try XCTUnwrap(coordinator.completionTriggerTask)
         coordinator.assignWholeSource("another document", to: textView)
         XCTAssertTrue(replaced.isCancelled)
-        coordinator.requestCompletion(afterApplyingChangeIn: textView)
+        coordinator.requestCompletion(in: textView)
         let revoked = try XCTUnwrap(coordinator.completionTriggerTask)
         coordinator.revokeInstalledDocumentBinding()
         await replaced.value

@@ -41,14 +41,14 @@ extension EditorDocumentBindingLifecycleTests {
         XCTAssertEqual(coordinator.completionSource(in: fixture.textView), "local")
     }
 
-    private func makeLinkFixture(source: String = "[link]") throws -> (Model, Fixture) {
+    func makeLinkFixture(source: String = "[link]") throws -> (Model, Fixture) {
         let model = Model()
         model.sourceA = source
         let view = representable(
             text: Binding(get: { model.sourceA }, set: { model.sourceA = $0 }),
             identity: EditorDocumentIdentity(rawValue: "link"), bindingID: EditorDocumentBindingID(), model: model
         )
-        let fixture = try makeFixture(representable: view, source: model.sourceA)
+        let fixture = try makeFixture(representable: view, source: model.sourceA, window: makeCompletionTestWindow())
         fixture.coordinator.updateCompletionWorkspace(CompletionWorkspace(markdownFilePaths: ["post1.md", "other.md"]))
         XCTAssertTrue(fixture.window.makeFirstResponder(fixture.textView))
         return (model, fixture)
@@ -271,11 +271,12 @@ extension EditorDocumentBindingLifecycleTests {
             text: .constant(model.sourceA), identity: EditorDocumentIdentity(rawValue: "a"),
             bindingID: EditorDocumentBindingID(), model: model
         )
-        let fixture = try makeFixture(representable: view, source: model.sourceA)
+        let fixture = try makeFixture(representable: view, source: model.sourceA, window: makeCompletionTestWindow())
         defer { fixture.window.orderOut(nil) }
+        XCTAssertTrue(fixture.window.makeFirstResponder(fixture.textView))
         let coordinator = fixture.coordinator
         func queue() throws -> Task<Void, Never> {
-            coordinator.requestCompletion(afterApplyingChangeIn: fixture.textView)
+            coordinator.requestCompletion(in: fixture.textView)
             return try XCTUnwrap(coordinator.completionTriggerTask)
         }
         let dismissed = try queue()
@@ -294,17 +295,27 @@ extension EditorDocumentBindingLifecycleTests {
         XCTAssertNil(coordinator.completionRequest)
     }
 
-    private func visibleCompletionList(in fixture: Fixture) throws -> STCompletionViewController {
+    func visibleCompletionList(in fixture: Fixture) throws -> STCompletionViewController {
         try XCTUnwrap(fixture.window.childWindows?.compactMap {
             $0.isVisible ? $0.contentViewController as? STCompletionViewController : nil
         }.first)
     }
 
-    private func waitForCompletion(_ condition: () -> Bool) async throws {
+    func waitForCompletion(_ condition: @escaping @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(2)
         while !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertTrue(condition())
     }
+}
+
+@MainActor
+func makeCompletionTestWindow() -> ReplaceDispatchKeyWindow {
+    let window = ReplaceDispatchKeyWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 560, height: 100),
+        styleMask: [.titled, .closable], backing: .buffered, defer: false
+    )
+    window.isDesignatedKey = true
+    return window
 }

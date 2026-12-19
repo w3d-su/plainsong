@@ -84,10 +84,10 @@ final class PendingCompletionTests: XCTestCase {
         for superseded in [false, true] {
             let (textView, coordinator) = pendingLink()
             textView.showingSuggestions = true
-            coordinator.requestCompletion(afterApplyingChangeIn: textView)
+            coordinator.requestCompletion(in: textView)
             let original = try XCTUnwrap(coordinator.completionTriggerTask)
             if superseded {
-                coordinator.requestCompletion(afterApplyingChangeIn: textView)
+                coordinator.requestCompletion(in: textView)
             } else {
                 original.cancel()
             }

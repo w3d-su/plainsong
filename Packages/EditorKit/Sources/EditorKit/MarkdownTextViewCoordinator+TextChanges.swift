@@ -39,7 +39,7 @@ extension MarkdownTextViewCoordinator {
         reportVisibleRangeIfNeeded(in: textView)
         schedulePendingNavigationAfterInput(in: textView)
         if completionAfterEdit === textView, !editingBehaviorGuard.isApplying {
-            requestCompletion(afterApplyingChangeIn: textView)
+            requestCompletion(in: textView)
         }
     }
 
@@ -94,8 +94,12 @@ extension MarkdownTextViewCoordinator {
             if let request = completionRequest, request.selection == selection,
                $0.count == 1, !$0.contains(where: \.isWhitespace), request.matches(textView),
                completionTriggerTask?.isCancelled == false || completionTask?.isCancelled == false ||
-               (textView as? MarkdownSTTextView)?.queuedCompletion === request ||
-               textView.isCompletionActive { return true }
+               textView.isCompletionActive
+            {
+                return EditorCompletionSupport.continuesCompletion(
+                    with: $0, kind: (textView as? MarkdownSTTextView)?.completionPresentation?.kind
+                )
+            }
             return EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,
                 emojiShortcodePrefixBeforeChange: EditorCompletionSupport.emojiShortcodePrefixBeforeSelection(
@@ -104,7 +108,8 @@ extension MarkdownTextViewCoordinator {
                 ),
                 linePrefixBeforeChange: EditorCompletionSupport.linePrefixBeforeSelection(
                     in: textView,
-                    selection: selection
+                    selection: selection,
+                    requiringFence: true
                 ),
                 fileKind: fileKind
             )
@@ -142,6 +147,7 @@ extension MarkdownTextViewCoordinator {
         _ proposedBehavior: EditingBehaviorProposal, to textView: STTextView, triggerCompletion: Bool
     ) -> Bool {
         if case .selectionOnly = proposedBehavior {
+            cancelCompletionRequest(in: textView)
             // Skip-over is selection-only. It must not enter the native-source
             // publication state machine or acquire source mutation authority.
             (textView as? MarkdownSTTextView)?
@@ -176,7 +182,7 @@ extension MarkdownTextViewCoordinator {
 
         if !shouldAllowNativeInput {
             if completionAfterEdit === textView {
-                requestCompletion(afterApplyingChangeIn: textView)
+                requestCompletion(in: textView)
             }
             (textView as? MarkdownSTTextView)?
                 .discardUnconfirmedMarkedTextReplacementRange()

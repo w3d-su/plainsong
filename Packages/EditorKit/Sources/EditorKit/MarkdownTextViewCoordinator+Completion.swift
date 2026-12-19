@@ -4,6 +4,12 @@ import STTextView
 
 @MainActor
 extension MarkdownTextViewCoordinator {
+    func textViewCompletionViewController(_ textView: STTextView) -> any STCompletionViewControllerProtocol {
+        let controller = EditorCompletionViewController()
+        controller.editor = textView
+        return controller
+    }
+
     func cancelCompletionRequest(in textView: STTextView? = nil) {
         let view = completionRequest?.textView ?? completionAfterEdit
         if completionRequest != nil || completionAfterEdit != nil || proposedCompletion != nil {
@@ -47,17 +53,30 @@ extension MarkdownTextViewCoordinator {
     func textView(
         _ textView: STTextView,
         completionItemsAtLocation _: any NSTextLocation
+    ) -> [any STCompletionItem]? {
+        guard let view = textView as? MarkdownSTTextView, let items = view.completionPresentation?.prepared,
+              let row = items.first as? MarkdownCompletionItem,
+              completionRequest === row.request, row.request.matches(view) else { return nil }
+        view.completionPresentation?.prepared = nil
+        return items
+    }
+
+    func textView(
+        _ textView: STTextView,
+        completionItemsAtLocation _: any NSTextLocation
     ) async -> [any STCompletionItem]? {
         guard !Task.isCancelled else { return nil }
-        let view = textView as? MarkdownSTTextView
-        let queued = view?.queuedCompletion
-        view?.queuedCompletion = nil
-        if let queued, completionRequest !== queued { return nil }
-        let request = queued ?? beginCompletionRequest(in: textView)
+        let request = beginCompletionRequest(in: textView)
         guard request.matches(textView) else {
             cancelCompletionRequest(in: textView)
             return nil
         }
+        return await lookupCompletionItems(in: textView, for: request)
+    }
+
+    private func lookupCompletionItems(in textView: STTextView, for request: EditorCompletionRequest) async
+        -> [any STCompletionItem]?
+    {
         let text = completionSource(in: textView)
         let cursor = request.selection.location
         var workspace = completionWorkspace
@@ -118,7 +137,13 @@ extension MarkdownTextViewCoordinator {
         )
     }
 
-    func requestCompletion(afterApplyingChangeIn textView: STTextView) {
+    func requestCompletion(in textView: STTextView) {
+        if let editor = textView as? MarkdownSTTextView {
+            guard editor.window != nil, EditorCompletionRequest.canComplete(in: editor) else {
+                cancelCompletionRequest(in: editor)
+                return
+            }
+        }
         let request = beginCompletionRequest(in: textView)
         completionTriggerTask = Task { @MainActor [weak self, weak textView] in
             await Task.yield()
@@ -128,7 +153,12 @@ extension MarkdownTextViewCoordinator {
                 return
             }
             completionTriggerTask = nil
-            textView.complete(nil)
+            guard let editor = textView as? MarkdownSTTextView else {
+                textView.complete(nil)
+                return
+            }
+            guard let items = await lookupCompletionItems(in: editor, for: request) else { return }
+            editor.presentCompletion(items, for: request)
         }
     }
 }

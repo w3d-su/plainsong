@@ -7,8 +7,8 @@ final class MarkdownSTTextView: STTextView {
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
-    private(set) var hasRequestedCompletion = false
-    var queuedCompletion: EditorCompletionRequest?
+    var completionPresentation: EditorCompletionPresentation?
+    var completionWindowObserver: CoordinatorNotificationObserver?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
@@ -126,37 +126,6 @@ final class MarkdownSTTextView: STTextView {
         hasRequestedCompletion && super.isCompletionActive
     }
 
-    override func complete(_ sender: Any?) {
-        queuedCompletion = (textDelegate as? MarkdownTextViewCoordinator)?.beginCompletionRequest(in: self)
-        hasRequestedCompletion = true
-        super.complete(sender)
-    }
-
-    override func cancelComplete(_ sender: Any?) {
-        queuedCompletion = nil
-        hasRequestedCompletion = false
-        (textDelegate as? MarkdownTextViewCoordinator)?.invalidateCompletionItems()
-        super.cancelComplete(sender)
-    }
-
-    /// Escape closes the find bar when nothing more local owns it.
-    ///
-    /// Order matters and is deliberately conservative. An active IME composition and an open
-    /// completion list are both *more* local than the find bar, so they keep `super`'s
-    /// behaviour. Only when neither applies does the find hook get a chance, and when the hook
-    /// declines (no bar open) `super` still runs — STTextView opens the completion list on
-    /// Escape, and that must not regress.
-    override func cancelOperation(_ sender: Any?) {
-        guard !hasMarkedText(), !isCompletionActive else {
-            super.cancelOperation(sender)
-            return
-        }
-        if EditorFindActionHooks.cancelFind?(window) == true {
-            return
-        }
-        super.cancelOperation(sender)
-    }
-
     override func mouseDown(with event: NSEvent) {
         focusForMouseInteractionIfNeeded()
 
@@ -193,6 +162,7 @@ final class MarkdownSTTextView: STTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
 
+        observeCompletionWindow(window)
         if window != nil {
             windowAttachmentHandler?(self)
             // Leaving the last window removed the selection observer; a custom color

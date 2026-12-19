@@ -6,14 +6,26 @@ import STTextView
 final class EditorCompletionRequest {
     weak var textView: STTextView?
     let selection: NSRange
+    private let windowID: ObjectIdentifier?
 
     init(in textView: STTextView) {
         self.textView = textView
         selection = textView.selectedRange()
+        windowID = textView.window.map(ObjectIdentifier.init)
     }
 
     func matches(_ view: STTextView) -> Bool {
-        textView === view && selection == view.selectedRange() && !view.hasMarkedText()
+        textView === view && windowID == view.window.map(ObjectIdentifier.init) &&
+            Self.canComplete(in: view, selection: selection)
+    }
+
+    static func canComplete(in view: STTextView, selection: NSRange? = nil) -> Bool {
+        let current = view.selectedRange()
+        guard view.isEditable, view.isSelectable, !view.hasMarkedText(),
+              current.location != NSNotFound, current.length == 0,
+              selection == nil || current == selection else { return false }
+        guard let window = view.window else { return true }
+        return window.isKeyWindow && window.firstResponder === view
     }
 }
 
@@ -86,6 +98,15 @@ final class CompletionRowLabelCell: NSTextFieldCell {
 enum EditorCompletionSupport {
     static let recentCompletionLimit = 20
 
+    static func continuesCompletion(with character: String, kind: Completion.Kind?) -> Bool {
+        if character == ")" { return false }
+        guard character == ">", let kind else { return true }
+        switch kind {
+        case .snippet, .filePath, .imagePath, .headingAnchor: return true
+        case .component, .emoji, .frontmatterKey, .language: return false
+        }
+    }
+
     /// `` ` `` is no trigger: after ``` the language list waits for the first info
     /// character (`linePrefixBeforeChange`), so Enter on a bare ``` closes the fence. Every
     /// info character asks again, so the list narrows as the language is typed instead of
@@ -123,7 +144,8 @@ enum EditorCompletionSupport {
     static func linePrefixBeforeSelection(
         in textView: STTextView,
         selection proposedSelection: NSRange? = nil,
-        limit: Int = 64
+        limit: Int = 64,
+        requiringFence: Bool = false
     ) -> String? {
         guard let textStorage = MarkdownTextView.textStorage(of: textView) else {
             return nil
@@ -136,6 +158,7 @@ enum EditorCompletionSupport {
         }
 
         let cursor = min(max(rawSelection.location, 0), storage.length)
+        if requiringFence, cursor < 3 { return nil }
         var location = cursor
         while location > 0 {
             let previous = storage.character(at: location - 1)
@@ -151,7 +174,22 @@ enum EditorCompletionSupport {
         if location == 0, cursor > 0, storage.character(at: 0) == 0xFEFF {
             location += 1
         }
+        if requiringFence, !startsWithFenceMarker(storage, from: location, to: cursor) { return nil }
         return storage.substring(with: NSRange(location: location, length: cursor - location))
+    }
+
+    /// Rule out ordinary text before bridging a substring to Swift.
+    private static func startsWithFenceMarker(_ storage: NSString, from start: Int, to end: Int) -> Bool {
+        var index = start
+        while index <= end - 3 {
+            let unit = storage.character(at: index)
+            if unit != 32, unit != 9 {
+                return (unit == 0x60 || unit == 0x7E) &&
+                    storage.character(at: index + 1) == unit && storage.character(at: index + 2) == unit
+            }
+            index += 1
+        }
+        return false
     }
 
     static func emojiShortcodePrefixBeforeSelection(
