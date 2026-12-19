@@ -8,6 +8,50 @@ import XCTest
 
 @MainActor
 extension ExportHTMLCommandAppTests {
+    func testPreparedHTMLAndPDFReportTheSameMissingImages() async throws {
+        let heading = "匯出 📝 e\u{301}"
+        let fixture = try makeFixture(text: """
+        # \(heading)
+
+        ![pixel](assets/pixel.png) ![報表](missing.png) ![圖](missing.png)
+        """)
+        for product in [ExportCommandProduct.html, .pdf] {
+            let destination = fixture.exportsDirectory.appendingPathComponent("post.\(product.pathExtension)")
+            let recorder = fixture.record(returning: [destination])
+            try await XCTUnwrap(fixture.appState.beginExport(product)).value
+            guard case let .exported(commit, omissions, _) = recorder.results.first?.result else {
+                return XCTFail("Expected \(product) export, got \(recorder.results)")
+            }
+            XCTAssertEqual(commit.selectedURL, destination)
+            XCTAssertEqual(omissions, 2)
+            XCTAssertEqual(fixture.appState.exportHTMLNotice?.group, .exportedWithPlaceholders)
+            let data = try Data(contentsOf: destination)
+            if product == .html {
+                XCTAssertNotNil(data.range(of: Data(heading.utf8)))
+                XCTAssertNotNil(data.range(of: Data("data:image/png;base64,".utf8)))
+            } else {
+                XCTAssertTrue(data.starts(with: Data("%PDF".utf8)))
+            }
+        }
+    }
+
+    func testRestoringTheOriginalTextAfterPreparationStillFencesBothFileExports() async throws {
+        for product in [ExportCommandProduct.html, .pdf] {
+            let fixture = try makeFixture()
+            let source = fixture.session.text
+            let destination = fixture.exportsDirectory.appendingPathComponent("post.\(product.pathExtension)")
+            let recorder = fixture.record(returning: [destination])
+            fixture.appState.exportHTMLOperations.didPrepareArtifact = { [session = fixture.session] in
+                session.replaceText(source + "\n")
+                session.replaceText(source)
+            }
+            try await XCTUnwrap(fixture.appState.beginExport(product)).value
+            XCTAssertEqual(recorder.results.map(\.result), [.stopped(.documentChanged)])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            XCTAssertEqual(try operationSiblings(in: fixture.exportsDirectory), [])
+        }
+    }
+
     func testSnapshotCapturesExactSourceRevisionAssetsThemeAndMonotonicIdentity() throws {
         let fixture = try makeFixture(text: "---\ntitle: 'A/B: C'\n---\n# Snapshot\n")
         fixture.appState.preferences.setPreviewTheme(.dark)

@@ -176,7 +176,7 @@ extension AppState {
         controller: PreviewController,
         destinationURL: URL,
         disposition: ExportArtifactDisposition,
-        export: PreviewHTMLExportResult
+        omittedImageCount: Int
     ) async -> ExportHTMLOperationResult {
         let document: ExportPDFDocument
         do {
@@ -204,7 +204,7 @@ extension AppState {
         if case let .committed(commit) = outcome {
             return .exported(
                 commit,
-                omittedImageCount: export.omittedImageCount,
+                omittedImageCount: omittedImageCount,
                 shrunkPages: document.shrunkPages
             )
         }

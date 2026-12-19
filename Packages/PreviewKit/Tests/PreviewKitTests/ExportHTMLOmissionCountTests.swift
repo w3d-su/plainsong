@@ -4,6 +4,43 @@ import XCTest
 
 @MainActor
 final class ExportHTMLOmissionCountTests: XCTestCase {
+    func testPreparationLeavesTheMainThreadForBothProducts() async {
+        let result = PreviewHTMLExportResult.ready(
+            html: PreviewHTMLExportResult.omittedImagePlaceholderTag, exportID: 1, renderID: 2
+        )
+        for includeHTML in [true, false] {
+            let started = expectation(description: "Preparing export with includeHTML=\(includeHTML)")
+            let prepared = await result.prepareFileExport(includeHTML: includeHTML) {
+                XCTAssertFalse(Thread.isMainThread)
+                started.fulfill()
+            }
+            await fulfillment(of: [started], timeout: 1)
+            XCTAssertEqual(prepared.omittedImageCount, 1)
+            XCTAssertEqual(prepared.html != nil, includeHTML)
+        }
+    }
+
+    func testPreparingFilesCountsTheExactUTF8WrittenAndOmitsTheHTMLForPDF() async throws {
+        let marker = PreviewHTMLExportResult.omittedImagePlaceholderTag
+        let source = String(repeating: "📝 文字 e\u{301} \(marker)\(marker)", count: 4096) + marker.dropLast()
+        let units = Array(source.utf16)
+        let bridged = NSString(characters: units, length: units.count) as String
+        for html in [source, bridged] {
+            let result = PreviewHTMLExportResult.ready(html: html, exportID: 1, renderID: 2)
+            let file = await result.prepareFileExport(includeHTML: true)
+            XCTAssertEqual(try XCTUnwrap(file.html), Data(source.utf8))
+            XCTAssertEqual(file.omittedImageCount, 8192)
+            XCTAssertEqual(result.omittedImageCount, file.omittedImageCount)
+            let pdf = await result.prepareFileExport(includeHTML: false)
+            XCTAssertNil(pdf.html)
+            XCTAssertEqual(pdf.omittedImageCount, file.omittedImageCount)
+        }
+        let failure = PreviewHTMLExportResult.failed(reason: "timeout", exportID: 1, renderID: 2)
+        let missing = await failure.prepareFileExport(includeHTML: true)
+        XCTAssertNil(missing.html)
+        XCTAssertEqual(missing.omittedImageCount, 0)
+    }
+
     func testOmittedImageCountCountsOnlySerializerPlaceholderTags() {
         let tag = #"<span class="export-image-placeholder" role="img" aria-label="Image unavailable in export">"#
         func ready(_ html: String) -> PreviewHTMLExportResult {
