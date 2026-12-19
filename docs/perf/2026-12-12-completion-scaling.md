@@ -11,14 +11,18 @@ targets of 100× faster and half the code remain unmet.
 
 ## Measurements
 
-Baseline `109a5f0d16fb79661f11a60bd222cdedbbbf4d80` and the uncommitted
-`phase3-completion-scaling` implementation ran on the same 8-core Apple M1 Pro,
+Baseline `109a5f0d16fb79661f11a60bd222cdedbbbf4d80` and the implementation
+in `395d040b2be2bc9545d9873c398c688cabc8bf91` ran on the same 8-core Apple M1 Pro,
 16 GB, macOS 27.0 (26A428), Xcode 27.0 (27A5194q), Apple Swift 6.4 arm64
 Release, Node 24.22.1. The SHA-256 of the sorted input manifest of the 15
 changed production sources was
 `9fe722c8f58de6b30c29323937d5cf9d47872c6946955195721d545ba9ae3b91`.
 The generated preview bundle had SHA-256
 `74777aa9b7eaf894bfeed283bcf5e76735aea92094587fdecb5883ecd404aafa`.
+The Swift completion probe reads a native UTF-8 string. At this revision the
+live editor supplied `NSTextStorage.string`, which can require a temporary
+UTF-16 buffer for each fence or import scan. The engine timings exclude
+that storage conversion, task scheduling and displaying the suggestions.
 The [final samples](../evidence/2026-12-12-completion-scaling/final-samples.tsv)
 are in execution order within each arm. Timings are medians in milliseconds.
 The machine had other background work. The one-minute load average was 246–253
@@ -366,5 +370,5 @@ For the theme comparison replace both `-only-testing` arguments with
 `-only-testing:PerformanceTests/AppBackedEditorPerformanceTests/testHostedGlassThemeTypingStaysUnderFrameBudget`.
 Run each standalone input comparison in ABBA BAAB ABBA order with A as baseline
 and B as candidate. Keep every printed observation, including values ≥16 ms.
-To reproduce the production fingerprint in the unstaged checkout, run
-`git ls-files -mo --exclude-standard -- 'Packages/*/Sources/**' 'preview-src/src/**' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`.
+To reproduce the production fingerprint in a clean checkout of `395d040b`, run
+`git diff --name-only 109a5f0d 395d040b -- 'Packages/*/Sources/**' 'preview-src/src/**' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`.

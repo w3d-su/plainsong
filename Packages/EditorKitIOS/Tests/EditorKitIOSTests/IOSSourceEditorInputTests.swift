@@ -5,6 +5,21 @@ import XCTest
 
 final class IOSSourceEditorInputTests: XCTestCase {
     @MainActor
+    func testTypingFirstFenceKeepsDocumentBOMAndIndentation() {
+        let prefix = "\u{FEFF}  "
+        let suffix = "\r\n```\r\nexisting\r\n```"
+        let harness = IOSEditorHarness(text: prefix + suffix)
+        harness.placeCaret(at: prefix.utf16.count)
+        for key in "```Sw\n" {
+            harness.textView.insertText(String(key))
+        }
+        let inside = prefix + "```Sw\r\n  "
+        let expected = inside + "\r\n  ```" + suffix
+        XCTAssertTrue(harness.session.text.utf8.elementsEqual(expected.utf8))
+        XCTAssertEqual(harness.textView.selectedRange, NSRange(location: inside.utf16.count, length: 0))
+    }
+
+    @MainActor
     func testEnterPreservesExistingFencesWhenTypingOrRevisitingAnOpener() {
         let harness = IOSEditorHarness(text: "\n```\ncode\n```")
         harness.placeCaret(at: 0)

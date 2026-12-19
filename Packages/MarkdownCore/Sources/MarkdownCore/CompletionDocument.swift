@@ -69,7 +69,10 @@ private struct HeadingSlugs {
     private func slug(for title: Substring) -> String {
         var slug = ""
         var separator = false
-        for scalar in title.lowercased(with: nil).unicodeScalars {
+        let lowercase = title.utf8.contains(0)
+            ? title.replacingOccurrences(of: "\0", with: "\u{FFFD}", options: .literal).lowercased(with: nil)
+            : title.lowercased(with: nil)
+        for scalar in lowercase.unicodeScalars {
             if CharacterSet.alphanumerics.contains(scalar) {
                 if separator { slug.append("-") }
                 slug.unicodeScalars.append(scalar)

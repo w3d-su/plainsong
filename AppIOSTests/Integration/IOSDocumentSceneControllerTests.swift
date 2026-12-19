@@ -357,6 +357,26 @@ final class IOSDocumentSceneControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testPreviewCheckboxFindsNestedTaskAndUndoesOnlyThatMarker() async throws {
+        let editor = IOSSourceEditorController()
+        let fixture = IOSSceneControllerFixture(editorBinding: editor)
+        let prefix = "- [ ] 🌿\u{2028}- [ ] embedded\r\n"
+        let source = prefix + "  1. - [x] deep [x] later"
+        fixture.store.initialText = source
+        try await fixture.controller.openPickedURL(fixture.selectedURL, scope: .singleFile)
+        let handle = try XCTUnwrap(fixture.controller.handle)
+        let bindingID = try XCTUnwrap(fixture.controller.bindingID)
+        XCTAssertTrue(fixture.controller.setCommandFocus(true, expected: handle.identity, bindingID: bindingID))
+        let capture = try XCTUnwrap(editor.captureSnapshot())
+        fixture.controller.applyPreviewCheckbox(revision: capture.revision, line: 2, checked: false)
+        XCTAssertEqual(handle.session.text, prefix + "  1. - [ ] deep [x] later")
+        XCTAssertEqual(editor.textView.text, handle.session.text)
+        editor.undo()
+        XCTAssertEqual(handle.session.text, source)
+        XCTAssertEqual(editor.textView.text, source)
+    }
+
+    @MainActor
     func testPreviewCheckboxFindsQuotedTaskAfterUnicodeSeparators() async throws {
         let fixture = IOSSceneControllerFixture()
         let source = "😀\u{2028}a\u{2029}b\u{0085}c\u{000B}d\u{000C}e\r\n> > 1. [X] task\r- [ ] next"

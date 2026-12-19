@@ -90,7 +90,7 @@ public final class IOSMarkdownTextView: UITextView {
             editor?.endCompositionAfterRefusedInput()
             return
         }
-        if markedTextRange != nil {
+        if markedTextRange != nil || selectedRange.location == NSNotFound {
             super.insertText(text)
             return
         }

@@ -9,6 +9,8 @@ final class MarkdownSTTextView: STTextView {
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
+    private var hasRequestedCompletion = false
+    private var completionWindowObserver: CoordinatorNotificationObserver?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
@@ -69,6 +71,7 @@ final class MarkdownSTTextView: STTextView {
     override static func scrollableTextView(frame: NSRect = .zero) -> NSScrollView {
         let scrollView = EditorScrollView(frame: frame)
         let textView = MarkdownSTTextView()
+        textView.shouldDimissCompletionOnSelectionChange = false
         scrollView.clipsToBounds = true
         scrollView.wantsLayer = true
         scrollView.hasVerticalScroller = true
@@ -134,6 +137,30 @@ final class MarkdownSTTextView: STTextView {
         super.keyDown(with: event)
     }
 
+    override var isCompletionActive: Bool {
+        hasRequestedCompletion && super.isCompletionActive
+    }
+
+    override func complete(_ sender: Any?) {
+        if let coordinator = textDelegate as? MarkdownTextViewCoordinator, coordinator.completionTask != nil {
+            coordinator.invalidateCompletionItems()
+        }
+        hasRequestedCompletion = true
+        super.complete(sender)
+    }
+
+    override func cancelComplete(_ sender: Any?) {
+        hasRequestedCompletion = false
+        (textDelegate as? MarkdownTextViewCoordinator)?.invalidateCompletionItems()
+        super.cancelComplete(sender)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { cancelComplete(nil) }
+        return resigned
+    }
+
     /// Escape closes the find bar when nothing more local owns it.
     ///
     /// Order matters and is deliberately conservative. An active IME composition and an open
@@ -144,6 +171,13 @@ final class MarkdownSTTextView: STTextView {
     override func cancelOperation(_ sender: Any?) {
         guard !hasMarkedText(), !isCompletionActive else {
             super.cancelOperation(sender)
+            return
+        }
+        if let coordinator = textDelegate as? MarkdownTextViewCoordinator,
+           coordinator.completionRequest?.textView === self,
+           coordinator.completionTriggerTask != nil || coordinator.completionTask != nil
+        {
+            cancelComplete(sender)
             return
         }
         if EditorFindActionHooks.cancelFind?(window) == true {
@@ -188,12 +222,19 @@ final class MarkdownSTTextView: STTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
 
-        if window != nil {
+        if let window {
+            completionWindowObserver = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancelComplete(nil) }
+            })
             windowAttachmentHandler?(self)
             // Leaving the last window removed the selection observer; a custom color
             // set before that would no longer repaint new selections.
             refreshEditorSelectionColor()
         } else {
+            completionWindowObserver = nil
+            cancelComplete(nil)
             removeEditorSelectionColorObserver()
         }
     }
@@ -265,10 +306,11 @@ final class MarkdownSTTextView: STTextView {
         guard let snapshot,
               !hasMarkedText(),
               let currentText = plainText(),
-              let replacementLength = discardedReplacementLength(
+              let replacementLength = Self.discardedReplacementLength(
                   currentText: currentText,
-                  snapshot: snapshot,
-                  event: event
+                  fullText: snapshot.fullText,
+                  markedRange: snapshot.range,
+                  strayReplacements: Self.strayReplacementStrings(forReservedMarkedTextKey: event)
               )
         else {
             return
@@ -281,57 +323,6 @@ final class MarkdownSTTextView: STTextView {
         }
 
         super.insertText(snapshot.markedText, replacementRange: replacementRange)
-    }
-
-    private func discardedReplacementLength(
-        currentText: String,
-        snapshot: MarkedTextSnapshot,
-        event: NSEvent
-    ) -> Int? {
-        Self.discardedReplacementLength(
-            currentText: currentText,
-            fullText: snapshot.fullText,
-            markedRange: snapshot.range,
-            strayReplacements: Self.strayReplacementStrings(forReservedMarkedTextKey: event)
-        )
-    }
-
-    /// The length of what replaced the marked text when the input context dropped it, or nil
-    /// when the text changed in any other way. A normal commit differs in length or in the
-    /// replaced units, so those are checked before any copy of the document is built.
-    static func discardedReplacementLength(
-        currentText: String,
-        fullText: String,
-        markedRange: NSRange,
-        strayReplacements: [String]
-    ) -> Int? {
-        let current = currentText as NSString
-        let lengthWithoutMarkedText = (fullText as NSString).length - markedRange.length
-        for replacement in [""] + strayReplacements {
-            let replacementRange = NSRange(location: markedRange.location, length: replacement.utf16.count)
-            guard current.length == lengthWithoutMarkedText + replacementRange.length,
-                  NSMaxRange(replacementRange) <= current.length,
-                  current.substring(with: replacementRange) == replacement,
-                  let expected = fullText.replacing(range: markedRange, with: replacement),
-                  expected == currentText
-            else {
-                continue
-            }
-            return replacementRange.length
-        }
-
-        return nil
-    }
-
-    private static func strayReplacementStrings(forReservedMarkedTextKey event: NSEvent) -> [String] {
-        switch event.keyCode {
-        case 36, 76:
-            ["\n", "\r"]
-        case 49:
-            [" "]
-        default:
-            []
-        }
     }
 
     private func markedTextPlainString(in range: NSRange) -> String? {
@@ -570,17 +561,4 @@ extension MarkdownSTTextView {
     }
 
     private static let pngPasteboardType = NSPasteboard.PasteboardType("public.png")
-}
-
-private extension String {
-    func replacing(range: NSRange, with replacement: String) -> String? {
-        let nsString = self as NSString
-        guard range.location >= 0,
-              NSMaxRange(range) <= nsString.length
-        else {
-            return nil
-        }
-
-        return nsString.replacingCharacters(in: range, with: replacement)
-    }
 }

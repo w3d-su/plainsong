@@ -18,7 +18,10 @@ struct CompletionContext {
     static func fenceInfo(in content: Substring) -> Substring? {
         guard content.hasPrefix("```") || content.hasPrefix("~~~") else { return nil }
         let query = content.dropFirst(3)
-        return query.contains(where: \.isWhitespace) ? nil : query
+        guard query.first != content.first, !query.contains("`"), !query.contains(where: \.isWhitespace) else {
+            return nil
+        }
+        return query
     }
 
     static func find(in text: String, prefix: String, cursor: Int, workspace: CompletionWorkspace) -> Self? {
@@ -45,9 +48,12 @@ struct CompletionContext {
         }
 
         let content = content(of: prefix)
-        if let query = fenceInfo(in: content),
-           MarkdownFenceScanner
-               .openFence(in: text, before: cursor - prefix.utf16.count, indentation: .anyWhitespace) == nil
+        let fenceContent = CodeFenceEditing.prefixAfterDocumentBOM(prefix, endingAt: cursor)
+            .map { Self.content(of: $0) } ?? content
+        if let query = fenceInfo(in: fenceContent),
+           MarkdownFenceScanner.canStartFence(
+               in: text, lineStart: cursor - prefix.utf16.count, indentation: .anyWhitespace
+           )
         {
             return context(.language, replacing: query)
         }

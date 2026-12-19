@@ -10,6 +10,10 @@ final class CompletionEngineFenceTriggerTests: XCTestCase {
         XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: "``", typed: "`"))
         XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: "```", typed: "`"))
         XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: "~~~", typed: "~"))
+        for prefix in ["````", "~~~~", "```sw`", "```s`w"] {
+            XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: prefix, typed: "i"))
+            XCTAssertTrue(completions(from: "\(prefix)i<caret>").isEmpty)
+        }
         XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: "```js", typed: " "))
         XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: "```js", typed: "\t"))
         XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: "```js x", typed: "y"))

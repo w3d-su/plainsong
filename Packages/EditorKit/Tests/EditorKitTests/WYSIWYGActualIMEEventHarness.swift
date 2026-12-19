@@ -134,8 +134,20 @@ final class ActualIMEEventHarness {
             line: line
         )
 
+        if scenario.startsWithCompletion {
+            textView.complete(nil)
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !textView.isCompletionActive, ContinuousClock.now < deadline {
+                pumpRunLoop(for: 0.02)
+            }
+            XCTAssertTrue(textView.isCompletionActive, file: file, line: line)
+        }
         for step in script.compositionSteps {
             press(step.key)
+            if scenario.startsWithCompletion {
+                XCTAssertFalse(textView.isCompletionActive, file: file, line: line)
+                XCTAssertNil(fixture.coordinator.completionRequest, file: file, line: line)
+            }
             let currentText = Self.text(in: textView)
             guard textView.hasMarkedText() else {
                 throw EventStreamError.compositionDidNotStart(

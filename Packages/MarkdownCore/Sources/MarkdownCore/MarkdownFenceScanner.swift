@@ -170,12 +170,18 @@ extension MarkdownFenceScanner {
         return scan.openFence.map { units.publicFence($0) }
     }
 
-    static func openingFenceNeedsClosing(
+    static func canStartFence(in source: String, lineStart: Int, indentation: Indentation) -> Bool {
+        guard lineStart > 0 else { return lineStart == 0 && !source.isEmpty }
+        return withScanUnits(of: source) { units in
+            scanToOpeningLine(in: units, lineStart: lineStart, indentation: indentation) != nil
+        }
+    }
+
+    private static func scanToOpeningLine(
         in units: MarkdownFenceScanUnits,
         lineStart: Int,
-        indentation: Indentation,
-        afterTypingFence: Bool = false
-    ) -> Bool {
+        indentation: Indentation
+    ) -> MarkdownFenceLineScan? {
         var scan = MarkdownFenceLineScan(units: units, indentation: indentation)
         // A line start follows a one-unit terminator, so this is the line's own first unit.
         let openingLine = units.unitLimit(beforeUTF16Offset: lineStart)
@@ -184,9 +190,21 @@ extension MarkdownFenceScanner {
         }
         // A position past the line means it sits inside the frontmatter.
         guard scan.openFence == nil, scan.position == openingLine, openingLine < units.count else {
+            return nil
+        }
+        return scan
+    }
+
+    static func openingFenceNeedsClosing(
+        in units: MarkdownFenceScanUnits,
+        lineStart: Int,
+        indentation: Indentation,
+        afterTypingFence: Bool = false
+    ) -> Bool {
+        guard var scan = scanToOpeningLine(in: units, lineStart: lineStart, indentation: indentation) else {
             return false
         }
-
+        let openingLine = scan.position
         scan.consumeLine()
         guard scan.openFence?.lineStart == openingLine else {
             return false

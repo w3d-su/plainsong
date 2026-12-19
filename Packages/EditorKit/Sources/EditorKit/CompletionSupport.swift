@@ -6,6 +6,7 @@ import STTextView
 final class EditorCompletionRequest {
     weak var textView: STTextView?
     let selection: NSRange
+    var pendingPresentation: [Completion]?
 
     init(in textView: STTextView) {
         self.textView = textView
@@ -13,7 +14,28 @@ final class EditorCompletionRequest {
     }
 
     func matches(_ view: STTextView) -> Bool {
-        textView === view && selection == view.selectedRange() && !view.hasMarkedText()
+        guard textView === view, selection == view.selectedRange(), !view.hasMarkedText() else { return false }
+        guard let window = view.window else { return true }
+        return window.isKeyWindow && window.firstResponder === view
+    }
+
+    func items(for completions: [Completion]) -> [MarkdownCompletionItem] {
+        completions.map { MarkdownCompletionItem(completion: $0, request: self) }
+    }
+
+    func continuesFiltering(_ replacement: String, replacing range: NSRange) -> Bool {
+        if replacement.isEmpty {
+            return selection.length == 0 && range.length > 0 && NSMaxRange(range) == selection.location
+        }
+        if replacement == ")" { return false }
+        if replacement == ">", range.location > 0, let textView,
+           let storage = MarkdownTextView.textStorage(of: textView)?.mutableString,
+           range.location <= storage.length
+        {
+            guard let previous = Unicode.Scalar(storage.character(at: range.location - 1)) else { return false }
+            return previous.properties.isWhitespace || "#>-".unicodeScalars.contains(previous)
+        }
+        return replacement.count == 1 && !replacement.contains(where: \.isWhitespace)
     }
 }
 
@@ -148,6 +170,9 @@ enum EditorCompletionSupport {
             location -= 1
         }
 
+        if location == 0, cursor > 0, storage.character(at: 0) == 0xFEFF {
+            location += 1
+        }
         return storage.substring(with: NSRange(location: location, length: cursor - location))
     }
 

@@ -119,7 +119,7 @@ extension IOSDocumentSceneController {
               capture.bindingID == bindingID, capture.canWrite, !capture.hasMarkedText else { return }
         let source = capture.document.text
         guard let marker = MarkdownEditing.previewCheckboxStateRange(in: source, line: line) else { return }
-        let current = source[marker] != " "
+        let current = source[marker] == "x" || source[marker] == "X"
         guard current != checked else { return }
         let edit = IOSAuthorizedEdit(
             bindingID: capture.bindingID, baseRevision: capture.revision,
