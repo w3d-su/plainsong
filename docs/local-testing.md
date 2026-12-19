@@ -1,0 +1,85 @@
+# Local testing
+
+Use these commands from the repository root after the normal bootstrap. They
+need Python 3.9 or newer and use the existing project tools. The watcher runs
+in the foreground. It installs no hooks or background services.
+
+| While working | Command |
+| --- | --- |
+| See which checks would run | `make test-plan` |
+| Check the current edits once | `make test-changed` |
+| Repeat on save until Ctrl-C | `make test-watch` |
+| Include commits on the current branch | `make test-changed TEST_BASE=origin/main` |
+| Repeat just the completion tests while editing Swift code | `make test-watch TEST_FILE=Packages/MarkdownCore/Tests/MarkdownCoreTests/CompletionEngineTests.swift` |
+| Test one app-hosted file | `make test-changed TEST_FILE=AppTests/AppAppearanceTests.swift` |
+| Test one preview file | `make test-changed TEST_FILE=preview-src/test/asset-path.test.ts` |
+
+All three commands accept either option. `TEST_FILE` selects an existing
+repository-relative file and overrides automatic selection. Point it at a
+**test file** to keep the same quick check running as you edit its implementation.
+Point it at source code to run its owning suite. `TEST_BASE` adds paths changed
+since the merge base with a local Git ref. The command does not fetch that ref.
+
+## What runs
+
+The default input includes staged, unstaged and untracked files, both ends of
+a move, and deletions. Ignored files stay out. An empty or prose-only selection
+prints a message without launching a test. The local selector treats updates
+to `project-reference.md` as documentation. CI keeps its own classification.
+
+| Edited area | Local check |
+| --- | --- |
+| A Mac package | That package's tests. A recognizable XCTest file selects its classes and extensions. Each run builds the current test products before using `--skip-build`. |
+| `App/` | The `PlainsongTests` bundle. The committed preview resources use the preview path below. |
+| `AppTests/`, `PerformanceTests/`, `PlainsongUITests/` | Named XCTest classes where possible, otherwise the owning bundle. One hosted action combines selections. Xcode can still build other bundles in the scheme. |
+| `preview-src/test/*.test.ts` | The edited Vitest files. A shared helper or deletion runs the preview suite. |
+| Preview source or configuration | TypeScript check and preview suite. The committed preview resources also select the preview suite. |
+| Swift or TypeScript bridge schemas | PreviewKit and the preview suite. |
+| CI or iOS tooling | Existing tooling tests. |
+| iOS app, iOS-only packages, preview host or acceptance tests | Existing simulator entry points. Supply [an installed destination](ios/build-and-ipa.md) via `IOS_DESTINATION`. |
+| Shared fixtures, root build inputs or unknown paths | Full Mac suite. A Makefile edit also selects the CI tooling tests. |
+
+Within a suite, a source change, test helper, deleted test or unrecognized
+test file takes precedence over a class or file filter. A focused run fails
+if a requested XCTest class, bundle or Vitest file has no passing case.
+Some diagnostics require explicit opt-in. Check the skip reason before enabling
+one. For hosted runs, unset CI shard options such as `XCODE_TEST_PHASE` and
+`XCODE_SKIP_TESTS`. The full Mac fallback also requires `XCODE_TEST_TARGETS`
+to be unset. Fix the first failing step and rerun the selection.
+
+## While the watcher is running
+
+The first run uses the current selection. Later runs use the files saved in each
+batch, or the same `TEST_FILE` if supplied. The watcher polls Git about once a
+second, groups quick saves and queues another run after edits during a test.
+After a failure it retries the unfinished batch with the next save. Use
+`make test-changed` to check the whole diff again after fixing a failure or
+switching branches.
+
+The watcher lists full Mac, UI and simulator checks for manual execution.
+Other edits in the same batch still trigger their local checks. Hosted unit
+tests can launch the app. A package or preview test avoids launching it.
+
+Native Mac steps share `/private/tmp/plainsong-xcodebuild-test.lock`. When the
+lock is busy the watcher keeps collecting saves and runs preview checks. Once
+the lock becomes available, it runs the combined native selection, including
+edits made while waiting. The wait appears separately from execution time.
+Do not wrap these targets in another invocation of the same lock. The iOS
+entry points acquire it themselves.
+
+See [the local measurements](decisions/2026-12-19-local-test-feedback.md)
+for example timings and test counts.
+
+## Before review
+
+Selection gives feedback on the files being edited. It does not follow every
+downstream dependency, exercise every sandbox probe, or establish release
+performance. Follow [§17](../project-reference.md#17-collaboration-rules-for-llm-agents),
+including `make test` and `make format`. Keep the preview bundle, acceptance
+manifest, iOS checks and Release measurements up to date when relevant.
+
+For a full run on a quiet Mac, `make test TEST_PACKAGES_JOBS=3` overlaps the
+three package test lanes. The builds and sandbox probes stay serialized. Leave
+the default at one lane when evaluating timing failures. [Cold and warm
+measurements](perf/2026-12-04-ci-package-builds.md) explain why a shared workspace
+can help a fresh checkout and cost more on an incremental build.

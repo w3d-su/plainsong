@@ -95,11 +95,18 @@ make bootstrap && make build
 ```sh
 make bootstrap   # xcodegen、swiftformat、swiftlint、node + npm ci
 make build       # 產生 Plainsong.xcodeproj 並建置
+make test-plan   # 預覽目前改動會跑哪些測試
+make test-changed # 跑一次選出的測試
+make test-watch  # 存檔後自動重跑，按 Ctrl-C 停止
 make test        # Swift 套件測試 + App 測試 + 預覽 vitest 測試
 cd preview-src && npm run typecheck
 ```
 
 需要 Xcode 16+ 與 macOS 14+。
+
+反覆改同一個功能時，可以用 `make test-watch TEST_FILE=preview-src/test/asset-path.test.ts`
+固定重跑這個檔案的測試。Swift 範例、分支比對和選測範圍見[本機測試指南](docs/local-testing.md)。
+送審前仍需跑完整的 `make test`。
 
 ## 數學式（KaTeX）
 
