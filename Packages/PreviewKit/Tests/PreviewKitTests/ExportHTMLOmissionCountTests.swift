@@ -4,6 +4,22 @@ import XCTest
 
 @MainActor
 final class ExportHTMLOmissionCountTests: XCTestCase {
+    func testPreparationLeavesTheMainThreadForBothProducts() async {
+        let result = PreviewHTMLExportResult.ready(
+            html: PreviewHTMLExportResult.omittedImagePlaceholderTag, exportID: 1, renderID: 2
+        )
+        for includeHTML in [true, false] {
+            let started = expectation(description: "Preparing export with includeHTML=\(includeHTML)")
+            let prepared = await result.prepareFileExport(includeHTML: includeHTML) {
+                XCTAssertFalse(Thread.isMainThread)
+                started.fulfill()
+            }
+            await fulfillment(of: [started], timeout: 1)
+            XCTAssertEqual(prepared.omittedImageCount, 1)
+            XCTAssertEqual(prepared.html != nil, includeHTML)
+        }
+    }
+
     func testPreparingFilesCountsTheExactUTF8WrittenAndOmitsTheHTMLForPDF() async throws {
         let marker = PreviewHTMLExportResult.omittedImagePlaceholderTag
         let source = String(repeating: "📝 文字 e\u{301} \(marker)\(marker)", count: 4096) + marker.dropLast()

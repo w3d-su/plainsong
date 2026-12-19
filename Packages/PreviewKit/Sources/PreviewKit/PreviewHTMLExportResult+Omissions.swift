@@ -10,6 +10,7 @@ public extension PreviewHTMLExportResult {
     /// sanitizer drops `role` (`mdxSanitizeSchema`). In text and attribute values, `<` and `"`
     /// are escaped, so the literal tag never appears as data.
     internal static let omittedImagePlaceholderTag = #"<span class="export-image-placeholder" role="img""#
+    private static let placeholderBytes = Array(omittedImagePlaceholderTag.utf8)
 
     /// How many images the D3 asset policy replaced by inert placeholders in a ready export.
     ///
@@ -30,14 +31,24 @@ public extension PreviewHTMLExportResult {
     }
 
     nonisolated func prepareFileExport(includeHTML: Bool) async -> (html: Data?, omittedImageCount: Int) {
-        guard includeHTML, case let .ready(html, _, _) = self else { return (nil, omittedImageCount) }
-        let bytes = Data(html.utf8)
-        return (bytes, bytes.withUnsafeBytes(Self.countOmissions))
+        await prepareFileExport(includeHTML: includeHTML, willPrepare: {})
+    }
+
+    internal func prepareFileExport(
+        includeHTML: Bool,
+        willPrepare: @escaping @Sendable () -> Void
+    ) async -> (html: Data?, omittedImageCount: Int) {
+        await Task.detached(priority: .userInitiated) { () -> (Data?, Int) in
+            willPrepare()
+            guard includeHTML, case let .ready(html, _, _) = self else { return (nil, omittedImageCount) }
+            let bytes = Data(html.utf8)
+            return (bytes, bytes.withUnsafeBytes(Self.countOmissions))
+        }.value
     }
 
     private static func countOmissions(in haystack: UnsafeRawBufferPointer) -> Int {
-        guard let base = haystack.baseAddress else { return 0 }
-        return Array(omittedImagePlaceholderTag.utf8).withUnsafeBytes { needle in
+        guard let base = haystack.baseAddress, !placeholderBytes.isEmpty else { return 0 }
+        return placeholderBytes.withUnsafeBytes { needle in
             var count = 0
             var offset = 0
             while haystack.count - offset >= needle.count,

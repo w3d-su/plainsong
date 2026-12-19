@@ -223,15 +223,14 @@ extension AppState {
             return .stopped(stop)
         }
 
-        let export: PreviewHTMLExportResult
+        let prepared: (html: Data?, omittedImageCount: Int)
         switch await renderStaticExportHTML(snapshot, controller: controller) {
         case let .success(rendered):
-            export = rendered
+            prepared = await rendered.prepareFileExport(includeHTML: snapshot.product == .html)
         case let .failure(stop):
             return .stopped(stop)
         }
 
-        let prepared = await export.prepareFileExport(includeHTML: snapshot.product == .html)
         if let stop = exportHTMLStopReason(for: snapshot) {
             return .stopped(stop)
         }

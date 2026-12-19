@@ -45,9 +45,7 @@ extension AppBackedEditorPerformanceTests {
             XCTAssertTrue(editor.window.makeFirstResponder(editor.textView))
             let label = product.pathExtension
             print("EXPORT_INPUT source \(label) \(document.utf8.count)")
-            if product == .html {
-                try await recordExportInputWindow(.html, label: "cold", exporting: exporting)
-            }
+            try await recordExportInputWindow(product, label: "\(label)-cold", exporting: exporting)
             try await recordExportInputWindow(product, label: label, exporting: exporting)
             try await recordExportInputWindow(product, label: "\(label)-keys", exporting: exporting) { start, box in
                 try await self.typeReturnPairs(in: editing, label: label, start: start, offset: offset, box: box)
