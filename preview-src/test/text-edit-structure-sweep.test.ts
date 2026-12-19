@@ -145,7 +145,7 @@ async function checkRemove(sample: Sample, counts: Record<string, number>): Prom
   expect(shown(root)).toEqual(expected(sample, entry(sample.element, "x")));
   // Backspace in what is left of it removes its marker too.
   const dropped = planDrop(plan.block);
-  if (plan.block.inside && plan.block.kind !== "paragraph") count(counts, "drop", dropped);
+  if (plan.block.marker && plan.block.kind !== "paragraph") count(counts, "drop", dropped);
   if (dropped.kind === "dropped") {
     expect(shown((await rendered(sample, applied(without, dropped), dropped)).root)).toEqual(expected(sample, []));
   }

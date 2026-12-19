@@ -50,6 +50,10 @@ export class SourceChain {
     return this.chain !== undefined;
   }
 
+  get hasUnrenderedEdits(): boolean {
+    return this.unrendered.length !== 0;
+  }
+
   get lineBreaks(): PreviewLineBreaks {
     return this.shownBreaks;
   }

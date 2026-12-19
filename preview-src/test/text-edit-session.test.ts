@@ -25,6 +25,31 @@ describe("preview text edit session", () => {
     expect(block("p").hasAttribute("contenteditable")).toBe(false);
   });
 
+  it.each([0, 1])("discards optimistic text on disable after %i accepted edits", async (accepted) => {
+    const rest = "\n\n" + "Another paragraph with several words.\n\n".repeat(120);
+    await render(1, "Hello" + rest);
+    const paragraph = block("p");
+    press(paragraph);
+    caret(paragraph.firstChild!, 5);
+    type(paragraph, "ab");
+    expect(edits()).toHaveLength(2);
+    expect(paragraph.textContent).toBe("Helloab");
+    const settings = { theme: "light", allowRemoteImages: false };
+    window.PlainsongBridge.receive({ name: "setTheme", payload: { ...settings, textEditing: false } });
+    const text = accepted ? "Helloa" : "Hello";
+    await render(2, text + rest, {
+      textEditing: false,
+      textEdit: accepted ? { renderID: 1, sequence: 1 } : undefined,
+    });
+    expect(block("p").textContent).toBe(text);
+    expect(block("p").hasAttribute("contenteditable")).toBe(false);
+    window.PlainsongBridge.receive({ name: "setTheme", payload: { ...settings, textEditing: true } });
+    press(block("p"));
+    caret(block("p").firstChild!, text.length);
+    type(block("p"), "Z");
+    expect(edits().at(-1)).toMatchObject({ renderID: 2, sequence: 1, offset: text.length, replacement: "Z" });
+  });
+
   it("sends typed characters as a chain of source edits and shows them at once", async () => {
     await render(4, source, { version: 7 });
     const paragraph = block("p");

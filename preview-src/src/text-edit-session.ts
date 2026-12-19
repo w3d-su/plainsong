@@ -75,8 +75,12 @@ export class TextEditSession implements StructureSession {
   }
 
   setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) return;
     this.enabled = enabled;
-    if (!enabled) this.end();
+    if (!enabled) {
+      this.source.stop();
+      this.end();
+    }
   }
 
   /** A render of an edit the page has since built on: it is not shown. */
@@ -88,10 +92,11 @@ export class TextEditSession implements StructureSession {
    * the patch skips its block. Any other render ends the session first, and so does one
    * that shows soft line breaks another way: the block would keep the old way, and its
    * nested blocks with it, while the rest of the page changes. */
-  willRender(payload: RenderPayload): void {
+  willRender(payload: RenderPayload): boolean {
     this.rendersOwnEdit = this.source.isOwn(payload);
     if (!this.rendersOwnEdit || previewLineBreaks(payload.lineBreaks) !== this.source.lineBreaks) this.end();
     else this.structure.willPatch();
+    return !this.rendersOwnEdit && this.source.hasUnrenderedEdits;
   }
 
   /**
@@ -102,7 +107,7 @@ export class TextEditSession implements StructureSession {
    */
   willPatch(next: Element): void {
     const active = this.active;
-    const key = active?.kind === "text" ? active.model.key : active?.key;
+    const key = active?.kind === "text" ? active.model.key : active?.plan.marker;
     const rendered = key && blockForKey(next, key);
     if (!active || !rendered) return;
     const block = active.block;
@@ -210,7 +215,7 @@ export class TextEditSession implements StructureSession {
    * source does not goes too: an empty block that is in the page only, and a break that
    * waits for text. */
   end(): void {
-    if (this.active) this.readComposition();
+    if (this.active && this.enabled) this.readComposition();
     this.structure.clear();
     const active = this.active;
     if (!active) return;

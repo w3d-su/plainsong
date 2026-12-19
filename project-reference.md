@@ -678,12 +678,19 @@ For segmented Markdown with ordinary blocks, the bridge parses and patches the c
 range and shifts the retained suffix's source lines after insertions or deletions.
 See `docs/decisions/2026-12-01-preview-markdown-dom.md`.
 
-During preview text editing, each applied render updates source lines inside the active
-block without replacing its text or moving the caret. The saved composition receives
-the same line updates and segment shifts, even for temporarily detached children.
-If the nested elements no longer pair by count and tag, the rendered block replaces
-the live content and editing ends. Swift ignores `textEdited` before chain admission
-while preview editing is disabled.
+During preview text editing, each applied render updates the active block's `data-line`
+and `id` without replacing its text or moving the caret. An empty list item retains
+the marker's source line even when its paragraph started on the following line.
+Backspace looks up that marker again and checks that removing the empty item
+preserves the rest of the outline.
+During composition the saved children determine whether nested elements pair by
+count and tag. Both full and segmented patches update their lines even while WebKit
+has detached live children. A mismatch in the saved structure, or in the live
+structure outside composition, ends editing and installs the rendered block.
+Disabling editing invalidates the chain on both sides. Swift resubmits the current
+session once and ignores delayed edits based on older renders. The page reapplies
+the authoritative source even when the last sent edit never reached the document.
+The separate editing parsers are created on first use.
 
 Each segment or whole render typesets equal plain-text formulas once per display mode.
 The bridge carries the serialized KaTeX fragments separately and keeps a live formula's

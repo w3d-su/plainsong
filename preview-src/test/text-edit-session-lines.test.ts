@@ -133,6 +133,49 @@ describe("preview text edit session lines", () => {
     expect(edits().at(-1)).toMatchObject({ sequence: 2, offset: 13, length: 0, replacement: "Z" });
   });
 
+  async function emptyLooseItem(ending: string, tail: string[] = []) {
+    const source = ["a", "b", "c", "", "-", "  one", "", "- two", ...tail, ""].join(ending);
+    await render(1, source);
+    joinLines(elements("p")[0]);
+    const [item, other] = elements("li");
+    const paragraph = item.querySelector("p")!;
+    expect(lines(item, paragraph)).toEqual(["5", "6"]);
+    press(paragraph);
+    const text = paragraph.firstChild!;
+    caret(text, 3);
+    expect(input(paragraph, "deleteContentBackward", null, [text, 0, text, 3])).toBe(true);
+    const empty = ["ac", "", "-", "  ", "", "- two", ...tail, ""].join(ending);
+    expect(applied(source)).toBe(empty);
+    const { textEditGuard } = await import("../src/text-edit-guard");
+    expect(textEditGuard.active).toMatchObject({ kind: "empty", plan: { marker: { tag: "li", line: 3, ordinal: 0 } } });
+    await render(2, empty, { textEdit: { renderID: 1, sequence: 2 } });
+    expect(elements("li")[0]).toBe(item);
+    expect(lines(item, other)).toEqual(["3", "6"]);
+    expect(item.getAttribute("contenteditable")).toBe("plaintext-only");
+    return { source, empty, item };
+  }
+
+  it.each(["\n", "\r\n", "\r"])("tracks the marker when a loose paragraph starts on the next line with %j", async (ending) => {
+    const { source, empty, item } = await emptyLooseItem(ending);
+    type(item, "X");
+    expect(applied(source)).toBe(empty.replace(`  ${ending}`, `  X${ending}`));
+  });
+
+  it.each(["\n", "\r\n", "\r"])("drops only the empty loose item's marker on Backspace with %j", async (ending) => {
+    const { source, item } = await emptyLooseItem(ending, ["", "- three"]);
+    key(item, "Backspace");
+    expect(applied(source)).toBe(["ac", "", "- two", "", "- three", ""].join(ending));
+    expect(edits().at(-1)).toMatchObject({ sequence: 3, undoStep: "own" });
+  });
+
+  it("keeps the empty marker when removing it would tighten the remaining list", async () => {
+    const { source, item, empty } = await emptyLooseItem("\n");
+    key(item, "Backspace");
+    expect(applied(source)).toBe(empty);
+    expect(elements("li")[0]).toBe(item);
+    expect(edits()).toHaveLength(2);
+  });
+
   for (const [name, hold] of [
     ["pending whitespace", (item: HTMLElement) => type(item, " ")],
     ["marked text", (item: HTMLElement) => {
@@ -149,13 +192,14 @@ describe("preview text edit session lines", () => {
       hold(item);
       await render(2, "- Hello!\n", { textEdit: { renderID: 1, sequence: 1 } });
       expect(item.hasAttribute("contenteditable")).toBe(true);
-      item.querySelector("ul")!.remove();
+      const { textEditGuard } = await import("../src/text-edit-guard");
+      const stable = textEditGuard.active?.composition?.snapshot ?? item;
+      stable.querySelector("ul")!.remove();
       await render(3, "- Hello!?\n  - nested\n", { textEdit: { renderID: 1, sequence: 2 } });
       expect(elements("li")[0]).toBe(item);
       expect(item.hasAttribute("contenteditable")).toBe(false);
       expect(item.firstChild!.textContent).toBe("Hello!?\n");
       expect(lines(...elements("li"))).toEqual(["1", "2"]);
-      const { textEditGuard } = await import("../src/text-edit-guard");
       expect(textEditGuard.block).toBeUndefined();
     });
   }
@@ -198,9 +242,16 @@ describe("preview text edit session lines in a document patched by segments", ()
     expect(edits().at(-1)).toMatchObject({ sequence: 3, offset: 22, length: 0, replacement: "Z" });
   });
 
-  it.each(["focusout", "compositionend"])("restores detached lines after a suffix shift and %s", async (event) => {
+  const modes = [
+    ["whole render", "", ""],
+    ["same segment", "", `\n${prose}\n`],
+    ["suffix shift", `${prose}\n\n`, ""],
+  ];
+  const cases = modes.flatMap(([mode, before, after]) =>
+    ["focusout", "compositionend"].map((event) => ({ mode, before, after, event })));
+  it.each(cases)("restores detached lines after $mode and $event", async ({ mode, before, after, event }) => {
     const list = "- parent\n  - same\n- other\n- same\n";
-    const source = `a\nb\nc\n\n${prose}\n\n${list}`;
+    const source = `a\nb\nc\n\n${before}${list}${after}`;
     await render(1, source);
     joinLines(elements("p")[0]);
     const parent = elements("li")[0];
@@ -209,8 +260,13 @@ describe("preview text edit session lines in a document patched by segments", ()
     parent.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     parent.querySelector("ul")!.remove();
     (parent.firstChild as Text).appendData("ㄊ");
-    const text = `ac\n\n${prose}\n\n${list}`;
-    expect(await renderParsing(2, text, 1)).not.toContain("parent");
+    const text = `ac\n\n${before}${list}${after}`;
+    const parsed = await renderParsing(2, text, 1);
+    expect(parsed.includes("parent")).toBe(mode !== "suffix shift");
+    if (mode === "same segment") expect(parsed).not.toContain("Filler 12");
+    expect(parent.getAttribute("contenteditable")).toBe("plaintext-only");
+    expect(parent.textContent).toContain("ㄊ");
+    expect(parent.querySelector("ul")).toBeNull();
     parent.dispatchEvent(event === "focusout" ? new FocusEvent(event, { bubbles: true })
       : new CompositionEvent(event, { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -222,7 +278,6 @@ describe("preview text edit session lines in a document patched by segments", ()
     expect(edits().at(-1)).toMatchObject({ sequence: 2, offset: text.indexOf("  - same") + 8, replacement: "Z" });
     expect(applied(source)).toBe(text.replace("  - same", "  - sameZ"));
   });
-
   it("puts back a composition's nested blocks with the lines a segment patch shifted", async () => {
     const list = "- parent\n  - same\n- same\n";
     await render(1, `a\nb\nc\n\n${prose}\n\n${list}`);

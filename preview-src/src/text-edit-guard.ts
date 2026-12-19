@@ -13,14 +13,21 @@ export const textEditGuard = {
 export function shouldUpdateEditedBlock(block: Element, rendered: Element): boolean {
   const next = rendered.querySelectorAll("[data-line]");
   const snapshot = textEditGuard.active?.composition?.snapshot;
-  for (const target of snapshot ? [block, snapshot] : [block]) {
-    const current = target.querySelectorAll("[data-line]");
-    if (current.length !== next.length || Array.from(current).some((element, index) => element.tagName !== next[index].tagName)) {
-      return true;
-    }
-    current.forEach((element, index) => takeLine(element, next[index]));
-  }
+  if (!syncDescendantLines(snapshot ?? block, next)) return true;
+  if (snapshot) syncDescendantLines(block, next);
+  takeLine(block, rendered);
+  if (rendered.id) block.id = rendered.id;
+  else block.removeAttribute("id");
   return false;
+}
+
+function syncDescendantLines(target: Element, next: NodeListOf<Element>): boolean {
+  const current = target.querySelectorAll("[data-line]");
+  if (current.length !== next.length || Array.from(current).some((element, index) => element.tagName !== next[index].tagName)) {
+    return false;
+  }
+  current.forEach((element, index) => takeLine(element, next[index]));
+  return true;
 }
 
 function takeLine(element: Element, source: Element): void {

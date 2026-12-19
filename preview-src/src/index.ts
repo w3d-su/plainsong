@@ -265,7 +265,7 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
 
   // Before the patch: a render the preview's own edits did not make ends the editing
   // session, and the patch skips the block of a session that goes on.
-  textEdits.willRender(payload);
+  if (textEdits.willRender(payload)) displayedSegments = undefined;
   clearMdxErrorBanner();
   const patched = displayedSegments && next.segments && currentBaseDir === payload.baseDir &&
     currentAssetRootID === payload.assetRootID && displayedAllowRemoteImages === currentAllowRemoteImages &&

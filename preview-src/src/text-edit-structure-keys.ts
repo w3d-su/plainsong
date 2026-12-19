@@ -5,7 +5,7 @@
 
 import type { TextEditUndoStep } from "./bridge";
 import { type ActiveBlock, type ActiveEmpty, type ActiveText, type SourceEdit, type TextChange, textState } from "./text-edit-active";
-import { type BlockKey, blockKey } from "./text-edit-dom";
+import type { BlockKey } from "./text-edit-dom";
 import { pageOnlyAttribute } from "./text-edit-guard";
 import type { EditScope } from "./text-edit-source";
 import { planBreak, planDrop, planFill, planJoin, planRemove, planReturn } from "./text-edit-structure";
@@ -96,7 +96,7 @@ export class StructureKeys {
     this.ghost = undefined;
     tidy(active);
     this.session.leave();
-    this.session.activate({ kind: "empty", block: ghost.editable, plan: plan.block, shell: ghost.shell, key: undefined, composition: undefined }, 0);
+    this.session.activate({ kind: "empty", block: ghost.editable, plan: plan.block, shell: ghost.shell, composition: undefined }, 0);
     return true;
   }
 
@@ -140,23 +140,18 @@ export class StructureKeys {
     const scope = holdsOnlyText(active.block) ? this.session.neighbourScope(active.model.key) : undefined;
     const plan = scope && planRemove(scope, active.model.key);
     if (plan?.kind !== "removed") return false;
-    const unit = unitElement(active.block);
-    const shown = plan.block.inside && unit !== active.block ? blockKey(this.session.root, unit) : undefined;
-    const key = !plan.block.inside ? undefined
-      : unit === active.block ? active.model.key
-      : shown && { tag: "li", line: active.model.key.line, ordinal: shown.ordinal };
     this.clear();
     this.session.send(plan, "own");
     this.session.leave();
-    const { editable, shell } = emptyInPlace(active.block, plan.block.inside);
-    this.session.activate({ kind: "empty", block: editable, plan: plan.block, shell, key, composition: undefined }, 0);
+    const { editable, shell } = emptyInPlace(active.block, plan.block.marker !== undefined);
+    this.session.activate({ kind: "empty", block: editable, plan: plan.block, shell, composition: undefined }, 0);
     return true;
   }
 
   /** Backspace in an empty block: it goes, and the caret goes to the end of the block
    * before it. */
   dropEmpty(active: ActiveEmpty): void {
-    if (active.plan.inside) {
+    if (active.plan.marker) {
       const plan = planDrop(active.plan);
       if (plan.kind !== "dropped") return;
       this.session.send(plan, "own");
@@ -250,7 +245,7 @@ export class StructureKeys {
       this.clear();
       this.session.leave();
       const made = emptyBlockBeside(block, plan.block.kind, "after");
-      this.session.activate({ kind: "empty", block: made.editable, plan: plan.block, shell: made.shell, key: undefined, composition: undefined }, 0);
+      this.session.activate({ kind: "empty", block: made.editable, plan: plan.block, shell: made.shell, composition: undefined }, 0);
       return;
     }
     const point = pointAt(block, caret);
@@ -317,7 +312,7 @@ export class StructureKeys {
     this.session.leave();
     const made = emptyParagraphAfterList(item);
     if (!made) return;
-    this.session.activate({ kind: "empty", block: made.editable, plan: leaving, shell: made.shell, key: undefined, composition: undefined }, 0);
+    this.session.activate({ kind: "empty", block: made.editable, plan: leaving, shell: made.shell, composition: undefined }, 0);
   }
 }
 

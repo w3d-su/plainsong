@@ -2,9 +2,8 @@
 // editing session has. It has text, or it is a block in the page without text, which
 // Return started or whose last character was deleted.
 
-import type { BlockKey } from "./text-edit-dom";
 import type { BlockTextModel } from "./text-edit-plan";
-import type { PendingBlock } from "./text-edit-structure";
+import type { PendingBlock } from "./text-edit-structure-source";
 import type { Pending } from "./text-edit-view";
 
 /** The block as a composition found it. */
@@ -42,8 +41,6 @@ export interface ActiveEmpty {
   /** The element it adds to the page, which the source does not have: the block or its
    * item. Undefined when the source has the block's marker and the render shows it empty. */
   shell: HTMLElement | undefined;
-  /** The key of the element a render has for it, when the source has its marker. */
-  key: BlockKey | undefined;
   composition: Composition | undefined;
 }
 
@@ -56,15 +53,7 @@ export interface TextChange {
   text: string;
 }
 
-/** UTF-16 range of the document and its replacement. */
-export interface SourceEdit {
-  offset: number;
-  length: number;
-  replacement: string;
-  /** For a block written before the source at `offset`: where in `replacement` that source
-   * goes on (text-edit-structure.ts). */
-  rest?: number;
-}
+export type { SourceEdit } from "./text-edit-structure-source";
 
 export function textState(block: HTMLElement, model: BlockTextModel): ActiveText {
   return { kind: "text", block, model, pending: undefined, waitingBreak: undefined, composition: undefined };

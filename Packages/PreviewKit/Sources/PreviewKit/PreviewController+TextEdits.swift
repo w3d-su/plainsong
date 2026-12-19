@@ -82,6 +82,10 @@ extension PreviewController {
             }
         }
         textEdits.chain.recordRefused()
+        resubmitTextEditSource(session)
+    }
+
+    func resubmitTextEditSource(_ session: DocumentSession) {
         // The render carries no edit's name, which tells the preview its edits stopped.
         _ = submitRender(
             DocumentTextChange(

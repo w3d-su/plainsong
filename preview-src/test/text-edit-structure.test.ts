@@ -423,7 +423,8 @@ describe("a block left without text", () => {
   it("goes from the source when it is a paragraph, and its next text writes it back", async () => {
     const paragraph = await removed("A\n\nB\n\nC\n", "B", ["P:A", "P:C"]);
     expect(paragraph.edited).toBe("A\n\nC\n");
-    expect(paragraph.pending).toMatchObject({ at: 1, lead: "\n\n", trail: "", inside: false });
+    expect(paragraph.pending).toMatchObject({ at: 1, lead: "\n\n", trail: "" });
+    expect(paragraph.pending.marker).toBeUndefined();
     expect(await refilled(paragraph.edited, paragraph.pending, ["P:A", "P:x", "P:C"])).toBe("A\n\nx\n\nC\n");
     expect(planDrop(paragraph.pending)).toMatchObject({ kind: "rejected" });
 
@@ -444,7 +445,7 @@ describe("a block left without text", () => {
   it("keeps the marker of a list item or heading, which Backspace then removes", async () => {
     const item = await removed("- a\n- b\n- c\n", "b", ["LI:a", "LI:c"]);
     expect(item.edited).toBe("- a\n- \n- c\n");
-    expect(item.pending).toMatchObject({ lead: "", trail: "", inside: true, kind: "item" });
+    expect(item.pending).toMatchObject({ lead: "", trail: "", marker: { tag: "li", line: 2, ordinal: 0 }, kind: "item" });
     expect(await refilled(item.edited, item.pending, ["LI:a", "LI:x", "LI:c"])).toBe("- a\n- x\n- c\n");
     expect(await expectShows(item.edited, planDrop(item.pending), ["LI:a", "LI:c"])).toBe("- a\n- c\n");
 
@@ -472,7 +473,8 @@ describe("a block left without text", () => {
     // A task item's box is text unless something follows it.
     const task = await removed("- [x] a\n- [ ] b\n", "b", ["LI:a"]);
     expect(task.edited).toBe("- [x] a\n");
-    expect(task.pending).toMatchObject({ lead: "\n- [ ] ", inside: false, kind: "item" });
+    expect(task.pending).toMatchObject({ lead: "\n- [ ] ", kind: "item" });
+    expect(task.pending.marker).toBeUndefined();
     expect(await refilled(task.edited, task.pending, ["LI:a", "LI:x"])).toBe("- [x] a\n- [ ] x\n");
     // An empty item cannot start a list right under a paragraph.
     const nested = await removed("- parent\n  - one\n  - two\n", "one", ["LI:parent", "LI:two"]);

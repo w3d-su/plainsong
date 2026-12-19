@@ -13,7 +13,7 @@ export function patchMarkdownSegments(
   const nodeCount = previous[previous.length - 1].endNode;
   if (nodeCount !== root.childNodes.length) return false;
   // A block the editing session put in the page only is no segment's node.
-  if (root.querySelector(`:scope > [${pageOnlyAttribute}]`)) return false;
+  if (textEditGuard.active && root.querySelector(`:scope > [${pageOnlyAttribute}]`)) return false;
 
   const limit = Math.min(previous.length, segments.length);
   let prefix = 0;

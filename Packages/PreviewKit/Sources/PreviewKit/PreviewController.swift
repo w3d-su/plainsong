@@ -515,6 +515,10 @@ public extension PreviewController {
         guard isEnabled != allowsTextEditing else { return }
         allowsTextEditing = isEnabled
         sendPreviewSettings()
+        if !isEnabled, let session = textEdits.document {
+            textEdits = PreviewTextEditState(document: session, firstRenderID: nextRenderID)
+            resubmitTextEditSource(session)
+        }
     }
 
     func setAllowsRemoteImages(_ allowRemoteImages: Bool) {

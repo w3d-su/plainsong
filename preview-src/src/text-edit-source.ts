@@ -63,14 +63,18 @@ function withoutTextTransforms(this: Processor) {
   data.fromMarkdownExtensions = (data.fromMarkdownExtensions ?? []).map(strip);
 }
 
-const parsers = {
-  md: unified().use(remarkParse).use(remarkGfm).use(withoutTextTransforms).use(remarkClosedFrontmatter).use(remarkMath),
-  mdx: unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(withoutTextTransforms).use(remarkClosedFrontmatter).use(remarkMath),
-};
+function makeParser(fileKind: PreviewFileKind) {
+  const parser = unified().use(remarkParse);
+  if (fileKind === "mdx") parser.use(remarkMdx);
+  return parser.use(remarkGfm).use(withoutTextTransforms).use(remarkClosedFrontmatter).use(remarkMath);
+}
+
+const parsers: Partial<Record<PreviewFileKind, ReturnType<typeof makeParser>>> = {};
 
 /** The mdast the preview pipeline parses, before any transform. Throws on an MDX error. */
 export function parseSource(fileKind: PreviewFileKind, source: string): SourceNode {
-  return parsers[fileKind].parse(source) as unknown as SourceNode;
+  const parser = parsers[fileKind] ??= makeParser(fileKind);
+  return parser.parse(source) as unknown as SourceNode;
 }
 
 /** The tree of a scope: its blocks, then its definitions when the scope has a `[` before a

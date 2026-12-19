@@ -310,6 +310,31 @@ extension PreviewTextEditTests {
         fixture.send(base, sequence: 2, offset: 6, replacement: "?")
         XCTAssertEqual(fixture.applied.count, 1)
         XCTAssertEqual(fixture.session.text, "Hello!")
-        XCTAssertEqual(fixture.harness.sentRenders.count, 1)
+        let reset = try fixture.completeNewestRender()
+        XCTAssertEqual(fixture.harness.sentRenders.count, 2)
+        XCTAssertEqual(reset.text, "Hello!")
+        XCTAssertNil(reset.textEdit)
+        XCTAssertFalse(reset.textEditing)
+        fixture.controller.setTextEditingEnabled(true)
+        fixture.send(base, sequence: 2, offset: 6, replacement: "?")
+        XCTAssertEqual(fixture.session.text, "Hello!")
+        fixture.send(reset, sequence: 1, offset: 6, replacement: "Z")
+        XCTAssertEqual(fixture.session.text, "Hello!Z")
+    }
+
+    func testDisableFencesTheOldRenderEvenWhenNoEditHasBeenAccepted() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        fixture.controller.setTextEditingEnabled(false)
+        fixture.controller.setTextEditingEnabled(false)
+        fixture.controller.setTextEditingEnabled(true)
+        fixture.send(base, sequence: 1, offset: 5, replacement: "?")
+        XCTAssertTrue(fixture.applied.isEmpty)
+        let reset = try fixture.completeNewestRender()
+        XCTAssertEqual(fixture.harness.sentRenders.count, 2)
+        XCTAssertEqual(reset.text, "Hello")
+        XCTAssertNil(reset.textEdit)
+        fixture.send(reset, sequence: 1, offset: 5, replacement: "!")
+        XCTAssertEqual(fixture.session.text, "Hello!")
     }
 }

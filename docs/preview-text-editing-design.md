@@ -179,16 +179,19 @@ session's block in `morphdom` (`onBeforeElUpdated`), except for what the render 
 around its text: a heading's `id`, which follows the text rendered, and the `data-line`s of
 the block and of the elements nested in it, paired in document order. Left behind, a line
 would name another block once the render's edits had moved the lines (§2.2), and the session
-would write into that block. Lines that do not pair by count and tag cannot be taken; no
-render of the session's own edits has them, since an edit keeps the block's islands and the
-tree around it. Should one come, the patch updates the block and the session ends. A render
-during a composition moves the lines too: the composition is not refused for them (§2.5),
-and the children it puts back take the lines the render gave the ones it found. While a
-heading is edited, `morphdom` matches headings by their
-place rather than their `id`: `morphdom` replaces an element whose key changed without
-asking. Where the
-segment patch replaces the block's element because its tag changed, the session ends. The
-rest of the document is patched as usual.
+would write into that block. When deleting the text of a loose list item leaves its
+marker, the planner takes the item's key from the source tree. The paragraph may
+have started on the line after that marker. Backspace uses the same key to
+locate the empty item and checks the remaining outline before removing it.
+
+During composition the saved subtree provides the stable list of descendants.
+WebKit can temporarily remove a nested list when marked text spans it. A whole
+render or a changed segment updates the saved lines and any matching live subtree.
+A retained suffix shifts the lines in both. Restoring the saved children therefore
+restores current lines. A count or tag mismatch against the saved subtree, or
+against the live subtree outside composition, ends the session. A change to the
+outer tag also ends the session. While editing, `morphdom` matches headings by
+position so a changing `id` cannot cause it to replace the active heading.
 
 Swift names, in each `render`, the preview edit whose result its text is, when it is one.
 Three cases follow from the name:
@@ -232,6 +235,14 @@ An accepted edit goes through EditorKit's writer-authorized range write, the pat
 Replace takes (`EditorReplaceExecutor`), with the same refusals: marked text in the editor,
 a failed writer preflight, a rejected publication. A refused edit ends the chain: Swift
 answers with a render that is not one of the session's, and the session ends on it.
+
+Switching editing off ends the page's chain immediately. Swift resets admission
+to the next render ID and submits the current document once, even if the version
+was already sent. This covers a rejected first keystroke and an unacknowledged
+later keystroke. Further disabled messages cause no writes or renders. When
+the page has outstanding edits it reapplies the source across the entire DOM,
+including unchanged segments that may contain optimistic text. Re-enabling
+editing starts from the new render and cannot revive a delayed old message.
 
 ### 2.8 Undo
 

@@ -7,6 +7,7 @@
 
 import {
   type Unit,
+  ancestorsOf,
   blockOf,
   cutsAt,
   endOf,
@@ -14,7 +15,6 @@ import {
   keyOf,
   linePrefix,
   lineStartGuards,
-  nextMarker,
   renumberedTail,
   startOf,
   unitOf,
@@ -24,119 +24,24 @@ import { type BlockTextModel, modelIn } from "./text-edit-plan";
 import {
   type EditScope,
   type SourceNode,
-  collectRuns,
   findSourceBlock,
   islandList,
   nodeFields,
   outline,
-  parseScope,
 } from "./text-edit-source";
+import {
+  type Parsed,
+  type PendingBlock,
+  type StructurePlan,
+  leadAfter,
+  ownText,
+  parse,
+  rejected,
+  replaced,
+  tailAfter,
+} from "./text-edit-structure-source";
 
-/**
- * A block that is in the page without text. Markdown has no empty paragraph, so the block
- * Return starts, and the paragraph whose last character was deleted, are not in the
- * source: their first text writes them. A heading or a list item left without text keeps
- * its marker in the source, and its first text goes after the marker.
- */
-export interface PendingBlock {
-  scope: EditScope;
-  /** Where the block's text goes: an offset in the scope's source. */
-  at: number;
-  /** What the source gets before the block's text and after it: line endings, the prefix
-   * of the lines of what the block is in, a list marker. */
-  lead: string;
-  trail: string;
-  kind: Unit["kind"];
-  /** Whether the source has the block's marker, and only its text is to come. */
-  inside: boolean;
-  /** Whether the preview wraps the text of the item in a paragraph. */
-  loose: boolean;
-  /** The source after `at` that is written again with the block: the numbers of the items
-   * after a new one. */
-  tail?: { end: number; text: string };
-  /** For an item at the end of its list: the paragraph after the list that Return in the
-   * empty item makes of it. */
-  leaving?: PendingBlock;
-}
-
-interface SourceEdit {
-  /** UTF-16 range of the document and its replacement. */
-  offset: number;
-  length: number;
-  replacement: string;
-}
-
-export type StructurePlan =
-  | (SourceEdit & {
-      kind: "edit";
-      /** The block the caret is in after the edit, and the caret's place in its text. */
-      model: BlockTextModel;
-      caret: number;
-      preferredRun?: number;
-      /** The text left in the block the caret was in, when the caret is in another now. */
-      stays?: string;
-      /** A block written before the source at the offset (its trail): where that source goes on. */
-      rest?: number;
-    })
-  /** Nothing is written yet: the page gets an empty block. After the block Return was in,
-   * the caret goes into it; before it, the caret stays at the start of the block's text. */
-  | { kind: "pending"; block: PendingBlock; side: "after" | "before" }
-  /** The block's text is gone from the source, and the block stays in the page, empty. */
-  | (SourceEdit & { kind: "removed"; block: PendingBlock })
-  /** What was left of an empty block is gone from the source, and the block from the page. */
-  | (SourceEdit & { kind: "dropped" })
-  | { kind: "rejected"; reason: string };
-
-const rejected = (reason: string): StructurePlan => ({ kind: "rejected", reason });
-
-interface Parsed {
-  scope: EditScope;
-  tree: SourceNode;
-}
-
-function parse(scope: EditScope, source = scope.source): Parsed | undefined {
-  const next = source === scope.source ? scope : { ...scope, source };
-  try {
-    return { scope: next, tree: parseScope(next) };
-  } catch {
-    return undefined;
-  }
-}
-
-function replaced(source: string, from: number, to: number, replacement: string): string {
-  return source.slice(0, from) + replacement + source.slice(to);
-}
-
-/** What `block` shows of its own text. As in `modelIn`, a soft line break's CR LF or CR
- * shows as LF, and with `preserve` as a `<br>`, outside the text. */
-function ownText(block: SourceNode, scope: EditScope): string {
-  let text = "";
-  collectRuns(block, (node) => {
-    const value = (node.value ?? "").replace(/\r\n?/g, "\n");
-    text += scope.lineBreaks === "preserve" ? value.replaceAll("\n", "") : value;
-  });
-  return text;
-}
-
-/** The line endings and line prefix that start a block after `unit`, among its siblings. */
-function leadAfter(unit: Unit, scope: EditScope): string {
-  const source = scope.source;
-  if (unit.kind !== "item") {
-    const prefix = linePrefix(source, startOf(unit.content));
-    return `${scope.eol}${prefix.trimEnd()}${scope.eol}${prefix}`;
-  }
-  const prefix = linePrefix(source, startOf(unit.node));
-  const marker = nextMarker(source.slice(startOf(unit.node), startOf(unit.content)));
-  return `${scope.eol}${unit.parent.spread === true ? `${prefix.trimEnd()}${scope.eol}` : ""}${prefix}${marker}`;
-}
-
-/** The numbers of the items after `unit`, counted on from the item a Return adds. */
-function tailAfter(unit: Unit, source: string, from: number): PendingBlock["tail"] {
-  if (unit.kind !== "item") return undefined;
-  const number = /^\d{1,9}/.exec(source.slice(startOf(unit.node), startOf(unit.node) + 9));
-  const index = (unit.parent.children ?? []).indexOf(unit.node);
-  return number ? renumberedTail(source, unit.parent, index, Number(number[0]) + 2, from) : undefined;
-}
+export type { PendingBlock, StructurePlan } from "./text-edit-structure-source";
 
 /**
  * Return with the caret at `caret` of the block's own text. With text on both sides the
@@ -233,7 +138,6 @@ function pendingAfter(unit: Unit, parsed: Parsed, lead: string): PendingBlock {
     lead,
     trail: "",
     kind: unit.kind === "item" ? "item" : "paragraph",
-    inside: false,
     loose: unit.kind === "item" && isLoose(unit.parent),
     tail: tailAfter(unit, scope.source, at),
   };
@@ -241,7 +145,7 @@ function pendingAfter(unit: Unit, parsed: Parsed, lead: string): PendingBlock {
   if (unit.kind === "item" && items[items.length - 1] === unit.node) {
     const prefix = linePrefix(scope.source, startOf(unit.parent));
     const lead = `${scope.eol}${prefix.trimEnd()}${scope.eol}${prefix}`;
-    block.leaving = { scope, at, lead, trail: "", kind: "paragraph", inside: false, loose: false };
+    block.leaving = { scope, at, lead, trail: "", kind: "paragraph", loose: false };
   }
   return block;
 }
@@ -262,7 +166,6 @@ function pendingBefore(unit: Unit, parsed: Parsed): StructurePlan {
     lead: item ? source.slice(at, startOf(unit.content)).replace(/\[[xX]\]/, "[ ]") : "",
     trail: `${scope.eol}${!item || unit.parent.spread === true ? `${prefix.trimEnd()}${scope.eol}` : ""}${prefix}`,
     kind: item ? "item" : "paragraph",
-    inside: false,
     loose: item && isLoose(unit.parent),
     tail: number ? renumberedTail(source, unit.parent, index - 1, Number(number[0]) + 1, at) : undefined,
   };
@@ -297,7 +200,7 @@ export function planFill(pending: PendingBlock, text: string): StructurePlan {
     const made = after && unitStartingAt(after, at + lead.length, pending.kind);
     if (!after || !made) continue;
     // All that is new is the block, or its text where the source had its marker.
-    const added = !pending.inside ? [made.node] : made.kind === "heading" ? made.node.children ?? [] : [made.content];
+    const added = !pending.marker ? [made.node] : made.kind === "heading" ? made.node.children ?? [] : [made.content];
     if (outline(before.tree, new Set()) !== outline(after.tree, new Set(), new Set(added))) continue;
     const block = blockOf(made);
     const model = islandList(block).length === 0 && modelIn(after.scope, after.tree, keyOf(after.tree, block, scope.line), text);
@@ -443,14 +346,13 @@ export function planRemove(scope: EditScope, key: BlockKey): StructurePlan {
   const block = before && findSourceBlock(before.tree, key, scope.line);
   const unit = before && block && unitOf(before.tree, block, source);
   if (!before || !unit) return rejected("the block cannot be left empty");
-  const removal = (from: number, to: number, gone: SourceNode[], pending: Pick<PendingBlock, "at" | "lead" | "trail" | "inside">) => {
+  const removal = (from: number, to: number, gone: SourceNode[], pending: Pick<PendingBlock, "at" | "lead" | "trail" | "marker">) => {
     const after = parse(scope, replaced(source, from, to, ""));
     if (!after || outline(before.tree, new Set(), new Set(gone)) !== outline(after.tree, new Set())) return undefined;
     const left: PendingBlock = { ...pending, scope: after.scope, kind: unit.kind, loose: unit.kind === "item" && isLoose(unit.parent) };
     // Its next text must be able to write it back.
-    return planFill(left, "x").kind === "edit"
-      ? { kind: "removed" as const, offset: scope.offset + from, length: to - from, replacement: "", block: left }
-      : undefined;
+    if (planFill(left, "x").kind !== "edit") return undefined;
+    return { kind: "removed" as const, offset: scope.offset + from, length: to - from, replacement: "", block: left };
   };
 
   const whole = () => {
@@ -463,13 +365,14 @@ export function planRemove(scope: EditScope, key: BlockKey): StructurePlan {
       at: from,
       lead: source.slice(from, startOf(unit.content)),
       trail: previous ? "" : source.slice(endOf(unit.node), to),
-      inside: false,
     });
   };
   const textOnly = () => {
     const inline = unit.kind === "heading" ? unit.node.children ?? [] : [unit.content];
     const from = startOf(inline[0] ?? unit.content);
-    return removal(from, endOf(inline[inline.length - 1] ?? unit.content), inline, { at: from, lead: "", trail: "", inside: true });
+    return removal(from, endOf(inline[inline.length - 1] ?? unit.content), inline, {
+      at: from, lead: "", trail: "", marker: keyOf(before.tree, unit.node, scope.line),
+    });
   };
   const plan = unit.kind === "paragraph" ? whole() ?? textOnly() : textOnly() ?? whole();
   return plan ?? rejected("removing the block would change what is around it");
@@ -480,29 +383,20 @@ export function planRemove(scope: EditScope, key: BlockKey): StructurePlan {
  * too. A block that is in the page only needs no edit to be dropped.
  */
 export function planDrop(pending: PendingBlock): StructurePlan {
-  const { scope, at } = pending;
+  const { scope, at, marker } = pending;
   const source = scope.source;
   const before = parse(scope);
-  const type = pending.kind === "heading" ? "heading" : pending.kind === "item" ? "listItem" : undefined;
-  if (!before || !pending.inside || !type) return rejected("the block has nothing left in the source");
-  let found: { node: SourceNode; parent: SourceNode } | undefined;
-  const visit = (parent: SourceNode) => {
-    for (const node of parent.children ?? []) {
-      if (startOf(node) > at) continue;
-      // The marker is on the line of the text it was left without.
-      if (node.type === type && (node.children ?? []).length === 0 && !/[\r\n]/.test(source.slice(startOf(node), at))) found = { node, parent };
-      visit(node);
-    }
-  };
-  visit(before.tree);
-  if (!found) return rejected("the empty block is not in the source");
-  const siblings = found.parent.children ?? [];
-  const index = siblings.indexOf(found.node);
+  if (!before || !marker || pending.kind === "paragraph") return rejected("the block has nothing left in the source");
+  const node = findSourceBlock(before.tree, marker, scope.line);
+  const parent = node && ancestorsOf(before.tree, node)?.at(-1);
+  if (!node || !parent || node.children?.length || startOf(node) > at) return rejected("the empty block is not in the source");
+  const siblings = parent.children ?? [];
+  const index = siblings.indexOf(node);
   const [previous, next] = [siblings[index - 1], siblings[index + 1]];
-  const range = previous ? { from: endOf(previous), to: Math.max(endOf(found.node), at) }
-    : next ? { from: startOf(found.node), to: startOf(next) } : undefined;
+  const range = previous ? { from: endOf(previous), to: Math.max(endOf(node), at) }
+    : next ? { from: startOf(node), to: startOf(next) } : undefined;
   const after = range && parse(scope, replaced(source, range.from, range.to, ""));
-  if (!range || !after || outline(before.tree, new Set(), new Set([found.node])) !== outline(after.tree, new Set())) {
+  if (!range || !after || outline(before.tree, new Set(), new Set([node])) !== outline(after.tree, new Set())) {
     return rejected("removing the block would change what is around it");
   }
   return { kind: "dropped", offset: scope.offset + range.from, length: range.to - range.from, replacement: "" };
