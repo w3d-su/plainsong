@@ -36,6 +36,30 @@ class AnalysisTests(unittest.TestCase):
             compare.summarize(self.control, self.replay)
         return output.getvalue()
 
+    def test_optional_integration_records_both_revisions_and_the_resulting_tree(self):
+        base = compare.BASE
+        self.assertEqual(compare.revisions(base, None, self.inputs), dict(main=base, pdf=base))
+        integrated = compare.revisions(base, base, self.inputs)
+        tree = compare.git("rev-parse", base + "^{tree}").decode().strip()
+        self.assertEqual(integrated, dict(main=base, pdf=base, reviewBase=base, integratedTree=tree))
+        with self.assertRaisesRegex(ValueError, "Different review base"):
+            compare.revisions(base, self.inputs.MAIN, self.inputs)
+
+    def test_matched_samples_exclude_startup_and_the_longer_arms_tail(self):
+        self.summarize(self.records)
+        launches = compare.read_launches(self.control, self.replay)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            compare.matched(self.control, self.replay)
+        rows = [line.split("\t") for line in output.getvalue().splitlines()[1:]]
+        for product in ("pdf", "html"):
+            expected = []
+            for first, second in zip(launches[::2], launches[1::2]):
+                sizes = [sum(k["label"] == product and k["active"] for k in arm[1][2]) for arm in (first, second)]
+                expected.append(min(sizes) - 2)
+            for arm in ("main", "pdf"):
+                self.assertEqual([int(row[3]) for row in rows if row[0] == product and row[2] == arm],
+                                 expected + [sum(expected)])
+
     def test_original_g_report(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.replay.analyze.report(self.replay.analyze.read(self.original))

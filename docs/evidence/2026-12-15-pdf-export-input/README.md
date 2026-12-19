@@ -22,13 +22,18 @@ when it acquires the shared Xcode test lock.
 
 The review replay also accepts `--max-load N` to bound the one-minute load
 at each launch. The pinned admission check times out after two minutes.
-Use `--direct` when Xcode aborts in `IDELaunchServicesLauncher` before
-executing a test. Both arms then use their built host and Xcode's bundled
-XCTest injection library with the same named test. The command checks the
-process exit status, the XCTest selected-suite receipt, the method and the
-test count. Direct launches have no xcodebuild execution footer or xcresult.
-The manifest records the launcher and load ceiling. The same artifact and
-fixture checks run in both modes.
+The paired measurements use Xcode's normal test launcher.
+The manifest records the load ceiling. App startup and the work being
+measured can still push load above it after admission.
+
+When the target branch moves, `--integrate-main REV` compares that revision
+with its clean Git merge tree including the candidate. This optional mode
+requires `git merge-tree --write-tree`. It records the reviewed merge base,
+both commits and the tree hash. It rejects conflicts, a different merge base,
+changed package pins, package declarations or changed fixtures in the new
+base. Apply only the Mac app, packages and project definition to the pinned
+harness on both sides. Keep the original test inputs even if the target
+branch has added other performance tests. No branch or index is updated.
 
 ## Controls
 
@@ -80,6 +85,14 @@ do
         diff -u "$folder/$series/summary.tsv" -
 done
 ```
+
+For the sustained comparison, `--matched path/to/samples.txt.gz` prints
+the statistics for each adjacent pair and their pooled keys. It drops the
+initial Return and Backspace, then compares only scheduled deadlines before
+the earlier of the two export completions in that pair. This avoids giving
+one arm extra late inputs solely because its export ran longer. Check the
+unmatched tail separately in the full active-input report. The two reports
+use the same validated records and nearest-rank percentiles.
 
 ## Non-test renderer
 

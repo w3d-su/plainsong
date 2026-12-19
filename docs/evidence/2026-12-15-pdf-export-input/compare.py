@@ -24,7 +24,7 @@ def git(*args):
     return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=ROOT)
 
 
-def load_harness(directory, direct=False):
+def load_harness(directory):
     for name in ("inputs.py", "analyze.py", "replay.py", "probe.patch"):
         (directory / name).write_bytes(git("show", f"{G}:{HARNESS}/{name}"))
     analyzer = directory / "analyze.py"
@@ -37,12 +37,6 @@ def load_harness(directory, direct=False):
         if text.count(original) != 1:
             raise ValueError("The pinned interval analysis changed")
         text = text.replace(original, replacement)
-    if direct:
-        # The direct host emits XCTest's own suite receipt, without xcodebuild's footer.
-        footer = 'and "** TEST EXECUTE SUCCEEDED **" in text'
-        if text.count(footer) != 1:
-            raise ValueError("The pinned launch receipt changed")
-        text = text.replace(footer, """and "Test Suite 'Selected tests' passed at " in text""")
     analyzer.write_text(text)
     sys.path.insert(0, str(directory))
     import inputs
@@ -72,7 +66,24 @@ def overlay(source, start, end):
                        env={**os.environ, "GIT_CEILING_DIRECTORIES": str(source.parent)})
 
 
-def summarize(archive, replay):
+def revisions(candidate, integrate_main, inputs):
+    candidate = git("rev-parse", "--verify", candidate + "^{commit}").decode().strip()
+    inputs.require(git("merge-base", BASE, candidate).decode().strip() == BASE, "Wrong base")
+    inputs.require(not git("diff", "--name-only", inputs.MAIN, candidate, "--", "Package.resolved",
+                           "PerformanceTests", "Fixtures"), "Inputs changed")
+    if not integrate_main:
+        return dict(main=BASE, pdf=candidate)
+    main = git("rev-parse", "--verify", integrate_main + "^{commit}").decode().strip()
+    inputs.require(git("merge-base", main, candidate).decode().strip() == BASE, "Different review base")
+    inputs.require(not git("diff", "--name-only", BASE, main, "--", "Package.resolved",
+                           ":(glob)Packages/*/Package.swift", "Fixtures"), "Integration inputs changed")
+    # A clean tree object only. Do not change the index or either branch.
+    tree = git("merge-tree", "--write-tree", main, candidate).decode().strip()
+    inputs.require(git("cat-file", "-t", tree).strip() == b"tree", "Expected a clean integration tree")
+    return dict(main=main, pdf=candidate, reviewBase=BASE, integratedTree=tree)
+
+
+def read_launches(archive, replay):
     with gzip.open(archive, "rt") as stream:
         version, size = next(stream).split()
         replay.require(version == "PDF1" and size in ("short", "full"), "Wrong series")
@@ -84,13 +95,48 @@ def summarize(archive, replay):
             replay.require(identity == [str(index), arm], f"Wrong launch {index}")
             launches.append((arm, replay.analyze.parse([row[2] for row in records], arm, size == "full")))
         replay.require(next(groups, None) is None, "Unexpected extra launch")
-    replay.analyze.report(launches)
+    return launches
+
+
+def summarize(archive, replay):
+    replay.analyze.report(read_launches(archive, replay))
+
+
+def matched(archive, replay):
+    """Compare adjacent A/B launches on the same deadlines after their first pair."""
+    launches = read_launches(archive, replay)
+    show = replay.analyze.show
+    show("product", "pair", "arm", "n", "startP95", "start>=16", "dueP95", "due>=16")
+
+    def report(label, pair, arm, keys):
+        stats = []
+        for metric in ("display", "total"):
+            values = [key[metric] for key in keys]
+            stats.extend([replay.analyze.p95(values), sum(value >= 16 for value in values)])
+        show(label, pair, arm, len(keys), *stats)
+
+    for label in ("pdf", "html"):
+        pooled = {"main": [], "pdf": []}
+        for index in range(0, len(launches), 2):
+            pair = dict(launches[index:index + 2])
+            cutoff = min(entry[3][label + "-keys"]["finish"] for entry in pair.values())
+            deadlines = set()
+            for arm, aggregate in pooled.items():
+                keys = [key for key in pair[arm][2] if key["label"] == label and
+                        key["index"] >= 2 and key["deadline"] < cutoff]
+                replay.require(keys, "No shared sustained deadlines")
+                deadlines.add(tuple(key["deadline"] for key in keys))
+                aggregate.extend(keys)
+                report(label, 1 + index // 2, arm, keys)
+            replay.require(len(deadlines) == 1, "Unequal schedules")
+        for arm, keys in pooled.items():
+            report(label, "all", arm, keys)
 
 
 def build(work, output, manifest, options, inputs, replay):
     source = work / "source"
     original = inputs.prepare(source)
-    overlay(source, inputs.MAIN, BASE)
+    overlay(source, inputs.MAIN, manifest["main"])
     manifest["tests"] = supply_observer(source, inputs)
     changed = {name for name in original if original[name] != manifest["tests"][name]}
     inputs.require(changed == {inputs.SCHEDULED}, "Unexpected probe change")
@@ -113,7 +159,7 @@ def build(work, output, manifest, options, inputs, replay):
     for arm in ("main", "pdf"):
         if arm == "pdf":
             registry.write_bytes(original_registry)
-            overlay(source, BASE, manifest["pdf"])
+            overlay(source, manifest["main"], manifest.get("integratedTree", manifest["pdf"]))
         replay.run(["make", "generate"], source, output / f"generate-{arm}.log", 90)
         log = output / f"build-{arm}.log"
         replay.run(command, source, log, 1200)
@@ -152,25 +198,6 @@ def executable_text(helper, inputs):
     return inputs.sha(subprocess.check_output(["otool", "-arch", "arm64", "-X", "-s", "__TEXT", "__text", helper]))
 
 
-def direct_launch(folder, replay, full):
-    """Run the built, signed XCTest host when Xcode's LaunchServices launcher aborts."""
-    developer = Path(subprocess.check_output(["xcode-select", "-p"], text=True).strip())
-    platform = developer / "Platforms/MacOSX.platform/Developer"
-    products = folder / "Release"
-    host = folder / replay.analyze.HOST
-    frameworks = host / "Contents/Frameworks"
-    environment = dict(os.environ,
-                       DYLD_FRAMEWORK_PATH=f"{products}:{products}/PackageFrameworks:"
-                                           f"{developer.parent}/SharedFrameworks:{platform}/Library/Frameworks",
-                       DYLD_LIBRARY_PATH=f"{products}:{platform}/usr/lib",
-                       DYLD_INSERT_LIBRARIES=str(frameworks / "libXCTestBundleInject.dylib"),
-                       XCTestConfigurationFilePath="", XCInjectBundleInto="unused",
-                       XCTestBundlePath="Contents/PlugIns/PerformanceTests.xctest",
-                       XCInjectBundle=str(host / "Contents/PlugIns/PerformanceTests.xctest"),
-                       PLAINSONG_EXPORT_INPUT="1", PLAINSONG_FULL_PDF="1" if full else "0")
-    return [str(folder / replay.APP_BINARY), "-XCTest", "PerformanceTests." + replay.analyze.CASE], environment
-
-
 def measure(work, output, manifest, options, inputs, replay):
     full = options.full_pdf
     records = ["PDF1 full" if full else "PDF1 short"]
@@ -188,8 +215,6 @@ def measure(work, output, manifest, options, inputs, replay):
             inputs.require(executable_text(helper, inputs) == product["helperText"], "Changed renderer code")
         command = ["xcodebuild", "-xctestrun", str(spec), *replay.SETTINGS, "-derivedDataPath", str(work / "DD"),
                    "test-without-building", "-only-testing:PerformanceTests/" + replay.analyze.CASE]
-        if options.direct:
-            command, environment = direct_launch(folder, replay, full)
         log = output / f"launch-{index:02}-{arm}.log"
         load = replay.admit(output, options.max_load)
         replay.run(command, work / "source", log, 360 if full else 150, environment)
@@ -209,27 +234,27 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--compare", help="candidate git revision")
     mode.add_argument("--summarize", type=Path)
+    mode.add_argument("--matched", type=Path, help="compare shared sustained input deadlines in a sample archive")
     parser.add_argument("--scratch", type=Path, default=Path("/private/tmp"))
     parser.add_argument("--packages", type=Path)
     parser.add_argument("--full-pdf", action="store_true")
-    parser.add_argument("--direct", action="store_true", help="launch both built XCTest hosts directly")
+    parser.add_argument("--integrate-main", metavar="REV", help="compare REV with its clean merge of the candidate")
     parser.add_argument("--max-load", type=float, help="one-minute load ceiling for every launch")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        inputs, replay = load_harness(Path(temp), options.direct)
+        inputs, replay = load_harness(Path(temp))
         if options.summarize:
             return summarize(options.summarize, replay)
+        if options.matched:
+            return matched(options.matched, replay)
         with open(replay.LOCK, "a") as lease:
             replay.acquire(lease, False)
-            candidate = git("rev-parse", "--verify", options.compare + "^{commit}").decode().strip()
-            inputs.require(git("merge-base", BASE, candidate).decode().strip() == BASE, "Wrong base")
-            inputs.require(not git("diff", "--name-only", inputs.MAIN, candidate, "--", "Package.resolved",
-                                   "PerformanceTests", "Fixtures"), "Inputs changed")
+            pair = revisions(options.compare, options.integrate_main, inputs)
             output = Path(tempfile.mkdtemp(prefix="pdf-input-", dir=options.scratch.resolve()))
             print(output, flush=True)
-            manifest = dict(main=BASE, pdf=candidate, harness=G, order=ORDER, fullPDF=options.full_pdf,
+            manifest = dict(**pair, harness=G, order=ORDER, fullPDF=options.full_pdf,
                             products={}, launches=[], fixture=inputs.FIXTURE_SHA,
-                            direct=options.direct, maxLoad=options.max_load,
+                            maxLoad=options.max_load,
                             started=datetime.datetime.now().astimezone().isoformat(),
                             macOS=subprocess.check_output(["sw_vers"], text=True).strip(),
                             xcode=subprocess.check_output(["xcodebuild", "-version"], text=True).strip())
