@@ -1,6 +1,7 @@
 import {
   type BridgeMessage,
   PROTOCOL_VERSION,
+  type RenderPayload,
   postBridgeMessage,
 } from "./bridge";
 import {
@@ -27,6 +28,7 @@ import { mdxErrorDetails } from "./mdx-error";
 import { PreviewMathSlots } from "./math-fragments";
 import { PreviewScrollIndex } from "./scroll-index";
 import { type MarkdownDOMSegment, type PreviewRender, SegmentedRenderer } from "./segmented-render";
+import { TextEditSession } from "./text-edit-session";
 
 export { PROTOCOL_VERSION } from "./bridge";
 
@@ -73,6 +75,12 @@ const mermaid = new LazyMermaid(() => loadMermaidScript(document));
 const mermaidRenderer = new MermaidRenderCoordinator(mermaid.render, mermaid.initialize);
 const systemColorScheme: Pick<MediaQueryList, "matches"> & Partial<Pick<MediaQueryList, "addEventListener">> =
   globalThis.matchMedia?.("(prefers-color-scheme: dark)") ?? { matches: false };
+
+const textEdits = new TextEditSession({
+  root: previewRoot,
+  region: (source, line) => renderer?.region(source, line),
+  post: (payload) => postBridgeMessage({ name: "textEdited", payload }),
+});
 
 registerHighlightLanguages();
 initializeMermaid("system");
@@ -176,6 +184,7 @@ async function receive(message: BridgeMessage): Promise<void> {
       const themeChanged = applyPreviewSettings(
         message.payload.theme,
         message.payload.allowRemoteImages,
+        message.payload.textEditing,
       );
       rewriteImageSources(previewRoot, currentBaseDir, currentAllowRemoteImages, currentAssetRootID);
       displayedAllowRemoteImages = currentAllowRemoteImages;
@@ -208,6 +217,7 @@ async function receive(message: BridgeMessage): Promise<void> {
     case "previewScrolled":
     case "linkClicked":
     case "checkboxToggled":
+    case "textEdited":
     case "exportHTMLResult":
       break;
   }
@@ -217,7 +227,9 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
   if (payload.renderID < latestRenderID) return;
   resetExportHTMLSession();
   latestRenderID = payload.renderID;
-  applyPreviewSettings(payload.theme, payload.allowRemoteImages);
+  applyPreviewSettings(payload.theme, payload.allowRemoteImages, payload.textEditing);
+  // The page already shows later edits made in it. Their render follows.
+  if (textEdits.isSuperseded(payload)) return completeRender(payload);
 
   let next: PreviewRender;
   const slots = new PreviewMathSlots();
@@ -231,19 +243,14 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
     if (payload.fileKind !== "mdx") throw error;
     if (payload.renderID < latestRenderID) return;
 
+    textEdits.renderFailed();
     showMdxErrorBanner(error);
-    postBridgeMessage({
-      name: "renderComplete",
-      payload: {
-        renderID: payload.renderID,
-        version: payload.version,
-        blockCount: previewRoot.querySelectorAll("[data-line]").length,
-      },
-    });
-    return;
+    return completeRender(payload);
   }
 
   if (payload.renderID < latestRenderID) return;
+  // An edit made in the page while the pipeline ran.
+  if (textEdits.isSuperseded(payload)) return completeRender(payload);
 
   // Not `payload.allowRemoteImages`: a `setTheme` received while the pipeline was suspended
   // carries the newer setting.
@@ -252,9 +259,13 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
     nextRoot.id = "preview-root";
     nextRoot.innerHTML = html;
     rewriteImageSources(nextRoot, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
+    textEdits.willPatch(nextRoot);
     return nextRoot;
   };
 
+  // Before the patch: a render the preview's own edits did not make ends the editing
+  // session, and the patch skips the block of a session that goes on.
+  if (textEdits.willRender(payload)) displayedSegments = undefined;
   clearMdxErrorBanner();
   const patched = displayedSegments && next.segments && currentBaseDir === payload.baseDir &&
     currentAssetRootID === payload.assetRootID && displayedAllowRemoteImages === currentAllowRemoteImages &&
@@ -277,9 +288,13 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
   currentRenderedVersion = payload.version;
   currentBaseDir = payload.baseDir;
   currentAssetRootID = payload.assetRootID;
+  textEdits.didRender(payload);
   await mermaidPatch;
   if (payload.renderID < latestRenderID) return;
+  completeRender(payload);
+}
 
+function completeRender(payload: RenderPayload): void {
   postBridgeMessage({
     name: "renderComplete",
     payload: {
@@ -372,9 +387,10 @@ function sourceLineForElement(element: Element): number | undefined {
   return Number.isFinite(line) ? line : undefined;
 }
 
-function applyPreviewSettings(theme: string, allowRemoteImages: boolean): boolean {
+function applyPreviewSettings(theme: string, allowRemoteImages: boolean, textEditing?: boolean): boolean {
   document.documentElement.dataset.theme = theme;
   currentAllowRemoteImages = allowRemoteImages;
+  textEdits.setEnabled(textEditing === true);
   return initializeMermaid(theme);
 }
 

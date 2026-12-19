@@ -59,6 +59,8 @@ extension BridgeMessage {
             (payload["href"] as? String).map { .linkClicked(LinkClickedPayload(href: $0)) }
         case .checkboxToggled:
             field.checkboxToggled.map(BridgeMessage.checkboxToggled)
+        case .textEdited:
+            field.textEdited.map(BridgeMessage.textEdited)
         case .render, .scrollToLine, .setTheme, .exportHTML, .exportHTMLResult, nil:
             nil
         }
@@ -103,5 +105,33 @@ private struct BridgeBodyFields {
               let version = integer("version")
         else { return nil }
         return CheckboxToggledPayload(renderID: renderID, line: line, checked: checked, version: version)
+    }
+
+    var textEdited: TextEditedPayload? {
+        guard let renderID = integer("renderID"),
+              let version = integer("version"),
+              let sequence = integer("sequence"),
+              let offset = integer("offset"),
+              let length = integer("length"),
+              let replacement = payload["replacement"] as? String,
+              let expected = payload["expected"] as? String
+        else { return nil }
+        // Missing or null is typing. A value the controller does not know refuses the edit,
+        // as any malformed field does.
+        var undoStep: TextEditUndoStep?
+        if let value = payload["undoStep"], !(value is NSNull) {
+            guard let name = value as? String, let step = TextEditUndoStep(rawValue: name) else { return nil }
+            undoStep = step
+        }
+        return TextEditedPayload(
+            renderID: renderID,
+            version: version,
+            sequence: sequence,
+            offset: offset,
+            length: length,
+            replacement: replacement,
+            expected: expected,
+            undoStep: undoStep
+        )
     }
 }

@@ -11,6 +11,11 @@ public final class PreviewController: NSObject, ObservableObject {
     public var onPreviewScrolled: ((Int) -> Void)?
     public var onLinkClicked: ((String) -> Void)?
     public var onCheckboxToggled: ((Int, Bool, Int, DocumentSession) -> Void)?
+    /// Applies a source edit the preview planned and says whether it was applied.
+    public var onTextEdited: ((PreviewTextEdit, DocumentSession) -> Bool)?
+    /// The undo stack text edits are steps of: the editor's. Undo and redo asked for while
+    /// the preview has the focus go to it.
+    public var textEditUndoManagerProvider: (() -> UndoManager?)?
     var renderCompletionObserver: ((RenderCompletePayload) -> Void)?
     /// Diagnostics only: reports each render JavaScript completed, with the time it was
     /// handed to JavaScript. Nil outside a measurement, so a render pays one comparison.
@@ -42,6 +47,7 @@ public final class PreviewController: NSObject, ObservableObject {
     var bridgeTransportOverrideForTesting: (@MainActor (BridgeMessage, (@MainActor (Bool) -> Void)?) -> Void)?
     var scrollDeliveryState = PreviewScrollDeliveryState()
     var presentedDocumentIdentifier: String?
+    var textEdits = PreviewTextEditState()
     private weak var checkboxSession: DocumentSession?
     private var checkboxRenderID: Int?
     private var checkboxVersion: Int?
@@ -74,6 +80,9 @@ public final class PreviewController: NSObject, ObservableObject {
     private(set) var allowRemoteImages = false
     /// Read when a render is sent (`setLineBreaks(_:)`).
     private(set) var lineBreaks = PreviewLineBreaks.standard
+    /// Whether the page may edit text. Off until the App turns it on, and never on in an
+    /// export controller or on iOS, which do not call `setTextEditingEnabled`.
+    private(set) var allowsTextEditing = false
     /// Export controllers never tell JavaScript that remote images are allowed.
     let locksRemoteImagesOff: Bool
     /// Nil for the export controller, which keeps the blocking list it was created with,
@@ -301,7 +310,8 @@ public final class PreviewController: NSObject, ObservableObject {
             change: change,
             renderID: renderID,
             baseDir: assetContext.baseDir,
-            assetRootID: assetRootID
+            assetRootID: assetRootID,
+            textEdit: textEditReference(forRender: renderID, version: change.version, session: session)
         ))
         return renderID
     }
@@ -327,6 +337,8 @@ public final class PreviewController: NSObject, ObservableObject {
         onPreviewScrolled = nil
         onLinkClicked = nil
         onCheckboxToggled = nil
+        onTextEdited = nil
+        textEditUndoManagerProvider = nil
         renderCompletionObserver = nil
         iosDocumentIdentity = nil
         eventHub.invalidate()
@@ -370,7 +382,11 @@ public final class PreviewController: NSObject, ObservableObject {
 
     private func sendPreviewSettings() {
         guard isReady else { return }
-        send(.setTheme(SetThemePayload(theme: theme, allowRemoteImages: allowRemoteImages)))
+        send(.setTheme(SetThemePayload(
+            theme: theme,
+            allowRemoteImages: allowRemoteImages,
+            textEditing: allowsTextEditing
+        )))
     }
 }
 
@@ -428,6 +444,9 @@ extension PreviewController {
                     checked: payload.checked
                 ))
             }
+
+        case let .textEdited(payload):
+            handleTextEdited(payload, session: checkboxSession, nextRenderID: nextRenderID)
 
         case let .exportHTMLResult(payload):
             handleExportHTMLResult(payload)
@@ -488,6 +507,18 @@ public extension PreviewController {
         // base background, so neither direction shows a frame of the wrong color.
         PreviewPlatform.setDrawsBaseBackground(!PreviewPlatform.transparentPageThemes.contains(theme), in: webView)
         sendPreviewSettings()
+    }
+
+    /// Lets the page edit text and send `textEdited`
+    /// (`docs/preview-text-editing-design.md`).
+    func setTextEditingEnabled(_ isEnabled: Bool) {
+        guard isEnabled != allowsTextEditing else { return }
+        allowsTextEditing = isEnabled
+        sendPreviewSettings()
+        if !isEnabled, let session = textEdits.document {
+            textEdits = PreviewTextEditState(document: session, firstRenderID: nextRenderID)
+            resubmitTextEditSource(session)
+        }
     }
 
     func setAllowsRemoteImages(_ allowRemoteImages: Bool) {
@@ -658,7 +689,8 @@ extension PreviewController {
             change: request.change,
             renderID: renderID,
             baseDir: request.baseDir,
-            assetRootID: request.assetRootID
+            assetRootID: request.assetRootID,
+            textEdit: request.textEdit
         ))
     }
 

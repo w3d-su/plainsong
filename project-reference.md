@@ -718,7 +718,10 @@ Two unified pipelines selected by `fileKind`:
   endings, so `remarkLineBreaks` skips them as well. `standard` (the default)
   leaves CommonMark's soft breaks alone. The preserve pipelines are built on first use, and
   a changed setting makes a new `SegmentedRenderer`, so no cached segment of the other
-  setting is reused.
+  setting is reused. Preview text editing plans with the page's setting
+  (`EditScope.lineBreaks`, `docs/preview-text-editing-design.md` §2.3): such a `<br>` holds
+  no own text and an edit keeps it in place, and a render with the other setting ends the
+  editing session (§2.6 there).
 
 Both run through `SegmentedRenderer`. It cuts the text at verified block boundaries and
 re-renders only changed segments, returning the exact whole-render string. A cut inside an
@@ -729,6 +732,20 @@ segments (`docs/decisions/2026-10-24-preview-segmented-render.md`).
 For segmented Markdown with ordinary blocks, the bridge parses and patches the changed
 range and shifts the retained suffix's source lines after insertions or deletions.
 See `docs/decisions/2026-12-01-preview-markdown-dom.md`.
+
+During preview text editing, each applied render updates the active block's `data-line`
+and `id` without replacing its text or moving the caret. An empty list item retains
+the marker's source line even when its paragraph started on the following line.
+Backspace looks up that marker again and checks that removing the empty item
+preserves the rest of the outline.
+During composition the saved children determine whether nested elements pair by
+count and tag. Both full and segmented patches update their lines even while WebKit
+has detached live children. A mismatch in the saved structure, or in the live
+structure outside composition, ends editing and installs the rendered block.
+Disabling editing invalidates the chain on both sides. Swift resubmits the current
+session once and ignores delayed edits based on older renders. The page reapplies
+the authoritative source even when the last sent edit never reached the document.
+The separate editing parsers are created on first use.
 
 Each segment or whole render typesets equal plain-text formulas once per display mode.
 The bridge carries the serialized KaTeX fragments separately and keeps a live formula's
@@ -785,13 +802,14 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Direction | Message | Payload |
 |---|---|---|
 | JS→Swift | `ready` | `{protocolVersion}` |
-| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, lineBreaks}` (`lineBreaks` is `standard` or `preserve`, protocol v9); `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
+| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, lineBreaks, textEdit?, textEditing}` (`lineBreaks` is `standard` or `preserve`, protocol v9); `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` and `textEdited` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders; `textEdit` (protocol v10, omitted when absent) names the chain edit whose result the text is (see `textEdited`); `textEditing` (protocol v11) is whether the page may edit text |
 | JS→Swift | `renderComplete` | `{renderID, version, blockCount}` |
 | Swift→JS | `scrollToLine` | `{line, animated}` |
 | JS→Swift | `previewScrolled` | `{topVisibleLine}` (only while preview owns scroll) |
 | JS→Swift | `linkClicked` | `{href}` |
 | JS→Swift | `checkboxToggled` | `{renderID, line, checked, version}` → Swift requires the latest submitted render ID and version, its retained originating `DocumentSession` instance, and the current document/version to match (protocol v7). Retained error DOM keeps its original render ID. |
-| Swift→JS | `setTheme` | `{theme}` |
+| JS→Swift | `textEdited` | `{renderID, version, sequence, offset, length, replacement, expected, undoStep?}`: one source edit planned in the preview (protocol v10, `docs/preview-text-editing-design.md`). The page sends it only while text editing is on: `render` and `setTheme` carry `textEditing` (protocol v11), which is off unless the development switch `Plainsong.development.previewTextEditing` is set. `renderID` and `version` name the render the chain of edits started from, `sequence` the edit's place in it, and the range is in UTF-16 units of the source after the chain's earlier edits. Swift applies it only when the document's version is the one the chain's last applied edit produced (the starting render's for the first edit) and the range holds `expected`; the write goes through the editor. A refused edit ends the chain and the document is rendered again. A `render` whose text is the result of a chain's edit carries `textEdit: {renderID, sequence}` (`sequence` 0 is the starting text). `undoStep` (protocol v12, omitted for typing) says how the edit joins the editor's undo stack: `own` is an undo step of its own (Return, Shift-Return in the text, Backspace that joins or removes a block), and `first` starts a typing run that the typing after it joins (the first text of an empty block, the text after a Shift-Return at the end of a block); an unknown value refuses the edit. |
+| Swift→JS | `setTheme` | `{theme, allowRemoteImages, textEditing}`; `textEditing` (protocol v11) is whether the page may edit text, as in `render` |
 | Swift→JS | `exportHTML` | `{exportID, renderID, phase, documentTitle, resourceOutcomes}`; `phase` is `discovery` or `finalization`. PreviewKit—not JS—supplies typed embed/omit outcomes in the finalization round; a repeated accepted image names its first outcome through `dataURIFrom` instead of repeating the data URI (protocol v8). |
 | JS→Swift | `exportHTMLResult` | `{exportID, renderID, state}` where `state.kind` is `resourcesNeeded`, `ready(html)`, or `failed`. `ready` is the shared export-ready barrier and is illegal for MDX stale/error DOM, before finalization, or before fonts/images settle. |
 
