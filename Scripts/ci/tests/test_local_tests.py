@@ -106,8 +106,26 @@ class SelectionTests(unittest.TestCase):
                               "IOSAcceptanceTests/UI/New.swift", "Scripts/ios/PreviewTestHost/App.swift"])
         self.assertEqual([s.command[1] for s in steps], ["ios-acceptance", "ios-preview", "ios-test"])
         self.assertTrue(all(step.manual and not step.native for step in steps))
-        with patch.dict(os.environ, IOS_DESTINATION=""), self.assertRaisesRegex(ValueError, "IOS_DESTINATION"):
-            runner.execute(steps[0])
+        for step in steps:
+            with patch.dict(os.environ, IOS_DESTINATION=""), self.assertRaisesRegex(ValueError, "IOS_DESTINATION"):
+                runner.execute(step)
+
+    def test_acceptance_components_use_the_mac_harness_without_a_destination(self):
+        paths = ["IOSAcceptanceTests/" + relative for relative in (
+            "Package.swift", "Package.resolved", "Sources/IOSAcceptanceHarness/AuthoringAcceptance.swift",
+            "Tests/IOSAcceptanceHarnessTests/BehaviorTests.swift", "Resources/example.md")]
+        for path in paths:
+            with self.subTest(path=path):
+                component, = planner.plan([path])
+                self.assertEqual(component.command, ("make", "ios-acceptance-components"))
+                self.assertFalse(component.native or component.manual)
+        with patch.dict(os.environ, IOS_DESTINATION=""), patch.object(runner.subprocess, "run") as invoke:
+            runner.execute(component)
+            invoke.assert_called_once_with(component.command, cwd=ROOT, check=True)
+        for watching in (True, False):
+            mixed = planner.plan(paths + ["IOSAcceptanceTests/UI/New.swift"], watching=watching)
+            self.assertEqual([s.command[1] for s in mixed], ["ios-acceptance-components", "ios-acceptance"])
+            self.assertEqual([s.manual for s in mixed], [False, True])
 
     def test_script_changes_select_their_tooling_suites(self):
         steps = planner.plan(["Scripts/local_tests.py", "Scripts/ci/tests/test_local_tests.py", "Scripts/ios/c0.sh"])
@@ -270,14 +288,14 @@ class ExecutionTests(unittest.TestCase):
         with patch.object(runner, "execute") as execute, patch.object(runner, "native_lock") as lock:
             runner.run({SOURCE, PREVIEW_TEST}, dry_run=True)
             for name in ("project.yml", "PlainsongUITests/EditorFindAcceptanceTests.swift", "AppIOS/Scene.swift"):
-                runner.run({name}, watch_queue=set())
+                self.assertEqual(runner.select_steps({name}, watching=True), [])
             execute.assert_not_called()
             lock.assert_not_called()
 
     def test_watcher_coalesces_saves_and_keeps_changes_during_a_run(self):
         snapshots = [{"A": 1}, {"A": 2}, {"A": 3, "B": 1}, {"A": 3, "B": 1}, {"B": 1}, {"B": 1}]
         with patch.object(runner, "snapshot", side_effect=snapshots), patch.object(runner.time, "sleep"), \
-                patch.object(runner, "run") as run, self.assertRaises(StopIteration):
+                patch.object(runner, "select_steps", return_value=[]) as run, self.assertRaises(StopIteration):
             runner.watch_edits({"branch"}, set())
         self.assertEqual([call.args[0] for call in run.call_args_list], [{"A", "branch"}, {"A", "B"}, {"A"}])
 
@@ -288,8 +306,8 @@ class ExecutionTests(unittest.TestCase):
         turns = []
         enqueue = runner.queue_native_lock
 
-        def reserve():
-            turns.append(enqueue())
+        def reserve(foreground):
+            turns.append(enqueue(foreground))
             return turns[-1]
 
         with tempfile.TemporaryDirectory() as directory, patch.object(runner, "LOCK", Path(directory) / "lock"), \
@@ -346,18 +364,24 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual([step.command[1] for step in steps if step.manual], ["test", "test-hosted"])
 
     def test_watcher_continues_after_failure_and_keeps_explicit_focus(self):
+        focus = {PREVIEW_TEST}
         with patch.object(runner, "snapshot", side_effect=[{}, {"A": 1}, {"A": 1}]), \
-                patch.object(runner.time, "sleep"), patch.object(runner, "run", return_value=False) as run, \
+                patch.object(runner.time, "sleep"), patch.object(runner, "execute", side_effect=[OSError(), None]) as run, \
                 self.assertRaises(StopIteration):
-            runner.watch_edits(set(), {"focus"})
-        self.assertEqual([call.args[0] for call in run.call_args_list], [{"focus"}, {"focus"}])
+            runner.watch_edits(set(), focus)
+        self.assertEqual(focus, {PREVIEW_TEST})
+        self.assertEqual([call.args[0] for call in run.call_args_list], planner.plan(focus) * 2)
 
     def test_failed_batch_waits_for_a_change_before_retrying_unfinished_checks(self):
-        snapshots = [{"A": 1}, {"A": 1}, {"A": 1, "B": 1}, {"A": 1, "B": 1}, {"A": 1}, {"A": 1}]
+        first = {PREVIEW_TEST: 1}
+        second = "preview-src/test/glass-themes.test.ts"
+        both = {**first, second: 1}
+        snapshots = [first, first, both, both, first, first]
         with patch.object(runner, "snapshot", side_effect=snapshots), patch.object(runner.time, "sleep"), \
-                patch.object(runner, "run", side_effect=[False, True, True]) as run, self.assertRaises(StopIteration):
+                patch.object(runner, "execute", side_effect=[OSError(), None, None]) as run, self.assertRaises(StopIteration):
             runner.watch_edits(set(), set())
-        self.assertEqual([call.args[0] for call in run.call_args_list], [{"A"}, {"A", "B"}, {"B"}])
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         planner.plan(first) + planner.plan(both) + planner.plan([second]))
 
 
 if __name__ == "__main__":

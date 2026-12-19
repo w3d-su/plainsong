@@ -12,8 +12,11 @@ during a run, and leaves full, UI and simulator checks for manual execution.
 It keeps the build and its test invocation together under the Mac test lock.
 When another worktree holds that lock, polling can repeatedly lose to newer
 requests. One blocking request waits in a worker thread while the foreground
-handles saves and preview tests. The foreground combines pending native edits
-when the lock becomes available and releases it after the batch.
+handles saves and preview tests. When the lock becomes available, the
+foreground combines pending native edits and releases the lock after that
+batch. If a preview or iOS tooling command is already running, the worker
+releases the lock and waits for the command to finish before queuing again.
+Separate retry lists keep a failed group from repeating unrelated checks.
 
 ## Measurements on December 19, 2026
 

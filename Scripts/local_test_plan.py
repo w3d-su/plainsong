@@ -25,6 +25,7 @@ class Step:
     xctests: tuple = ()  # Required Bundle or Bundle/Class identifiers.
     native: bool = False  # iOS entry points acquire the shared lock themselves.
     manual: bool = False  # Avoid launching UI or simulator suites on save.
+    simulator: bool = False
 
     def __str__(self):
         prefix = "" if self.directory == "." else f"cd {shlex.quote(self.directory)} && "
@@ -112,8 +113,11 @@ def plan(paths, *, watching=False):
             continue
         if path.startswith(IOS):
             ios.add("ios-test")
-        elif path.startswith("IOSAcceptanceTests/"):
+        elif path.startswith("IOSAcceptanceTests/UI/"):
             ios.add("ios-acceptance")
+        elif path.startswith("IOSAcceptanceTests/"):
+            # The Mac SwiftPM harness acquires its own lock, without a simulator.
+            tooling.add("ios-acceptance-components")
         elif path.startswith("Scripts/ios/PreviewTestHost/"):
             ios.add("ios-preview")
         elif path.startswith("Scripts/ios/"):
@@ -159,5 +163,5 @@ def plan(paths, *, watching=False):
             steps.append(hosted_step({"PlainsongUITests": hosted.pop("PlainsongUITests")}))
         if hosted:
             steps.append(hosted_step(hosted))
-    steps.extend(Step(("make", target), manual=True) for target in sorted(ios))
+    steps.extend(Step(("make", target), manual=True, simulator=True) for target in sorted(ios))
     return steps

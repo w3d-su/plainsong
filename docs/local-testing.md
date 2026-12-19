@@ -13,6 +13,7 @@ in the foreground. It installs no hooks or background services.
 | Repeat just the completion tests while editing Swift code | `make test-watch TEST_FILE=Packages/MarkdownCore/Tests/MarkdownCoreTests/CompletionEngineTests.swift` |
 | Test one app-hosted file | `make test-changed TEST_FILE=AppTests/AppAppearanceTests.swift` |
 | Test one preview file | `make test-changed TEST_FILE=preview-src/test/asset-path.test.ts` |
+| Check the Mac acceptance harness | `make test-changed TEST_FILE=IOSAcceptanceTests/Package.swift` |
 
 All three commands accept either option. `TEST_FILE` selects an existing
 repository-relative file and overrides automatic selection. Point it at a
@@ -36,7 +37,8 @@ to `project-reference.md` as documentation. CI keeps its own classification.
 | Preview source or configuration | TypeScript check and preview suite. The committed preview resources also select the preview suite. |
 | Swift or TypeScript bridge schemas | PreviewKit and the preview suite. |
 | CI or iOS tooling | Existing tooling tests. |
-| iOS app, iOS-only packages, preview host or acceptance tests | Existing simulator entry points. Supply [an installed destination](ios/build-and-ipa.md) via `IOS_DESTINATION`. |
+| iOS app, iOS-only packages, preview host or `IOSAcceptanceTests/UI/` | Existing simulator entry points. Supply [an installed destination](ios/build-and-ipa.md) via `IOS_DESTINATION`. |
+| Other files under `IOSAcceptanceTests/` | `make ios-acceptance-components` runs the SwiftPM harness on macOS, including in watch mode. No simulator is required. |
 | Shared fixtures, root build inputs or unknown paths | Full Mac suite. A Makefile edit also selects the CI tooling tests. |
 
 Within a suite, a source change, test helper, deleted test or unrecognized
@@ -52,7 +54,9 @@ to be unset. Fix the first failing step and rerun the selection.
 The first run uses the current selection. Later runs use the files saved in each
 batch, or the same `TEST_FILE` if supplied. The watcher polls Git about once a
 second, groups quick saves and queues another run after edits during a test.
-After a failure it retries the unfinished batch with the next save. Use
+The watcher tracks native and other checks separately. For example, after a
+preview failure, fixing just the preview leaves successful hosted tests alone.
+The next save retries the failed group, including unfinished checks. Use
 `make test-changed` to check the whole diff again after fixing a failure or
 switching branches.
 
@@ -61,10 +65,12 @@ Other edits in the same batch still trigger their local checks. Hosted unit
 tests can launch the app. A package or preview test avoids launching it.
 
 Native Mac steps share `/private/tmp/plainsong-xcodebuild-test.lock`. When the
-lock is busy the watcher joins the system's lock queue once, keeps collecting
-saves and runs preview checks. When the lock becomes available it runs the
-combined native selection, including edits made while waiting. Ctrl-C also
-works while queued. The wait appears separately from execution time.
+lock is busy the watcher keeps one request pending while collecting saves
+and running preview checks. A grant and a save can arrive together. In that
+case, the watcher finishes the combined native selection and releases the
+lock before starting preview or iOS tooling. If the grant arrives during one
+of those commands, the watcher releases it and queues again after the command.
+Ctrl-C also works while queued. Wait time appears separately from execution time.
 Do not wrap these targets in another invocation of the same lock. The iOS
 entry points acquire it themselves.
 

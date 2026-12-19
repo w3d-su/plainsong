@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+from threading import Lock, Thread
 import time
 
 from local_test_plan import ROOT, committed_changes, plan, working_changes
@@ -37,18 +37,32 @@ def native_lock(*, watching=False):
         yield
 
 
-def queue_native_lock():
+def queue_native_lock(foreground=None):
     # A nonblocking poll can keep losing to later lockf callers. Join the
     # kernel's wait queue once while the foreground keeps handling saves.
     turn = Future()
+    foreground = foreground or Lock()
 
     def acquire():
         try:
-            with ExitStack() as stack:
-                stack.enter_context(native_lock(watching=True))
-                turn.set_result(stack.pop_all())  # Foreground releases it after the batch.
+            while not turn.cancelled():
+                with ExitStack() as stack:
+                    stack.enter_context(native_lock(watching=True))
+                    if foreground.acquire(blocking=False):
+                        try:
+                            if not turn.cancelled():
+                                turn.set_result(stack.pop_all())
+                        finally:
+                            foreground.release()
+                        return
+                # The lock became available during an unrelated command.
+                # Release it before waiting for the foreground to finish.
+                with foreground:
+                    pass
         except Exception as error:
-            turn.set_exception(error)
+            with foreground:
+                if not turn.cancelled():
+                    turn.set_exception(error)
 
     # Ctrl-C must be able to exit even when another worktree holds the lock.
     Thread(target=acquire, daemon=True).start()
@@ -95,7 +109,7 @@ def execute(step):
         for option in incompatible:
             if os.environ.get(option):
                 raise ValueError(f"Unset {option} before running the local selection.")
-    if step.command[1].startswith("ios-") and not os.environ.get("IOS_DESTINATION"):
+    if step.simulator and not os.environ.get("IOS_DESTINATION"):
         raise ValueError(f"Set IOS_DESTINATION to an installed simulator for {step}. See docs/ios/build-and-ipa.md.")
     cwd = ROOT / step.directory
     if step.xctests:
@@ -106,42 +120,42 @@ def execute(step):
         subprocess.run(step.command, cwd=cwd, check=True)
 
 
-def run(paths, *, dry_run=False, watch_queue=None):
-    steps = plan(paths, watching=watch_queue is not None)
+def select_steps(paths, *, watching=False):
+    steps = plan(paths, watching=watching)
     if not steps:
         print("No local changes." if not paths else "Only documentation changed. No tests selected.", flush=True)
-        return True
+        return []
     print(f"Local feedback for {len(paths)} file(s). Run make test before review.", flush=True)
     for step in steps:
         print(f"  {step}", flush=True)
-    if dry_run:
-        return True
-    if watch_queue is not None:
+    if watching:
         if any(step.manual for step in steps):
             print("Run once without watch mode to include full, UI and simulator suites.", flush=True)
         steps = [step for step in steps if not step.manual]
-        if any(step.native for step in steps):
-            watch_queue.update(paths)
-        steps = [step for step in steps if not step.native]
-    return run_steps(steps, queued=bool(watch_queue))
+    return steps
 
 
-def run_steps(steps, *, turn=None, queued=False):
+def run(paths, *, dry_run=False):
+    steps = select_steps(paths)
+    return dry_run or run_steps(steps)
+
+
+def run_steps(steps, *, turn=None, watching=False):
     try:
-        # Keep each build and its test binary together under one acquisition.
-        for native, group in groupby(steps, key=lambda step: step.native):
-            lock = nullcontext()
-            if native:
-                lock = turn.result() if turn else native_lock()
-            with lock:
-                for step in group:
-                    run_timed(step)
+        # A granted turn owns exactly one native batch. Include replanning and
+        # empty selections in its lifetime, and validate before the first step.
+        with turn.result() if turn is not None else nullcontext():
+            steps = list(steps)
+            if turn is not None and any(not s.native or s.manual for s in steps):
+                raise ValueError("A queued turn requires automatic native checks only.")
+            for native, group in groupby(steps, key=lambda step: step.native):
+                with native_lock() if native and turn is None else nullcontext():
+                    for step in group:
+                        run_timed(step)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"Local checks failed. {error}", file=sys.stderr, flush=True)
         return False
-    if steps and queued:
-        print("Finished checks outside the lock. Native checks pending.", flush=True)
-    elif steps:
+    if steps and not watching:
         print("Finished the selected checks.", flush=True)
     return True
 
@@ -162,49 +176,104 @@ def snapshot():
         try:
             stat = (ROOT / name).lstat()
             state[name] = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
-        except FileNotFoundError:
+        except OSError:
+            # A save can remove a file or replace its parent between Git and lstat.
             state[name] = None
     return state
+
+
+class WatchedChecks:
+    """Retry a failed group on the next save without repeating the other group."""
+
+    def __init__(self, *, native):
+        self.native = native
+        self.paths = set()
+        self.failed = False
+
+    def include(self, paths, steps):
+        self.failed = False
+        if any(step.native == self.native for step in steps):
+            self.paths.update(paths)
+
+    @property
+    def pending(self):
+        return bool(self.paths) and not self.failed
+
+    def steps(self):
+        # Replan once for the combined saves. A bridge edit can affect both
+        # groups, but a retry always stays within the group that failed.
+        for step in plan(self.paths, watching=True):
+            if not step.manual and step.native == self.native:
+                yield step
+
+    def run(self, *, turn=None):
+        self.failed = not run_steps(self.steps(), turn=turn, watching=True)
+        if not self.failed:
+            self.paths.clear()
 
 
 def watch_edits(initial, focus):
     print("Watching local saves. Ctrl-C stops the watcher.", flush=True)
     previous = snapshot()
-    pending = focus or (set(previous) | initial)
-    failed = set()
-    queued = set()
+    changes = set(focus) or (set(previous) | initial)
+    native = WatchedChecks(native=True)
+    outside = WatchedChecks(native=False)
+    foreground = Lock()
     turn = None
-    while True:
-        if pending:
-            # Keep the pre-run snapshot so edits during a long build queue another pass.
-            # A failed step may have stopped the batch before other suites ran.
-            batch = focus or (pending | failed)
-            failed = set() if run(batch, watch_queue=queued) else batch
-            if queued and turn is None:
-                turn = queue_native_lock()
-            pending = set()
-        if turn and turn.done():
-            # Include edits made while waiting. A new implementation edit can
-            # widen a queued class filter, sharing one incremental build.
-            steps = [step for step in plan(queued, watching=True) if step.native and not step.manual]
-            if not run_steps(steps, turn=turn):
-                failed.update(queued)
-            queued.clear()
-            turn = None
+    settled = True
+    try:
         while True:
-            delay = 0.35 if pending else 1
-            if turn:
-                wait([turn], timeout=delay)
-            else:
-                time.sleep(delay)
-            current = snapshot()
-            if current != previous:
-                pending.update(name for name, _ in previous.items() ^ current.items())
-                previous = current
-            elif pending:
-                break
-            if turn and turn.done():
-                break
+            if changes:
+                paths = set(focus or changes)
+                steps = select_steps(paths, watching=True)
+                native.include(paths, steps)
+                outside.include(paths, steps)
+                changes.clear()
+            # The worker hands off the lock under the same guard. Consume it
+            # before any preview or self-locking command, even on a simultaneous save.
+            ran = False
+            with foreground:
+                if turn is not None and turn.done():
+                    native.run(turn=turn)
+                    turn = None
+                    ran = True
+                if settled and outside.pending:
+                    outside.run()
+                    ran = True
+            if ran:
+                if native.failed or outside.failed:
+                    print("Some checks failed. The next save will retry them.", flush=True)
+                elif native.pending:
+                    print("Finished checks outside the lock. Native checks pending.", flush=True)
+                elif not outside.pending:
+                    print("Finished the selected checks.", flush=True)
+            if settled and native.pending and turn is None:
+                turn = queue_native_lock(foreground)
+                if turn.done():
+                    continue
+
+            # Retain the pre-run snapshot. A grant can interrupt a burst of
+            # saves for native work without bypassing the debounce for preview.
+            while True:
+                if settled and turn is not None:
+                    wait([turn], timeout=1)
+                else:
+                    time.sleep(1 if settled else 0.35)
+                current = snapshot()
+                if current != previous:
+                    changes.update(name for name, _ in previous.items() ^ current.items())
+                    previous = current
+                    settled = False
+                elif not settled:
+                    settled = True
+                    break
+                if turn is not None and turn.done():
+                    break
+    finally:
+        # An interrupted snapshot can leave a grant unconsumed.
+        with foreground:
+            if turn is not None and not turn.cancel() and turn.exception() is None:
+                turn.result().close()
 
 
 def main():
