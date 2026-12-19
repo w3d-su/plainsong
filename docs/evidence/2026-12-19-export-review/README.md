@@ -68,6 +68,28 @@ exporting window. Here `fenceHeld` describes successful, unaffected
 publication in the other window. In the original probe it describes
 cancellation without publication. Keep their results separate.
 
+The [receipt](two-documents.json) summarizes the [two raw records](two-documents.log.gz).
+`archiveRevision` names the source copied into the disposable tree. The
+enclosing checkout advanced between compilation and the measured launch.
+The script reads that checkout with `git rev-parse`, so the receipt records
+both checkout IDs separately. The 1,095 files under `App`, `Packages` and
+`Fixtures` together with `project.yml` and the E9 runner matched the archive.
+Applying the published patch reproduced the measured `PerformanceTests`
+tree. The smoke build used no measurement rounds. Earlier admission
+attempts stopped before any test ran.
+
+`recordsSHA256` covers both complete decompressed JSON lines, including
+the E9 prefixes and newlines. `logSHA256` covers the original local Xcode
+log, which contains machine paths and stays private. Use the same
+position-matched analysis for the two-document case.
+
+```sh
+out=$(mktemp -d)
+gzip -dc "$data/two-documents.log.gz" > "$out/typing.log"
+shasum -a 256 "$out/typing.log" "$data/two-documents.patch"
+python3 -I docs/evidence/export-e9-typing-analysis.py "$out/typing.log"
+```
+
 Run the following in a clean disposable checkout containing the evidence.
 Keep the patch outside the test source tree when checking out the measured
 revision. A build-only smoke invocation prepares the binaries. The measured

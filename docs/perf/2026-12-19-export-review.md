@@ -162,9 +162,49 @@ printed for that empty distribution is not a measured latency. The
 covered an earlier PDF first-keystroke exception. It does not resolve
 this coverage gap.
 
-The [supplemental cross-document control](../evidence/2026-12-19-export-review/README.md#supplemental-cross-document-control)
-keeps the export active by typing into a second copy of the 1 MB fixture.
-It runs separately and cannot turn the original E9 failure into a pass.
+## Typing in a second document
+
+For a [supplemental control](../evidence/2026-12-19-export-review/README.md#supplemental-cross-document-control)
+I exported one copy of the 1 MB fixture and edited another. Only two
+test files changed. The same Release binaries handled all 16 HTML rounds
+and then all 16 PDF rounds. Admission load was 10.20 with no active
+compilers. The range during the rounds was 8.58–14.35 for HTML and
+8.34–21.20 for PDF. The entry threshold of 14 does not bound later load.
+
+All 32 exports wrote the expected format with 1,274 omissions each.
+The exporting document stayed unchanged and the other received exactly
+the scheduled edits. **G0, G1 and G2 passed for both products in this
+control** ([receipt](../evidence/2026-12-19-export-review/two-documents.json),
+[records](../evidence/2026-12-19-export-review/two-documents.log.gz)).
+Xcode reported one passing test and exit 0. The original same-document
+test still fails G1 and G2.
+
+Arrows compare typing alone with typing during export in the same build.
+Handler time includes the hosted view update. The median difference is
+during export minus the control, with a 95% interval from 10,000 resamples
+of whole rounds. A sustained sample starts at the eleventh key. The
+[original criteria](2026-11-18-export-e9-typing-isolation.md#criteria-version-2-fixed-before-its-first-timed-run)
+require at least four contributing rounds per stratum.
+
+| Product | Keys | Contributing rounds | Handler p95 (ms) | Median difference [95% interval] (ms) | Handler ≥16 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HTML | First ten | 16/16 | 14.506 → 5.867 | −5.314 [−6.547, −4.263] | 3/160 → 0/142 |
+| HTML | Sustained | 12/16 | 13.758 → 5.684 | −4.252 [−4.961, −3.621] | 2/320 → 0/129 |
+| PDF | First ten | 16/16 | 14.687 → 6.248 | −5.773 [−6.445, −4.614] | 3/160 → 0/160 |
+| PDF | Sustained | 16/16 | 14.961 → 5.912 | −6.197 [−6.665, −5.197] | 7/320 → 0/729 |
+
+First-key handler p95 was 7.322 ms for HTML and 7.195 ms for PDF.
+Including scheduled start delay, 2/271 active HTML updates and 1/889
+active PDF updates took at least 16 ms. The longest were 27.032 and
+16.381 ms. Without typing, the longest main run loop slice during a
+warm PDF export took 106.1 ms (39.8 ms of main-thread CPU).
+
+These paired bursts have different lengths. Comparing only matching
+positions gives a median difference of −5.035 ms over 271 HTML pairs
+and −5.845 ms over 422 PDF pairs. Another 467 PDF keys came after the
+30-key control burst. The comparison cannot establish that exporting
+itself speeds up typing. It measures a different workload from editing
+the exported source and leaves physical keystroke-to-screen timing open.
 
 ## Local validation
 
