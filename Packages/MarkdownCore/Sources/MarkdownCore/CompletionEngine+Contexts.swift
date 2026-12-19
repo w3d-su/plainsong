@@ -1,201 +1,77 @@
 import Foundation
 
-extension CompletionEngine {
-    func destinationContext(
-        in linePrefix: String,
-        lineStart _: Int,
-        cursor: Int
-    ) -> DestinationContext? {
-        guard let bracketParen = linePrefix.range(of: "](", options: .backwards) else {
-            return nil
-        }
-
-        let beforeBracket = String(linePrefix[..<bracketParen.lowerBound])
-        let query = String(linePrefix[bracketParen.upperBound...])
-        guard !query.contains(where: { $0.isWhitespace || $0 == ")" }) else {
-            return nil
-        }
-
-        let queryLength = MarkdownTextEditingSupport.utf16Length(query)
-        let prefixesDotSlash = query.hasPrefix("./")
-        let matchQuery = prefixesDotSlash ? String(query.dropFirst(2)) : query
-        return DestinationContext(
-            query: query,
-            matchQuery: matchQuery,
-            replacementRange: NSRange(location: cursor - queryLength, length: queryLength),
-            prefixesDotSlash: prefixesDotSlash,
-            isImage: isImageDestination(beforeBracket: beforeBracket)
-        )
+struct CompletionContext {
+    enum Source {
+        case destination(image: Bool, dotSlash: Bool)
+        case emoji, language, frontmatter, component, snippet
     }
 
-    func isImageDestination(beforeBracket: String) -> Bool {
-        guard let openBracket = beforeBracket.range(of: "[", options: .backwards) else {
-            return false
-        }
-        guard openBracket.lowerBound > beforeBracket.startIndex else {
-            return false
-        }
+    let source: Source
+    let query: String
+    let replacementRange: NSRange
 
-        let previousIndex = beforeBracket.index(before: openBracket.lowerBound)
-        return beforeBracket[previousIndex] == "!"
+    static func content(of prefix: String) -> Substring {
+        let indent = MarkdownTextEditingSupport.leadingWhitespaceLength(in: prefix)
+        return prefix[prefix.utf16.index(prefix.startIndex, offsetBy: indent)...]
     }
 
-    func emojiContext(
-        in linePrefix: String,
-        lineStart: Int,
-        cursor: Int
-    ) -> CompletionContext? {
-        guard let colon = linePrefix.range(of: ":", options: .backwards) else {
+    static func fenceInfo(in content: Substring) -> Substring? {
+        guard content.hasPrefix("```") || content.hasPrefix("~~~") else { return nil }
+        let query = content.dropFirst(3)
+        guard query.first != content.first, !query.contains("`"), !query.contains(where: \.isWhitespace) else {
             return nil
         }
-
-        let query = String(linePrefix[colon.upperBound...])
-        guard query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "+" }) else {
-            return nil
-        }
-
-        let colonOffset = MarkdownTextEditingSupport.utf16Length(String(linePrefix[..<colon.lowerBound]))
-        let location = lineStart + colonOffset
-        return CompletionContext(
-            query: query,
-            replacementRange: NSRange(location: location, length: cursor - location)
-        )
+        return query
     }
 
-    func fenceInfoContext(
-        in text: String,
-        linePrefix: String,
-        lineStart: Int,
-        cursor: Int
-    ) -> CompletionContext? {
-        let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let contentStart = Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)
-        let content = String(linePrefix[contentStart...])
-        let marker: String
-
-        if content.hasPrefix("```") {
-            marker = "```"
-        } else if content.hasPrefix("~~~") {
-            marker = "~~~"
-        } else {
-            return nil
+    static func find(in text: String, prefix: String, cursor: Int, workspace: CompletionWorkspace) -> Self? {
+        func context(_ source: Source, replacing suffix: Substring, skipping count: Int = 0) -> Self {
+            let length = suffix.utf16.count
+            return Self(source: source, query: String(suffix.dropFirst(count)),
+                        replacementRange: NSRange(location: cursor - length, length: length))
         }
 
-        let query = String(content.dropFirst(marker.count))
-        guard !query.contains(where: \.isWhitespace) else { return nil }
-
-        // Inside an open fence this line is code or the closing fence, and a closing fence
-        // takes no info string: accepting a language there would turn it into a new
-        // opener and make the rest of the document code. Any indentation counts, as in the
-        // Enter fence helper, so list-item fences are recognized too.
-        guard MarkdownFenceScanner.openFence(
-            in: text,
-            before: lineStart,
-            indentation: .anyWhitespace
-        ) == nil else {
-            return nil
+        if let destination = prefix.range(of: "](", options: .backwards) {
+            let query = prefix[destination.upperBound...]
+            let label = prefix[..<destination.lowerBound]
+            if !query.contains(where: { $0.isWhitespace || $0 == ")" }) {
+                let image = label.lastIndex(of: "[").map { label[..<$0].last == "!" } ?? false
+                let dotSlash = query.hasPrefix("./")
+                let source = Source.destination(image: image, dotSlash: dotSlash)
+                return context(source, replacing: query, skipping: dotSlash ? 2 : 0)
+            }
+        }
+        if let colon = prefix.lastIndex(of: ":"),
+           prefix[colon...].dropFirst().allSatisfy({ $0.isLetter || $0.isNumber || "_-+".contains($0) })
+        {
+            return context(.emoji, replacing: prefix[colon...], skipping: 1)
         }
 
-        let location = lineStart + leadingWhitespace + MarkdownTextEditingSupport.utf16Length(marker)
-        return CompletionContext(
-            query: query,
-            replacementRange: NSRange(location: location, length: cursor - location)
-        )
-    }
-
-    func frontmatterKeyContext(
-        text: String,
-        line: MarkdownLine,
-        linePrefix: String,
-        cursor: Int
-    ) -> CompletionContext? {
-        guard isInsideFrontmatter(text: text, cursor: cursor) else {
-            return nil
+        let content = content(of: prefix)
+        let fenceContent = CodeFenceEditing.prefixAfterDocumentBOM(prefix, endingAt: cursor)
+            .map { Self.content(of: $0) } ?? content
+        if let query = fenceInfo(in: fenceContent),
+           MarkdownFenceScanner.canStartFence(
+               in: text, lineStart: cursor - prefix.utf16.count, indentation: .anyWhitespace
+           )
+        {
+            return context(.language, replacing: query)
         }
-
-        let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let contentStart = Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)
-        let query = String(linePrefix[contentStart...])
-        guard !query.contains(":"),
-              query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
-        else {
-            return nil
+        if content.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }),
+           let block = MarkdownFenceScanner.frontmatter(in: text), block.format == .yaml,
+           NSLocationInRange(cursor, block.contentRange)
+        {
+            return context(.frontmatter, replacing: content)
         }
-
-        let location = line.range.location + leadingWhitespace
-        return CompletionContext(
-            query: query,
-            replacementRange: NSRange(location: location, length: cursor - location)
-        )
-    }
-
-    /// Whether `cursor` lies on a content line of the leading YAML block, between its
-    /// fence lines. The keys are YAML, so a TOML (`+++`) block gets none; neither does an
-    /// unclosed opener, which the editor highlighting and the preview read as Markdown.
-    func isInsideFrontmatter(text: String, cursor: Int) -> Bool {
-        guard let frontmatter = MarkdownFenceScanner.frontmatter(in: text), frontmatter.format == .yaml else {
-            return false
+        if let angle = prefix.lastIndex(of: "<"), workspace.currentFileKind == .mdx {
+            let query = prefix[angle...].dropFirst()
+            if query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }),
+               MarkdownFenceScanner.openFence(in: text, before: cursor) == nil
+            {
+                return context(.component, replacing: query)
+            }
         }
-        let content = frontmatter.contentRange
-        return cursor >= content.location && cursor < NSMaxRange(content)
-    }
-
-    func componentContext(
-        text: String,
-        linePrefix: String,
-        lineStart: Int,
-        cursor: Int,
-        workspace: CompletionWorkspace
-    ) -> CompletionContext? {
-        guard workspace.currentFileKind == .mdx,
-              let openAngle = linePrefix.range(of: "<", options: .backwards),
-              !isInsideFencedCodeBlock(text: text, cursor: cursor)
-        else {
-            return nil
-        }
-
-        let query = String(linePrefix[openAngle.upperBound...])
-        guard !query.hasPrefix("/"),
-              query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." })
-        else {
-            return nil
-        }
-
-        let queryStart = MarkdownTextEditingSupport.utf16Length(String(linePrefix[..<openAngle.upperBound]))
-        let location = lineStart + queryStart
-        return CompletionContext(
-            query: query,
-            replacementRange: NSRange(location: location, length: cursor - location)
-        )
-    }
-
-    /// `leadingWhitespace` counts UTF-16 units. A space followed by a combining scalar is
-    /// one Character, so a Character offset would skip the scalar and leave it inside the
-    /// replacement range but outside the query.
-    static func index(afterLeadingWhitespace leadingWhitespace: Int, in linePrefix: String) -> String.Index {
-        linePrefix.utf16.index(linePrefix.utf16.startIndex, offsetBy: leadingWhitespace)
-    }
-
-    func isInsideFencedCodeBlock(text: String, cursor: Int) -> Bool {
-        MarkdownFenceScanner.openFence(in: text, before: cursor) != nil
-    }
-
-    func lineStartContext(
-        line: MarkdownLine,
-        linePrefix: String,
-        cursor: Int
-    ) -> CompletionContext? {
-        let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let contentStart = Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)
-        let query = String(linePrefix[contentStart...])
-        guard query.isEmpty || query.allSatisfy({ "#>-".contains($0) }) else {
-            return nil
-        }
-
-        let location = line.range.location + leadingWhitespace
-        return CompletionContext(
-            query: query,
-            replacementRange: NSRange(location: location, length: cursor - location)
-        )
+        guard content.allSatisfy({ "#>-".contains($0) }) else { return nil }
+        return context(.snippet, replacing: content)
     }
 }

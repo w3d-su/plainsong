@@ -429,14 +429,14 @@ extension EditorDocumentBindingLifecycleTests {
         )
     }
 
-    func makeFixture(representable: MarkdownTextView, source: String) throws -> Fixture {
+    func makeFixture(representable: MarkdownTextView, source: String, window: NSWindow? = nil) throws -> Fixture {
         let frame = NSRect(x: 0, y: 0, width: 560, height: 100)
         let scrollView = MarkdownSTTextView.scrollableTextView(frame: frame)
         let textView = try XCTUnwrap(scrollView.documentView as? MarkdownSTTextView)
         textView.text = source
         let coordinator = representable.makeCoordinator()
         textView.textDelegate = coordinator
-        let window = NSWindow(
+        let window = window ?? NSWindow(
             contentRect: frame,
             styleMask: [.titled, .closable],
             backing: .buffered,

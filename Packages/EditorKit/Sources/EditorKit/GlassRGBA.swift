@@ -56,11 +56,4 @@ public struct GlassRGBA: Equatable, Sendable {
         }
         return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
     }
-
-    /// WCAG contrast ratio of two opaque colors, 1...21.
-    public static func contrastRatio(_ first: GlassRGBA, _ second: GlassRGBA) -> Double {
-        let lighter = max(first.relativeLuminance, second.relativeLuminance)
-        let darker = min(first.relativeLuminance, second.relativeLuminance)
-        return (lighter + 0.05) / (darker + 0.05)
-    }
 }

@@ -25,10 +25,35 @@ extension MarkdownTextViewCoordinator {
         textView.imageFileDropHandler = nil
     }
 
-    func cancelCompletionRequest() {
-        completionRequestID += 1
+    func cancelCompletionRequest(in textView: STTextView? = nil) {
+        let view = completionRequest?.textView ?? completionAfterEdit
+        if completionRequest != nil || completionAfterEdit != nil || proposedCompletion != nil {
+            invalidateCompletionItems()
+        }
+        if let view {
+            view.cancelComplete(nil)
+        } else if let textView, textView.isCompletionActive {
+            textView.cancelComplete(nil)
+        }
+    }
+
+    func invalidateCompletionItems() {
+        proposedCompletion = nil
+        completionAfterEdit = nil
+        completionTriggerTask?.cancel()
+        completionTriggerTask = nil
+        completionRequest = nil
         completionTask?.cancel()
         completionTask = nil
+    }
+
+    func completionSource(in textView: STTextView) -> String {
+        if textView.textDelegate === self, canProveCurrentInstalledSource(),
+           let snapshot = currentInstalledSourceSnapshot
+        {
+            return snapshot.source
+        }
+        return MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
     }
 
     func performCommand(_ command: MarkdownEditCommand, in textView: STTextView) {
@@ -54,6 +79,7 @@ extension MarkdownTextViewCoordinator {
         case .allowNativeInput:
             return
         case .selectionOnly:
+            cancelCompletionRequest(in: textView)
             _ = EditingBehaviorsSupport.apply(
                 proposal,
                 to: textView,
@@ -73,37 +99,67 @@ extension MarkdownTextViewCoordinator {
     func textView(
         _ textView: STTextView,
         completionItemsAtLocation _: any NSTextLocation
+    ) -> [any STCompletionItem]? {
+        guard let request = completionRequest, let results = request.pendingPresentation,
+              request.matches(textView) else { return nil }
+        request.pendingPresentation = nil
+        return request.items(for: results)
+    }
+
+    func textView(
+        _ textView: STTextView,
+        completionItemsAtLocation _: any NSTextLocation
     ) async -> [any STCompletionItem]? {
-        guard !textView.hasMarkedText() else { return nil }
-        let text = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        let cursor = textView.selectedRange().location
+        guard !Task.isCancelled else { return nil }
+        let request = EditorCompletionRequest(in: textView)
+        guard request.matches(textView) else {
+            cancelCompletionRequest(in: textView)
+            return nil
+        }
+        invalidateCompletionItems()
+        completionRequest = request
+        guard let results = await completions(for: request, in: textView) else { return nil }
+        return request.items(for: results)
+    }
+
+    private func completions(for request: EditorCompletionRequest, in textView: STTextView) async -> [Completion]? {
+        let text = completionSource(in: textView)
+        let cursor = request.selection.location
         var workspace = completionWorkspace
         workspace.recentlyUsedCompletionIDs = recentCompletionIDs
-        completionRequestID += 1
-        let requestID = completionRequestID
-        completionTask?.cancel()
 
         let task = Task.detached(priority: .userInitiated) {
             CompletionEngine().complete(text: text, cursor: cursor, workspace: workspace)
         }
         completionTask = task
-        let completions = await task.value
-
-        if completionRequestID == requestID {
-            completionTask = nil
+        let completions = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
 
-        guard !task.isCancelled,
-              completionRequestID == requestID,
-              !completions.isEmpty
-        else {
+        guard completionRequest === request else { return nil }
+        completionTask = nil
+        guard !task.isCancelled, !Task.isCancelled, request.matches(textView), !completions.isEmpty else {
+            cancelCompletionRequest()
             return nil
         }
-        return completions.map { MarkdownCompletionItem(completion: $0) }
+        return completions
     }
 
     func textView(_ textView: STTextView, insertCompletionItem item: any STCompletionItem) {
-        guard let item = item as? MarkdownCompletionItem else { return }
+        guard let item = item as? MarkdownCompletionItem,
+              completionRequest === item.request, item.request.matches(textView),
+              !editingBehaviorGuard.isApplying else { return }
+        cancelCompletionRequest()
+        if item.completion.kind == .language {
+            let range = item.completion.replacementRange
+            guard textView.selectedRange() == NSRange(location: NSMaxRange(range), length: 0),
+                  let storage = MarkdownTextView.textStorage(of: textView)?.mutableString,
+                  NSMaxRange(range) <= storage.length,
+                  storage.substring(with: range) != item.completion.insertText
+            else { return }
+        }
         guard performPreflightedTextMutation(in: textView, {
             EditorCompletionSupport.insert(
                 item.completion,
@@ -120,10 +176,23 @@ extension MarkdownTextViewCoordinator {
     }
 
     func requestCompletion(afterApplyingChangeIn textView: STTextView) {
-        Task { @MainActor [weak textView] in
+        invalidateCompletionItems()
+        let request = EditorCompletionRequest(in: textView)
+        completionRequest = request
+        completionTriggerTask = Task { @MainActor [weak self, weak textView] in
             await Task.yield()
-            guard let textView, !textView.hasMarkedText() else { return }
+            guard let self, completionRequest === request else { return }
+            completionTriggerTask = nil
+            guard !Task.isCancelled, let textView, request.matches(textView) else {
+                cancelCompletionRequest()
+                return
+            }
+            guard let results = await completions(for: request, in: textView) else { return }
+            request.pendingPresentation = results
             textView.complete(nil)
+            if completionRequest === request, request.pendingPresentation != nil {
+                cancelCompletionRequest()
+            }
         }
     }
 

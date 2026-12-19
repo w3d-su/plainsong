@@ -72,82 +72,32 @@ public struct Completion: Equatable, Identifiable, Sendable {
 }
 
 public struct CompletionEngine: Sendable {
+    private static let lineEndings = CharacterSet(charactersIn: "\r\n")
+
     public init() {}
+
+    public static func typingExtendsFenceInfo(linePrefix: @autoclosure () -> String?, typed: String) -> Bool {
+        guard typed.utf16.count == 1, typed != "`", typed != "~", !typed.contains(where: \.isWhitespace),
+              let prefix = linePrefix() else { return false }
+        return CompletionContext.fenceInfo(in: CompletionContext.content(of: prefix)) != nil
+    }
 
     public func complete(
         text: String,
         cursor: Int,
         workspace: CompletionWorkspace
     ) -> [Completion] {
+        guard !Task.isCancelled else { return [] }
         let storage = text as NSString
         let cursor = min(max(cursor, 0), storage.length)
-        let line = MarkdownTextEditingSupport.line(containing: cursor, in: text)
-        let prefixRange = NSRange(location: line.range.location, length: max(0, cursor - line.range.location))
-        let linePrefix = MarkdownTextEditingSupport.substring(prefixRange, in: text)
-
-        if let destinationContext = destinationContext(in: linePrefix, lineStart: line.range.location, cursor: cursor) {
-            if destinationContext.isImage {
-                return imageCompletions(context: destinationContext, workspace: workspace)
-            }
-
-            return linkCompletions(context: destinationContext, workspace: workspace)
-        }
-
-        if let emojiContext = emojiContext(in: linePrefix, lineStart: line.range.location, cursor: cursor) {
-            return emojiCompletions(context: emojiContext, workspace: workspace)
-        }
-
-        if let fenceContext = fenceInfoContext(
-            in: text,
-            linePrefix: linePrefix,
-            lineStart: line.range.location,
-            cursor: cursor
-        ) {
-            return languageCompletions(context: fenceContext, workspace: workspace)
-        }
-
-        if let frontmatterContext = frontmatterKeyContext(
-            text: text,
-            line: line,
-            linePrefix: linePrefix,
-            cursor: cursor
-        ) {
-            return frontmatterCompletions(context: frontmatterContext, workspace: workspace)
-        }
-
-        if let componentContext = componentContext(
-            text: text,
-            linePrefix: linePrefix,
-            lineStart: line.range.location,
-            cursor: cursor,
-            workspace: workspace
-        ) {
-            return componentCompletions(context: componentContext, text: text, workspace: workspace)
-        }
-
-        if let snippetContext = lineStartContext(line: line, linePrefix: linePrefix, cursor: cursor) {
-            return snippetCompletions(context: snippetContext)
-        }
-
-        return []
+        let terminator = storage.rangeOfCharacter(from: Self.lineEndings, options: .backwards,
+                                                  range: NSRange(location: 0, length: cursor))
+        let start = terminator.location == NSNotFound ? 0 : NSMaxRange(terminator)
+        if start == cursor, cursor > 0, cursor < storage.length,
+           storage.character(at: cursor - 1) == 13, storage.character(at: cursor) == 10 { return [] }
+        let prefix = storage.substring(with: NSRange(location: start, length: cursor - start))
+        guard let context = CompletionContext.find(in: text, prefix: prefix, cursor: cursor, workspace: workspace)
+        else { return [] }
+        return completions(for: context, in: text, workspace: workspace)
     }
-}
-
-struct CompletionContext {
-    let query: String
-    let replacementRange: NSRange
-}
-
-struct DestinationContext {
-    let query: String
-    let matchQuery: String
-    let replacementRange: NSRange
-    let prefixesDotSlash: Bool
-    let isImage: Bool
-}
-
-struct RankedCompletion {
-    let completion: Completion
-    let matchText: String
-    let order: Int
 }

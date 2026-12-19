@@ -38,4 +38,40 @@ extension MarkdownSTTextView {
             nil
         }
     }
+
+    static func discardedReplacementLength(
+        currentText: String,
+        fullText: String,
+        markedRange: NSRange,
+        strayReplacements: [String]
+    ) -> Int? {
+        let current = currentText as NSString
+        let original = fullText as NSString
+        guard markedRange.location >= 0, NSMaxRange(markedRange) <= original.length else { return nil }
+        let lengthWithoutMarkedText = original.length - markedRange.length
+        for replacement in [""] + strayReplacements {
+            let replacementRange = NSRange(location: markedRange.location, length: replacement.utf16.count)
+            guard current.length == lengthWithoutMarkedText + replacementRange.length,
+                  NSMaxRange(replacementRange) <= current.length,
+                  current.substring(with: replacementRange) == replacement,
+                  original.replacingCharacters(in: markedRange, with: replacement) == currentText
+            else {
+                continue
+            }
+            return replacementRange.length
+        }
+
+        return nil
+    }
+
+    static func strayReplacementStrings(forReservedMarkedTextKey event: NSEvent) -> [String] {
+        switch event.keyCode {
+        case 36, 76:
+            ["\n", "\r"]
+        case 49:
+            [" "]
+        default:
+            []
+        }
+    }
 }

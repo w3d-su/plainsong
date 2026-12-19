@@ -3,13 +3,54 @@ import MarkdownCore
 import STTextView
 
 @MainActor
-final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
-    let id: String
-    let completion: Completion
+final class EditorCompletionRequest {
+    weak var textView: STTextView?
+    let selection: NSRange
+    var pendingPresentation: [Completion]?
 
-    init(completion: Completion) {
-        id = completion.id
+    init(in textView: STTextView) {
+        self.textView = textView
+        selection = textView.selectedRange()
+    }
+
+    func matches(_ view: STTextView) -> Bool {
+        guard textView === view, selection == view.selectedRange(), !view.hasMarkedText() else { return false }
+        guard let window = view.window else { return true }
+        return window.isKeyWindow && window.firstResponder === view
+    }
+
+    func items(for completions: [Completion]) -> [MarkdownCompletionItem] {
+        completions.map { MarkdownCompletionItem(completion: $0, request: self) }
+    }
+
+    func continuesFiltering(_ replacement: String, replacing range: NSRange) -> Bool {
+        if replacement.isEmpty {
+            return selection.length == 0 && range.length > 0 && NSMaxRange(range) == selection.location
+        }
+        if replacement == ")" { return false }
+        if replacement == ">", range.location > 0, let textView,
+           let storage = MarkdownTextView.textStorage(of: textView)?.mutableString,
+           range.location <= storage.length
+        {
+            guard let previous = Unicode.Scalar(storage.character(at: range.location - 1)) else { return false }
+            return previous.properties.isWhitespace || "#>-".unicodeScalars.contains(previous)
+        }
+        return replacement.count == 1 && !replacement.contains(where: \.isWhitespace)
+    }
+}
+
+@MainActor
+final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
+    var id: String {
+        completion.id
+    }
+
+    let completion: Completion
+    let request: EditorCompletionRequest
+
+    init(completion: Completion, request: EditorCompletionRequest) {
         self.completion = completion
+        self.request = request
     }
 
     var view: NSView {
@@ -25,11 +66,11 @@ final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
 
-        let label = NSTextField(labelWithString: labelText)
+        let label = CompletionRowLabel(labelWithString: labelText)
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.lineBreakMode = .byTruncatingMiddle
 
-        let detail = NSTextField(labelWithString: detailText)
+        let detail = CompletionRowLabel(labelWithString: detailText)
         detail.font = .systemFont(ofSize: 11)
         detail.textColor = .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingTail
@@ -43,28 +84,96 @@ final class MarkdownCompletionItem: @preconcurrency STCompletionItem {
     }
 }
 
+/// A completion row label that always draws in the normal background style.
+///
+/// AppKit gives the controls of a selected row in the key window the emphasized style,
+/// which draws label colors white for an accent-colored selection. STTextView draws its
+/// own selection instead, white in the light appearance, so the selected row's labels
+/// vanished there while accessibility still read them.
+final class CompletionRowLabel: NSTextField {
+    override static var cellClass: AnyClass? {
+        get { CompletionRowLabelCell.self }
+        set {}
+    }
+}
+
+final class CompletionRowLabelCell: NSTextFieldCell {
+    override var backgroundStyle: NSView.BackgroundStyle {
+        get { .normal }
+        set {}
+    }
+}
+
 @MainActor
 enum EditorCompletionSupport {
     static let recentCompletionLimit = 20
 
+    /// `` ` `` is no trigger: after ``` the language list waits for the first info
+    /// character (`linePrefixBeforeChange`), so Enter on a bare ``` closes the fence. Every
+    /// info character asks again, so the list narrows as the language is typed instead of
+    /// keeping the items it opened with.
     static func shouldTriggerCompletion(
         replacementString: String,
         emojiShortcodePrefixBeforeChange: @autoclosure () -> String?,
+        linePrefixBeforeChange: @autoclosure () -> String?,
         fileKind: FileKind
     ) -> Bool {
         guard replacementString.utf16.count == 1 else { return false }
 
         switch replacementString {
-        case "#", ">", "-", "`", "(", "/":
+        case "#", ">", "-", "(", "/":
             return true
         case "<":
             return fileKind == .mdx
         default:
-            return continuesEmojiShortcode(
+            if continuesEmojiShortcode(
                 replacementString: replacementString,
                 emojiShortcodePrefixBeforeChange: emojiShortcodePrefixBeforeChange
+            ) {
+                return true
+            }
+            return CompletionEngine.typingExtendsFenceInfo(
+                linePrefix: linePrefixBeforeChange(),
+                typed: replacementString
             )
         }
+    }
+
+    /// The caret's line up to the caret, or nil when the line starts more than `limit`
+    /// UTF-16 units back. A fence opener's prefix is short, and the bound keeps the
+    /// per-keystroke trigger check from walking a long line.
+    static func linePrefixBeforeSelection(
+        in textView: STTextView,
+        selection proposedSelection: NSRange? = nil,
+        limit: Int = 64
+    ) -> String? {
+        guard let textStorage = MarkdownTextView.textStorage(of: textView) else {
+            return nil
+        }
+
+        let storage = textStorage.mutableString
+        let rawSelection = proposedSelection ?? textView.selectedRange()
+        guard rawSelection.location != NSNotFound else {
+            return nil
+        }
+
+        let cursor = min(max(rawSelection.location, 0), storage.length)
+        var location = cursor
+        while location > 0 {
+            let previous = storage.character(at: location - 1)
+            if previous == 10 || previous == 13 {
+                break
+            }
+            if cursor - location == limit {
+                return nil
+            }
+            location -= 1
+        }
+
+        if location == 0, cursor > 0, storage.character(at: 0) == 0xFEFF {
+            location += 1
+        }
+        return storage.substring(with: NSRange(location: location, length: cursor - location))
     }
 
     static func emojiShortcodePrefixBeforeSelection(
@@ -127,12 +236,11 @@ enum EditorCompletionSupport {
         existing: [String],
         limit: Int = recentCompletionLimit
     ) -> [String] {
+        guard limit > 0 else { return [] }
         var updated = [completionID]
-        for id in existing where id != completionID {
-            updated.append(id)
-            if updated.count == limit {
-                break
-            }
+        for id in existing {
+            if updated.count == limit { break }
+            if !updated.contains(id) { updated.append(id) }
         }
         return updated
     }
