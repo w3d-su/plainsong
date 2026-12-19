@@ -3,6 +3,8 @@ import UIKit
 /// Source-mode editor surface. TextKit 2 only: no folds, attachments, or HTML editing.
 public final class IOSMarkdownTextView: UITextView {
     weak var editor: IOSSourceEditorController?
+    private var nativeInsertion: (range: NSRange, text: String)?
+    private var deletionEnd: Int?
     var viewportOverride: NSRange?
     var suppressesUndoRegistration = false
     let lineNumberGutter = IOSLineNumberGutterView()
@@ -96,7 +98,35 @@ public final class IOSMarkdownTextView: UITextView {
         if editor?.consumeReplacement(text, range: range) == true {
             return
         }
+        nativeInsertion = (range, text)
+        defer { nativeInsertion = nil }
         super.insertText(text)
+    }
+
+    override public func deleteBackward() {
+        if markedTextRange == nil, selectedRange.location != NSNotFound {
+            deletionEnd = NSMaxRange(selectedRange)
+        }
+        defer { deletionEnd = nil }
+        super.deleteBackward()
+    }
+
+    /// UIKit can include the entire unchanged line prefix and terminator in the batch.
+    /// Track the actual keystroke for the opener, but keep the batch for the line index.
+    func fenceReplacement(in range: NSRange, with text: String, changeInLength: Int) -> (range: NSRange, text: String) {
+        if let insertion = nativeInsertion,
+           insertion.range.location >= range.location,
+           NSMaxRange(insertion.range) <= NSMaxRange(range),
+           insertion.text.utf16.count - insertion.range.length == changeInLength
+        {
+            return insertion
+        }
+        if let deletionEnd, changeInLength < 0,
+           deletionEnd <= NSMaxRange(range), deletionEnd + changeInLength >= range.location
+        {
+            return (NSRange(location: deletionEnd + changeInLength, length: -changeInLength), "")
+        }
+        return (range, text)
     }
 
     @objc private func performOutdentFromKeyCommand() {

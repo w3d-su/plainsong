@@ -468,6 +468,9 @@ replacement local to EditorKit.
 
 - **List continuation:** Enter inside `-`/`*`/`1.`/`- [ ]` list inserts next marker
   (renumbering ordered lists); Enter on an empty item removes the marker (exits list).
+  Both apply only with the caret at or after the end of the marker (and checkbox): before
+  or inside the marker, Enter is a plain newline, so no second marker lands in front of
+  the existing one.
   Tab / Shift-Tab indents/outdents list items, including every list item overlapped by
   a multi-line selection. An ordered marker has 1–9 digits (CommonMark §5.2); a longer
   number is paragraph text, which keeps the renumbering arithmetic far from `Int` overflow.
@@ -487,9 +490,24 @@ replacement local to EditorKit.
   A backtick typed at a bare caret straight after two backticks is not paired, so typing
   three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
-  cursor inside; language autocomplete fires after the opening fence. Inside an already
-  open fence of either marker (`~~~` included, any indentation) nothing is inserted:
-  the typed line is code or the closing fence.
+  cursor inside; so does Enter at the end of ``` ``` ``` followed by an info string without
+  a backtick (```` ```swift ````). Language autocomplete opens on the first info-string
+  character typed after the fence and narrows with each one, not on the bare fence, so
+  Enter right after ``` ``` ``` reaches this helper (⌃Space there still lists every
+  language). When no alternatives remain (e.g. `swift`), the list closes and the first
+  Enter closes a new fence. With the list open, Enter accepts the selected row. The first row keeps the
+  typed identifier, including its case. Use ↓ to choose another language, then Enter.
+  A second Enter closes a new fence. Language completion and Enter ignore one leading
+  document BOM before a fence. The BOM stays in the file and contributes no indentation.
+  A fence example inside a closed frontmatter block offers no language suggestions.
+  Inside an open block or on the opening line of an
+  existing closed block, Enter inserts an ordinary newline. A later unclosed block has
+  no effect. A fence-like line four or more columns deeper than the opener, such as
+  indented code below a new root-level fence, is that block's content and never its
+  closer. While the user is typing a new opener and its info string, the editor
+  distinguishes that opener from an existing one so it can preserve blocks below it,
+  including blocks whose opening and closing markers look identical. Backspacing
+  within the info string keeps the new opener active, even just before a newline.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
   image from clipboard saves it to `assets/` (configurable, relative to the file) and
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
@@ -556,7 +574,7 @@ Format Table advances the restored caret to the end of a scalar if the new paddi
 | Command | Shortcut | Behavior (toggle, selection-aware) |
 |---|---|---|
 | Bold | ⌘B | `**…**` |
-| Italic | ⌘I | `*…*` |
+| Italic | ⌘I | `*…*`; a `*` that is half of a `**` pair is bold, so Italic on `**word**` gives `***word***` and on `***word***` gives `**word**` |
 | Strikethrough | ⌃⌘X | `~~…~~` |
 | Inline code | (Format menu; ⌘E is Use Selection for Find) | `` `…` `` |
 | Use Selection for Find | ⌘E | set find pattern from selection; does not show bar |
@@ -604,20 +622,53 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Context | Trigger | Completions |
 |---|---|---|
 | Line start | typing `#`, `>`, `-` … | snippet list: headings, table skeleton, fenced block, task item, frontmatter block (only at file top) |
-| After ```` ``` ```` | fence info | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence |
+| After ```` ``` ```` | each info-string character (not the third `` ` ``) | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence |
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
 | Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
-| `.mdx` after `<` | `<` | component names found via regex-scan of `import` lines in the current file (Phase 1 scope) |
+| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, excluding type-only imports |
 
-Ranking: prefix match > fuzzy; recently used boosted. Max 50 items. Never block typing —
-compute async, cancel stale requests.
+Ranking preserves prefix over fuzzy matches, recent-item boosts, natural label order
+and source order for ties. When fence languages have alternatives, the typed
+identifier appears once at the top with its original case, ahead of recent matches.
+Accepting that row dismisses the request without editing or updating recent items.
+An unmatched identifier or a sole case-insensitive exact match closes the list.
+Compute asynchronously and show at most 50 rows including the typed identifier.
+A single non-whitespace character typed at the same caret refreshes a queued
+or running request or a visible list. Manual completion captures the view and
+selection before STTextView queues the lookup. A late callback cannot replace
+a newer edit's request. A dismissed list alone does not trigger a refresh.
+A native trigger belongs only to the replacement that passed preflight.
+An abandoned edit cannot trigger suggestions on a later change. Invalidate previous
+items as soon as an edit starts. Keep the window open for the new results and close
+it when none match or the current lookup is cancelled. A superseded lookup cannot
+close its successor's window. Cancel queued and running work and dismiss any
+remaining list when the selection leaves the request, composition starts, the
+source or binding changes (even with identical text), the user dismisses the
+list or the view is dismantled.
+Returning to the old caret cannot revive an item. Reuse the installed source
+snapshot while its revision and native buffer are synchronized. Only accept a
+suggestion for its originating text view, selection and current request outside
+marked text. Writer authorization still applies at insertion.
+
+Row labels keep their normal colors on the selected row: STTextView fills that row white in
+the light appearance and translucent in the dark one, so AppKit's emphasized (white) label
+style for a selected row would leave it looking empty.
 
 Workspace paths and sibling frontmatter keys are read once per installed workspace capture
 and current file (keys from a `---` block that closes within the first 32 KiB of up to 50
 siblings, no digest); a typing pause recomputes only heading anchors and MDX component
 names, and `completionWorkspace` republishes only when its value changes literally.
+The document scan skips closed leading frontmatter and fenced examples, including
+an opening fence after a leading BOM. It counts CRLF as one line break and offers
+no completions between its two units. ATX heading suggestions reserve earlier anchors in document
+order, including generated suffixes and literal titles such as `title-1`. For plain
+text, match the preview's contextual lowercase and whitespace rules and distinguish
+composed and decomposed spellings. Replace NUL with U+FFFD before lowercasing.
+The preview derives the final IDs from rendered
+heading text. Completion uses the source title, so inline markup can still change
+the rendered slug.
 
 ---
 

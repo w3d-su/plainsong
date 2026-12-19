@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import MarkdownCore
 import STTextView
 import UniformTypeIdentifiers
 
@@ -8,11 +9,14 @@ final class MarkdownSTTextView: STTextView {
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
+    private(set) var hasRequestedCompletion = false
+    var queuedCompletion: EditorCompletionRequest?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
     var replacePresentationSnapshot: EditorReplacePresentationSnapshot?
+    var typedFenceOpener = TypedFenceOpener()
     private var previousTextContentStorageDelegate: NSTextContentStorageDelegate?
     /// Source lines for scroll sync and line numbers, edited in place as the text changes.
     private(set) lazy var lineIndexCache = EditorLineIndexCache(textView: self)
@@ -67,6 +71,7 @@ final class MarkdownSTTextView: STTextView {
     override static func scrollableTextView(frame: NSRect = .zero) -> NSScrollView {
         let scrollView = EditorScrollView(frame: frame)
         let textView = MarkdownSTTextView()
+        textView.shouldDimissCompletionOnSelectionChange = false
         scrollView.clipsToBounds = true
         scrollView.wantsLayer = true
         scrollView.hasVerticalScroller = true
@@ -130,6 +135,23 @@ final class MarkdownSTTextView: STTextView {
         }
 
         super.keyDown(with: event)
+    }
+
+    override var isCompletionActive: Bool {
+        hasRequestedCompletion && super.isCompletionActive
+    }
+
+    override func complete(_ sender: Any?) {
+        queuedCompletion = (textDelegate as? MarkdownTextViewCoordinator)?.beginCompletionRequest(in: self)
+        hasRequestedCompletion = true
+        super.complete(sender)
+    }
+
+    override func cancelComplete(_ sender: Any?) {
+        queuedCompletion = nil
+        hasRequestedCompletion = false
+        (textDelegate as? MarkdownTextViewCoordinator)?.invalidateCompletionItems()
+        super.cancelComplete(sender)
     }
 
     /// Escape closes the find bar when nothing more local owns it.

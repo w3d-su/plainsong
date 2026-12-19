@@ -429,13 +429,15 @@ private extension EditorProgrammaticWriterActivationTests {
     }
 
     func assertCompletionIsRejected(in scenario: Scenario) {
+        scenario.second.textView.textSelection = NSRange(location: 7, length: 0)
+        let request = EditorCompletionRequest(in: scenario.second.textView)
+        scenario.second.coordinator.completionRequest = request
         let completion = MarkdownCompletionItem(completion: Completion(
             label: "Fresh",
             insertText: "Fresh",
             kind: .snippet,
             replacementRange: NSRange(location: 0, length: 7)
-        ))
-        scenario.second.textView.textSelection = NSRange(location: 7, length: 0)
+        ), request: request)
         scenario.second.coordinator.textView(
             scenario.second.textView,
             insertCompletionItem: completion

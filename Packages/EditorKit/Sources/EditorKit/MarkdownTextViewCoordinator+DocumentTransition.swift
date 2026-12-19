@@ -243,6 +243,7 @@ extension MarkdownTextViewCoordinator {
         if currentDocumentIdentity != candidate.documentIdentity
             || installedDocument.installedBindingID != candidate.documentBinding?.id
         {
+            cancelCompletionRequest(in: textView)
             invalidateDeferredReconciledSourcePresentation()
         }
         let (installation, bindingTransition) = installedDocument.install(candidate)
@@ -261,7 +262,8 @@ extension MarkdownTextViewCoordinator {
         return installation
     }
 
-    func revokeInstalledDocumentBinding() {
+    func revokeInstalledDocumentBinding(in textView: STTextView? = nil) {
+        cancelCompletionRequest(in: textView)
         cancelDeferredDocumentTransition()
         imageAssetInsertionGeneration &+= 1
         if hasPendingWriterLease {
