@@ -177,7 +177,13 @@ enum ExportHTMLOperationResult: Equatable {
 
 /// App-owned bookkeeping for Export as HTML…: the monotonic operation counter, the one
 /// active operation, and the seams hosted tests use instead of a real save panel.
-struct ExportHTMLOperationRegistry {
+@MainActor
+final class ExportHTMLOperationRegistry {
+    deinit {
+        activeTask?.cancel()
+        pdfWorker?.stop()
+    }
+
     var lastOperationID: UInt64 = 0
     var activeOperationID: UInt64?
     var contextStopReason: ExportHTMLStopReason?
@@ -194,6 +200,12 @@ struct ExportHTMLOperationRegistry {
     var panelWindowProvider: (@MainActor () -> NSWindow?)?
     /// The current operation's dedicated offscreen controller (diagnostics and tests only).
     weak var offscreenController: PreviewController?
+    /// Reference controllers for tests that inspect WebKit or inject faults.
+    var inspectPDFControllerInProcess = false
+    var inspectHTMLControllerInProcess = false
+    /// Both file commands return the PDF renderer's original WebKit timestamps.
+    var pdfRenderTimingObserver: (@MainActor (PreviewRenderTiming) -> Void)?
+    weak var pdfWorker: ExportPDFWorker?
     /// Test seam: replaces the `NSSavePanel` sheet. Return `nil` to cancel.
     var destinationChooser: (@MainActor (ExportHTMLDestinationRequest) async -> URL?)?
     /// Test seam: injects a typed writer outcome without touching a destination.

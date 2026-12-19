@@ -246,6 +246,7 @@ final class ExportPDFWideRunsEdgeAppTests: XCTestCase {
         )
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let destination = fixture.exportsDirectory.appendingPathComponent("mismatch.pdf")
+        fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
         fixture.appState.exportHTMLOperations.destinationChooser = { _ in
             fixture.appState.exportHTMLOperations.offscreenController?
                 .exportPDFPageJoiner = { pieces, scales in

@@ -50,6 +50,23 @@ final class ExportRenderLifecycleTests: XCTestCase {
         XCTAssertNil(controller.pdfPieceCapture.pending)
     }
 
+    func testDocumentCapturePreservesThePageTimeoutReason() async throws {
+        let controller = try support.makeController()
+        defer { controller.invalidate() }
+        controller.webView.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        let render = await controller.renderForExport(change("# Timeout"))
+        guard case .completed = render else { return XCTFail("Expected a completed render") }
+        controller.pdfPieceCapture.timeoutNanoseconds = 50_000_000
+        controller.pdfPieceCapture.capturer = { _, _ in }
+        do {
+            _ = try await controller.captureExportPDF()
+            XCTFail("A capture with no response must fail")
+        } catch {
+            XCTAssertEqual(error as? ExportPDFCaptureError, .captureFailed("timeout"))
+        }
+        XCTAssertNil(controller.pdfPieceCapture.pending)
+    }
+
     func testNewerRenderSupersedesAPendingExportRender() async throws {
         try await assertPendingRenderFails(reason: "render-superseded") { controller, _ in
             _ = controller.renderForTesting(self.change("# Newer\n"))

@@ -41,6 +41,7 @@ final class ExportPDFPieceCaptureTests: XCTestCase {
         await assertFailure(of: task) {
             XCTAssertEqual($0 as? ExportPDFCaptureError, .captureFailed("timeout"))
         }
+        XCTAssertNil(controller.pdfPieceCapture.pending)
         // A late WebKit answer after the timeout is ignored.
         completions.first?(.success(Data()))
     }
@@ -52,6 +53,7 @@ final class ExportPDFPieceCaptureTests: XCTestCase {
         task.cancel()
 
         await assertFailure(of: task) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertNil(controller.pdfPieceCapture.pending)
     }
 
     func testInvalidationWakesTheCapture() async {

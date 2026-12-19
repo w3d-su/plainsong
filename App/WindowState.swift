@@ -93,7 +93,7 @@ final class WindowState: ObservableObject {
     var completionWorkspaceBaseCache: CompletionWorkspaceBaseCache?
     var documentChangeCancellable: AnyCancellable?
     /// Export as HTML… operation bookkeeping (`AppState+ExportHTML.swift`).
-    var exportHTMLOperations = ExportHTMLOperationRegistry()
+    let exportHTMLOperations = ExportHTMLOperationRegistry()
 
     /// `replaceAuthority` is the registry's app-global generation (§3.2 `editorFindHost` row).
     init(

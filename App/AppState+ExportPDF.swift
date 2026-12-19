@@ -165,28 +165,71 @@ extension AppState {
         if error is CancellationError {
             return .stopped(.cancelled)
         }
+        if let reason = error as? ExportHTMLStopReason {
+            return .stopped(reason)
+        }
         if let captureError = error as? ExportPDFCaptureError {
             return .stopped(.captureFailed(captureError))
         }
-        return .stopped(.renderFailed(reason: "pdf-capture: \(error.localizedDescription)"))
+        return .stopped(.renderFailed(reason: "export-capture: \(error.localizedDescription)"))
     }
 
-    func writeExportPDF(
+    private func captureRenderedExport(
+        _ snapshot: ExportHTMLOperationSnapshot, controller: PreviewController?, kind: ExportArtifactKind
+    ) async throws -> ExportRenderArtifact {
+        if let controller {
+            // Hosted reference for DOM inspection and fault injection.
+            let export = try await renderStaticExportHTML(snapshot, controller: controller).get()
+            if kind == .html {
+                guard case let .ready(html, _, _) = export else {
+                    throw ExportHTMLStopReason.renderFailed(reason: "missing-export-result")
+                }
+                return ExportRenderArtifact(
+                    data: Data(html.utf8), omittedImageCount: export.omittedImageCount, shrunkPages: [], timing: nil
+                )
+            }
+            let capture = try await controller.captureExportPDF()
+            return ExportRenderArtifact(
+                data: capture.data, omittedImageCount: export.omittedImageCount,
+                shrunkPages: capture.shrunkPages, timing: nil
+            )
+        }
+
+        let worker = ExportPDFWorker()
+        exportHTMLOperations.pdfWorker = worker
+        // Subscribe synchronously before launch. Dirty documents don't publish
+        // objectWillChange on every edit, but every revision reaches this stream.
+        let changes = shownSession.textChanges(includeCurrent: false)
+        let version = snapshot.textChange.version
+        let revisionWatch = Task {
+            for await change in changes where change.version != version {
+                worker.stop(.documentChanged)
+                break
+            }
+        }
+        defer { revisionWatch.cancel() }
+        return try await worker.capture(
+            snapshot.textChange, workspaceRootURL: snapshot.workspaceRootURL,
+            theme: snapshot.theme.rawValue, lineBreaks: snapshot.lineBreaks, output: kind == .pdf ? .pdf : .html
+        )
+    }
+
+    func writeRenderedExport(
         _ snapshot: ExportHTMLOperationSnapshot,
-        controller: PreviewController,
+        controller: PreviewController?,
         destinationURL: URL,
-        disposition: ExportArtifactDisposition,
-        export: PreviewHTMLExportResult
+        kind: ExportArtifactKind,
+        disposition: ExportArtifactDisposition
     ) async -> ExportHTMLOperationResult {
-        let document: ExportPDFDocument
+        let document: ExportRenderArtifact
         do {
-            document = try await controller.captureExportPDF()
+            document = try await captureRenderedExport(snapshot, controller: controller, kind: kind)
         } catch {
             return exportPDFCaptureFailure(error, for: snapshot)
         }
-        if let pause = exportHTMLOperations.didPrepareArtifact {
-            await pause()
-        }
+        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
+        if let timing = document.timing { exportHTMLOperations.pdfRenderTimingObserver?(timing) }
+        await exportHTMLOperations.didPrepareArtifact?()
         if let stop = exportHTMLStopReason(for: snapshot) {
             return .stopped(stop)
         }
@@ -194,7 +237,7 @@ extension AppState {
             return .stopped(.captureFailed(.emptyDocument))
         }
         let request = ExportArtifactWriteRequest(
-            destinationURL: destinationURL, kind: .pdf, disposition: disposition, bytes: document.data
+            destinationURL: destinationURL, kind: kind, disposition: disposition, bytes: document.data
         )
         let outcome: ExportArtifactWriteOutcome = if let injected = exportHTMLOperations.injectedWriteOutcome {
             injected
@@ -204,7 +247,7 @@ extension AppState {
         if case let .committed(commit) = outcome {
             return .exported(
                 commit,
-                omittedImageCount: export.omittedImageCount,
+                omittedImageCount: document.omittedImageCount,
                 shrunkPages: document.shrunkPages
             )
         }

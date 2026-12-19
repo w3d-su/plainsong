@@ -97,6 +97,7 @@ final class ExportPDFContentAppTests: XCTestCase {
         writesSwatch: Bool = true
     ) async throws -> Capture {
         let fixture = try support.makeFixture(name: "content.md", text: Self.source)
+        fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         if writesSwatch {
             try Self.swatchPNG().write(to: fixture.root.appendingPathComponent("assets/swatch.png"))
@@ -121,7 +122,15 @@ final class ExportPDFContentAppTests: XCTestCase {
                 XCTFail("PDF export under \(theme) did not commit: \(results)")
                 throw CaptureFailed()
             }
-            let document = try XCTUnwrap(PDFDocument(data: Data(contentsOf: destination)))
+            let reference = try XCTUnwrap(PDFDocument(data: Data(contentsOf: destination)))
+            let isolated = fixture.exportsDirectory.appendingPathComponent("worker.pdf")
+            fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = false
+            fixture.appState.exportHTMLOperations.didPrepareArtifact = nil
+            fixture.appState.exportHTMLOperations.destinationChooser = { _ in isolated }
+            try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+            let document = try XCTUnwrap(PDFDocument(data: Data(contentsOf: isolated)))
+            XCTAssertEqual(document.pageCount, reference.pageCount)
+            XCTAssertEqual(document.string, reference.string)
             return Capture(snapshot: snapshot, document: document)
         case .print:
             fixture.appState.exportHTMLOperations.destinationChooser = { _ in
