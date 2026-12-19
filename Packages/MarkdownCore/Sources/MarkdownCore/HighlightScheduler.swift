@@ -7,7 +7,7 @@ public final class HighlightScheduler {
     public typealias Debounce = @Sendable () async -> Bool
 
     private let debounce: Debounce
-    private var isActive = true
+    public private(set) var isActive = true
     public private(set) var epoch: UInt64 = 0
     private var waiting: Task<Void, Never>?
     private var pending: (@MainActor () async -> Void)?

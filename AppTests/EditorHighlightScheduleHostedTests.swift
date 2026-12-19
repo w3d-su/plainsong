@@ -71,6 +71,7 @@ extension EditorFindHostedGateTests {
     }
 
     func makeHostedEditorWorkspace(source: String,
+                                   filename: String = "post.md",
                                    query: String? = nil,
                                    localEdit: String? = nil,
                                    assets: [String: Data] = [:],
@@ -78,7 +79,7 @@ extension EditorFindHostedGateTests {
                                    showsLineNumbers: Bool = true,
                                    windowWidth: CGFloat = 1000) async throws -> HostedReplaceWorkspace
     {
-        let fixture = try makeWorkspaceFixture(files: ["post.md": source])
+        let fixture = try makeWorkspaceFixture(files: [filename: source])
         for (name, data) in assets {
             try data.write(to: fixture.root.appendingPathComponent(name))
         }
@@ -94,7 +95,7 @@ extension EditorFindHostedGateTests {
         appState.preferences.setShowsLineNumbers(showsLineNumbers)
         appState.openExternalFile(fixture.root)
         try await waitUntil("workspace document opens") {
-            appState.shownSession.fileURL?.lastPathComponent == "post.md"
+            appState.shownSession.fileURL?.lastPathComponent == filename
         }
         let group = makeHostedWorkspaceGroup(fixture: fixture)
         let window = mountDesignatedKeyWorkspace(in: group, appState: appState, width: windowWidth)

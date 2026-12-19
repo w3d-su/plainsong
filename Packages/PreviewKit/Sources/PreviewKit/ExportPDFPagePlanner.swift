@@ -13,70 +13,6 @@ import Foundation
 /// blocks, between li/tr/blockquote/MDX-card children, and between the line boxes of
 /// paragraphs and pre blocks all fall out of that complement automatically; no container
 /// classification is needed.
-///
-/// Each page gets **its own width**: the maximum right edge of any content intersecting
-/// its vertical span, never narrower than the document's baseline content width (the
-/// measured `#preview-root` border edge). A page wider than `maximumSide` captures
-/// `widePageSlack` extra points of overscan — WebKit can paint the tail of a very long
-/// line past the measured right edge — capped at `contentWidth + widePageSlack`;
-/// narrower pages capture exactly their content width, so a page that fits is never
-/// shrunk by slack. A page is
-/// scaled in PDF space only when its capture width exceeds 14,400 pt, so one wide
-/// table or long line shrinks only the pages that contain it.
-///
-/// **Wide runs (E1, 2026-10-09; D4).** An extent whose right
-/// edge crosses the product's wide threshold — `maximumSide` for PDF,
-/// `baseline / printWideFraction` for Print — belongs to a *wide run*: the union of the
-/// wide extents' vertical spans, merged on overlap or touch, snapped outward to
-/// merged-unsplittable-interval edges (a boundary landing strictly inside an interval
-/// moves to that interval's edge, which is always a safe break). Runs merge only when
-/// the snapped ranges genuinely overlap; whitespace-separated runs stay separate and
-/// retain their own pages and widths. Their edges form span-free **gap windows**:
-/// Pages never cross a window's high edge, so prose and run content never share a page.
-/// Inside a run the same rules apply: per-page width from that page's own
-/// extents, greedy width growth, and the soft Print extension. Outside a run nothing
-/// changes; by construction those pages hold no wide extents, so they are never scaled.
-///
-/// Each page respects the hard budget and all gap-window limits. A span-free candidate
-/// grows through the next interval, while a leading gap too large for either adjacent
-/// page is skipped rather than emitted by itself. The **hard** budget is
-/// `maximumSide` — a flat 14,400 CSS pt whatever the page's width, because WebKit
-/// splits an over-tall capture off any planned break and can terminate on very tall
-/// full-size captures — lowered further when the page's own width would push its
-/// capture raster past `captureAreaBudget` (below the observed near-2³⁰ px² WebContent
-/// termination bound documented on the constant). `targetAspect` —
-/// `imageableHeight / imageableWidth` — adds a **soft** budget of `width × aspect` for
-/// Print. Gap ownership first assigns whitespace above when it fits the soft budget,
-/// otherwise below when the next interval fits its own hard budget, then tries a
-/// whitespace-only split, an earlier safe-break back-off, and finally the span-free skip
-/// fallback. `.pageScaleToFit` shrinks over-soft pages onto paper.
-/// An unbreakable interval taller than the hard budget for its own capture width,
-/// including `widePageSlack`, still
-/// fails truthfully, for both products: `oversizeAtomicBox` when it is taller than the
-/// 14,400 pt user space, `oversizeCaptureArea` when it only overflows the capture-area
-/// budget at its own capture width — wide runs merely over the area budget keep being
-/// split instead. Spans that
-/// merely touch — adjacent table rows, stacked line boxes — keep their shared edge as
-/// a valid break; only a genuine overlap (> 0.5 pt) merges spans into one unbreakable
-/// run.
-///
-/// Termination and invariants: run boundaries form a finite set, so `limit` is always
-/// the smallest mandatory break past `top + ε` or `contentHeight`; the inner
-/// fixed-point loop only ever increases `width` through the finite set {baseline} ∪
-/// {ceil(maxX) over extents} ∪ {contentWidth}, so it terminates after at most one
-/// growth step per width value; on exit `width == pageWidth(top, bottom)`, so the
-/// emitted page height is ≤ soft(width) ≤ 14,400, or — after a soft extension — ≤
-/// `hard(width)` or the plan throws. Every branch emits `bottom > top` (soft(width) > 0;
-/// the limit branch requires `limit > top + ε`; the safe-break branch requires
-/// `I.minY > top + ε`; the extension branch yields `I.maxY > target > top`), so the
-/// outer loop terminates. Pages are ordered and non-overlapping; every uncovered strip
-/// is span-free, and every page intersects a span except a painted end-tail page. Every
-/// page's width lies within
-/// [baseline, contentWidth + widePageSlack] and covers the right edge of every span it
-/// contains, so no content is clipped. With `paintedBottom`, pages cover [0, E], where
-/// E is the measured painted end clamped to the content height; the root's remaining
-/// padding is excluded. Without it, trailing span-free pages retain the safety-net
-/// behavior and `Plan.droppedTrailingBlankPages` reports them.
 public enum ExportPDFPagePlanner {
     public static let maximumSide: CGFloat = 14400
 
@@ -124,11 +60,6 @@ public enum ExportPDFPagePlanner {
         public var height: CGFloat {
             maxY - minY
         }
-    }
-
-    struct GapWindow: Equatable, Sendable {
-        let lo: CGFloat
-        let hi: CGFloat
     }
 
     /// The rightmost edge (`maxX`, right padding included) of content occupying one
@@ -200,64 +131,20 @@ public enum ExportPDFPagePlanner {
         paintedBottom: CGFloat? = nil,
         bottomInset: CGFloat = 0
     ) throws(ExportPDFCaptureError) -> Plan {
-        try buildPlan(PagePlanRequest(
-            contentSize: contentSize, baselineWidth: baselineWidth,
-            unsplittable: unsplittable, widthExtents: widthExtents,
-            targetAspect: targetAspect, paintedBottom: paintedBottom,
-            bottomInset: bottomInset
-        ))
+        guard contentSize.width.isFinite, contentSize.height.isFinite,
+              contentSize.width > 0, contentSize.height > 0
+        else { throw .emptyDocument }
+        let baseline = min(contentSize.width, max(baselineWidth.isFinite ? baselineWidth : 1, 1))
+        let layout = Layout(
+            baseline: baseline, contentWidth: contentSize.width,
+            aspect: targetAspect.flatMap { $0.isFinite && $0 > 0.01 ? $0 : nil },
+            spans: unsplittable, extents: widthExtents
+        )
+        return try layout.plan(height: contentSize.height, paintedBottom: paintedBottom, bottomInset: bottomInset)
     }
 
-    /// The width the page [top, bottom) needs: the baseline, raised to the widest right
-    /// edge of any extent intersecting that span and clamped to the content width.
-    /// `extents` is sorted by `minY`; the binary search bounds the scan to extents that
-    /// can reach into the page.
-    static func pageWidth(
-        top: CGFloat,
-        bottom: CGFloat,
-        baseline: CGFloat,
-        contentWidth: CGFloat,
-        extents: [WidthExtent],
-        epsilon: CGFloat
-    ) -> CGFloat {
-        var low = 0
-        var high = extents.count
-        while low < high {
-            let mid = (low + high) / 2
-            if extents[mid].minY < bottom - epsilon {
-                low = mid + 1
-            } else {
-                high = mid
-            }
-        }
-        var width = baseline
-        for extent in extents[..<low] where extent.maxY > top + epsilon {
-            width = max(width, ceil(extent.maxX))
-        }
-        return min(contentWidth, width)
-    }
-
-    /// The merged interval whose interior (`minY + ε`, `maxY − ε`) holds `y`, if any.
-    /// Intervals are sorted and disjoint, so only the last one starting before `y` can
-    /// contain it — O(log n) per page.
-    static func intervalStrictlyContaining(
-        _ y: CGFloat,
-        in intervals: [Span],
-        epsilon: CGFloat
-    ) -> Span? {
-        var low = 0
-        var high = intervals.count
-        while low < high {
-            let mid = (low + high) / 2
-            if intervals[mid].minY < y {
-                low = mid + 1
-            } else {
-                high = mid
-            }
-        }
-        guard low > 0 else { return nil }
-        let candidate = intervals[low - 1]
-        guard candidate.minY + epsilon < y, y < candidate.maxY - epsilon else { return nil }
-        return candidate
+    static func captureWidth(for width: CGFloat, contentWidth: CGFloat) -> CGFloat {
+        guard width > maximumSide else { return width }
+        return min(width + widePageSlack, contentWidth + widePageSlack)
     }
 }

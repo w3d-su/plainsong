@@ -11,6 +11,17 @@ enum ListEditing {
         // newline to the text view.
         guard selection.location >= line.range.location + item.prefixLength else { return nil }
 
+        // Inside fenced code the line is code, such as a `diff` block's `- old`: neither
+        // continue it nor strip a bare `- ` from it. Any indentation counts, as in the code
+        // fence helper, so fences nested in list items are recognized too.
+        guard MarkdownFenceScanner.openFence(
+            in: text,
+            before: line.range.location,
+            indentation: .anyWhitespace
+        ) == nil else {
+            return nil
+        }
+
         if item.isEmpty {
             return exitEmptyItem(item, line: line)
         }

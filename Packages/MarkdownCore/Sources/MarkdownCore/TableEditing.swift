@@ -7,14 +7,13 @@ enum TableEditing {
         let formatted = block.formattedText()
         guard formatted != block.storage.substring(with: block.range) else { return nil }
 
+        let formattedStorage = formatted as NSString
+        var caret = min(selection.location - block.range.location, formattedStorage.length)
+        if !formattedStorage.isScalarBoundary(at: caret) { caret += 1 }
         return MarkdownTextEditingSupport.replacement(
             range: block.range,
             string: formatted,
-            selection: NSRange(
-                location: min(selection.location,
-                              block.range.location + MarkdownTextEditingSupport.utf16Length(formatted)),
-                length: 0
-            )
+            selection: NSRange(location: block.range.location + caret, length: 0)
         )
     }
 
@@ -38,7 +37,15 @@ enum TableEditing {
         guard selection.length == 0,
               let block = TableBlock(containing: selection.location, in: text, for: .insertRow) else { return nil }
         let row = block.current.line
-        guard row.range != block.delimiter.range else { return nil }
+        guard row.range != block.delimiter.range,
+              // A table inside fenced code, such as a Markdown example, is code: Enter
+              // there is a plain newline.
+              MarkdownFenceScanner.openFence(
+                  in: text,
+                  before: row.range.location,
+                  indentation: .anyWhitespace
+              ) == nil
+        else { return nil }
 
         let inHeader = row.range.location < block.delimiter.range.location
         let insertion = inHeader ? block.delimiter.endLocation : selection.location
@@ -202,13 +209,7 @@ private struct TableBlock {
     }
 
     private func displayWidth(of string: String) -> Int {
-        string.unicodeScalars.reduce(0) { width, scalar in
-            if scalar.properties.isEmojiPresentation || scalar.value >= 0x1100 {
-                width + 2
-            } else {
-                width + 1
-            }
-        }
+        MonospaceDisplayWidth.cells(in: string)
     }
 
     private func separatorText(for alignment: MarkdownTableRowStructure.Alignment, width: Int) -> String {

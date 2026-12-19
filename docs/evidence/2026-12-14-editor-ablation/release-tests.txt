@@ -1,0 +1,40 @@
+main Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testAuthorizedDocumentPublicationInvariantsStayWithinFrameBudgetForOneMiBSource]' passed (0.044 seconds).
+WS3B PERF authorized publication 1 MiB no-op 0.034 ms, tail edit 0.115 ms, baseline 0.056 ms
+main Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedAppStateStaleIMEReplacementBoundariesPreserveExactUTF16]' passed (0.318 seconds).
+main Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedPublicEditorCurrentRevisionInputAndMarkedTextStayWithinFrameBudget]' passed (0.757 seconds).
+WS3B PERF hosted public 1 MiB ordinary 8.596 ms, pair 8.743 ms, marked max 8.098 ms
+main Test Case '-[PerformanceTests.PerformanceBudgetTests testTypingLatencyStaysUnderFrameBudget]' passed (0.131 seconds).
+M5 PERF typing markdown plain max 0.017 ms (200 iterations)
+M5 PERF typing markdown newline max 1.502 ms (200 iterations)
+M5 PERF typing markdown pair max 0.256 ms (50 iterations)
+M5 PERF typing mdx plain max 0.001 ms (200 iterations)
+M5 PERF typing mdx jsx trigger max 0.259 ms (50 iterations)
+main Test Case '-[PerformanceTests.PerformanceBudgetTests testVisibleRangeHighlightUpdateAfterEditStaysUnderBudgetForLargeMarkdownAndMDX]' passed (0.328 seconds).
+M5 PERF visible highlight markdown 1MB max 9.689 ms samples [9.565, 9.689, 9.395]
+M5 PERF visible highlight mdx 1MB max 13.603 ms samples [13.603, 12.759, 10.901]
+main Test Case '-[PerformanceTests.PerformanceBudgetTests testVisibleRangeHighlightUpdateAtTheEndOfLargeMarkdownStaysUnderBudget]' passed (3.281 seconds).
+M5 PERF visible highlight markdown 1MB end prose max 29.616 ms samples [29.616, 27.557, 27.053]
+M5 PERF visible highlight markdown 1MB end fenced code max 28.983 ms samples [26.944, 25.918, 28.983]
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testAuthorizedDocumentPublicationInvariantsStayWithinFrameBudgetForOneMiBSource]' passed (0.044 seconds).
+WS3B PERF authorized publication 1 MiB no-op 0.034 ms, tail edit 0.150 ms, baseline 0.140 ms
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedAppStateStaleIMEReplacementBoundariesPreserveExactUTF16]' passed (0.251 seconds).
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedPublicEditorCurrentRevisionInputAndMarkedTextStayWithinFrameBudget]' passed (0.796 seconds).
+WS3B PERF hosted public 1 MiB ordinary 7.133 ms, pair 6.066 ms, marked max 7.830 ms
+candidate Test Case '-[PerformanceTests.PerformanceBudgetTests testTypingLatencyStaysUnderFrameBudget]' passed (0.127 seconds).
+M5 PERF typing markdown plain max 0.016 ms (200 iterations)
+M5 PERF typing markdown newline max 1.158 ms (200 iterations)
+M5 PERF typing markdown pair max 0.355 ms (50 iterations)
+M5 PERF typing mdx plain max 0.001 ms (200 iterations)
+M5 PERF typing mdx jsx trigger max 0.258 ms (50 iterations)
+candidate Test Case '-[PerformanceTests.PerformanceBudgetTests testVisibleRangeHighlightUpdateAfterEditStaysUnderBudgetForLargeMarkdownAndMDX]' passed (0.303 seconds).
+M5 PERF visible highlight markdown 1MB max 9.603 ms samples [9.412, 9.603, 9.340]
+M5 PERF visible highlight mdx 1MB max 11.252 ms samples [11.223, 11.252, 11.146]
+candidate Test Case '-[PerformanceTests.PerformanceBudgetTests testVisibleRangeHighlightUpdateAtTheEndOfLargeMarkdownStaysUnderBudget]' passed (3.249 seconds).
+M5 PERF visible highlight markdown 1MB end prose max 29.291 ms samples [29.291, 26.246, 25.964]
+M5 PERF visible highlight markdown 1MB end fenced code max 27.371 ms samples [26.595, 27.371, 26.753]
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedTypingSchedulesOneHighlightForAnUnchangedViewport]' passed (0.333 seconds).
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedTypingSchedulesOneHighlightForAnUnchangedViewport]' passed (0.354 seconds).
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedTypingSchedulesOneHighlightForAnUnchangedViewport]' passed (0.333 seconds).
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedTypingSchedulesOneHighlightForAnUnchangedViewport]' passed (0.328 seconds).
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedTypingSchedulesOneHighlightForAnUnchangedViewport]' passed (0.339 seconds).
+candidate Test Case '-[PerformanceTests.AppBackedEditorPerformanceTests testHostedTypingSchedulesOneHighlightForAnUnchangedViewport]' passed (0.326 seconds).

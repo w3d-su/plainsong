@@ -3,6 +3,10 @@ import Foundation
 @main
 enum ReconciliationProbe {
     static func main() {
+        if CommandLine.arguments.contains("stress") {
+            ReconciliationStress.run()
+            return
+        }
         if CommandLine.arguments.contains("budget") {
             let prefix = String(repeating: "p", count: 1200)
             let suffix = String(repeating: "s", count: 1200)

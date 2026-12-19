@@ -59,6 +59,13 @@ final class SparkleUpdateClient: UpdateClient {
     /// updater, and `startUpdater` can still fail afterwards; this is not a scheduled check.
     private(set) static var constructedCount = 0
 
+    #if PLAINSONG_UPDATE_VALIDATION
+        private weak static var validationClient: SparkleUpdateClient?
+        static var validationCheckInProgress: Bool {
+            validationClient?.updater.sessionInProgress == true
+        }
+    #endif
+
     private let controller: SPUStandardUpdaterController
     private let channels: PlainsongUpdateChannelDelegate
     private let updater: SPUUpdater
@@ -120,6 +127,19 @@ final class SparkleUpdateClient: UpdateClient {
     /// does not ignore a second call, and each failure shows a modal alert.
     func startUpdater() {
         controller.startUpdater()
+        #if PLAINSONG_UPDATE_VALIDATION
+            if AppState.isRunningUnderXCTest,
+               let run = ProcessInfo.processInfo.environment["PLAINSONG_UPDATE_RUN"],
+               Bundle.main.bundleIdentifier == "app.plainsong.editor.updategate-\(run)",
+               let feed = URL(string: PlainsongUpdateChannelDelegate.feedURLString(in: .main)),
+               feed.scheme == "http", feed.host == "localhost", feed.path == "/\(run)/appcast.xml",
+               updater.automaticallyChecksForUpdates, !updater.automaticallyDownloadsUpdates
+            {
+                Self.validationClient = self
+                updater.httpHeaders = ["X-Plainsong-Host": String(ProcessInfo.processInfo.processIdentifier)]
+                updater.checkForUpdatesInBackground()
+            }
+        #endif
     }
 
     func checkForUpdates() {

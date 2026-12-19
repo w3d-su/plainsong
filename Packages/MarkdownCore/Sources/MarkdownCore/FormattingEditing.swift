@@ -159,6 +159,7 @@ enum FormattingEditing {
             return nil
         }
 
+        let marker = "> "
         let allQuoted = lines
             .allSatisfy { quotePrefixRange(in: $0.text) != nil || MarkdownTextEditingSupport.isBlank($0.text) }
         let transformed = MarkdownTextEditingSupport.joinedLineText(lines, in: text) { line in
@@ -174,16 +175,21 @@ enum FormattingEditing {
             if MarkdownTextEditingSupport.isBlank(line.text) {
                 return line.text
             }
-            return "> \(line.text)"
+            return marker + line.text
         }
 
         let original = MarkdownTextEditingSupport.substring(replacementRange, in: text)
         guard original != transformed else { return nil }
 
-        let delta = MarkdownTextEditingSupport.utf16Length(transformed) - replacementRange.length
-        let newSelection = selection.length == 0
-            ? shifted(selection, by: delta, afterOrAt: replacementRange.location)
-            : NSRange(location: replacementRange.location, length: MarkdownTextEditingSupport.utf16Length(transformed))
+        let newSelection: NSRange
+        if selection.length > 0 {
+            newSelection = NSRange(location: replacementRange.location, length: transformed.utf16.count)
+        } else if let prefix = quotePrefixRange(in: original) {
+            let range = NSRange(location: replacementRange.location + prefix.location, length: prefix.length)
+            newSelection = mapped(selection, replacing: range, withLength: 0)
+        } else {
+            newSelection = NSRange(location: selection.location + marker.utf16.count, length: 0)
+        }
         return MarkdownTextEditingSupport.replacement(
             range: replacementRange,
             string: transformed,
@@ -192,34 +198,51 @@ enum FormattingEditing {
     }
 
     private static func toggleCodeFence(in text: String, selection: NSRange) -> MarkdownEditResult? {
-        if selection.length > 0 {
-            let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-            if selection.length >= 8, selected.hasPrefix("```\n"), selected.hasSuffix("\n```") {
-                let innerRange = NSRange(location: selection.location + 4, length: selection.length - 8)
-                let inner = MarkdownTextEditingSupport.substring(innerRange, in: text)
-                return MarkdownTextEditingSupport.replacement(
-                    range: selection,
-                    string: inner,
-                    selection: NSRange(
-                        location: selection.location,
-                        length: MarkdownTextEditingSupport.utf16Length(inner)
-                    )
-                )
-            }
+        let firstLine = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
+        // The line's own terminator, so CRLF and CR documents never gain mixed endings.
+        let newline = MarkdownTextEditingSupport.insertedLineTerminator(on: firstLine, in: text)
+        let opening = "```" + newline
+        let closing = newline + "```"
+        let selected = MarkdownTextEditingSupport.substring(selection, in: text)
+        let openingLength = MarkdownTextEditingSupport.utf16Length(opening)
+        let closingLength = MarkdownTextEditingSupport.utf16Length(closing)
 
-            let replacement = "```\n\(selected)\n```"
+        if selection.length >= openingLength + closingLength, selected.hasPrefix(opening), selected.hasSuffix(closing) {
+            let innerRange = NSRange(
+                location: selection.location + openingLength,
+                length: selection.length - openingLength - closingLength
+            )
+            let inner = MarkdownTextEditingSupport.substring(innerRange, in: text)
             return MarkdownTextEditingSupport.replacement(
                 range: selection,
-                string: replacement,
-                selection: NSRange(location: selection.location + 4, length: selection.length)
+                string: inner,
+                selection: NSRange(location: selection.location, length: MarkdownTextEditingSupport.utf16Length(inner))
             )
         }
 
-        let replacement = "```\n\n```"
+        // A fence is only a fence on a line of its own. Text before the selection on its
+        // line stays on a line above the opening fence and text after it moves below the
+        // closing fence. Otherwise backticks after text open nothing, and backticks
+        // followed by text open a fence with that text as its info string that never
+        // closes, turning the rest of the document into code. A selection that ends with
+        // a line break, as a triple-click selection does, already ends its last line, so
+        // the closing fence starts the next one. That fence still gets a line break of its
+        // own, or a blank line after the selection would become its line break and the
+        // document's final line break would vanish.
+        let end = NSMaxRange(selection)
+        let endLine = MarkdownTextEditingSupport.line(containing: end, in: text)
+        // UTF-16, because `hasSuffix("\n")` compares characters and `\r\n` is one.
+        let endsWithLineBreak = selected.utf16.last == 10 || selected.utf16.last == 13
+        let before = selection.location > firstLine.range.location ? newline : ""
+        let after = endsWithLineBreak || end < endLine.endLocation ? newline : ""
+        let replacement = before + opening + selected + (endsWithLineBreak ? "```" : closing) + after
         return MarkdownTextEditingSupport.replacement(
             range: selection,
             string: replacement,
-            selection: NSRange(location: selection.location + 4, length: 0)
+            selection: NSRange(
+                location: selection.location + MarkdownTextEditingSupport.utf16Length(before) + openingLength,
+                length: selection.length
+            )
         )
     }
 
@@ -269,10 +292,5 @@ enum FormattingEditing {
         }
         let start = map(selection.location)
         return NSRange(location: start, length: max(0, map(NSMaxRange(selection)) - start))
-    }
-
-    private static func shifted(_ selection: NSRange, by delta: Int, afterOrAt location: Int) -> NSRange {
-        guard selection.location >= location else { return selection }
-        return NSRange(location: max(0, selection.location + delta), length: selection.length)
     }
 }

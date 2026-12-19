@@ -5,6 +5,31 @@ import XCTest
 
 @MainActor
 final class PreviewIntegrationTests: XCTestCase {
+    func testClickingNestedTaskChangesOnlyThatMarkerInMarkdownAndMDX() async throws {
+        for kind in [FileKind.markdown, .mdx] {
+            let prefix = "- [ ] 🌿\u{2028}- [ ] embedded\r\n\r\n"
+            let session = DocumentSession(text: prefix + "1. > - [ ] item [ ] later", fileKind: kind)
+            let appState = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+            let controller = PreviewController()
+            defer { controller.shutdownForTesting() }
+            controller.onCheckboxToggled = { line, checked, version, source in
+                XCTAssertEqual(line, 3)
+                appState.setTaskCheckbox(line: line, checked: checked, version: version, in: source)
+            }
+            try await waitUntil("preview bridge ready") { controller.isReady }
+            controller.render(session.currentTextChange, for: session)
+            let checkboxes = "document.querySelectorAll('input[data-task-checkbox]')"
+            try await waitUntil("two rendered tasks") {
+                try await controller.webView.evaluateJavaScriptReply("\(checkboxes).length") as? Int == 2
+            }
+            let originalVersion = session.version
+            _ = try await controller.webView.evaluateJavaScriptReply("\(checkboxes)[1].click()")
+            try await waitUntil("nested task written back") { session.version != originalVersion }
+            XCTAssertEqual(session.version, originalVersion + 1)
+            XCTAssertEqual(session.text, prefix + "1. > - [x] item [ ] later")
+        }
+    }
+
     func testPreviewControllerLoadsAppBundlePreviewAndRendersMarkdown() async throws {
         let controller = PreviewController()
 

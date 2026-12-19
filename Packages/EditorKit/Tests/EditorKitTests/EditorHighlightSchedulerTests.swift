@@ -3,6 +3,69 @@ import XCTest
 
 @MainActor
 final class EditorHighlightSchedulerTests: XCTestCase {
+    func testBindingObservationConsumesOnlyOnePendingLocalEdit() async throws {
+        let debounce = ManualGate()
+        let scheduler = EditorHighlightScheduler(debounce: { await debounce.wait() })
+        let recorder = ApplyRecorder()
+        let binding = EditorDocumentBindingID()
+        let source = String(repeating: "An ordinary paragraph.\n", count: 500)
+        scheduler.restart(revision: 1, localEdit: source, bindingID: binding) { recorder.applied.append($0) }
+        try await waitUntil { debounce.arrivals == 1 }
+        XCTAssertTrue(scheduler.consumeLocalEdit(source, bindingID: binding))
+        XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: binding))
+        debounce.releaseAll()
+        try await waitUntil { recorder.applied == [1] }
+    }
+
+    func testChangedSourceOrBindingCannotConsumeLocalEdit() {
+        let scheduler = EditorHighlightScheduler()
+        defer { scheduler.cancel() }
+        let binding = EditorDocumentBindingID()
+        let prefix = String(repeating: "paragraph\n", count: 500)
+        let source = prefix + "é"
+        scheduler.restart(revision: 1, localEdit: source, bindingID: binding) { _ in }
+        XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: EditorDocumentBindingID()))
+        scheduler.restart(revision: 2, localEdit: source, bindingID: binding) { _ in }
+        XCTAssertFalse(scheduler.consumeLocalEdit(prefix + "e\u{301}", bindingID: binding))
+        scheduler.restart(revision: 3, localEdit: source, bindingID: binding) { _ in }
+        XCTAssertFalse(scheduler.consumeLocalEdit(prefix + "è", bindingID: binding))
+        scheduler.restart(revision: 4, localEdit: source) { _ in }
+        XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: nil))
+    }
+
+    func testInactiveRestartCannotSuppressAnObservation() {
+        let scheduler = EditorHighlightScheduler()
+        let source = String(repeating: "paragraph\n", count: 500)
+        let binding = EditorDocumentBindingID()
+        scheduler.cancel()
+        scheduler.restart(revision: 1, localEdit: source, bindingID: binding) { _ in
+            XCTFail("Inactive scheduler applied a request")
+        }
+        XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: binding))
+        scheduler.activate()
+        scheduler.restart(revision: 2, localEdit: source, bindingID: binding) { _ in }
+        XCTAssertTrue(scheduler.consumeLocalEdit(source, bindingID: binding))
+        scheduler.cancel()
+    }
+
+    func testStartedSupersededOrCancelledHighlightsCannotSuppressNewObservations() async throws {
+        let scheduler = EditorHighlightScheduler(debounce: { true })
+        let recorder = ApplyRecorder()
+        let binding = EditorDocumentBindingID()
+        let source = String(repeating: "paragraph\n", count: 500)
+        scheduler.restart(revision: 1, localEdit: source, bindingID: binding) { revision in
+            XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: binding))
+            recorder.applied.append(revision)
+        }
+        try await waitUntil { recorder.applied == [1] }
+        scheduler.restart(revision: 2, localEdit: source, bindingID: binding) { _ in }
+        scheduler.restart(revision: 3) { _ in }
+        XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: binding))
+        scheduler.restart(revision: 4, localEdit: source, bindingID: binding) { _ in }
+        scheduler.cancel()
+        XCTAssertFalse(scheduler.consumeLocalEdit(source, bindingID: binding))
+    }
+
     func testRapidRestartsKeepOneInFlightAndApplyExactlyTheFinalRevision() async throws {
         let debounce = ManualGate()
         let scheduler = EditorHighlightScheduler(debounce: { await debounce.wait() })
