@@ -1,5 +1,9 @@
 # Isolate cold PDF rendering from the editor
 
+The [December 16 follow-up](2026-12-16-export-renderer-boundaries.md)
+extends the one-use renderer to HTML and updates the transfer, process
+lifetime and signing rules. This note describes the initial PDF change.
+
 ## Decision
 
 On macOS, File → Export as PDF starts a one-use renderer after the save sheet
