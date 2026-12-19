@@ -15,6 +15,25 @@ final class CompletionScalingTests: XCTestCase {
         XCTAssertEqual(MDXImportParser.componentNames(in: source), ["Tools", "Card", "Panels", "Tile"])
     }
 
+    func testCompactSingleLineImportsKeepOnlyValidComponentBindings() {
+        let source = """
+        import {Card}from 'ui'
+        import Box,{ Item as Tile }from"./from"
+        import * as Components from'./ui'
+        import { from as Source, $helper as Good$ } from "module"
+        import { Bad-Name } from 'invalid'
+        import { Good as Bad-Local } from 'invalid'
+        import { Bad-Export as Alias } from 'invalid'
+        import NotClosed from 'unfinished
+        import NoSeparatorfrom 'missing-token'
+        import{}from 'ignored'
+        import type { Hidden } from 'types'
+        """
+        let expected = ["Card", "Box", "Tile", "Components", "Source", "Good$"]
+        XCTAssertEqual(MDXImportParser.componentNames(in: source), expected)
+        XCTAssertEqual(CompletionDocument(text: source, fileKind: .mdx).componentNames, expected)
+    }
+
     func testImportLimitIncludesBlankLinesAndCountsCRLFOnce() {
         for newline in ["\n", "\r", "\r\n"] {
             let text = "\u{FEFF}import First from 'first'" + String(repeating: newline, count: 199)

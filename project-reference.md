@@ -627,7 +627,7 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Inside `![](` | `(` | image files in workspace |
 | `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
 | Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
-| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, excluding type-only imports |
+| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, including compact `{Card}from'ui'` clauses and excluding type-only imports and invalid local identifiers |
 
 Ranking preserves prefix over fuzzy matches, recent-item boosts, natural label order
 and source order for ties. When fence languages have alternatives, the typed
