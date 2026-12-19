@@ -586,14 +586,17 @@ Accepting that row dismisses the request without editing or updating recent item
 An unmatched identifier or a sole case-insensitive exact match closes the list.
 Compute asynchronously and show at most 50 rows including the typed identifier.
 A single non-whitespace character typed at the same caret refreshes a queued
-or running request or a visible list. A dismissed list alone does not trigger a
-refresh. A native trigger belongs only to the replacement that passed preflight.
+or running request or a visible list. Manual completion captures the view and
+selection before STTextView queues the lookup. A late callback cannot replace
+a newer edit's request. A dismissed list alone does not trigger a refresh.
+A native trigger belongs only to the replacement that passed preflight.
 An abandoned edit cannot trigger suggestions on a later change. Invalidate previous
 items as soon as an edit starts. Keep the window open for the new results and close
 it when none match or the current lookup is cancelled. A superseded lookup cannot
-close its successor's window. Cancel queued and running
-work when the selection leaves the request, composition starts, the source or
-binding changes, the user dismisses the list or the view is dismantled.
+close its successor's window. Cancel queued and running work and dismiss any
+remaining list when the selection leaves the request, composition starts, the
+source or binding changes (even with identical text), the user dismisses the
+list or the view is dismantled.
 Returning to the old caret cannot revive an item. Reuse the installed source
 snapshot while its revision and native buffer are synchronized. Only accept a
 suggestion for its originating text view, selection and current request outside
@@ -790,8 +793,11 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 
 For `checkboxToggled`, Swift counts lines the way the Markdown parser does. Only
 LF, CR and CRLF end a line. U+2028, U+2029, U+0085, vertical tab and form feed
-remain inside the line. A task inside a block quote (`> - [ ] task`) writes back
-like any other task.
+remain inside the line. On Mac and iOS, a task may follow several list and quote
+markers on one line (`1. > - [ ] task`). Only the task state changes. Text after
+the task, including more brackets, stays untouched. An initial BOM is ignored.
+An unchecked space or tab and a checked `x` or `X` keep their spelling until
+the state changes.
 
 ### 7.4 Build
 

@@ -94,6 +94,7 @@ extension MarkdownTextViewCoordinator {
             if let request = completionRequest, request.selection == selection,
                $0.count == 1, !$0.contains(where: \.isWhitespace), request.matches(textView),
                completionTriggerTask?.isCancelled == false || completionTask?.isCancelled == false ||
+               (textView as? MarkdownSTTextView)?.queuedCompletion === request ||
                textView.isCompletionActive { return true }
             return EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,

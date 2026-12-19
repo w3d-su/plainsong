@@ -41,9 +41,9 @@ extension EditorDocumentBindingLifecycleTests {
         XCTAssertEqual(coordinator.completionSource(in: fixture.textView), "local")
     }
 
-    private func makeLinkFixture() throws -> (Model, Fixture) {
+    private func makeLinkFixture(source: String = "[link]") throws -> (Model, Fixture) {
         let model = Model()
-        model.sourceA = "[link]"
+        model.sourceA = source
         let view = representable(
             text: Binding(get: { model.sourceA }, set: { model.sourceA = $0 }),
             identity: EditorDocumentIdentity(rawValue: "link"), bindingID: EditorDocumentBindingID(), model: model
@@ -100,6 +100,128 @@ extension EditorDocumentBindingLifecycleTests {
         XCTAssertNil(coordinator.completionRequest)
     }
 
+    func testManualCompletionEndsBeforeLookupOnCaretMovementEditsAndComposition() throws {
+        let (_, fixture) = try makeLinkFixture(source: "[link](p)")
+        let textView = fixture.textView
+        let coordinator = fixture.coordinator
+        defer {
+            MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: coordinator)
+            fixture.window.orderOut(nil)
+        }
+        textView.textSelection = NSRange(location: 8, length: 0)
+        func checkCancellation(_ change: () -> Void, line: UInt = #line) throws {
+            textView.complete(nil)
+            let queued = try XCTUnwrap(textView.queuedCompletion, line: line)
+            XCTAssertTrue(queued === coordinator.completionRequest, line: line)
+            XCTAssertFalse(textView.isCompletionActive, line: line)
+            change()
+            XCTAssertFalse(textView.hasRequestedCompletion, line: line)
+            XCTAssertNil(textView.queuedCompletion, line: line)
+            XCTAssertNil(coordinator.completionRequest, line: line)
+            XCTAssertNil(coordinator.completionTriggerTask, line: line)
+        }
+        try checkCancellation {
+            textView.textSelection = NSRange(location: 1, length: 0)
+            textView.textSelection = NSRange(location: 8, length: 0)
+        }
+        try checkCancellation { textView.deleteBackward(nil) }
+        XCTAssertEqual(textView.text, "[link]()")
+        try checkCancellation { textView.insertText(" ", replacementRange: .notFound) }
+        try checkCancellation {
+            coordinator.invalidateCompletionItems()
+            coordinator.assignWholeSource("[link](p)", to: textView)
+        }
+        try checkCancellation {
+            textView.setMarkedText("ㄅ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+        }
+        XCTAssertTrue(textView.hasMarkedText())
+        textView.unmarkText()
+    }
+
+    func testManualCompletionRefreshesBeforeTheDelegateRuns() async throws {
+        let (model, fixture) = try makeLinkFixture(source: "[link]()")
+        let textView = fixture.textView
+        let coordinator = fixture.coordinator
+        defer {
+            MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: coordinator)
+            fixture.window.orderOut(nil)
+        }
+        fixture.scrollView.layoutSubtreeIfNeeded()
+        fixture.window.displayIfNeeded()
+        textView.textSelection = NSRange(location: 7, length: 0)
+        textView.complete(nil)
+        XCTAssertFalse(textView.isCompletionActive)
+        textView.insertText("p", replacementRange: .notFound)
+        let trigger = try XCTUnwrap(coordinator.completionTriggerTask)
+        XCTAssertEqual(model.sourceA, "[link](p)")
+        await trigger.value
+        XCTAssertFalse(trigger.isCancelled)
+        try await waitForCompletion { textView.isCompletionActive }
+        let list = try visibleCompletionList(in: fixture)
+        let item = try XCTUnwrap(list.items.first as? MarkdownCompletionItem)
+        XCTAssertEqual(item.completion.replacementRange, NSRange(location: 7, length: 1))
+        XCTAssertTrue(item.request === coordinator.completionRequest)
+    }
+
+    func testTypingDuringManualSupersessionRefreshesTheVisibleList() async throws {
+        let (model, fixture) = try makeLinkFixture()
+        let textView = fixture.textView
+        let coordinator = fixture.coordinator
+        defer {
+            MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: coordinator)
+            fixture.window.orderOut(nil)
+        }
+        let popup = try await typeLinkOpener(in: fixture, model: model)
+        let list = try XCTUnwrap(popup.contentViewController as? STCompletionViewController)
+        let stale = try XCTUnwrap(list.items.first)
+        let running = Task { @MainActor in [Completion]() }
+        coordinator.completionTask = running
+        textView.complete(nil)
+        XCTAssertTrue(running.isCancelled)
+        textView.insertText("p", replacementRange: .notFound)
+        XCTAssertTrue(popup.isVisible)
+        coordinator.textView(textView, insertCompletionItem: stale)
+        XCTAssertEqual(model.sourceA, "[link](p)")
+        let trigger = try XCTUnwrap(coordinator.completionTriggerTask)
+        await trigger.value
+        XCTAssertFalse(trigger.isCancelled)
+        try await waitForCompletion {
+            (list.items.first as? MarkdownCompletionItem)?.completion.replacementRange == NSRange(
+                location: 7,
+                length: 1
+            )
+        }
+        XCTAssertTrue(popup.isVisible)
+    }
+
+    func testUnownedPopupClosesOnEqualSourceRebindingAndDismantle() async throws {
+        for rebind in [true, false] {
+            let (model, fixture) = try makeLinkFixture()
+            let coordinator = fixture.coordinator
+            defer {
+                if fixture.textView.textDelegate != nil {
+                    MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: coordinator)
+                }
+                fixture.window.orderOut(nil)
+            }
+            let popup = try await typeLinkOpener(in: fixture, model: model)
+            coordinator.invalidateCompletionItems()
+            XCTAssertTrue(popup.isVisible)
+            if rebind {
+                let next = representable(
+                    text: .constant(model.sourceA), identity: EditorDocumentIdentity(rawValue: "next"),
+                    bindingID: EditorDocumentBindingID(), model: model
+                )
+                next.updateRepresentedTextView(fixture.scrollView, coordinator: coordinator)
+                XCTAssertEqual(coordinator.currentDocumentIdentity, EditorDocumentIdentity(rawValue: "next"))
+            } else {
+                MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: coordinator)
+            }
+            XCTAssertFalse(popup.isVisible, "rebind = \(rebind)")
+            XCTAssertNil(popup.parent)
+        }
+    }
+
     func testCancellingCurrentQueryClosesTheVisiblePopupAndAllowsReopening() async throws {
         let (model, fixture) = try makeLinkFixture()
         let textView = fixture.textView
@@ -109,32 +231,32 @@ extension EditorDocumentBindingLifecycleTests {
             fixture.window.orderOut(nil)
         }
         let popup = try await typeLinkOpener(in: fixture, model: model)
-        coordinator.updateCompletionWorkspace(CompletionWorkspace(
-            markdownFilePaths: (0 ..< 10000).map { "post-\($0).md" }
-        ))
-        let cancellation = Task { @MainActor in
-            try XCTUnwrap(coordinator.completionTask).cancel()
-        }
-        let items = await coordinator.textView(
-            textView, completionItemsAtLocation: CompletionSupportTests.textLocation(in: textView)
-        )
-        try await cancellation.value
+        let list = try XCTUnwrap(popup.contentViewController as? STCompletionViewController)
+        let row = try XCTUnwrap(list.items.first as? MarkdownCompletionItem)
+        let request = coordinator.beginCompletionRequest(in: textView)
+        let query = Task { @MainActor in [row.completion] }
+        query.cancel()
+        let items = await coordinator.resolveCompletionItems(query, for: request)
         XCTAssertNil(items)
+        XCTAssertNil(coordinator.completionTask)
         XCTAssertNil(coordinator.completionRequest)
         XCTAssertFalse(popup.isVisible)
         coordinator.updateCompletionWorkspace(CompletionWorkspace(markdownFilePaths: ["post.md"]))
         textView.complete(nil)
         try await waitForCompletion { textView.isCompletionActive }
+        let reopened = try visibleCompletionList(in: fixture)
         let previous = try XCTUnwrap(coordinator.completionRequest)
         let superseded = Task { @MainActor in [Completion]() }
         coordinator.completionTask = superseded
         textView.complete(nil)
         XCTAssertTrue(superseded.isCancelled)
         XCTAssertTrue(textView.isCompletionActive)
+        let replacement = try XCTUnwrap(coordinator.completionRequest)
+        XCTAssertFalse(replacement === previous)
         try await waitForCompletion {
-            coordinator.completionRequest != nil && coordinator.completionRequest !== previous
-                && coordinator.completionTask == nil
+            (reopened.items.first as? MarkdownCompletionItem)?.request === replacement
         }
+        XCTAssertNil(coordinator.completionTask)
         coordinator.invalidateCompletionItems()
         XCTAssertTrue(textView.isCompletionActive)
         textView.textSelection = NSRange(location: 1, length: 0)
@@ -170,6 +292,12 @@ extension EditorDocumentBindingLifecycleTests {
         MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: coordinator)
         XCTAssertTrue(dismantled.isCancelled)
         XCTAssertNil(coordinator.completionRequest)
+    }
+
+    private func visibleCompletionList(in fixture: Fixture) throws -> STCompletionViewController {
+        try XCTUnwrap(fixture.window.childWindows?.compactMap {
+            $0.isVisible ? $0.contentViewController as? STCompletionViewController : nil
+        }.first)
     }
 
     private func waitForCompletion(_ condition: () -> Bool) async throws {

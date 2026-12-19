@@ -43,6 +43,18 @@ final class MarkdownFenceScannerOpeningFenceTests: XCTestCase {
             XCTAssertTrue(MarkdownFenceScanner.canStartFence(in: "```", lineStart: 0, indentation: indentation))
         }
     }
+
+    func testFenceCompletionAtZeroSkipsOnlyClosedFrontmatter() {
+        for indentation in [MarkdownFenceScanner.Indentation.commonMark, .anyWhitespace] {
+            for source in ["---\n---\n", "\u{FEFF}+++\r\ntitle = '🌿'\r\n+++\r\n"] {
+                XCTAssertFalse(MarkdownFenceScanner.canStartFence(in: source, lineStart: 0, indentation: indentation))
+                XCTAssertTrue(MarkdownFenceScanner.canStartFence(
+                    in: source + "```", lineStart: source.utf16.count, indentation: indentation
+                ))
+            }
+            XCTAssertTrue(MarkdownFenceScanner.canStartFence(in: "---\nopen", lineStart: 0, indentation: indentation))
+        }
+    }
 }
 
 extension MarkdownFenceScannerOpeningFenceTests {

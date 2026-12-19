@@ -9,7 +9,8 @@ final class MarkdownSTTextView: STTextView {
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
-    private var hasRequestedCompletion = false
+    private(set) var hasRequestedCompletion = false
+    var queuedCompletion: EditorCompletionRequest?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
@@ -141,14 +142,13 @@ final class MarkdownSTTextView: STTextView {
     }
 
     override func complete(_ sender: Any?) {
-        if let coordinator = textDelegate as? MarkdownTextViewCoordinator, coordinator.completionTask != nil {
-            coordinator.invalidateCompletionItems()
-        }
+        queuedCompletion = (textDelegate as? MarkdownTextViewCoordinator)?.beginCompletionRequest(in: self)
         hasRequestedCompletion = true
         super.complete(sender)
     }
 
     override func cancelComplete(_ sender: Any?) {
+        queuedCompletion = nil
         hasRequestedCompletion = false
         (textDelegate as? MarkdownTextViewCoordinator)?.invalidateCompletionItems()
         super.cancelComplete(sender)

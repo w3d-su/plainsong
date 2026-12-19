@@ -48,7 +48,7 @@ extension MarkdownTextViewCoordinator {
     /// schedules one.
     @discardableResult
     func assignWholeSource(_ source: String, to textView: STTextView) -> NSRange {
-        cancelCompletionRequest()
+        cancelCompletionRequest(in: textView)
         let selection = textView.selectedRange()
         isUpdating = true
         textView.text = source

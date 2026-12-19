@@ -66,9 +66,9 @@ extension AppState {
         guard session === shownSession, version == session.version else { return }
         var updatedText = session.text
         guard let checkboxRange = MarkdownEditing.previewCheckboxStateRange(in: updatedText, line: line) else { return }
-        let desiredState = checked ? "x" : " "
-        guard updatedText[checkboxRange] != desiredState else { return }
-        updatedText.replaceSubrange(checkboxRange, with: desiredState)
+        let current = updatedText[checkboxRange] == "x" || updatedText[checkboxRange] == "X"
+        guard current != checked else { return }
+        updatedText.replaceSubrange(checkboxRange, with: checked ? "x" : " ")
         replaceDocumentText(updatedText)
     }
 

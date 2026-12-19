@@ -5,20 +5,52 @@ public extension MarkdownEditing {
     /// CR and CRLF end a line for the parser, unlike NSString's lineRange(for:).
     static func previewCheckboxStateRange(in text: String, line: Int) -> Range<String.Index>? {
         guard line > 0 else { return nil }
-        func isLineEnding(_ character: Character) -> Bool {
-            character == "\n" || character == "\r" || character == "\r\n"
-        }
         var start = text.startIndex
         for _ in 1 ..< line {
-            guard let newline = text[start...].firstIndex(where: isLineEnding) else { return nil }
+            guard let newline = text.utf8[start...].firstIndex(where: { $0 == 10 || $0 == 13 }) else { return nil }
             start = text.index(after: newline)
         }
-        let end = text[start...].firstIndex(where: isLineEnding) ?? text.endIndex
-        let pattern = #"\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[([ xX])\]"#
-        guard let expression = try? NSRegularExpression(pattern: pattern),
-              let match = expression.firstMatch(in: text, options: .anchored, range: NSRange(start ..< end, in: text))
-        else { return nil }
-        return Range(match.range(at: 1), in: text)
+        var remaining = text[start...]
+        if line == 1, remaining.first == "\u{FEFF}" { remaining.removeFirst() }
+        while !remaining.isEmpty {
+            remaining = remaining.drop(while: isTaskSpace)
+            if remaining.first == ">" {
+                remaining.removeFirst()
+                continue
+            }
+            guard consumeListMarker(&remaining) else { return nil }
+            remaining = remaining.drop(while: isTaskSpace)
+            if remaining.first == "[" { return taskMarker(in: remaining.dropFirst()) }
+        }
+        return nil
+    }
+
+    private static func taskMarker(in suffix: Substring) -> Range<String.Index>? {
+        guard let state = suffix.first, isTaskSpace(state) || state == "x" || state == "X" else { return nil }
+        let closing = suffix.index(after: suffix.startIndex)
+        guard closing < suffix.endIndex, suffix[closing] == "]" else { return nil }
+        switch suffix[suffix.index(after: closing)...].first {
+        case nil, " ", "\t", "\n", "\r", "\r\n": return suffix.startIndex ..< closing
+        default: return nil
+        }
+    }
+
+    private static func isTaskSpace(_ character: Character) -> Bool {
+        character == " " || character == "\t"
+    }
+
+    private static func consumeListMarker(_ remaining: inout Substring) -> Bool {
+        switch remaining.first {
+        case "-", "*", "+":
+            remaining.removeFirst()
+        default:
+            let digits = remaining.prefix(10).prefix { $0.isASCII && $0.isNumber }
+            guard (1 ... 9).contains(digits.count) else { return false }
+            remaining = remaining[digits.endIndex...]
+            guard remaining.first == "." || remaining.first == ")" else { return false }
+            remaining.removeFirst()
+        }
+        return remaining.first.map(isTaskSpace) == true
     }
 }
 
