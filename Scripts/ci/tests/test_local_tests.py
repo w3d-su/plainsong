@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -284,17 +285,59 @@ class ExecutionTests(unittest.TestCase):
         saves = [{PACKAGE_TEST: 1}, {PACKAGE_TEST: 1, PREVIEW_TEST: 1},
                  {PACKAGE_TEST: 1, PREVIEW_TEST: 1, SOURCE: 1}]
         states = [saves[0], saves[1], saves[1], saves[2], saves[2], saves[2]]
+        turns = []
+        enqueue = runner.queue_native_lock
+
+        def reserve():
+            turns.append(enqueue())
+            return turns[-1]
+
         with tempfile.TemporaryDirectory() as directory, patch.object(runner, "LOCK", Path(directory) / "lock"), \
-                patch.object(runner, "execute") as execute, patch.object(runner.time, "sleep"):
+                patch.object(runner, "execute") as execute, patch.object(runner.time, "sleep"), \
+                patch.object(runner, "wait"), patch.object(runner, "queue_native_lock", reserve):
             def snapshots():
                 with runner.native_lock():
                     yield from states[:-1]
                     self.assertEqual([call.args[0].directory for call in execute.call_args_list], ["preview-src"])
+                    self.assertEqual(len(turns), 1)
+                turns[0].result(timeout=5)
                 yield states[-1]
 
             with patch.object(runner, "snapshot", side_effect=snapshots()), self.assertRaises(StopIteration):
                 runner.watch_edits(set(), set())
             self.assertEqual([call.args[0] for call in execute.call_args_list], planner.plan([PREVIEW_TEST, SOURCE]))
+
+    def test_one_blocking_request_holds_the_turn_until_the_batch_exits(self):
+        flock = runner.fcntl.flock
+        registered = Event()
+
+        def observe(stream, flags):
+            if flags == runner.fcntl.LOCK_EX:
+                registered.set()
+            flock(stream, flags)
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(runner, "LOCK", Path(directory) / "lock"), \
+                patch.object(runner.fcntl, "flock", side_effect=observe):
+            with runner.native_lock():
+                turn = runner.queue_native_lock()
+                self.assertTrue(registered.wait(5))
+                self.assertFalse(turn.done())
+            turn.result(timeout=5)
+            with runner.LOCK.open("a") as other:
+                flags = runner.fcntl.LOCK_EX | runner.fcntl.LOCK_NB
+                with self.assertRaises(BlockingIOError):
+                    flock(other, flags)
+                with patch.object(runner, "execute", side_effect=OSError("build failed")):
+                    self.assertFalse(runner.run_steps(planner.plan([SOURCE]), turn=turn))
+                flock(other, flags)
+
+    def test_queued_lock_error_does_not_run_native_steps(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(runner, "LOCK", Path(directory)), \
+                patch.object(runner, "execute") as execute:
+            turn = runner.queue_native_lock()
+            self.assertIsInstance(turn.exception(timeout=5), OSError)
+            self.assertFalse(runner.run_steps(planner.plan([SOURCE]), turn=turn))
+            execute.assert_not_called()
 
     def test_manual_changes_do_not_hide_automatic_steps_in_same_batch(self):
         edits = {HOSTED_TEST, PREVIEW_TEST, "project.yml", "PlainsongUITests/EditorFindAcceptanceTests.swift"}

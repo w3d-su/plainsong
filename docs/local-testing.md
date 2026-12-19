@@ -61,9 +61,10 @@ Other edits in the same batch still trigger their local checks. Hosted unit
 tests can launch the app. A package or preview test avoids launching it.
 
 Native Mac steps share `/private/tmp/plainsong-xcodebuild-test.lock`. When the
-lock is busy the watcher keeps collecting saves and runs preview checks. Once
-the lock becomes available, it runs the combined native selection, including
-edits made while waiting. The wait appears separately from execution time.
+lock is busy the watcher joins the system's lock queue once, keeps collecting
+saves and runs preview checks. When the lock becomes available it runs the
+combined native selection, including edits made while waiting. Ctrl-C also
+works while queued. The wait appears separately from execution time.
 Do not wrap these targets in another invocation of the same lock. The iOS
 entry points acquire it themselves.
 
@@ -78,8 +79,10 @@ performance. Follow [§17](../project-reference.md#17-collaboration-rules-for-ll
 including `make test` and `make format`. Keep the preview bundle, acceptance
 manifest, iOS checks and Release measurements up to date when relevant.
 
-For a full run on a quiet Mac, `make test TEST_PACKAGES_JOBS=3` overlaps the
-three package test lanes. The builds and sandbox probes stay serialized. Leave
-the default at one lane when evaluating timing failures. [Cold and warm
-measurements](perf/2026-12-04-ci-package-builds.md) explain why a shared workspace
-can help a fresh checkout and cost more on an incremental build.
+On a quiet Mac, `make test-packages TEST_PACKAGES_JOBS=3` rebuilds the six
+packages and runs their tests in three lanes. Use `make test TEST_PACKAGES_JOBS=3`
+to include hosted and preview tests too. The builds and sandbox probes stay
+serialized. Leave the default at one lane when evaluating timing failures.
+[Cold and warm measurements](perf/2026-12-04-ci-package-builds.md) explain why
+a shared workspace can help a fresh checkout and cost more on an incremental
+build.

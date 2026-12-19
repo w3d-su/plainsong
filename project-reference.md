@@ -1250,6 +1250,8 @@ make format           # swiftformat . && swiftlint --fix
 - The [local edit loop](docs/local-testing.md) selects the owning suite for source
   edits and can focus individual XCTest classes or Vitest files. `TEST_FILE`
   overrides the diff. `TEST_BASE` adds branch commits since the merge base.
+  While waiting for the shared Mac test lock, the watcher keeps collecting
+  native edits in one queue and can still run preview checks.
   These checks provide early feedback. Keep the complete `make test` run in §17.
   Full Mac runs, XCUITest and simulator runs require a manual invocation.
 - CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux

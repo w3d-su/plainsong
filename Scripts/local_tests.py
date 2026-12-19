@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run focused checks for local edits. Use make test for the complete Mac suite."""
 import argparse
-from contextlib import contextmanager, nullcontext
+from concurrent.futures import Future, wait
+from contextlib import contextmanager, ExitStack, nullcontext
 import fcntl
 from itertools import groupby
 import json
@@ -11,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import time
 
 from local_test_plan import ROOT, committed_changes, plan, working_changes
@@ -21,20 +23,36 @@ PASSED = re.compile(r"Test Case '-\[(\w+)\.(\w+) [^\]]+\]' passed\b")
 
 
 @contextmanager
-def native_lock(*, wait=True):
-    # Same advisory lock as macOS lockf -k. Never hold it while watching for edits.
+def native_lock(*, watching=False):
+    # Same advisory lock as macOS lockf -k.
     with LOCK.open("a") as stream:
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            if not wait:
-                yield False
-                return
-            print(f"Waiting for {LOCK} …", flush=True)
+            note = " Still watching for saves." if watching else ""
+            print(f"Waiting for {LOCK} …{note}", flush=True)
             start = time.monotonic()
             fcntl.flock(stream, fcntl.LOCK_EX)
             print(f"Waited {time.monotonic() - start:.2f}s for native tests.", flush=True)
-        yield True
+        yield
+
+
+def queue_native_lock():
+    # A nonblocking poll can keep losing to later lockf callers. Join the
+    # kernel's wait queue once while the foreground keeps handling saves.
+    turn = Future()
+
+    def acquire():
+        try:
+            with ExitStack() as stack:
+                stack.enter_context(native_lock(watching=True))
+                turn.set_result(stack.pop_all())  # Foreground releases it after the batch.
+        except Exception as error:
+            turn.set_exception(error)
+
+    # Ctrl-C must be able to exit even when another worktree holds the lock.
+    Thread(target=acquire, daemon=True).start()
+    return turn
 
 
 def check_xctests(step, cwd):
@@ -108,15 +126,14 @@ def run(paths, *, dry_run=False, watch_queue=None):
     return run_steps(steps, queued=bool(watch_queue))
 
 
-def run_steps(steps, *, wait=True, waiting_since=None, queued=False):
+def run_steps(steps, *, turn=None, queued=False):
     try:
         # Keep each build and its test binary together under one acquisition.
         for native, group in groupby(steps, key=lambda step: step.native):
-            with (native_lock(wait=wait) if native else nullcontext(True)) as acquired:
-                if not acquired:
-                    return None
-                if waiting_since is not None:
-                    print(f"Waited {time.monotonic() - waiting_since:.2f}s for native tests.", flush=True)
+            lock = nullcontext()
+            if native:
+                lock = turn.result() if turn else native_lock()
+            with lock:
                 for step in group:
                     run_timed(step)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
@@ -156,39 +173,38 @@ def watch_edits(initial, focus):
     pending = focus or (set(previous) | initial)
     failed = set()
     queued = set()
-    queued_steps = []
-    waiting_since = None
+    turn = None
     while True:
         if pending:
             # Keep the pre-run snapshot so edits during a long build queue another pass.
             # A failed step may have stopped the batch before other suites ran.
             batch = focus or (pending | failed)
             failed = set() if run(batch, watch_queue=queued) else batch
-            # Replan on each save. An implementation edit can widen a queued
-            # class filter, and several edits can share one incremental build.
-            queued_steps = [step for step in plan(queued, watching=True) if step.native and not step.manual]
+            if queued and turn is None:
+                turn = queue_native_lock()
             pending = set()
-        if queued_steps:
-            completed = run_steps(queued_steps, wait=False, waiting_since=waiting_since)
-            if completed is None:
-                if waiting_since is None:
-                    waiting_since = time.monotonic()
-                    print(f"Waiting for {LOCK} … Still watching for saves.", flush=True)
-            else:
-                if not completed:
-                    failed.update(queued)
-                queued.clear()
-                queued_steps = []
-                waiting_since = None
+        if turn and turn.done():
+            # Include edits made while waiting. A new implementation edit can
+            # widen a queued class filter, sharing one incremental build.
+            steps = [step for step in plan(queued, watching=True) if step.native and not step.manual]
+            if not run_steps(steps, turn=turn):
+                failed.update(queued)
+            queued.clear()
+            turn = None
         while True:
-            time.sleep(0.35 if pending else 1)
+            delay = 0.35 if pending else 1
+            if turn:
+                wait([turn], timeout=delay)
+            else:
+                time.sleep(delay)
             current = snapshot()
-            if current == previous:
-                if pending or queued_steps:
-                    break
-                continue
-            pending.update(name for name, _ in previous.items() ^ current.items())
-            previous = current
+            if current != previous:
+                pending.update(name for name, _ in previous.items() ^ current.items())
+                previous = current
+            elif pending:
+                break
+            if turn and turn.done():
+                break
 
 
 def main():

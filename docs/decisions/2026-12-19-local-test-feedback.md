@@ -10,6 +10,10 @@ suite. An explicit test file can keep feedback focused while that
 implementation changes. The watcher combines rapid saves, retains edits made
 during a run, and leaves full, UI and simulator checks for manual execution.
 It keeps the build and its test invocation together under the Mac test lock.
+When another worktree holds that lock, polling can repeatedly lose to newer
+requests. One blocking request waits in a worker thread while the foreground
+handles saves and preview tests. The foreground combines pending native edits
+when the lock becomes available and releases it after the batch.
 
 ## Measurements on December 19, 2026
 
@@ -32,6 +36,21 @@ corresponding cases in both full runs. The first MarkdownCore build took
 `make test-preview` and `make test-changed TEST_FILE=preview-src/test/glass-themes.test.ts`
 in the order ABBAAB. These savings come from running fewer cases during
 development. They do not estimate a speedup for `make test`.
+
+## Running the same six packages
+
+With the same prebuilt test products, `make run-package-tests` took 235.88 s
+with one lane and 154.03 s with three lanes (medians). That saved 81.85 s
+or 34.7% in the package test stage. The four runs set
+`TEST_PACKAGES_JOBS` to 1, 3, 3 and 1 in that order and took 240.559, 154.150,
+153.904 and 231.198 s. All four recorded the same 2,076 XCTest names and
+outcomes (2,065 passed, 11 skipped). Tooling and both sandbox probes passed
+each time. Machine load varied, and these times exclude the builds, hosted
+tests and preview suite.
+
+After an edit, use `make test-packages TEST_PACKAGES_JOBS=3` on a quiet Mac
+to rebuild before running the tests. Leave the default of one lane in place
+when investigating timing failures.
 
 ## Alternatives
 
