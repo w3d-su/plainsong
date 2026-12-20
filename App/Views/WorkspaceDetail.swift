@@ -208,6 +208,7 @@ private struct PreviewPane: View {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
+            controller.setLineBreaks(appState.preferences.previewLineBreaks)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
@@ -225,10 +226,15 @@ private struct PreviewPane: View {
         .onChange(of: appState.preferences.allowsRemoteImages) { _, allowsRemoteImages in
             controller.setAllowsRemoteImages(allowsRemoteImages)
         }
+        .onChange(of: appState.preferences.previewLineBreaks) { _, lineBreaks in
+            controller.setLineBreaks(lineBreaks)
+            controller.render(session.currentTextChange, for: session)
+        }
         .task(id: ObjectIdentifier(session)) {
             controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
+            controller.setLineBreaks(appState.preferences.previewLineBreaks)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             await controller.observe(session)
         }

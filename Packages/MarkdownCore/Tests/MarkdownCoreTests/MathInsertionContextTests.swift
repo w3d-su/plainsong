@@ -4,6 +4,17 @@ import XCTest
 
 /// One test group per rule of `MathInsertionContext`, plus the accepted limitations.
 final class MathInsertionContextTests: XCTestCase {
+    func testMathMarkerAcrossSearchBoundaryAfterUnicodeAndMixedTerminators() {
+        let prefix = String(repeating: "a", count: 1017) + "😀\r\n"
+        assertMathEdit(
+            .insertInlineMath,
+            from: prefix + "$$\rfirst\nlast<caret>\r\n$$",
+            to: prefix + "$$\r[[first\nlast]]\r\n$$",
+            expectSelectionOnly: true
+        )
+        assertNoMathEditBoth(from: prefix + "~~~\r\ncode <caret>x")
+    }
+
     // MARK: - Rule 1: frontmatter
 
     func testCaretOnClosingFrontmatterDelimiterIsRefused() {
@@ -86,6 +97,11 @@ final class MathInsertionContextTests: XCTestCase {
             from: "``` a`b\nfoo <caret>bar",
             to: "``` a`b\nfoo $[[x]]$bar"
         )
+        assertMathEdit(
+            .insertInlineMath,
+            from: "``` a`\u{0301}b\nfoo <caret>bar",
+            to: "``` a`\u{0301}b\nfoo $[[x]]$bar"
+        )
     }
 
     func testUnclosedFenceRunsToTheEndOfTheDocument() {
@@ -118,7 +134,9 @@ final class MathInsertionContextTests: XCTestCase {
         assertNoMathEditBoth(from: "[[para\n```]]\ncode\n```")
         assertNoMathEditBoth(from: "```math\n[[x\n```\nafter]]")
     }
+}
 
+extension MathInsertionContextTests {
     // MARK: - Rule 3: inline code
 
     func testCaretRightOutsideACodeSpanIsAllowed() {
@@ -191,6 +209,22 @@ final class MathInsertionContextTests: XCTestCase {
             .insertInlineMath,
             from: "  $$  \nx <caret>+ 1\n$$",
             to: "  $$  \n[[x + 1]]\n$$",
+            expectSelectionOnly: true
+        )
+    }
+
+    func testDollarBlockRequiresOnlyWhitespaceAroundMarker() {
+        for line in [String(repeating: "abc", count: 4096) + "$$", "$$ text", "字$$"] {
+            assertMathEdit(
+                .insertInlineMath,
+                from: line + "\n<caret>body",
+                to: line + "\n$[[x]]$body"
+            )
+        }
+        assertMathEdit(
+            .insertInlineMath,
+            from: "\u{3000}$$\t\nx<caret>\n$$\u{A0}",
+            to: "\u{3000}$$\t\n[[x]]\n$$\u{A0}",
             expectSelectionOnly: true
         )
     }

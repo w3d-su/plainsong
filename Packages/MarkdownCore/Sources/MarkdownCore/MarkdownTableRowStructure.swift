@@ -115,6 +115,12 @@ public struct MarkdownTableRowStructure: Equatable, Sendable {
             storage = line as NSString
         }
 
+        var isDelimiterRow: Bool {
+            (0 ..< count).allSatisfy { column in
+                MarkdownTableRowStructure.isDelimiterCell(storage.substring(with: rawRange(of: column)))
+            }
+        }
+
         func cells(at lineStart: Int) -> [Cell] {
             (0 ..< count).map { column in
                 let raw = rawRange(of: column)

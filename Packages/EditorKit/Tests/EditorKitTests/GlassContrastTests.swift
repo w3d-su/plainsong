@@ -51,6 +51,29 @@ final class GlassContrastTests: XCTestCase {
         }
     }
 
+    func testSpeckBoundsMatchEveryGrainAndBackgroundCombination() throws {
+        // Tiny premultiplied tile with two strengths of each grain color and a clear pixel.
+        let tile: [UInt8] = [
+            0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 96, 48, 48, 48, 48, 128, 128, 128, 128,
+        ]
+        let colors = [GlassRGBA(hex: 0x6789AB), GlassRGBA(hex: 0x263544), GlassRGBA(hex: 0xBCACFC)]
+        for opacity in [0.0, 0.75] {
+            let grain = GlassGrainModel(opacity: opacity, bytes: tile)
+            let backdrop = GlassBackdropSampler.Backdrop(colors: colors, grain: grain)
+            for overlay in [nil, GlassRGBA(hex: 0xDA5131, alpha: 0.4)] {
+                let samples = colors.flatMap { color in
+                    grain.specks.map { speck in
+                        let surface = speck.color.composited(over: color)
+                        return (overlay?.composited(over: surface) ?? surface).relativeLuminance
+                    }
+                }
+                let bounds = try backdrop.ranges(under: overlay).speck
+                XCTAssertEqual(bounds.darkest, try XCTUnwrap(samples.min()))
+                XCTAssertEqual(bounds.brightest, try XCTUnwrap(samples.max()))
+            }
+        }
+    }
+
     func testPreviewWorstBackgroundsBoundTheRenderedGlass() throws {
         for palette in GlassPalette.all {
             let range = try GlassBackdropSampler.backdrop(of: palette).ranges().average

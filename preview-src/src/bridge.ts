@@ -1,4 +1,6 @@
-export const PROTOCOL_VERSION = 8;
+import type { PreviewLineBreaks } from "./line-breaks";
+
+export const PROTOCOL_VERSION = 9;
 
 export const MESSAGE_NAMES = [
   "ready",
@@ -32,6 +34,8 @@ export interface RenderPayload {
   assetRootID: string;
   theme: string;
   allowRemoteImages: boolean;
+  // v9: how a single line ending inside a paragraph shows (`line-breaks.ts`).
+  lineBreaks: PreviewLineBreaks;
 }
 
 export interface RenderCompletePayload {

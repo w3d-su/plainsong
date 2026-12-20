@@ -74,39 +74,33 @@ extension AppState {
         in session: DocumentSession,
         editor: EditorCommandProxy? = nil
     ) {
-        guard session === shownSession, version == session.version,
-              !isExternalSourceMutationFenced(for: session)
-        else { return }
-        guard let lineRange = session.text.rangeOfOneBasedLine(line) else { return }
+        var canApplyClick: Bool {
+            session === shownSession && session.version == version && !isExternalSourceMutationFenced(for: session)
+        }
+        guard canApplyClick else { return }
+        var source = session.text
+        guard let checkboxRange = MarkdownEditing.previewCheckboxStateRange(in: source, line: line) else { return }
 
-        let lineText = String(session.text[lineRange])
-        guard let checkboxRange = Self.taskCheckboxStateRange(in: lineText) else { return }
-
-        let currentState = String(lineText[checkboxRange])
+        let currentState = String(source[checkboxRange])
+        let isChecked = currentState == "x" || currentState == "X"
+        guard isChecked != checked else { return }
         let desiredState = checked ? "x" : " "
-        guard currentState != desiredState else { return }
 
         if let editor, let bindingID = registeredEditorDocumentBindingID(for: session) {
-            let lineStart = NSRange(lineRange, in: session.text).location
-            let stateRange = NSRange(checkboxRange, in: lineText)
             let replacement = EditorTextReplacement(
                 bindingID: bindingID,
                 revision: version,
-                range: NSRange(location: lineStart + stateRange.location, length: stateRange.length),
+                range: NSRange(checkboxRange, in: source),
                 expected: currentState,
                 replacement: desiredState
             )
             if editor.replace(replacement) { return }
-            // The editor callback can change the source or switch documents.
-            guard session === shownSession, session.version == version else { return }
+            // The editor callback can change the source, switch documents, or fence the session.
+            guard canApplyClick else { return }
         }
 
-        var updatedLine = lineText
-        updatedLine.replaceSubrange(checkboxRange, with: desiredState)
-
-        var updatedText = session.text
-        updatedText.replaceSubrange(lineRange, with: updatedLine)
-        replaceDocumentText(updatedText, in: session)
+        source.replaceSubrange(checkboxRange, with: desiredState)
+        replaceDocumentText(source, in: session)
     }
 
     func openPreviewLink(_ href: String) {
@@ -638,14 +632,6 @@ extension AppState {
         editorNavigationGeneration += 1
         return editorNavigationGeneration
     }
-
-    private static func taskCheckboxStateRange(in line: String) -> Range<String.Index>? {
-        let pattern = #"^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]"#
-        guard let expression = try? NSRegularExpression(pattern: pattern) else { return nil }
-        let fullRange = NSRange(line.startIndex ..< line.endIndex, in: line)
-        guard let match = expression.firstMatch(in: line, range: fullRange) else { return nil }
-        return Range(match.range(at: 1), in: line)
-    }
 }
 
 private struct WorkspaceSearchActivationTarget {
@@ -659,24 +645,4 @@ private struct PreparedWorkspaceSearchActivation {
     let nodeID: WorkspaceFileNode.ID
     let anchoredActivation: PreparedAnchoredFileSessionActivation
     let documentIdentity: EditorDocumentIdentity
-}
-
-private extension String {
-    func rangeOfOneBasedLine(_ requestedLine: Int) -> Range<String.Index>? {
-        guard requestedLine > 0 else { return nil }
-
-        var currentLine = 1
-        var lineStart = startIndex
-
-        while currentLine < requestedLine {
-            guard let newline = self[lineStart...].firstIndex(where: \.isNewline) else {
-                return nil
-            }
-            lineStart = index(after: newline)
-            currentLine += 1
-        }
-
-        let lineEnd = self[lineStart...].firstIndex(where: \.isNewline) ?? endIndex
-        return lineStart ..< lineEnd
-    }
 }

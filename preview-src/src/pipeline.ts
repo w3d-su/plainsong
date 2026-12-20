@@ -24,6 +24,7 @@ import {
   remarkMdxPlaceholders,
   type TreeNode,
 } from "./mdx-placeholders";
+import { type PreviewLineBreaks, remarkLineBreaks } from "./line-breaks";
 import { closerForOpenNode, type SegmentCloser } from "./segment-closers";
 import {
   holeMarker,
@@ -85,12 +86,12 @@ const sourceSvgTags = new Set([
   "svg",
 ]);
 
-export async function renderMarkdown(markdown: string): Promise<string> {
-  return (await renderWholeDocument("md", markdown)).html;
+export async function renderMarkdown(markdown: string, lineBreaks: PreviewLineBreaks = "standard"): Promise<string> {
+  return (await renderWholeDocument("md", markdown, undefined, lineBreaks)).html;
 }
 
-export async function renderMdx(markdown: string): Promise<string> {
-  return (await renderWholeDocument("mdx", markdown)).html;
+export async function renderMdx(markdown: string, lineBreaks: PreviewLineBreaks = "standard"): Promise<string> {
+  return (await renderWholeDocument("mdx", markdown, undefined, lineBreaks)).html;
 }
 
 /** A whole-document render. `requiresWhole`: the document has a construct a segmented render
@@ -99,8 +100,10 @@ export async function renderWholeDocument(
   fileKind: PreviewFileKind,
   text: string,
   slots?: PreviewMathSlots,
+  lineBreaks: PreviewLineBreaks = "standard",
 ): Promise<{ html: string; requiresWhole: boolean }> {
-  const file = await (fileKind === "md" ? markdownProcessor : mdxProcessor).process(text);
+  const processors = pipelines(lineBreaks);
+  const file = await (fileKind === "md" ? processors.markdown : processors.mdx).process(text);
   return {
     html: expandMath(String(file), file.data.mathHTML ?? [], slots),
     requiresWhole: (file.data as WholeDocumentFileData).requiresWhole ?? false,
@@ -146,9 +149,11 @@ export function renderSegment(
   fileKind: PreviewFileKind,
   text: string,
   nextSegmentLine?: number,
+  lineBreaks: PreviewLineBreaks = "standard",
 ): RenderedSegment {
   const data: SegmentFileData = { nextSegmentLine };
-  const processor = fileKind === "md" ? markdownSegmentProcessor : mdxSegmentProcessor;
+  const processors = pipelines(lineBreaks);
+  const processor = fileKind === "md" ? processors.markdownSegment : processors.mdxSegment;
   const file = processor.processSync({
     value: nextSegmentLine === undefined ? text : text + segmentSentinel,
     data,
@@ -184,12 +189,27 @@ interface SegmentFileData extends Record<string, unknown> {
   importsBindings?: boolean;
 }
 
-const markdownProcessor = createMarkdownProcessor({ holes: false });
-const markdownSegmentProcessor = createMarkdownProcessor({ holes: true });
-const mdxProcessor = createMdxProcessor({ holes: false });
-const mdxSegmentProcessor = createMdxProcessor({ holes: true });
+type PipelineSet = ReturnType<typeof createPipelineSet>;
 
-function createMarkdownProcessor(options: SegmentHoleOptions) {
+function createPipelineSet(lineBreaks: PreviewLineBreaks) {
+  return {
+    markdown: createMarkdownProcessor({ holes: false }, lineBreaks),
+    markdownSegment: createMarkdownProcessor({ holes: true }, lineBreaks),
+    mdx: createMdxProcessor({ holes: false }, lineBreaks),
+    mdxSegment: createMdxProcessor({ holes: true }, lineBreaks),
+  };
+}
+
+/** The `preserve` pipelines are made the first time a render asks for them. */
+const pipelineSets: Partial<Record<PreviewLineBreaks, PipelineSet>> = {
+  standard: createPipelineSet("standard"),
+};
+
+function pipelines(lineBreaks: PreviewLineBreaks): PipelineSet {
+  return (pipelineSets[lineBreaks] ??= createPipelineSet(lineBreaks));
+}
+
+function createMarkdownProcessor(options: SegmentHoleOptions, lineBreaks: PreviewLineBreaks) {
   return unified()
     .use(remarkParse)
     .use(remarkGfm)
@@ -197,6 +217,7 @@ function createMarkdownProcessor(options: SegmentHoleOptions) {
     .use(stripFrontmatter)
     .use(remarkMath)
     .use(remarkSegmentBoundary, options)
+    .use(remarkLineBreaks, lineBreaks)
     .use(remarkRehype)
     .use(rehypeSegmentBlocks, options)
     .use(rehypeHeadingAnchors, options)
@@ -209,7 +230,7 @@ function createMarkdownProcessor(options: SegmentHoleOptions) {
     .use(rehypeStringify);
 }
 
-function createMdxProcessor(options: SegmentHoleOptions) {
+function createMdxProcessor(options: SegmentHoleOptions, lineBreaks: PreviewLineBreaks) {
   return unified()
     .use(remarkParse)
     .use(remarkMdx)
@@ -218,6 +239,8 @@ function createMdxProcessor(options: SegmentHoleOptions) {
     .use(stripFrontmatter)
     .use(remarkMath)
     .use(remarkSegmentBoundary, options)
+    // Before the placeholders, so it sees only authored text.
+    .use(remarkLineBreaks, lineBreaks)
     .use(remarkMdxPlaceholders)
     .use(remarkRehype)
     .use(rehypeSegmentBlocks, options)

@@ -130,7 +130,7 @@ private struct WorkspacePureTreeBuilder {
         let entry: WorkspacePureEntry
         let parentPath: WorkspacePathByteKey
         let name: String
-        let sortKey: WorkspacePathOrder.Key
+        let sortKey: WorkspacePathOrder.SiblingKey
         let sortPriority: Int
     }
 
@@ -139,22 +139,14 @@ private struct WorkspacePureTreeBuilder {
         let name: String
 
         init(_ path: String) {
-            guard let separator = path.lastPathSeparatorIndex else {
+            guard path.containsPathSeparator else {
                 parent = ""
                 name = path
                 return
             }
-            let prefix = path[..<separator]
-            if path.hasTrailingPathSeparator {
-                let components = path.splitOnPathSeparator()
-                parent = components.dropLast().joined(separator: "/")
-                name = components.last.map(String.init) ?? path
-            } else {
-                parent = prefix.containsPathSeparator
-                    ? prefix.splitOnPathSeparator().joined(separator: "/")
-                    : String(prefix)
-                name = String(path[path.utf8.index(after: separator)...])
-            }
+            let components = path.splitOnPathSeparator()
+            parent = components.dropLast().joined(separator: "/")
+            name = components.last.map(String.init) ?? path
         }
     }
 
@@ -220,7 +212,7 @@ private struct WorkspacePureTreeBuilder {
             entry: entry,
             parentPath: WorkspacePathByteKey(parts.parent),
             name: parts.name,
-            sortKey: WorkspacePathOrder.Key(entry.relativePath),
+            sortKey: WorkspacePathOrder.SiblingKey(entry.relativePath, siblingName: parts.name, parent: parts.parent),
             sortPriority: options.showAllFiles ? 0 : defaultFilterSortPriority(entry.kind)
         )
     }

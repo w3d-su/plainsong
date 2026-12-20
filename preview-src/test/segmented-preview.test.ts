@@ -21,11 +21,11 @@ async function loadPreview(): Promise<void> {
 
 function enqueue(
   renderID: number, text: string, fileKind: RenderPayload["fileKind"] = "md",
-  images: Partial<Pick<RenderPayload, "baseDir" | "assetRootID" | "allowRemoteImages">> = {},
+  images: Partial<Pick<RenderPayload, "baseDir" | "assetRootID" | "allowRemoteImages" | "lineBreaks">> = {},
 ): void {
   const payload: RenderPayload = {
     renderID, version: renderID, text, fileKind, assetRootID: "root", baseDir: null,
-    theme: "light", allowRemoteImages: false, ...images,
+    theme: "light", allowRemoteImages: false, lineBreaks: "standard", ...images,
   };
   window.PlainsongBridge.receive({ name: "render", payload });
 }
@@ -275,6 +275,23 @@ describe("segmented preview rendering through the bridge", () => {
     await loadPreview();
     await render(1, edited);
     expect(switched).toBe(previewHTML());
+  });
+
+  it("re-renders every segment when the line-break setting changes", { timeout: 60_000 }, async () => {
+    const preserved = (renderID: number) => render(renderID, perf100, "md", { lineBreaks: "preserve" });
+    await render(1, perf100);
+    const standard = previewHTML();
+    expect(standard).not.toMatch(/<br>\n[^<]/u);
+
+    await preserved(2);
+    const switched = previewHTML();
+    expect(switched).toMatch(/<br>\n[^<]/u);
+    await loadPreview();
+    await preserved(1);
+    expect(switched).toBe(previewHTML());
+
+    await render(2, perf100);
+    expect(previewHTML()).toBe(standard);
   });
 
   it("reports a task's current source line after an edit above it", { timeout: 60_000 }, async () => {

@@ -72,6 +72,39 @@ final class PreviewIOSHostedTests: XCTestCase {
         }
     }
 
+    func testBundledCheckboxSendsIntentWithoutCommittingARefusedEdit() async throws {
+        let controller = try PreviewController(previewIndexURL: bundledPreviewIndex())
+        defer { controller.shutdownForTesting() }
+        var requested: Bool?
+        // Like a read-only document, receive the request without publishing a new revision.
+        _ = controller.observe { event in
+            if case let .checkboxRequested(_, _, _, checked) = event {
+                requested = checked
+            }
+        }
+        try await waitUntil("bundle ready") { controller.isReady }
+        let text = "- [ ] task"
+        controller.render(
+            DocumentSnapshot(
+                text: text, version: 1, fileKind: .markdown, fileURL: nil,
+                isDirty: false, statistics: TextStatistics(text: text)
+            ),
+            identity: IOSDocumentIdentity(rawValue: UUID()),
+            assetAccess: nil
+        )
+        let task = "document.querySelector('input[data-task-checkbox]')"
+        try await waitUntil("unchecked task") {
+            try await PreviewHostedTestWait.javascript(
+                "\(task)?.checked === false", in: controller.webView
+            ) as? Bool == true
+        }
+        let checked = try await PreviewHostedTestWait.javascript(
+            "\(task).click(); \(task).checked", in: controller.webView
+        ) as? Bool
+        XCTAssertEqual(checked, false)
+        try await waitUntil("request to check the task") { requested == true }
+    }
+
     func testBundledKitchenSinkAndMDXStayVisible() async throws {
         let indexURL = try bundledPreviewIndex()
         #if os(iOS)
@@ -228,7 +261,7 @@ final class PreviewIOSHostedTests: XCTestCase {
     private static let bridgeHTML = """
     <!doctype html><meta charset="utf-8"><body></body>
     <script>
-    window.PlainsongPreview = { PROTOCOL_VERSION: 8 };
+    window.PlainsongPreview = { PROTOCOL_VERSION: \(PreviewBridge.protocolVersion) };
     window.PlainsongBridge = {
       receive(message) {
         if (message.name === "render") {

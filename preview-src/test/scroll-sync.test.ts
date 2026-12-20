@@ -52,7 +52,7 @@ afterEach(() => {
 async function render(text: string) {
   const payload: RenderPayload = {
     renderID: 1, version: 0, text, fileKind: "md", assetRootID: "root", baseDir: null,
-    theme: "light", allowRemoteImages: false,
+    theme: "light", allowRemoteImages: false, lineBreaks: "standard",
   };
   window.PlainsongBridge.receive({ name: "render", payload });
   await vi.waitFor(() => expect(messages.some((message) => message.name === "renderComplete")).toBe(true));

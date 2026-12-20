@@ -7,31 +7,29 @@ enum TableEditing {
         let formatted = block.formattedText()
         guard formatted != block.storage.substring(with: block.range) else { return nil }
 
+        let formattedStorage = formatted as NSString
+        var caret = min(selection.location - block.range.location, formattedStorage.length)
+        if !formattedStorage.isScalarBoundary(at: caret) { caret += 1 }
         return MarkdownTextEditingSupport.replacement(
             range: block.range,
             string: formatted,
-            selection: NSRange(
-                location: min(selection.location,
-                              block.range.location + MarkdownTextEditingSupport.utf16Length(formatted)),
-                length: 0
-            )
+            selection: NSRange(location: block.range.location + caret, length: 0)
         )
     }
 
     static func handleTab(in text: String, selection: NSRange, backwards: Bool) -> MarkdownEditResult? {
         guard let block = TableBlock(containing: selection.location, in: text, for: .navigation) else { return nil }
-        let ranges = block.rows.filter { $0.line.range != block.delimiter.range }.flatMap { row in
-            (0 ..< row.layout.count).map { row.layout.contentRange(of: $0, at: row.line.range.location) }
+        let target = block.adjacentCell(at: selection.location, backwards: backwards)
+        if target == nil, NSMaxRange(selection) > block.current.line.fullEndLocation,
+           let indentation = ListEditing.handleTab(in: text, selection: selection, backwards: backwards)
+        {
+            return indentation
         }
-        guard let currentIndex = ranges.lastIndex(where: { $0.location <= selection.location }) else { return nil }
-
-        let targetIndex = backwards ? currentIndex - 1 : currentIndex + 1
-        guard ranges.indices.contains(targetIndex) else { return nil }
-
+        // Declining a boundary key lets native input overwrite the selected text.
         return MarkdownTextEditingSupport.replacement(
             range: NSRange(location: selection.location, length: 0),
             string: "",
-            selection: ranges[targetIndex]
+            selection: target ?? selection
         )
     }
 
@@ -39,7 +37,15 @@ enum TableEditing {
         guard selection.length == 0,
               let block = TableBlock(containing: selection.location, in: text, for: .insertRow) else { return nil }
         let row = block.current.line
-        guard row.range != block.delimiter.range else { return nil }
+        guard row.range != block.delimiter.range,
+              // A table inside fenced code, such as a Markdown example, is code: Enter
+              // there is a plain newline.
+              MarkdownFenceScanner.openFence(
+                  in: text,
+                  before: row.range.location,
+                  indentation: .anyWhitespace
+              ) == nil
+        else { return nil }
 
         let inHeader = row.range.location < block.delimiter.range.location
         let insertion = inHeader ? block.delimiter.endLocation : selection.location
@@ -77,16 +83,29 @@ private struct TableBlock {
         guard let current = TableRow(line: line), purpose != .insertRow || current.isAtEnd(location) else { return nil }
         self.current = current
         var collected = [current]
-        var cursor = line
-        while let previous = MarkdownTextEditingSupport.line(before: cursor, in: storage),
-              let row = TableRow(line: previous)
-        {
+        var before = line.range.location
+        var nextProbe = purpose == .navigation ? 8 : Int.max
+        while before > 0 {
+            var delimiterWidth: Int?
+            if collected.count == nextProbe, let next = collected.last {
+                if next.isDelimiter {
+                    delimiterWidth = next.layout.count
+                    nextProbe = collected.count * 2
+                } else {
+                    let earlier = Self.skipBodyRows(before: before, in: storage)
+                    nextProbe = before - earlier < 64 ? collected.count * 2 : collected.count + 1
+                    before = earlier
+                }
+            }
+            guard let previous = MarkdownTextEditingSupport.line(before: before, in: storage),
+                  let row = TableRow(line: previous) else { break }
             collected.append(row)
-            cursor = previous
+            if row.layout.count == delimiterWidth { break }
+            before = previous.range.location
         }
         collected.reverse()
         let currentIndex = collected.count - 1
-        cursor = line
+        var cursor = line
         while cursor.fullEndLocation < storage.length, purpose != .navigation || collected.count - currentIndex <= 2 {
             cursor = MarkdownTextEditingSupport.line(containing: cursor.fullEndLocation, in: storage)
             guard let row = TableRow(line: cursor) else { break }
@@ -109,6 +128,54 @@ private struct TableBlock {
         let start = collected[startIndex].line.range.location
         let last = collected[collected.count - 1]
         range = NSRange(location: start, length: last.line.endLocation - start)
+    }
+
+    private static func skipBodyRows(before location: Int, in storage: NSString) -> Int {
+        withUnsafeTemporaryAllocation(of: unichar.self, capacity: 4096) { buffer in
+            var before = location
+            chunks: while before > 0 {
+                let count = min(before, buffer.count)
+                let base = before - count
+                storage.getCharacters(buffer.baseAddress!, range: NSRange(location: base, length: count))
+                var row = count
+                while row > 0 {
+                    var end = row - 1
+                    if buffer[end] == 10, end > 0, buffer[end - 1] == 13 { end -= 1 }
+                    var start = end
+                    while start > 0, buffer[start - 1] != 10, buffer[start - 1] != 13 {
+                        start -= 1
+                    }
+                    if start == 0, base > 0 {
+                        if row < count { break }
+                        guard let first = buffer[..<end].firstIndex(where: { $0 != 92 }),
+                              TableRow.isKnownBody(buffer[(first + 1) ..< end]) else { return before }
+                        before = MarkdownTextEditingSupport.lineStart(before: base, in: storage)
+                        continue chunks
+                    }
+                    guard TableRow.isKnownBody(buffer[start ..< end]) else { return base + row }
+                    row = start
+                }
+                before = base + row
+            }
+            return before
+        }
+    }
+
+    func adjacentCell(at caret: Int, backwards: Bool) -> NSRange? {
+        var following: NSRange?
+        var foundCurrent = false
+        for row in rows.reversed() where row.line.range != delimiter.range {
+            for column in (0 ..< row.layout.count).reversed() {
+                let cell = row.layout.contentRange(of: column, at: row.line.range.location)
+                if foundCurrent { return cell }
+                if cell.location <= caret {
+                    if !backwards { return following }
+                    foundCurrent = true
+                }
+                following = cell
+            }
+        }
+        return nil
     }
 
     func formattedText() -> String {
@@ -142,13 +209,7 @@ private struct TableBlock {
     }
 
     private func displayWidth(of string: String) -> Int {
-        string.unicodeScalars.reduce(0) { width, scalar in
-            if scalar.properties.isEmojiPresentation || scalar.value >= 0x1100 {
-                width + 2
-            } else {
-                width + 1
-            }
-        }
+        MonospaceDisplayWidth.cells(in: string)
     }
 
     private func separatorText(for alignment: MarkdownTableRowStructure.Alignment, width: Int) -> String {
@@ -166,6 +227,8 @@ private struct TableBlock {
 }
 
 private struct TableRow {
+    private static let whitespaces = CharacterSet.whitespaces
+
     let line: MarkdownLine
     let layout: MarkdownTableRowStructure.Layout
 
@@ -174,7 +237,35 @@ private struct TableRow {
     }
 
     var isDelimiter: Bool {
-        line.text.utf8.contains(45) && cells.allSatisfy(\.isDelimiter)
+        line.text.utf8.contains(45) && layout.isDelimiterRow
+    }
+
+    static func isKnownBody(_ units: Slice<UnsafeMutableBufferPointer<unichar>>) -> Bool {
+        var hasPipe = false
+        var hasText = false
+        var hasDash = false
+        var escaped = false
+        for unit in units {
+            switch unit {
+            case 124 where !escaped:
+                if hasPipe, !hasDash { return true }
+                hasPipe = true
+                hasDash = false
+            case 45: hasDash = true
+            case 9, 32, 58: break
+            // U+3000 is the last Foundation whitespace. Even a partial
+            // surrogate pair in a scan chunk rules out a delimiter cell.
+            case 128 ... 0x3000:
+                if !hasText, let scalar = Unicode.Scalar(unit) {
+                    hasText = !whitespaces.contains(scalar)
+                }
+            default:
+                hasText = true
+            }
+            if hasPipe, hasText { return true }
+            escaped = unit == 92 && !escaped
+        }
+        return false
     }
 
     init?(line: MarkdownLine) {

@@ -116,9 +116,29 @@ build: export PLAINSONG_INCREMENTAL_PROJECT = 1
 build: generate
 	xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug -onlyUsePackageVersionsFromResolvedFile $(if $(XCODE_DERIVED_DATA),-derivedDataPath "$(XCODE_DERIVED_DATA)") build
 
+# Run the usual targets with two package test lanes. Export the target-specific
+# default so the recursive make for run-package-tests also sees it. A command-line
+# TEST_PACKAGES_JOBS still wins. Builds and sandbox probes stay serial.
+.PHONY: test-parallel test-packages-parallel
+test-parallel test-packages-parallel: export TEST_PACKAGES_JOBS = 2
+test-parallel: test
+test-packages-parallel: test-packages
+
 # CI runs these groups as parallel jobs (.github/workflows/ci.yml); locally
 # `make test` still runs all of them in sequence.
 test: test-packages test-hosted test-preview
+
+# Local edit loop. TEST_BASE adds committed changes since the merge base.
+# TEST_FILE selects one file instead. Keep CI and the complete suite independent.
+.PHONY: test-plan test-changed test-watch
+test-plan:
+	@python3 -B Scripts/local_tests.py --plan
+
+test-changed:
+	@python3 -B Scripts/local_tests.py
+
+test-watch:
+	@python3 -B Scripts/local_tests.py --watch
 
 # CI builds the six packages' tests in one workspace. Local SwiftPM builds run
 # one package at a time before any test runs (each
