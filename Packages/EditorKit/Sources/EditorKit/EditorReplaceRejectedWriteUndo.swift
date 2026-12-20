@@ -11,14 +11,13 @@ import STTextView
 /// swallows the user's next Undo. The guard observes the executor's own write only: when the
 /// text-did-change notification shows the exact pre-write source at the pre-write revision in
 /// both the App snapshot and the native view, it disables undo registration until the insert
-/// returns. Nothing is rolled back and no undo action is written by hand; an applied,
-/// reconciled, or unobservable write registers its native group exactly as before.
+/// returns. The coordinator can then retain prior history for that exact rollback.
+/// A reconciliation to different source still invalidates the native ranges.
 @MainActor
 final class EditorReplaceRejectedWriteUndo {
     private weak var textView: STTextView?
     private weak var coordinator: MarkdownTextViewCoordinator?
-    private let preWriteSource: String
-    private let preWriteRevision: Int
+    private let base: EditorDocumentSourceSnapshot
     private let onAppliedChange: () -> Void
     private var observer: NSObjectProtocol?
     private(set) var didSuppressUndoRegistration = false
@@ -32,13 +31,15 @@ final class EditorReplaceRejectedWriteUndo {
     ) {
         self.textView = textView
         self.coordinator = coordinator
-        self.preWriteSource = preWriteSource
-        self.preWriteRevision = preWriteRevision
+        base = EditorDocumentSourceSnapshot(source: preWriteSource, revision: preWriteRevision)
         self.onAppliedChange = onAppliedChange
     }
 
     /// Runs `write` with the guard armed and always restores undo registration afterwards.
     func guarding(_ write: () -> Void) {
+        let previousBase = coordinator?.guardedReplacementBase
+        coordinator?.guardedReplacementBase = base
+        defer { coordinator?.guardedReplacementBase = previousBase }
         observer = NotificationCenter.default.addObserver(
             forName: STTextView.textDidChangeNotification,
             object: textView,
@@ -56,7 +57,7 @@ final class EditorReplaceRejectedWriteUndo {
         defer {
             if !didSuppressUndoRegistration,
                let snapshot = coordinator?.currentInstalledSourceSnapshot,
-               snapshot.revision > preWriteRevision
+               snapshot.revision > base.revision
             {
                 onAppliedChange()
             }
@@ -67,11 +68,10 @@ final class EditorReplaceRejectedWriteUndo {
               let undoManager = textView.undoManager,
               undoManager.isUndoRegistrationEnabled,
               let snapshot = coordinator.currentInstalledSourceSnapshot,
-              snapshot.revision == preWriteRevision,
-              ExactSourceText.matches(snapshot.source, preWriteSource),
+              snapshot == base,
               ExactSourceText.matches(
                   MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? "",
-                  preWriteSource
+                  base.source
               )
         else {
             return

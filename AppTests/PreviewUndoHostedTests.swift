@@ -7,8 +7,9 @@ import XCTest
 
 @MainActor
 extension EditorFindHostedGateTests {
-    func testPreviewRoutesNativeTaskUndoAndRedoWithoutMovingFocus() async throws {
-        let source = "- [ ] task\n"
+    private func mountPreviewUndoWorkspace(
+        source: String
+    ) async throws -> (AppState, HostedWorkspaceGroup, DesignatedKeyWindow) {
         let fixture = try makeWorkspaceFixture(files: ["post.md": source])
         let app = fixture.appState
         app.setLayoutMode(.sourcePreview)
@@ -17,6 +18,53 @@ extension EditorFindHostedGateTests {
         let group = makeHostedWorkspaceGroup(fixture: fixture)
         let window = mountDesignatedKeyWorkspace(in: group, appState: app)
         designateKeyWindow(window, in: group)
+        return (app, group, window)
+    }
+
+    func testPreviewUndoStopsAtTheSourceReconciledDuringComposition() async throws {
+        let (app, _, window) = try await mountPreviewUndoWorkspace(source: "aoldB")
+        let webView = try await waitForView(WKWebView.self, in: window)
+        let host = try XCTUnwrap(webView.superview as? PreviewWebHostView)
+        let editor = try XCTUnwrap(editorTextView(in: window))
+        XCTAssertTrue(window.makeFirstResponder(editor))
+        editor.insertText("A", replacementRange: NSRange(location: 0, length: 1))
+        XCTAssertTrue(editor.undoManager?.canUndo == true)
+
+        // Another writer replaces "old" while the local composition is pending.
+        editor.textSelection = NSRange(location: 4, length: 0)
+        editor.setMarkedText("ㄊ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+        XCTAssertTrue(editor.hasMarkedText())
+        app.replaceDocumentText("A🧪B")
+        editor.insertText("臺", replacementRange: .notFound)
+        let reconciled = "A🧪臺B"
+        XCTAssertEqual(app.shownSession.text, reconciled)
+        XCTAssertEqual(editor.text, reconciled)
+        XCTAssertTrue(window.makeFirstResponder(webView))
+        let focus = try XCTUnwrap(window.firstResponder)
+        let undo = Selector(("undo:"))
+        let item = NSMenuItem(title: "Undo", action: undo, keyEquivalent: "z")
+        XCTAssertNil(host.supplementalTarget(forAction: undo, sender: item))
+
+        editor.insertText("!", replacementRange: NSRange(location: reconciled.utf16.count, length: 0))
+        XCTAssertEqual(app.shownSession.text, reconciled + "!")
+        let target = try XCTUnwrap(host.supplementalTarget(forAction: undo, sender: item) as? NSResponder)
+        XCTAssertTrue(target.tryToPerform(undo, with: item))
+        XCTAssertEqual(app.shownSession.text, reconciled)
+        XCTAssertEqual(editor.text, reconciled)
+        XCTAssertFalse(editor.validateMenuItem(item))
+        XCTAssertTrue(window.firstResponder === focus)
+        let redo = Selector(("redo:"))
+        let redoItem = NSMenuItem(title: "Redo", action: redo, keyEquivalent: "Z")
+        let redoTarget = try XCTUnwrap(host.supplementalTarget(forAction: redo, sender: redoItem) as? NSResponder)
+        XCTAssertTrue(redoTarget.tryToPerform(redo, with: redoItem))
+        XCTAssertEqual(app.shownSession.text, reconciled + "!")
+        XCTAssertEqual(editor.text, reconciled + "!")
+        XCTAssertTrue(window.firstResponder === focus)
+    }
+
+    func testPreviewRoutesNativeTaskUndoAndRedoWithoutMovingFocus() async throws {
+        let source = "- [ ] task\n"
+        let (app, group, window) = try await mountPreviewUndoWorkspace(source: source)
         let webView = try await waitForView(WKWebView.self, in: window)
         let host = try XCTUnwrap(webView.superview as? PreviewWebHostView)
         let editor = try XCTUnwrap(editorTextView(in: window))

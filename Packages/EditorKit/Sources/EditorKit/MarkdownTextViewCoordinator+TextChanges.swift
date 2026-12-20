@@ -8,6 +8,7 @@ extension MarkdownTextViewCoordinator {
             return
         }
 
+        isChangingNativeText = true
         if let textView = notification.object as? MarkdownSTTextView {
             textView.capturePotentialMarkedTextReplacementRange(textView.selectedRange())
         }
@@ -20,6 +21,7 @@ extension MarkdownTextViewCoordinator {
             return
         }
 
+        defer { isChangingNativeText = false }
         isUserEditing = true
         syncTextFromTextViewIfNeeded(textView)
         if let textView = textView as? MarkdownSTTextView {

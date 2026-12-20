@@ -629,8 +629,11 @@ names, and `completionWorkspace` republishes only when its value changes literal
   history and Edit menu validation as Source, without moving focus. Only the editor
   that published the current document revision in that window is eligible. A
   whole-source write does not register an undo step. Switching document bindings
-  or installing different source from outside the editor discards stale undo and
-  redo ranges. Keep Mine with unchanged source preserves history. Formatting and
+  or installing different source on reload, writer activation or reconciliation
+  discards stale undo and redo ranges, including the edit still being published.
+  A rejected publication revokes Preview's target even when the text already
+  matches. Keep Mine with unchanged source and a refused Replace that restores
+  its exact starting revision and text preserve prior history. Formatting and
   Find remain focus-specific.
 - One `WKWebView` per editor pane loads the bundled `index.html` once and
   stays alive (re-render via JS, never reload the page per keystroke). Only the editor

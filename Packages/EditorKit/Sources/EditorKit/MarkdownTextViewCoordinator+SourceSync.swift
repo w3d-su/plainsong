@@ -22,9 +22,13 @@ extension MarkdownTextViewCoordinator {
     func applyReconciledSource(
         _ source: String,
         replacing _: String,
+        preservingHistory: Bool = false,
         in textView: STTextView
     ) {
         let selection = textView.selectedRange()
+        if !preservingHistory {
+            discardSourceHistory(in: textView)
+        }
         let clampedSelection = assignWholeSource(source, to: textView)
         if clampedSelection != selection {
             // Writer preflight can refuse the native edit, leaving no later selection
@@ -40,7 +44,43 @@ extension MarkdownTextViewCoordinator {
     func discardSourceHistory(in textView: STTextView) {
         lastNativeEdit = nil
         textView.breakUndoCoalescing()
-        textView.undoManager?.removeAllActions()
+        guard let history = textView.undoManager else { return }
+        // removeAllActions() also resets the caller's registration suspension.
+        // An edit made with registration off cannot add a late native action.
+        guard history.isUndoRegistrationEnabled else {
+            history.removeAllActions(withTarget: textView)
+            return
+        }
+        let completion: Notification.Name
+        if history.isUndoing || history.isRedoing {
+            // Stop remaining keystrokes in the current coalesced action before
+            // they can run against the replacement text. Leave its group open.
+            history.removeAllActions(withTarget: textView)
+            completion = history.isUndoing ? .NSUndoManagerDidUndoChange : .NSUndoManagerDidRedoChange
+        } else {
+            if history.groupingLevel == 0 {
+                history.removeAllActions()
+                guard isChangingNativeText else { return }
+            }
+            completion = .NSUndoManagerDidCloseUndoGroup
+        }
+
+        // STTextView registers the triggering edit *after* its delegate returns.
+        // Clear that group too, once the outermost group (or Undo/Redo) finishes.
+        // Removing actions while a group is open would unbalance its caller.
+        sourceHistoryObserver = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+            forName: completion, object: history, queue: nil
+        ) { [weak self, weak textView] _ in
+            MainActor.assumeIsolated {
+                guard let self, let textView, let history = textView.undoManager else { return }
+                guard history.groupingLevel == 0 else {
+                    textView.breakUndoCoalescing()
+                    return
+                }
+                self.sourceHistoryObserver = nil
+                history.removeAllActions()
+            }
+        })
     }
 
     /// The single whole-source assignment. `textView.text =` erases every storage
@@ -212,12 +252,18 @@ extension MarkdownTextViewCoordinator {
             settleSourceSynchronizationPending()
             return true
         case let .rejected(snapshot):
+            lastNativeEdit = nil
             let didRestoreSource = !nativeTextMatches(
                 textView,
                 snapshot.source
             )
             if didRestoreSource {
-                applyReconciledSource(snapshot.source, replacing: nativeText, in: textView)
+                // A guarded Replace that returns to its exact starting snapshot
+                // suppresses its own undo step. Earlier edits still apply.
+                applyReconciledSource(
+                    snapshot.source, replacing: nativeText,
+                    preservingHistory: guardedReplacementBase == snapshot, in: textView
+                )
             }
             installedDocument.synchronizeSourceSnapshot(snapshot)
             isNativeSourceSynchronized = true
