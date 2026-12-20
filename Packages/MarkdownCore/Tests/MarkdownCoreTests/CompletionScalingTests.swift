@@ -34,6 +34,16 @@ final class CompletionScalingTests: XCTestCase {
         XCTAssertEqual(CompletionDocument(text: source, fileKind: .mdx).componentNames, expected)
     }
 
+    func testCompactTypeOnlyImportsDoNotSuggestComponents() {
+        let source = """
+        import type{Card}from'ui'
+        import type{Item as Tile, Box}from"types"
+        import type, { Button } from 'controls'
+        import {type as Label}from'labels'
+        """
+        XCTAssertEqual(MDXImportParser.componentNames(in: source), ["Button", "Label"])
+    }
+
     func testImportLimitIncludesBlankLinesAndCountsCRLFOnce() {
         for newline in ["\n", "\r", "\r\n"] {
             let text = "\u{FEFF}import First from 'first'" + String(repeating: newline, count: 199)

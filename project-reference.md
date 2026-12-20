@@ -508,6 +508,8 @@ replacement local to EditorKit.
   distinguishes that opener from an existing one so it can preserve blocks below it,
   including blocks whose opening and closing markers look identical. Backspacing
   within the info string keeps the new opener active, even just before a newline.
+  On iOS, if UIKit reports no selection, use the storage edit range for fence
+  tracking without recording a keystroke range.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
   image from clipboard saves it to `assets/` (configurable, relative to the file) and
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
@@ -625,9 +627,9 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | After ```` ``` ```` | each info-string character (not the third `` ` ``) | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence |
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
-| `:` + 2 chars | `:` | emoji shortcodes → insert unicode |
+| Emoji shortcode | Type the second alphanumeric character after `:`, as in `:sm` | Insert the Unicode emoji |
 | Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
-| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, including compact `{Card}from'ui'` clauses and excluding type-only imports and invalid local identifiers |
+| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, including compact `{Card}from'ui'` clauses and excluding type-only imports such as `import type{Card}from'ui'` and invalid local identifiers |
 
 Ranking preserves prefix over fuzzy matches, recent-item boosts, natural label order
 and source order for ties. When fence languages have alternatives, the typed
@@ -640,7 +642,10 @@ editable, selectable and first responder in its key window, with an empty
 selection and no marked text. A single non-whitespace character at the same
 caret refreshes a pending or visible list. A closing `)` ends the list immediately.
 A closing `>` ends MDX component suggestions but can continue a snippet or a
-link destination. Skipping over a paired closer also ends the list. A dismissed
+link destination. Typing `:` continues only a displayed file path, image path
+or heading anchor list. It cancels a lookup whose kind is still unknown and
+leaves Return and Tab with the editor after `:smile:` or a YAML key such as
+`title:`. Skipping over a paired closer also ends the list. A dismissed
 list alone never triggers a refresh.
 
 A native trigger belongs only to the replacement that passed writer preflight.
@@ -653,8 +658,9 @@ cannot present them, or if the current request is cancelled. A late result
 cannot close or replace its successor.
 
 Cancel pending work and dismiss the list when focus or key-window status is
-lost, the editor is disabled or detached, the selection leaves the request,
-composition starts, writer preflight fails, the source or binding changes
+lost, the editor is disabled, detached or moved to another window, the selection
+leaves the request, composition starts, writer preflight or source publication
+is rejected (even if the text matches), the source or binding changes
 (even with identical text), or the user dismisses the list. Returning to the
 old caret or window cannot revive an item. Only accept an item from the
 current request for the originating editor and selection. Writer authorization

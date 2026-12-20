@@ -98,7 +98,9 @@ public final class IOSMarkdownTextView: UITextView {
         if editor?.consumeReplacement(text, range: range) == true {
             return
         }
-        nativeInsertion = (range, text)
+        if range.location != NSNotFound {
+            nativeInsertion = (range, text)
+        }
         defer { nativeInsertion = nil }
         super.insertText(text)
     }

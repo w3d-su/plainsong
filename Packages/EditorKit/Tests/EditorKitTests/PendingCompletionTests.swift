@@ -7,6 +7,16 @@ import XCTest
 
 @MainActor
 final class PendingCompletionTests: XCTestCase {
+    func testColonOnlyContinuesKnownLinkDestinations() {
+        let closingKinds: [Completion.Kind?] = [nil, .emoji, .frontmatterKey, .component, .language, .snippet]
+        for kind in closingKinds {
+            XCTAssertFalse(EditorCompletionSupport.continuesCompletion(with: ":", kind: kind))
+        }
+        for kind in [Completion.Kind.filePath, .imagePath, .headingAnchor] {
+            XCTAssertTrue(EditorCompletionSupport.continuesCompletion(with: ":", kind: kind))
+        }
+    }
+
     private func pendingLink() -> (CompletionProbeTextView, MarkdownTextViewCoordinator) {
         let textView = CompletionProbeTextView(frame: .zero)
         textView.text = "[link]()"

@@ -69,11 +69,12 @@ extension MarkdownSTTextView {
     }
 
     func observeCompletionWindow(_ window: NSWindow?) {
-        completionWindowObserver = nil
-        guard let window else {
+        // A move can replace the parent window without an intervening detach.
+        if completionWindowObserver != nil || window == nil {
             cancelComplete(nil)
-            return
         }
+        completionWindowObserver = nil
+        guard let window else { return }
         completionWindowObserver = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: window, queue: .main
         ) { [weak self] _ in

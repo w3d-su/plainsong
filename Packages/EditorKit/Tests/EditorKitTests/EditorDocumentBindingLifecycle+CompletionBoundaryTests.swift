@@ -134,6 +134,18 @@ extension EditorDocumentBindingLifecycleTests {
         assertCompletionEnded(in: fixture)
     }
 
+    func testCompletionChangingWindowsWithoutDetachingClosesTheOldPopup() async throws {
+        let fixture = try await openCompletionFixture("[link](po")
+        defer { closeCompletionFixture(fixture) }
+        let popup = try XCTUnwrap(visibleCompletionList(in: fixture).view.window)
+        let next = makeCompletionTestWindow()
+        defer { next.orderOut(nil) }
+        fixture.textView.observeCompletionWindow(next)
+        assertCompletionEnded(in: fixture)
+        XCTAssertFalse(popup.isVisible)
+        XCTAssertNil(popup.parent)
+    }
+
     func testCompletionFocusLossDuringLookupDiscardsEvenNoncooperatingResults() async throws {
         let fixture = try await openCompletionFixture("[link](po")
         defer { closeCompletionFixture(fixture) }
@@ -155,10 +167,9 @@ extension EditorDocumentBindingLifecycleTests {
     func testCompletionRejectedWriterClosesQueuedAndVisibleListsEvenForEqualSource() async throws {
         for visible in [true, false] {
             let source = EditorDocumentSourceSnapshot(source: "[link](po", revision: 1)
-            let binding = EditorDocumentBindingID()
             var rejections = 0
             let contract = EditorDocumentSourceContract(
-                bindingID: binding, snapshot: { source }, lifecycle: { _ in },
+                bindingID: EditorDocumentBindingID(), snapshot: { source }, lifecycle: { _ in },
                 writer: {
                     switch $0 {
                     case .activate:
@@ -171,19 +182,8 @@ extension EditorDocumentBindingLifecycleTests {
                     return .rejected(source)
                 }
             )
-            let view = MarkdownTextView(
-                text: .constant(source.source), styledText: nil, selection: .constant(nil), showsLineNumbers: false,
-                documentIdentity: EditorDocumentIdentity(rawValue: "shared"), documentBindingID: binding,
-                onDocumentBindingLifecycle: { _ in }, documentSourceContract: contract
-            )
-            let fixture = try makeFixture(
-                representable: view, source: source.source, window: makeCompletionTestWindow()
-            )
+            let fixture = try makeWriterCompletionFixture(contract)
             defer { closeCompletionFixture(fixture) }
-            fixture.coordinator.updateCompletionWorkspace(CompletionWorkspace(markdownFilePaths: ["post.md"]))
-            XCTAssertTrue(fixture.window.makeFirstResponder(fixture.textView))
-            fixture.textView.textSelection = NSRange(location: source.source.utf16.count, length: 0)
-            fixture.textView.complete(nil)
             if visible {
                 try await waitForCompletion { fixture.textView.isCompletionActive }
             } else {
@@ -194,6 +194,81 @@ extension EditorDocumentBindingLifecycleTests {
             XCTAssertEqual(rejections, before + 1)
             XCTAssertEqual(Self.text(in: fixture.textView), source.source)
             assertCompletionEnded(in: fixture)
+        }
+    }
+
+    func testCompletionRejectedPublicationWithEqualSourceDoesNotReopenSuggestions() async throws {
+        let base = EditorDocumentSourceSnapshot(source: "[link](po", revision: 1)
+        var current = base
+        var publications: [EditorDocumentSourcePublication] = []
+        var releases = 0
+        let contract = EditorDocumentSourceContract(
+            bindingID: EditorDocumentBindingID(), snapshot: { current }, lifecycle: { _ in },
+            writer: {
+                switch $0 {
+                case let .activate(_, snapshot): return .activated(snapshot)
+                case .release:
+                    releases += 1
+                    return .released
+                }
+            }, pendingSource: { _ in }, publish: {
+                publications.append($0)
+                return .rejected(current)
+            }
+        )
+        let fixture = try makeWriterCompletionFixture(contract)
+        defer { closeCompletionFixture(fixture) }
+        let editor = fixture.textView
+        try await waitForCompletion { editor.isCompletionActive }
+        fixture.coordinator.beginSourceSynchronizationPending()
+        current = EditorDocumentSourceSnapshot(source: base.source + "s", revision: 2)
+        editor.insertText("s", replacementRange: .notFound)
+        XCTAssertEqual(publications.map(\.base), [base])
+        XCTAssertEqual(publications.map(\.source), [current.source])
+        XCTAssertEqual(releases, 1)
+        XCTAssertEqual(Self.text(in: editor), current.source)
+        XCTAssertFalse(fixture.coordinator.isSourceSynchronizationPending)
+        assertCompletionEnded(in: fixture)
+        editor.complete(nil)
+        try await waitForCompletion { editor.isCompletionActive }
+    }
+
+    func testCompletionClosingColonLeavesReturnAndTabWithTheEditor() async throws {
+        for (prefix, query, suffix, kind) in [
+            ("", ":smile", "", Completion.Kind.emoji),
+            ("", ":sm", "", nil),
+            ("---\n", "title", "\n---", .frontmatterKey),
+        ] {
+            for (key, code) in [("\r", UInt16(36)), ("\t", UInt16(48))] {
+                let (model, fixture) = try makeLinkFixture(source: prefix + suffix)
+                defer { closeCompletionFixture(fixture) }
+                let editor = fixture.textView
+                editor.textSelection = NSRange(location: prefix.utf16.count, length: 0)
+                if kind == .frontmatterKey {
+                    editor.complete(nil)
+                    try await waitForCompletion { editor.isCompletionActive }
+                }
+                for character in query {
+                    editor.insertText(String(character), replacementRange: .notFound)
+                }
+                let trigger = try XCTUnwrap(fixture.coordinator.completionTriggerTask)
+                if let kind {
+                    await trigger.value
+                    XCTAssertEqual(editor.completionPresentation?.kind, kind)
+                } else {
+                    XCTAssertFalse(editor.isCompletionActive)
+                }
+                editor.insertText(":", replacementRange: .notFound)
+                if kind == nil {
+                    XCTAssertTrue(trigger.isCancelled)
+                    await trigger.value
+                }
+                await fixture.coordinator.completionTriggerTask?.value
+                assertCompletionEnded(in: fixture)
+                try NSApp.sendEvent(completionEvent(key, code, in: fixture))
+                XCTAssertEqual(model.sourceA, prefix + query + ":" + (code == 36 ? "\n" : "\t") + suffix)
+                XCTAssertTrue(fixture.coordinator.recentCompletionIDs.isEmpty)
+            }
         }
     }
 
@@ -209,12 +284,14 @@ extension EditorDocumentBindingLifecycleTests {
         }
     }
 
-    func testCompletionStillFiltersAngleBracketsInSnippetsAndPaths() async throws {
-        for (prefix, kind) in [(">", Completion.Kind.snippet), ("[link](p", .filePath)] {
+    func testCompletionStillFiltersAngleBracketsInSnippetsAndPunctuationInPaths() async throws {
+        for (prefix, key, kind) in [
+            (">", ">", Completion.Kind.snippet), ("[link](p", ">", .filePath), ("[link](p", ":", .filePath),
+        ] {
             let fixture = try await openCompletionFixture(prefix)
             defer { closeCompletionFixture(fixture) }
             let list = try visibleCompletionList(in: fixture)
-            fixture.textView.insertText(">", replacementRange: .notFound)
+            fixture.textView.insertText(key, replacementRange: .notFound)
             XCTAssertTrue(fixture.textView.isCompletionActive)
             try await waitForCompletion {
                 guard let item = list.items.first as? MarkdownCompletionItem else { return false }
@@ -222,7 +299,7 @@ extension EditorDocumentBindingLifecycleTests {
                     item.completion.kind == kind && item.completion.replacementRange.length == 2
             }
             if kind == .filePath {
-                XCTAssertEqual((list.items.first as? MarkdownCompletionItem)?.completion.label, "p>age.md")
+                XCTAssertEqual((list.items.first as? MarkdownCompletionItem)?.completion.label, "p\(key)age.md")
             }
         }
     }
@@ -265,10 +342,26 @@ extension EditorDocumentBindingLifecycleTests {
         XCTAssertEqual(fixture.coordinator.recentCompletionIDs, ["filePath:post1.md"])
     }
 
+    private func makeWriterCompletionFixture(_ contract: EditorDocumentSourceContract) throws -> Fixture {
+        let source = contract.snapshot().source
+        let view = MarkdownTextView(
+            text: .constant(source), styledText: nil, selection: .constant(nil), showsLineNumbers: false,
+            documentIdentity: EditorDocumentIdentity(rawValue: "shared"), documentBindingID: contract.bindingID,
+            onDocumentBindingLifecycle: { _ in }, documentSourceContract: contract
+        )
+        let fixture = try makeFixture(representable: view, source: source, window: makeCompletionTestWindow())
+        fixture.coordinator.updateCompletionWorkspace(CompletionWorkspace(markdownFilePaths: ["post.md"]))
+        XCTAssertTrue(fixture.window.makeFirstResponder(fixture.textView))
+        fixture.textView.textSelection = NSRange(location: source.utf16.count, length: 0)
+        fixture.textView.complete(nil)
+        return fixture
+    }
+
     private func openCompletionFixture(_ source: String) async throws -> Fixture {
         let (_, fixture) = try makeLinkFixture(source: source)
         fixture.coordinator.updateCompletionWorkspace(CompletionWorkspace(
-            currentFilePath: "page.mdx", markdownFilePaths: ["post1.md", "p>age.md"], componentNames: ["Card"]
+            currentFilePath: "page.mdx",
+            markdownFilePaths: ["post1.md", "p>age.md", "p:age.md"], componentNames: ["Card"]
         ))
         fixture.textView.textSelection = NSRange(location: source.utf16.count, length: 0)
         fixture.scrollView.layoutSubtreeIfNeeded()
@@ -287,6 +380,7 @@ extension EditorDocumentBindingLifecycleTests {
         XCTAssertFalse(fixture.textView.isCompletionActive, line: line)
         XCTAssertFalse(fixture.textView.hasRequestedCompletion, line: line)
         XCTAssertNil(fixture.textView.queuedCompletion, line: line)
+        XCTAssertNil(fixture.coordinator.completionAfterEdit, line: line)
         XCTAssertNil(fixture.coordinator.completionRequest, line: line)
         XCTAssertNil(fixture.coordinator.completionTriggerTask, line: line)
         XCTAssertNil(fixture.coordinator.completionTask, line: line)

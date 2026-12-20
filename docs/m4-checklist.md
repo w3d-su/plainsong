@@ -95,8 +95,11 @@ keyboard sequences preserved `c` and `ts`.
 - [ ] Type `[section](#` in a document with headings and confirm current-file heading anchors are suggested.
 - [ ] Type `![](` and confirm only image paths are suggested.
 - [ ] Type `:sm` and confirm emoji shortcode suggestions insert the Unicode emoji.
+- [ ] Type `:smile:` with suggestions visible and press Return. Confirm the literal shortcode stays intact and a single newline follows it. Repeat with `:sm:` typed before the list appears.
 - [ ] Inside an existing YAML frontmatter block, start a new key line and confirm built-in keys plus keys from sibling files are suggested.
+- [ ] With key suggestions open, type `title:` yourself. Confirm the list closes and pressing Return or Tab keeps the colon without inserting an emoji.
 - [ ] In an `.mdx` file with component imports, type `<` and confirm imported component names are suggested.
+- [ ] In an `.mdx` file with `import type{Card}from'ui'` and `import {Button}from'ui'`, type `<`. Confirm only `Button` appears.
 - [ ] Select `old` in `[post](old)`, press Control-Space, then type `p`. Confirm the text becomes `[post](p)` with no suggestions. Repeat with Escape while Find is closed.
 - [ ] With suggestions open for `:sm`, press Cmd-F and press Return in Find. Repeat with the sidebar search field. Confirm the focused field handles Return and the document stays unchanged.
 - [ ] Switch to another window while suggestions are pending or visible. Confirm the list closes and stays closed on returning to the editor.

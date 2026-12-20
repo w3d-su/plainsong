@@ -199,6 +199,8 @@ extension MarkdownTextViewCoordinator {
             settleSourceSynchronizationPending()
             return true
         case let .rejected(snapshot):
+            // Equal text skips whole-source assignment but still ends the rejected edit.
+            cancelCompletionRequest(in: textView)
             let didRestoreSource = !nativeTextMatches(
                 textView,
                 snapshot.source

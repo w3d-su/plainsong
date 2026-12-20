@@ -8,7 +8,7 @@ public enum MDXImportParser {
     static func names(on line: Substring) -> [String] {
         guard line.hasPrefix("import"), line.dropFirst(6).first?.isWhitespace == true,
               let clause = importClause(in: line.dropFirst(6).drop(while: \.isWhitespace)),
-              clause.prefix(while: { !$0.isWhitespace }) != "type" else { return [] }
+              clause.prefix(while: { !$0.isWhitespace && $0 != "{" }) != "type" else { return [] }
         let brace = clause.firstIndex(of: "{") ?? clause.endIndex
         var bindings = clause[..<brace].split(separator: ",")
         if let close = clause[brace...].firstIndex(of: "}") {

@@ -100,6 +100,11 @@ enum EditorCompletionSupport {
 
     static func continuesCompletion(with character: String, kind: Completion.Kind?) -> Bool {
         if character == ")" { return false }
+        // A closing colon would otherwise start an empty emoji query, even before
+        // the first lookup has identified its kind.
+        if character == ":" {
+            return kind == .filePath || kind == .imagePath || kind == .headingAnchor
+        }
         guard character == ">", let kind else { return true }
         switch kind {
         case .snippet, .filePath, .imagePath, .headingAnchor: return true
@@ -122,6 +127,8 @@ enum EditorCompletionSupport {
         switch replacementString {
         case "#", ">", "-", "(", "/":
             return true
+        case ":":
+            return false
         case "<":
             return fileKind == .mdx
         default:

@@ -26,6 +26,7 @@ final class CompletionFenceTriggerTests: XCTestCase {
         XCTAssertTrue(triggers("w", after: "```s"))
         XCTAssertTrue(triggers("p", after: "  ~~~"))
         XCTAssertTrue(triggers("+", after: "```c"))
+        XCTAssertFalse(triggers(":", after: "```swift"))
         XCTAssertFalse(triggers(" ", after: "```js"))
         XCTAssertFalse(triggers("t", after: "```js "))
         XCTAssertFalse(triggers("s", after: "text ```"))
