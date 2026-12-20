@@ -765,9 +765,13 @@ its own ⌘Z step once the editor has focus (the click leaves focus in the previ
 the caret after it. A refused insertion or rejected publication preserves the selection
 and leaves no undo step. The editor takes it only with the clicked session's binding
 installed at the clicked revision, the expected character in place, and no WYSIWYG
-projection, marked text, pending writer lease or deferred document switch. Otherwise
-App replaces the whole source only if the clicked session is still shown at that revision.
-A session fenced by an external reload or Keep Mine takes no click.
+projection, marked text, pending writer lease or deferred document switch. The editor
+checks the binding, revision and expected UTF-16 text again after writer activation.
+If the editor is absent or refuses the click, App uses the same source range for a
+whole-source update. After a refusal, App rechecks that the same session is still
+shown at the clicked revision and that neither an external reload nor Keep Mine
+fences the edit. During composition the editor retains its marked text. On commit,
+the existing three-way reconciliation preserves a compatible edit and the checkbox.
 
 DOM update: render to HTML string → prepare Mermaid placeholders → `morphdom` patch
 against live DOM (retaining a changed diagram's prior SVG while pending) → resolve
@@ -813,7 +817,9 @@ remain inside the line. On Mac and iOS, a task may follow several list and quote
 markers on one line (`1. > - [ ] task`). Only the task state changes. Text after
 the task, including more brackets, stays untouched. An initial BOM is ignored.
 An unchecked space or tab and a checked `x` or `X` keep their spelling until
-the state changes. On both platforms, the preview sends the requested state
+the state changes. `MarkdownEditing.previewCheckboxStateRange` locates the state
+character in the full source. A missing marker or an unchanged state leaves
+the source and Undo history untouched. On both platforms, the preview sends the requested state
 but cancels the browser's default toggle. The checkmark changes when the
 updated source renders, so a refused edit leaves the displayed state intact.
 

@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownCore
 import STTextView
 
 @MainActor
@@ -13,6 +14,7 @@ extension MarkdownTextViewCoordinator {
     /// returns false, so App can fall back to replacing the text itself.
     func performTextReplacement(_ request: EditorTextReplacement, in textView: STTextView) -> Bool {
         guard canTakeTextReplacement(request, in: textView),
+              !ExactSourceText.matches(request.expected, request.replacement),
               let storage = MarkdownTextView.textStorage(of: textView),
               Self.storage(storage, holds: request.expected, at: request.range)
         else {
@@ -26,7 +28,11 @@ extension MarkdownTextViewCoordinator {
         let previousSelection = textView.selectedRange()
         var preWriteRevision: Int?
         let opened = performPreflightedTextMutation(in: textView) {
-            guard let snapshot = currentInstalledSourceSnapshot else { return }
+            guard canTakeTextReplacement(request, in: textView),
+                  let snapshot = currentInstalledSourceSnapshot,
+                  MarkdownTextView.textStorage(of: textView) === storage,
+                  Self.storage(storage, holds: request.expected, at: request.range)
+            else { return }
             preWriteRevision = snapshot.revision
             insertAuthorizedReplacement(
                 request.replacement,
