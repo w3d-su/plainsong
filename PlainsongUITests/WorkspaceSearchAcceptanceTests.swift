@@ -410,7 +410,8 @@ final class WorkspaceSearchAcceptanceTests: XCTestCase, @unchecked Sendable {
         element.assertState(
             NSPredicate(format: "value == %@", expectedValue),
             timeout: timeout,
-            description: description
+            description: description,
+            actualState: { String(describing: element.value) }
         )
     }
 
@@ -423,7 +424,8 @@ final class WorkspaceSearchAcceptanceTests: XCTestCase, @unchecked Sendable {
         element.assertState(
             NSPredicate(format: "label == %@", expectedLabel),
             timeout: timeout,
-            description: description
+            description: description,
+            actualState: { element.label }
         )
     }
 

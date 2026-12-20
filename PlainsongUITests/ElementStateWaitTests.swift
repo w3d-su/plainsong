@@ -57,6 +57,33 @@ final class ElementStateWaitTests: XCTestCase {
         XCTAssertEqual(element.waitForState(ready, timeout: 0.05), .failed(.timedOut))
     }
 
+    func testTimeoutReportsTheCurrentStateOnce() {
+        let element = Element()
+        element.exists = true
+        element.state = "reducer 3 activate"
+        var reads = 0
+        let diagnostic = element.stateDiagnostic(for: .failed(.timedOut)) {
+            reads += 1
+            return element.value
+        }
+        XCTAssertEqual(diagnostic, ", actual: reducer 3 activate")
+        XCTAssertEqual(reads, 1)
+    }
+
+    func testDiagnosticsSkipMatchedMissingAndDisappearedElements() {
+        let element = Element()
+        let unexpectedRead = {
+            XCTFail("Unexpected accessibility read")
+            return ""
+        }
+        element.exists = true
+        XCTAssertEqual(element.stateDiagnostic(for: .matched, actualState: unexpectedRead), "")
+        XCTAssertEqual(element.stateDiagnostic(for: .missing, actualState: unexpectedRead), "")
+        XCTAssertEqual(element.stateDiagnostic(for: .failed(.timedOut), actualState: nil), "")
+        element.exists = false
+        XCTAssertEqual(element.stateDiagnostic(for: .failed(.timedOut), actualState: unexpectedRead), "")
+    }
+
     func testMissingElementDoesNotReadStateOrStartThePredicateWait() {
         let element = Element()
         XCTAssertEqual(element.waitForState(ready, timeout: 10), .missing)

@@ -26,6 +26,11 @@ extension WaitableElement {
         let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
         return result == .completed ? .matched : .failed(result)
     }
+
+    func stateDiagnostic(for result: ElementStateResult, actualState: (() -> String)?) -> String {
+        guard case .failed = result, let actualState, exists else { return "" }
+        return ", actual: \(actualState())"
+    }
 }
 
 extension XCUIElement: WaitableElement {
@@ -34,13 +39,16 @@ extension XCUIElement: WaitableElement {
         _ condition: NSPredicate,
         timeout: TimeInterval,
         description: String,
+        actualState: (() -> String)? = nil,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        let result = waitForState(condition, timeout: timeout)
+        let diagnostic = stateDiagnostic(for: result, actualState: actualState)
         XCTAssertEqual(
-            waitForState(condition, timeout: timeout),
+            result,
             .matched,
-            "Expected \(description) to satisfy \(condition.predicateFormat)",
+            "Expected \(description) to satisfy \(condition.predicateFormat)\(diagnostic)",
             file: file,
             line: line
         )
