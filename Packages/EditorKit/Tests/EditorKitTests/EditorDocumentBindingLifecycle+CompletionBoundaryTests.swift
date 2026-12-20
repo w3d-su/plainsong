@@ -259,11 +259,12 @@ extension EditorDocumentBindingLifecycleTests {
                     XCTAssertFalse(editor.isCompletionActive)
                 }
                 editor.insertText(":", replacementRange: .notFound)
+                let colonRefresh = fixture.coordinator.completionTriggerTask
                 if kind == nil {
                     XCTAssertTrue(trigger.isCancelled)
                     await trigger.value
                 }
-                await fixture.coordinator.completionTriggerTask?.value
+                await colonRefresh?.value
                 assertCompletionEnded(in: fixture)
                 try NSApp.sendEvent(completionEvent(key, code, in: fixture))
                 XCTAssertEqual(model.sourceA, prefix + query + ":" + (code == 36 ? "\n" : "\t") + suffix)
