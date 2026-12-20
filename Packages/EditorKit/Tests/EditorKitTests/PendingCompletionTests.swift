@@ -46,6 +46,21 @@ final class PendingCompletionTests: XCTestCase {
         XCTAssertEqual(textView.text, "[link](alpha.md)")
     }
 
+    func testDeclinedCompletionLeavesNoRequestForTheNextCharacter() async throws {
+        let (textView, coordinator) = pendingLink()
+        coordinator.requestCompletion(in: textView)
+        let trigger = try XCTUnwrap(coordinator.completionTriggerTask)
+        await trigger.value
+
+        XCTAssertEqual(textView.requestCount, 1)
+        XCTAssertFalse(textView.isCompletionActive)
+        XCTAssertNil(coordinator.completionTriggerTask)
+        XCTAssertNil(coordinator.completionRequest)
+        textView.insertText("a", replacementRange: .notFound)
+        XCTAssertEqual(textView.text, "[link](a)")
+        XCTAssertNil(coordinator.completionTriggerTask)
+    }
+
     func testCancelledOrMovedRequestDoesNotReopen() async {
         for moveCaret in [false, true] {
             let (textView, coordinator) = pendingLink()

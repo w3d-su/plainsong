@@ -155,6 +155,11 @@ extension MarkdownTextViewCoordinator {
             completionTriggerTask = nil
             guard let editor = textView as? MarkdownSTTextView else {
                 textView.complete(nil)
+                // A plain STTextView may decline without calling either delegate.
+                // An async delegate that runs later begins its own request.
+                if completionRequest === request, !textView.isCompletionActive {
+                    completionRequest = nil
+                }
                 return
             }
             guard let items = await lookupCompletionItems(in: editor, for: request) else { return }
