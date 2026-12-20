@@ -128,6 +128,18 @@ test-packages-parallel: test-packages
 # `make test` still runs all of them in sequence.
 test: test-packages test-hosted test-preview
 
+# Local edit loop. TEST_BASE adds committed changes since the merge base.
+# TEST_FILE selects one file instead. Keep CI and the complete suite independent.
+.PHONY: test-plan test-changed test-watch
+test-plan:
+	@python3 -B Scripts/local_tests.py --plan
+
+test-changed:
+	@python3 -B Scripts/local_tests.py
+
+test-watch:
+	@python3 -B Scripts/local_tests.py --watch
+
 # CI builds the six packages' tests in one workspace. Local SwiftPM builds run
 # one package at a time before any test runs (each
 # `swift build` already uses all cores, and running three `swift build`s at once hit

@@ -101,6 +101,9 @@ The [project reference](project-reference.md) preserves the architecture, cross-
 ```sh
 make bootstrap   # xcodegen, swiftformat, swiftlint, node + npm ci
 make build       # generates Plainsong.xcodeproj and builds
+make test-plan   # inspect the tests selected for local edits
+make test-changed # run that selection once
+make test-watch  # repeat on save until Ctrl-C
 make test        # Swift package tests + app tests + preview vitest suite
 cd preview-src && npm run typecheck
 ```
@@ -111,6 +114,11 @@ tooling and signed sandbox probes. If a timing check fails under load, rerun
 `make test` with the default single lane.
 
 Requires Xcode 16+ and macOS 14+.
+
+To keep a single test file in focus while editing its implementation, run
+`make test-watch TEST_FILE=preview-src/test/asset-path.test.ts`.
+See the [local testing guide](docs/local-testing.md) for Swift examples, branch
+comparisons and the limits of automatic selection. Run `make test` before review.
 
 ## Math (KaTeX)
 
