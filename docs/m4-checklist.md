@@ -97,6 +97,11 @@ keyboard sequences preserved `c` and `ts`.
 - [ ] Type `:sm` and confirm emoji shortcode suggestions insert the Unicode emoji.
 - [ ] Inside an existing YAML frontmatter block, start a new key line and confirm built-in keys plus keys from sibling files are suggested.
 - [ ] In an `.mdx` file with component imports, type `<` and confirm imported component names are suggested.
+- [ ] Select `old` in `[post](old)`, press Control-Space, then type `p`. Confirm the text becomes `[post](p)` with no suggestions. Repeat with Escape while Find is closed.
+- [ ] With suggestions open for `:sm`, press Cmd-F and press Return in Find. Repeat with the sidebar search field. Confirm the focused field handles Return and the document stays unchanged.
+- [ ] Switch to another window while suggestions are pending or visible. Confirm the list closes and stays closed on returning to the editor.
+- [ ] With the list open in an unfinished link destination or an MDX opening tag, type the missing `)` or `>` and press Return immediately. Confirm exactly one newline follows the closer. Repeat with a paired closer already present.
+- [ ] Start Traditional Chinese Zhuyin input while the emoji list is visible. Confirm the list closes, Control-Space cannot open it while text is marked, and choosing a character commits it once.
 - [ ] Hold normal typing in a large document and confirm typing remains responsive while completion requests appear only for trigger contexts or Control-Space.
 
 ## Frontmatter Panel
