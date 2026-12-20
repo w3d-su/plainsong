@@ -1237,6 +1237,8 @@ make generate         # Scripts/generate-project.sh: xcodegen generate, then ins
 make preview-bundle   # build preview-src → App/Resources/preview/ (commit the output)
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
+make test-parallel           # the full suite with two concurrent package test lanes
+make test-packages-parallel  # the package stage alone, including tooling and both signed probes
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
 make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
@@ -1307,7 +1309,13 @@ make format           # swiftformat . && swiftlint --fix
   whole when the lane ends, a failure lets the other lanes finish, and failed lanes'
   logs come last. On cancellation the runner prints already-failed and running lanes' logs.
   Wall-clock budgets that fail a test off CI are then measured while other lanes run, which
-  is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
+  is why 1 is the default. For a faster local run, `make test-parallel` and
+  `make test-packages-parallel` set the lane count to 2 on the corresponding
+  targets. A command-line `TEST_PACKAGES_JOBS` still takes precedence. Both
+  support `SHARED_PACKAGE_BUILD=1`. Only package test lanes overlap. Builds,
+  signed sandbox probes and the remaining stages keep their usual order.
+  Use plain `make test` for a quiet timing check if a budget fails under load.
+  A new package needs a `package-test-<name>` step in one lane
   (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
   requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
@@ -1379,7 +1387,10 @@ make format           # swiftformat . && swiftlint --fix
   `Fixtures/product-page.mdx`, `Fixtures/perf-100kb.md`,
   `Fixtures/perf-500kb.md`.
 - UI tests: minimal smoke (launch, open fixture, type, preview updates). Don't invest in
-  brittle full UI automation.
+  brittle full UI automation. Editor Find and Workspace Search check the current
+  value, label or selection only when the element exists. If the state is not
+  ready, they keep the full existence wait and then wait for the same predicate.
+  Keep event receipts, keyboard focus and disappearance checks separate.
 - Hosted fixtures: `makeWorkspaceFixture(files:)` waits for FSEvents to record the
   fixture's own writes (`WorkspaceFixtureEventSettle`) so the watcher started by opening
   the workspace cannot receive them. A test that writes more files before it opens the

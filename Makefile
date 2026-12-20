@@ -116,6 +116,14 @@ build: export PLAINSONG_INCREMENTAL_PROJECT = 1
 build: generate
 	xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug -onlyUsePackageVersionsFromResolvedFile $(if $(XCODE_DERIVED_DATA),-derivedDataPath "$(XCODE_DERIVED_DATA)") build
 
+# Run the usual targets with two package test lanes. Export the target-specific
+# default so the recursive make for run-package-tests also sees it. A command-line
+# TEST_PACKAGES_JOBS still wins. Builds and sandbox probes stay serial.
+.PHONY: test-parallel test-packages-parallel
+test-parallel test-packages-parallel: export TEST_PACKAGES_JOBS = 2
+test-parallel: test
+test-packages-parallel: test-packages
+
 # CI runs these groups as parallel jobs (.github/workflows/ci.yml); locally
 # `make test` still runs all of them in sequence.
 test: test-packages test-hosted test-preview

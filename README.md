@@ -105,6 +105,11 @@ make test        # Swift package tests + app tests + preview vitest suite
 cd preview-src && npm run typecheck
 ```
 
+For the full suite with up to two package test lanes at once, run
+`make test-parallel`. Use `make test-packages-parallel` for just the packages,
+tooling and signed sandbox probes. If a timing check fails under load, rerun
+`make test` with the default single lane.
+
 Requires Xcode 16+ and macOS 14+.
 
 ## Math (KaTeX)
