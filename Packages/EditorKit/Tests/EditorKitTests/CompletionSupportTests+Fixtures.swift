@@ -43,6 +43,7 @@ extension CompletionSupportTests {
 final class CompletionProbeTextView: STTextView {
     let requestedCompletion = XCTestExpectation(description: "The editor requested completions")
     var requestCount = 0
+    var presentsSuggestionsOnRequest = false
     var showingSuggestions = false
 
     override var isCompletionActive: Bool {
@@ -51,6 +52,7 @@ final class CompletionProbeTextView: STTextView {
 
     override func complete(_: Any?) {
         requestCount += 1
+        if presentsSuggestionsOnRequest { showingSuggestions = true }
         requestedCompletion.fulfill()
     }
 

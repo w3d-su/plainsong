@@ -42,6 +42,7 @@ final class CompletionSupportTests: XCTestCase {
             ("intro\nword", "s", false),
         ] {
             let textView = CompletionProbeTextView(frame: .zero)
+            textView.presentsSuggestionsOnRequest = true
             textView.requestedCompletion.isInverted = !expected
             textView.text = source
             textView.textSelection = NSRange(location: source.utf16.count, length: 0)
@@ -51,6 +52,8 @@ final class CompletionSupportTests: XCTestCase {
             XCTAssertEqual(Self.text(in: textView), source + typed)
             let result = await XCTWaiter.fulfillment(of: [textView.requestedCompletion], timeout: expected ? 2 : 0.1)
             XCTAssertEqual(result, .completed, source)
+            XCTAssertEqual(textView.requestCount, expected ? 1 : 0, source)
+            XCTAssertEqual(textView.isCompletionActive, expected, source)
             XCTAssertEqual(coordinator.completionRequest != nil, expected, source)
         }
     }
