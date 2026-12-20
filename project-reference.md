@@ -803,6 +803,11 @@ the task, including more brackets, stays untouched. An initial BOM is ignored.
 An unchecked space or tab and a checked `x` or `X` keep their spelling until
 the state changes.
 
+On iOS, opening a replacement document from Files while inactive does not
+transfer command focus. A valid task tap in the active, visible Preview can
+claim focus for the current writable binding without opening the keyboard.
+The native editor still validates the edit.
+
 ### 7.4 Build
 
 `make preview-bundle`: `npm ci && node build.mjs` → `App/Resources/preview/`. esbuild emits two
