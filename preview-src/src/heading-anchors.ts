@@ -11,18 +11,13 @@ export interface HeadingSlugFileData extends Record<string, unknown> {
 
 /** Hands out unique slugs in document order; a repeated base gets `-1`, `-2`, …. */
 export class HeadingSlugAllocator {
-  private readonly nextSuffix = new Map<string, number>();
+  private readonly used = new Set<string>();
 
   next(base: string): string {
     let slug = base;
-    let suffix = this.nextSuffix.get(base);
-    if (suffix !== undefined) {
-      do {
-        slug = `${base}-${suffix++}`;
-      } while (this.nextSuffix.has(slug));
-      this.nextSuffix.set(base, suffix);
-    }
-    this.nextSuffix.set(slug, 1);
+    let suffix = 0;
+    while (this.used.has(slug)) slug = `${base}-${++suffix}`;
+    this.used.add(slug);
     return slug;
   }
 }

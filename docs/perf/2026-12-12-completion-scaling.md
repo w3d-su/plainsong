@@ -9,6 +9,11 @@ changes. The typing gate remains open. The four completion engine files
 shrank by 50.3% and first-party production code by 0.25%. The project-wide
 targets of 100× faster and half the code remain unmet.
 
+On 2026-12-22 the preview allocator moved to
+[#407](https://github.com/w3d-su/plainsong/pull/407). The “Allocate IDs” rows and the
+preview source and bundle figures below describe that pull request, not this branch. Both
+versions of the allocator assign the same IDs.
+
 ## Measurements
 
 Baseline `109a5f0d16fb79661f11a60bd222cdedbbbf4d80` and the implementation

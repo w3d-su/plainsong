@@ -27,5 +27,10 @@ Both versions closed the final opener.
 An earlier comparison overlapped other builds. The last-opener p95 reached 25.462 ms
 on the baseline and 69.840 ms on the candidate. Both exceeded the 16 ms budget
 under that load. The second comparison stayed under 2.7 ms at p95 on the candidate.
+
+On 2026-12-22 the Italic change moved to
+[#409](https://github.com/w3d-su/plainsong/pull/409). Its row above describes that
+pull request, not this branch.
+
 These measurements cover the helpers. The [release typing gate](../release-performance.md)
 measures keyboard input through display and remains unverified by this probe.

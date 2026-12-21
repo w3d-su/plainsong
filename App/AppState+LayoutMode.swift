@@ -68,6 +68,10 @@ extension AppState {
         cycleLayoutMode()
     }
 
+    func setPreviewVisible(_ isVisible: Bool) {
+        setLayoutMode(isVisible ? .sourcePreview : .sourceOnly)
+    }
+
     func setLayoutMode(_ requestedMode: EditorLayoutMode) {
         let resolvedMode = resolveLayoutModeForCurrentAvailability(requestedMode)
         // The request was honored as-is (no WYSIWYG downgrade), so any earlier

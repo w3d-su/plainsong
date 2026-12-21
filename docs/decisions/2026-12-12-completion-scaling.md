@@ -27,7 +27,9 @@ every match. A heap would still need a final sort and explicit tie bookkeeping.
 The preview and Swift each reserve assigned heading IDs and remember the next
 suffix per base for one document pass. UTF-8 keys in Swift distinguish composed
 and decomposed spellings, as JavaScript strings do. Reserving only the count of
-each base would miss collisions with explicit suffixes.
+each base would miss collisions with explicit suffixes. On 2026-12-22 the preview half
+moved to [#407](https://github.com/w3d-su/plainsong/pull/407), which changes its
+speed but not its IDs.
 
 For plain heading text, use Foundation's locale-independent contextual lowercase
 mapping. Swift's default `lowercased()` produced `οσ` for `ΟΣ` in the test

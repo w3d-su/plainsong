@@ -54,24 +54,6 @@ describe("preview review regressions", () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(3);
   });
 
-  it("reserves explicit suffixes and rebuilds the same anchors after a heading changes", async () => {
-    const ids = () => Array.from(document.querySelectorAll("h1, h2, h3"), (heading) => heading.id);
-    const source = "# Title\n\n## title-1\n\n### Title\n\n# Title\n\n# Title-1\n\n# 🙂\n\n#";
-    await render(1, source);
-    expect(ids()).toEqual(["title", "title-1", "title-2", "title-3", "title-1-1", "section", "section-1"]
-      .map((slug) => `plainsong-heading-${slug}`));
-    await render(2, source.replace("## title-1", "## Other"));
-    expect(ids()).toEqual(["title", "other", "title-1", "title-2", "title-1-1", "section", "section-1"]
-      .map((slug) => `plainsong-heading-${slug}`));
-  });
-
-  it("matches workspace suggestions for contextual lowercase and word boundaries", async () => {
-    await render(1, "# ΟΣ\n# ος\n# ΟΣΑ\n# İ\n# a\uFEFFb\n# a\u0085b\n# a\u200Bb");
-    const ids = Array.from(document.querySelectorAll("h1"), (heading) => heading.id);
-    expect(ids).toEqual(["ος", "ος-1", "οσα", "i\u0307", "a-b", "ab", "ab-1"]
-      .map((slug) => `plainsong-heading-${slug}`));
-  });
-
   it("continues to forward file links to Swift", async () => {
     await render(1, "[file](other.md)");
     document.querySelector<HTMLAnchorElement>("a")!.click();

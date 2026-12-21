@@ -2,8 +2,7 @@
 import XCTest
 
 /// Editing helpers driven the way a person reaches them: typing a code fence one backtick
-/// at a time, pressing Enter with the caret in front of a list marker, and Italic on text
-/// that is already bold.
+/// at a time.
 final class MarkdownEditingTypedSequenceTests: XCTestCase {
     func testTypingThreeBackticksThenEnterBuildsAClosedFence() {
         var document = TypedDocument()
@@ -151,76 +150,6 @@ final class MarkdownEditingTypedSequenceTests: XCTestCase {
         assertEdit(.type("`", fileKind: .markdown), from: "<caret>", to: "`<caret>`")
         assertEdit(.type("`", fileKind: .markdown), from: "a <caret>", to: "a `<caret>`")
         assertEdit(.type("`", fileKind: .markdown), from: "``[[code]]", to: "```[[code]]`")
-    }
-
-    func testEnterBeforeOrInsideAListMarkerIsLeftToTheTextView() {
-        for raw in [
-            "<caret>- item",
-            "-<caret> item",
-            "    <caret>- item",
-            "<caret>1. one\n2. two",
-            "1<caret>. one\n2. two",
-            "- [<caret> ] todo",
-            "<caret>- ",
-        ] {
-            let input = MarkedText(raw)
-            XCTAssertNil(
-                MarkdownEditing.apply(
-                    .insertNewline(fileKind: .markdown),
-                    to: input.text,
-                    selection: input.selection
-                ),
-                raw
-            )
-        }
-    }
-
-    func testEnterAtTheStartOfListItemContentStillContinuesTheList() {
-        assertEdit(
-            .insertNewline(fileKind: .markdown),
-            from: "- <caret>item",
-            to: "- \n- <caret>item"
-        )
-        assertEdit(
-            .insertNewline(fileKind: .markdown),
-            from: "1. <caret>one\n2. two",
-            to: "1. \n2. <caret>one\n3. two"
-        )
-        assertEdit(
-            .insertNewline(fileKind: .markdown),
-            from: "- [x] <caret>done",
-            to: "- [x] \n- [ ] <caret>done"
-        )
-    }
-
-    func testItalicOnBoldTextAddsItalicInsteadOfReplacingBold() {
-        assertEdit(.format(.italic), from: "**[[word]]**", to: "***[[word]]***")
-        assertEdit(.format(.italic), from: "*[[*word*]]*", to: "**[[*word*]]**")
-        assertEdit(.format(.italic), from: "*[[*word**]]", to: "**[[*word**]]*")
-        assertEdit(.format(.italic), from: "[[**word**]]", to: "*[[**word**]]*")
-        assertEdit(.format(.italic), from: "a **[[中文]]** b", to: "a ***[[中文]]*** b")
-    }
-
-    func testItalicNeverTakesHalfOfAnAsymmetricBoldRun() {
-        assertEdit(.format(.italic), from: "[[*word**]]", to: "*[[*word**]]*")
-        assertEdit(.format(.italic), from: "[[**word*]]", to: "*[[**word*]]*")
-        assertEdit(.format(.italic), from: "*[[word]]**", to: "**[[word]]***")
-        assertEdit(.format(.italic), from: "**[[word]]*", to: "***[[word]]**")
-    }
-
-    func testItalicStillTogglesOffItalicAndBoldItalic() {
-        assertEdit(.format(.italic), from: "*[[word]]*", to: "[[word]]")
-        assertEdit(.format(.italic), from: "[[*word*]]", to: "[[word]]")
-        assertEdit(.format(.italic), from: "***[[word]]***", to: "**[[word]]**")
-        assertEdit(.format(.italic), from: "**[[*word*]]**", to: "**[[word]]**")
-        assertEdit(.format(.italic), from: "[[***word***]]", to: "[[**word**]]")
-        assertEdit(.format(.italic), from: "[[**]]", to: "[[]]")
-    }
-
-    func testBoldIsUnchangedNextToItalicDelimiters() {
-        assertEdit(.format(.bold), from: "*[[word]]*", to: "***[[word]]***")
-        assertEdit(.format(.bold), from: "***[[word]]***", to: "*[[word]]*")
-        assertEdit(.format(.bold), from: "[[**word**]]", to: "[[word]]")
     }
 
     private func assertEdit(

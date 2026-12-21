@@ -54,6 +54,21 @@ extension WorkspaceSearchPipeline {
         }
     }
 
+    func physicalPreflightFailureOutcome(
+        _ candidate: WorkspaceSearchCandidate,
+        reason: WorkspaceSearchSkipReason,
+        planIndex: Int
+    ) -> WorkspaceSearchReadOutcome {
+        WorkspaceSearchReadOutcome(
+            planIndex: planIndex,
+            payload: .skipped(WorkspaceSearchSkippedFile(
+                relativePath: candidate.relativePath,
+                reason: reason
+            )),
+            diskReadByteCount: nil
+        )
+    }
+
     func skipReason(
         for error: WorkspaceSearchFileReadError
     ) -> WorkspaceSearchSkipReason {
