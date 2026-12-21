@@ -317,7 +317,7 @@ enum EditingBehaviorsSupport {
         guard let edit = edit(for: command, textView: textView, selection: selection, fileKind: fileKind)
         else { return nil }
 
-        return proposal(for: edit, restoresSelectionOnRedo: restoresSelectionOnRedo(command))
+        return proposal(for: edit, restoresSelectionOnRedo: isMathCommand(command))
     }
 
     static func applyReplacement(
@@ -372,28 +372,11 @@ enum EditingBehaviorsSupport {
         // re-enters shouldChangeText during insertText, so an inout guard here traps.
         editingGuard.isApplying = true
         defer { editingGuard.isApplying = false }
-        // STTextView's undo closure reselects the entire replacement on redo.
-        // For the math commands only, group a second action that runs after
-        // that redo and puts the caret back on the inner selection
-        // (`$[[formula]]$`, not `$formula$`). Other behaviors keep STTextView's
-        // native undo registration and typing coalescing untouched.
-        let undoManager = textView.undoManager
-        let groupsSelectionRedo = restoresSelectionOnRedo && undoManager?.isUndoRegistrationEnabled == true
-        // Skip the selection action when the text view refused the edit, or the
-        // group would be an undo step that changes nothing. Compare the text, not
-        // its length: display math replacing a blank line of spaces can keep the
-        // length. Menu-only path, so the copy is off the keystroke path.
-        let textBefore = groupsSelectionRedo ? currentText(of: textView) : nil
-        if groupsSelectionRedo {
-            undoManager?.beginUndoGrouping()
+        if restoresSelectionOnRedo {
+            insertMath(edit, in: textView)
+            return
         }
         textView.insertText(edit.replacementString, replacementRange: edit.replacementRange)
-        if groupsSelectionRedo {
-            if currentText(of: textView) != textBefore {
-                registerMathCommandSelectionRedo(edit.newSelection, on: textView)
-            }
-            undoManager?.endUndoGrouping()
-        }
         textView.textSelection = edit.newSelection
     }
 

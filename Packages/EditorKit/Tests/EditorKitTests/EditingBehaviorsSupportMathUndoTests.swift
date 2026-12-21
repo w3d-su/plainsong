@@ -10,6 +10,36 @@ import XCTest
 /// that selection fix-up.
 @MainActor
 final class EditingBehaviorsSupportMathUndoTests: XCTestCase {
+    func testInlineMathIsOneUndoStepSeparateFromCoalescedTyping() throws {
+        let textView = STTextView(frame: .zero)
+        let undo = try XCTUnwrap(textView.undoManager)
+        let key = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "a", charactersIgnoringModifiers: "a",
+            isARepeat: false, keyCode: 0
+        ))
+        textView.keyDown(with: key)
+        textView.keyDown(with: key)
+        XCTAssertEqual(Self.text(in: textView), "aa")
+        XCTAssertEqual(undo.groupingLevel, 1)
+
+        EditingBehaviorsSupport.applyCommand(
+            .format(.insertInlineMath), to: textView, editingGuard: EditingBehaviorGuard()
+        )
+        XCTAssertEqual(Self.text(in: textView), "aa$x$")
+        XCTAssertEqual(undo.groupingLevel, 0)
+
+        undo.undo()
+        XCTAssertEqual(Self.text(in: textView), "aa")
+        undo.undo()
+        XCTAssertEqual(Self.text(in: textView), "")
+        undo.redo()
+        XCTAssertEqual(Self.text(in: textView), "aa")
+        undo.redo()
+        XCTAssertEqual(Self.text(in: textView), "aa$x$")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 3, length: 1))
+    }
+
     func testInlineMathCommandUndoRedoRestoresTextAndSelection() {
         let textView = STTextView(frame: .zero)
         textView.text = "E = mc^2"
@@ -74,6 +104,31 @@ final class EditingBehaviorsSupportMathUndoTests: XCTestCase {
 
         textView.undoManager?.undo()
         XCTAssertEqual(Self.text(in: textView), "para\n\nnext")
+    }
+
+    func testRefusedMathEditPreservesSelectionWithAndWithoutUndoRegistration() throws {
+        for registersUndo in [true, false] {
+            let textView = STTextView(frame: .zero)
+            let source = "prefix word suffix"
+            let selection = NSRange(location: 7, length: 4)
+            textView.text = source
+            textView.textSelection = selection
+            let undo = try XCTUnwrap(textView.undoManager)
+            undo.removeAllActions()
+            XCTAssertFalse(undo.canUndo)
+            if !registersUndo { undo.disableUndoRegistration() }
+            defer { if !registersUndo { undo.enableUndoRegistration() } }
+            let refusing = RefusingTextDelegate()
+            textView.textDelegate = refusing
+
+            EditingBehaviorsSupport.applyCommand(.format(.insertInlineMath), to: textView,
+                                                 editingGuard: EditingBehaviorGuard())
+
+            XCTAssertEqual(refusing.refusals, 1)
+            XCTAssertEqual(Self.text(in: textView), source)
+            XCTAssertEqual(textView.selectedRange(), selection)
+            XCTAssertFalse(undo.canUndo)
+        }
     }
 
     func testOnlyMathCommandsRestoreSelectionOnRedo() throws {

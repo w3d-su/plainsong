@@ -135,6 +135,9 @@ previewRoot.addEventListener("click", (event) => {
     'input[data-task-checkbox="true"]',
   );
   if (checkbox) {
+    // The browser toggles before dispatching click. Send that intent, but let
+    // only a source render commit it: a refused edit produces no new render.
+    event.preventDefault();
     const line = sourceLineForElement(checkbox);
     if (line !== undefined) {
       postBridgeMessage({

@@ -1,0 +1,5 @@
+"a\r\nb"	refused
+"a$́b"	refused
+"a\nb"	refused
+"a\rb"	refused
+"a＄b"	wrapped

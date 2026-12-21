@@ -80,6 +80,56 @@ final class IOSProductionDocumentWorkflowTests: XCTestCase {
         XCTAssertEqual(runtime.editor.textView.text, acknowledgement.savedText)
     }
 
+    func testPreviewCheckboxClaimsOnlyTheWritableReplacementOpenedFromFilesWhileInactive() async throws {
+        let (fixture, runtime, controller) = try fixtureRuntime()
+        let original = Data("- [ ] Task\n".utf8)
+        try original.write(to: fixture.first)
+        try original.write(to: fixture.second)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: fixture.first.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fixture.second.path)
+        runtime.startObserving()
+        await runtime.openURL(fixture.first)
+        try await waitUntil("read-only document has the command route") {
+            runtime.editor.captureSnapshot()?.isFocused == true
+        }
+        let first = try XCTUnwrap(runtime.editor.captureSnapshot())
+        XCTAssertFalse(first.canWrite)
+
+        runtime.setSceneActive(false)
+        await runtime.openURL(fixture.second)
+        let second = try XCTUnwrap(runtime.editor.captureSnapshot())
+        XCTAssertNotEqual(first.bindingID, second.bindingID)
+        XCTAssertTrue(second.canWrite)
+        runtime.scene.showPane(.preview)
+        func checkTask() {
+            controller.applyPreviewCheckbox(revision: second.revision, line: 1, checked: true)
+        }
+        checkTask()
+        runtime.setSceneActive(true)
+        controller.applyPreviewCheckbox(revision: first.revision, line: 1, checked: true)
+        runtime.scene.showPane(.source)
+        checkTask()
+        runtime.scene.showPane(.preview)
+        runtime.scene.present(.workspaceSearch)
+        XCTAssertNotNil(runtime.scene.presentation)
+        checkTask()
+        runtime.scene.dismissPresentation()
+        XCTAssertEqual(runtime.editor.captureSnapshot()?.isFocused, false)
+        XCTAssertEqual(controller.handle?.session.text, "- [ ] Task\n")
+
+        checkTask()
+        XCTAssertEqual(runtime.editor.captureSnapshot()?.isFocused, true)
+        XCTAssertEqual(controller.handle?.session.text, "- [x] Task\n")
+        try await waitUntil("checkbox autosaved") {
+            try Data(contentsOf: fixture.second) == Data("- [x] Task\n".utf8)
+        }
+        XCTAssertEqual(try Data(contentsOf: fixture.first), original)
+        for (file, mode) in [(fixture.first, 0o444), (fixture.second, 0o644)] {
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            XCTAssertEqual(attributes[.posixPermissions] as? Int, mode)
+        }
+    }
+
     func testFolderRowsReuseTheGrantAndReopenTheDocument() async throws {
         let (fixture, _, controller) = try fixtureRuntime()
         try await controller.openPickedURL(fixture.root, scope: .directory)
