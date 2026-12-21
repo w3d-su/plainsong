@@ -3,7 +3,7 @@
 - Date: 2026-12-22
 - Commit: the change that adds this file, against `main` at `2d7fdfb0`
 - Environment: Apple M1 Pro, macOS 27.0 (26A428), Xcode 27.0 (27A5194q), Swift 6.4, Release.
-  The one-minute load average was 14–19.
+  Simulator tests ran at the same time; the one-minute load average was 181–238.
 - Fixture: `Fixtures/large-1mb.md`, a newline and the last line below, in `NSTextStorage`
 - Procedure: build the probe below as a Swift package against each revision's
   `Packages/MarkdownCore` with `swift build -c release`, then run
@@ -15,15 +15,16 @@
 
 | Operation | Last line | Main (µs) | Change (µs) |
 | --- | --- | ---: | ---: |
-| Enter in the item's content | `- item` | 1,591.1 | 1,558.2 |
-| Enter before the marker | `- item` | 1,609.4 | 1.7 |
-| Italic on a plain word | `word` | 0.85 | 0.83 |
-| Italic on the word inside bold | `**word**` | 0.97 | 1.10 |
-| Italic on the selected bold text | `**word**` | 1.62 | 3.23 |
+| Enter in the item's content | `- item` | 1,582.3 | 1,526.8 |
+| Enter before the marker | `- item` | 1,584.4 | 1.7 |
+| Italic on a plain word | `word` | 0.83 | 0.83 |
+| Italic on the word inside bold | `**word**` | 0.95 | 1.13 |
+| Italic on the selected bold text | `**word**` | 1.58 | 2.64 |
 
 Enter before the marker now returns before the fenced-code check that scans the document.
-Italic looks at two characters on each side of each delimiter. When the selection includes
-the delimiters it also reads the selected text once, which the toggle already copies.
+Italic looks at two characters on each side of each delimiter, and back over any
+backslashes before them. When the selection includes a bold delimiter it also reads the
+selected text once, which the toggle already copies.
 
 ```swift
 import AppKit

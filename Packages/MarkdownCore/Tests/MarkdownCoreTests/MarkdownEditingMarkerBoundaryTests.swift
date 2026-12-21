@@ -6,12 +6,10 @@ final class MarkdownEditingMarkerBoundaryTests: XCTestCase {
     func testEnterBeforeOrInsideAListMarkerIsLeftToTheTextView() {
         for raw in [
             "<caret>- item",
-            "-<caret> item",
             "    <caret>- item",
             "<caret>1. one\n2. two",
             "1<caret>. one\n2. two",
             "- [<caret> ] todo",
-            "- [ ]<caret> todo",
             "<caret>- ",
         ] {
             let input = MarkedText(raw)
@@ -44,6 +42,16 @@ final class MarkdownEditingMarkerBoundaryTests: XCTestCase {
         )
     }
 
+    func testEnterAtTheEndOfTheMarkerContinuesTheList() {
+        assertEdit(.insertNewline(fileKind: .markdown), from: "-<caret> item", to: "-\n- <caret> item")
+        assertEdit(
+            .insertNewline(fileKind: .markdown),
+            from: "1.<caret> one\n2. two",
+            to: "1.\n2. <caret> one\n3. two"
+        )
+        assertEdit(.insertNewline(fileKind: .markdown), from: "- [ ]<caret> todo", to: "- [ ]\n- [ ] <caret> todo")
+    }
+
     /// A second Enter in the middle of an item: the first one left a space before `two`.
     func testEnterBeforeLeadingSpaceInItemContentContinuesTheList() {
         assertEdit(.insertNewline(fileKind: .markdown), from: "- <caret> two", to: "- \n- <caret> two")
@@ -73,6 +81,13 @@ final class MarkdownEditingMarkerBoundaryTests: XCTestCase {
         assertEdit(.format(.italic), from: "[[*word**]]", to: "[[word*]]")
         assertEdit(.format(.italic), from: "[[**word*]]", to: "[[*word]]")
         assertEdit(.format(.italic), from: "\\**[[word]]*", to: "\\*[[word]]")
+    }
+
+    func testItalicTreatsEscapedAsterisksAsText() {
+        assertEdit(.format(.italic), from: #"[[*f\*\*\**]]"#, to: #"[[f\*\*\*]]"#)
+        assertEdit(.format(.italic), from: #"***[[note\*]]* more**"#, to: #"**[[note\*]] more**"#)
+        assertEdit(.format(.italic), from: #"\*[[word]]*"#, to: #"\**[[word]]**"#)
+        assertEdit(.format(.italic), from: #"\\*[[word]]*"#, to: #"\\[[word]]"#)
     }
 
     func testItalicOnASelectionOfTwoDifferentPairsKeepsTheBoldPair() {

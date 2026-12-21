@@ -468,9 +468,9 @@ replacement local to EditorKit.
 
 - **List continuation:** Enter inside `-`/`*`/`1.`/`- [ ]` list inserts next marker
   (renumbering ordered lists); Enter on an empty item removes the marker (exits list).
-  Both apply only with the caret after the marker (and checkbox) and the space that
-  follows it. Before that point Enter is a plain newline, so no second marker lands in
-  front of the existing one.
+  Both apply only with the caret at or after the end of the marker (and checkbox).
+  Before that point Enter is the text view's plain newline, as in a paragraph, so no
+  second marker lands in front of the existing one.
   Tab / Shift-Tab indents/outdents list items, including every list item overlapped by
   a multi-line selection. An ordered marker has 1–9 digits (CommonMark §5.2); a longer
   number is paragraph text, which keeps the renumbering arithmetic far from `Int` overflow.
