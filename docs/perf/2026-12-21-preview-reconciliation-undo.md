@@ -1,5 +1,8 @@
 # macOS Preview Undo after source reconciliation
 
+The [follow-up comparison](2026-12-21-preview-undo-writer.md) includes the
+writer checks and the handling of refused keystrokes and IME commits.
+
 On December 21, 2026 (UTC+8), I compared PR #399 at
 `d5c8ff9f15d758faa8f738fe1685cbed38e4db88` (A) with the reconciliation fix at
 `ef5157f5b5b87fb66c184087bf674e155bed5bc6` (B). Both ran as arm64 Release on an

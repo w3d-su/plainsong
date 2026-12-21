@@ -1,5 +1,8 @@
 # Preview undo routing: Mac typing check
 
+For the post-review build that also checks writer ownership and clears stale
+history, see the [December 21 comparison](2026-12-21-preview-undo-writer.md).
+
 On December 15, 2026 (PST), I compared main `7746177f` with the production changes in
 `0b3d62c3` on an Apple M4 Pro VM, macOS 26.6.2 (25G83), Xcode 26.6 (17F113),
 arm64 Release. The editor remembers the binding and revision of an accepted
