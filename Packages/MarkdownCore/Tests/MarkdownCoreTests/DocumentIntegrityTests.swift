@@ -47,14 +47,16 @@ final class DocumentIntegrityTests: XCTestCase {
     }
 
     /// `[x](` repeated never closes a destination. Each failed scan used to run to the end of
-    /// the label, which made the Link command quadratic on the editor thread.
+    /// the label, which made the Link command quadratic on the editor thread. Eight times the
+    /// input costs about 8 times the work when linear and 64 times when quadratic.
     func testLinkUnwrapStaysLinearForUnclosedDestinations() throws {
-        let label = String(repeating: "[x](", count: 20000)
-        let start = ContinuousClock.now
-        let edit = try linkEdit("[\(label)](y)")
-        let elapsed = ContinuousClock.now - start
-        XCTAssertEqual(edit.replacementString, label)
-        XCTAssertLessThan(elapsed, .seconds(5))
+        var small = UInt64.max
+        var large = UInt64.max
+        for _ in 0 ..< 5 {
+            small = try min(small, linkUnwrapCPUTime(repeating: 500))
+            large = try min(large, linkUnwrapCPUTime(repeating: 4000))
+        }
+        XCTAssertLessThan(large, small * 24, "CPU nanoseconds for 500 / 4,000 links: \(small) / \(large)")
     }
 
     func testDefaultFrontmatterParsesWithEmptyTitleAndPreservesBody() throws {
@@ -135,6 +137,16 @@ final class DocumentIntegrityTests: XCTestCase {
             XCTAssertEqual(Frontmatter.updating(source, key: "title", value: .string("New")),
                            prefix + "title: \"New\"  # keep\r\n---\r\n")
         }
+    }
+
+    /// CPU time of this thread, so a busy machine does not look like a slower scan.
+    private func linkUnwrapCPUTime(repeating count: Int) throws -> UInt64 {
+        let label = String(repeating: "[x](", count: count)
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let edit = try linkEdit("[\(label)](y)")
+        let elapsed = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
+        XCTAssertEqual(edit.replacementString, label)
+        return elapsed
     }
 
     private func linkEdit(_ source: String) throws -> MarkdownEditResult {
