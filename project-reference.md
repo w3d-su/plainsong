@@ -584,7 +584,7 @@ Format Table advances the restored caret to the end of a scalar if the new paddi
 | Replace | (Edit menu, no shortcut) | replace the current match and advance; only while the bar is visible and the row expanded |
 | Replace All | (Edit menu, no shortcut) | replace every match as one undo step; same eligibility as Replace |
 | Link | ⌘K | `[sel](cursor)` |
-| Insert Inline Math | (Format menu) | `$x$` with `x` selected, or wrap a single-line selection as `$sel$`; inside an existing formula selects its content instead; refused (beep, no edit) in frontmatter, code, or next to an unescaped `$` |
+| Insert Inline Math | (Format menu) | `$x$` with `x` selected, or wrap a single-line selection as `$sel$`; inside an existing formula selects its content instead; refused (beep, no edit) in frontmatter, code, next to an unescaped `$`, or when the selection to wrap contains CR, LF, CRLF or a literal `$` (including one followed by a combining mark) |
 | Insert Display Math | (Format menu) | `$$` block padded to paragraph breaks; inside an existing formula selects its content; refused (beep, no edit) in frontmatter, code, or on list/quote/heading/table lines |
 | Heading 1–6 | ⌘1…⌘6 | replace line prefix |
 | Paragraph | ⌘0 | strip heading prefix |
@@ -614,6 +614,10 @@ are discoverable and scriptable. Format menu actions route through the AppKit re
 chain so commands apply to the focused editor in the key window; if focus is in the
 sidebar or preview, the formatting command no-ops instead of falling back to another
 editor.
+
+If the editor rejects a math insertion, the original selection and undo history are preserved.
+An accepted math insertion is one undo step, separate from adjacent typing.
+Redo of an accepted math insertion reselects the formula content, including after a same-length replacement.
 
 ### 6.5 Completion engine
 
@@ -866,7 +870,14 @@ remain inside the line. On Mac and iOS, a task may follow several list and quote
 markers on one line (`1. > - [ ] task`). Only the task state changes. Text after
 the task, including more brackets, stays untouched. An initial BOM is ignored.
 An unchecked space or tab and a checked `x` or `X` keep their spelling until
-the state changes.
+the state changes. On both platforms, the preview sends the requested state
+but cancels the browser's default toggle. The checkmark changes when the
+updated source renders, so a refused edit leaves the displayed state intact.
+
+On iOS, opening a replacement document from Files while inactive does not
+transfer command focus. A valid task tap in the active, visible Preview can
+claim focus for the current writable binding without opening the keyboard.
+The native editor still validates the edit.
 
 ### 7.4 Build
 
@@ -1301,7 +1312,12 @@ make bootstrap        # brew install xcodegen swiftformat swiftlint node; npm ci
 make generate         # Scripts/generate-project.sh: xcodegen generate, then installs the committed Package.resolved (run after editing project.yml)
 make preview-bundle   # build preview-src → App/Resources/preview/ (commit the output)
 make build            # xcodebuild -scheme Plainsong build
+make test-plan        # preview checks for staged, unstaged and untracked changes
+make test-changed     # run the selected checks once
+make test-watch       # run on save until Ctrl-C, with optional TEST_FILE or TEST_BASE
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
+make test-parallel           # the full suite with two concurrent package test lanes
+make test-packages-parallel  # the package stage alone, including tooling and both signed probes
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
 make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
@@ -1309,6 +1325,15 @@ cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this se
 make format           # swiftformat . && swiftlint --fix
 ```
 
+- The [local edit loop](docs/local-testing.md) selects the owning suite for source
+  edits and can focus individual XCTest classes or Vitest files. `TEST_FILE`
+  overrides the diff. `TEST_BASE` adds branch commits since the merge base.
+  The watcher collects saves while waiting for the shared Mac lock. It runs
+  preview and iOS tooling outside that lock and retries failed groups separately.
+  Only `IOSAcceptanceTests/UI/` selects simulator acceptance. Other files in
+  `IOSAcceptanceTests/` select the Mac `ios-acceptance-components` runner.
+  These checks provide early feedback. Keep the complete `make test` run in §17.
+  Full Mac runs, XCUITest and simulator runs require a manual invocation.
 - CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux
   release binaries in the Ubuntu `lint` job (`.github/workflows/ci.yml`, mirrored by
   `SWIFTFORMAT_VERSION` and `SWIFTLINT_VERSION` in the Makefile), not via Homebrew, so lint
@@ -1372,7 +1397,13 @@ make format           # swiftformat . && swiftlint --fix
   whole when the lane ends, a failure lets the other lanes finish, and failed lanes'
   logs come last. On cancellation the runner prints already-failed and running lanes' logs.
   Wall-clock budgets that fail a test off CI are then measured while other lanes run, which
-  is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
+  is why 1 is the default. For a faster local run, `make test-parallel` and
+  `make test-packages-parallel` set the lane count to 2 on the corresponding
+  targets. A command-line `TEST_PACKAGES_JOBS` still takes precedence. Both
+  support `SHARED_PACKAGE_BUILD=1`. Only package test lanes overlap. Builds,
+  signed sandbox probes and the remaining stages keep their usual order.
+  Use plain `make test` for a quiet timing check if a budget fails under load.
+  A new package needs a `package-test-<name>` step in one lane
   (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
   requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
@@ -1444,7 +1475,10 @@ make format           # swiftformat . && swiftlint --fix
   `Fixtures/product-page.mdx`, `Fixtures/perf-100kb.md`,
   `Fixtures/perf-500kb.md`.
 - UI tests: minimal smoke (launch, open fixture, type, preview updates). Don't invest in
-  brittle full UI automation.
+  brittle full UI automation. Editor Find and Workspace Search check the current
+  value, label or selection only when the element exists. If the state is not
+  ready, they keep the full existence wait and then wait for the same predicate.
+  Keep event receipts, keyboard focus and disappearance checks separate.
 - Hosted fixtures: `makeWorkspaceFixture(files:)` waits for FSEvents to record the
   fixture's own writes (`WorkspaceFixtureEventSettle`) so the watcher started by opening
   the workspace cannot receive them. A test that writes more files before it opens the
