@@ -8,6 +8,9 @@ extension MarkdownTextViewCoordinator {
             return
         }
 
+        if let textView = notification.object as? STTextView {
+            acquireWriterForDirectEdit(in: textView)
+        }
         isChangingNativeText = true
         if let textView = notification.object as? MarkdownSTTextView {
             textView.capturePotentialMarkedTextReplacementRange(textView.selectedRange())
@@ -61,6 +64,7 @@ extension MarkdownTextViewCoordinator {
         shouldChangeTextIn affectedCharRange: NSTextRange,
         replacementString: String?
     ) -> Bool {
+        isNextNativeEditPreflighted = false
         if !isUpdating, editingBehaviorGuard.isApplying {
             return authorizeReentrantReplacement(in: textView)
         }
@@ -141,6 +145,7 @@ extension MarkdownTextViewCoordinator {
             (textView as? MarkdownSTTextView)?
                 .discardUnconfirmedMarkedTextReplacementRange()
         }
+        isNextNativeEditPreflighted = shouldAllowNativeInput && !isUpdating
 
         return shouldAllowNativeInput
     }

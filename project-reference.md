@@ -632,13 +632,17 @@ names, and `completionWorkspace` republishes only when its value changes literal
   an external resolution in progress, writer release (even on identical Reload)
   and adoption by another window all block routing.
   A whole-source write does not register an undo step. Switching document bindings
-  or installing different source on reload, writer activation or reconciliation
-  discards stale undo and redo ranges, including the edit still being published.
+  or installing different source from outside the editor (an App whole-source write,
+  reload, writer activation or reconciliation) discards stale undo and redo ranges,
+  including the edit still being published.
+  Rename, Move and an identical Reload release the writer but keep the text and its
+  history. In Source, the next Undo, Redo, paste, drop, Services or word-case edit
+  takes the writer back before it changes the text, as typing does.
   A rejected publication revokes Preview's target even when the text already
-  matches. Keep Mine with unchanged source and refused typing, composition
-  commits or Replace operations that restore their exact starting revision and
-  text preserve prior Undo and Redo without registering the refusal. Formatting and
-  Find remain focus-specific.
+  matches. Keep Mine with unchanged source preserves prior Undo and Redo. So do
+  refused typing, paste, text drops, Services, composition commits and Replace
+  operations that restore their exact starting revision and text; the refusal itself
+  is not registered. Formatting and Find remain focus-specific.
 - One `WKWebView` per editor pane loads the bundled `index.html` once and
   stays alive (re-render via JS, never reload the page per keystroke). Only the editor
   view's `@StateObject` state owns its `PreviewController`: closures stored on the

@@ -56,6 +56,25 @@ extension MarkdownTextViewCoordinator {
         return requestWriterActivation(in: textView)
     }
 
+    /// Undo, Redo, Paste, drops, Services and word-case commands replace text without
+    /// calling shouldChangeText. Rename, Move and an identical Reload release the writer
+    /// and keep the text, so ask here or that first edit is refused.
+    func acquireWriterForDirectEdit(in textView: STTextView) {
+        let wasPreflighted = isNextNativeEditPreflighted
+        isNextNativeEditPreflighted = false
+        // STTextView has already chosen the range to replace, so never install another
+        // source here. Publication handles a stale revision or a refused activation.
+        guard !wasPreflighted,
+              writerAuthorizedTextMutationDepth == 0,
+              !textView.hasMarkedText(),
+              installedDocument.isSourceRevisionCurrent(),
+              case let .activated(snapshot)? = installedDocument.requestWriterActivation(
+                  installationID: documentBindingInstallationID
+              )
+        else { return }
+        acceptWriterActivation(snapshot)
+    }
+
     /// Acquires exact installation authority before an asynchronous operation can
     /// create external side effects. The App-owned pending-source fence is also the
     /// persistent writer lease: another installation cannot take the writer until

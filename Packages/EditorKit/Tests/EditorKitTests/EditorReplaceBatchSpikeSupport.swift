@@ -27,6 +27,8 @@ enum EditorReplaceBatchSpikeSupport {
         /// PR D publication knobs. Defaults keep the R0 accept-and-advance-by-one model.
         var rejectsPublications = false
         var rejectsWriterActivations = false
+        /// Refuses a publication from any installation but the active writer, as App does.
+        var requiresActiveWriter = false
         var revisionStep = 1
         /// Accepts a different source than published, as an App reconciliation would.
         var reconcilesPublication: ((String) -> String)?
@@ -66,13 +68,16 @@ enum EditorReplaceBatchSpikeSupport {
                         self.writerActivations += 1
                         return .activated(self.snapshot)
                     case .release:
+                        if self.requiresActiveWriter { self.activeWriterInstallation = nil }
                         return .released
                     }
                 },
                 pendingSource: { _ in },
                 publish: { publication in
                     self.publications.append(publication.source)
-                    if self.rejectsPublications {
+                    if self.rejectsPublications ||
+                        (self.requiresActiveWriter && self.activeWriterInstallation != publication.installation)
+                    {
                         return .rejected(self.snapshot)
                     }
                     let reconciled = self.reconcilesPublication?(publication.source)

@@ -20,6 +20,8 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var isUpdating = false
     var lastNativeEdit: (binding: EditorDocumentBindingID, revision: Int)?
     var isChangingNativeText = false
+    /// shouldChangeText already asked for the writer on behalf of the next native edit.
+    var isNextNativeEditPreflighted = false
     var sourceHistoryObserver: CoordinatorNotificationObserver?
     var guardedReplacementBase: EditorDocumentSourceSnapshot?
     var isUserEditing = false

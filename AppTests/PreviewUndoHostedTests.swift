@@ -8,13 +8,13 @@ import XCTest
 
 @MainActor
 extension EditorFindHostedGateTests {
-    private struct PreviewUndoWorkspace {
+    struct PreviewUndoWorkspace {
         let app: AppState
         let group: HostedWorkspaceGroup
         let window: DesignatedKeyWindow
     }
 
-    private func mountPreviewUndoWorkspace(source: String) async throws -> PreviewUndoWorkspace {
+    func mountPreviewUndoWorkspace(source: String) async throws -> PreviewUndoWorkspace {
         let fixture = try makeWorkspaceFixture(files: ["post.md": source])
         let app = fixture.appState
         app.setLayoutMode(.sourcePreview)

@@ -27,9 +27,12 @@ final class EditorInputUndo {
     }
 
     func suppressRejectedInput(in view: STTextView) -> Bool {
-        guard case .handling = state, let manager = view.undoManager,
-              !manager.isUndoing, !manager.isRedoing
-        else { return false }
+        guard let manager = view.undoManager, !manager.isUndoing, !manager.isRedoing else { return false }
+        switch state {
+        case .idle: return false
+        case .suspended: return true // One insertion can be refused at several carets.
+        case .handling: break
+        }
         view.breakUndoCoalescing()
         if manager.isUndoRegistrationEnabled {
             manager.disableUndoRegistration()

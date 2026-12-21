@@ -388,6 +388,13 @@ final class MarkdownSTTextView: STTextView {
         super.paste(sender)
     }
 
+    /// Paste, text drops and Services arrive here. A refusal keeps the earlier history.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        var didRead = false
+        inputUndo.perform { didRead = super.readSelection(from: pboard, type: type) }
+        return didRead
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
             return imageFileDropHandler == nil ? [] : .copy
