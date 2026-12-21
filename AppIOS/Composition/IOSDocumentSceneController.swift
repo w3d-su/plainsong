@@ -20,6 +20,7 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
     let openDestinationFolder: @MainActor (URL) async throws -> IOSWorkspaceGrant
     var openExternalURL: ((URL) -> Void)?
     var onPreviewDocumentOpened: (() -> Void)?
+    var canClaimPreviewFocus: () -> Bool = { false }
     var onNavigationFailure: ((String) -> Void)?
     var onPreviewUnavailable: ((String) -> Void)? {
         didSet { deliverPendingPreviewUnavailable() }

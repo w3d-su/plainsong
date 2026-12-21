@@ -7,6 +7,7 @@ final class MarkdownTableRowStructureTests: XCTestCase {
         let lines = ["a | paragraph", "| H |", "|---|", "| |", "|😀|", #"a\|b|| c |"#, "---|--", " |z |"]
         for ending in ["\r", "\r\n", "\n"] {
             let text = lines.joined(separator: ending)
+            let storage = NSMutableAttributedString(string: text)
             var rows: [MarkdownTableRowStructure] = []
             var start = 0
             for line in lines {
@@ -20,15 +21,41 @@ final class MarkdownTableRowStructureTests: XCTestCase {
                     let anchor = editable.lastIndex { $0.location <= caret }
                     for backwards in [false, true] {
                         let target = anchor.map { $0 + (backwards ? -1 : 1) }
-                        let expected = target.flatMap { editable.indices.contains($0) ? editable[$0] : nil }
                         let selection = NSRange(location: caret, length: 0)
+                        let expected = target.flatMap { editable.indices.contains($0) ? editable[$0] : nil }
+                            ?? (row == rows[0] ? nil : selection)
                         let command = MarkdownEditCommand.insertTab(backwards: backwards)
                         let result = MarkdownEditing.apply(command, to: text, selection: selection)
                         let context = "\(ending.debugDescription), \(caret), \(backwards)"
                         XCTAssertEqual(result?.newSelection, expected, context)
+                        XCTAssertEqual(
+                            MarkdownEditing.apply(command, in: storage, selection: selection),
+                            result,
+                            context
+                        )
                     }
                 }
             }
+        }
+    }
+
+    func testRepeatedTabAtTableEdgesConsumesNativeInputWithoutReplacingSelection() throws {
+        let source = "中文|日本語\n---|---\n韓國|👍🏽尾"
+        let storage = NSMutableAttributedString(string: source)
+        for (key, start, edge) in [("\t", "韓國", "👍🏽尾"), ("\u{19}", "日本語", "中文")] {
+            let command = try XCTUnwrap(MarkdownEditCommand(typedText: key, fileKind: .markdown))
+            let initial = (source as NSString).range(of: start)
+            let selected = (source as NSString).range(of: edge)
+            let first = MarkdownEditing.apply(command, in: storage, selection: initial)
+            XCTAssertEqual(first?.newSelection, selected)
+
+            let expected = MarkdownEditResult(
+                replacementRange: NSRange(location: selected.location, length: 0),
+                replacementString: "",
+                newSelection: selected
+            )
+            XCTAssertEqual(MarkdownEditing.apply(command, in: storage, selection: selected), expected)
+            XCTAssertEqual(MarkdownEditing.apply(command, to: source, selection: selected), expected)
         }
     }
 
@@ -36,6 +63,24 @@ final class MarkdownTableRowStructureTests: XCTestCase {
         XCTAssertNil(MarkdownTableRowStructure(line: "|a|", lineStart: -1))
         XCTAssertNil(MarkdownTableRowStructure(line: "|a|", lineStart: .max - 2))
         XCTAssertEqual(MarkdownTableRowStructure(line: "|a|", lineStart: .max - 3)?.pipeOffsets, [.max - 3, .max - 1])
+    }
+
+    func testFormattingTableMovesSplitOutputCaretPastTheCompleteScalar() throws {
+        for ending in ["\r", "\r\n", "\n"] {
+            let prefix = "段落😀" + ending
+            let source = prefix + "😀|x" + ending + "-|-"
+            let storage = NSMutableAttributedString(string: source)
+            let input = NSRange(location: prefix.utf16.count + 3, length: 0)
+            let edit = try XCTUnwrap(MarkdownEditing.apply(.formatTable, in: storage, selection: input))
+            XCTAssertEqual(edit, MarkdownEditing.apply(.formatTable, to: source, selection: input))
+            storage.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
+            XCTAssertEqual(storage.string, prefix + "| 😀  | x   |" + ending + "| --- | --- |")
+            XCTAssertEqual(edit.newSelection, NSRange(location: prefix.utf16.count + 4, length: 0))
+            XCTAssertEqual(
+                storage.attributedSubstring(from: NSRange(location: input.location - 1, length: 2)).string,
+                "😀"
+            )
+        }
     }
 
     func testRowWithOuterPipesHasExactCellAndPipeRanges() throws {
@@ -103,6 +148,24 @@ final class MarkdownTableRowStructureTests: XCTestCase {
             let text = "| Heading |\n| \(cell) |\n| Body |"
             XCTAssertNil(MarkdownEditing.apply(.formatTable, to: text, selection: NSRange(location: 2, length: 0)),
                          cell)
+        }
+    }
+
+    func testNavigationWhitespaceLookupCoversAllDelimiterPadding() {
+        let range = CharacterSet(charactersIn: "\u{0}" ... "\u{3000}")
+        XCTAssertTrue(range.isSuperset(of: .whitespaces))
+    }
+
+    func testDeepNavigationRecognizesUnicodePaddedDelimiterAboveUnframedRows() {
+        let header = "甲|乙\r\n\u{3000}---|---\u{2009}\r\n"
+        for (row, width) in [("茶|葉", 1), ("😀|😀", 2)] {
+            let prefix = header + String(repeating: row + "\r\n", count: 1024)
+            let text = prefix + "字|😀"
+            let caret = NSRange(location: prefix.utf16.count, length: 0)
+            let next = MarkdownEditing.apply(.insertTab(backwards: false), to: text, selection: caret)
+            XCTAssertEqual(next?.newSelection, NSRange(location: caret.location + 2, length: 2))
+            let previous = MarkdownEditing.apply(.insertTab(backwards: true), to: text, selection: caret)
+            XCTAssertEqual(previous?.newSelection, NSRange(location: caret.location - 2 - width, length: width))
         }
     }
 

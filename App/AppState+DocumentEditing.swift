@@ -64,19 +64,11 @@ extension AppState {
 
     func setTaskCheckbox(line: Int, checked: Bool, version: Int, in session: DocumentSession) {
         guard session === shownSession, version == session.version else { return }
-        guard let lineRange = shownSession.text.rangeOfOneBasedLine(line) else { return }
-
-        let lineText = String(shownSession.text[lineRange])
-        guard let checkboxRange = Self.taskCheckboxStateRange(in: lineText) else { return }
-
-        let desiredState = checked ? "x" : " "
-        guard String(lineText[checkboxRange]) != desiredState else { return }
-
-        var updatedLine = lineText
-        updatedLine.replaceSubrange(checkboxRange, with: desiredState)
-
-        var updatedText = shownSession.text
-        updatedText.replaceSubrange(lineRange, with: updatedLine)
+        var updatedText = session.text
+        guard let checkboxRange = MarkdownEditing.previewCheckboxStateRange(in: updatedText, line: line) else { return }
+        let current = updatedText[checkboxRange] == "x" || updatedText[checkboxRange] == "X"
+        guard current != checked else { return }
+        updatedText.replaceSubrange(checkboxRange, with: checked ? "x" : " ")
         replaceDocumentText(updatedText)
     }
 
@@ -609,14 +601,6 @@ extension AppState {
         editorNavigationGeneration += 1
         return editorNavigationGeneration
     }
-
-    private static func taskCheckboxStateRange(in line: String) -> Range<String.Index>? {
-        let pattern = #"^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]"#
-        guard let expression = try? NSRegularExpression(pattern: pattern) else { return nil }
-        let fullRange = NSRange(line.startIndex ..< line.endIndex, in: line)
-        guard let match = expression.firstMatch(in: line, range: fullRange) else { return nil }
-        return Range(match.range(at: 1), in: line)
-    }
 }
 
 private struct WorkspaceSearchActivationTarget {
@@ -630,24 +614,4 @@ private struct PreparedWorkspaceSearchActivation {
     let nodeID: WorkspaceFileNode.ID
     let anchoredActivation: PreparedAnchoredFileSessionActivation
     let documentIdentity: EditorDocumentIdentity
-}
-
-private extension String {
-    func rangeOfOneBasedLine(_ requestedLine: Int) -> Range<String.Index>? {
-        guard requestedLine > 0 else { return nil }
-
-        var currentLine = 1
-        var lineStart = startIndex
-
-        while currentLine < requestedLine {
-            guard let newline = self[lineStart...].firstIndex(where: \.isNewline) else {
-                return nil
-            }
-            lineStart = index(after: newline)
-            currentLine += 1
-        }
-
-        let lineEnd = self[lineStart...].firstIndex(where: \.isNewline) ?? endIndex
-        return lineStart ..< lineEnd
-    }
 }

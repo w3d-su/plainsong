@@ -9,21 +9,8 @@ import XCTest
 final class MarkdownEditorPresentationModeTests: XCTestCase {
     func testSwitchingPresentationModeFoldsAndUnfoldsWithoutAnEdit() async throws {
         let model = Model()
-        let hostingView = NSHostingView(rootView: Host(model: model))
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = hostingView
-        hostingView.layoutSubtreeIfNeeded()
+        let (window, textView) = try await host(model)
         defer { window.close() }
-
-        let textView = try await waitFor("the editor is installed") {
-            Self.textView(in: hostingView)
-        }
         try await waitFor("the source highlight is applied") {
             Self.hasSyntaxColor(in: textView) ? true : nil
         }
@@ -40,9 +27,64 @@ final class MarkdownEditorPresentationModeTests: XCTestCase {
         }
     }
 
+    func testZhuyinCommitUsesSourceModeAndFontSelectedWhileMarked() async throws {
+        let model = Model()
+        model.text += String(repeating: "another paragraph\n", count: 100)
+        model.presentation = .inlineFoldRevealWithLinkFolding
+        let original = model.text
+        let (window, textView) = try await host(model)
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(textView))
+        let coordinator = try XCTUnwrap(textView.textDelegate as? MarkdownTextViewCoordinator)
+        textView.textSelection = NSRange(location: 0, length: 0)
+        try await waitFor("a visible, folded paragraph") {
+            Self.hasFoldedDelimiter(in: textView) && coordinator.lastVisibleTextRange != nil ? true : nil
+        }
+        textView.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+        let before = try XCTUnwrap(coordinator.preparedDocumentTransitionGeneration)
+        model.presentation = .source
+        model.fontSize = 19
+        try await waitFor("the updated view is deferred during composition") {
+            (coordinator.preparedDocumentTransitionGeneration ?? 0) > before ? true : nil
+        }
+        XCTAssertTrue(textView.hasMarkedText())
+        XCTAssertEqual(model.text, original)
+        let previous = coordinator.lastAppliedHighlightRevision
+        textView.insertText("中", replacementRange: .notFound)
+        try await waitFor("a highlight of the committed source") {
+            coordinator.lastAppliedHighlightRevision != previous ? true : nil
+        }
+        XCTAssertEqual(model.text, "中" + original)
+        XCTAssertNil(textView.replacePresentationSnapshot)
+        XCTAssertFalse(Self.hasFoldedDelimiter(in: textView))
+        let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: textView))
+        let font = try XCTUnwrap(storage.attribute(.font, at: 2, effectiveRange: nil) as? NSFont)
+        XCTAssertEqual(font.pointSize, model.fontSize)
+    }
+
+    private func host(_ model: Model) async throws -> (NSWindow, MarkdownSTTextView) {
+        let hostingView = NSHostingView(rootView: Host(model: model))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hostingView
+        hostingView.layoutSubtreeIfNeeded()
+        let textView = try await waitFor("the editor is installed") {
+            Self.textView(in: hostingView)
+        }
+        return (window, textView)
+    }
+
     private final class Model: ObservableObject {
+        let bindingID = EditorDocumentBindingID()
         @Published var text = "plain line\n\nsome **bold** words\n"
         @Published var presentation: MarkdownEditorDevelopmentPresentation = .source
+        @Published var fontSize: CGFloat = 13
     }
 
     private struct Host: View {
@@ -52,6 +94,10 @@ final class MarkdownEditorPresentationModeTests: XCTestCase {
             MarkdownEditorView(
                 text: $model.text,
                 fileKind: .markdown,
+                fontSize: model.fontSize,
+                appearanceID: String(describing: model.fontSize),
+                documentBindingID: model.bindingID,
+                onDocumentBindingLifecycle: { _ in },
                 _developmentPresentation: model.presentation
             )
         }
