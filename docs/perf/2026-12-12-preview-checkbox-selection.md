@@ -1,5 +1,8 @@
 # Typing with preview checkbox selection recovery
 
+The [2026-12-22 comparison](2026-12-22-preview-scroll-sync-typing.md) measures the current
+revision against main with scroll sync attached.
+
 - Date: 2026-12-12
 - Revisions: PR #346 before the review fix (`0dfe9fba`) and after (`75ef6453`).
 - Environment: macOS 26.6.2 (25G83), Xcode 26.6 (17F113), virtual Apple M4 Pro,
