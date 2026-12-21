@@ -73,14 +73,17 @@ enum GlassBackdropSampler {
                 let grained = speck.composited(over: color)
                 return (overlay?.composited(over: grained) ?? grained).relativeLuminance
             }
+            // The grain tile is the same for every rendered color. Find its two extremes once.
+            let strongestDark = grain.strongestDark
+            let strongestLight = grain.strongestLight
             var average = LuminanceRange(darkest: .infinity, brightest: -.infinity)
             var speck = average
             for color in colors {
                 let mean = (0 ..< 3).reduce(0.0) { $0 + channelMean(of: color, channel: $1) }
                 average.darkest = min(average.darkest, mean)
                 average.brightest = max(average.brightest, mean)
-                speck.darkest = min(speck.darkest, luminance(of: color, under: grain.strongestDark))
-                speck.brightest = max(speck.brightest, luminance(of: color, under: grain.strongestLight))
+                speck.darkest = min(speck.darkest, luminance(of: color, under: strongestDark))
+                speck.brightest = max(speck.brightest, luminance(of: color, under: strongestLight))
             }
             return Ranges(average: average, speck: speck)
         }

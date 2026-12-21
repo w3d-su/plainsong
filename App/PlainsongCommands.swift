@@ -234,7 +234,7 @@ struct PlainsongCommands: Commands {
 
             Divider()
 
-            LineBreakMenu(preferences: preferences)
+            LineBreakMenu(preferences: preferences, hasOpenDocument: snapshot.hasOpenDocument)
         }
     }
 

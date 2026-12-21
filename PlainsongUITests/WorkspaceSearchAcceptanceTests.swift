@@ -383,12 +383,11 @@ final class WorkspaceSearchAcceptanceTests: XCTestCase, @unchecked Sendable {
         _ element: XCUIElement,
         timeout: TimeInterval = 5
     ) {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout))
-        let selected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "isSelected == true"),
-            object: element
+        element.assertState(
+            NSPredicate(format: "isSelected == true"),
+            timeout: timeout,
+            description: "selected search result"
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: timeout), .completed)
     }
 
     private func waitForKeyboardFocus(
@@ -408,15 +407,11 @@ final class WorkspaceSearchAcceptanceTests: XCTestCase, @unchecked Sendable {
         description: String,
         timeout: TimeInterval = 10
     ) {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), "Missing \(description)")
-        let value = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", expectedValue),
-            object: element
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [value], timeout: timeout),
-            .completed,
-            "Unexpected \(description): \(String(describing: element.value))"
+        element.assertState(
+            NSPredicate(format: "value == %@", expectedValue),
+            timeout: timeout,
+            description: description,
+            actualState: { String(describing: element.value) }
         )
     }
 
@@ -426,15 +421,11 @@ final class WorkspaceSearchAcceptanceTests: XCTestCase, @unchecked Sendable {
         description: String,
         timeout: TimeInterval = 10
     ) {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), "Missing \(description)")
-        let label = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", expectedLabel),
-            object: element
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [label], timeout: timeout),
-            .completed,
-            "Unexpected \(description): \(element.label)"
+        element.assertState(
+            NSPredicate(format: "label == %@", expectedLabel),
+            timeout: timeout,
+            description: description,
+            actualState: { element.label }
         )
     }
 

@@ -88,4 +88,12 @@ jobs:
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit --quiet -m "Publish the appcast for $TAG"
           "$GITHUB_WORKSPACE/Scripts/ci/git-with-token.sh" push --quiet origin gh-pages
-          echo "::notice::Published the appcast for $TAG."
+          echo "::notice::Pushed the appcast for $TAG to gh-pages."
+
+      - name: Verify the public appcast after deployment
+        env:
+          GH_TOKEN: ""
+        run: |
+          git -C pages show HEAD:appcast.xml > published.xml
+          cmp new/appcast.xml published.xml
+          python3 Scripts/ci/check_public_appcast.py --published published.xml --attempts 15

@@ -137,7 +137,7 @@ private struct EditorReplacePreparationWork {
             let range = match.range
             guard range.length > 0, range.location >= previousEnd,
                   let end = EditorReplacePlanning.rangeEnd(range), end <= nsSource.length,
-                  isScalarBoundary(range.location, in: nsSource), isScalarBoundary(end, in: nsSource)
+                  nsSource.isScalarBoundary(at: range.location), nsSource.isScalarBoundary(at: end)
             else { throw invalid(.noCurrentMatch) }
             previousEnd = end
             allRanges.append(range)
@@ -253,7 +253,7 @@ private struct EditorReplacePreparationWork {
             let remaining = EditorReplaceLimits.cancellationUTF16Chunk - copiedSinceCheck
             var count = min(end - cursor, remaining)
             // A chunk may split a grapheme, but must preserve surrogate pairs.
-            if !isScalarBoundary(cursor + count, in: source) {
+            if !source.isScalarBoundary(at: cursor + count) {
                 count -= 1
             }
             if count == 0 {
@@ -278,12 +278,6 @@ private struct EditorReplacePreparationWork {
         let (capacity, overflow) = length.multipliedReportingOverflow(by: 3)
         guard length >= 0, !overflow else { throw invalid(.projectedLengthOverflow) }
         result.reserveCapacity(capacity)
-    }
-
-    func isScalarBoundary(_ offset: Int, in source: NSString) -> Bool {
-        guard offset > 0, offset < source.length else { return true }
-        return !(0xD800 ... 0xDBFF).contains(source.character(at: offset - 1))
-            || !(0xDC00 ... 0xDFFF).contains(source.character(at: offset))
     }
 
     func invalid(_ reason: EditorReplacePlanRefusal) -> EditorReplaceBatchPreparationFailure {

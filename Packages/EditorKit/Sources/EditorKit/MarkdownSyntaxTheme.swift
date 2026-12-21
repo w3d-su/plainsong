@@ -106,6 +106,23 @@ public struct MarkdownSyntaxTheme {
         self.gutterBackgroundColor = gutterBackgroundColor
     }
 
+    private static let standardCodeBackground = controlBackground(alpha: 0.8)
+    private static let standardFrontmatterBackground = controlBackground(alpha: 0.6)
+    private static let graphiteCodeBackground = controlBackground(alpha: 0.7)
+    private static let graphiteFrontmatterBackground = controlBackground(alpha: 0.55)
+
+    /// withAlphaComponent resolves the system color. Defer it until drawing, and reuse
+    /// each provider so repeated highlights still compare equal.
+    private static func controlBackground(alpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var color = NSColor.controlBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                color = color.withAlphaComponent(alpha)
+            }
+            return color
+        }
+    }
+
     public static var standard: MarkdownSyntaxTheme {
         MarkdownSyntaxTheme(
             textColor: .labelColor,
@@ -113,9 +130,9 @@ public struct MarkdownSyntaxTheme {
             headingColor: .labelColor,
             linkColor: .linkColor,
             codeColor: .systemPurple,
-            codeBackgroundColor: .controlBackgroundColor.withAlphaComponent(0.8),
+            codeBackgroundColor: standardCodeBackground,
             frontmatterColor: .systemTeal,
-            frontmatterBackgroundColor: .controlBackgroundColor.withAlphaComponent(0.6),
+            frontmatterBackgroundColor: standardFrontmatterBackground,
             listMarkerColor: .systemOrange,
             tsxKeywordColor: .systemPink,
             tsxStringColor: .systemGreen,
@@ -147,9 +164,9 @@ public struct MarkdownSyntaxTheme {
             headingColor: .controlAccentColor,
             linkColor: .linkColor,
             codeColor: .systemIndigo,
-            codeBackgroundColor: .controlBackgroundColor.withAlphaComponent(0.7),
+            codeBackgroundColor: graphiteCodeBackground,
             frontmatterColor: .systemBrown,
-            frontmatterBackgroundColor: .controlBackgroundColor.withAlphaComponent(0.55),
+            frontmatterBackgroundColor: graphiteFrontmatterBackground,
             listMarkerColor: .systemGray,
             tsxKeywordColor: .systemPurple,
             tsxStringColor: .systemGreen,

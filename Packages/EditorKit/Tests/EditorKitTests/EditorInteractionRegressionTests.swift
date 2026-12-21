@@ -131,22 +131,25 @@ final class EditorInteractionRegressionTests: XCTestCase {
         XCTAssertEqual(view.selectedRange(), NSRange(location: 7, length: 0))
     }
 
+    /// STTextView ignores zero-delta drags. Round-tripping through CGEvent to set
+    /// the delta can move the pointer outside a newly ordered window.
+    private final class DragEvent: NSEvent {
+        override var deltaX: CGFloat {
+            1
+        }
+    }
+
     private func pointerEvent(
         view: MarkdownSTTextView, window: NSWindow, offset: Int,
         type: NSEvent.EventType = .leftMouseDown, modifiers: NSEvent.ModifierFlags = []
     ) throws -> NSEvent {
         let rect = view.firstRect(forCharacterRange: NSRange(location: offset, length: 0), actualRange: nil)
-        let event = try XCTUnwrap(NSEvent.mouseEvent(
+        let eventClass = type == .leftMouseDragged ? DragEvent.self : NSEvent.self
+        return try XCTUnwrap(eventClass.mouseEvent(
             with: type, location: window.convertPoint(fromScreen: CGPoint(x: rect.minX, y: rect.midY)),
             modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
         ))
-        if type == .leftMouseDragged {
-            let cgEvent = try XCTUnwrap(event.cgEvent)
-            cgEvent.setIntegerValueField(.mouseEventDeltaX, value: 1)
-            return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
-        }
-        return event
     }
 
     func testOrdinaryArrowsCollapseSelectionWithoutAnExtraCharacterStep() throws {
