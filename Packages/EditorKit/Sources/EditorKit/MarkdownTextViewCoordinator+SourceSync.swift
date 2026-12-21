@@ -253,17 +253,18 @@ extension MarkdownTextViewCoordinator {
             return true
         case let .rejected(snapshot):
             lastNativeEdit = nil
+            let preservesHistory = preserveHistoryForRollback(to: snapshot, in: textView)
             let didRestoreSource = !nativeTextMatches(
                 textView,
                 snapshot.source
             )
             if didRestoreSource {
-                // A guarded Replace that returns to its exact starting snapshot
-                // suppresses its own undo step. Earlier edits still apply.
                 applyReconciledSource(
                     snapshot.source, replacing: nativeText,
-                    preservingHistory: guardedReplacementBase == snapshot, in: textView
+                    preservingHistory: preservesHistory, in: textView
                 )
+            } else if isChangingNativeText, !preservesHistory {
+                discardSourceHistory(in: textView)
             }
             installedDocument.synchronizeSourceSnapshot(snapshot)
             isNativeSourceSynchronized = true
@@ -274,6 +275,18 @@ extension MarkdownTextViewCoordinator {
             scheduleDeferredDocumentTransitionRetry()
             return didRestoreSource
         }
+    }
+
+    private func preserveHistoryForRollback(
+        to snapshot: EditorDocumentSourceSnapshot,
+        in textView: STTextView
+    ) -> Bool {
+        guard snapshot == currentInstalledSourceSnapshot else { return false }
+        // Replace and Replace All have their own registration guard. Undo and
+        // Redo already popped an action and must discard the rest of that group.
+        if guardedReplacementBase == snapshot || !isChangingNativeText { return true }
+        guard let view = textView as? MarkdownSTTextView else { return false }
+        return view.inputUndo.suppressRejectedInput(in: view)
     }
 
     private func shouldDeferTextSync(from textView: STTextView) -> Bool {

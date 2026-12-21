@@ -187,13 +187,8 @@ private struct PreviewPane: View {
         GeometryReader { proxy in
             ZStack {
                 MarkdownPreviewWebView(controller: controller) { [weak appState, weak session] window in
-                    guard let appState, let session, appState.shownSession === session,
-                          !appState.isExternalSourceMutationFenced(for: session)
-                    else { return nil }
-                    return EditorSelectionProbe.previewUndoTarget(
-                        in: window,
-                        installations: appState.liveEditorDocumentBindingInstallations(for: session)
-                    )
+                    guard let session, let writer = appState?.previewUndoWriter(for: session) else { return nil }
+                    return EditorSelectionProbe.previewUndoTarget(in: window, writer: writer)
                 }
                 if controller.remoteImageNetworkUnavailable {
                     ContentUnavailableView {

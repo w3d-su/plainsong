@@ -113,6 +113,19 @@ extension AppState {
         }
     }
 
+    /// Native Undo and Redo publish directly, without writer activation. Menu lookup
+    /// must neither take the writer from another window nor reactivate a released one.
+    func previewUndoWriter(for session: DocumentSession) -> EditorDocumentBindingInstallation? {
+        guard shownSession === session,
+              let writer = editorWriterInstallations[ObjectIdentifier(session)],
+              editorInstallationWindows[writer]?.window === windowState,
+              !supersededEditorWriterInstallations.contains(writer),
+              isAuthorizedEditorDocumentBinding(writer, session: session),
+              !isExternalSourceMutationFenced(for: session)
+        else { return nil }
+        return writer
+    }
+
     func activateEditorDocumentWriter(
         _ installation: EditorDocumentBindingInstallation,
         baseSnapshot: EditorDocumentSourceSnapshot,

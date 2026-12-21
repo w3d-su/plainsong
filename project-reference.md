@@ -627,13 +627,17 @@ names, and `completionWorkspace` republishes only when its value changes literal
 
 - In macOS split view, Undo and Redo from the focused preview use the same native
   history and Edit menu validation as Source, without moving focus. Only the editor
-  that published the current document revision in that window is eligible. A
-  whole-source write does not register an undo step. Switching document bindings
+  that published the current document revision and still owns the writer for
+  that window is eligible. Menu lookup never acquires the writer. Marked text,
+  an external resolution in progress, writer release (even on identical Reload)
+  and adoption by another window all block routing.
+  A whole-source write does not register an undo step. Switching document bindings
   or installing different source on reload, writer activation or reconciliation
   discards stale undo and redo ranges, including the edit still being published.
   A rejected publication revokes Preview's target even when the text already
-  matches. Keep Mine with unchanged source and a refused Replace that restores
-  its exact starting revision and text preserve prior history. Formatting and
+  matches. Keep Mine with unchanged source and refused typing, composition
+  commits or Replace operations that restore their exact starting revision and
+  text preserve prior Undo and Redo without registering the refusal. Formatting and
   Find remain focus-specific.
 - One `WKWebView` per editor pane loads the bundled `index.html` once and
   stays alive (re-render via JS, never reload the page per keystroke). Only the editor

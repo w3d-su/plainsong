@@ -58,18 +58,166 @@ final class EditorReconciledSourceHistoryTests: XCTestCase {
         XCTAssertTrue(fixture.textView.undoManager?.canUndo == true)
     }
 
+    func testRejectedCommitMatchingAnotherWritersNewRevisionLeavesNoLocalStep() throws {
+        let fixture = try makeEditedFixture()
+        let view = fixture.textView
+        view.textSelection = NSRange(location: 7, length: 0)
+        view.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+        fixture.model.source = "One two中"
+        fixture.model.revision += 1
+        fixture.model.rejectsPublications = true
+        view.insertText("中", replacementRange: .notFound)
+        fixture.model.rejectsPublications = false
+
+        XCTAssertEqual(fixture.model.publications.last, fixture.model.source)
+        try assertFreshHistory(in: fixture, restored: "One two中")
+    }
+}
+
+/// An exact rollback refuses only the in-flight change. Earlier steps still apply.
+extension EditorReconciledSourceHistoryTests {
     func testRejectedKeyEventDoesNotCoalesceIntoTheNextEdit() throws {
         let fixture = try makeEditedFixture()
         let view = fixture.textView
+        let history = try XCTUnwrap(view.undoManager)
         view.textSelection = NSRange(location: 7, length: 0)
         fixture.model.rejectsPublications = true
         try typeX(in: fixture)
         fixture.model.rejectsPublications = false
 
         XCTAssertEqual(fixture.model.publications.last, "One twox")
-        try assertFreshHistory(in: fixture, restored: "One two")
+        XCTAssertEqual(view.text, "One two")
+        XCTAssertNil(try previewTarget(in: fixture))
+        XCTAssertTrue(history.isUndoRegistrationEnabled)
+        XCTAssertTrue(history.canUndo)
+        XCTAssertFalse(history.canRedo)
+
+        try typeX(in: fixture)
+        XCTAssertEqual(fixture.model.source, "One twox")
+        history.undo()
+        XCTAssertEqual(fixture.model.source, "One two")
+        history.undo()
+        XCTAssertEqual(fixture.model.source, "one two", "The exact rollback keeps earlier typing")
+        XCTAssertFalse(history.canUndo)
     }
 
+    func testRejectedDeleteKeyPreservesEarlierTyping() throws {
+        let fixture = try makeEditedFixture()
+        let history = try XCTUnwrap(fixture.textView.undoManager)
+        fixture.textView.textSelection = NSRange(location: 7, length: 0)
+        let delete = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: fixture.window.windowNumber, context: nil,
+            characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 51
+        ))
+        fixture.model.rejectsPublications = true
+        fixture.textView.keyDown(with: delete)
+        fixture.model.rejectsPublications = false
+
+        XCTAssertEqual(fixture.model.publications.last, "One tw")
+        XCTAssertEqual(fixture.textView.text, "One two")
+        XCTAssertTrue(history.isUndoRegistrationEnabled)
+        history.undo()
+        XCTAssertEqual(fixture.model.source, "one two")
+        XCTAssertFalse(history.canUndo)
+    }
+
+    func testRejectedInsertAndMarkedCommitPreservePriorUndoAndRedoAtTheSameRevision() throws {
+        for marked in [false, true] {
+            let fixture = try makeEditedFixture()
+            let view = fixture.textView
+            let history = try XCTUnwrap(view.undoManager)
+            view.insertText("T", replacementRange: NSRange(location: 4, length: 1))
+            history.undo()
+            let original = fixture.model.snapshot
+            XCTAssertTrue(history.canUndo)
+            XCTAssertTrue(history.canRedo)
+            view.textSelection = NSRange(location: 7, length: 0)
+            if marked {
+                view.setMarkedText("ㄊ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+            }
+            fixture.model.rejectsPublications = true
+            view.insertText("臺", replacementRange: .notFound)
+            fixture.model.rejectsPublications = false
+
+            XCTAssertEqual(fixture.model.snapshot, original)
+            XCTAssertEqual(view.text, original.source)
+            XCTAssertNil(try previewTarget(in: fixture))
+            XCTAssertTrue(history.isUndoRegistrationEnabled)
+            XCTAssertEqual(history.groupingLevel, 0)
+            XCTAssertTrue(history.canUndo)
+            XCTAssertTrue(history.canRedo)
+            history.redo()
+            XCTAssertEqual(fixture.model.source, "One Two")
+            history.undo()
+            history.undo()
+            XCTAssertEqual(fixture.model.source, "one two")
+            XCTAssertFalse(history.canUndo)
+        }
+    }
+
+    func testOneRejectedInsertionDoesNotSuppressTheNextInsertionInTheSameKeyEvent() throws {
+        let fixture = try makeEditedFixture()
+        let view = fixture.textView
+        let history = try XCTUnwrap(view.undoManager)
+        view.inputUndo.perform {
+            fixture.model.rejectsPublications = true
+            view.insertText("x", replacementRange: NSRange(location: 7, length: 0))
+            fixture.model.rejectsPublications = false
+            XCTAssertTrue(history.isUndoRegistrationEnabled)
+            view.insertText("!", replacementRange: NSRange(location: 7, length: 0))
+        }
+        XCTAssertEqual(fixture.model.source, "One two!")
+        history.undo()
+        XCTAssertEqual(fixture.model.source, "One two")
+        history.undo()
+        XCTAssertEqual(fixture.model.source, "one two")
+        XCTAssertFalse(history.canUndo)
+    }
+
+    func testExactRollbackRespectsTheCallersUndoSuspension() throws {
+        let fixture = try makeEditedFixture()
+        let view = fixture.textView
+        let history = try XCTUnwrap(view.undoManager)
+        history.disableUndoRegistration()
+        fixture.model.rejectsPublications = true
+        view.insertText("x", replacementRange: NSRange(location: 7, length: 0))
+        fixture.model.rejectsPublications = false
+        XCTAssertFalse(history.isUndoRegistrationEnabled)
+        if !history.isUndoRegistrationEnabled { history.enableUndoRegistration() }
+        XCTAssertEqual(fixture.model.source, "One two")
+        history.undo()
+        XCTAssertEqual(fixture.model.source, "one two")
+        XCTAssertFalse(history.canUndo)
+    }
+
+    func testMarkedTextAloneDisqualifiesAnOtherwiseCurrentWriter() throws {
+        let fixture = try makeEditedFixture()
+        let view = fixture.textView
+        // Keep the coordinator's source proof intact to isolate the native marked-text check.
+        fixture.coordinator.isUpdating = true
+        defer {
+            view.unmarkText()
+            fixture.coordinator.isUpdating = false
+        }
+        view.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0),
+                           replacementRange: NSRange(location: 7, length: 0))
+        XCTAssertTrue(view.hasMarkedText())
+        XCTAssertTrue(fixture.coordinator.canProveCurrentInstalledSource())
+        XCTAssertNil(try previewTarget(in: fixture))
+    }
+
+    func testDifferentInstallationOfTheSameBindingCannotUsePreviewHistory() throws {
+        let fixture = try makeEditedFixture()
+        let original = try XCTUnwrap(fixture.coordinator.currentDocumentBindingInstallation)
+        let otherWriter = EditorDocumentBindingInstallation(
+            bindingID: original.bindingID, installationID: EditorDocumentBindingInstallationID()
+        )
+        XCTAssertNil(EditorSelectionProbe.previewUndoTarget(in: fixture.window, writer: otherWriter))
+    }
+}
+
+extension EditorReconciledSourceHistoryTests {
     func testReconciliationStopsTheRemainingEditsInACoalescedUndoOrRedo() throws {
         for redo in [false, true] {
             let fixture = try makeEditedFixture()
@@ -184,7 +332,7 @@ final class EditorReconciledSourceHistoryTests: XCTestCase {
 
     private func previewTarget(in fixture: EditorReplaceBatchSpikeSupport.Fixture) throws -> NSResponder? {
         let installation = try XCTUnwrap(fixture.coordinator.currentDocumentBindingInstallation)
-        return EditorSelectionProbe.previewUndoTarget(in: fixture.window, installations: [installation])
+        return EditorSelectionProbe.previewUndoTarget(in: fixture.window, writer: installation)
     }
 
     private func assertFreshHistory(in fixture: EditorReplaceBatchSpikeSupport.Fixture, restored: String) throws {

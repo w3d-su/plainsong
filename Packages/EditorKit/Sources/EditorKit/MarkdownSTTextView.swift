@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class MarkdownSTTextView: STTextView {
+    let inputUndo = EditorInputUndo()
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
@@ -129,7 +130,7 @@ final class MarkdownSTTextView: STTextView {
             return
         }
 
-        super.keyDown(with: event)
+        inputUndo.perform { super.keyDown(with: event) }
     }
 
     /// Escape closes the find bar when nothing more local owns it.
@@ -211,7 +212,7 @@ final class MarkdownSTTextView: STTextView {
                 markedTextReplacementRange = nil
                 isMarkedTextReplacementRangeConfirmed = false
                 let lengthBeforeInsertion = (textContentManager as? NSTextContentStorage)?.textStorage?.length
-                super.insertText(string, replacementRange: effectiveReplacementRange)
+                insertNativeText(string, replacementRange: effectiveReplacementRange)
                 ensureInsertionPointAfterInsertedText(
                     string,
                     replacing: effectiveReplacementRange,
@@ -225,7 +226,11 @@ final class MarkdownSTTextView: STTextView {
             ensureInsertionPointIfNeeded()
         }
 
-        super.insertText(string, replacementRange: replacementRange)
+        insertNativeText(string, replacementRange: replacementRange)
+    }
+
+    private func insertNativeText(_ string: Any, replacementRange: NSRange) {
+        inputUndo.perform { super.insertText(string, replacementRange: replacementRange) }
     }
 
     private func focusForMouseInteractionIfNeeded() {
@@ -278,7 +283,7 @@ final class MarkdownSTTextView: STTextView {
             return
         }
 
-        super.insertText(snapshot.markedText, replacementRange: replacementRange)
+        insertNativeText(snapshot.markedText, replacementRange: replacementRange)
     }
 
     private func discardedReplacementLength(
