@@ -6,6 +6,10 @@ enum ListEditing {
 
         let line = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
         guard let item = MarkdownListItem(line.text) else { return nil }
+        // Before or inside the marker the caret is not in the item's content, so a marker
+        // inserted there would land in front of the existing one (`- - item`). Leave the
+        // newline to the text view.
+        guard selection.location >= line.range.location + item.contentStart else { return nil }
 
         // Inside fenced code the line is code, such as a `diff` block's `- old`: neither
         // continue it nor strip a bare `- ` from it. Any indentation counts, as in the code
@@ -240,6 +244,10 @@ struct MarkdownListItem {
     let orderedDelimiter: String?
     let hasCheckbox: Bool
     let checkboxState: Character?
+    /// Where an edit starts to belong to the item: after the marker, or the checkbox when
+    /// there is one, and a single space. Any further spaces already belong to the item.
+    let contentStart: Int
+    /// Everything before `content`, with all the whitespace after the marker or checkbox.
     let prefixLength: Int
     let content: String
 
@@ -262,7 +270,8 @@ struct MarkdownListItem {
         }
         guard index > spacesAfterMarkerStart else { return nil }
 
-        let parsedCheckbox = Self.parseCheckbox(in: units, at: index)
+        let checkboxStart = index
+        let parsedCheckbox = Self.parseCheckbox(in: units, at: checkboxStart)
         index = parsedCheckbox.nextIndex
 
         let indent = Self.string(from: units[0 ..< indentLength])
@@ -272,6 +281,9 @@ struct MarkdownListItem {
         orderedDelimiter = parsedMarker.orderedDelimiter
         hasCheckbox = parsedCheckbox.hasCheckbox
         checkboxState = parsedCheckbox.checkboxState
+        contentStart = parsedCheckbox.hasCheckbox
+            ? min(checkboxStart + "[ ] ".utf16.count, index)
+            : spacesAfterMarkerStart + 1
         prefixLength = index
         content = Self.string(from: units[index ..< units.count])
     }
