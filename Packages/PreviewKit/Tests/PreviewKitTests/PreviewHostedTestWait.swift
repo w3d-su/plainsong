@@ -60,7 +60,7 @@ enum PreviewHostedTestWait {
     }
 
     #if os(iOS)
-        /// The iOS preview gate fixes this limit (`project-reference.md` §15).
+        /// The iOS preview gate fixes this limit (`project-reference.md` §14).
         static let javaScriptReplyNanoseconds: UInt64 = 2_000_000_000
     #else
         /// Only stops a dead WebContent process from hanging the run. A busy macOS CI runner
