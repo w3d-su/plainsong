@@ -89,11 +89,15 @@ extension EditorFindHostedGateTests {
         assertFrame(webView, matches: preview, in: host.window, label: "web view: \(label)")
     }
 
+    /// `contentMinSize` is a content size, but `minSize` is a frame size that includes the title
+    /// bar, so it is compared with the frame that holds `size` as its content.
     private func assertNoWindowFloor(_ window: NSWindow, below size: NSSize) {
-        let detail = "contentMinSize=\(window.contentMinSize) minSize=\(window.minSize)"
+        let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size)).size
+        let detail = "contentMinSize=\(window.contentMinSize) minSize=\(window.minSize) frame=\(frame)"
         XCTAssertLessThanOrEqual(window.contentMinSize.width, size.width, detail)
         XCTAssertLessThanOrEqual(window.contentMinSize.height, size.height, detail)
-        XCTAssertLessThanOrEqual(window.minSize.width, size.width, detail)
+        XCTAssertLessThanOrEqual(window.minSize.width, frame.width, detail)
+        XCTAssertLessThanOrEqual(window.minSize.height, frame.height, detail)
     }
 
     private func assertFrame(_ view: NSView, matches pane: NSRect, in window: NSWindow, label: String) {

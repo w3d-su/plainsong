@@ -41,8 +41,8 @@
 > and `main`'s full CI run checks E9's regression bullet. On 2026-11-28 the owner
 > closed E9's typing item with an exception for PDF's failed G2 first-keystroke clause.
 > That day's real-panel smoke closed E6's fresh-panel-URL bullet and E7's panel-defaults
-> bullet. The E6 leaf-grant decision for external volume roots and the E7 keyboard/VoiceOver
-> checks remain open.**
+> bullet. The owner decided E6's external volume-root case on 2026-11-29 (D5) and #318
+> refuses it. E6's leaf-grant box and the E7 keyboard/VoiceOver checks remain open.**
 > Precedent:
 > PR #45 and PR #95. Every E0–E9 checkbox may be checked only with named test evidence
 > or an owner-recorded result in the same commit.
@@ -1330,8 +1330,9 @@ carries new content.
   every export to that root is refused with nothing written. So an export to a volume's
   root never succeeds, and the first attempt leaves those two folders there. That
   conflicts with the first clause above ("never gives it a new entry other than the
-  leaf"). The owner must decide whether to accept it or to stage elsewhere for a volume
-  root, so this box stays open.
+  leaf"). The owner decided on 2026-11-29 to refuse a volume root before Foundation is
+  asked (D5), and #318 implements it. No real-panel run has recorded that refusal yet, so
+  this box stays open.
 - [x] New-file publication uses `RENAME_EXCL | RENAME_NOFOLLOW_ANY`, and owner-confirmed
   exact-regular-file replacement uses `RENAME_SWAP | RENAME_NOFOLLOW_ANY`, both by exact
   leaf path. Ordinary rename-overwrite and truncating direct writes are absent. These fail

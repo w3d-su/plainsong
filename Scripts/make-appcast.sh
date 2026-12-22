@@ -289,13 +289,40 @@ self_test() {
     other_public_key="$(openssl pkey -in "$root/other.pem" -pubout -outform DER | tail -c 32 | base64)"
     feed="$root/feed/$FEED_NAME"
 
+    detach_unmounted_fixture() {
+        local device
+        [[ "${1%/*}" == "$root" && "$1" == *.dmg && -f "$1" && ! -L "$1" ]] || return 1
+        device="$(hdiutil info -plist | python3 -c '
+import os, plistlib, sys
+
+target = os.path.realpath(sys.argv[1])
+images = plistlib.loads(sys.stdin.buffer.read())["images"]
+matches = [image for image in images if image.get("image-path") and os.path.realpath(image["image-path"]) == target]
+if len(matches) != 1:
+    sys.exit(1)
+entities = matches[0]["system-entities"]
+if not entities or any(entity.get("mount-point") for entity in entities):
+    sys.exit(1)
+print(entities[0]["dev-entry"])
+' "$1")" || return 1
+        [[ "$device" =~ ^/dev/disk[0-9]+$ ]] && hdiutil detach -quiet "$device"
+    }
+
     expect() {
         local name="$1" want="$2"
         shift 2
-        local got=pass
-        if ! SPARKLE_ED_PRIVATE_KEY="$key" "$0" "$@" --sparkle-bin "$sparkle_bin" > "$root/$name.log" 2>&1; then
+        local got attempt
+        for attempt in 1 2; do
+            if SPARKLE_ED_PRIVATE_KEY="$key" "$0" "$@" --sparkle-bin "$sparkle_bin" > "$root/$name.log" 2>&1; then
+                got=pass
+                break
+            fi
             got=fail
-        fi
+            [[ "$1" == --dmg ]] && grep -Fxq "error: could not mount $2" "$root/$name.log" || break
+            got=mount-error
+            detach_unmounted_fixture "$2" || break
+            echo "self-test: $name detached an unmounted fixture after attempt $attempt" >&2
+        done
         if [[ "$got" != "$want" ]]; then
             echo "self-test: $name expected $want, got $got" >&2
             sed 's/^/    /' "$root/$name.log" >&2

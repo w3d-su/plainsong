@@ -132,6 +132,20 @@ quit, such as a save that cannot complete.
    built from the feed that was published when its tag ran. Publish each release's feed
    before pushing the next tag; a feed built earlier lacks that release, the check
    refuses it, and re-running the tag's Release workflow rebuilds it.
+   After the push, including a no-change retry, the workflow compares the release file
+   with the committed blob and requires an HTTP 200 with identical bytes at the shipped
+   URL. It makes up to 15 requests, 10 seconds apart, to allow for deployment. A failed
+   check leaves the pushed branch intact. The owner can correct the Pages deployment
+   and repeat the same dispatch. `python3 Scripts/ci/check_public_appcast.py` checks
+   the public endpoint against the remote `gh-pages` file without a checkout or token.
+   The check neither enables Pages nor verifies the signature cryptographically.
+   On 2026-12-15 this check failed with HTTP 404 at the shipped URL. The raw branch
+   file was available and matched `de3e8284` byte for byte (6,136 bytes, SHA-256
+   `f25fcb1d13dee0908fec035ae6af9f7323ba9c1256395c23e85de251bed7b300`).
+   The published `v0.9.0-beta.1` release asset had the same SHA-256. The repository
+   reported `has_pages: false`. The owner can enable Pages from the root of
+   `gh-pages` and repeat the read-only check. Public delivery remains open until
+   the endpoint returns the published bytes.
 4. `generate_appcast` takes each item's `sparkle:minimumSystemVersion` from the app's
    `LSMinimumSystemVersion` (14.0, `project-reference.md` §1). A tag with a hyphen (`v0.9.0-beta.1`)
    carries `<sparkle:channel>beta</sparkle:channel>` (U-D5), so only users who turned on
@@ -165,11 +179,13 @@ published on 2026-11-14, is the first tagged release with updates on, and its si
 feed is on `gh-pages`. A local run on 2026-12-02 against a loopback HTTPS feed passed
 U-G4, U-G6 and U-G7 and part of U-G5, and measured U-G8's RSS cost (§5). It found that
 Sparkle's second-launch prompt leaves the app with no workspace window, which
-`0.9.0-beta.1` has too; #328 fixed it on `main` (§3.1, §6). What remains for U3: U-G5's
-warm-session recovery copy and U-G8's typing half, both local; the owner's decision on
-U-G8's RSS cost; then the owner's real-feed pass on unsigned builds from `0.9.0-beta.1`
-to `0.9.0-beta.2`, which also covers the quarantine and Gatekeeper risk and repeats the
-no-window check (§6). U-G9 needs a Developer ID–signed build, so it waits with signing
+`0.9.0-beta.1` has too. #328 fixed it on `main` (§3.1, §6). On 2026-12-15 the
+isolated tests covered warm recovery across two processes and app-backed typing
+with an outstanding Sparkle request (§5.1). U-G5 still needs a warm copy across a
+real installation. U-G8 still needs the owner's assessment of the measured cost.
+Public feed delivery must work before the owner's unsigned update from `0.9.0-beta.1`
+to `0.9.0-beta.2`, which also covers quarantine, Gatekeeper and the no-window check
+(§6). U-G9 needs a Developer ID–signed build, so it waits with signing
 (release plan P1/P2; `docs/release-1.0-scope.md` V4), and so does the ad-hoc → Developer
 ID transition test (§6).
 
@@ -285,13 +301,11 @@ Two defects came out of the run. Neither is caused by installing an update:
   `b385eddc` predates it. The file's editor copy,
   edited afterwards, was then persisted as its recovery copy at quit and restored by
   9102 (U-G4).
-  Open: the warm-session clause. That recovery copy belonged to the shown document; no
-  warm session's recovery copy was checked across an update. `prepareForTermination()`
-  persists shown and warm sessions from one list (`workspaceMutationTerminationSessions()`),
-  but that is code evidence, not this end-to-end check. To close it: with a session that
-  holds a recovery copy in the warm cache (not shown), have one update refused and
-  install another, and compare the recovery record's bytes after the refusal and after
-  the relaunch.
+  That recovery copy belonged to the shown document. On 2026-12-15 the two-process
+  hosted probe (§5.1) confirmed byte identity for a dirty warm session across refusal,
+  retry and relaunch. The end-to-end gate still requires the owner to repeat the
+  warm-session comparison through a refused Sparkle update and an actual N → N+1
+  installation.
 - [x] **U-G6** A tampered archive, a tampered feed, and an archive signed with another
   EdDSA key are all rejected.
   Passed 2026-12-02 against 9104, which stayed 9104 each time; every feed carried
@@ -316,19 +330,96 @@ Two defects came out of the run. Neither is caused by installing an update:
   Open: whether that cost is accepted. It is the owner's decision; accepting it means a
   `docs/decisions/` entry and rewording this gate to host RSS within the release
   performance memory budget, with the updater's cost recorded.
-  Open: the typing half. The run timed only EditorKit's keystroke handler
-  (`testTypingLatencyStaysUnderFrameBudget`: a tight `handleProposedChange` loop on a
-  windowless `STTextView`, with no run-loop turn), which was unchanged within noise.
-  Sparkle's timers and callbacks could not run between those keystrokes, and the feed
-  check came at launch, before the typing. To close it: an A/B of the app-backed typing
-  test (`AppBackedEditorPerformanceTests/testHostedPublicEditorCurrentRevisionInputAndMarkedTextStayWithinFrameBudget`)
-  with an update check in flight while it types, for example from a feed server that
-  holds its response. The 2026-12-02 run predates #328; on `main` the updater starts
-  only after the first workspace window attaches (§3.1), so the feed log has to show
-  that every B run requested the feed and that the request was still open during the
-  typing. A B run without that request ran with Sparkle unstarted and does not count.
+  The December 2 typing probe timed a windowless EditorKit handler before #328.
+  The [2026-12-15 Release run](perf/2026-12-15-updater-validation.md) used the
+  app-backed editor and deferred startup (§3.1). In 20 pairs, all 40 updater-on
+  typing and memory runs held a real Sparkle request across the sample. None of the
+  40 updater-off runs requested the feed. Maximum hosted edit latency was 10.077 ms
+  off and 9.195 ms on. Maximum host RSS was 141.969 and 142.031 MiB respectively.
+  The paired median RSS change was +1.531 MiB, higher in 13 of 20 pairs, with an
+  order effect. The absolute hosted budgets passed. The owner still decides whether
+  the observed difference is acceptable. Physical key-to-screen latency remains open.
 - [ ] **U-G9** Clean-machine pass: the owner installs a signed build N on a second Mac,
   publishes N+1, and the update installs with no Gatekeeper prompt.
+
+### 5.1 Local update validation
+
+From the repository root on a Mac with Xcode, XcodeGen and an unlocked screen, run
+`python3 Scripts/update-validation/run.py recovery` for U-G5 or
+`python3 Scripts/update-validation/run.py performance --pairs 20` for U-G8. `both` runs
+both in sequence. `smoke` exercises just the two updater configurations and the
+loopback request, with no typing or memory sample. `performance --pairs 1` runs this
+smoke check before a discarded warm-up and one pilot pair using the same products.
+`--prepare-only` generates the isolated project without building.
+To repeat a measurement without recompiling, pass the original `build/update-validation-…`
+directory from a local `smoke`, `performance` or `both` run as `--reuse-products DIR`.
+The runner checks the host IDs, test plans, feed and arms again and writes new evidence
+under `DIR/repeat-…`. The measurements describe the original products, including their
+original source changes. Rebuild after a Swift, dependency or project change.
+The runner reserves one IPv4 loopback listener before project generation and keeps
+it until the run ends. Each measurement gets a fresh request log and waits for its
+handlers to finish. Reuse binds the port embedded in the two hosts before creating
+the repeat directory or launching either host. If it is busy, wait for it to become
+available or omit `--reuse-products` to build on a newly allocated port.
+On a shared Mac, wait for package and hosted compilation to finish and use the same
+lock as the iOS runners. Check for concurrent compilers outside the lock as well.
+
+```sh
+/usr/bin/lockf -k /private/tmp/plainsong-xcodebuild-test.lock \
+  python3 Scripts/update-validation/run.py performance --pairs 20 --reuse-products "$DIR"
+```
+
+Run performance pairs on an idle Mac. Each invocation prints a fresh directory under
+`build/` containing `run.json`, `.xcresult` bundles, host logs and evidence. The
+original directory also holds the source snapshot and Release build logs. Retain
+the logs and JSON with any reported result.
+`make test-ci-tooling` exercises the evidence checks using fixtures and loopback sockets.
+
+- **U-G5** uses the normal application delegate termination callback in an isolated
+  XCTest host with updates off. Only this Release build defines `DEBUG` for the
+  recovery host's in-memory history stores. The generated `PlainsongTests` target
+  contains only the recovery test. It switches away from a real file, removes that
+  fixture, installs its text recovery context and changes the cached source after an
+  older record is on disk. The test verifies that no window shows the dirty warm
+  session. A write fence on the second, visible document forces refusal. Clearing it
+  allows a retry and saves the second document. At both boundaries and after another
+  process loads the store, the test compares the source as UTF-8 bytes, including a
+  combining accent, emoji and CRLF. The plist timestamp can change. `recovery.json`
+  requires a matching ID, revision, byte count and SHA-256 and a new process ID.
+  Ordinary hosted tests exercise the same fixture using a fresh app state in one process. The actual
+  Sparkle refusal and N → N+1 installation with a warm copy remain a separate gate.
+  On 2026-12-15 the two hosted runs passed on macOS 27.0 (26A428), Xcode 27.0
+  (27A5194q), arm64, `c8eda469` with these validation changes. PID 71653 refused
+  termination and then accepted the retry. PID 71765 restored the dirty text and
+  missing-file prompt. All three disk reads returned record
+  `21ba8345-2f7c-4512-b9aa-96240cd625e0`, revision 1, 38 UTF-8 bytes, SHA-256
+  `30c0a71ef955fbc9dc7f5b68300881d6a27774ae8e9a1d5e95b1bcda17ca4eb6`.
+- **U-G8** builds two Release test hosts from the same source with testability enabled,
+  `DEBUG` absent and a unique shared bundle ID. Only this generated project enables local networking
+  and automatic checks against `http://localhost` on an ephemeral loopback port.
+  Downloads are disabled. The server holds the GET and never sends a feed, so no
+  installation, signing key, certificate trust or preference seeding is needed.
+  The `PLAINSONG_UPDATE_VALIDATION` build flag adds a background check after production
+  updater startup and tags its request with the host PID. A must create no client and
+  make no request. B requires an active Sparkle session and one matching GET spanning
+  the entire hosted measurement on the same uptime clock. A missing, duplicated,
+  late or disconnected request invalidates the run. See each `*.requests.json`.
+  A discarded warm-up runs both arms for both workloads. Each measured pair alternates
+  AB and BA with fresh processes for typing and memory. After each pair, `summary.json`
+  keeps all measured samples, arm medians, maxima and paired B−A medians. Require
+  `pairs == requested_pairs`, an empty `failures` list and a successful exit. A
+  sample at or above 16 ms or 400 MiB host RSS fails the run, including in warm-up.
+  The runner retains those samples and finishes the other workload. A missing or
+  invalid sample stops collection. The 1 MiB editor test times
+  insertion through the SwiftUI layout turn, including pair insertion and three marked
+  updates plus commit. It cannot establish physical key-to-screen latency. The memory
+  test measures the host with eight warm sessions and two settled live views. It
+  records WebKit helper RSS and count separately. Both RSS fields use 1,048,576 bytes
+  per unit, as in `PerformanceBudgetTests`. Record the run and any regressions under
+  `docs/perf/`. The owner decides whether the observed RSS cost is acceptable.
+
+The owner still controls Pages settings, real-feed upgrades on unsigned builds,
+quarantine and Gatekeeper checks on a second Mac, and any HTTPS trust changes.
 
 ## 6. Risks
 

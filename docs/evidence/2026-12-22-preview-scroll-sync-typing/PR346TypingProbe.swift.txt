@@ -1,0 +1,90 @@
+import AppKit
+@testable import EditorKit
+@testable import MarkdownCore
+@testable import Plainsong
+import SwiftUI
+import WorkspaceKit
+import XCTest
+
+/// Temporary probe for PR #346, identical in both arms and never committed. The shipped
+/// hosted probe mounts the editor without a scroll proxy, so it never runs the caret-line
+/// report the PR removes. This one wires the proxies as `WorkspaceDetail` does and types
+/// at a steady pace on a line below the visible top.
+@MainActor
+extension AppBackedEditorPerformanceTests {
+    func testPR346ScrollSyncedTypingProbe() async throws {
+        let source = try "top\n\nsecond paragraph\n\ntyping line \n\n" + Self.fixtureText("Fixtures/large-1mb.md")
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PR346TypingProbe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let authority = try WorkspaceFileSystemRootAuthority(rootURL: directory)
+        let documentURL = authority.canonicalRootURL.appendingPathComponent("large.md")
+        try source.write(to: documentURL, atomically: true, encoding: .utf8)
+        let session = DocumentSession(text: source, url: documentURL, fileKind: .markdown)
+        let appState = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        let read = try MarkdownFileStore().loadResult(at: authority.location(relativePath: "large.md"))
+        appState.anchoredSessionFileBindings[ObjectIdentifier(session)] = try AnchoredWorkspaceSessionFileBinding(
+            location: authority.location(relativePath: "large.md"),
+            identity: read.metadata.identity,
+            sha256Digest: read.sha256Digest
+        )
+        appState.registry.sessionCache[documentURL.standardizedFileURL] = session
+        appState.recordKnownDiskText(source, for: documentURL)
+
+        let scrollProxy = EditorScrollProxy()
+        var scrollTargets = 0
+        scrollProxy.onScrollIntent = { _ in scrollTargets += 1 }
+        let commandProxy = EditorCommandProxy()
+        let binding = appState.editorDocumentBinding(for: session)
+        let fixture = try await makeHostedFixture(editor: MarkdownEditorView(
+            text: binding.text,
+            fileKind: .markdown,
+            showsLineNumbers: true,
+            documentIdentity: AppState.editorDocumentIdentity(for: documentURL),
+            documentBindingID: binding.id,
+            onDocumentBindingLifecycle: binding.onLifecycle,
+            documentSourceContract: binding.sourceContract,
+            scrollProxy: scrollProxy,
+            commandProxy: commandProxy
+        ))
+        defer { tearDownFixture(fixture) }
+        XCTAssertTrue(fixture.window.makeFirstResponder(fixture.textView))
+        let caret = ("top\n\nsecond paragraph\n\ntyping line " as NSString).length
+        fixture.textView.textSelection = NSRange(location: caret, length: 0)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        await settleScheduledSwiftUIUpdate(in: fixture)
+        cancelScheduledAppWork(in: appState)
+        scrollTargets = 0
+
+        let perAction = 30
+        var handlers: [String: [Double]] = ["x": [], "newline": [], "delete": []]
+        var updates: [String: [Double]] = ["x": [], "newline": [], "delete": []]
+        let edits = Array(repeating: ["x", "newline", "delete", "delete"], count: perAction).flatMap { $0 }
+        for edit in edits {
+            var handler = 0.0
+            let update = await measureHostedUpdate(in: fixture) {
+                let start = DispatchTime.now().uptimeNanoseconds
+                switch edit {
+                case "x": fixture.textView.insertText("x", replacementRange: .notFound)
+                case "newline": fixture.textView.insertText("\n", replacementRange: .notFound)
+                default: fixture.textView.deleteBackward(nil)
+                }
+                handler = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            }
+            handlers[edit]?.append(handler)
+            updates[edit]?.append(update)
+            cancelScheduledAppWork(in: appState)
+            try await Task.sleep(nanoseconds: 60_000_000)
+        }
+
+        XCTAssertEqual(session.text, source)
+        XCTAssertEqual(fixture.textView.text, source)
+        XCTAssertEqual(session.version, edits.count)
+        for edit in ["x", "newline", "delete"] {
+            print("PR346 \(edit) handler \((handlers[edit] ?? []).map { String(format: "%.4f", $0) }.joined(separator: ","))")
+            print("PR346 \(edit) update \((updates[edit] ?? []).map { String(format: "%.4f", $0) }.joined(separator: ","))")
+        }
+        print("PR346 targets \(scrollTargets) edits \(edits.count)")
+    }
+}

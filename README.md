@@ -101,11 +101,24 @@ The [project reference](project-reference.md) preserves the architecture, cross-
 ```sh
 make bootstrap   # xcodegen, swiftformat, swiftlint, node + npm ci
 make build       # generates Plainsong.xcodeproj and builds
+make test-plan   # inspect the tests selected for local edits
+make test-changed # run that selection once
+make test-watch  # repeat on save until Ctrl-C
 make test        # Swift package tests + app tests + preview vitest suite
 cd preview-src && npm run typecheck
 ```
 
+For the full suite with up to two package test lanes at once, run
+`make test-parallel`. Use `make test-packages-parallel` for just the packages,
+tooling and signed sandbox probes. If a timing check fails under load, rerun
+`make test` with the default single lane.
+
 Requires Xcode 16+ and macOS 14+.
+
+To keep a single test file in focus while editing its implementation, run
+`make test-watch TEST_FILE=preview-src/test/asset-path.test.ts`.
+See the [local testing guide](docs/local-testing.md) for Swift examples, branch
+comparisons and the limits of automatic selection. Run `make test` before review.
 
 ## Math (KaTeX)
 
@@ -121,6 +134,12 @@ supported. Live fixture coverage: `Fixtures/math.md`.
   as a workspace to grant directory scope.
 - **MDX components render as placeholder cards** (imports as chips, JSX as component
   cards); components are not executed.
+- **Raw HTML in `.md` files is not rendered.** The preview and HTML/PDF export drop HTML
+  written in Markdown: inline tags such as `<kbd>`, `<sub>` and `<br>` disappear and leave
+  their text. HTML blocks such as `<details>`, `<p align="center">` and
+  `<img width="200">` are omitted along with their text, up to the next blank line;
+  Markdown after that line still renders. The source file is never changed. `.mdx` files
+  render lowercase HTML elements through a sanitizer.
 - **Preview images** are PNG/JPEG/GIF/WebP up to 10 MiB, plus workspace SVG up to 1 MiB
   shown only as an image after a structural check. `data:` SVG, inline `<svg>`, and SVG
   in HTML/PDF export are not supported. Remote images are off by default, and enabling

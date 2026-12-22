@@ -11,6 +11,8 @@ final class EditorPreviewScrollCoordinator: ObservableObject {
     static let ownerDecayNanoseconds: UInt64 = 100_000_000
 
     let editorProxy = EditorScrollProxy()
+    /// The editor's command proxy, so a preview checkbox click becomes a native edit there.
+    let editorCommandProxy = EditorCommandProxy()
 
     private weak var previewController: PreviewController?
     private(set) var previewScrollDeliveryReceipt: PreviewScrollDeliveryReceipt?

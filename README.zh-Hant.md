@@ -95,11 +95,22 @@ make bootstrap && make build
 ```sh
 make bootstrap   # xcodegen、swiftformat、swiftlint、node + npm ci
 make build       # 產生 Plainsong.xcodeproj 並建置
+make test-plan   # 預覽目前改動會跑哪些測試
+make test-changed # 跑一次選出的測試
+make test-watch  # 存檔後自動重跑，按 Ctrl-C 停止
 make test        # Swift 套件測試 + App 測試 + 預覽 vitest 測試
 cd preview-src && npm run typecheck
 ```
 
+想加快完整測試，可用 `make test-parallel`，讓套件測試最多同時跑兩組。
+只需驗證套件、工具和簽署過的沙盒探針時，用 `make test-packages-parallel`。
+若機器忙碌時有測試超過效能門檻，請用預設單組的 `make test` 複查。
+
 需要 Xcode 16+ 與 macOS 14+。
+
+反覆改同一個功能時，可以用 `make test-watch TEST_FILE=preview-src/test/asset-path.test.ts`
+固定重跑這個檔案的測試。Swift 範例、分支比對和選測範圍見[本機測試指南](docs/local-testing.md)。
+送審前仍需跑完整的 `make test`。
 
 ## 數學式（KaTeX）
 
@@ -113,6 +124,11 @@ cd preview-src && npm run typecheck
 - **單檔模式與同目錄圖片：** 沙盒只授權存取你開啟的那個檔案，因此旁邊以相對路徑
   引用的 `asset://` 圖片可能無法載入。請將所在資料夾作為工作區開啟，以取得目錄權限。
 - **MDX 元件以佔位卡片呈現**（import 顯示為標籤，JSX 顯示為元件卡片）；元件不會被執行。
+- **`.md` 檔案中的原始 HTML 不會被渲染。** 預覽與 HTML/PDF 匯出會略過寫在 Markdown 裡的
+  HTML：`<kbd>`、`<sub>`、`<br>` 這類行內標籤會消失、只留下其中的文字；`<details>`、
+  `<p align="center">`、`<img width="200">` 這類 HTML 區塊會連同其中的文字一起省略，直到
+  下一個空白行；空白行之後的 Markdown 仍會渲染。原始檔不會被更動。`.mdx` 檔案中的小寫
+  HTML 元素會經過 sanitizer 後渲染。
 - **匯入的主題只會套用在編輯器。** 主題是一份從 Settings ▸ Editor 匯入的 JSON 色盤（僅接受
   `#RRGGBB` 或 `#RRGGBBAA`；文字、游標與背景必須不透明）。預覽維持內建配色。
   不支援使用者 CSS 與個別字型設定。

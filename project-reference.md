@@ -223,6 +223,13 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   highlight parse executes, with bounded pending work. The 20 ms debounce starts before
   waiting for cancelled parsing. Do not drive them with SwiftUI `.task(id:)`, which was
   observed to drop the final request of a burst (Decision Log 2026-10-01).
+  The binding setter still schedules the edit immediately. With a visible range and inline
+  fold reveal off, one SwiftUI observation of the same binding and shared UTF-8 buffer can
+  reuse that pending request until parsing starts. Inactive requests never suppress an
+  observation. File kind, font, theme, appearance and presentation changes restart the
+  request. Parsing reads the scheduler's current configuration even when marked text or
+  a writer lease kept an older binding installed. Other observations restart normally.
+  See [direct insertion and Return measurements](docs/perf/2026-12-12-direct-input.md).
 - No `DispatchQueue.global` ad-hoc usage in new code; use structured concurrency (`Task`,
   actors) except where AppKit delegates force otherwise.
 
@@ -467,15 +474,25 @@ replacement local to EditorKit.
 
 - **List continuation:** Enter inside `-`/`*`/`1.`/`- [ ]` list inserts next marker
   (renumbering ordered lists); Enter on an empty item removes the marker (exits list).
+  Both apply only with the caret at or after the end of the marker (and checkbox).
+  Before that point Enter is the text view's plain newline, as in a paragraph, so no
+  second marker lands in front of the existing one.
   Tab / Shift-Tab indents/outdents list items, including every list item overlapped by
   a multi-line selection. An ordered marker has 1–9 digits (CommonMark §5.2); a longer
   number is paragraph text, which keeps the renumbering arithmetic far from `Int` overflow.
   Every Enter helper (list, code fence, table) inserts the line's own terminator (the
   previous line's on the last line), so CRLF and CR documents never gain mixed endings.
+  On a line inside fenced code (either marker, any indentation) the list and table Enter
+  helpers do nothing, so a `diff` block's `- old` line or a Markdown table example stays
+  code and Enter is a plain newline.
 - **Auto-pairing:** `_`, `` ` ``, `(`, `[`, `{`, `"`, `<` (mdx) auto-close at the
   caret. `*` wraps a selection as italic (`*…*`) but does not auto-close at a bare
   caret so bullets and manually typed italics stay natural. Wrapping: with a selection,
   typing a pair character wraps the selection. Skip-over on closing char except for `*`.
+  At a bare caret, `_` and `"` straight after a letter, digit or combining mark do not
+  auto-close: CommonMark never opens emphasis with an intraword `_` (`snake_case`), and a
+  `"` there is an inch mark or a closing quote. An `_` also stays unpaired after
+  connector punctuation, including another `_` (`foo__bar`, `___`).
   A backtick typed at a bare caret straight after two backticks is not paired, so typing
   three in a row leaves exactly three and the code fence helper sees a bare opening fence.
 - **Code fence helper:** typing ``` ``` ``` then Enter auto-inserts closing fence and places
@@ -487,7 +504,10 @@ replacement local to EditorKit.
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
-  `assets/` if outside the workspace).
+  `assets/` if outside the workspace). A URL here is `http(s)://` with a host, another
+  `scheme://…` with content after `://` (FTP, file or app links), or `mailto:` or `tel:`
+  with content after the colon. The schemes `javascript`, `vbscript` and `data` (any case)
+  always paste as text, as do `localhost:3000` and `Foo::bar`.
 - **Table helper:** Tab/Shift-Tab navigate cells. Tab at the last cell and Shift-Tab at
   the first keep the current selection without inserting text. If the selection extends
   into a list below the table, the same keys can still indent or outdent the selected
@@ -500,27 +520,52 @@ replacement local to EditorKit.
   row's own line terminator. A line with only escaped pipes or a lone outer pipe separates
   tables. The delimiter row must match the header's cell count. A delimiter cell contains
   hyphens with an optional colon at either end. Those characters are ordinary cell text
-  in the header and body. Pure formatting function lives in MarkdownCore.
+  in the header and body. Pure formatting function lives in MarkdownCore. Cell widths are
+  monospace cells per grapheme: two for East Asian Wide and Fullwidth characters (UAX #11)
+  and emoji, none for combining marks and invisible format characters, and one for
+  everything else, East Asian Ambiguous punctuation such as `’`, `—` and `…` included.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
-- **Line-break conversions (engine; menu commands to come):** `LineBreakConverter` in
-  MarkdownCore plans soft → hard (append `\`, not two spaces), hard → soft (remove a
-  trailing `\` or the 2+ trailing spaces) and soft breaks → paragraphs (a blank line at
-  each soft break, keeping `>` markers and list indentation; a lazy line gains its
-  containers' prefix) over the selection's line breaks or the whole document. It returns
-  minimal edits for one change and one Undo step, keeps each line's `\n`, `\r\n` or `\r`,
+- **Line-break conversions:** Format ▸ Line Breaks › Convert Soft Breaks to Hard Breaks…,
+  Convert Hard Breaks to Soft Breaks… and Convert Soft Breaks to Paragraphs… (no
+  shortcuts) convert the focused editor's selection, or the whole document when nothing is
+  selected. `LineBreakConverter` in MarkdownCore plans soft → hard (append `\`, not two
+  spaces), hard → soft (remove a trailing `\` or the 2+ trailing spaces) and soft breaks →
+  paragraphs (a blank line at each soft break, keeping `>` markers and list indentation; a
+  lazy line gains its containers' prefix) over the line breaks the selection overlaps or
+  the whole document. It returns minimal edits, keeps each line's `\n`, `\r\n` or `\r`,
   and only touches breaks between two lines of one paragraph: never code, `$$` math, HTML
   blocks, tables, frontmatter, MDX ESM/JSX/expressions, headings, thematic breaks,
   definitions or a paragraph's last line. Breaks where the edit would change inline syntax
   or block structure are skipped and reported with a reason. `MarkdownParagraphScanner`
   finds paragraphs as the preview's micromark pipeline does and reports none where it is
   unsure (`docs/decisions/2026-12-06-line-break-conversion-engine.md`).
+  Every command first shows a sheet on the window (an informational alert, macOS HIG;
+  Typora has no equivalent): converted and skipped totals, the first 100 skipped breaks
+  by line number with reasons, and a count of any remaining skips.
+  Convert (Return) applies; Cancel (Escape) changes nothing; with
+  nothing to convert the sheet only explains, with OK. The sheet always opens, so a
+  whole-document conversion never happens unannounced. Convert writes the plan's combined
+  edit as one writer-activated change and one Undo step, through Replace All's single
+  authorized insert (WYSIWYG folds are suspended for the write); a plan whose source
+  changed while the sheet was open, such as by a reload, is refused with a beep. The
+  commands work in every layout mode and reach only the editor on the key window's
+  responder chain, so they do nothing while focus is in the sidebar, the preview or the
+  find bar; focus is back in the editor after the sheet. With IME marked text the command
+  beeps and shows no sheet: composition is read at the command boundary, not observed per
+  keystroke to disable the items
+  (`docs/decisions/2026-12-12-line-break-conversion-commands.md`).
 
 ### 6.4 Formatting commands & shortcuts
+
+Text-changing Markdown commands refuse a UTF-16 selection whose start or end splits a surrogate
+pair. A selection may cover an entire supplementary scalar or an individual combining mark.
+Tab and Shift-Tab can navigate from any in-bounds position in a table to a complete cell.
+Format Table advances the restored caret to the end of a scalar if the new padding would otherwise split it.
 
 | Command | Shortcut | Behavior (toggle, selection-aware) |
 |---|---|---|
 | Bold | ⌘B | `**…**` |
-| Italic | ⌘I | `*…*` |
+| Italic | ⌘I | `*…*`; a `*` that is half of a `**` pair is bold, so Italic on `**word**` gives `***word***` and on `***word***` gives `**word**` |
 | Strikethrough | ⌃⌘X | `~~…~~` |
 | Inline code | (Format menu; ⌘E is Use Selection for Find) | `` `…` `` |
 | Use Selection for Find | ⌘E | set find pattern from selection; does not show bar |
@@ -528,11 +573,11 @@ replacement local to EditorKit.
 | Replace | (Edit menu, no shortcut) | replace the current match and advance; only while the bar is visible and the row expanded |
 | Replace All | (Edit menu, no shortcut) | replace every match as one undo step; same eligibility as Replace |
 | Link | ⌘K | `[sel](cursor)` |
-| Insert Inline Math | (Format menu) | `$x$` with `x` selected, or wrap a single-line selection as `$sel$`; inside an existing formula selects its content instead; refused (beep, no edit) in frontmatter, code, or next to an unescaped `$` |
+| Insert Inline Math | (Format menu) | `$x$` with `x` selected, or wrap a single-line selection as `$sel$`; inside an existing formula selects its content instead; refused (beep, no edit) in frontmatter, code, next to an unescaped `$`, or when the selection to wrap contains CR, LF, CRLF or a literal `$` (including one followed by a combining mark) |
 | Insert Display Math | (Format menu) | `$$` block padded to paragraph breaks; inside an existing formula selects its content; refused (beep, no edit) in frontmatter, code, or on list/quote/heading/table lines |
 | Heading 1–6 | ⌘1…⌘6 | replace line prefix |
 | Paragraph | ⌘0 | strip heading prefix |
-| Quote | ⌘⇧Q | toggle `> ` |
+| Quote | ⌘⇧Q | toggle `> `; removing a quote keeps the caret on its line, mapping positions inside the marker to its start and preserving preceding indentation |
 | Code fence | ⌘⇧K | wrap selection in fences |
 | Toggle preview pane | ⌘⇧P | show/hide right pane |
 | Toggle sidebar | ⌃⌘S | native View › Show/Hide Sidebar (`SidebarCommands`; macOS 27+ split view only) |
@@ -540,16 +585,28 @@ replacement local to EditorKit.
 | Appearance | (View menu submenu, no shortcut) | System / Light / Dark for the whole app (§11); enabled with no document open |
 | Editor Theme | (View menu submenu, no shortcut) | built-in and imported editor themes, as in Settings › Editor (§11) |
 | Format table | ⌥⌘F | |
+| Convert Soft Breaks to Hard Breaks… / Convert Hard Breaks to Soft Breaks… / Convert Soft Breaks to Paragraphs… | (Format ▸ Line Breaks, no shortcuts) | confirmation sheet, then one Undo step; selection, or the whole document without one (§6.3); beep during IME composition |
 | Toggle checkbox | ⌘L | |
 | New file | ⌘N | workspace: dedup `Untitled.md` at root; single-file: save panel |
 | Save As… | ⇧⌘S | File menu: write the current text to the chosen file and keep editing it there; the original keeps its on-disk bytes. Uses Missing File Save Copy's write and ownership checks; choosing the current file is a plain Save; for a missing file it is that banner's Save Copy |
 | Print… | ⌘P | File menu: print the captured light-theme PDF through the standard panel |
+
+Code fence wraps the selection with each fence on a line of its own, or inserts an empty
+block at a bare caret. Text before the selection on its line stays above the opening
+fence, text after it moves below the closing fence, and a selection that ends with a line
+break closes on the next line. The closing fence always ends with a line break of its own
+there, so a blank line or the document's final line break after the selection stays. The
+fences use the line's own terminator. Selecting a whole block, fences included, unwraps it.
 
 All commands appear in the menu bar (Format menu) — menu first, shortcut second, so they
 are discoverable and scriptable. Format menu actions route through the AppKit responder
 chain so commands apply to the focused editor in the key window; if focus is in the
 sidebar or preview, the formatting command no-ops instead of falling back to another
 editor.
+
+If the editor rejects a math insertion, the original selection and undo history are preserved.
+An accepted math insertion is one undo step, separate from adjacent typing.
+Redo of an accepted math insertion reselects the formula content, including after a same-length replacement.
 
 ### 6.5 Completion engine
 
@@ -673,6 +730,11 @@ names, and `completionWorkspace` republishes only when its value changes literal
   On iOS, PreviewKit also owns external browser opening; production scene observation
   must not open its informational external-link event a second time.
 
+- Export as PDF and Print share the [page planner](docs/decisions/2026-12-12-pdf-page-planning.md).
+  Only empty space can move across a page break. A line or atomic box starting at the
+  break belongs to the following page. The half-point tolerance for merging measured
+  spans never increases the capture height or raster area budget.
+
 ### 7.2 JS pipeline (preview-src)
 
 Two unified pipelines selected by `fileKind`:
@@ -728,7 +790,19 @@ invalidates every shifted following ordinal. Concurrent identical misses coalesc
 separate in-flight table with the same 64-entry bound. Failed renders remain
 `.mermaid-error`, are not cached, and retry on the next render. A preview-theme change
 reinitializes Mermaid, clears both tables, and re-renders every visible diagram because
-the theme is baked into its SVG. Checkbox inputs remain enabled and clickable.
+the theme is baked into its SVG. Checkbox inputs remain enabled and clickable. A click
+reaches a mounted editor as a native one-character edit (`EditorCommandProxy.replace`),
+its own ⌘Z step once the editor has focus (the click leaves focus in the preview), with
+the caret after it. A refused insertion or rejected publication preserves the selection
+and leaves no undo step. The editor takes it only with the clicked session's binding
+installed at the clicked revision, the expected character in place, and no WYSIWYG
+projection, marked text, pending writer lease or deferred document switch. The editor
+checks the binding, revision and expected UTF-16 text again after writer activation.
+If the editor is absent or refuses the click, App uses the same source range for a
+whole-source update. After a refusal, App rechecks that the same session is still
+shown at the clicked revision and that neither an external reload nor Keep Mine
+fences the edit. During composition the editor retains its marked text. On commit,
+the existing three-way reconciliation preserves a compatible edit and the checkbox.
 
 DOM update: render to HTML string → prepare Mermaid placeholders → `morphdom` patch
 against live DOM (retaining a changed diagram's prior SVG while pending) → resolve
@@ -783,7 +857,16 @@ remain inside the line. On Mac and iOS, a task may follow several list and quote
 markers on one line (`1. > - [ ] task`). Only the task state changes. Text after
 the task, including more brackets, stays untouched. An initial BOM is ignored.
 An unchecked space or tab and a checked `x` or `X` keep their spelling until
-the state changes.
+the state changes. `MarkdownEditing.previewCheckboxStateRange` locates the state
+character in the full source. A missing marker or an unchanged state leaves
+the source and Undo history untouched. On both platforms, the preview sends the requested state
+but cancels the browser's default toggle. The checkmark changes when the
+updated source renders, so a refused edit leaves the displayed state intact.
+
+On iOS, opening a replacement document from Files while inactive does not
+transfer command focus. A valid task tap in the active, visible Preview can
+claim focus for the current writable binding without opening the keyboard.
+The native editor still validates the edit.
 
 ### 7.4 Build
 
@@ -835,8 +918,10 @@ block-level element.
 - Editor viewport traffic carries no completion: one `scrollToLine` is in flight and only
   the newest line waits. Document navigation keeps its render barrier and receipt, and
   discards waiting viewport lines so they cannot scroll back over it.
-- Cursor-follow option: "typewriter sync" — on text edit, preview scrolls to the edited
-  line (on by default, like Typora).
+- The "typewriter sync" preference (on by default) turns scroll sync on and off. While
+  typing, the preview follows only the editor's visible top line, as on iOS; the caret
+  line is not sent. Sending both gave the preview two targets per keystroke, and it showed
+  both, one frame apart (`docs/decisions/2026-12-05-preview-follows-editor-viewport.md`).
 
 ---
 
@@ -973,8 +1058,8 @@ attempt without a Decision Log entry.
   source editor and WYSIWYG, which always shows the source's lines as Typora's editing view
   does, never change. It reaches the live preview (`PreviewController.setLineBreaks`, then
   a new render) and is frozen into HTML export, PDF export and Print at invocation, like
-  the theme. iOS always sends `standard`. Converting soft breaks to hard ones in the source
-  (a trailing backslash) is a separate, later command.
+  the theme. iOS always sends `standard`. Converting the source's line breaks is the
+  separate set of Format ▸ Line Breaks conversion commands (§6.3).
 - **Settings window (SwiftUI `Settings` scene):** General (appearance, default folder, autosave
   interval; when updates are enabled, automatic checks, automatic download and install,
   and beta updates), Editor (font, size, line numbers, typewriter sync), Preview (theme,
@@ -1000,10 +1085,11 @@ The 500 KB first-paint budget includes opening the editable document with counts
 The opening probe also checks that typing immediately and switching documents preserve the
 edited source and eventually publish its counts.
 
-Techniques: tree-sitter incremental edits (`InputEdit`), visible-range-first
-highlighting, a line-number gutter that draws only the visible viewport fragments from an
-incrementally edited line index, segment-cached preview renders, morphdom patching,
-render-version dropping, LRU sessions,
+Techniques: on the edit path tree-sitter parses, off the main thread, only the visible
+range expanded to whole lines plus fence and front-matter context, fresh each time (no
+incremental `InputEdit` tree reuse); visible-range-first highlighting, a line-number gutter
+that draws only the visible viewport fragments from an incrementally edited line index,
+segment-cached preview renders, morphdom patching, render-version dropping, LRU sessions,
 and bounded success-only Mermaid memoization by exact fence source + Mermaid-fence ordinal
 within a theme generation. The ordinal prevents duplicate Mermaid-generated SVG IDs when equal
 source appears more than once; inserting or removing a fence intentionally invalidates
@@ -1013,14 +1099,18 @@ SVG children only as non-authoritative pending content, avoiding a temporary col
 `PerformanceTests` target with a large fixture (`Fixtures/large-1mb.md`).
 
 Editor main-thread rules (profiled 2026-10-18; evidence in `docs/perf-log.md`): no
-O(document) work per keystroke on the main thread. Publish native UTF-8 source strings,
-never the bridged `NSTextStorage` string: SwiftUI compares published text with `==`,
-which normalizes a bridged string from its first character. That native copy is the one
-O(document) step left per keystroke: one CoreFoundation pass (`ExactSourceText.nativeCopy`,
-~24 main-thread instructions per byte, ~1.5 ms per MiB of ASCII in Release; measuring the
-length with a second pass doubled it and made the first keystroke after an idle pause
-slow on cold caches, `docs/perf/2026-11-18-keystroke-native-copy.md`). Edit derived indexes in
-place. Release TextKit 2's cached text elements below the viewport once scrolling
+O(document) work per keystroke on the main thread except for the native source copy.
+SwiftUI can normalize an entire bridged string when comparing values. Publish native UTF-8
+while keeping the original bridged text for unpaired surrogates. For large macOS documents,
+`EditorNativeSourceCache` applies one processed, bounded character edit to the last native
+copy of the same storage. Swift can still copy its underlying buffer. Ambiguous edits, large
+ranges and invalid boundaries use the full `ExactSourceText.nativeCopy` path. Repeated
+reads of the same observed storage reuse the snapshot until a character edit or an
+open edit invalidates it. UTF-16 lookup starts at the nearer end of the prior source.
+See the [Release comparison of the three editor changes](docs/perf/2026-12-14-editor-ablation.md),
+the [continuous typing measurements](docs/perf/2026-12-12-continuous-typing.md) and the
+[original copy measurements](docs/perf/2026-11-18-keystroke-native-copy.md).
+Edit derived indexes in place. Release TextKit 2's cached text elements below the viewport once scrolling
 settles (`EditorTextElementCacheTrimmer`): each edit rewrites the range of every cached
 element after it, so typing above a once-viewed document end cost ~50 ms per keystroke.
 Admit each chunk against the real live viewport and selected paragraphs immediately
@@ -1222,7 +1312,12 @@ make bootstrap        # brew install xcodegen swiftformat swiftlint node; npm ci
 make generate         # Scripts/generate-project.sh: xcodegen generate, then installs the committed Package.resolved (run after editing project.yml)
 make preview-bundle   # build preview-src → App/Resources/preview/ (commit the output)
 make build            # xcodebuild -scheme Plainsong build
+make test-plan        # preview checks for staged, unstaged and untracked changes
+make test-changed     # run the selected checks once
+make test-watch       # run on save until Ctrl-C, with optional TEST_FILE or TEST_BASE
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
+make test-parallel           # the full suite with two concurrent package test lanes
+make test-packages-parallel  # the package stage alone, including tooling and both signed probes
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
 make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
@@ -1230,6 +1325,15 @@ cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this se
 make format           # swiftformat . && swiftlint --fix
 ```
 
+- The [local edit loop](docs/local-testing.md) selects the owning suite for source
+  edits and can focus individual XCTest classes or Vitest files. `TEST_FILE`
+  overrides the diff. `TEST_BASE` adds branch commits since the merge base.
+  The watcher collects saves while waiting for the shared Mac lock. It runs
+  preview and iOS tooling outside that lock and retries failed groups separately.
+  Only `IOSAcceptanceTests/UI/` selects simulator acceptance. Other files in
+  `IOSAcceptanceTests/` select the Mac `ios-acceptance-components` runner.
+  These checks provide early feedback. Keep the complete `make test` run in §17.
+  Full Mac runs, XCUITest and simulator runs require a manual invocation.
 - CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux
   release binaries in the Ubuntu `lint` job (`.github/workflows/ci.yml`, mirrored by
   `SWIFTFORMAT_VERSION` and `SWIFTLINT_VERSION` in the Makefile), not via Homebrew, so lint
@@ -1293,7 +1397,13 @@ make format           # swiftformat . && swiftlint --fix
   whole when the lane ends, a failure lets the other lanes finish, and failed lanes'
   logs come last. On cancellation the runner prints already-failed and running lanes' logs.
   Wall-clock budgets that fail a test off CI are then measured while other lanes run, which
-  is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
+  is why 1 is the default. For a faster local run, `make test-parallel` and
+  `make test-packages-parallel` set the lane count to 2 on the corresponding
+  targets. A command-line `TEST_PACKAGES_JOBS` still takes precedence. Both
+  support `SHARED_PACKAGE_BUILD=1`. Only package test lanes overlap. Builds,
+  signed sandbox probes and the remaining stages keep their usual order.
+  Use plain `make test` for a quiet timing check if a budget fails under load.
+  A new package needs a `package-test-<name>` step in one lane
   (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
   requirements before building the packages.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
@@ -1308,6 +1418,11 @@ make format           # swiftformat . && swiftlint --fix
   which adds the new DMG to the published `appcast.xml` and signs it. The feed is
   attached to the draft release. The owner publishes the release and then runs the
   **Publish appcast** workflow, which copies the feed to `gh-pages` and holds no key.
+  The workflow also checks the public HTTPS response against the committed bytes,
+  including on a no-change retry. `python3 Scripts/ci/check_public_appcast.py` runs
+  the read-only remote check. The isolated updater probe keeps one loopback listener
+  from port selection through all samples, with a separate request log per process.
+  Reused products require their saved port before launch (`docs/auto-update-plan.md` §5.1).
   No workflow with a `pull_request` trigger may read that secret. Without it, or
   without a `SUPublicEDKey` in the app, the tag job builds no feed, and fails if the
   build has updates on. The script fails if the new download comes out unsigned (the
@@ -1365,7 +1480,10 @@ make format           # swiftformat . && swiftlint --fix
   `Fixtures/product-page.mdx`, `Fixtures/perf-100kb.md`,
   `Fixtures/perf-500kb.md`.
 - UI tests: minimal smoke (launch, open fixture, type, preview updates). Don't invest in
-  brittle full UI automation.
+  brittle full UI automation. Editor Find and Workspace Search check the current
+  value, label or selection only when the element exists. If the state is not
+  ready, they keep the full existence wait and then wait for the same predicate.
+  Keep event receipts, keyboard focus and disappearance checks separate.
 - Hosted fixtures: `makeWorkspaceFixture(files:)` waits for FSEvents to record the
   fixture's own writes (`WorkspaceFixtureEventSettle`) so the watcher started by opening
   the workspace cannot receive them. A test that writes more files before it opens the

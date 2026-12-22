@@ -167,26 +167,6 @@ func prepareEditorImageAssetDocumentRead(
     }
 }
 
-func validatePreparedEditorImageAssetDocumentAuthority(
-    _ preparedAuthority: PreparedEditorImageAssetDocumentAuthority,
-    loadedIdentity: WorkspaceFileSystemIdentity
-) async -> Bool {
-    await Task.detached(priority: .utility) {
-        do {
-            try SecurityScopedAccess.withAccess(
-                to: preparedAuthority.location.securityScopedURL
-            ) {
-                try preparedAuthority.validateLoadedIdentityAndNamespace(
-                    loadedIdentity
-                )
-            }
-            return true
-        } catch {
-            return false
-        }
-    }.value
-}
-
 private struct EditorImageDirectoryDescriptorBinding {
     let descriptor: Int32
     let identity: WorkspaceFileSystemIdentity

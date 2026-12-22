@@ -76,6 +76,9 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
     }
 
     func testHostedPublicEditorCurrentRevisionInputAndMarkedTextStayWithinFrameBudget() async throws {
+        #if PLAINSONG_UPDATE_VALIDATION
+            let updateProbe = try await UpdateValidationProbe.begin()
+        #endif
         let source = try "AoldB" + (Self.fixtureText("Fixtures/large-1mb.md"))
         XCTAssertGreaterThanOrEqual(source.utf8.count, 1_048_576)
         let appFixture = try await makeAppFixture(
@@ -110,6 +113,9 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
             fixture.textView.insertText("(", replacementRange: .notFound)
         }
         let markedTextLatencies = await measureMarkedTextUpdates(in: fixture)
+        #if PLAINSONG_UPDATE_VALIDATION
+            updateProbe.finish("typing", values: [ordinaryLatency, pairLatency] + markedTextLatencies)
+        #endif
 
         // Let the public view's debounced background highlight lifecycle drain too.
         // Its MainActor request preparation is source-size-independent; this delayed
