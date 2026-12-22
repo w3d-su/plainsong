@@ -1,0 +1,84 @@
+{
+  "rendererSHA256": {
+    "original": "36a671d47ec0b508892c7fd2887b10b682c1a2a1b464dee0c1b8fe6f7ae9fa3b",
+    "candidate": "460dc96ed31ad88a48968b56974803bb157fa42e2637f9d7f330af40c5896ac4"
+  },
+  "previewSHA256": {
+    "original": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6",
+    "candidate": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6"
+  },
+  "runs": [
+    {
+      "arm": "candidate",
+      "product": "html",
+      "diagrams": 40,
+      "elapsedSeconds": 1.881,
+      "load": 11.6318359375,
+      "sourceSHA256": "a60231e6addc90dd11a2ab291dc75cba9ef65c8116a1fec4153bf78887f0fa1b",
+      "sourceBytes": 2910,
+      "bytes": 1122482,
+      "svgCount": 40,
+      "completedVersion": 11,
+      "renderTimingMs": 855.914,
+      "artifactSHA256": "5bf86c8b49afad4fdda13d40d549a6add69702388f1e740cf724ebcd60d28f4a"
+    },
+    {
+      "arm": "candidate",
+      "product": "html",
+      "diagrams": 80,
+      "elapsedSeconds": 6.341,
+      "load": 11.6318359375,
+      "sourceSHA256": "b2fdcb7c1ae38db8f7556570066db9cf41c504b27c651e72621cf9a8b0181a46",
+      "sourceBytes": 5830,
+      "bytes": 1865522,
+      "svgCount": 80,
+      "completedVersion": 11,
+      "renderTimingMs": null,
+      "artifactSHA256": "0a0e2fc8601378817faf7fca04c2bb6d8ea3f3062d7e0e44f7927e6fb55fdfbe"
+    },
+    {
+      "arm": "original",
+      "product": "html",
+      "diagrams": 80,
+      "elapsedSeconds": 6.856,
+      "load": 11.8212890625,
+      "sourceSHA256": "b2fdcb7c1ae38db8f7556570066db9cf41c504b27c651e72621cf9a8b0181a46",
+      "sourceBytes": 5830,
+      "bytes": 1865522,
+      "svgCount": 80,
+      "completedVersion": null,
+      "renderTimingMs": null,
+      "artifactSHA256": "0a0e2fc8601378817faf7fca04c2bb6d8ea3f3062d7e0e44f7927e6fb55fdfbe"
+    },
+    {
+      "arm": "original",
+      "product": "pdf",
+      "diagrams": 80,
+      "elapsedSeconds": 2.668,
+      "load": 10.544921875,
+      "sourceSHA256": "b2fdcb7c1ae38db8f7556570066db9cf41c504b27c651e72621cf9a8b0181a46",
+      "sourceBytes": 5830,
+      "bytes": 27021,
+      "completedVersion": null,
+      "renderTimingMs": 1933.931,
+      "artifactSHA256": "a250b9ee944d482ae6b5840a45c779c9f8785e6a8e43e43ae262ac35fbdd4934",
+      "pages": 1,
+      "orderedResultLabels": 80
+    },
+    {
+      "arm": "candidate",
+      "product": "pdf",
+      "diagrams": 80,
+      "elapsedSeconds": 7.04,
+      "load": 10.544921875,
+      "sourceSHA256": "b2fdcb7c1ae38db8f7556570066db9cf41c504b27c651e72621cf9a8b0181a46",
+      "sourceBytes": 5830,
+      "bytes": 27021,
+      "completedVersion": 11,
+      "renderTimingMs": null,
+      "artifactSHA256": "e18dceb6f537dc849fdc2884b1516ab3a675292d1fd852e8a616b221e3c52992",
+      "pages": 1,
+      "orderedResultLabels": 80
+    }
+  ]
+}

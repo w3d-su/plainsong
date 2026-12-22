@@ -5,6 +5,7 @@ import itertools
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import compare
 
@@ -44,6 +45,18 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(integrated, dict(main=base, pdf=base, reviewBase=base, integratedTree=tree))
         with self.assertRaisesRegex(ValueError, "Different review base"):
             compare.revisions(base, self.inputs.MAIN, self.inputs)
+
+    def test_only_the_separate_e9_files_can_differ_from_the_pinned_inputs(self):
+        base = compare.BASE
+        self.assertTrue(compare.E9_ONLY.isdisjoint(self.inputs.PROBES))
+        changed = sorted(compare.E9_ONLY)
+        with patch.object(compare, "git", side_effect=[base.encode(), base.encode(), "\n".join(changed).encode()]):
+            self.assertEqual(compare.revisions(base, None, self.inputs), dict(main=base, pdf=base))
+        for path in [*self.inputs.PROBES, self.inputs.FIXTURE, "Package.resolved", "PerformanceTests/Other.swift"]:
+            files = "\n".join(changed + [path]).encode()
+            with self.subTest(path=path), patch.object(compare, "git", side_effect=[base.encode(), base.encode(), files]):
+                with self.assertRaisesRegex(ValueError, "Inputs changed"):
+                    compare.revisions(base, None, self.inputs)
 
     def test_matched_samples_exclude_startup_and_the_longer_arms_tail(self):
         self.summarize(self.records)

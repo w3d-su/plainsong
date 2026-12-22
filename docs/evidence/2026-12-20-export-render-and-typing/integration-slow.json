@@ -1,0 +1,44 @@
+{
+  "sha256": "bf0ca0f04976ff6338c8e25a88ecd495dcfc4741a4ba638dd3dcd7f000eb1bf5",
+  "executableBytes": 4474384,
+  "entitlements": {
+    "com.apple.security.app-sandbox": true,
+    "com.apple.security.inherit": true
+  },
+  "runs": [
+    {
+      "container": true,
+      "bytes": 381239,
+      "version": 11,
+      "elapsedSeconds": 3.859,
+      "timing": null,
+      "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6"
+    },
+    {
+      "container": true,
+      "bytes": 10556,
+      "version": 11,
+      "elapsedSeconds": 3.199,
+      "timing": null,
+      "pdfSHA256": "518c4143823c355fd35fa306b65322155cf93895cff6bc9b4ff974d3d8459d08"
+    },
+    {
+      "output": "html",
+      "requestedVersion": 12,
+      "refusal": "stale-or-missing-render",
+      "bytes": 0,
+      "elapsedSeconds": 3.285
+    },
+    {
+      "output": "pdf",
+      "requestedVersion": 13,
+      "refusal": "timeout",
+      "bytes": 0,
+      "elapsedSeconds": 16.089
+    }
+  ],
+  "manifest": "integrated-short-2/manifest.json",
+  "main": "5afbfd3fa1935ebd63a22a617bf5db7a65d969a7",
+  "previewSHA256": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6",
+  "sourceSHA256": "dfe9421582f98c817aa5ced4b56cf455319470aaf25e49d011bd8f0d18cdfd48"
+}

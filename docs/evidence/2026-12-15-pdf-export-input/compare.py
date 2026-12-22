@@ -18,6 +18,15 @@ BASE = "0ee9e8bbf159c502a4d6d74e43a90e3c43b163d8"
 HARNESS = "docs/evidence/2026-12-15-export-typing"
 ORDER = "main pdf pdf main pdf main main pdf".split()
 REGISTRY = "App/ExportHTMLOperation.swift"
+# This paired replay always compiles G's test sources. The current E9 command
+# has a separate workload. Never overlay its files onto either arm.
+E9_ONLY = {
+    "PerformanceTests/AppBackedEditorPerformanceTests+ExportTypingBursts.swift",
+    "PerformanceTests/AppBackedEditorPerformanceTests+ExportTypingIsolation.swift",
+    "PerformanceTests/ExportTypingIsolationStatistics.swift",
+    "PerformanceTests/ExportTypingIsolationSummary.swift",
+    "PerformanceTests/ExportTypingIsolationSummaryTests.swift",
+}
 
 
 def git(*args):
@@ -69,8 +78,9 @@ def overlay(source, start, end):
 def revisions(candidate, integrate_main, inputs):
     candidate = git("rev-parse", "--verify", candidate + "^{commit}").decode().strip()
     inputs.require(git("merge-base", BASE, candidate).decode().strip() == BASE, "Wrong base")
-    inputs.require(not git("diff", "--name-only", inputs.MAIN, candidate, "--", "Package.resolved",
-                           "PerformanceTests", "Fixtures"), "Inputs changed")
+    changes = git("diff", "--no-renames", "--name-only", inputs.MAIN, candidate, "--",
+                  "Package.resolved", "PerformanceTests", "Fixtures").decode().splitlines()
+    inputs.require(set(changes) <= E9_ONLY, "Inputs changed")
     if not integrate_main:
         return dict(main=BASE, pdf=candidate)
     main = git("rev-parse", "--verify", integrate_main + "^{commit}").decode().strip()
@@ -138,6 +148,7 @@ def build(work, output, manifest, options, inputs, replay):
     original = inputs.prepare(source)
     overlay(source, inputs.MAIN, manifest["main"])
     manifest["tests"] = supply_observer(source, inputs)
+    inputs.require(original.keys() == manifest["tests"].keys(), "Different test file set")
     changed = {name for name in original if original[name] != manifest["tests"][name]}
     inputs.require(changed == {inputs.SCHEDULED}, "Unexpected probe change")
     packages = work / "SourcePackages"
@@ -171,8 +182,9 @@ def build(work, output, manifest, options, inputs, replay):
             required.update(["App/ExportPDFWorker.swift", "App/ExportPDFTransport.swift"])
         text = log.read_text(errors="replace")
         replay.verify_build(text, required)
-        for path, digest in manifest["tests"].items():
-            inputs.require(inputs.sha((source / path).read_bytes()) == digest, path)
+        actual = {str(file.relative_to(source)): inputs.sha(file.read_bytes())
+                  for file in (source / "PerformanceTests").rglob("*.swift")}
+        inputs.require(actual == manifest["tests"], f"Different test sources for {arm}")
         product = replay.snapshot(work, arm)
         product["buildLogSHA256"] = inputs.sha(log.read_bytes())
         helper = work / arm / replay.APP_BINARY.parent / "PlainsongPDFRenderer"

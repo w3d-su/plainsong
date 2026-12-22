@@ -1,0 +1,212 @@
+{
+  "probePatchSHA256": "5ded5f303670b15794381b1baa4aea699f3abd3a809aa3e566bbf2b2df960b31",
+  "driverSHA256": "17cde8148b89f7048759cbc37d602f368bdd3cb9e2612440b64b4e3b4e6a1c46",
+  "previewSHA256": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6",
+  "rendererSHA256": "57d16d6c0af6e53aceb699e91ca64d9978f939d5b8b8b1d4f55186367979cf98",
+  "notes": "One process per call, arm64 Release. Times start before launch. Stage offsets are relative to the first renderer mark. The probe leaves all deadlines intact.",
+  "runs": [
+    {
+      "sourceBytes": 5830,
+      "sourceSHA256": "b2fdcb7c1ae38db8f7556570066db9cf41c504b27c651e72621cf9a8b0181a46",
+      "diagrams": 80,
+      "product": "html",
+      "theme": "light",
+      "bytes": 1865522,
+      "load": 8.505859375,
+      "elapsedSeconds": 9.212,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 99396500,
+        "renderEnd": 8433359791,
+        "barrierStart": 8433442541,
+        "barrierEnd": 8619971125
+      },
+      "renderSeconds": 8.333963,
+      "barrierSeconds": 0.186529,
+      "outcome": "ready",
+      "completedVersion": 11,
+      "hasTiming": false,
+      "artifactSHA256": "0a0e2fc8601378817faf7fca04c2bb6d8ea3f3062d7e0e44f7927e6fb55fdfbe",
+      "svgCount": 80
+    },
+    {
+      "sourceBytes": 11850,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "diagrams": 160,
+      "product": "html",
+      "theme": "light",
+      "bytes": 0,
+      "load": 8.38525390625,
+      "elapsedSeconds": 16.073,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 77342417,
+        "renderEnd": 15918581417
+      },
+      "renderSeconds": 15.841239,
+      "outcome": "renderTimeout"
+    },
+    {
+      "sourceBytes": 11850,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "diagrams": 160,
+      "product": "html",
+      "theme": "dark",
+      "bytes": 0,
+      "load": 7.076171875,
+      "elapsedSeconds": 16.057,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 75424041,
+        "renderEnd": 15913173041
+      },
+      "renderSeconds": 15.837749,
+      "outcome": "renderTimeout"
+    },
+    {
+      "sourceBytes": 11850,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "diagrams": 160,
+      "product": "pdf",
+      "theme": "dark",
+      "bytes": 48473,
+      "load": 6.85009765625,
+      "elapsedSeconds": 6.886,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 80063042,
+        "renderEnd": 6055310042,
+        "barrierStart": 6055332083,
+        "barrierEnd": 6432322750,
+        "captureStart": 6432338792,
+        "captureEnd": 6682168167
+      },
+      "renderSeconds": 5.975247,
+      "barrierSeconds": 0.376991,
+      "captureSeconds": 0.249829,
+      "outcome": "ready",
+      "completedVersion": 11,
+      "hasTiming": false,
+      "artifactSHA256": "b8085c1e7a1bc5a11c946a5078f2ef2c87948dd7a45138df5ca757d9da77d47a",
+      "orderedResultLabels": 160,
+      "pages": 2
+    },
+    {
+      "sourceBytes": 11850,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "diagrams": 160,
+      "product": "pdf",
+      "theme": "light",
+      "bytes": 0,
+      "load": 6.86181640625,
+      "elapsedSeconds": 15.953,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 74247208,
+        "renderEnd": 15763377625
+      },
+      "renderSeconds": 15.68913,
+      "outcome": "renderTimeout"
+    },
+    {
+      "sourceBytes": 11850,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "diagrams": 160,
+      "product": "pdf",
+      "theme": "light",
+      "bytes": 0,
+      "load": 6.1904296875,
+      "elapsedSeconds": 15.584,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 74215625,
+        "renderEnd": 15463194375
+      },
+      "renderSeconds": 15.388979,
+      "outcome": "renderTimeout"
+    },
+    {
+      "sourceBytes": 11850,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "diagrams": 160,
+      "product": "pdf",
+      "theme": "dark",
+      "bytes": 0,
+      "load": 5.4208984375,
+      "elapsedSeconds": 15.965,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 88963000,
+        "renderEnd": 15763536500
+      },
+      "renderSeconds": 15.674573,
+      "outcome": "renderTimeout"
+    },
+    {
+      "sourceBytes": 11850,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "diagrams": 160,
+      "product": "html",
+      "theme": "dark",
+      "bytes": 0,
+      "load": 5.3955078125,
+      "elapsedSeconds": 16.05,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 73783708,
+        "renderEnd": 15916468750
+      },
+      "renderSeconds": 15.842685,
+      "outcome": "renderTimeout"
+    },
+    {
+      "sourceBytes": 11850,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "diagrams": 160,
+      "product": "html",
+      "theme": "light",
+      "bytes": 0,
+      "load": 5.04296875,
+      "elapsedSeconds": 16.077,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 75456041,
+        "renderEnd": 15907575791
+      },
+      "renderSeconds": 15.83212,
+      "outcome": "renderTimeout"
+    },
+    {
+      "sourceBytes": 5830,
+      "sourceSHA256": "b2fdcb7c1ae38db8f7556570066db9cf41c504b27c651e72621cf9a8b0181a46",
+      "diagrams": 80,
+      "product": "pdf",
+      "theme": "light",
+      "bytes": 27021,
+      "load": 4.81103515625,
+      "elapsedSeconds": 7.357,
+      "offsetNanoseconds": {
+        "start": 0,
+        "renderStart": 74987375,
+        "renderEnd": 6825622708,
+        "barrierStart": 6825679791,
+        "barrierEnd": 7022478250,
+        "captureStart": 7022495416,
+        "captureEnd": 7149208083
+      },
+      "renderSeconds": 6.750635,
+      "barrierSeconds": 0.196798,
+      "captureSeconds": 0.126713,
+      "outcome": "ready",
+      "completedVersion": 11,
+      "hasTiming": false,
+      "artifactSHA256": "fd37764aa2262126905272fee9e2e1887dea6c6c08ee7ba9e98e1e57c53397d0",
+      "orderedResultLabels": 80,
+      "pages": 1
+    }
+  ],
+  "sourceBeforeInstrumentation": "fa4dbfb6719366be84d905998569282cddced788d8b7e831d579f5d90781a0e2",
+  "buildLogSHA256": "cfd167e768ba26d6ac67e03e31437b8dcb5416e215f0e2351be96bbc99b4c443",
+  "maxSeriesEntryLoad": 14,
+  "entryLoad": 7.33154296875
+}

@@ -1,0 +1,973 @@
+{
+  "revision": "489175a492a57ec47fc6bf2f332014f70378c96f",
+  "sourceBeforeInstrumentation": "fa4dbfb6719366be84d905998569282cddced788d8b7e831d579f5d90781a0e2",
+  "diagnosticPatchSHA256": "349cef8ed5be618e58b7efa01e85ac19bbe10c31edd4caf727a6fee175869d3a",
+  "binaries": {
+    "Plainsong": "e7aaf4a12df4ae7d1d996d15a3d09a0ff46c7cea1f264ad09d760869b8e28c3a",
+    "PlainsongPDFRenderer": "200c87a6a610743e0373120771a065768436d2aef45b4e155a349916f0466e29",
+    "PerformanceTests": "cfebb0c3145b204a60b0f51af4323e027a4b9cbe7e7bbeedeeee898067d69faf"
+  },
+  "buildLogSHA256": "0a2e781c66d306c20f149e22b7c5671c83d48449e5b4fac82dfc98177f0214d0",
+  "host": "macOS 27.0 (26A428), arm64 Release with testability, fresh app per launch",
+  "method": "Four separate hosts. Four different destinations per host, PHHP HPPH HPPH PHHP. P = PDF, H = HTML. No typing. The panel returns a test path.",
+  "source": "Prefix of Fixtures/large-1mb.md ending before section 161",
+  "bytes": 132076,
+  "maxInitialLoad": 12,
+  "maxLaunchLoad": 14,
+  "units": "Milliseconds except the 18 raw offsets in nanoseconds relative to didPrepareArtifact. Inner inventory and directory subintervals overlap their parents.",
+  "summaryOrder": [
+    "minimum",
+    "median",
+    "maximum"
+  ],
+  "offsetIndices": {
+    "readyToTaskEnd": [
+      0,
+      17
+    ],
+    "outerWriter": [
+      1,
+      16
+    ],
+    "privateRoot": [
+      1,
+      2
+    ],
+    "enterScope": [
+      2,
+      3
+    ],
+    "preflight": [
+      3,
+      6
+    ],
+    "nestedInventory": [
+      4,
+      5
+    ],
+    "scaffolding": [
+      6,
+      7
+    ],
+    "directory": [
+      7,
+      11
+    ],
+    "nestedFoundationRequestAndLiteralPath": [
+      8,
+      9
+    ],
+    "nestedReturnedDirectoryChecks": [
+      9,
+      10
+    ],
+    "validateStage": [
+      11,
+      12
+    ],
+    "writeStaged": [
+      12,
+      13
+    ],
+    "publication": [
+      13,
+      14
+    ],
+    "cleanup": [
+      14,
+      15
+    ],
+    "returnAndCloseScope": [
+      15,
+      16
+    ],
+    "afterWriter": [
+      16,
+      17
+    ]
+  },
+  "summary": {
+    "first": {
+      "readyToTaskEnd": [
+        27.987916,
+        30.85848,
+        35.497458
+      ],
+      "outerWriter": [
+        27.773584,
+        30.609126,
+        35.2395
+      ],
+      "privateRoot": [
+        0.098667,
+        0.103333,
+        0.263917
+      ],
+      "enterScope": [
+        0.1665,
+        0.183541,
+        0.188208
+      ],
+      "preflight": [
+        0.431333,
+        0.484396,
+        0.674083
+      ],
+      "nestedInventory": [
+        0.285917,
+        0.331,
+        0.391333
+      ],
+      "scaffolding": [
+        0.02075,
+        0.021646,
+        0.023667
+      ],
+      "directory": [
+        0.377208,
+        0.386104,
+        0.4105
+      ],
+      "nestedFoundationRequestAndLiteralPath": [
+        0.257959,
+        0.259667,
+        0.27975
+      ],
+      "nestedReturnedDirectoryChecks": [
+        0.054542,
+        0.055917,
+        0.057125
+      ],
+      "validateStage": [
+        0.003583,
+        0.003667,
+        0.00375
+      ],
+      "writeStaged": [
+        0.454083,
+        0.497875,
+        0.586959
+      ],
+      "publication": [
+        25.756959,
+        28.720875,
+        33.036666
+      ],
+      "cleanup": [
+        0.099417,
+        0.101375,
+        0.1045
+      ],
+      "returnAndCloseScope": [
+        0.112042,
+        0.125896,
+        0.161125
+      ],
+      "afterWriter": [
+        0.204416,
+        0.239563,
+        0.247666
+      ]
+    },
+    "later": {
+      "readyToTaskEnd": [
+        1.830375,
+        2.339228,
+        4.950833
+      ],
+      "outerWriter": [
+        1.665041,
+        2.135104,
+        4.70725
+      ],
+      "privateRoot": [
+        0.090041,
+        0.093083,
+        0.154
+      ],
+      "enterScope": [
+        0.071125,
+        0.081396,
+        0.135125
+      ],
+      "preflight": [
+        0.261334,
+        0.284833,
+        0.606166
+      ],
+      "nestedInventory": [
+        0.146584,
+        0.163125,
+        0.271958
+      ],
+      "scaffolding": [
+        0.013667,
+        0.016625,
+        0.050917
+      ],
+      "directory": [
+        0.338375,
+        0.371458,
+        0.8925
+      ],
+      "nestedFoundationRequestAndLiteralPath": [
+        0.239041,
+        0.253,
+        0.743625
+      ],
+      "nestedReturnedDirectoryChecks": [
+        0.045417,
+        0.048396,
+        0.078834
+      ],
+      "validateStage": [
+        0.003375,
+        0.003813,
+        0.006125
+      ],
+      "writeStaged": [
+        0.454583,
+        0.567333,
+        3.23675
+      ],
+      "publication": [
+        0.303,
+        0.402605,
+        0.483416
+      ],
+      "cleanup": [
+        0.072834,
+        0.082125,
+        0.090041
+      ],
+      "returnAndCloseScope": [
+        0.034,
+        0.047709,
+        0.092667
+      ],
+      "afterWriter": [
+        0.1555,
+        0.184479,
+        0.234416
+      ]
+    }
+  },
+  "launches": [
+    {
+      "index": 1,
+      "order": "PHHP",
+      "load": 10.2294921875,
+      "logSHA256": "99e54f70d20c646ceb812532c1167c47aee8869eab6e811351a50e6ba9ebf5e1",
+      "stderrSHA256": "96c993d519159a36c4eff43c7fcb3439b7fa23a45bebc7699a7b8cfb45233e5e",
+      "testStartLoad": 12.693359375,
+      "testEndLoad": 15.8408203125,
+      "rows": [
+        {
+          "slot": 0,
+          "product": "pdf",
+          "bytes": 848625,
+          "omissions": 160,
+          "readyToTaskEnd": 31.924167,
+          "outerWriter": 31.674334,
+          "privateRoot": 0.099042,
+          "enterScope": 0.1665,
+          "preflight": 0.478167,
+          "nestedInventory": 0.33075,
+          "scaffolding": 0.02075,
+          "directory": 0.377208,
+          "nestedFoundationRequestAndLiteralPath": 0.25825,
+          "nestedReturnedDirectoryChecks": 0.056833,
+          "validateStage": 0.003625,
+          "writeStaged": 0.454083,
+          "publication": 29.812417,
+          "cleanup": 0.101417,
+          "returnAndCloseScope": 0.161125,
+          "afterWriter": 0.239458,
+          "offsetsNanoseconds": [
+            0,
+            10375,
+            109417,
+            275917,
+            368584,
+            699334,
+            754084,
+            774834,
+            817542,
+            1075792,
+            1132625,
+            1152042,
+            1155667,
+            1609750,
+            31422167,
+            31523584,
+            31684709,
+            31924167
+          ]
+        },
+        {
+          "slot": 1,
+          "product": "html",
+          "bytes": 824886,
+          "omissions": 160,
+          "readyToTaskEnd": 4.950833,
+          "outerWriter": 4.70725,
+          "privateRoot": 0.092791,
+          "enterScope": 0.080167,
+          "preflight": 0.28625,
+          "nestedInventory": 0.162667,
+          "scaffolding": 0.015417,
+          "directory": 0.364791,
+          "nestedFoundationRequestAndLiteralPath": 0.255125,
+          "nestedReturnedDirectoryChecks": 0.047625,
+          "validateStage": 0.003709,
+          "writeStaged": 3.23675,
+          "publication": 0.483416,
+          "cleanup": 0.087042,
+          "returnAndCloseScope": 0.056917,
+          "afterWriter": 0.234416,
+          "offsetsNanoseconds": [
+            0,
+            9167,
+            101958,
+            182125,
+            270083,
+            432750,
+            468375,
+            483792,
+            527333,
+            782458,
+            830083,
+            848583,
+            852292,
+            4089042,
+            4572458,
+            4659500,
+            4716417,
+            4950833
+          ]
+        },
+        {
+          "slot": 2,
+          "product": "html",
+          "bytes": 824886,
+          "omissions": 160,
+          "readyToTaskEnd": 2.189542,
+          "outerWriter": 1.981125,
+          "privateRoot": 0.124416,
+          "enterScope": 0.083084,
+          "preflight": 0.300916,
+          "nestedInventory": 0.175334,
+          "scaffolding": 0.016625,
+          "directory": 0.358417,
+          "nestedFoundationRequestAndLiteralPath": 0.250875,
+          "nestedReturnedDirectoryChecks": 0.048375,
+          "validateStage": 0.003667,
+          "writeStaged": 0.54875,
+          "publication": 0.369875,
+          "cleanup": 0.082708,
+          "returnAndCloseScope": 0.092667,
+          "afterWriter": 0.199208,
+          "offsetsNanoseconds": [
+            0,
+            9209,
+            133625,
+            216709,
+            309125,
+            484459,
+            517625,
+            534250,
+            574334,
+            825209,
+            873584,
+            892667,
+            896334,
+            1445084,
+            1814959,
+            1897667,
+            1990334,
+            2189542
+          ]
+        },
+        {
+          "slot": 3,
+          "product": "pdf",
+          "bytes": 848625,
+          "omissions": 160,
+          "readyToTaskEnd": 2.646333,
+          "outerWriter": 2.452875,
+          "privateRoot": 0.091917,
+          "enterScope": 0.135125,
+          "preflight": 0.606166,
+          "nestedInventory": 0.271958,
+          "scaffolding": 0.016625,
+          "directory": 0.357584,
+          "nestedFoundationRequestAndLiteralPath": 0.249792,
+          "nestedReturnedDirectoryChecks": 0.047958,
+          "validateStage": 0.003666,
+          "writeStaged": 0.793375,
+          "publication": 0.329917,
+          "cleanup": 0.076,
+          "returnAndCloseScope": 0.0425,
+          "afterWriter": 0.184083,
+          "offsetsNanoseconds": [
+            0,
+            9375,
+            101292,
+            236417,
+            538542,
+            810500,
+            842583,
+            859208,
+            900708,
+            1150500,
+            1198458,
+            1216792,
+            1220458,
+            2013833,
+            2343750,
+            2419750,
+            2462250,
+            2646333
+          ]
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "order": "HPPH",
+      "load": 13.8798828125,
+      "logSHA256": "467248065daf8977804f70c7b776aecc346526cd24d59b929c2d47c4fea3a616",
+      "stderrSHA256": "47155c550770c4d47448d5331cc4e036ed2ccfcaae563f19293e723d6c6c0aaf",
+      "testStartLoad": 13.8798828125,
+      "testEndLoad": 19.41455078125,
+      "rows": [
+        {
+          "slot": 0,
+          "product": "html",
+          "bytes": 824886,
+          "omissions": 160,
+          "readyToTaskEnd": 35.497458,
+          "outerWriter": 35.2395,
+          "privateRoot": 0.107625,
+          "enterScope": 0.184833,
+          "preflight": 0.674083,
+          "nestedInventory": 0.391333,
+          "scaffolding": 0.023667,
+          "directory": 0.4105,
+          "nestedFoundationRequestAndLiteralPath": 0.27975,
+          "nestedReturnedDirectoryChecks": 0.057125,
+          "validateStage": 0.003708,
+          "writeStaged": 0.586959,
+          "publication": 33.036666,
+          "cleanup": 0.099417,
+          "returnAndCloseScope": 0.112042,
+          "afterWriter": 0.247666,
+          "offsetsNanoseconds": [
+            0,
+            10292,
+            117917,
+            302750,
+            513250,
+            904583,
+            976833,
+            1000500,
+            1051708,
+            1331458,
+            1388583,
+            1411000,
+            1414708,
+            2001667,
+            35038333,
+            35137750,
+            35249792,
+            35497458
+          ]
+        },
+        {
+          "slot": 1,
+          "product": "pdf",
+          "bytes": 848625,
+          "omissions": 160,
+          "readyToTaskEnd": 2.072583,
+          "outerWriter": 1.907833,
+          "privateRoot": 0.090791,
+          "enterScope": 0.071542,
+          "preflight": 0.282583,
+          "nestedInventory": 0.163291,
+          "scaffolding": 0.050917,
+          "directory": 0.374167,
+          "nestedFoundationRequestAndLiteralPath": 0.247791,
+          "nestedReturnedDirectoryChecks": 0.048417,
+          "validateStage": 0.003916,
+          "writeStaged": 0.585917,
+          "publication": 0.336917,
+          "cleanup": 0.077083,
+          "returnAndCloseScope": 0.034,
+          "afterWriter": 0.1555,
+          "offsetsNanoseconds": [
+            0,
+            9250,
+            100041,
+            171583,
+            259000,
+            422291,
+            454166,
+            505083,
+            563000,
+            810791,
+            859208,
+            879250,
+            883166,
+            1469083,
+            1806000,
+            1883083,
+            1917083,
+            2072583
+          ]
+        },
+        {
+          "slot": 2,
+          "product": "pdf",
+          "bytes": 848625,
+          "omissions": 160,
+          "readyToTaskEnd": 2.142625,
+          "outerWriter": 1.945708,
+          "privateRoot": 0.093375,
+          "enterScope": 0.085458,
+          "preflight": 0.283417,
+          "nestedInventory": 0.160125,
+          "scaffolding": 0.015458,
+          "directory": 0.370375,
+          "nestedFoundationRequestAndLiteralPath": 0.264917,
+          "nestedReturnedDirectoryChecks": 0.047875,
+          "validateStage": 0.003583,
+          "writeStaged": 0.543417,
+          "publication": 0.420708,
+          "cleanup": 0.081542,
+          "returnAndCloseScope": 0.048375,
+          "afterWriter": 0.184875,
+          "offsetsNanoseconds": [
+            0,
+            12042,
+            105417,
+            190875,
+            279375,
+            439500,
+            474292,
+            489750,
+            530208,
+            795125,
+            843000,
+            860125,
+            863708,
+            1407125,
+            1827833,
+            1909375,
+            1957750,
+            2142625
+          ]
+        },
+        {
+          "slot": 3,
+          "product": "html",
+          "bytes": 824886,
+          "omissions": 160,
+          "readyToTaskEnd": 2.395666,
+          "outerWriter": 2.174958,
+          "privateRoot": 0.091792,
+          "enterScope": 0.079791,
+          "preflight": 0.280542,
+          "nestedInventory": 0.161292,
+          "scaffolding": 0.018583,
+          "directory": 0.372917,
+          "nestedFoundationRequestAndLiteralPath": 0.259959,
+          "nestedReturnedDirectoryChecks": 0.051875,
+          "validateStage": 0.004375,
+          "writeStaged": 0.776417,
+          "publication": 0.414541,
+          "cleanup": 0.082917,
+          "returnAndCloseScope": 0.053083,
+          "afterWriter": 0.21175,
+          "offsetsNanoseconds": [
+            0,
+            8958,
+            100750,
+            180541,
+            263958,
+            425250,
+            461083,
+            479666,
+            522666,
+            782625,
+            834500,
+            852583,
+            856958,
+            1633375,
+            2047916,
+            2130833,
+            2183916,
+            2395666
+          ]
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "order": "HPPH",
+      "load": 13.97802734375,
+      "logSHA256": "fb8671df2bda054ff3e3dc7d04dcf9c79c6c5c83f6bfcf6052c44e5a27a2f052",
+      "stderrSHA256": "ed5b2776b1403feaf6be624041448aa61404be1bca35ac1aee5f3ed35c73fd12",
+      "testStartLoad": 13.97802734375,
+      "testEndLoad": 13.2587890625,
+      "rows": [
+        {
+          "slot": 0,
+          "product": "html",
+          "bytes": 824886,
+          "omissions": 160,
+          "readyToTaskEnd": 27.987916,
+          "outerWriter": 27.773584,
+          "privateRoot": 0.263917,
+          "enterScope": 0.18225,
+          "preflight": 0.431333,
+          "nestedInventory": 0.285917,
+          "scaffolding": 0.021375,
+          "directory": 0.384459,
+          "nestedFoundationRequestAndLiteralPath": 0.257959,
+          "nestedReturnedDirectoryChecks": 0.055,
+          "validateStage": 0.00375,
+          "writeStaged": 0.506791,
+          "publication": 25.756959,
+          "cleanup": 0.101333,
+          "returnAndCloseScope": 0.121417,
+          "afterWriter": 0.204416,
+          "offsetsNanoseconds": [
+            0,
+            9916,
+            273833,
+            456083,
+            547333,
+            833250,
+            887416,
+            908791,
+            958541,
+            1216500,
+            1271500,
+            1293250,
+            1297000,
+            1803791,
+            27560750,
+            27662083,
+            27783500,
+            27987916
+          ]
+        },
+        {
+          "slot": 1,
+          "product": "pdf",
+          "bytes": 848625,
+          "omissions": 160,
+          "readyToTaskEnd": 2.55025,
+          "outerWriter": 2.351792,
+          "privateRoot": 0.091584,
+          "enterScope": 0.07125,
+          "preflight": 0.274041,
+          "nestedInventory": 0.162959,
+          "scaffolding": 0.015875,
+          "directory": 0.8925,
+          "nestedFoundationRequestAndLiteralPath": 0.743625,
+          "nestedReturnedDirectoryChecks": 0.078834,
+          "validateStage": 0.006125,
+          "writeStaged": 0.4645,
+          "publication": 0.406584,
+          "cleanup": 0.084125,
+          "returnAndCloseScope": 0.045208,
+          "afterWriter": 0.18925,
+          "offsetsNanoseconds": [
+            0,
+            9208,
+            100792,
+            172042,
+            253833,
+            416792,
+            446083,
+            461958,
+            503333,
+            1246958,
+            1325792,
+            1354458,
+            1360583,
+            1825083,
+            2231667,
+            2315792,
+            2361000,
+            2550250
+          ]
+        },
+        {
+          "slot": 2,
+          "product": "pdf",
+          "bytes": 848625,
+          "omissions": 160,
+          "readyToTaskEnd": 1.830375,
+          "outerWriter": 1.665041,
+          "privateRoot": 0.090041,
+          "enterScope": 0.071125,
+          "preflight": 0.261334,
+          "nestedInventory": 0.146584,
+          "scaffolding": 0.014083,
+          "directory": 0.338375,
+          "nestedFoundationRequestAndLiteralPath": 0.239041,
+          "nestedReturnedDirectoryChecks": 0.045417,
+          "validateStage": 0.003917,
+          "writeStaged": 0.471541,
+          "publication": 0.303,
+          "cleanup": 0.072834,
+          "returnAndCloseScope": 0.038791,
+          "afterWriter": 0.156459,
+          "offsetsNanoseconds": [
+            0,
+            8875,
+            98916,
+            170041,
+            254541,
+            401125,
+            431375,
+            445458,
+            482000,
+            721041,
+            766458,
+            783833,
+            787750,
+            1259291,
+            1562291,
+            1635125,
+            1673916,
+            1830375
+          ]
+        },
+        {
+          "slot": 3,
+          "product": "html",
+          "bytes": 824886,
+          "omissions": 160,
+          "readyToTaskEnd": 2.415292,
+          "outerWriter": 2.226625,
+          "privateRoot": 0.152208,
+          "enterScope": 0.082625,
+          "preflight": 0.347583,
+          "nestedInventory": 0.17825,
+          "scaffolding": 0.018709,
+          "directory": 0.372541,
+          "nestedFoundationRequestAndLiteralPath": 0.247458,
+          "nestedReturnedDirectoryChecks": 0.051083,
+          "validateStage": 0.003834,
+          "writeStaged": 0.724833,
+          "publication": 0.398625,
+          "cleanup": 0.078625,
+          "returnAndCloseScope": 0.047042,
+          "afterWriter": 0.178875,
+          "offsetsNanoseconds": [
+            0,
+            9792,
+            162000,
+            244625,
+            333792,
+            512042,
+            592208,
+            610917,
+            664292,
+            911750,
+            962833,
+            983458,
+            987292,
+            1712125,
+            2110750,
+            2189375,
+            2236417,
+            2415292
+          ]
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "order": "PHHP",
+      "load": 13.2587890625,
+      "logSHA256": "3d92c7b6fc905121f36985666432e7af9fbb68e08c9fa28c03a26378e203dad6",
+      "stderrSHA256": "8d9f96a6d71f37315073ba444d735123035ad9e022ba15e3f4122f36bac1794c",
+      "testStartLoad": 13.71826171875,
+      "testEndLoad": 15.02197265625,
+      "rows": [
+        {
+          "slot": 0,
+          "product": "pdf",
+          "bytes": 848625,
+          "omissions": 160,
+          "readyToTaskEnd": 29.792792,
+          "outerWriter": 29.543917,
+          "privateRoot": 0.098667,
+          "enterScope": 0.188208,
+          "preflight": 0.490625,
+          "nestedInventory": 0.33125,
+          "scaffolding": 0.021917,
+          "directory": 0.38775,
+          "nestedFoundationRequestAndLiteralPath": 0.261083,
+          "nestedReturnedDirectoryChecks": 0.054542,
+          "validateStage": 0.003583,
+          "writeStaged": 0.488959,
+          "publication": 27.629333,
+          "cleanup": 0.1045,
+          "returnAndCloseScope": 0.130375,
+          "afterWriter": 0.239667,
+          "offsetsNanoseconds": [
+            0,
+            9208,
+            107875,
+            296083,
+            399000,
+            730250,
+            786708,
+            808625,
+            859292,
+            1120375,
+            1174917,
+            1196375,
+            1199958,
+            1688917,
+            29318250,
+            29422750,
+            29553125,
+            29792792
+          ]
+        },
+        {
+          "slot": 1,
+          "product": "html",
+          "bytes": 824886,
+          "omissions": 160,
+          "readyToTaskEnd": 2.794458,
+          "outerWriter": 2.600459,
+          "privateRoot": 0.154,
+          "enterScope": 0.0895,
+          "preflight": 0.37825,
+          "nestedInventory": 0.247416,
+          "scaffolding": 0.021667,
+          "directory": 0.398708,
+          "nestedFoundationRequestAndLiteralPath": 0.268125,
+          "nestedReturnedDirectoryChecks": 0.051041,
+          "validateStage": 0.004292,
+          "writeStaged": 0.96125,
+          "publication": 0.453292,
+          "cleanup": 0.090041,
+          "returnAndCloseScope": 0.049459,
+          "afterWriter": 0.185083,
+          "offsetsNanoseconds": [
+            0,
+            8916,
+            162916,
+            252416,
+            348000,
+            595416,
+            630666,
+            652333,
+            709375,
+            977500,
+            1028541,
+            1051041,
+            1055333,
+            2016583,
+            2469875,
+            2559916,
+            2609375,
+            2794458
+          ]
+        },
+        {
+          "slot": 2,
+          "product": "html",
+          "bytes": 824886,
+          "omissions": 160,
+          "readyToTaskEnd": 2.282791,
+          "outerWriter": 2.09525,
+          "privateRoot": 0.124625,
+          "enterScope": 0.0975,
+          "preflight": 0.375583,
+          "nestedInventory": 0.241166,
+          "scaffolding": 0.026209,
+          "directory": 0.415041,
+          "nestedFoundationRequestAndLiteralPath": 0.264333,
+          "nestedReturnedDirectoryChecks": 0.0505,
+          "validateStage": 0.003792,
+          "writeStaged": 0.506917,
+          "publication": 0.4075,
+          "cleanup": 0.083875,
+          "returnAndCloseScope": 0.054208,
+          "afterWriter": 0.178333,
+          "offsetsNanoseconds": [
+            0,
+            9208,
+            133833,
+            231333,
+            330750,
+            571916,
+            606916,
+            633125,
+            712125,
+            976458,
+            1026958,
+            1048166,
+            1051958,
+            1558875,
+            1966375,
+            2050250,
+            2104458,
+            2282791
+          ]
+        },
+        {
+          "slot": 3,
+          "product": "pdf",
+          "bytes": 848625,
+          "omissions": 160,
+          "readyToTaskEnd": 1.8915,
+          "outerWriter": 1.7155,
+          "privateRoot": 0.095917,
+          "enterScope": 0.074666,
+          "preflight": 0.27425,
+          "nestedInventory": 0.154292,
+          "scaffolding": 0.013667,
+          "directory": 0.350792,
+          "nestedFoundationRequestAndLiteralPath": 0.249709,
+          "nestedReturnedDirectoryChecks": 0.045958,
+          "validateStage": 0.003375,
+          "writeStaged": 0.454583,
+          "publication": 0.333125,
+          "cleanup": 0.075375,
+          "returnAndCloseScope": 0.03975,
+          "afterWriter": 0.166708,
+          "offsetsNanoseconds": [
+            0,
+            9292,
+            105209,
+            179875,
+            268042,
+            422334,
+            454125,
+            467792,
+            505750,
+            755459,
+            801417,
+            818584,
+            821959,
+            1276542,
+            1609667,
+            1685042,
+            1724792,
+            1891500
+          ]
+        }
+      ]
+    }
+  ]
+}

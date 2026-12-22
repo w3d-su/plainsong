@@ -35,6 +35,13 @@ base. Apply only the Mac app, packages and project definition to the pinned
 harness on both sides. Keep the original test inputs even if the target
 branch has added other performance tests. No branch or index is updated.
 
+The [revised E9 command](../../decisions/2026-12-20-export-render-and-typing.md)
+changes five files under `PerformanceTests`. Only those five may differ
+on the candidate. They stay out of the overlay. The paired replay checks the
+entire set of Swift test paths and their digests after each build, including
+the original pinned E9 sources. Changes to any other test, fixture or package
+pin still fail admission.
+
 ## Controls
 
 `startup.json` contains the first PDF operation in two instrumented launches
@@ -124,6 +131,16 @@ timestamps and metadata, so byte hashes identify receipts and carry no
 cross-run equality requirement. This exercise covers the local renderer.
 Distribution signing, notarization and user-granted file access need separate
 release or device checks.
+
+The current probe reads the mandatory `ready.version` for both products.
+Use the script at the historical revision for renderers built before that
+field was added. With `--slow-render` the disposable copy holds the first JS
+render for 2.5 seconds. Both HTML and PDF must carry revision 11 and a
+complete payload even when the 2-second dispatch watchdog released timing.
+Two negative controls return no artifact bytes. The first renders a different
+version with the same ID after the dispatch watchdog fires. The second delays
+a valid render for 16 seconds. The test keeps the signed renderer and the
+15-second export timeout intact.
 
 `--profile` runs the same executable with the short and full fixtures in
 short, full, full, short order. Each fresh parent waits for one renderer,

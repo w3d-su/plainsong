@@ -1,0 +1,9 @@
+series	arm	product	rounds	n	controlP95	cancelP95	controlLate	cancelLate	upper	within1ms	shareWithin1pt	below16
+2026-12-20	baseline	html	16	48	17.765	5.622	3	0	-4.292	1	1	1
+2026-12-20	baseline	pdf	16	48	17.489	6.413	6	0	-4.519	1	1	1
+2026-12-20	candidate	html	16	48	18.407	6.0	5	0	-4.387	1	1	1
+2026-12-20	candidate	pdf	16	48	19.253	5.765	6	0	-3.267	1	1	1
+2026-12-21	candidate	html	16	48	19.195	7.507	6	0	-1.606	1	1	1
+2026-12-21	candidate	pdf	16	48	17.867	7.145	7	0	-4.592	1	1	1
+2026-12-21	integrated	html	16	48	13.69	5.012	1	0	-3.071	1	1	1
+2026-12-21	integrated	pdf	16	48	16.91	5.237	6	0	-4.246	1	1	1

@@ -1,0 +1,191 @@
+{
+  "diagrams": {
+    "cases": [
+      "160:html:light",
+      "160:pdf:light"
+    ],
+    "paint": [
+      {
+        "case": 2,
+        "diagrams": 160,
+        "pages": [
+          {
+            "bottomClearance": 30,
+            "boxes": 342,
+            "connectors": 228,
+            "height": 14386,
+            "minRowGap": 42,
+            "rgbSHA256": "91b1820b759ec8c3796c0ce45bc86fce86736f8754cefb61584b20658bfd66dc",
+            "topClearance": 146,
+            "width": 800
+          },
+          {
+            "bottomClearance": 15,
+            "boxes": 138,
+            "connectors": 92,
+            "height": 5508,
+            "minRowGap": 42,
+            "rgbSHA256": "60b9ec650d98d1594e8ed52b234bb8fd27c4060c6f81cb6ef2312e425bae6212",
+            "topClearance": 12,
+            "width": 800
+          }
+        ],
+        "theme": "light"
+      }
+    ],
+    "preview": {
+      "bundle.css": "8ce353df40ee720322cd314582f6ed3e406e00a901712ff0a0153625006ba6cd",
+      "bundle.js": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+      "font-manifest.json": "cb9aa207391a171bc683027ad6acb8bbacd7d9f7b29ba6112560849176961cc8",
+      "fonts/KaTeX_AMS-Regular.woff2": "0cdd387c9590a1a9f9794560022dbb59654a7d86f187aa0c81495ad42d3a7308",
+      "fonts/KaTeX_Caligraphic-Bold.woff2": "de7701e42cf1f4cf0b766c03fb27977207eee2f4fd5d76fa82188406da43ea4c",
+      "fonts/KaTeX_Caligraphic-Regular.woff2": "5d53e70ad607c2352162dec9e0923fb54ecdafaccbf604cd8dcf7d00facb989b",
+      "fonts/KaTeX_Fraktur-Bold.woff2": "74444efd593c005e3f4573b44524704c0af0a937fe911cca9e94068d0d140d3f",
+      "fonts/KaTeX_Fraktur-Regular.woff2": "51814d270d06ff0255dba0799994fa4d8c84d11f09951d47595f4abb1f3602dc",
+      "fonts/KaTeX_Main-Bold.woff2": "0f60d1b897938ec918c8ce073092411baf9438f6739465693ff18b0f9d20b021",
+      "fonts/KaTeX_Main-BoldItalic.woff2": "99cd42a3c072d918f2f44984a807cf7aa16e13545fd0875fc07c6c65f99e715b",
+      "fonts/KaTeX_Main-Italic.woff2": "97479ca6cce906abc961ecac96faa5f9ca2e61b8e7670d475826bcdee9a7c267",
+      "fonts/KaTeX_Main-Regular.woff2": "c2342cd8b869e01752a9321dc17213fc40d4d04c79688c1d43f2cf316abd7866",
+      "fonts/KaTeX_Math-BoldItalic.woff2": "dc47344dbb6cb5b655c8460d561f4df5f501b90c804ad3c6cec65fe322351ab1",
+      "fonts/KaTeX_Math-Italic.woff2": "7af58c5ec8f132a2ddde9027c6d7814decce4d3b822a11192a42a20e2e973264",
+      "fonts/KaTeX_SansSerif-Bold.woff2": "e99ae51144bf1232efcc1bfe5add36262c6866b0faab24fa75740e1b98577a62",
+      "fonts/KaTeX_SansSerif-Italic.woff2": "00b26ac825e2095056396e0553b8ac26d3f8ad158c3826e28b4c45b385c4714a",
+      "fonts/KaTeX_SansSerif-Regular.woff2": "68e8c73ef42afd3ccec58bf0fba302cce448938e7fc020a5e31f8a952eee1342",
+      "fonts/KaTeX_Script-Regular.woff2": "036d4e95149b69ff9bcc0cd55771efeb25ffa3947293e69acd78d5ac328c684b",
+      "fonts/KaTeX_Size1-Regular.woff2": "6b47c40166b6dbe21a5dfca7718413f2147fd2399be1ba605d8ad39cedf25dfe",
+      "fonts/KaTeX_Size2-Regular.woff2": "d04c54219f9eaec6d4d4fd42dfb28785975a4794d6b2fc71e566b9cd6db842dd",
+      "fonts/KaTeX_Size3-Regular.woff2": "73d591271b1604960cb10bb90fee021670af7297017e0e98480b332d11f51995",
+      "fonts/KaTeX_Size4-Regular.woff2": "a4af7d414440a1c1790825cfb700cf9cf43b0f2c4b04f0ebc523011ad9853ec0",
+      "fonts/KaTeX_Typewriter-Regular.woff2": "71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b",
+      "index.html": "dce0862b451b7df0601db63ab9c4d4e13629c617a1e8542cb80a6768a1c4baa5",
+      "mermaid.js": "1a83ef70d4a7c6ebd1c162d33cc12a1d527dc865cc876a49e3038d6845aabc8e"
+    },
+    "runs": [
+      {
+        "artifactSHA256": "6916db7ba6a3412e4479427b0ffa6fd64e82ff16045004847c707b2fa359fc8e",
+        "bytes": 3361502,
+        "completedVersion": 11,
+        "diagrams": 160,
+        "elapsedSeconds": 3.0,
+        "load": 6.58349609375,
+        "omissions": 0,
+        "outcome": "ready",
+        "product": "html",
+        "renderSeconds": 1.653602,
+        "sourceBytes": 11850,
+        "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+        "theme": "light"
+      },
+      {
+        "artifactSHA256": "25b36abe0fceb6075ad824042eb3f0d4d66c5551f0707c33b438d67a3664262f",
+        "bytes": 47928,
+        "completedVersion": 11,
+        "diagrams": 160,
+        "elapsedSeconds": 2.841,
+        "load": 6.53662109375,
+        "omissions": 0,
+        "outcome": "ready",
+        "product": "pdf",
+        "renderSeconds": 1.685544,
+        "sourceBytes": 11850,
+        "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+        "theme": "light"
+      }
+    ]
+  },
+  "profile": {
+    "entitlements": {
+      "com.apple.security.app-sandbox": true,
+      "com.apple.security.inherit": true
+    },
+    "executableBytes": 2050272,
+    "runs": [
+      {
+        "bytes": 847850,
+        "container": true,
+        "maxRSSBytes": 57819136,
+        "omissions": 160,
+        "pdfSHA256": "2f4fe616f75d3698957d3ae96636dfe5725a53989947c6f8b0531d63619121b8",
+        "sourceBytes": 132076,
+        "systemMs": 102.407,
+        "userMs": 646.497,
+        "version": 11
+      },
+      {
+        "bytes": 6588806,
+        "container": true,
+        "maxRSSBytes": 170213376,
+        "omissions": 1274,
+        "pdfSHA256": "70cbb2a53f548f6a73bb1744e2acfb495ecaaee93dfb86af11418991ad9675a8",
+        "sourceBytes": 1048962,
+        "systemMs": 2562.409,
+        "userMs": 3513.685,
+        "version": 11
+      },
+      {
+        "bytes": 6588806,
+        "container": true,
+        "maxRSSBytes": 180846592,
+        "omissions": 1274,
+        "pdfSHA256": "ed486fcb677bef3c685b2438ce5f220a6a5385d8738df214a47d61611405f830",
+        "sourceBytes": 1048962,
+        "systemMs": 2565.353,
+        "userMs": 3537.2110000000002,
+        "version": 11
+      },
+      {
+        "bytes": 847850,
+        "container": true,
+        "maxRSSBytes": 57229312,
+        "omissions": 160,
+        "pdfSHA256": "e5cc090d68cec05bdefd9064ae829a179c9a9195bb843bcd177a3fd65a4c5ccd",
+        "sourceBytes": 132076,
+        "systemMs": 97.533,
+        "userMs": 660.087,
+        "version": 11
+      }
+    ],
+    "sha256": "7e5b5b5235563091988a1602f1a9a5889eb947d2425742b68b0ba435d7a379d5"
+  },
+  "renderer": "7e5b5b5235563091988a1602f1a9a5889eb947d2425742b68b0ba435d7a379d5",
+  "slow": {
+    "entitlements": {
+      "com.apple.security.app-sandbox": true,
+      "com.apple.security.inherit": true
+    },
+    "executableBytes": 2050272,
+    "runs": [
+      {
+        "bytes": 381239,
+        "container": true,
+        "elapsedSeconds": 5.588,
+        "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6",
+        "timing": null,
+        "version": 11
+      },
+      {
+        "bytes": 10556,
+        "container": true,
+        "elapsedSeconds": 3.262,
+        "pdfSHA256": "b5774b75db33ecdbf9f402cd1479c3926813141d1e9f7ca5c24bb0621763203f",
+        "timing": null,
+        "version": 11
+      },
+      {
+        "bytes": 0,
+        "elapsedSeconds": 3.2,
+        "output": "html",
+        "refusal": "stale-or-missing-render",
+        "requestedVersion": 12
+      },
+      {
+        "bytes": 0,
+        "elapsedSeconds": 16.108,
+        "output": "pdf",
+        "refusal": "timeout",
+        "requestedVersion": 13
+      }
+    ],
+    "sha256": "7e5b5b5235563091988a1602f1a9a5889eb947d2425742b68b0ba435d7a379d5"
+  }
+}

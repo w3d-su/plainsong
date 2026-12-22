@@ -1,0 +1,72 @@
+{
+  "rendererSHA256": {
+    "original": "36a671d47ec0b508892c7fd2887b10b682c1a2a1b464dee0c1b8fe6f7ae9fa3b",
+    "candidate": "460dc96ed31ad88a48968b56974803bb157fa42e2637f9d7f330af40c5896ac4"
+  },
+  "previewSHA256": {
+    "original": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6",
+    "candidate": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6"
+  },
+  "runs": [
+    {
+      "arm": "original",
+      "product": "html",
+      "diagrams": 160,
+      "elapsedSeconds": 16.49,
+      "load": 5.59033203125,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "sourceBytes": 11850,
+      "bytes": 0,
+      "failure": {
+        "renderFailed": {
+          "_0": "timeout"
+        }
+      }
+    },
+    {
+      "arm": "candidate",
+      "product": "html",
+      "diagrams": 160,
+      "elapsedSeconds": 16.369,
+      "load": 5.3173828125,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "sourceBytes": 11850,
+      "bytes": 0,
+      "failure": {
+        "renderFailed": {
+          "_0": "timeout"
+        }
+      }
+    },
+    {
+      "arm": "candidate",
+      "product": "pdf",
+      "diagrams": 160,
+      "elapsedSeconds": 15.946,
+      "load": 6.0830078125,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "sourceBytes": 11850,
+      "bytes": 0,
+      "failure": {
+        "renderFailed": {
+          "_0": "timeout"
+        }
+      }
+    },
+    {
+      "arm": "original",
+      "product": "pdf",
+      "diagrams": 160,
+      "elapsedSeconds": 16.161,
+      "load": 5.3994140625,
+      "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+      "sourceBytes": 11850,
+      "bytes": 0,
+      "failure": {
+        "renderFailed": {
+          "_0": "timeout"
+        }
+      }
+    }
+  ]
+}
