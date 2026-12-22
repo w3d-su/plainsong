@@ -51,7 +51,9 @@ enum FormattingEditing {
 
         if selection.length >= delimiterLength * 2 {
             let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-            if selected.hasPrefix(delimiter), selected.hasSuffix(delimiter) {
+            if selected.hasPrefix(delimiter), selected.hasSuffix(delimiter),
+               EmphasisDelimiterRuns.isOwnPair(delimiter, inside: selection, in: text)
+            {
                 let innerLength = selection.length - delimiterLength * 2
                 let innerRange = NSRange(location: selection.location + delimiterLength, length: innerLength)
                 let inner = MarkdownTextEditingSupport.substring(innerRange, in: text)
@@ -67,7 +69,8 @@ enum FormattingEditing {
         let afterLocation = selection.location + selection.length
         let hasOuterDelimiters = beforeLocation >= 0 &&
             MarkdownTextEditingSupport.hasString(delimiter, at: beforeLocation, in: text) &&
-            MarkdownTextEditingSupport.hasString(delimiter, at: afterLocation, in: text)
+            MarkdownTextEditingSupport.hasString(delimiter, at: afterLocation, in: text) &&
+            EmphasisDelimiterRuns.isOwnPair(delimiter, around: selection, in: text)
         if hasOuterDelimiters {
             let selected = MarkdownTextEditingSupport.substring(selection, in: text)
             return MarkdownTextEditingSupport.replacement(
