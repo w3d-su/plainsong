@@ -280,10 +280,8 @@ extension EditorFindAcceptanceTests {
         description: String,
         timeout: TimeInterval = 10
     ) {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), "Missing \(description)")
-        wait(
-            for: NSPredicate(format: "value == %@", expectedValue),
-            on: element,
+        element.assertState(
+            NSPredicate(format: "value == %@", expectedValue),
             timeout: timeout,
             description: description
         )
@@ -295,10 +293,8 @@ extension EditorFindAcceptanceTests {
         description: String,
         timeout: TimeInterval = 10
     ) {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), "Missing \(description)")
-        wait(
-            for: NSPredicate(format: "value ENDSWITH %@", suffix),
-            on: element,
+        element.assertState(
+            NSPredicate(format: "value ENDSWITH %@", suffix),
             timeout: timeout,
             description: description
         )

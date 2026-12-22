@@ -62,14 +62,45 @@ extension AppState {
         }
     }
 
-    func setTaskCheckbox(line: Int, checked: Bool, version: Int, in session: DocumentSession) {
-        guard session === shownSession, version == session.version else { return }
-        var updatedText = session.text
-        guard let checkboxRange = MarkdownEditing.previewCheckboxStateRange(in: updatedText, line: line) else { return }
-        let current = updatedText[checkboxRange] == "x" || updatedText[checkboxRange] == "X"
-        guard current != checked else { return }
-        updatedText.replaceSubrange(checkboxRange, with: checked ? "x" : " ")
-        replaceDocumentText(updatedText)
+    /// A preview checkbox click. With an editor attached it is a native one-character edit
+    /// there, undoable like typing; a whole-text replacement reset the editor's layout and
+    /// flashed it. The editor takes it only with this session's binding installed at this
+    /// version: during a deferred switch it still holds the previous document. Without an
+    /// editor, or if the editor refuses, the whole text is replaced.
+    func setTaskCheckbox(
+        line: Int,
+        checked: Bool,
+        version: Int,
+        in session: DocumentSession,
+        editor: EditorCommandProxy? = nil
+    ) {
+        var canApplyClick: Bool {
+            session === shownSession && session.version == version && !isExternalSourceMutationFenced(for: session)
+        }
+        guard canApplyClick else { return }
+        var source = session.text
+        guard let checkboxRange = MarkdownEditing.previewCheckboxStateRange(in: source, line: line) else { return }
+
+        let currentState = String(source[checkboxRange])
+        let isChecked = currentState == "x" || currentState == "X"
+        guard isChecked != checked else { return }
+        let desiredState = checked ? "x" : " "
+
+        if let editor, let bindingID = registeredEditorDocumentBindingID(for: session) {
+            let replacement = EditorTextReplacement(
+                bindingID: bindingID,
+                revision: version,
+                range: NSRange(checkboxRange, in: source),
+                expected: currentState,
+                replacement: desiredState
+            )
+            if editor.replace(replacement) { return }
+            // The editor callback can change the source, switch documents, or fence the session.
+            guard canApplyClick else { return }
+        }
+
+        source.replaceSubrange(checkboxRange, with: desiredState)
+        replaceDocumentText(source, in: session)
     }
 
     func openPreviewLink(_ href: String) {

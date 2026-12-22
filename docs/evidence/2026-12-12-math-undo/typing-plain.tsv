@@ -1,0 +1,17 @@
+round	build	load_1m	result	ordinary_ms	pair_ms	marked_max_ms
+1	base	8.78	passed	4.693	2.350	2.230
+2	candidate	8.15	passed	3.496	2.238	2.197
+3	candidate	7.58	failed	3.800	3.266	24.353
+4	base	8.25	passed	3.322	3.902	2.536
+5	candidate	8.39	passed	4.941	3.116	4.366
+6	base	8.39	passed	3.972	2.581	2.888
+7	base	8.2	passed	8.168	4.338	2.717
+8	candidate	8.2	passed	3.371	2.315	2.099
+9	candidate	7.86	passed	3.355	2.336	2.458
+10	base	7.86	passed	3.267	2.095	3.252
+11	base	7.88	passed	5.804	3.158	3.887
+12	candidate	7.88	passed	3.492	2.542	3.008
+13	base	7.65	passed	3.801	3.018	3.115
+14	candidate	7.65	passed	5.256	2.317	3.018
+15	candidate	8.47	passed	5.773	12.402	6.147
+16	base	8.47	passed	3.567	2.602	3.303

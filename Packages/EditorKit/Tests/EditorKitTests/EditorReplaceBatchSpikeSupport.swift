@@ -22,6 +22,7 @@ enum EditorReplaceBatchSpikeSupport {
         var revision = 0
         var activeWriterInstallation: EditorDocumentBindingInstallation?
         var writerActivations = 0
+        var onWriterActivation: (() -> Void)?
         var publications: [String] = []
         var fullSourceComparisons = 0
         let bindingID = EditorDocumentBindingID()
@@ -69,6 +70,7 @@ enum EditorReplaceBatchSpikeSupport {
                         }
                         self.activeWriterInstallation = installation
                         self.writerActivations += 1
+                        self.onWriterActivation?()
                         return .activated(self.snapshot)
                     case .release:
                         if self.requiresActiveWriter { self.activeWriterInstallation = nil }

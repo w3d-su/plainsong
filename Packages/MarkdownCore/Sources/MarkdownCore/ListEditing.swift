@@ -6,6 +6,9 @@ enum ListEditing {
 
         let line = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
         guard let item = MarkdownListItem(line.text) else { return nil }
+        // Before or inside the marker, a marker inserted at the caret would land in front of
+        // the existing one (`- - item`). Leave the newline to the text view.
+        guard selection.location >= line.range.location + item.contentStart else { return nil }
 
         // Inside fenced code the line is code, such as a `diff` block's `- old`: neither
         // continue it nor strip a bare `- ` from it. Any indentation counts, as in the code
@@ -240,6 +243,10 @@ struct MarkdownListItem {
     let orderedDelimiter: String?
     let hasCheckbox: Bool
     let checkboxState: Character?
+    /// The end of the marker, or of the checkbox when there is one. From here on an inserted
+    /// marker lands after the existing one.
+    let contentStart: Int
+    /// Everything before `content`, with all the whitespace after the marker or checkbox.
     let prefixLength: Int
     let content: String
 
@@ -262,7 +269,8 @@ struct MarkdownListItem {
         }
         guard index > spacesAfterMarkerStart else { return nil }
 
-        let parsedCheckbox = Self.parseCheckbox(in: units, at: index)
+        let checkboxStart = index
+        let parsedCheckbox = Self.parseCheckbox(in: units, at: checkboxStart)
         index = parsedCheckbox.nextIndex
 
         let indent = Self.string(from: units[0 ..< indentLength])
@@ -272,6 +280,7 @@ struct MarkdownListItem {
         orderedDelimiter = parsedMarker.orderedDelimiter
         hasCheckbox = parsedCheckbox.hasCheckbox
         checkboxState = parsedCheckbox.checkboxState
+        contentStart = parsedCheckbox.hasCheckbox ? checkboxStart + "[ ]".utf16.count : spacesAfterMarkerStart
         prefixLength = index
         content = Self.string(from: units[index ..< units.count])
     }

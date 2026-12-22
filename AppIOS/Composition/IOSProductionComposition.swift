@@ -142,6 +142,7 @@ struct IOSProductionComposition {
         recoveryUI.onDismissed = { [weak runtime] in runtime?.restoreCommandFocusAfterReadOnlyPresentation() }
         runtime.conflictCopy?.onIdle = { [weak runtime] in runtime?.restoreCommandFocusAfterReadOnlyPresentation() }
         controller.onPreviewDocumentOpened = { [weak scene = runtime.scene] in scene?.navigateToDocument() }
+        controller.canClaimPreviewFocus = { [weak runtime] in runtime?.canClaimPreviewFocus == true }
         controller.onNavigationFailure = { [weak scene = runtime.scene] message in
             scene?.presentedError = IOSShellError(title: "Link Could Not Be Opened", message: message)
         }

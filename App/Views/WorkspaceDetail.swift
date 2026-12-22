@@ -105,7 +105,13 @@ struct EditorWorkspace: View {
             scrollCoordinator.previewScrolled(to: line)
         }
         controller.onCheckboxToggled = { line, checked, version, session in
-            appState.setTaskCheckbox(line: line, checked: checked, version: version, in: session)
+            appState.setTaskCheckbox(
+                line: line,
+                checked: checked,
+                version: version,
+                in: session,
+                editor: scrollCoordinator.editorCommandProxy
+            )
         }
         controller.onLinkClicked = { href in
             appState.openPreviewLink(href)
@@ -144,6 +150,7 @@ private struct DocumentEditor: View {
             navigationCommand: appState.editorNavigationCommand,
             findMatchHighlight: appState.editorFindMatchHighlight,
             scrollProxy: scrollCoordinator.editorProxy,
+            commandProxy: scrollCoordinator.editorCommandProxy,
             completionWorkspace: appState.completionWorkspace,
             imageAssetInserter: appState.editorImageAssetInserter,
             imageAssetContextID: appState.sessionStateURL(for: session)?.path(percentEncoded: false),

@@ -13,15 +13,17 @@ final class FrontmatterEOFScalingTests: XCTestCase {
         }
     }
 
+    /// CPU time of this thread, so a busy machine does not look like a slower parse.
     private func preparationTime(lineCount: Int, bridged: Bool) -> TimeInterval {
         let native = "---\r" + String(repeating: "title: abcdefgh\r", count: lineCount) + "--- \t"
         let source = bridged ? NSMutableString(string: native) as String : native
         let expected = NSRange(location: 0, length: source.utf16.count)
         var best = TimeInterval.infinity
         for _ in 0 ..< 3 {
-            let start = ProcessInfo.processInfo.systemUptime
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             let fragment = MarkdownParseFragment(source)
-            best = min(best, ProcessInfo.processInfo.systemUptime - start)
+            let elapsed = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
+            best = min(best, TimeInterval(elapsed) / 1_000_000_000)
             XCTAssertEqual(fragment.frontmatterRangeAtEOF, expected)
         }
         return best

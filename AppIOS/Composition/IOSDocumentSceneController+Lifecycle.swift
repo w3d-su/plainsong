@@ -121,6 +121,12 @@ extension IOSDocumentSceneController {
         guard let marker = MarkdownEditing.previewCheckboxStateRange(in: source, line: line) else { return }
         let current = source[marker] == "x" || source[marker] == "X"
         guard current != checked else { return }
+        // Files may replace a focused document while inactive. The tap, not
+        // the old document's focus, claims the route for this binding.
+        if !capture.isFocused {
+            guard canClaimPreviewFocus(),
+                  setCommandFocus(true, expected: revision.documentID, bindingID: capture.bindingID) else { return }
+        }
         let edit = IOSAuthorizedEdit(
             bindingID: capture.bindingID, baseRevision: capture.revision,
             selectionGeneration: capture.selectionGeneration, accessGeneration: capture.accessGeneration,
