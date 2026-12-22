@@ -22,6 +22,7 @@ enum EditorReplaceBatchSpikeSupport {
         var revision = 0
         var activeWriterInstallation: EditorDocumentBindingInstallation?
         var writerActivations = 0
+        var onWriterActivation: (() -> Void)?
         var publications: [String] = []
         let bindingID = EditorDocumentBindingID()
         /// PR D publication knobs. Defaults keep the R0 accept-and-advance-by-one model.
@@ -64,6 +65,7 @@ enum EditorReplaceBatchSpikeSupport {
                         }
                         self.activeWriterInstallation = installation
                         self.writerActivations += 1
+                        self.onWriterActivation?()
                         return .activated(self.snapshot)
                     case .release:
                         return .released
