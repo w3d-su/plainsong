@@ -3,10 +3,11 @@
 > **Status: V1, V2, V4, V5 and V6 decided by the owner on 2026-11-10
 > (`docs/decisions/2026-11-10-release-1.0-scope.md`), V3 on 2026-11-11
 > (`docs/decisions/2026-11-11-release-1.0-scope-v3-wysiwyg.md`).** Drafted
-> 2026-10-29; refreshed 2026-11-10 against `main` at `2a555d9` (#253). This file says
-> what "1.0" means for each platform and lists the remaining work against the gates that
-> already exist. It does not replace those gate documents; each row points at the source
-> of truth.
+> 2026-10-29; refreshed 2026-11-10 against `main` at `2a555d9` (#253). The remaining work
+> for windows, export and updates was refreshed 2026-12-22 against `2d7fdfb0` (#361).
+> This file says what "1.0" means for each platform and lists the remaining work against
+> the gates that already exist. It does not replace those gate documents; each row points
+> at the source of truth.
 
 Baseline, as of the 2026-11-10 refresh: macOS `v0.1.0-alpha.5` (build 189, `a210f85`,
 published 2026-10-28) is an unsigned public alpha. Since then `main` has added Windows
@@ -42,11 +43,11 @@ Tiers used below:
 
 | Item | Remaining work | Source of truth |
 |---|---|---|
-| Independent windows | C (#230), D1-0 (#236), D1a (#238), D1b (#239) and D1c (#252) are merged. D2 is draft #246, up to date with `main` and green; it waits on the owner smoke for W0 bullets 1–4, W7 bullet 3 and W8 bullet 1 | `docs/window-state-gates.md` §10, §11 |
-| Export acceptance | HTML/PDF/Print shipped (PR F #138, PR G #147). E3 kitchen-sink output, E5 shared snapshot and the E9 regression bullet are checked (2026-11-17). The owner closed E9 typing isolation on 2026-11-28 with an exception for PDF's failed G2 first-keystroke clause. First-keystroke latency after idle remains open under §12. Remaining export checks include E6 fresh-panel URL and leaf-grant owner smoke, E7 PDF panel defaults, the real HTML panel, PDF failure/Print cancel feedback and keyboard/VoiceOver owner smoke, and E9 keyboard-only HTML and PDF/Print accessibility. | `docs/export-gates.md` §8 |
+| Independent windows | C (#230), D1-0 (#236), D1a (#238), D1b (#239) and D1c (#252) are merged. D2 is draft #246. Its owner smoke passed W0 bullets 1–4 and W7 bullet 3 on 2026-12-05. W8 bullet 1 (Finder and Dock) failed that day and is fixed on the branch; D2 waits on the owner's rerun of that bullet | `docs/window-state-gates.md` §10, §11 |
+| Export acceptance | HTML/PDF/Print shipped (PR F #138, PR G #147). E3 kitchen-sink output, E5 shared snapshot and the E9 regression bullet are checked (2026-11-17). The owner closed E9 typing isolation on 2026-11-28 with an exception for PDF's failed G2 first-keystroke clause. First-keystroke latency after idle remains open under §12. The real-panel smoke that day also closed E6's fresh-panel URL and E7's panel defaults. The owner decided E6's volume-root case on 2026-11-29, and #318 refuses it. Remaining checks include E6's leaf-grant box (iCloud Drive, a physical external drive and progress Cancel were not run, and the volume-root refusal has no real-panel run yet), E7 keyboard and VoiceOver, E9 keyboard-only HTML and PDF/Print accessibility, idle PDF timing, and the unchecked cases in the [HTML](export-html-phase-b-checklist.md) and [PDF/Print](export-pdf-print-checklist.md) owner checklists | `docs/export-gates.md` §8 |
 | R17 sidebar stability | macOS 15 exact-head CI and owner macOS 27 F9/WS4A UI re-verification | `docs/risk-register.md` R17 |
 | Release §12 budgets | Re-run all budgets on the Release configuration at the 1.0 candidate commit; new `docs/perf/` entry | [release performance gates](release-performance.md), release plan P5 |
-| In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. `0.9.0-beta.1` (2026-11-14) is the first tagged release with updates on. On 2026-12-02, against a local HTTPS feed, U-G4, U-G6 and U-G7 passed, U-G5 passed in part, and U-G8's RSS cost was measured (+2.6 MB, 156 MB against the 400 MB budget). The no-window defect at Sparkle's second-launch prompt that the run found (`0.9.0-beta.1` has it too) is fixed on `main` (#328). Open: U-G5's warm-session recovery copy, U-G8's app-backed typing and the owner's decision on its RSS cost, then the real-feed pass on unsigned builds from `0.9.0-beta.1` to `0.9.0-beta.2`. U-G9 needs a signed build and is Deferred with Developer ID signing (V4) | `docs/auto-update-plan.md` §4, §5 |
+| In-app updates | U2 and U2b are merged (#257, #258): the tag job signs the feed, release builds have updates on, and the key pair and CI secret exist. `0.9.0-beta.1` (2026-11-14) is the first tagged release with updates on. On 2026-12-02, against a local HTTPS feed, U-G4, U-G6 and U-G7 passed, U-G5 passed in part, and U-G8's RSS cost was measured (+2.6 MB, 156 MB against the 400 MB budget). The no-window defect at Sparkle's second-launch prompt that the run found (`0.9.0-beta.1` has it too) is fixed on `main` (#328). On 2026-12-15 (#391) a hosted probe with updates off kept a warm session's recovery copy byte-identical across a refused quit, a retried quit and a new process. U-G8's app-backed Release run stayed under the 16 ms hosted-edit and 400 MiB host RSS limits (paired median RSS +1.5 MiB); physical key-to-screen latency stays open under §12. Open for the owner: enable GitHub Pages from `gh-pages`, because the shipped feed URL returns 404 (rechecked 2026-12-22); repeat U-G5 with a warm session through a refused Sparkle update and a real installation; and decide on U-G8's RSS cost. Then the real-feed pass on unsigned builds from `0.9.0-beta.1` to `0.9.0-beta.2`. U-G9 needs a signed build and is Deferred with Developer ID signing (V4) | `docs/auto-update-plan.md` §4, §5 |
 | Clean-machine install | The unsigned release DMG on a second Mac, through the documented Gatekeeper bypass: workspace, edit/save, offline preview | release plan P5 |
 | WYSIWYG promotion (V3) | Owner dogfood and actual-IME sign-off on a build of #213 (its ten-item checklist; IME and pointer are blocking), then fill #213's decision entry and the §D.4 evidence line and merge it | `docs/wysiwyg-release-checklist.md` §D.4, draft #213 |
 | Docs | #339 refreshed both READMEs for the 0.9.x betas and 1.0: in-app updates, Known limitations, and the bypass instructions, kept while builds are unsigned. Left: the WYSIWYG paragraph and limitation, which #213 rewrites, and the one-window limitation, which becomes a Features line for File ▸ New Window when D2 (#246) merges. Traditional Chinese README in sync | `README.md` |
@@ -111,11 +112,13 @@ items need the owner with physical hardware.
 
 1. Owner runs the Zhuyin and pointer dogfood on #213 (V3 is decided: promote);
    #213 merges when it passes.
-2. Owner smoke for D2 (#246), then merge it. C, D1-0 and D1a–D1c are already merged.
+2. Owner rerun of W8 bullet 1 for D2 (#246), then merge it. C, D1-0 and D1a–D1c are
+   already merged.
 3. `0.9.0-beta.1`, the first beta with updates on, shipped on 2026-11-14, and U3's local
    run on 2026-12-02 passed U-G4, U-G6 and U-G7; #328 fixed the second-launch no-window
-   defect it found. Next: the open parts of U-G5 and U-G8, then `0.9.0-beta.2` → U3
-   against the real feed.
+   defect it found. Next: the owner enables GitHub Pages so the feed
+   URL works, repeats U-G5 and decides U-G8, then `0.9.0-beta.2` → U3 against the real
+   feed.
 4. Close the export E-gates, R17 and the Release-configuration budget run in parallel;
    `0.9.x` betas as they land.
 5. Should items (F, then E after WD5, G after WD6's residency half) as time allows; cut
@@ -135,7 +138,8 @@ items need the owner with physical hardware.
   fixed, and the real-feed pass on unsigned builds done (`docs/auto-update-plan.md` §4).
   U2 is merged, and #328 fixed the no-window defect. Against a local HTTPS feed on
   2026-12-02, U-G4, U-G6 and U-G7 passed, U-G5 passed in part, and U-G8's RSS cost was
-  measured.
+  measured. #391 added a hosted U-G5 probe and U-G8's app-backed typing; both gates
+  still need the owner, and the shipped feed URL returns 404 until GitHub Pages is on.
 - [ ] Remaining `docs/export-gates.md` boxes checked or moved to Deferred by the owner.
 - [ ] R17 re-verification done. (R21's accepted residual is already recorded: #231,
   2026-10-29.)
