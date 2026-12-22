@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+from xml.parsers.expat import ExpatError
 
 
 def verify_launch_policy(info):
@@ -28,25 +29,51 @@ def verify_slice(details, rights, developer_id):
                 raise ValueError(f"missing {label} in PDF renderer signature")
 
 
+def read(command, stderr=subprocess.PIPE):
+    """Run one inspection tool. A file it cannot read is a finding, not a crash."""
+    try:
+        return subprocess.check_output(command, stderr=stderr)
+    except subprocess.CalledProcessError as error:
+        lines = (error.stderr or error.output or b"").decode(errors="replace").splitlines()
+        reason = lines[-1] if lines else f"exit status {error.returncode}"
+        raise ValueError(f"{command[0]} failed: {reason}") from error
+
+
+def read_plist(data, name):
+    # codesign and otool succeed with no output when the executable has none.
+    if not data.strip():
+        raise ValueError(f"no {name} in PDF renderer")
+    try:
+        return plistlib.loads(data)
+    except (ValueError, ExpatError) as error:
+        raise ValueError(f"unreadable {name} in PDF renderer") from error
+
+
+def verify_architecture(renderer, arch, developer_id):
+    # The helper is a command-line executable. Inspect its own __info_plist
+    # section, independently of the enclosing app's foreground policy.
+    verify_launch_policy(read_plist(read(["otool", "-arch", arch, "-X", "-P", renderer]), "Info.plist"))
+    display = ["codesign", "-d", "--arch", arch]
+    details = read([*display, "-vvv", renderer], stderr=subprocess.STDOUT).decode()
+    rights = read_plist(read([*display, "--entitlements", "-", "--xml", renderer]), "entitlements")
+    verify_slice(details, rights, developer_id)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("renderer", type=Path)
     parser.add_argument("--developer-id", action="store_true")
     args = parser.parse_args()
-    architectures = subprocess.check_output(["lipo", "-archs", args.renderer], text=True).split()
+    try:
+        architectures = read(["lipo", "-archs", args.renderer]).decode().split()
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from error
     if not architectures:
         raise SystemExit("error: no PDF renderer architectures")
     for arch in architectures:
-        # The helper is a command-line executable. Inspect its own __info_plist
-        # section, independently of the enclosing app's foreground policy.
-        info = subprocess.check_output(["otool", "-arch", arch, "-X", "-P", args.renderer])
-        display = ["codesign", "-d", "--arch", arch]
-        details = subprocess.check_output([*display, "-vvv", args.renderer], stderr=subprocess.STDOUT, text=True)
-        rights = subprocess.check_output([*display, "--entitlements", "-", "--xml", args.renderer])
         try:
-            verify_launch_policy(plistlib.loads(info))
-            verify_slice(details, plistlib.loads(rights), args.developer_id)
-        except (ValueError, plistlib.InvalidFileException) as error:
+            verify_architecture(args.renderer, arch, args.developer_id)
+        except ValueError as error:
             raise SystemExit(f"error: {arch}: {error}") from error
 
 

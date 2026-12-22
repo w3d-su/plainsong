@@ -4,6 +4,8 @@ from pathlib import Path
 import plistlib
 import runpy
 import subprocess
+import sys
+import tempfile
 import textwrap
 import unittest
 from unittest.mock import patch
@@ -31,20 +33,49 @@ class RendererSignatureTests(unittest.TestCase):
 
         def output(command, **kwargs):
             if command[0] == "lipo":
-                return "arm64 x86_64"
+                return b"arm64 x86_64"
             if command[0] == "otool":
                 self.assertEqual(command[1], "-arch")
                 self.assertEqual(command[3:5], ["-X", "-P"])
                 inspected.append(command[2])
                 return plistlib.dumps({"LSBackgroundOnly": command[2] == "arm64"})
             self.assertEqual(command[0], "codesign")
-            return plistlib.dumps(RIGHTS) if "--entitlements" in command else IDENTIFIER
+            return plistlib.dumps(RIGHTS) if "--entitlements" in command else IDENTIFIER.encode()
 
         with patch.object(subprocess, "check_output", side_effect=output), \
                 patch("sys.argv", ["verify-pdf-renderer.py", "helper"]), \
                 self.assertRaisesRegex(SystemExit, "x86_64: .*background-only"):
             SCRIPT["main"]()
         self.assertEqual(inspected, ["arm64", "x86_64"])
+
+    def test_unreadable_renderers_are_reported_without_a_traceback(self):
+        """Use the real tools: each fault must name itself in one formatted line."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            source, info = folder / "main.c", folder / "info.plist"
+            source.write_text("int main(void) { return 0; }\n")
+            info.write_bytes(plistlib.dumps({"LSBackgroundOnly": True}))
+            embed = [f"-Wl,-sectcreate,__TEXT,__info_plist,{info}"]
+            identifier = ["-i", "app.plainsong.editor.PDFRenderer"]
+            for name, flags, sign, expected in [
+                ("no-info-plist", [], [], "no Info.plist"),
+                ("no-entitlements", embed, identifier, "no entitlements"),
+                ("unsigned", embed, None, "codesign failed: .*not signed"),
+                ("not-an-executable", None, None, "lipo failed: "),
+                ("missing", None, None, "lipo failed: "),
+            ]:
+                binary = folder / name
+                if flags is not None:
+                    subprocess.run(["xcrun", "clang", *flags, "-o", binary, source], check=True, capture_output=True)
+                    change = ["--remove-signature"] if sign is None else ["--force", "--sign", "-", *sign]
+                    subprocess.run(["codesign", *change, binary], check=True, capture_output=True)
+                elif name != "missing":
+                    binary.write_text("text")
+                result = subprocess.run([sys.executable, ROOT / "Scripts/verify-pdf-renderer.py", binary],
+                                        text=True, capture_output=True)
+                with self.subTest(name=name):
+                    self.assertEqual(result.returncode, 1)
+                    self.assertRegex(result.stderr, rf"\Aerror: .*{expected}.*\n\Z")
 
     def test_local_signature_still_requires_the_exact_identifier_and_entitlements(self):
         VERIFY(IDENTIFIER, RIGHTS, False)
