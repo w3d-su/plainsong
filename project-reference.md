@@ -1036,6 +1036,15 @@ with the default timing probe and investigate compression in separate memory run
 The earlier E9 bursts lack these counters and their after-idle overruns remain open
 (`docs/perf/2026-11-28-idle-first-keystroke.md`).
 
+For E9, `Scripts/run-export-html-e9.sh --typing Release` checks two workloads
+for each file format. Editing the exported revision must stop the operation
+without writing. Compare that first key to its idle-matched control, and check
+the next three positions separately even when the export has finished. Editing a
+second document must let the export finish and supply both the first ten and
+sustained samples. The [proposed E9 criteria](docs/decisions/2026-12-20-export-render-and-typing.md)
+retain the Release limits. The workload change needs maintainer approval.
+These hosted measures leave the physical typing gate open.
+
 M5 planning note: the highlight budget is accepted only from visible-range-first
 highlighting instrumentation, not from the historical 250 KB full-document inline
 parsing cutoff. The memory budget is scoped to deterministic app host-process RSS.

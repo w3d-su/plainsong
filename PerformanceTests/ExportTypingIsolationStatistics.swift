@@ -29,6 +29,26 @@ struct ExportTypingSample: Codable, Equatable {
     }
 }
 
+/// Editing the source cancels that revision on the first key. Only a
+/// separate editor can yield sustained samples while a valid export finishes.
+enum ExportTypingScenario: String, Codable, CaseIterable {
+    case sameDocument
+    case secondDocument
+
+    var strata: [ExportTypingStratum] {
+        switch self {
+        case .sameDocument: [.firstKeystroke, .afterCancellationKey]
+        case .secondDocument: [.burstStart, .sustained]
+        }
+    }
+}
+
+enum ExportTypingOutcome: String, Codable {
+    case cancelledWithoutWriting
+    case exported
+    case invalid
+}
+
 /// One interleaved pair: a typing burst with no export, and a burst while one export runs.
 struct ExportTypingRound: Codable {
     let index: Int
@@ -38,13 +58,21 @@ struct ExportTypingRound: Codable {
     let exportArm: [ExportTypingSample]
     /// Since the export arm began; nil only if the operation never reported a result.
     let exportFinishedMilliseconds: Double?
-    let exportResult: String
-    /// The first keystroke ran while the export was active, so the export must have stopped
-    /// with `.documentChanged` and written nothing; `fenceHeld` records whether it did.
-    let fenceChecked: Bool
-    let fenceHeld: Bool
+    let outcome: ExportTypingOutcome
     let loadBefore: Double
     let loadAfter: Double
+
+    var activeAtFirstKey: Bool {
+        exportArm.first?.exportActiveAtStart == true
+    }
+
+    func hasExpectedOutcome(for scenario: ExportTypingScenario) -> Bool {
+        guard exportFinishedMilliseconds != nil else { return false }
+        if scenario == .sameDocument, activeAtFirstKey {
+            return outcome == .cancelledWithoutWriting
+        }
+        return outcome == .exported
+    }
 
     var duringExport: [ExportTypingSample] {
         exportArm.filter(\.duringExport)
@@ -84,7 +112,8 @@ struct ExportTypingDistribution: Codable, Equatable {
     }
 
     var line: String {
-        String(
+        guard count > 0 else { return "n=0 (no samples)" }
+        return String(
             format: "n=%d median %.3f p95 %.3f max %.3f >=16ms %.1f%%",
             count, median, p95, max, overBudgetShare * 100
         )
@@ -97,8 +126,11 @@ struct ExportTypingInterval: Codable, Equatable {
     let upper: Double
 }
 
-/// Keystrokes `0 ..< 10` of a burst, and `10...` once the burst has settled.
-enum ExportTypingStratum: String, Codable, CaseIterable {
+/// Compare the cancelling key and the next three positions separately. For
+/// sustained isolation keep position zero in the first ten.
+enum ExportTypingStratum: String, Codable {
+    case firstKeystroke
+    case afterCancellationKey
     case burstStart
     case sustained
 
@@ -106,16 +138,19 @@ enum ExportTypingStratum: String, Codable, CaseIterable {
 
     func contains(_ position: Int) -> Bool {
         switch self {
+        case .firstKeystroke: position == 0
+        case .afterCancellationKey: (1 ... 3).contains(position)
         case .burstStart: position < Self.sustainedFromPosition
         case .sustained: position >= Self.sustainedFromPosition
         }
     }
 }
 
-/// Handler time with and without an active export, pooled within one burst-position stratum.
+/// Handler time in matched arms, pooled within one burst-position stratum.
 struct ExportTypingComparison: Codable {
     let stratum: ExportTypingStratum
     let withoutExport: ExportTypingDistribution
+    /// The export arm. For afterCancellationKey this includes teardown after the finish callback.
     let duringExport: ExportTypingDistribution
     let roundsWithDuringSamples: Int
     let medianDifference: ExportTypingInterval
@@ -128,8 +163,12 @@ struct ExportTypingComparison: Codable {
 
     init(stratum: ExportTypingStratum, rounds: [ExportTypingRound]) {
         self.stratum = stratum
-        let baseline = rounds.map { $0.withoutExport.filter { stratum.contains($0.position) } }
-        let during = rounds.map { $0.duringExport.filter { stratum.contains($0.position) } }
+        let tail = stratum == .afterCancellationKey
+        let pairs = tail ? rounds.filter { $0.activeAtFirstKey && $0.outcome == .cancelledWithoutWriting } : rounds
+        let baseline = pairs.map { $0.withoutExport.filter { stratum.contains($0.position) } }
+        let during = pairs.map { round in
+            (tail ? round.exportArm : round.duringExport).filter { stratum.contains($0.position) }
+        }
         withoutExport = ExportTypingDistribution(baseline.flatMap { $0.map(\.handlerMilliseconds) })
         duringExport = ExportTypingDistribution(during.flatMap { $0.map(\.handlerMilliseconds) })
         roundsWithDuringSamples = during.filter { !$0.isEmpty }.count
@@ -138,6 +177,8 @@ struct ExportTypingComparison: Codable {
             duringExport: during.map { $0.map(\.handlerMilliseconds) }
         )
         covered = roundsWithDuringSamples >= ExportTypingStatistics.minimumCoveredRounds
+            && baseline.filter { !$0.isEmpty }.count >= ExportTypingStatistics.minimumCoveredRounds
+            && (!tail || (baseline.allSatisfy { $0.count == 3 } && during.allSatisfy { $0.count == 3 }))
         isolationPasses = covered && medianDifference.upper <= ExportTypingStatistics.isolationMarginMilliseconds
         shareWithinMargin = duringExport.overBudgetShare
             <= withoutExport.overBudgetShare + ExportTypingStatistics.overBudgetShareMargin
