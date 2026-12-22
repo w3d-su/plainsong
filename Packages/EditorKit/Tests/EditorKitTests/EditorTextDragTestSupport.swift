@@ -131,12 +131,16 @@ final class EditorDraggingInfo: NSObject, NSDraggingInfo {
     var draggingLocation = NSPoint.zero
     let draggingSourceOperationMask: NSDragOperation = [.copy, .move]
     let draggedImageLocation = NSPoint.zero
-    let draggedImage: NSImage? = nil
     let draggingSequenceNumber = 1
     var draggingFormation = NSDraggingFormation.default
     var animatesToDestination = false
     var numberOfValidItemsForDrop = 1
     let springLoadingHighlight = NSSpringLoadingHighlight.none
+
+    /// The macOS 15 SDK declares this one requirement outside the main actor.
+    nonisolated var draggedImage: NSImage? {
+        nil
+    }
 
     init(string: String, source: Any? = nil, window: NSWindow?) {
         draggingSource = source
