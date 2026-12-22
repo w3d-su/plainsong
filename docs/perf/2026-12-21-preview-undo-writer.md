@@ -3,8 +3,15 @@
 Both original Release probes passed in all 96 launches of the corrected
 production revision `707cd7f4f2da82c7e2a7560e6dd5d6ac66ff1053`. Its largest
 hosted update was 11.088 ms. The same code integrated with main passed in
-all 32 launches, with a maximum of 7.910 ms. The subsequent commit
-only updates measurement notes.
+all 32 launches, with a maximum of 7.910 ms.
+
+**No later commit of this PR has been measured, and several change the typing path.**
+`cb9d1b1a` records whether typing already asked for the writer, `17fbcc56` resumes undo
+registration before each native edit, and `21e6f7f1` marks composition commits. PR #346
+was then merged from main. By inspection, a keystroke at the current revision gains only
+flag checks, and `testUndoAtTheCurrentRevisionDoesNotCompareTheText` checks that it adds
+no whole-text comparison. That is not a latency result. Repeat both probes on the revision
+to be merged before relying on the numbers below for it.
 
 Across the five builds, 511 of 512 XCTest invocations passed. The one failed
 test was on the unmodified merge base, launch 8 of block AB 4. Ordinary input

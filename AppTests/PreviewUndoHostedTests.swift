@@ -27,7 +27,7 @@ extension EditorFindHostedGateTests {
     }
 
     /// Start at WebKit's actual first responder, which may be a child of the WKWebView.
-    private func focusPreview(in window: NSWindow) async throws -> PreviewWebHostView {
+    func focusPreview(in window: NSWindow) async throws -> PreviewWebHostView {
         let webView = try await waitForView(WKWebView.self, in: window)
         XCTAssertTrue(window.makeFirstResponder(webView))
         var responder = window.firstResponder

@@ -45,9 +45,10 @@ with single Replace, a rejected publication leaves no undo step, so the fallback
 does not follow a no-op one.
 
 Consequences: a checkbox click is one ⌘Z step in the editor's own undo stack, apart from
-typing before and after it. The click does not move focus: it stays in the preview, so
-⌘Z undoes the click once the editor has focus. Moving focus to the editor on every click
-was not chosen, because it would pull the user out of the preview they are reading. The
+typing before and after it. The click does not move focus: it stays in the preview, which
+routes Undo and Redo to the editor that made the edit (project-reference.md §7.1), so ⌘Z
+undoes the click right away. Moving focus to the editor on every click was not chosen,
+because it would pull the user out of the preview they are reading. The
 caret moves to just after the state character. STTextView scrolls to the selection after
 every edit, and a caret left off screen would pull the editor, and through scroll sync the
 preview, away from the line the user clicked.

@@ -17,13 +17,17 @@ extension EditingBehaviorsSupport {
 
     static func insertMath(_ edit: MarkdownEditResult, in textView: STTextView) {
         let undoManager = textView.undoManager.flatMap { $0.isUndoRegistrationEnabled ? $0 : nil }
-        var accepted = false
+        let previousSelection = textView.selectedRange()
+        let previousLength = MarkdownTextView.textStorage(of: textView)?.length ?? 0
+        var applied = false
+        // App has accepted or refused the edit when this arrives, and STTextView registers
+        // it afterwards. A refusal has restored the source, so it must not open a group.
         let observer = NotificationCenter.default.addObserver(
-            forName: STTextView.textWillChangeNotification, object: textView, queue: nil
+            forName: STTextView.textDidChangeNotification, object: textView, queue: nil
         ) { _ in
             MainActor.assumeIsolated {
-                guard !accepted else { return }
-                accepted = true
+                guard !applied, holdsReplacement(edit, previousLength: previousLength, in: textView) else { return }
+                applied = true
                 // End typing before opening our group, or STTextView will close ours instead.
                 textView.breakUndoCoalescing()
                 undoManager?.beginUndoGrouping()
@@ -31,12 +35,31 @@ extension EditingBehaviorsSupport {
         }
         textView.insertText(edit.replacementString, replacementRange: edit.replacementRange)
         NotificationCenter.default.removeObserver(observer)
-        guard accepted else { return }
+        guard applied else {
+            textView.textSelection = previousSelection.clamped(
+                toLength: MarkdownTextView.textStorage(of: textView)?.length ?? 0
+            )
+            return
+        }
         // Key dispatch can start another typing group inside the command.
         textView.breakUndoCoalescing()
         registerMathCommandSelectionRedo(edit.newSelection, on: textView)
         undoManager?.endUndoGrouping()
         textView.textSelection = edit.newSelection
+    }
+
+    /// Compares the length and the edited range, so the check does not grow with the document.
+    private static func holdsReplacement(
+        _ edit: MarkdownEditResult, previousLength: Int, in textView: STTextView
+    ) -> Bool {
+        let range = NSRange(
+            location: edit.replacementRange.location,
+            length: (edit.replacementString as NSString).length
+        )
+        guard let storage = MarkdownTextView.textStorage(of: textView),
+              storage.length == previousLength - edit.replacementRange.length + range.length
+        else { return false }
+        return MarkdownTextViewCoordinator.storage(storage, holds: edit.replacementString, at: range)
     }
 
     /// Redo of a math insertion selects the whole inserted string. Re-register

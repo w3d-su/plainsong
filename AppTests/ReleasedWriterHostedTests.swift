@@ -50,6 +50,34 @@ extension EditorFindHostedGateTests {
         }
     }
 
+    /// Rename commits these two steps together. The shortcut can arrive before SwiftUI
+    /// gives the editor the new revision, so nothing here yields to the main run loop.
+    func testSourceUndoAndRedoWorkBeforeTheEditorSeesTheRename() async throws {
+        let workspace = try await mountPreviewUndoWorkspace(source: "one two")
+        let app = workspace.app
+        let session = app.shownSession
+        let file = try XCTUnwrap(session.fileURL)
+        let editor = try XCTUnwrap(editorTextView(in: workspace.window))
+        let coordinator = try XCTUnwrap(editor.textDelegate as? MarkdownTextViewCoordinator)
+        let history = try XCTUnwrap(editor.undoManager)
+        XCTAssertTrue(workspace.window.makeFirstResponder(editor))
+        editor.insertText("O", replacementRange: NSRange(location: 0, length: 1))
+        editor.insertText("T", replacementRange: NSRange(location: 4, length: 1))
+
+        let steps = [("undo:", "One two"), ("undo:", "one two"), ("redo:", "One two"), ("redo:", "One Two")]
+        for (round, step) in steps.enumerated() {
+            app.editorWriterInstallations[ObjectIdentifier(session)] = nil
+            session.relocate(to: file.deletingLastPathComponent().appendingPathComponent("renamed-\(round).md"))
+            XCTAssertFalse(coordinator.canProveCurrentInstalledSource(), "The editor must still be behind")
+            XCTAssertTrue(NSApp.sendAction(Selector((step.0)), to: editor, from: nil))
+            XCTAssertEqual(session.text, step.1)
+            XCTAssertEqual(editor.text, step.1)
+        }
+        session.relocate(to: file)
+        XCTAssertTrue(history.canUndo)
+        XCTAssertFalse(history.canRedo)
+    }
+
     private func assertSourceHistorySurvivesWriterRelease(
         in workspace: PreviewUndoWorkspace,
         release: (Int) async throws -> Void
