@@ -23,12 +23,15 @@ enum EditorReplaceBatchSpikeSupport {
         var activeWriterInstallation: EditorDocumentBindingInstallation?
         var writerActivations = 0
         var publications: [String] = []
+        var fullSourceComparisons = 0
         let bindingID = EditorDocumentBindingID()
         /// PR D publication knobs. Defaults keep the R0 accept-and-advance-by-one model.
         var rejectsPublications = false
         var rejectsWriterActivations = false
         /// Refuses a publication from any installation but the active writer, as App does.
         var requiresActiveWriter = false
+        /// Merges a publication from an older base with the current source, as App does.
+        var reconcilesStaleBases = false
         var revisionStep = 1
         /// Accepts a different source than published, as an App reconciliation would.
         var reconcilesPublication: ((String) -> String)?
@@ -80,13 +83,20 @@ enum EditorReplaceBatchSpikeSupport {
                     {
                         return .rejected(self.snapshot)
                     }
-                    let reconciled = self.reconcilesPublication?(publication.source)
+                    var reconciled = self.reconcilesPublication?(publication.source)
+                    if self.reconcilesStaleBases, publication.base.revision != self.revision {
+                        reconciled = ExactSourceText.reconciling(
+                            base: publication.base.source, current: self.source, proposed: publication.source
+                        )
+                        guard reconciled != nil else { return .rejected(self.snapshot) }
+                    }
                     self.source = reconciled ?? publication.source
                     self.revision += self.revisionStep
                     let snapshot = self.snapshot
                     self.onAcceptedPublication?(snapshot)
                     return .accepted(snapshot, sourceWasReconciled: reconciled != nil)
                 },
+                recordFullSourceComparison: { _ in self.fullSourceComparisons += 1 },
                 registerSourceSynchronizer: { _, synchronizer in
                     self.sourceSynchronizer = synchronizer
                 },

@@ -48,7 +48,8 @@ extension MarkdownTextViewCoordinator {
         // existing non-overlapping three-way reconciliation.
         if allowsPendingStalePublication,
            isSourceSynchronizationPending,
-           !installedDocument.isSourceRevisionCurrent()
+           !installedDocument.isSourceRevisionCurrent(),
+           !replacesSeveralRangesAfterCancelledComposition(in: textView)
         {
             return true
         }
@@ -56,16 +57,25 @@ extension MarkdownTextViewCoordinator {
         return requestWriterActivation(in: textView)
     }
 
-    /// Paste, text drops, Services and yank ask here before they read the carets, as
-    /// typing does in shouldChangeText. A composition publishes from its retained base.
+    /// A cancelled composition also leaves its base behind. Typing at several carets
+    /// must not publish from it: the first caret installs App's newer source, and the
+    /// others would be written at their old offsets there.
+    private func replacesSeveralRangesAfterCancelledComposition(in textView: STTextView) -> Bool {
+        (textView as? MarkdownSTTextView)?.isCommittingMarkedText != true
+            && textView.textLayoutManager.textSelections.flatMap(\.textRanges).count > 1
+    }
+
+    /// Paste, text drops, Services, yank and word-case commands ask here before they read
+    /// the selection, as typing does in shouldChangeText. A composition publishes from its
+    /// retained base.
     func preflightDirectEdit(in textView: STTextView) -> Bool {
         guard !isUpdating, !textView.hasMarkedText() else { return true }
         return preflightTextMutation(in: textView)
     }
 
-    /// Undo, Redo, Paste, drops, Services and word-case commands replace text without
-    /// calling shouldChangeText. Rename, Move and an identical Reload release the writer
-    /// and keep the text, so ask here or that first edit is refused.
+    /// Undo and Redo replace text without calling shouldChangeText. Rename, Move and an
+    /// identical Reload release the writer and keep the text, so ask here or that first
+    /// edit is refused and its refusal discards the history.
     func acquireWriterForDirectEdit(in textView: STTextView) {
         let wasPreflighted = isNextNativeEditPreflighted
         isNextNativeEditPreflighted = false
@@ -74,12 +84,24 @@ extension MarkdownTextViewCoordinator {
         guard !wasPreflighted,
               writerAuthorizedTextMutationDepth == 0,
               !textView.hasMarkedText(),
-              installedDocument.isSourceRevisionCurrent(),
+              adoptNewerRevisionOfSameSource(in: textView),
               case let .activated(snapshot)? = installedDocument.requestWriterActivation(
                   installationID: documentBindingInstallationID
               )
         else { return }
         acceptWriterActivation(snapshot)
+    }
+
+    /// Rename and Move advance App's revision, and Undo can arrive before SwiftUI delivers
+    /// it. The whole text is compared only then; at a current revision this is one integer
+    /// check. A different source stays uninstalled and its base stays as it was.
+    private func adoptNewerRevisionOfSameSource(in textView: STTextView) -> Bool {
+        if installedDocument.isSourceRevisionCurrent() { return true }
+        guard let current = installedDocument.currentAppSnapshot,
+              nativeTextMatches(textView, current.source)
+        else { return false }
+        installedDocument.synchronizeSourceSnapshot(current)
+        return true
     }
 
     /// Acquires exact installation authority before an asynchronous operation can

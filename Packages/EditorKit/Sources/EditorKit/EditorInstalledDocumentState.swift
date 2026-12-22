@@ -35,6 +35,11 @@ struct EditorInstalledDocumentState {
         sourceSnapshot
     }
 
+    /// App's source now, which SwiftUI may not have delivered to the view yet.
+    var currentAppSnapshot: EditorDocumentSourceSnapshot? {
+        documentBinding?.sourceContract?.snapshot()
+    }
+
     var hasSourceContract: Bool {
         documentBinding?.sourceContract != nil
     }
@@ -154,13 +159,13 @@ struct EditorInstalledDocumentState {
     }
 
     mutating func refreshSourceSnapshot() {
-        guard let snapshot = documentBinding?.sourceContract?.snapshot() else { return }
+        guard let snapshot = currentAppSnapshot else { return }
         sourceSnapshot = snapshot
     }
 
     func isSourceRevisionCurrent() -> Bool {
         guard let sourceSnapshot,
-              let currentSnapshot = documentBinding?.sourceContract?.snapshot()
+              let currentSnapshot = currentAppSnapshot
         else {
             return true
         }

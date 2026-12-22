@@ -123,13 +123,12 @@ final class EditorReleasedWriterTests: XCTestCase {
 
     /// Synchronizing a stale view installs the whole source, which cannot happen
     /// while STTextView is already replacing a range.
-    func testDirectEditDoesNotSynchronizeAStaleViewInsideTheEdit() throws {
+    func testUndoDoesNotSynchronizeAStaleViewInsideTheEdit() throws {
         let fixture = try makeReleasedFixture()
         fixture.model.source = "peer 🖋 One Two"
         fixture.model.revision += 1
         let activations = fixture.model.writerActivations
-        fixture.textView.textSelection = NSRange(location: 0, length: 3)
-        fixture.textView.uppercaseWord(nil)
+        fixture.textView.undoManager?.undo()
 
         XCTAssertEqual(fixture.model.writerActivations, activations)
         XCTAssertEqual(fixture.textView.text, "peer 🖋 One Two")

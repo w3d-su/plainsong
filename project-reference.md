@@ -637,14 +637,17 @@ names, and `completionWorkspace` republishes only when its value changes literal
   including the edit still being published.
   Rename, Move and an identical Reload release the writer but keep the text and its
   history. In Source, the next Undo, Redo, paste, drop, Services or word-case edit
-  takes the writer back before it changes the text, as typing does.
-  Paste, text drops, Services and yank first catch up with App's revision. If the source
-  has changed, the whole command is refused at every caret, never applied to some of them.
+  takes the writer back before it changes the text, as typing does, even if the view
+  has not received the new revision yet.
+  Paste, Services, yank, word-case commands and text dropped from another view first catch
+  up with App's revision. If the source has changed, the whole command is refused at every
+  caret, never applied to some of them. Typing or deleting at several carets after a
+  cancelled composition follows the same rule; a commit still merges from its retained base.
   A rejected publication revokes Preview's target even when the text already
   matches. Keep Mine with unchanged source preserves prior Undo and Redo. So do
-  refused typing, paste, text drops, Services, composition commits and Replace
-  operations that restore their exact starting revision and text; the refusal itself
-  is not registered. Formatting and Find remain focus-specific.
+  refused typing, paste, text drops, Services, word-case commands, composition commits
+  and Replace operations that restore their exact starting revision and text; the refusal
+  itself is not registered. Formatting and Find remain focus-specific.
 - One `WKWebView` per editor pane loads the bundled `index.html` once and
   stays alive (re-render via JS, never reload the page per keystroke). Only the editor
   view's `@StateObject` state owns its `PreviewController`: closures stored on the
