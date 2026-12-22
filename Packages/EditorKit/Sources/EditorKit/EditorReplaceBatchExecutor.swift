@@ -129,9 +129,12 @@ extension MarkdownTextViewCoordinator {
     }
 
     /// The one native insert of a prepared enclosing slice, inside the writer-authorized
-    /// closure. Format ▸ Line Breaks writes its combined edit through it as well.
+    /// closure. Format ▸ Line Breaks writes its combined edit through it as well, and Cut
+    /// and Edit ▸ Delete remove several selected ranges with it. `slice` is what
+    /// `insertText` takes: a `String` gets the typing attributes, an `NSAttributedString`
+    /// keeps its own.
     func insertAuthorizedBatch(
-        _ slice: String,
+        _ slice: Any,
         enclosing: NSRange,
         postSelection: NSRange,
         preWriteSource: String,
