@@ -9,6 +9,7 @@ struct PreviewRenderRequest {
     let renderID: Int
     let baseDir: String?
     let assetRootID: String
+    let isExport: Bool
 }
 
 /// Single-flight render dispatch (`docs/decisions/2026-10-22-preview-render-single-flight.md`).
@@ -104,7 +105,8 @@ extension PreviewController {
             allowRemoteImages: allowRemoteImages,
             baseDir: request.baseDir,
             assetRootID: request.assetRootID,
-            lineBreaks: lineBreaks
+            lineBreaks: lineBreaks,
+            isExport: request.isExport
         )
         let renderID = request.renderID
         sendRender(payload) { [weak self] delivered in
@@ -159,12 +161,13 @@ extension PreviewController {
         lastSubmittedRender?.key.lineBreaks = lineBreaks
     }
 
-    /// JavaScript never saw the render, so no `renderComplete` will come and the DOM does
-    /// not show it: a later identical request must not be suppressed as a duplicate.
+    /// A failed delivery or rejected export promise cannot confirm the DOM. Release
+    /// only this request, even if its dispatch watchdog has already fired.
     private func renderDeliveryFailed(_ renderID: Int) {
         if lastSubmittedRender?.renderID == renderID {
             lastSubmittedRender = nil
         }
+        failPendingExportRender(reason: "render-script-failed", matchingRenderID: renderID)
         renderDidSettle(renderID)
     }
 
@@ -185,8 +188,13 @@ extension PreviewController {
             bridgeTransportOverrideForTesting(.render(payload), completion)
             return
         }
+        // Keep the offscreen WebKit call outstanding through asynchronous diagram layout.
+        // Only the matching renderComplete can authorize export, never this callback.
+        let script = payload.isExport
+            ? "await window.PlainsongBridge.receive(message);"
+            : "window.PlainsongBridge.receive(message);"
         webView.callAsyncJavaScript(
-            "window.PlainsongBridge.receive(message);",
+            script,
             arguments: ["message": Self.renderMessageBody(payload)],
             in: nil,
             in: .page
@@ -211,6 +219,7 @@ extension PreviewController {
             "theme": payload.theme,
             "allowRemoteImages": payload.allowRemoteImages,
             "lineBreaks": payload.lineBreaks.rawValue,
+            "isExport": payload.isExport,
         ]
         if let baseDir = payload.baseDir {
             body["baseDir"] = baseDir

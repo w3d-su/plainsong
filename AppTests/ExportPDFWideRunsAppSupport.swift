@@ -253,7 +253,7 @@ enum ExportPDFWideRunsAppSupport {
         let render = await controller.renderForExport(DocumentTextChange(
             text: markdown, version: 1, fileKind: fileKind, fileURL: nil
         ))
-        guard case let .completed(renderID) = render else {
+        guard case let .completed(renderID, _) = render else {
             controller.invalidate()
             throw ExportPDFCaptureError.captureFailed("render")
         }

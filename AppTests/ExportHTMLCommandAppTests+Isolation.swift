@@ -24,7 +24,7 @@ extension ExportHTMLCommandAppTests {
             defer { visible.invalidate() }
             visible.webView.frame = CGRect(x: 0, y: 0, width: 800, height: 300)
             visible.setTheme("dark")
-            guard case let .completed(renderID) = await visible.renderForExport(fixture.session.currentTextChange)
+            guard case let .completed(renderID, _) = await visible.renderForExport(fixture.session.currentTextChange)
             else {
                 return XCTFail("Visible preview must render before isolation is tested")
             }
@@ -109,7 +109,7 @@ extension ExportHTMLCommandAppTests {
             defer { visible.invalidate() }
             visible.webView.frame = CGRect(x: 0, y: 0, width: 800, height: 300)
             visible.setTheme("dark")
-            guard case let .completed(renderID) = await visible.renderForExport(fixture.session.currentTextChange)
+            guard case let .completed(renderID, _) = await visible.renderForExport(fixture.session.currentTextChange)
             else { return XCTFail("Visible preview must render") }
             let previewBefore = try await visible.webView.evaluateJavaScriptReply(
                 "JSON.stringify([window.scrollY, document.documentElement.dataset.theme, document.body.innerHTML])"

@@ -54,6 +54,40 @@ function mermaidSVGs(root: HTMLElement): SVGSVGElement[] {
 }
 
 describe("Mermaid preview DOM patching", () => {
+  it("does not publish buffered results into changed or detached export wrappers", async () => {
+    const liveRoot = previewRoot([]);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const render = vi.fn(async (id: string, source: string) => {
+      if (source === SOURCES.third) await gate;
+      return { svg: renderedSVG(id, source) };
+    });
+    const { coordinator } = makeRenderer(render);
+    const work = patchPreviewRoot(liveRoot, previewRoot(Object.values(SOURCES)), coordinator, undefined, true);
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(3));
+    const [first, second] = liveRoot.querySelectorAll<HTMLElement>(".mermaid-pending");
+    first.dataset.mermaidSource = "new source";
+    second.remove();
+    release();
+    await work;
+    expect(first.firstChild).toBeNull();
+    expect(second.firstChild).toBeNull();
+    expect(mermaidSVGs(liveRoot)).toHaveLength(1);
+    expect(first.classList.contains("mermaid-pending")).toBe(true);
+  });
+
+  it("drops earlier buffered results on a theme generation change", async () => {
+    const liveRoot = previewRoot([]);
+    const { coordinator, render } = makeRenderer();
+    render.mockImplementation(async (id, source) => {
+      if (source === SOURCES.second) coordinator.initializeTheme("dark");
+      return { svg: renderedSVG(id, source) };
+    });
+    await patchPreviewRoot(liveRoot, previewRoot([SOURCES.first, SOURCES.second]), coordinator, undefined, true);
+    expect(mermaidSVGs(liveRoot)).toHaveLength(0);
+    expect(liveRoot.querySelectorAll(".mermaid-pending")).toHaveLength(2);
+  });
+
   it("renders identical source once and preserves the exact SVG node", async () => {
     const { coordinator, render } = makeRenderer();
     const liveRoot = previewRoot([]);

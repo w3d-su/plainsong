@@ -64,7 +64,8 @@ private enum PlainsongPDFRenderer {
         }
         monitor.resume()
         defer { monitor.cancel() }
-        NSApplication.shared.setActivationPolicy(.prohibited)
+        // LSBackgroundOnly is embedded in every renderer slice. Let WebKit
+        // initialize AppKit when needed, after a valid request arrives.
         Task { @MainActor in
             do {
                 let request = try await channel.request()
@@ -99,7 +100,7 @@ private enum PlainsongPDFRenderer {
         switch render {
         case let .failed(reason, _):
             try await channel.finish(.renderFailed(reason))
-        case let .completed(renderID):
+        case let .completed(renderID, version):
             let export = await controller.exportHTML(matchingRenderID: renderID)
             if case let .failed(reason, _, _) = export {
                 return try await channel.finish(.renderFailed(reason))
@@ -107,7 +108,8 @@ private enum PlainsongPDFRenderer {
             if request.output == .html, case let .ready(html, _, _) = export {
                 let data = Data(html.utf8)
                 return try await channel.finish(
-                    .ready(bytes: data.count, omissions: export.omittedImageCount, shrunkPages: [], timing: timing),
+                    .ready(version: version, bytes: data.count, omissions: export.omittedImageCount,
+                           shrunkPages: [], timing: timing),
                     data: data
                 )
             }
@@ -120,7 +122,7 @@ private enum PlainsongPDFRenderer {
                 return try await channel.finish(.renderFailed("pdf-capture: \(error.localizedDescription)"))
             }
             try await channel.finish(
-                .ready(bytes: document.data.count, omissions: export.omittedImageCount,
+                .ready(version: version, bytes: document.data.count, omissions: export.omittedImageCount,
                        shrunkPages: document.shrunkPages, timing: timing),
                 data: document.data
             )

@@ -1,13 +1,16 @@
 """Distribution signatures must keep the one-use renderer sandboxed."""
 
 from pathlib import Path
+import plistlib
 import runpy
 import subprocess
 import textwrap
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-VERIFY = runpy.run_path(str(ROOT / "Scripts/verify-pdf-renderer.py"))["verify_slice"]
+SCRIPT = runpy.run_path(str(ROOT / "Scripts/verify-pdf-renderer.py"))
+VERIFY = SCRIPT["verify_slice"]
 RIGHTS = {"com.apple.security.app-sandbox": True, "com.apple.security.inherit": True}
 IDENTIFIER = "Identifier=app.plainsong.editor.PDFRenderer"
 DEVELOPER_ID = [
@@ -19,6 +22,30 @@ DEVELOPER_ID = [
 
 
 class RendererSignatureTests(unittest.TestCase):
+    def test_every_embedded_info_plist_requires_background_only(self):
+        for value in ({}, [], {"LSBackgroundOnly": False}, {"LSBackgroundOnly": 1}, {"LSBackgroundOnly": "YES"}):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "background-only"):
+                SCRIPT["verify_launch_policy"](value)
+
+        inspected = []
+
+        def output(command, **kwargs):
+            if command[0] == "lipo":
+                return "arm64 x86_64"
+            if command[0] == "otool":
+                self.assertEqual(command[1], "-arch")
+                self.assertEqual(command[3:5], ["-X", "-P"])
+                inspected.append(command[2])
+                return plistlib.dumps({"LSBackgroundOnly": command[2] == "arm64"})
+            self.assertEqual(command[0], "codesign")
+            return plistlib.dumps(RIGHTS) if "--entitlements" in command else IDENTIFIER
+
+        with patch.object(subprocess, "check_output", side_effect=output), \
+                patch("sys.argv", ["verify-pdf-renderer.py", "helper"]), \
+                self.assertRaisesRegex(SystemExit, "x86_64: .*background-only"):
+            SCRIPT["main"]()
+        self.assertEqual(inspected, ["arm64", "x86_64"])
+
     def test_local_signature_still_requires_the_exact_identifier_and_entitlements(self):
         VERIFY(IDENTIFIER, RIGHTS, False)
         for identifier, rights in [

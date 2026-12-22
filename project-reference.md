@@ -207,7 +207,13 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   newest request replaces the pending one, sent when the in-flight render posts
   `renderComplete` or after a 2 s watchdog (a throwing md pipeline or a stale-dropped render
   posts nothing). Stale `renderComplete` responses still free the slot but are otherwise
-  ignored. A session render whose (session, version, file, presented document, asset root,
+  ignored. The watchdog releases the live dispatch slot and its timing sample.
+  A dedicated export waits up to 15 s for its exact render ID and source version.
+  Record the deadline before dispatch and check it when processing the completion,
+  even when the main actor has yet to run the timer.
+  Its WebKit call awaits the JavaScript render promise. Only the bridge completion
+  authorizes reading the DOM. A resolved call alone cannot authorize an export.
+  A session render whose (session, version, file, presented document, asset root,
   theme, remote-image policy, line breaks) equals the last submission is dropped as a
   duplicate. A queued render reads the last three when it is sent, and the submission
   records the values it was sent with, so the key always names what the DOM shows.
@@ -623,10 +629,21 @@ names, and `completionWorkspace` republishes only when its value changes literal
   grant, checks image requests against the snapshot's root, and owns the final
   revision check and one-shot write. The worker bounds frames, transfers and image
   requests, stops on a new source revision or quit, and escalates an ignored stop
-  after 500 ms. Print stays in the app. Offscreen Mac PDF captures queue a
-  no-op WebKit reply per page to avoid stalls during long paints. Each page
-  retains its 60-second deadline. See the [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md)
+  after 500 ms. The ready message must carry the version confirmed by
+  `renderComplete`. Timing is optional. A broken transfer reports the renderer's
+  exit status or signal without retaining stderr. Exceeding 8,192 image
+  requests or 256 MiB of image transfers stops the export with a resource notice.
+  Print stays in the app. Only windowless captures on macOS 27 queue a no-op
+  WebKit reply per page, including Print. Each page retains its 60-second deadline.
+  See the [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md)
   and [transfer limits](docs/decisions/2026-12-16-export-renderer-boundaries.md).
+  The [render and typing follow-up](docs/decisions/2026-12-20-export-render-and-typing.md)
+  defines the version check, diagnostics and scope of the extra reply.
+  The renderer's embedded background-only policy applies on each architecture.
+  WebKit initializes AppKit after receipt of a request. The app overlaps
+  [one background query](docs/decisions/2026-12-21-export-diagrams-and-input.md)
+  against its own temporary directory with rendering. The writer still checks
+  the snapshot, ownership, actual destination and parent at publication.
 - **Local assets:** custom scheme `asset://` via `WKURLSchemeHandler`. JS rewrites
   relative image/link `src` to `asset://<workspace-relative-path>`; the handler resolves
   against the current file's directory / workspace root. Render payloads carry an opaque
@@ -718,6 +735,15 @@ against live DOM (retaining a changed diagram's prior SVG while pending) → res
 pending Mermaid wrappers. This preserves unchanged Mermaid SVG DOM, unchanged
 highlighted-code DOM, scroll position, and image loads.
 
+Live preview publishes each diagram as it finishes. In a dedicated export, keep
+the placeholders in the page while Mermaid measures the remaining diagrams.
+After the last measurement, publish the results in order through the same
+sanitizer and descriptor checks, before sending `renderComplete`. This avoids
+laying out the growing set of finished SVGs on every subsequent measurement.
+The dedicated bridge call awaits this work. Only the matching completion can
+authorize the HTML barrier. The [large-diagram measurements](docs/perf/2026-12-21-export-diagrams-and-input.md)
+cover both layout and bridge lifetime at the same 15-second deadline.
+
 Frontmatter is **not** rendered as a table in the preview body; it is stripped (shown in
 the Frontmatter panel, §10). Optional toggle to show it as a styled block. A leading `---`
 with no closing fence is not frontmatter in the preview: `remark-frontmatter` runs only
@@ -741,7 +767,7 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Direction | Message | Payload |
 |---|---|---|
 | JS→Swift | `ready` | `{protocolVersion}` |
-| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, lineBreaks}` (`lineBreaks` is `standard` or `preserve`, protocol v9); `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
+| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, lineBreaks, isExport}` (protocol v10). `renderID` orders renders across document switches. The per-document `version` confirms checkbox writeback and export completion. `baseDir` is the workspace-root-relative parent directory, or `null` for single-file/root renders. `lineBreaks` is `standard` or `preserve`. Only dedicated export and Print set `isExport` to true. |
 | JS→Swift | `renderComplete` | `{renderID, version, blockCount}` |
 | Swift→JS | `scrollToLine` | `{line, animated}` |
 | JS→Swift | `previewScrolled` | `{topVisibleLine}` (only while preview owns scroll) |

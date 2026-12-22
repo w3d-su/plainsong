@@ -221,6 +221,7 @@ extension AppState {
         kind: ExportArtifactKind,
         disposition: ExportArtifactDisposition
     ) async -> ExportHTMLOperationResult {
+        let coordination = exportHTMLOperations.coordinationOverrideForTesting ?? .shared
         let document: ExportRenderArtifact
         do {
             document = try await captureRenderedExport(snapshot, controller: controller, kind: kind)
@@ -230,11 +231,15 @@ extension AppState {
         if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
         if let timing = document.timing { exportHTMLOperations.pdfRenderTimingObserver?(timing) }
         await exportHTMLOperations.didPrepareArtifact?()
+        // The artifact is ready. Account for any remaining preparation in the
+        // publication interval and revalidate the snapshot after the last await.
+        await coordination.wait()
         if let stop = exportHTMLStopReason(for: snapshot) {
             return .stopped(stop)
         }
         guard !document.data.isEmpty else {
-            return .stopped(.captureFailed(.emptyDocument))
+            let output: ExportRendererOutput = kind == .html ? .html : .pdf
+            return .stopped(output.emptyArtifactFailure)
         }
         let request = ExportArtifactWriteRequest(
             destinationURL: destinationURL, kind: kind, disposition: disposition, bytes: document.data

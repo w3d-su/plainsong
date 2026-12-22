@@ -1,10 +1,15 @@
-"""Check the embedded renderer's signature on every shipped architecture."""
+"""Check the embedded renderer's launch policy and signature on every shipped architecture."""
 
 import argparse
 from pathlib import Path
 import plistlib
 import re
 import subprocess
+
+
+def verify_launch_policy(info):
+    if not isinstance(info, dict) or info.get("LSBackgroundOnly") is not True:
+        raise ValueError("expected a background-only PDF renderer")
 
 
 def verify_slice(details, rights, developer_id):
@@ -32,12 +37,16 @@ def main():
     if not architectures:
         raise SystemExit("error: no PDF renderer architectures")
     for arch in architectures:
+        # The helper is a command-line executable. Inspect its own __info_plist
+        # section, independently of the enclosing app's foreground policy.
+        info = subprocess.check_output(["otool", "-arch", arch, "-X", "-P", args.renderer])
         display = ["codesign", "-d", "--arch", arch]
         details = subprocess.check_output([*display, "-vvv", args.renderer], stderr=subprocess.STDOUT, text=True)
         rights = subprocess.check_output([*display, "--entitlements", "-", "--xml", args.renderer])
         try:
+            verify_launch_policy(plistlib.loads(info))
             verify_slice(details, plistlib.loads(rights), args.developer_id)
-        except ValueError as error:
+        except (ValueError, plistlib.InvalidFileException) as error:
             raise SystemExit(f"error: {arch}: {error}") from error
 
 

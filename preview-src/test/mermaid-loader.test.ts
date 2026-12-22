@@ -131,12 +131,12 @@ describe("preview entry", () => {
     await import("../src/index");
   });
 
-  function render(renderID: number, text: string) {
+  function render(renderID: number, text: string, isExport = false) {
     const payload: RenderPayload = {
       renderID, version: renderID, text, fileKind: "md", baseDir: null,
-      assetRootID: "test-root", theme: "dark", allowRemoteImages: false, lineBreaks: "standard",
+      assetRootID: "test-root", theme: "dark", allowRemoteImages: false, lineBreaks: "standard", isExport,
     };
-    window.PlainsongBridge.receive({ name: "render", payload });
+    return window.PlainsongBridge.receive({ name: "render", payload });
   }
 
   function completed(renderID: number): boolean {
@@ -148,6 +148,32 @@ describe("preview entry", () => {
     render(1, "# Title\n\n```ts\nconst a = 1\n```\n");
     await vi.waitFor(() => expect(completed(1)).toBe(true));
     expect(mermaidScripts()).toHaveLength(0);
+  });
+
+  it.each([true, false])("defers diagram insertion only while measuring an export (%s)", async (isExport) => {
+    const api = fakeMermaid();
+    window.PlainsongMermaid = { default: api };
+    const seen: number[] = [];
+    api.render.mockImplementation(async id => {
+      seen.push(document.querySelectorAll(".mermaid-rendered svg").length);
+      if (seen.length === 2) throw new Error("invalid graph");
+      return { svg: `<svg id="${id}"><script>bad()</script><text>ok</text></svg>` };
+    });
+    const diagrams = Array.from({ length: 67 }, (_, i) => "```mermaid\ngraph " + i + "\n```\n");
+    const pending = render(1, diagrams.join("\n"), isExport);
+    if (isExport) {
+      expect(pending).toBeInstanceOf(Promise);
+      await pending;
+      expect(completed(1)).toBe(true);
+    } else {
+      expect(pending).toBeUndefined();
+      await vi.waitFor(() => expect(completed(1)).toBe(true));
+    }
+    expect(seen).toHaveLength(67);
+    expect(seen.at(-1)).toBe(isExport ? 0 : 65);
+    expect(document.querySelectorAll(".mermaid-rendered svg")).toHaveLength(66);
+    expect(document.querySelector(".mermaid-error")?.textContent).toBe("invalid graph");
+    expect(document.querySelector(".mermaid-pending, .mermaid-rendered script")).toBeNull();
   });
 
   it("loads Mermaid once for the first diagrams and renders them with the current theme", async () => {
@@ -190,7 +216,7 @@ describe("preview entry with the system theme", () => {
     const payload: RenderPayload = {
       renderID: 1, version: 1, text: "```mermaid\nflowchart TD\n  A --> B\n```\n", fileKind: "md",
       baseDir: null, assetRootID: "test-root", theme: "system", allowRemoteImages: false,
-      lineBreaks: "standard",
+      lineBreaks: "standard", isExport: false,
     };
     window.PlainsongBridge.receive({ name: "render", payload });
     await vi.waitFor(() => expect(messages.some((message) => message.name === "renderComplete")).toBe(true));

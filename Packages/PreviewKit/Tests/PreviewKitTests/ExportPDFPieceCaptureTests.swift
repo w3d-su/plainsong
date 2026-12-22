@@ -24,6 +24,18 @@ final class ExportPDFPieceCaptureTests: XCTestCase {
         controller = nil
     }
 
+    #if os(macOS)
+        func testOnlyOffscreenMacOS27CapturesQueueTheExtraReply() {
+            for major in [14, 15, 26, 27, 28] {
+                XCTAssertEqual(
+                    ExportPDFPieceCapture.needsPaintReply(macOSMajorVersion: major, hasWindow: false),
+                    major == 27
+                )
+                XCTAssertFalse(ExportPDFPieceCapture.needsPaintReply(macOSMajorVersion: major, hasWindow: true))
+            }
+        }
+    #endif
+
     func testWebKitAnswerResolvesTheCapture() async throws {
         let task = startCapture()
         await waitForCapture()

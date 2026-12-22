@@ -42,6 +42,14 @@ struct ExportPDFPieceCapture {
     /// Test seam: replaces WebKit's `createPDF`.
     var capturer: Capturer?
     var pending: PendingExportPDFPiece?
+
+    #if os(macOS)
+        /// Observed on macOS 27 with long, offscreen captures. This includes
+        /// Print's offscreen controller. Recheck the workaround on each new OS.
+        static func needsPaintReply(macOSMajorVersion: Int, hasWindow: Bool) -> Bool {
+            macOSMajorVersion == 27 && !hasWindow
+        }
+    #endif
 }
 
 extension PreviewController {
@@ -76,10 +84,14 @@ extension PreviewController {
                         Task { @MainActor in finish(result) }
                     }
                     #if os(macOS)
-                        // Offscreen WebContent can stall mid-paint on a long document.
-                        // Queue a no-op with a reply after createPDF to keep work pending.
-                        // Only createPDF supplies page data. Keep the original deadline.
-                        webView.evaluateJavaScript("void 0", completionHandler: { _, _ in })
+                        // The reply is a workaround for a stalled paint, never a
+                        // completion signal. Only createPDF supplies page data.
+                        if ExportPDFPieceCapture.needsPaintReply(
+                            macOSMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                            hasWindow: webView.window != nil
+                        ) {
+                            webView.evaluateJavaScript("void 0", completionHandler: { _, _ in })
+                        }
                     #endif
                 }
             }

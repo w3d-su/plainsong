@@ -215,7 +215,7 @@ final class ExportPDFLayoutAppTests: XCTestCase {
         let render = await controller.renderForExport(DocumentTextChange(
             text: markdown, version: 1, fileKind: .markdown, fileURL: nil
         ))
-        guard case let .completed(renderID) = render else {
+        guard case let .completed(renderID, _) = render else {
             controller.invalidate()
             throw ExportPDFCaptureError.captureFailed("render")
         }

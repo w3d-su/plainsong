@@ -101,18 +101,26 @@ final class ExportPDFWorker: Sendable {
         guard let executable = Bundle.main.url(forAuxiliaryExecutable: "PlainsongPDFRenderer") else {
             throw CocoaError(.executableNotLoadable)
         }
+        let process = Process()
+        process.executableURL = executable
+        return try run(request, with: process)
+    }
+
+    /// Run on the worker's blocking I/O queue. Tests can supply a process that
+    /// exits without a protocol reply to exercise the real pipe and exit race.
+    func run(_ request: ExportPDFRequest, with process: Process) throws -> ExportRenderArtifact {
         let input = Pipe()
         let output = Pipe()
         let channel = ExportPDFTransport(input: output.fileHandleForReading, output: input.fileHandleForWriting)
         guard fcntl(channel.output.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let process = Process()
-        process.executableURL = executable
         let home = NSHomeDirectory()
         process.environment = ["HOME": home, "CFFIXED_USER_HOME": home, "TMPDIR": NSTemporaryDirectory()]
         process.standardInput = input
         process.standardOutput = output
+        // Do not retain WebKit stderr, which can contain document URLs. Log
+        // only the process exit status or signal after its handler has run.
         process.standardError = FileHandle.nullDevice
         if let stopReason { throw stopReason }
         let exited = DispatchGroup()
@@ -120,7 +128,8 @@ final class ExportPDFWorker: Sendable {
         process.terminationHandler = { _ in exited.leave() }
         try process.run()
         state.withLock { $0.process = process }
-        let watchdog = DispatchWorkItem { [weak self] in self?.stop(.renderFailed(reason: "timeout")) }
+        // Bound the whole child, in addition to the initial render and per-piece limits.
+        let watchdog = DispatchWorkItem { [weak self] in self?.stop(.renderFailed(reason: "renderer-deadline")) }
         Self.deadlines.asyncAfter(deadline: .now() + timeout, execute: watchdog)
         defer {
             watchdog.cancel()
@@ -131,20 +140,48 @@ final class ExportPDFWorker: Sendable {
             state.withLock { $0.process = nil }
         }
         if let stopReason { throw stopReason }
-        try channel.send(request)
-        let artifact = try receive(on: channel, access: request.assets.makeExportAccess(), format: request.output)
-        guard exited.wait(timeout: .now() + .seconds(5)) == .success,
-              process.terminationReason == .exit, process.terminationStatus == 0,
-              artifact.timing?.version == request.version
-        else {
-            throw CocoaError(.fileReadCorruptFile)
+        let artifact: ExportRenderArtifact
+        do {
+            do {
+                try channel.send(request)
+            } catch CocoaError.fileReadTooLarge {
+                throw ExportHTMLStopReason.renderFailed(reason: "request-too-large")
+            }
+            artifact = try receive(
+                on: channel, access: request.assets.makeExportAccess(), version: request.version, format: request.output
+            )
+        } catch let failure as ExportPDFStreamError {
+            // EOF can arrive before Foundation publishes terminationReason.
+            // Let the process exit before the cleanup defer sends any signal.
+            try? channel.output.close()
+            try requireSuccessfulExit(process, exited: exited)
+            switch failure {
+            case .unexpectedEOF: throw CocoaError(.fileReadCorruptFile)
+            case let .writeFailed(error): throw error
+            }
         }
+        try requireSuccessfulExit(process, exited: exited)
         return artifact
+    }
+
+    private func requireSuccessfulExit(_ process: Process, exited: DispatchGroup) throws {
+        if let stopReason { throw stopReason }
+        guard exited.wait(timeout: .now() + .seconds(5)) == .success else {
+            throw ExportHTMLStopReason.renderFailed(reason: "renderer-exit-timeout")
+        }
+        if let stopReason { throw stopReason }
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            let kind = process.terminationReason == .uncaughtSignal ? "signal" : "status"
+            let reason = "renderer-exited(\(kind)=\(process.terminationStatus))"
+            Logger(subsystem: "app.plainsong.editor", category: "export").error("\(reason, privacy: .public)")
+            throw ExportHTMLStopReason.renderFailed(reason: reason)
+        }
     }
 
     func receive(
         on channel: ExportPDFTransport,
         access: PreviewAssetAccessContext?,
+        version: Int,
         format: ExportRendererOutput = .pdf
     ) throws -> ExportRenderArtifact {
         var budget = ExportPDFAssetBudget()
@@ -161,27 +198,42 @@ final class ExportPDFWorker: Sendable {
             case let .captureFailed(error):
                 guard format == .pdf else { throw CocoaError(.fileReadCorruptFile) }
                 throw error
-            case let .ready(bytes, omissions, pages, timing):
+            case let .ready(completedVersion, bytes, omissions, pages, timing):
+                guard completedVersion == version else { throw CocoaError(.fileReadCorruptFile) }
+                guard bytes != 0 else { throw format.emptyArtifactFailure }
                 return try channel.receiveArtifact(
                     for: format,
                     bytes: bytes,
                     omissions: omissions,
                     pages: pages,
-                    timing: timing
+                    timing: timing?.version == version ? timing : nil
                 )
             }
         }
     }
 }
 
-/// Both scheme loads and HTML resource discovery can request the same raster.
-/// Bound repeated reads separately from PreviewKit's distinct-image embed budget.
+extension ExportRendererOutput {
+    var emptyArtifactFailure: ExportHTMLStopReason {
+        switch self {
+        case .html: .renderFailed(reason: "empty-html")
+        case .pdf: .captureFailed(.emptyDocument)
+        }
+    }
+}
+
+/// Discovery normally requests each raster once. Still charge every transfer
+/// independently of the renderer and PreviewKit's distinct-image embed budget.
 struct ExportPDFAssetBudget {
     private var requests = 8192
-    private var remainingBytes = 256 * 1024 * 1024
+    private var remainingBytes: Int
+
+    init(remainingBytes: Int = 256 * 1024 * 1024) {
+        self.remainingBytes = remainingBytes
+    }
 
     mutating func read(_ url: URL, access: PreviewAssetAccessContext?) throws -> ExportPDFAsset {
-        guard requests > 0 else { throw CocoaError(.fileReadTooLarge) }
+        guard requests > 0 else { throw ExportHTMLStopReason.imageRequestLimit }
         requests -= 1
         guard let access else { return .failure(.unavailable) }
         let asset: (url: URL, data: Data)
@@ -192,7 +244,7 @@ struct ExportPDFAssetBudget {
         } catch {
             return .failure(.providerFailed)
         }
-        guard asset.data.count <= remainingBytes else { throw CocoaError(.fileReadTooLarge) }
+        guard asset.data.count <= remainingBytes else { throw ExportHTMLStopReason.imageTransferLimit }
         remainingBytes -= asset.data.count
         return .image(asset.url, asset.data)
     }

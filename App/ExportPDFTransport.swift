@@ -26,11 +26,41 @@ enum ExportRendererOutput: String, Codable, Sendable {
         case .html:
             return data.starts(with: "<!DOCTYPE html>\n".utf8)
                 && data.suffix(8).elementsEqual("</html>\n".utf8)
-                && String(data: data, encoding: .utf8) != nil
+                && Self.isValidUTF8(data)
         case .pdf:
             let trailer = data.suffix(32)
             guard let end = trailer.lastIndex(where: { ![9, 10, 13, 32].contains($0) }) else { return false }
             return data.starts(with: "%PDF-".utf8) && trailer[...end].suffix(5).elementsEqual("%%EOF".utf8)
+        }
+    }
+
+    /// Validate in place. A complete HTML document may already occupy 64 MiB.
+    private static func isValidUTF8(_ data: Data) -> Bool {
+        data.withUnsafeBytes { bytes in
+            #if compiler(>=6.2)
+                if #available(macOS 26, *) {
+                    do {
+                        _ = try UTF8Span(validating: bytes.bindMemory(to: UInt8.self).span)
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
+            #endif
+            return validateUTF8Scalars(bytes)
+        }
+    }
+
+    /// Streaming fallback for deployment targets that predate UTF8Span.
+    static func validateUTF8Scalars(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        var iterator = bytes.makeIterator()
+        var decoder = Unicode.UTF8()
+        while true {
+            switch decoder.decode(&iterator) {
+            case .scalarValue: continue
+            case .emptyInput: return true
+            case .error: return false
+            }
         }
     }
 }
@@ -60,7 +90,14 @@ enum ExportPDFMessage: ExportPDFFrame {
     static let maximumShrunkPages = 4096
 
     case asset(URL)
-    case ready(bytes: Int, omissions: Int, shrunkPages: [ExportPDFShrunkPage], timing: PreviewRenderTiming?)
+    /// Only the revision confirmed by renderComplete identifies this artifact.
+    case ready(
+        version: Int,
+        bytes: Int,
+        omissions: Int,
+        shrunkPages: [ExportPDFShrunkPage],
+        timing: PreviewRenderTiming?
+    )
     case renderFailed(String)
     case captureFailed(ExportPDFCaptureError)
 }
@@ -70,6 +107,13 @@ enum ExportPDFAsset: ExportPDFFrame {
 
     case image(URL, Data)
     case failure(PreviewAssetReadFailure)
+}
+
+/// Only a broken stream needs an exit check before reporting failure. Invalid
+/// frames and policy refusals must stop a still-running peer immediately.
+enum ExportPDFStreamError: Error {
+    case unexpectedEOF
+    case writeFailed(Error)
 }
 
 struct ExportPDFTransport: Sendable {
@@ -82,8 +126,12 @@ struct ExportPDFTransport: Sendable {
         let bytes = try encoder.encode(message)
         guard bytes.count <= Message.maximumFrameBytes else { throw CocoaError(.fileReadTooLarge) }
         var count = UInt64(bytes.count).bigEndian
-        try withUnsafeBytes(of: &count) { try output.write(contentsOf: $0) }
-        try output.write(contentsOf: bytes)
+        do {
+            try withUnsafeBytes(of: &count) { try output.write(contentsOf: $0) }
+            try output.write(contentsOf: bytes)
+        } catch {
+            throw ExportPDFStreamError.writeFailed(error)
+        }
     }
 
     func receive<Message: ExportPDFFrame>(_ type: Message.Type) throws -> Message {
@@ -112,9 +160,11 @@ struct ExportPDFTransport: Sendable {
 
     private func read(_ count: Int) throws -> Data {
         var buffer = Data()
+        // Callers validate the declared size against the limit for this frame first.
+        buffer.reserveCapacity(count)
         while buffer.count < count {
             guard let chunk = try input.read(upToCount: min(64 * 1024, count - buffer.count)), !chunk.isEmpty else {
-                throw CocoaError(.fileReadCorruptFile)
+                throw ExportPDFStreamError.unexpectedEOF
             }
             buffer.append(chunk)
         }

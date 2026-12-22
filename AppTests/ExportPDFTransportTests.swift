@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 @testable import Plainsong
 import PreviewKit
 import XCTest
@@ -36,18 +37,62 @@ final class ExportPDFTransportTests: XCTestCase {
         try assertRefused(omissions: -1)
     }
 
+    func testOnlyTheCompletedVersionAuthorizesAnArtifactForEitherProduct() throws {
+        let currentTiming = PreviewRenderTiming(renderID: 1, version: 11, sentUptime: 1, completedUptime: 2)
+        let strayTiming = PreviewRenderTiming(renderID: 1, version: 12, sentUptime: 1, completedUptime: 2)
+        for format in [ExportRendererOutput.html, .pdf] {
+            let data = Data((format == .html ? "<!DOCTYPE html>\n<html>書</html>\n" : "%PDF-1.7\n%%EOF\n").utf8)
+            for timing in [nil, strayTiming, currentTiming] {
+                let channel = try fileChannel()
+                try channel.send(ExportPDFMessage.ready(
+                    version: 11, bytes: data.count, omissions: 0, shrunkPages: [], timing: timing
+                ))
+                try channel.output.write(contentsOf: data)
+                let artifact = try ExportPDFWorker().receive(on: channel, access: nil, version: 11, format: format)
+                XCTAssertEqual(artifact.data, data)
+                XCTAssertEqual(artifact.timing, timing == currentTiming ? timing : nil)
+            }
+            let channel = try fileChannel()
+            try channel.send(ExportPDFMessage.ready(
+                version: 12, bytes: data.count, omissions: 0, shrunkPages: [], timing: currentTiming
+            ))
+            let offset = try channel.output.offset()
+            try channel.output.write(contentsOf: data)
+            XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil, version: 11, format: format))
+            XCTAssertEqual(try channel.input.offset(), offset)
+        }
+    }
+
+    func testReadyRequiresARevisionEvenWhenTimingWouldMatch() throws {
+        let message: [String: [String: Any]] = ["ready": ["bytes": 15, "omissions": 0, "shrunkPages": [],
+                                                          "timing": [
+                                                              "renderID": 1,
+                                                              "version": 11,
+                                                              "sentUptime": 1,
+                                                              "completedUptime": 2,
+                                                          ]]]
+        let plist = try PropertyListSerialization.data(fromPropertyList: message, format: .binary, options: 0)
+        XCTAssertThrowsError(try PropertyListDecoder().decode(ExportPDFMessage.self, from: plist))
+    }
+
     func testValidMetadataSurvivesAndTrailingBytesDoNot() throws {
         let pages = [ExportPDFShrunkPage(pageNumber: 2, scale: 0.25)]
         let channel = try fileChannel()
         let data = Data("%PDF-1.7\n%%EOF\n".utf8)
-        try channel.send(ExportPDFMessage.ready(bytes: data.count, omissions: 1, shrunkPages: pages, timing: nil))
+        try channel.send(ExportPDFMessage.ready(
+            version: 11,
+            bytes: data.count,
+            omissions: 1,
+            shrunkPages: pages,
+            timing: nil
+        ))
         try channel.output.write(contentsOf: data)
-        let artifact = try ExportPDFWorker().receive(on: channel, access: nil)
+        let artifact = try ExportPDFWorker().receive(on: channel, access: nil, version: 11)
         XCTAssertEqual(artifact.shrunkPages, pages)
         XCTAssertEqual(artifact.omittedImageCount, 1)
         try channel.output.write(contentsOf: Data([0]))
         try channel.input.seek(toOffset: 0)
-        XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil))
+        XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil, version: 11))
     }
 
     func testHostRejectsWrongProductTruncatedBodyAndInvalidHTML() throws {
@@ -63,10 +108,100 @@ final class ExportPDFTransportTests: XCTestCase {
         invalidHTML[17] = 0xFF
         XCTAssertFalse(ExportRendererOutput.html.accepts(invalidHTML))
         let channel = try fileChannel()
-        try channel.send(ExportPDFMessage.ready(bytes: html.count, omissions: 0,
+        try channel.send(ExportPDFMessage.ready(version: 11, bytes: html.count, omissions: 0,
                                                 shrunkPages: [.init(pageNumber: 1, scale: 0.5)], timing: nil))
         try channel.output.write(contentsOf: html)
-        XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil, format: .html))
+        XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil, version: 11, format: .html))
+    }
+
+    func testHTMLValidationHandlesMultibyteCharactersAndMalformedEncodings() {
+        // Split a four-byte scalar across the transport's 64 KiB read boundary.
+        let header = Data("<!DOCTYPE html>\n<html>".utf8)
+        let head = header + Data(repeating: 65, count: 64 * 1024 - header.count - 2)
+        let tail = Data("</html>\n".utf8)
+        let valid = head + Data("📝中文é".utf8) + tail
+        XCTAssertTrue(ExportRendererOutput.html.accepts(valid))
+        XCTAssertTrue(valid.withUnsafeBytes(ExportRendererOutput.validateUTF8Scalars))
+        for invalid: [UInt8] in [[0x80], [0xC0, 0xAF], [0xED, 0xA0, 0x80], [0xF4, 0x90, 0x80, 0x80],
+                                 [0xE2, 0x82], [0xF0, 0x9F, 0x93, 0x41]]
+        {
+            let malformed = head + Data(invalid) + tail
+            XCTAssertFalse(ExportRendererOutput.html.accepts(malformed))
+            XCTAssertFalse(malformed.withUnsafeBytes(ExportRendererOutput.validateUTF8Scalars))
+        }
+    }
+
+    func testEmptyArtifactUsesTheRequestedProduct() throws {
+        for format in [ExportRendererOutput.html, .pdf] {
+            let channel = try fileChannel()
+            try channel.send(ExportPDFMessage.ready(version: 11, bytes: 0, omissions: 0, shrunkPages: [], timing: nil))
+            let expected: ExportHTMLStopReason = format == .pdf
+                ? .captureFailed(.emptyDocument) : .renderFailed(reason: "empty-html")
+            XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil, version: 11, format: format)) {
+                XCTAssertEqual($0 as? ExportHTMLStopReason, expected)
+            }
+        }
+    }
+
+    func testEarlyExitAndSignalAreReportedEvenWhenTheOutputPipeClosesFirst() throws {
+        let request = ExportPDFRequest(
+            output: .html, text: "# Exit", version: 11, fileKind: .markdown, fileURL: nil,
+            assets: PreviewController.exportAssetContext(fileURL: nil, workspaceRootURL: nil),
+            theme: "light", lineBreaks: .standard
+        )
+        for (script, reason) in [
+            ("exec 1>&-; /bin/sleep 0.05; exit 23", "renderer-exited(status=23)"),
+            ("kill -KILL $$", "renderer-exited(signal=9)"),
+        ] {
+            let renderer = Process()
+            renderer.executableURL = URL(fileURLWithPath: "/bin/sh")
+            renderer.arguments = ["-c", script]
+            let worker = ExportPDFWorker()
+            XCTAssertThrowsError(try worker.run(request, with: renderer)) {
+                XCTAssertEqual($0 as? ExportHTMLStopReason, .renderFailed(reason: reason))
+            }
+            XCTAssertFalse(worker.isRunning)
+        }
+    }
+
+    func testSuccessfulExitWithoutACompleteReplyIsStillCorrupt() throws {
+        let request = ExportPDFRequest(
+            output: .pdf, text: "# Incomplete", version: 11, fileKind: .markdown, fileURL: nil,
+            assets: PreviewController.exportAssetContext(fileURL: nil, workspaceRootURL: nil),
+            theme: "light", lineBreaks: .standard
+        )
+        let renderer = Process()
+        renderer.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Read the header and one byte of the small request before closing stdin.
+        // Otherwise the parent can encounter EPIPE before reading the partial frame.
+        renderer.arguments = ["-c", "/bin/dd of=/dev/null bs=1 count=9 && printf abc"]
+        XCTAssertThrowsError(try ExportPDFWorker().run(request, with: renderer)) {
+            XCTAssertEqual(($0 as? CocoaError)?.code, .fileReadCorruptFile)
+        }
+    }
+
+    func testAbnormalExitDiscardsEvenACompleteReply() throws {
+        let request = ExportPDFRequest(
+            output: .html, text: "# Exit", version: 11, fileKind: .markdown, fileURL: nil,
+            assets: PreviewController.exportAssetContext(fileURL: nil, workspaceRootURL: nil),
+            theme: "light", lineBreaks: .standard
+        )
+        let channel = try fileChannel()
+        let html = Data("<!DOCTYPE html>\n<html></html>\n".utf8)
+        try channel.send(ExportPDFMessage.ready(
+            version: request.version, bytes: html.count, omissions: 0, shrunkPages: [], timing: nil
+        ))
+        try channel.output.write(contentsOf: html)
+        let reply = try XCTUnwrap(channel.input.readToEnd()).base64EncodedString()
+        let renderer = Process()
+        renderer.executableURL = URL(fileURLWithPath: "/bin/sh")
+        renderer.arguments = [
+            "-c", "/bin/dd of=/dev/null bs=1 count=9 && printf %s \"$1\" | /usr/bin/base64 -D && exit 17", "fixture",
+            reply,
+        ]
+        XCTAssertThrowsError(try ExportPDFWorker().run(request, with: renderer)) {
+            XCTAssertEqual($0 as? ExportHTMLStopReason, .renderFailed(reason: "renderer-exited(status=17)"))
+        }
     }
 
     func testAssetRefusalsRoundTripWithoutCollapsingSizeOrContainment() throws {
@@ -102,15 +237,43 @@ final class ExportPDFTransportTests: XCTestCase {
         for _ in 0 ..< 8192 {
             _ = try budget.read(url, access: nil)
         }
-        XCTAssertThrowsError(try budget.read(url, access: nil))
+        XCTAssertThrowsError(try budget.read(url, access: nil)) {
+            XCTAssertEqual($0 as? ExportHTMLStopReason, .imageRequestLimit)
+        }
+    }
+
+    @MainActor
+    func testRepeatedImageTransfersCountAgainstTheByteLimit() throws {
+        let support = ExportHTMLCommandAppTests()
+        let fixture = try support.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let file = fixture.root.appendingPathComponent("assets/pixel.png")
+        let access = try XCTUnwrap(PreviewController.exportAssetContext(
+            fileURL: fixture.session.fileURL, workspaceRootURL: fixture.root
+        ).makeExportAccess())
+        let data = try Data(contentsOf: file)
+        var budget = ExportPDFAssetBudget(remainingBytes: data.count)
+        guard case let .image(_, payload) = try budget.read(file, access: access) else {
+            return XCTFail("The last allowed image must succeed")
+        }
+        XCTAssertEqual(payload, data)
+        XCTAssertThrowsError(try budget.read(file, access: access)) {
+            XCTAssertEqual($0 as? ExportHTMLStopReason, .imageTransferLimit)
+        }
     }
 
     private func assertRefused(bytes: Int = 5, omissions: Int = 0, pages: [ExportPDFShrunkPage] = []) throws {
         let channel = try fileChannel()
-        try channel.send(ExportPDFMessage.ready(bytes: bytes, omissions: omissions, shrunkPages: pages, timing: nil))
+        try channel.send(ExportPDFMessage.ready(
+            version: 11,
+            bytes: bytes,
+            omissions: omissions,
+            shrunkPages: pages,
+            timing: nil
+        ))
         let payloadOffset = try channel.output.offset()
         try channel.output.write(contentsOf: Data("%PDF-".utf8))
-        XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil))
+        XCTAssertThrowsError(try ExportPDFWorker().receive(on: channel, access: nil, version: 11))
         XCTAssertEqual(try channel.input.offset(), payloadOffset)
     }
 

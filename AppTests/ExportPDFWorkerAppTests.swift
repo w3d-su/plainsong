@@ -4,9 +4,60 @@ import PDFKit
 @testable import Plainsong
 @testable import PreviewKit
 import XCTest
+import zlib
 
 @MainActor
 final class ExportPDFWorkerAppTests: XCTestCase {
+    func testDiagramExportsAndRepeatedPrintFinishWithEveryLabel() async throws {
+        // Exercise the exact timeout reproducer on demand, and a smaller batch on every run.
+        let count = ProcessInfo.processInfo.environment["PLAINSONG_EXPORT_MERMAID_160"] == "1" ? 160 : 3
+        let source = "# Delayed diagrams\n\n" + (0 ..< count).map { index in
+            "```mermaid\ngraph LR\n  A[Input \(index)] --> B[Render \(index)] --> C[Result \(index)]\n```\n\n"
+        }.joined()
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(name: "Mermaid-\(count).md", text: source)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let state = fixture.appState
+        let html = fixture.exportsDirectory.appendingPathComponent("diagrams.html")
+        let pdf = fixture.exportsDirectory.appendingPathComponent("diagrams.pdf")
+        let recorder = fixture.record(returning: [html, pdf])
+        try await XCTUnwrap(state.exportCurrentDocumentAsHTML()).value
+        try await XCTUnwrap(state.exportCurrentDocumentAsPDF()).value
+        XCTAssertEqual(recorder.results.count, 2)
+        for result in recorder.results {
+            guard case .exported(_, 0, []) = result.result else {
+                return XCTFail("Diagram export did not complete: \(result.result)")
+            }
+        }
+        let markup = try String(contentsOf: html, encoding: .utf8)
+        XCTAssertEqual(markup.components(separatedBy: "<svg").count - 1, count)
+        XCTAssertFalse(markup.contains("class=\"mermaid-rendered mermaid-pending\""))
+        let expected = (0 ..< count).map { String($0) }
+        for label in ["Input", "Render", "Result"] {
+            let pattern = try Regex(label + #"\s+(\d+)<"#)
+            XCTAssertEqual(markup.matches(of: pattern).compactMap { $0[1].substring.map(String.init) }, expected)
+        }
+        let document = try XCTUnwrap(PDFDocument(url: pdf))
+        try assertDiagramLabels(in: document, expected: expected)
+        var printed: PDFDocument?
+        state.exportHTMLOperations.printDocumentObserver = { printed = $0 }
+        state.exportHTMLOperations.printOperationRunner = { _, _ in false }
+        for _ in 0 ..< 2 {
+            printed = nil
+            try await XCTUnwrap(state.printCurrentDocument()).value
+            XCTAssertEqual(recorder.results.last?.result, .stopped(.cancelled))
+            try assertDiagramLabels(in: XCTUnwrap(printed), expected: expected)
+        }
+        XCTAssertEqual(fixture.session.text, source)
+    }
+
+    private func assertDiagramLabels(in document: PDFDocument, expected: [String]) throws {
+        let text = try XCTUnwrap(document.string)
+        for label in ["Input", "Render", "Result"] {
+            let pattern = try Regex(label + #"\s*(\d+)"#)
+            XCTAssertEqual(text.matches(of: pattern).compactMap { $0[1].substring.map(String.init) }, expected)
+        }
+    }
+
     func testCommandCapturesTheExactRevisionWithLocalImagesAndNoHostWebView() async throws {
         let source = "# Worker heading\n\n![local](assets/pixel.png)\n\n![missing](assets/absent.png)\n"
         let fixture = try ExportHTMLCommandAppTests().makeFixture(text: source)
@@ -30,6 +81,60 @@ final class ExportPDFWorkerAppTests: XCTestCase {
         let document = try XCTUnwrap(PDFDocument(url: destination))
         XCTAssertTrue(try XCTUnwrap(document.string).contains("Worker heading"))
         XCTAssertEqual(fixture.session.text, source)
+    }
+
+    func testLargeImageSetUsesOneTransferPerFileAndStillEnforcesBothBudgets() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAINSONG_EXPORT_IMAGE_BUDGET"] == "1")
+        // Distinct paths totaling 136 MiB must fit the 256 MiB transfer budget.
+        // Only the first four images fit the separate 32 MiB embed limit.
+        try await exerciseImageBudget(count: 17)
+        try await exerciseImageBudget(count: 33)
+    }
+
+    private func exerciseImageBudget(count: Int) async throws {
+        let names = (1 ... count).map { "assets/picture-\($0).png" }
+        let source = names.map { "![Picture](\($0))\n\n" }.joined()
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(text: source)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let png = try eightMiBImage(in: fixture.root)
+        for name in names {
+            try png.write(to: fixture.root.appendingPathComponent(name))
+        }
+        let html = fixture.exportsDirectory.appendingPathComponent("images.html")
+        let pdf = fixture.exportsDirectory.appendingPathComponent("images.pdf")
+        let recorder = fixture.record(returning: [html, pdf])
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsHTML()).value
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+        XCTAssertEqual(recorder.results.count, 2)
+        for result in recorder.results {
+            if count == 33 {
+                XCTAssertEqual(result.result, .stopped(.imageTransferLimit))
+            } else if case .exported(_, 13, []) = result.result {
+                continue
+            } else {
+                XCTFail("Expected four embedded images, got \(result.result)")
+            }
+        }
+        for file in [html, pdf] {
+            XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), count == 17)
+        }
+    }
+
+    private func eightMiBImage(in root: URL) throws -> Data {
+        let png = try Data(contentsOf: root.appendingPathComponent("assets/pixel.png"))
+        // Add an ancillary chunk before IEND. The raster stays tiny while the
+        // parent and renderer transport an actual eight MiB PNG on each read.
+        let length = 8 * 1024 * 1024 - png.count - 12
+        let chunk = Data("psNg".utf8) + Data(repeating: 0, count: length)
+        let checksum = chunk.withUnsafeBytes {
+            UInt32(crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count)))
+        }
+        var padded = Data(png.dropLast(12))
+        withUnsafeBytes(of: UInt32(length).bigEndian) { padded.append(contentsOf: $0) }
+        padded.append(chunk)
+        withUnsafeBytes(of: checksum.bigEndian) { padded.append(contentsOf: $0) }
+        padded.append(png.suffix(12))
+        return padded
     }
 
     func testFollowingHTMLUsesANewWorkerAndMatchesTheInProcessReference() async throws {
@@ -132,6 +237,39 @@ final class ExportPDFWorkerAppTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), original)
     }
 
+    func testCancellingWhileCoordinationIsPendingPreservesTheDestination() async throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let destination = fixture.exportsDirectory.appendingPathComponent("preserved.pdf")
+        let original = Data("Previous PDF".utf8)
+        try original.write(to: destination)
+        let recorder = fixture.record(returning: [destination])
+        let (hold, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let registry = fixture.appState.exportHTMLOperations
+        registry.coordinationOverrideForTesting = ExportCoordinationPreparation {
+            var iterator = hold.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        var ready = false
+        registry.didPrepareArtifact = { ready = true }
+        let task = try XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF())
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !ready, recorder.results.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertTrue(ready)
+        task.cancel()
+        let stop = ContinuousClock.now + .seconds(1)
+        while recorder.results.isEmpty, ContinuousClock.now < stop {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertEqual(recorder.results.map(\.result), [.stopped(.cancelled)])
+        XCTAssertEqual(try Data(contentsOf: destination), original)
+        release.finish()
+        await task.value
+    }
+
     func testNestedDocumentUsesItsOwnBaseDirectoryAndRejectsAnEscapingLink() async throws {
         let source = "# Nested\n\n![inside](pixel.png)\n\n![escape](outside.png)\n"
         let fixture = try ExportHTMLCommandAppTests().makeFixture(name: "assets/article.md", text: source)
@@ -174,14 +312,14 @@ final class ExportPDFWorkerAppTests: XCTestCase {
         XCTAssertThrowsError(try channel.receive(ExportPDFMessage.self))
     }
 
-    func testDeadlineStopsTheProcessAndReportsTimeout() async throws {
+    func testDeadlineStopsTheProcessAndReportsTheOverallLimit() async throws {
         let worker = ExportPDFWorker(timeout: .milliseconds(1))
         let request = DocumentTextChange(text: "# Deadline", version: 1, fileKind: .markdown, fileURL: nil)
         do {
             _ = try await worker.capture(request, workspaceRootURL: nil, theme: "light", lineBreaks: .standard)
             XCTFail("The deadline expired before WebKit could produce an artifact")
         } catch {
-            XCTAssertEqual(error as? ExportHTMLStopReason, .renderFailed(reason: "timeout"))
+            XCTAssertEqual(error as? ExportHTMLStopReason, .renderFailed(reason: "renderer-deadline"))
         }
         XCTAssertFalse(worker.isRunning)
     }
@@ -217,7 +355,7 @@ final class ExportPDFWorkerAppTests: XCTestCase {
             _ = try await worker.capture(request, workspaceRootURL: nil, theme: "light", lineBreaks: .standard)
             XCTFail("A stalled renderer returned an artifact")
         } catch {
-            XCTAssertEqual(error as? ExportHTMLStopReason, .renderFailed(reason: "timeout"))
+            XCTAssertEqual(error as? ExportHTMLStopReason, .renderFailed(reason: "renderer-deadline"))
         }
         XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .milliseconds(500))
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))

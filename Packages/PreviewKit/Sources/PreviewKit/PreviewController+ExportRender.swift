@@ -6,7 +6,9 @@ public enum PreviewExportRenderResult: Equatable, Sendable {
     /// The exact submitted render posted `renderComplete`. This is necessary but not
     /// sufficient: an MDX error also posts it while keeping stale DOM, so the caller must
     /// still pass `renderID` to `exportHTML(matchingRenderID:)`, which applies the D2 barrier.
-    case completed(renderID: Int)
+    /// Both identifiers come from the bridge, even if the live preview watchdog
+    /// already released the dispatch slot and its optional timing sample.
+    case completed(renderID: Int, version: Int)
     /// The wait ended without that exact `renderComplete`. `renderID` is `-1` when nothing
     /// was submitted.
     case failed(reason: String, renderID: Int)
@@ -23,25 +25,14 @@ extension PreviewController {
     /// exactly once as `.failed`. The owner still invalidates the controller when the
     /// operation ends.
     public func renderForExport(_ change: DocumentTextChange) async -> PreviewExportRenderResult {
-        guard !Task.isCancelled else {
-            return .failed(reason: "cancelled", renderID: -1)
-        }
-        guard !isInvalidated else {
-            return .failed(reason: "invalidated", renderID: -1)
-        }
-        // A dead renderer that is not coming back cannot post `renderComplete`.
-        guard !webContentProcessTerminated || recoversFromWebContentTermination else {
-            return .failed(reason: "web-content-process-terminated", renderID: -1)
-        }
-        // Submitting fails any older pending export render as superseded.
-        return await awaitExportRender(submitRender(change))
+        await renderForExport(change, assetAccess: nil, assetContext: nil)
     }
 
     /// iOS D1: the same wait, under the scene's grant authority instead of a Mac root.
     ///
     /// `assetAccess` is the directory grant the live preview uses
-    /// (`IOSWorkspaceAccessService.previewContext(for:)`), so the installed reader serves
-    /// `asset://` loads and HTML export embeds through that reader. A nil context (a
+    /// (`IOSWorkspaceAccessService.previewContext(for:)`). Export discovery reads each
+    /// local image through that grant before installing the finalized DOM. A nil grant (a
     /// single-file grant) never promotes the file's parent: local images become placeholders,
     /// as in the live preview.
     public func renderForExport(
@@ -64,7 +55,7 @@ extension PreviewController {
     private func renderForExport(
         _ change: DocumentTextChange,
         assetAccess: PreviewAssetAccessContext?,
-        assetContext: PreviewAssetContext
+        assetContext: PreviewAssetContext?
     ) async -> PreviewExportRenderResult {
         guard !Task.isCancelled else {
             return .failed(reason: "cancelled", renderID: -1)
@@ -76,31 +67,37 @@ extension PreviewController {
         guard !webContentProcessTerminated || recoversFromWebContentTermination else {
             return .failed(reason: "web-content-process-terminated", renderID: -1)
         }
-        let installation = assetSchemeHandler.updateAuthority(assetAccess)
+        let installation = assetSchemeHandler.updateAuthority(assetAccess, forExport: true)
         exportAssetAccess = assetAccess
-        let renderID = prepareRender(
+        guard let request = prepareRender(
             change,
             session: nil,
             identity: nil,
-            assetContext: assetContext,
-            assetRootID: installation.token
-        )
-        return await awaitExportRender(renderID)
+            assetContext: assetContext ?? cachedAssetContext(fileURL: change.fileURL),
+            assetRootID: installation.token,
+            isExport: true
+        ) else { return .failed(reason: "invalidated", renderID: -1) }
+        return await awaitExportRender(request)
     }
 
-    private func awaitExportRender(_ renderID: Int) async -> PreviewExportRenderResult {
-        await withTaskCancellationHandler {
+    private func awaitExportRender(_ request: PreviewRenderRequest) async -> PreviewExportRenderResult {
+        let renderID = request.renderID
+        return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else {
                     continuation.resume(returning: .failed(reason: "cancelled", renderID: renderID))
                     return
                 }
-                pendingExportRender = PendingExportRender(renderID: renderID, continuation: continuation)
-                let timeout = exportTimeoutNanoseconds
+                let deadline = ContinuousClock.now + .nanoseconds(Int64(clamping: exportTimeoutNanoseconds))
+                pendingExportRender = PendingExportRender(
+                    renderID: renderID, version: request.change.version, deadline: deadline, continuation: continuation
+                )
                 pendingExportRender?.timeoutTask = Task { [weak self] in
-                    do { try await Task.sleep(nanoseconds: timeout) } catch { return }
+                    do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
                     self?.failPendingExportRender(reason: "timeout", matchingRenderID: renderID)
                 }
+                // Install the waiter and its deadline before even a synchronous delivery failure.
+                enqueueRender(request)
             }
         } onCancel: { [weak self] in
             Task { @MainActor [weak self] in
@@ -109,10 +106,21 @@ extension PreviewController {
         }
     }
 
-    /// Resolves the pending export render only for its exact render ID.
-    func completePendingExportRender(_ renderID: Int) {
-        guard pendingExportRender?.renderID == renderID else { return }
-        finishPendingExportRender(.completed(renderID: renderID))
+    /// A stale render ID cannot settle the current wait. A matching ID with the wrong
+    /// revision cannot authorize exporting the DOM, even when the timing sample is absent.
+    func completePendingExportRender(_ payload: RenderCompletePayload) {
+        guard let pending = pendingExportRender, pending.renderID == payload.renderID else { return }
+        // Both callbacks run on the main actor. The timer can be queued behind
+        // a late renderComplete, so enforce the same deadline in both places.
+        guard ContinuousClock.now < pending.deadline else {
+            failPendingExportRender(reason: "timeout")
+            return
+        }
+        guard pending.version == payload.version else {
+            failPendingExportRender(reason: "stale-or-missing-render")
+            return
+        }
+        finishPendingExportRender(.completed(renderID: payload.renderID, version: payload.version))
     }
 
     func failPendingExportRender(reason: String, matchingRenderID: Int? = nil) {
@@ -139,6 +147,8 @@ extension PreviewController {
 
 struct PendingExportRender {
     let renderID: Int
+    let version: Int
+    let deadline: ContinuousClock.Instant
     let continuation: CheckedContinuation<PreviewExportRenderResult, Never>
     var timeoutTask: Task<Void, Never>?
 }

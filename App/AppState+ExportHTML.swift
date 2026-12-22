@@ -245,7 +245,7 @@ extension AppState {
         }
         let renderID: Int
         switch render {
-        case let .completed(completedRenderID):
+        case let .completed(completedRenderID, _):
             renderID = completedRenderID
         case let .failed(reason, _):
             return .failure(.renderFailed(reason: reason))

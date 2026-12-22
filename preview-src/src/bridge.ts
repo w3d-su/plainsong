@@ -1,6 +1,6 @@
 import type { PreviewLineBreaks } from "./line-breaks";
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 export const MESSAGE_NAMES = [
   "ready",
@@ -26,7 +26,7 @@ export interface RenderPayload {
   // Globally monotonic render-request id (stale-drop key); ordered across
   // document switches. `version` resets per document and must not drive dropping.
   renderID: number;
-  // Document version, used only for checkbox writeback round-tripping.
+  // Document version confirmed by checkbox writeback and export completion.
   version: number;
   fileKind: PreviewFileKind;
   text: string;
@@ -36,6 +36,8 @@ export interface RenderPayload {
   allowRemoteImages: boolean;
   // v9: how a single line ending inside a paragraph shows (`line-breaks.ts`).
   lineBreaks: PreviewLineBreaks;
+  // v10: only the dedicated export waits for all diagrams before publishing them.
+  isExport: boolean;
 }
 
 export interface RenderCompletePayload {
@@ -123,7 +125,7 @@ export type BridgeMessage =
 declare global {
   interface Window {
     PlainsongBridge: {
-      receive(message: BridgeMessage): void;
+      receive(message: BridgeMessage): void | Promise<void>;
     };
     PlainsongPreview: {
       PROTOCOL_VERSION: number;

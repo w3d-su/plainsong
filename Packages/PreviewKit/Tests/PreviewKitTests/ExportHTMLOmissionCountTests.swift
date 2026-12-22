@@ -55,7 +55,7 @@ final class ExportHTMLOmissionCountTests: XCTestCase {
             fileKind: .mdx,
             fileURL: directory.appendingPathComponent("post.mdx")
         ))
-        guard case let .completed(renderID) = render else {
+        guard case let .completed(renderID, _) = render else {
             return XCTFail("Expected a completed render, got \(render)")
         }
         let result = await controller.exportHTML(matchingRenderID: renderID)
