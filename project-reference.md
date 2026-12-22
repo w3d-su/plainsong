@@ -638,6 +638,8 @@ names, and `completionWorkspace` republishes only when its value changes literal
   Rename, Move and an identical Reload release the writer but keep the text and its
   history. In Source, the next Undo, Redo, paste, drop, Services or word-case edit
   takes the writer back before it changes the text, as typing does.
+  Paste, text drops, Services and yank first catch up with App's revision. If the source
+  has changed, the whole command is refused at every caret, never applied to some of them.
   A rejected publication revokes Preview's target even when the text already
   matches. Keep Mine with unchanged source preserves prior Undo and Redo. So do
   refused typing, paste, text drops, Services, composition commits and Replace

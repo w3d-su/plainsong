@@ -15,22 +15,31 @@ final class EditorInputUndo {
     private var state = State.idle
 
     func perform(_ input: () -> Void) {
-        // One key event can call insertText more than once. Resume registration
-        // as soon as the refused insertion returns, before the next one begins.
+        // One key event can run several commands. Resume registration as soon as
+        // the refused one returns, before the next one begins.
+        resumeRegistration()
         let previous = state
         state = .handling
         defer {
-            if case let .suspended(manager) = state { manager.enableUndoRegistration() }
+            resumeRegistration()
             state = previous
         }
         input()
+    }
+
+    /// STTextView is done with a refused edit once another begins. Leaving that next
+    /// edit unregistered would shift every earlier undo range if App accepts it.
+    func resumeRegistration() {
+        guard case let .suspended(manager) = state else { return }
+        manager.enableUndoRegistration()
+        state = .handling
     }
 
     func suppressRejectedInput(in view: STTextView) -> Bool {
         guard let manager = view.undoManager, !manager.isUndoing, !manager.isRedoing else { return false }
         switch state {
         case .idle: return false
-        case .suspended: return true // One insertion can be refused at several carets.
+        case .suspended: return true
         case .handling: break
         }
         view.breakUndoCoalescing()

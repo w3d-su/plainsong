@@ -9,6 +9,9 @@ extension MarkdownTextViewCoordinator {
             guard let self, let textView else { return false }
             return handlePaste(in: textView, pasteboard: pasteboard)
         }
+        textView.directEditPreflight = { [weak self] textView in
+            self?.preflightDirectEdit(in: textView) ?? true
+        }
 
         if imageAssetInserter == nil {
             textView.imageFileDropHandler = nil
@@ -22,6 +25,7 @@ extension MarkdownTextViewCoordinator {
 
     func detachPasteAndDragHandlers(from textView: MarkdownSTTextView) {
         textView.pasteHandler = nil
+        textView.directEditPreflight = nil
         textView.imageFileDropHandler = nil
     }
 

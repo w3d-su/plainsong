@@ -8,6 +8,8 @@ final class MarkdownSTTextView: STTextView {
     let inputUndo = EditorInputUndo()
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
+    /// Returns false when the view was out of date or App refused the writer.
+    var directEditPreflight: ((MarkdownSTTextView) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
     private var markedTextReplacementRange: NSRange?
@@ -391,8 +393,20 @@ final class MarkdownSTTextView: STTextView {
     /// Paste, text drops and Services arrive here. A refusal keeps the earlier history.
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         var didRead = false
-        inputUndo.perform { didRead = super.readSelection(from: pboard, type: type) }
+        performDirectEdit { didRead = super.readSelection(from: pboard, type: type) }
         return didRead
+    }
+
+    override func yank(_ sender: Any?) {
+        performDirectEdit { super.yank(sender) }
+    }
+
+    /// These commands read every caret, then replace one range at a time without calling
+    /// shouldChangeText. Catch up with App first, or the later ranges would be written
+    /// at their old offsets in the source that the first refusal installed.
+    private func performDirectEdit(_ edit: () -> Void) {
+        guard directEditPreflight?(self) != false else { return }
+        inputUndo.perform(edit)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

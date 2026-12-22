@@ -56,6 +56,13 @@ extension MarkdownTextViewCoordinator {
         return requestWriterActivation(in: textView)
     }
 
+    /// Paste, text drops, Services and yank ask here before they read the carets, as
+    /// typing does in shouldChangeText. A composition publishes from its retained base.
+    func preflightDirectEdit(in textView: STTextView) -> Bool {
+        guard !isUpdating, !textView.hasMarkedText() else { return true }
+        return preflightTextMutation(in: textView)
+    }
+
     /// Undo, Redo, Paste, drops, Services and word-case commands replace text without
     /// calling shouldChangeText. Rename, Move and an identical Reload release the writer
     /// and keep the text, so ask here or that first edit is refused.

@@ -9,6 +9,7 @@ extension MarkdownTextViewCoordinator {
         }
 
         if let textView = notification.object as? STTextView {
+            (textView as? MarkdownSTTextView)?.inputUndo.resumeRegistration()
             acquireWriterForDirectEdit(in: textView)
         }
         isChangingNativeText = true
