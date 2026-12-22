@@ -24,7 +24,8 @@ in `docs/export-gates.md` when the owner actually runs a case.
   refusal, and any `.TemporaryItems` reported as indeterminate. exFAT/FAT32/HFS+ should
   refuse early as `unsupportedVolumeSemantics`.
   Recorded 2026-11-28 with APFS and exFAT disk images (`docs/export-gates.md` E6). It
-  stays open: an export to a volume's root never succeeds, and that is an owner decision.
+  stays open: the owner decided on 2026-11-29 to refuse a volume root (#318), and no
+  real-panel run has recorded that refusal yet.
 - [x] Modes: new file is `0644` with default umask; overwrite `0640` and `0755` while
   retaining their mode; a `0200` file refuses as `destinationUnreadable`.
   Passed 2026-11-28 in the real-panel smoke (`docs/export-gates.md` E6).
