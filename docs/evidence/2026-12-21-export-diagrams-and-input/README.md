@@ -4,10 +4,11 @@ See the [Release report](../../perf/2026-12-21-export-diagrams-and-input.md) for
 
 ## What is missing
 
-Archiving stopped partway through the third comparison. As of December 22, 2026:
+Archiving stopped partway through the third comparison. As of December 23, 2026:
 
 - `comparison3/` and `typing/release3-*` are not in the repository. The instructions and links below that name them cannot be followed yet.
-- The two saved E9 receipts in `typing/` predate the check of positions 1–3 after a cancellation. The current workload has no Release E9 receipt.
+- The launch records of the report's experiments on the render location, the first destination lookup, the lifetime of the renderer's page and a 260 ms exit delay are not in the repository. Neither are `completion-first`, `early`, `draw` and `core-pairs.py`, which the report places in the diagnostic archive. `diagnostics/lifetime.json.gz` holds a different experiment with 16 launches.
+- The two saved E9 receipts in `typing/` predate the check of positions 1–3 after a cancellation. The [December 22 evidence](../2026-12-22-export-typing-host-role/) has two Release receipts of the current workload.
 - `check.py` therefore stops at `Changed workload` in its `typing` step. The tables before that step, `publication` and `runtime` still replay.
 
 ## Audit the saved measurements

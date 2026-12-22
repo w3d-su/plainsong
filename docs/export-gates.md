@@ -1742,6 +1742,13 @@ carries new content.
   also includes the first local write and all active deadlines. Keep
   the three positions after a cancelling edit and compare all 32 fixed
   short PDF deadlines, including input after either operation finishes.
+  A [comparison in two host roles](perf/2026-12-22-export-typing-host-role.md)
+  passed its three checks, two of which allow up to 1 ms over `main`, with the
+  test host held in the scheduling role of the app in front. With the host left
+  alone, typing 160–600 ms after a short PDF export is still slower than on
+  `main`. In either role a Return key can wait while the renderer exits, which
+  is new in #396. The Release typing run passed G0–G2 for `64243444` merged
+  with `main` at `a102dcd3`, but its checks see neither of these two costs.
   The workload decision, evidence against a typing regression and physical
   typing acceptance remain open.
 - [x] Existing preview protocol, asset containment, MDX sanitizer, theme, render,
