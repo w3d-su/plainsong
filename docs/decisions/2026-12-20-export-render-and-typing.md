@@ -27,6 +27,11 @@ an abnormal exit code or signal in the system log. Retaining WebKit
 stderr could disclose document paths. A successful exit still requires
 a complete frame and the expected product.
 
+The worker claims its single exit request under the state lock and makes the
+request after releasing it. The request is caller-supplied code, and the main
+thread reads the same state. The 500 ms escalation is armed first, so a
+request that never returns cannot disarm it.
+
 Keep the transport ceilings of 8,192 requests and 256 MiB of replies,
 including repeated reads. Exceeding either stops the transfer with a
 limit-specific resource notice. Replying with a placeholder after the

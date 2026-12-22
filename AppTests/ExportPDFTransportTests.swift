@@ -1,5 +1,6 @@
 import Foundation
 import MarkdownCore
+import os
 @testable import Plainsong
 import PreviewKit
 import XCTest
@@ -162,6 +163,40 @@ final class ExportPDFTransportTests: XCTestCase {
             }
             XCTAssertFalse(worker.isRunning)
         }
+    }
+
+    func testExitRequestDoesNotHoldTheLockThatReadersNeed() throws {
+        final class Probe: Sendable {
+            let worker = OSAllocatedUnfairLock<ExportPDFWorker?>(initialState: nil)
+            let answered = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        }
+        let probe = Probe()
+        let worker = ExportPDFWorker(timeout: .milliseconds(20)) { process in
+            // Read from another thread: the lock is not recursive, so holding it here would trap.
+            let reply = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                _ = probe.worker.withLock { $0 }?.isRunning
+                reply.signal()
+            }
+            let result = reply.wait(timeout: .now() + .seconds(1)) == .success
+            probe.answered.withLock { $0 = result }
+            process.terminate()
+        }
+        probe.worker.withLock { $0 = worker }
+        defer { probe.worker.withLock { $0 = nil } }
+        let request = ExportPDFRequest(
+            output: .html, text: "# Stop", version: 11, fileKind: .markdown, fileURL: nil,
+            assets: PreviewController.exportAssetContext(fileURL: nil, workspaceRootURL: nil),
+            theme: "light", lineBreaks: .standard
+        )
+        let renderer = Process()
+        renderer.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        renderer.arguments = ["30"]
+        XCTAssertThrowsError(try worker.run(request, with: renderer)) {
+            XCTAssertEqual($0 as? ExportHTMLStopReason, .renderFailed(reason: "renderer-deadline"))
+        }
+        XCTAssertEqual(probe.answered.withLock { $0 }, true)
+        XCTAssertFalse(worker.isRunning)
     }
 
     func testSuccessfulExitWithoutACompleteReplyIsStillCorrupt() throws {

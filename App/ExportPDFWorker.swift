@@ -77,17 +77,19 @@ final class ExportPDFWorker: Sendable {
     }
 
     private func terminate() {
-        let sent = state.withLock { state in
-            guard !state.terminating, let process = state.process, process.isRunning else { return false }
+        // Claim the single exit request under the lock, but make it after releasing the
+        // lock: `requestExit` is arbitrary code, and the main thread reads this state.
+        let claimed = state.withLock { state -> Process? in
+            guard !state.terminating, let process = state.process, process.isRunning else { return nil }
             state.terminating = true
-            requestExit(process)
-            return true
+            return process
         }
-        if sent {
-            Self.deadlines.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
-                self?.forceExit()
-            }
+        guard let claimed else { return }
+        // Arm the escalation first, so a request that never returns cannot disarm it.
+        Self.deadlines.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
+            self?.forceExit()
         }
+        requestExit(claimed)
     }
 
     private func forceExit() {
