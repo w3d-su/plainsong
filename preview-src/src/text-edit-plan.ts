@@ -12,7 +12,6 @@ import {
   islands,
   ownTree,
   parseScope,
-  positionBase,
   signature,
 } from "./text-edit-source";
 
@@ -78,7 +77,6 @@ export function modelForBlock(scope: EditScope, key: BlockKey, ownText: string):
 export function modelIn(scope: EditScope, tree: SourceNode, key: BlockKey, ownText: string): BlockTextModel | undefined {
   const block = findSourceBlock(tree, key, scope.line);
   if (!block) return undefined;
-  const base = positionBase(scope.source);
   const numbers = new Map<SourceNode, number>();
   const runs: TextRun[] = [];
   const breaks: number[] = [];
@@ -90,7 +88,7 @@ export function modelIn(scope: EditScope, tree: SourceNode, key: BlockKey, ownTe
     const value = (node.value ?? "").replace(/\r\n?/g, "\n");
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
-    const aligned = from === undefined || to === undefined ? undefined : alignRun(value, scope.source, from + base, to + base);
+    const aligned = from === undefined || to === undefined ? undefined : alignRun(value, scope.source, from, to);
     const formatting = formattingKey(ancestors, scope.source, numbers);
     // With `preserve` the page shows each line ending in a text node as a `<br>`
     // (`remarkLineBreaks`), which is not own text: each line of the value is a run of its

@@ -392,3 +392,50 @@ describe("preview text edit session at its edges", () => {
     expect(fourth.textContent).toBe("foo\u{a0}\nbar & baz");
   });
 });
+
+// A composition is read a moment after it ended. A render the page's edits did not make, or
+// one that cannot be shown, ends the session first, and the input is sent all the same:
+// Swift's version check decides whether it still applies.
+describe("a composition that has just ended when the session has to end", () => {
+  /** Composes `臺` at the end of the first paragraph, and does not wait for it to be read. */
+  function composeAtEnd(): void {
+    const paragraph = block("p");
+    press(paragraph);
+    const text = paragraph.firstChild as Text;
+    caret(text, text.length);
+    compose(paragraph, () => {
+      text.appendData("臺");
+      caret(text, text.length);
+    });
+    expect(edits()).toEqual([]);
+  }
+
+  const sent = { renderID: 1, version: 1, sequence: 1, offset: 5, length: 0, replacement: "臺" };
+
+  it("is sent before a render of the same version, as a changed setting makes", async () => {
+    await render(1, "Hello\n");
+    composeAtEnd();
+    await render(2, "Hello\n", { version: 1, theme: "dark" });
+    expect(edits()).toEqual([expect.objectContaining(sent)]);
+    // Swift applies it, and its render shows it.
+    await render(3, "Hello臺\n", { textEdit: { renderID: 1, sequence: 1 } });
+    expect(block("p").textContent).toBe("Hello臺");
+  });
+
+  it("is sent before a render that cannot be shown ends the chain", async () => {
+    await render(1, "Hello\n", { fileKind: "mdx" });
+    composeAtEnd();
+    await render(2, "Hello\n\n<Broken\n", { fileKind: "mdx" });
+    expect(edits()).toEqual([expect.objectContaining(sent)]);
+  });
+
+  it("is sent once, and leaves another version's text as rendered", async () => {
+    await render(1, "Hello\n");
+    composeAtEnd();
+    await render(2, "Changed\n");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(edits()).toEqual([expect.objectContaining(sent)]);
+    expect(block("p").textContent).toBe("Changed");
+    expect(document.querySelector("[contenteditable]")).toBeNull();
+  });
+});

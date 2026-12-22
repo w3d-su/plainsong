@@ -337,4 +337,57 @@ extension PreviewTextEditTests {
         fixture.send(reset, sequence: 1, offset: 5, replacement: "!")
         XCTAssertEqual(fixture.session.text, "Hello!")
     }
+
+    /// The document changed before the first edit arrived, the App refused it, or it never
+    /// arrived: in each case the edits queued after it find the chain refused.
+    func testAChainRefusedAtItsFirstEditRendersTheDocumentAgainOnce() throws {
+        for (name, sequences) in [("changed", 1 ... 5), ("refused by the App", 1 ... 5), ("missing", 2 ... 5)] {
+            let fixture = Fixture(testCase: self, text: "Hello")
+            let base = try fixture.showDocument()
+            if name == "changed" {
+                fixture.session.replaceText("Changed")
+            }
+            fixture.appRefuses = name == "refused by the App"
+            let text = fixture.session.text
+            for sequence in sequences {
+                fixture.send(base, sequence: sequence, offset: sequence - 1, replacement: "x")
+            }
+            XCTAssertEqual(fixture.session.text, text, name)
+            let resync = try fixture.completeNewestRender()
+            XCTAssertEqual(resync.renderID, base.renderID + 1, "\(name): rendered again once")
+            XCTAssertNil(resync.textEdit, name)
+
+            // The preview's next chain, from that render, is a new one.
+            fixture.appRefuses = false
+            fixture.send(resync, sequence: 1, offset: 0, replacement: "x")
+            XCTAssertEqual(fixture.session.text, "x" + text, name)
+        }
+    }
+
+    func testAChainRefusedAtItsFirstEditAfterAnAppliedChainRendersTheDocumentAgainOnce() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        try fixture.send(fixture.showDocument(), sequence: 1, offset: 5, replacement: "!")
+        fixture.session.replaceText("Changed")
+        let shown = try fixture.render()
+        fixture.session.replaceText("Changed again")
+        for sequence in 1 ... 5 {
+            fixture.send(shown, sequence: sequence, offset: sequence - 1, replacement: "x")
+        }
+        XCTAssertEqual(fixture.session.text, "Changed again")
+        XCTAssertEqual(try fixture.completeNewestRender().renderID, shown.renderID + 1)
+    }
+
+    /// Input finished just before a render the preview's edits did not make is sent as an
+    /// edit of the render before it. It applies when only a setting changed.
+    func testAFirstEditFromTheRenderBeforeASettingChangedIsApplied() throws {
+        let fixture = Fixture(testCase: self, text: "Hello")
+        let base = try fixture.showDocument()
+        fixture.controller.setLineBreaks(.preserve)
+        let changed = try fixture.render()
+        XCTAssertGreaterThan(changed.renderID, base.renderID)
+        XCTAssertEqual(changed.version, base.version)
+        XCTAssertNil(changed.textEdit)
+        fixture.send(base, sequence: 1, offset: 5, replacement: "臺")
+        XCTAssertEqual(fixture.session.text, "Hello臺")
+    }
 }

@@ -1,16 +1,23 @@
 # Preview Text Editing — Design Gate
 
-> **Status: SPIKES RUN; PRODUCTION SEQUENCE APPROVED TO START (2026-12-06).** The owner asked
-> on 2026-12-06 for text in the preview pane to be editable, chose text-only editing, and
-> chose spikes before implementation
-> (`docs/decisions/2026-12-06-preview-text-editing-spikes.md`). After the spikes the owner
-> answered §7 the same day and asked for the production sequence of §6 to start
-> (`docs/decisions/2026-12-06-preview-text-editing-click-undo-experimental.md`,
+> **Status: IMPLEMENTED, OFF BY DEFAULT BEHIND A DEVELOPMENT SWITCH (2026-12-22).** Steps 1
+> to 5 of §6 are in the tree: the page's side is part of the preview bundle both apps ship,
+> and the Mac app writes its edits through the editor. None of it runs unless the
+> development switch `Plainsong.development.previewTextEditing` is set, which has no
+> Settings control. iOS never turns it on (§1).
+>
+> The setting is not offered to users until every gate in §5 is checked. The records there
+> leave nothing open in PT1 to PT4, PT11 and PT13. PT5, PT6 and PT7 have open items. PT8 has
+> measurements (`docs/perf/2026-12-15-preview-line-sync.md`,
+> `docs/perf/2026-12-16-preview-editing-off.md`), taken on a busy machine and not accepted.
+> PT9, PT10 and PT12 are open.
+>
+> The owner asked on 2026-12-06 for text in the preview pane to be editable, chose text-only
+> editing and spikes before implementation
+> (`docs/decisions/2026-12-06-preview-text-editing-spikes.md`), and after the spikes answered
+> §7 (`docs/decisions/2026-12-06-preview-text-editing-click-undo-experimental.md`,
 > `docs/decisions/2026-12-06-preview-return-follows-typora.md`,
-> `docs/decisions/2026-12-06-preview-backspace-joins-blocks.md`). The setting stays off by
-> default until every gate in §5 is checked. Return and empty blocks (§2.10) were decided
-> after the spikes and have no spike evidence. Nothing in this file's PR ships: the
-> prototypes are not in the preview bundle, and no app code changed.
+> `docs/decisions/2026-12-06-preview-backspace-joins-blocks.md`).
 
 ## 1. Goal and non-goals
 
@@ -165,8 +172,11 @@ node. Input, a press in the block, a new composition or the end of the session
 that comes before that reads it first; input is then placed in the text the read left. A
 composition that changed an island or a nested block is refused, and the block it found is
 put back. A session that ends during a composition drops the marked text: the input method
-has not committed it, and the source does not have it. History input types are cancelled. Drag
-and drop into the block is refused.
+has not committed it, and the source does not have it. A composition that has ended is sent
+even when the render that ends the session is another's: the text is committed, and only
+Swift knows whether the document has changed. When just a setting did, the edit applies;
+otherwise the version check (§2.7) refuses it. History input types are cancelled. Drag and
+drop into the block is refused.
 
 The page shows an accepted change in the text node of the run the source edit changed, so
 that text typed where plain text meets bold text has the formatting the source gives it.
@@ -233,8 +243,9 @@ The version chain is what proves nothing else changed the source.
 
 An accepted edit goes through EditorKit's writer-authorized range write, the path single
 Replace takes (`EditorReplaceExecutor`), with the same refusals: marked text in the editor,
-a failed writer preflight, a rejected publication. A refused edit ends the chain: Swift
-answers with a render that is not one of the session's, and the session ends on it.
+a failed writer preflight, a rejected publication. A refused edit ends the chain, also when
+it is the chain's first: Swift answers with one render that is not one of the session's, the
+session ends on it, and the chain's edits still on their way are dropped without another.
 
 Switching editing off ends the page's chain immediately. Swift resets admission
 to the next render ID and submits the current document once, even if the version
@@ -319,7 +330,8 @@ was. A plan that fails is refused and the key does nothing.
   it, which is the inverse of Return.
 - **A block left without text.** A paragraph goes from the source, with the blank line
   before it, and stays in the page while the caret is in it; its next text writes it
-  back. A heading or a list item keeps its marker in the source (`## `, `- `), as in
+  back. The only paragraph of a document or of a block quote does the same, and the line
+  endings and the `>` around it stay in the source. A heading or a list item keeps its marker in the source (`## `, `- `), as in
   Typora, and Backspace in it then removes the marker too. Where the marker cannot stay
   without text (the box of a task item is text unless something follows it) the item goes
   whole and is written back with its marker.
@@ -365,7 +377,8 @@ shaped as the render of it will be, so the patch that follows finds them in plac
 Not in this version: Backspace after a hard break deletes nothing (a deletion across an
 island is refused, §2.4; ⌘Z undoes a Shift-Return), and a heading or item left empty in the
 source cannot get the caret back once it has left it (a block without text does not start
-a session).
+a session). Nor can a document or a block quote whose only paragraph was deleted: Backspace
+in the empty paragraph takes it from the page and leaves the quote's `>` in the source.
 
 Refused in the first version, so the key does nothing:
 
@@ -875,7 +888,7 @@ app, the window had been in Source mode, so the typing went to the editor.
    PT9, PT10, PT12).
 
 Each PR leaves source-only, source+preview and WYSIWYG behavior unchanged while the switch
-is off.
+is off. Steps 1 to 5 are done; step 6 is not.
 
 ## 7. Owner decisions
 

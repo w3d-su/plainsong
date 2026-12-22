@@ -5,7 +5,7 @@
 
 import type { BlockKey } from "./text-edit-dom";
 import type { BlockTextModel } from "./text-edit-plan";
-import { type SourceNode, isFormatting } from "./text-edit-source";
+import { type SourceNode, isFormatting, sourceStart } from "./text-edit-source";
 
 export const startOf = (node: SourceNode): number => node.position?.start.offset ?? 0;
 export const endOf = (node: SourceNode): number => node.position?.end.offset ?? 0;
@@ -78,9 +78,12 @@ export function keyOf(tree: SourceNode, node: SourceNode, firstLine: number): Bl
   return { tag, line: line + firstLine - 1, ordinal };
 }
 
+/** The start of the line `offset` is on. The first line starts after a U+FEFF that starts the
+ * document: it is no part of the line's prefix. */
 export function lineStartOf(source: string, offset: number): number {
+  const first = sourceStart(source);
   let index = offset;
-  while (index > 0 && source[index - 1] !== "\n" && source[index - 1] !== "\r") index -= 1;
+  while (index > first && source[index - 1] !== "\n" && source[index - 1] !== "\r") index -= 1;
   return index;
 }
 
@@ -99,7 +102,7 @@ export function beforeBlanks(source: string, offset: number): number {
   for (;;) {
     while (from > 0 && isBlank(source[from - 1])) from -= 1;
     const start = lineStartOf(source, from);
-    if (start === 0 || !/^[> \t]*$/.test(source.slice(start, from))) return from;
+    if (start === sourceStart(source) || !/^[> \t]*$/.test(source.slice(start, from))) return from;
     from = start - (source[start - 1] === "\n" && source[start - 2] === "\r" ? 2 : 1);
   }
 }

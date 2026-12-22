@@ -334,11 +334,11 @@ export function planJoin(scope: EditScope, key: BlockKey): StructurePlan {
 
 /**
  * The block `key` names is left without text. A paragraph goes from the source with the
- * line endings before it, and stays in the page as a pending block. A heading or a list
- * item keeps its marker in the source and loses its text, as does a paragraph that cannot
- * go without changing what is around it. Where the marker cannot stay (a task item's box
- * needs text after it), the heading or item goes whole. `scope` has the block's
- * neighbours.
+ * line endings before it, and stays in the page as a pending block. One that has no block
+ * beside it, or cannot go without changing what is around it, loses its text only. A
+ * heading or a list item loses its text too, and keeps its marker in the source. Where the
+ * marker cannot stay (a task item's box needs text after it), the heading or item goes
+ * whole. `scope` has the block's neighbours.
  */
 export function planRemove(scope: EditScope, key: BlockKey): StructurePlan {
   const source = scope.source;
@@ -368,10 +368,12 @@ export function planRemove(scope: EditScope, key: BlockKey): StructurePlan {
     });
   };
   const textOnly = () => {
+    // A paragraph has no marker to keep: without its text the preview shows no element for it.
+    const marker = unit.kind === "paragraph" ? undefined : keyOf(before.tree, unit.node, scope.line);
     const inline = unit.kind === "heading" ? unit.node.children ?? [] : [unit.content];
     const from = startOf(inline[0] ?? unit.content);
     return removal(from, endOf(inline[inline.length - 1] ?? unit.content), inline, {
-      at: from, lead: "", trail: "", marker: keyOf(before.tree, unit.node, scope.line),
+      at: from, lead: "", trail: "", marker,
     });
   };
   const plan = unit.kind === "paragraph" ? whole() ?? textOnly() : textOnly() ?? whole();

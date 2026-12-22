@@ -41,15 +41,10 @@ struct PreviewTextEditChain {
             return .invalidRange
         }
         guard renderIDs.contains(edit.renderID) else { return .unknownRender }
-        if edit.renderID != renderID || edit.version != baseVersion {
+        if !isOfThisChain(edit) {
             guard edit.sequence == 1 else { return .outOfOrder }
             guard edit.version == documentVersion else { return .documentChanged }
-            renderID = edit.renderID
-            baseVersion = edit.version
-            applied = 0
-            resultVersion = edit.version
-            isRefused = false
-            results = []
+            start(with: edit)
             return nil
         }
         if isRefused { return .chainRefused }
@@ -68,10 +63,26 @@ struct PreviewTextEditChain {
         }
     }
 
-    /// An edit was refused. The preview's source is no longer the document's, so every
-    /// later edit of this chain is refused and no render is named after it.
-    mutating func recordRefused() {
+    /// `edit` was refused. The preview's source is no longer the document's, so every later
+    /// edit of its chain is refused and no render is named after it. That holds for a chain
+    /// refused at its first edit too: the edits queued after it must find it refused, or each
+    /// would have the document rendered again.
+    mutating func recordRefused(_ edit: TextEditedPayload) {
+        if !isOfThisChain(edit) {
+            start(with: edit)
+        }
         isRefused = true
+    }
+
+    private func isOfThisChain(_ edit: TextEditedPayload) -> Bool {
+        edit.renderID == renderID && edit.version == baseVersion
+    }
+
+    private mutating func start(with edit: TextEditedPayload) {
+        self = PreviewTextEditChain()
+        renderID = edit.renderID
+        baseVersion = edit.version
+        resultVersion = edit.version
     }
 
     /// The edit whose result a render of `version` shows, for a version this chain made.

@@ -81,7 +81,7 @@ extension PreviewController {
                 return
             }
         }
-        textEdits.chain.recordRefused()
+        textEdits.chain.recordRefused(payload)
         resubmitTextEditSource(session)
     }
 

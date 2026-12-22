@@ -71,10 +71,27 @@ function makeParser(fileKind: PreviewFileKind) {
 
 const parsers: Partial<Record<PreviewFileKind, ReturnType<typeof makeParser>>> = {};
 
-/** The mdast the preview pipeline parses, before any transform. Throws on an MDX error. */
+/** The mdast the preview pipeline parses, before any transform, with its offsets counted in
+ * `source`. Throws on an MDX error. */
 export function parseSource(fileKind: PreviewFileKind, source: string): SourceNode {
   const parser = parsers[fileKind] ??= makeParser(fileKind);
-  return parser.parse(source) as unknown as SourceNode;
+  const tree = parser.parse(source) as unknown as SourceNode;
+  const start = sourceStart(source);
+  if (start > 0) shiftOffsets(tree, start);
+  return tree;
+}
+
+/** Where the text of `source` starts: after a U+FEFF that starts it, which micromark drops
+ * and does not count. */
+export function sourceStart(source: string): number {
+  return source.charCodeAt(0) === 0xfeff ? 1 : 0;
+}
+
+function shiftOffsets(node: SourceNode, by: number): void {
+  const shifted = <Point extends { offset?: number }>(point: Point): Point =>
+    (point.offset === undefined ? point : { ...point, offset: point.offset + by });
+  if (node.position) node.position = { start: shifted(node.position.start), end: shifted(node.position.end) };
+  for (const child of node.children ?? []) shiftOffsets(child, by);
 }
 
 /** The tree of a scope: its blocks, then its definitions when the scope has a `[` before a
@@ -88,14 +105,7 @@ export function parseScope(scope: EditScope): SourceNode {
 /** The part of a scope's tree that is the scope's source, without the definitions
  * `parseScope` may add after it. */
 export function ownTree(tree: SourceNode, scope: EditScope): SourceNode {
-  const end = scope.source.length - positionBase(scope.source);
-  return { ...tree, children: (tree.children ?? []).filter((child) => (child.position?.start.offset ?? 0) < end) };
-}
-
-/** The offset in `source` that offset 0 of its tree is: micromark drops a U+FEFF that starts
- * its input and does not count it. */
-export function positionBase(source: string): number {
-  return source.charCodeAt(0) === 0xfeff ? 1 : 0;
+  return { ...tree, children: (tree.children ?? []).filter((child) => (child.position?.start.offset ?? 0) < scope.source.length) };
 }
 
 /** The whole document as one scope. Planning against it parses the document for every
@@ -138,9 +148,8 @@ export function scopeForBlock(
   const first = children[firstIndex];
 
   const source = region.source;
-  const base = positionBase(source);
-  let start = first.position!.start.offset! + base;
-  let end = top.position!.end.offset! + base;
+  let start = first.position!.start.offset!;
+  let end = top.position!.end.offset!;
   let line = region.line + first.position!.start.line - 1;
   // From the indentation of the first line, which a list's markers are measured from, to
   // the spaces after the last. Not the rest of the last line: in MDX another block can
@@ -154,7 +163,7 @@ export function scopeForBlock(
     if (source[start - 1] === "\n" || source[start - 1] === "\r") {
       start -= 1;
       line -= 1;
-    } else if (start === base) {
+    } else if (start === sourceStart(source)) {
       start = 0;
     } else {
       return undefined;
@@ -166,7 +175,7 @@ export function scopeForBlock(
   const visit = (node: SourceNode) => {
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
-    if (from !== undefined && to !== undefined && from + base >= start && to + base <= end) return;
+    if (from !== undefined && to !== undefined && from >= start && to <= end) return;
     if (node.type === "definition") definitions.add(`[${definitionLabel(String(node.identifier))}]: x`);
     if (node.type === "footnoteDefinition") definitions.add(`[^${String(node.identifier)}]: x`);
     (node.children ?? []).forEach(visit);
@@ -274,10 +283,9 @@ export function collectRuns(block: SourceNode, add: (node: SourceNode, ancestors
  * the text makes it wherever it is typed, and no escape prevents it. `source` is the scope's.
  */
 export function formattingKey(ancestors: SourceNode[], source: string, numbers: Map<SourceNode, number>): string {
-  const base = positionBase(source);
   const parts: string[] = [];
   for (const node of ancestors) {
-    if (node.type === "link" && isLiteralAutolink(node, source, base)) continue;
+    if (node.type === "link" && isLiteralAutolink(node, source)) continue;
     let number = numbers.get(node);
     if (number === undefined) {
       number = numbers.size;
@@ -290,9 +298,9 @@ export function formattingKey(ancestors: SourceNode[], source: string, numbers: 
 
 /** A link written with brackets (`[a](u)`) or angle brackets (`<u>`) starts with one; a
  * literal autolink starts with its text. */
-function isLiteralAutolink(link: SourceNode, source: string, base: number): boolean {
+function isLiteralAutolink(link: SourceNode, source: string): boolean {
   const offset = link.position?.start.offset;
-  return offset !== undefined && source[offset + base] !== "[" && source[offset + base] !== "<";
+  return offset !== undefined && source[offset] !== "[" && source[offset] !== "<";
 }
 
 /** What a block shows besides its own text: inline code, math, images, references. */

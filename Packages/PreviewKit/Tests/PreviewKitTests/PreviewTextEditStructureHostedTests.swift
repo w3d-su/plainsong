@@ -90,6 +90,64 @@
             XCTAssertEqual(fixture.refused, 0)
         }
 
+        /// The only paragraph of a document or a block quote: the render has no element for it
+        /// once its text is gone, and it stays for its next text. The document starts with
+        /// U+FEFF, which the source keeps and the page does not show.
+        func testTheOnlyParagraphLeftWithoutTextStaysAndIsWrittenAgain() async throws {
+            for (prefix, rest) in [("\u{FEFF}", "\n"), ("\u{FEFF}> ", "\n\nTail\n")] {
+                let fixture = try await PreviewTextEditHostedFixture.make(source: prefix + "H" + rest)
+                defer { fixture.close() }
+                try await fixture.pressBlock("p", caretInLastTextNodeAt: 1)
+                fixture.press(.backspace)
+                try await fixture.waitForSource(prefix + rest)
+                try await fixture.waitForRenderOfCurrentSource()
+                let state = try await fixture.string("""
+                (() => {
+                  const block = document.querySelector("#preview-root [contenteditable]");
+                  return [block?.tagName, block?.hasAttribute("data-text-edit-page-only"),
+                    document.activeElement === block].join("|");
+                })()
+                """)
+                XCTAssertEqual(state, "P|true|true")
+                fixture.insert("x")
+                try await fixture.waitForSource(prefix + "x" + rest)
+                try await fixture.waitForRenderOfCurrentSource()
+                fixture.insert("y")
+                try await fixture.waitForSource(prefix + "xy" + rest)
+                try await fixture.waitForRenderOfCurrentSource()
+                XCTAssertEqual(fixture.undoSteps, [.own, .first, nil])
+
+                // Emptied again, Backspace takes it from the page and writes nothing.
+                fixture.press(.backspace)
+                fixture.press(.backspace)
+                try await fixture.waitForSource(prefix + rest)
+                fixture.press(.backspace)
+                try await fixture.wait("the empty paragraph to go") {
+                    try await fixture.string("""
+                    String(document.querySelector("#preview-root [data-text-edit-page-only]") === null)
+                    """) == "true"
+                }
+                XCTAssertEqual(fixture.session.text, prefix + rest)
+                XCTAssertEqual(fixture.refused, 0)
+            }
+        }
+
+        func testReturnAndBackspaceInADocumentThatStartsWithAByteOrderMark() async throws {
+            let fixture = try await PreviewTextEditHostedFixture.make(source: "\u{FEFF}Hello\n\nWorld\n")
+            defer { fixture.close() }
+            try await fixture.pressBlock("p:nth-of-type(2)", caretInLastTextNodeAt: 0)
+            fixture.press(.backspace)
+            try await fixture.waitForSource("\u{FEFF}HelloWorld\n")
+            try await fixture.waitForRenderOfCurrentSource()
+            fixture.press(.returnKey)
+            try await fixture.waitForSource("\u{FEFF}Hello\n\nWorld\n")
+            try await fixture.waitForRenderOfCurrentSource()
+            fixture.insert("!")
+            try await fixture.waitForSource("\u{FEFF}Hello\n\n!World\n")
+            XCTAssertEqual(fixture.undoSteps, [.own, .own, nil])
+            XCTAssertEqual(fixture.refused, 0)
+        }
+
         /// The renders after Return keep the caret in the block being edited: with the empty
         /// block Return at the start shows before it, and after a heading's split, which
         /// changes the heading's anchor.
