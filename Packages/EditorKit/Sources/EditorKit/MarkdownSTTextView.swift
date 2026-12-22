@@ -38,6 +38,13 @@ final class MarkdownSTTextView: STTextView {
     weak var cachedEditorSelectionContainer: NSView?
     var didResolveEditorSelectionContainer = false
     var selectionHighlightTreeScans = 0
+    /// Set while text selected here is being dragged.
+    var textDragOrigin: EditorTextDragOrigin?
+
+    override func cleanUpAfterDragOperation() {
+        super.cleanUpAfterDragOperation()
+        textDragOrigin = nil
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
