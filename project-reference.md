@@ -625,12 +625,12 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Context | Trigger | Completions |
 |---|---|---|
 | Line start | typing `#`, `>`, `-` … | snippet list: headings, table skeleton, fenced block, task item, frontmatter block (only at file top) |
-| After ```` ``` ```` | each info-string character (not the third `` ` ``) | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence |
+| After a fence marker (three or more `` ` `` or `~`) | each info-string character (not the marker itself) | language ids (`swift`, `ts`, `python`, `mermaid`, …); none on a line inside an open fence (any indentation), where the run is code or the closing fence, or after a `` ` `` that follows a backtick marker's text, where the run is inline code |
 | Inside `](` or `](./` | `(`, `/` | workspace-relative file paths (md files and images), anchors `#heading` within current file |
 | Inside `![](` | `(` | image files in workspace |
 | Emoji shortcode | Type the second alphanumeric character after `:`, as in `:sm` | Insert the Unicode emoji |
 | Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
-| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, including compact `{Card}from'ui'` clauses and excluding type-only imports such as `import type{Card}from'ui'` and invalid local identifiers |
+| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, including compact forms such as `import{Card}from'ui'` and excluding type-only imports such as `import type{Card}from'ui'` and invalid local identifiers. A line whose import clause is malformed (such as a missing `}`) suggests nothing |
 
 Ranking preserves prefix over fuzzy matches, recent-item boosts, natural label order
 and source order for ties. When fence languages have alternatives, the typed

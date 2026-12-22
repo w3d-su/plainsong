@@ -44,6 +44,62 @@ final class CompletionScalingTests: XCTestCase {
         XCTAssertEqual(MDXImportParser.componentNames(in: source), ["Button", "Label"])
     }
 
+    func testImportWithABrokenClauseSuggestsNothing() {
+        for line in [
+            "import Card, { Broken from 'ui'",
+            "import Card, { Broken, from 'ui'",
+            "import Card, { Broken } extra from 'ui'",
+            "import { Broken } extra from 'ui'",
+            "import * as Broken extra from 'ui'",
+            "import Card { Broken } from 'ui'",
+            "import { Broken, { Card } } from 'ui'",
+            "import { \"open as Broken } from 'ui'",
+        ] {
+            XCTAssertEqual(MDXImportParser.componentNames(in: line + "\nimport Real from 'ui'"), ["Real"], line)
+        }
+    }
+
+    func testImportNeedsNoSpaceBeforeABraceOrStar() {
+        let expectations: [(line: String, names: [String])] = [
+            ("import{Card}from'ui'", ["Card"]),
+            ("import{Card,Item as Tile}from\"ui\"", ["Card", "Tile"]),
+            ("import* as UI from'ui'", ["UI"]),
+            ("import*as UI from'ui'", ["UI"]),
+            ("import Card,*as UI from'ui'", ["Card", "UI"]),
+            ("importCard from 'ui'", []),
+            ("import'ui'", []),
+            ("import('ui')", []),
+            ("import.meta from 'ui'", []),
+        ]
+        for expectation in expectations {
+            XCTAssertEqual(MDXImportParser.componentNames(in: expectation.line), expectation.names, expectation.line)
+        }
+    }
+
+    func testDefaultBindingNamedTypeAllowsSpaceBeforeTheComma() {
+        for line in [
+            "import type , { Button } from 'controls'",
+            "import type\t,{ Button }from'controls'",
+            "import type , * as Button from 'controls'",
+        ] {
+            XCTAssertEqual(MDXImportParser.componentNames(in: line), ["Button"], line)
+        }
+        for line in ["import type * as Hidden from 'types'", "import type Hidden, { Card } from 'types'"] {
+            XCTAssertEqual(MDXImportParser.componentNames(in: line), [], line)
+        }
+    }
+
+    func testQuotedExportNamesMayContainImportSyntax() {
+        for name in ["a from", "a } from", "a, b", "{", "from 'x'", "a \\\" from"] {
+            for module in ["'ui'", "\"ui\""] {
+                let line = "import { \"\(name)\" as Card, Tile } from \(module)"
+                XCTAssertEqual(MDXImportParser.componentNames(in: line), ["Card", "Tile"], line)
+            }
+        }
+        XCTAssertEqual(MDXImportParser.componentNames(in: "import { 'a from' as Card } from 'ui'"), ["Card"])
+        XCTAssertEqual(MDXImportParser.componentNames(in: "import { \"Card\" } from 'ui'"), [])
+    }
+
     func testImportLimitIncludesBlankLinesAndCountsCRLFOnce() {
         for newline in ["\n", "\r", "\r\n"] {
             let text = "\u{FEFF}import First from 'first'" + String(repeating: newline, count: 199)

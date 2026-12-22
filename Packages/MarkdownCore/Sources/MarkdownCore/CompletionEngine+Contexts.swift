@@ -15,9 +15,13 @@ struct CompletionContext {
         return prefix[prefix.utf16.index(prefix.startIndex, offsetBy: indent)...]
     }
 
+    /// The text after an opening marker of three or more backticks or tildes. A backtick
+    /// after a backtick marker makes the run inline code (CommonMark §4.5).
     static func fenceInfo(in content: Substring) -> Substring? {
-        guard content.hasPrefix("```") || content.hasPrefix("~~~") else { return nil }
-        let query = content.dropFirst(3)
+        guard let marker = content.first, marker == "`" || marker == "~" else { return nil }
+        let run = content.prefix { $0 == marker }
+        let query = content[run.endIndex...]
+        guard run.count >= 3, marker == "~" || !query.contains("`") else { return nil }
         return query.contains(where: \.isWhitespace) ? nil : query
     }
 

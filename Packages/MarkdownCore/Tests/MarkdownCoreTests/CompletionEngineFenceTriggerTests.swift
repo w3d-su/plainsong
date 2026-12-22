@@ -18,6 +18,29 @@ final class CompletionEngineFenceTriggerTests: XCTestCase {
         XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: "```", typed: "sw"))
     }
 
+    func testInfoStringStartsAfterTheWholeOpeningMarker() {
+        for marker in ["````", "~~~~", "``````", "~~~~~~"] {
+            XCTAssertTrue(CompletionEngine.typingExtendsFenceInfo(linePrefix: marker, typed: "s"), marker)
+            XCTAssertTrue(CompletionEngine.typingExtendsFenceInfo(linePrefix: "  \(marker)s", typed: "w"), marker)
+            let results = completions(from: "intro\n\n\(marker)sw<caret>\n\(marker)")
+            XCTAssertEqual(results.map(\.label), ["sw", "swift"], marker)
+            XCTAssertEqual(results.last?.replacementRange,
+                           NSRange(location: 7 + marker.utf16.count, length: 2), marker)
+            XCTAssertTrue(completions(from: "\(marker)<caret>").contains { $0.label == "mermaid" }, marker)
+            XCTAssertTrue(completions(from: "\(marker)js\n```sw<caret>").isEmpty, marker)
+        }
+    }
+
+    func testBacktickInTheInfoStringIsInlineCodeOnlyAfterABacktickMarker() {
+        for prefix in ["```foo`", "```foo`ba", "````foo``ba", "  ```sw`"] {
+            XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: prefix, typed: "r"), prefix)
+            XCTAssertTrue(completions(from: prefix + "<caret>").isEmpty, prefix)
+        }
+        XCTAssertTrue(CompletionEngine.typingExtendsFenceInfo(linePrefix: "~~~foo`ba", typed: "r"))
+        XCTAssertTrue(CompletionEngine.typingExtendsFenceInfo(linePrefix: "```~", typed: "s"))
+        XCTAssertTrue(CompletionEngine.typingExtendsFenceInfo(linePrefix: "~~~`", typed: "s"))
+    }
+
     func testBareFenceStillListsEveryLanguageWhenAsked() {
         // Typing never opens this list; Control-Space still does.
         let results = completions(from: "```<caret>")

@@ -114,6 +114,28 @@ final class CompletionFenceTriggerTests: XCTestCase {
         XCTAssertEqual(textView.text, "```swift\n\n```" + existingBlock)
     }
 
+    func testLongerFenceOffersLanguagesAfterItsWholeMarker() async throws {
+        let (textView, coordinator) = typeFence("`sw")
+        let rows = try await languageRows(in: textView, coordinator: coordinator)
+        XCTAssertEqual(rows.map(\.id), ["language:sw", "language:swift"])
+        try coordinator.textView(textView, insertCompletionItem: XCTUnwrap(rows.last))
+        XCTAssertEqual(textView.text, "````swift" + existingBlock)
+    }
+
+    func testTypingInlineCodeAtLineStartRequestsNoCompletion() {
+        for (prefix, requests) in [("```foo`", false), ("```foo`ba", false), ("~~~foo`", true), ("````fo", true)] {
+            let textView = CompletionProbeTextView(frame: .zero)
+            textView.text = prefix
+            textView.textSelection = NSRange(location: prefix.utf16.count, length: 0)
+            let coordinator = CompletionSupportTests.makeCoordinator(fileKind: .markdown, textView: textView)
+            textView.textDelegate = coordinator
+            textView.insertText("r", replacementRange: textView.selectedRange())
+            XCTAssertEqual(textView.text, prefix + "r")
+            XCTAssertEqual(coordinator.completionTriggerTask != nil, requests, prefix)
+            coordinator.cancelCompletionRequest()
+        }
+    }
+
     func testFenceOnlyPrefixSkipsOrdinaryTextAndPreservesBoundaries() {
         let view = STTextView(frame: .zero)
         let ticks = String(repeating: "\u{60}", count: 3)

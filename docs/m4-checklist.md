@@ -87,6 +87,7 @@ keyboard sequences preserved `c` and `ts`.
 - [ ] Type `#` on a non-top line and confirm the frontmatter block is not suggested.
 - [ ] Type `` ``` `` and confirm no completion list opens; press Control-Space and confirm language suggestions include `swift`, `ts`, `python`, and `mermaid`.
 - [ ] Type `` ```s `` and confirm the language list opens and narrows as more letters are typed (`` ```sw `` keeps `swift`).
+- [ ] Type ````` ````s ````` and confirm the same list opens. Type `` ```foo`bar `` at the start of a line and confirm no list opens after the fourth backtick.
 - [ ] With View > Appearance set to Light and then Dark, confirm the selected row of the list shows its language and "Language" in readable text.
 - [ ] After `` ```sw ``, press ↓ to select `swift`, then press Enter twice. Confirm `` ```swift ``, a blank line with the caret, and a closing `` ``` ``.
 - [ ] Type the full `` ```swift `` without selecting a completion. Confirm the list closes and one Enter closes the fence.
