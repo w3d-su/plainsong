@@ -17,14 +17,8 @@ public extension PreviewController {
         } catch AssetURLResolverError.pathEscapesRoot {
             throw PreviewAssetReadFailure.outsideRoot
         }
-        guard AssetURLPolicy.isSVG(file) == AssetURLPolicy.isSVG(url) else {
+        guard !AssetURLPolicy.isSVG(url), !AssetURLPolicy.isSVG(file) else {
             throw PreviewAssetReadFailure.unsupportedType
-        }
-        if AssetURLPolicy.isSVG(file) {
-            let data = try DirectPreviewAssetReader.svgBytes(
-                at: file, maximumByteCount: Int(AssetURLPolicy.maximumPreviewByteCount(for: file))
-            )
-            return (file, data)
         }
         do {
             return try (file, AssetURLPolicy.loadAsset(at: file).data)

@@ -683,13 +683,15 @@ names, and `completionWorkspace` republishes only when its value changes literal
   destination inspection. It owns the dedicated offscreen `PreviewController` and
   the correlated render and HTML barrier. HTML returns the serialized document
   at that point. PDF continues through capture. The app retains the workspace
-  grant, checks image requests against the snapshot's root, and owns the final
+  grant, serves only raster images within the snapshot's root, and owns the final
   revision check and one-shot write. The worker bounds frames, transfers and image
   requests, stops on a new source revision or quit, and escalates an ignored stop
   after 500 ms. The ready message must carry the version confirmed by
   `renderComplete`. Timing is optional. A broken transfer reports the renderer's
   exit status or signal without retaining stderr. Exceeding 8,192 image
   requests or 256 MiB of image transfers stops the export with a resource notice.
+  Before announcing readiness the renderer rejects HTML over 64 MiB and PDF
+  over 128 MiB with a format-specific size notice. The host also enforces both limits.
   Print stays in the app. Only windowless captures on macOS 27 queue a no-op
   WebKit reply per page, including Print. Each page retains its 60-second deadline.
   See the [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md)

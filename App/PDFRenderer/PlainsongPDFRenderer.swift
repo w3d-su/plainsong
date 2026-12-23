@@ -43,10 +43,19 @@ private actor PDFChannel: PreviewAssetReading {
         }
     }
 
-    func finish(_ message: ExportPDFMessage, data: Data? = nil) throws {
+    func finish(_ message: ExportPDFMessage) throws {
         finished = true
         try transport.send(message)
-        if let data { try transport.output.write(contentsOf: data) }
+    }
+
+    func finish(_ artifact: ExportRenderArtifact, format: ExportRendererOutput, version: Int) throws {
+        let count = artifact.data.count
+        if let failure = format.sizeFailure(forByteCount: count) {
+            return try finish(failure)
+        }
+        try finish(.ready(version: version, bytes: count, omissions: artifact.omittedImageCount,
+                          shrunkPages: artifact.shrunkPages, timing: artifact.timing))
+        try transport.output.write(contentsOf: artifact.data)
     }
 }
 
@@ -105,27 +114,25 @@ private enum PlainsongPDFRenderer {
             if case let .failed(reason, _, _) = export {
                 return try await channel.finish(.renderFailed(reason))
             }
+            let artifact: ExportRenderArtifact
             if request.output == .html, case let .ready(html, _, _) = export {
-                let data = Data(html.utf8)
-                return try await channel.finish(
-                    .ready(version: version, bytes: data.count, omissions: export.omittedImageCount,
-                           shrunkPages: [], timing: timing),
-                    data: data
+                artifact = ExportRenderArtifact(
+                    data: Data(html.utf8), omittedImageCount: export.omittedImageCount, shrunkPages: [], timing: timing
                 )
+            } else {
+                do {
+                    let document = try await controller.captureExportPDF()
+                    artifact = ExportRenderArtifact(
+                        data: document.data, omittedImageCount: export.omittedImageCount,
+                        shrunkPages: document.shrunkPages, timing: timing
+                    )
+                } catch let error as ExportPDFCaptureError {
+                    return try await channel.finish(.captureFailed(error))
+                } catch {
+                    return try await channel.finish(.renderFailed("pdf-capture: \(error.localizedDescription)"))
+                }
             }
-            let document: ExportPDFDocument
-            do {
-                document = try await controller.captureExportPDF()
-            } catch let error as ExportPDFCaptureError {
-                return try await channel.finish(.captureFailed(error))
-            } catch {
-                return try await channel.finish(.renderFailed("pdf-capture: \(error.localizedDescription)"))
-            }
-            try await channel.finish(
-                .ready(version: version, bytes: document.data.count, omissions: export.omittedImageCount,
-                       shrunkPages: document.shrunkPages, timing: timing),
-                data: document.data
-            )
+            try await channel.finish(artifact, format: request.output, version: version)
         }
     }
 }

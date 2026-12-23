@@ -23,6 +23,22 @@ final class ExportPDFTransportTests: XCTestCase {
         XCTAssertEqual(try channel.output.offset(), 0)
     }
 
+    func testRendererReportsTheOutputLimitBeforeAnnouncingReadiness() throws {
+        for (format, product, limit) in [
+            (ExportRendererOutput.html, ExportCommandProduct.html, 64), (.pdf, .pdf, 128),
+        ] {
+            let bytes = limit * 1024 * 1024
+            XCTAssertNil(format.sizeFailure(forByteCount: bytes))
+            guard case let .renderFailed(reason) = try XCTUnwrap(format.sizeFailure(forByteCount: bytes + 1)) else {
+                return XCTFail("Oversized output must fail before transfer")
+            }
+            XCTAssertEqual(reason, "\(format.rawValue)-too-large")
+            let (group, detail) = ExportHTMLNoticeMapper.renderFailureDetail(reason, product: product)
+            XCTAssertEqual(group, .resourceFailed)
+            XCTAssertTrue(detail.contains("\(limit) MiB"))
+        }
+    }
+
     func testMalformedReadyRejectsBeforeConsumingPayload() throws {
         let invalid = [CGFloat.nan, .infinity, -.infinity, .greatestFiniteMagnitude, -0.5, 0, 1, 1.1]
         for scale in invalid {
@@ -144,6 +160,20 @@ final class ExportPDFTransportTests: XCTestCase {
         }
     }
 
+    func testLaunchFailureLeavesNoActiveWorkerOrTerminationHandler() {
+        let request = ExportPDFRequest(
+            output: .pdf, text: "# Launch", version: 1, fileKind: .markdown, fileURL: nil,
+            assets: PreviewController.exportAssetContext(fileURL: nil, workspaceRootURL: nil),
+            theme: "light", lineBreaks: .standard
+        )
+        let renderer = Process()
+        renderer.executableURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let worker = ExportPDFWorker()
+        XCTAssertThrowsError(try worker.run(request, with: renderer))
+        XCTAssertNil(renderer.terminationHandler)
+        XCTAssertFalse(worker.isRunning)
+    }
+
     func testEarlyExitAndSignalAreReportedEvenWhenTheOutputPipeClosesFirst() throws {
         let request = ExportPDFRequest(
             output: .html, text: "# Exit", version: 11, fileKind: .markdown, fileURL: nil,
@@ -176,7 +206,7 @@ final class ExportPDFTransportTests: XCTestCase {
             // Not with `Thread.detachNewThread`: CI's Swift 6.1 makes its closure `@MainActor` here, and it traps.
             // Same priority as this thread, so it does not wait on a lower one.
             let read = DispatchWorkItem { _ = probe.worker.withLock { $0 }?.isRunning }
-            DispatchQueue.global(qos: .userInitiated).async(execute: read)
+            DispatchQueue(label: "app.plainsong.tests.exit-reader", qos: .userInitiated).async(execute: read)
             let result = read.wait(timeout: .now() + .seconds(5)) == .success
             probe.answered.withLock { $0 = result }
             process.terminate()
@@ -273,6 +303,29 @@ final class ExportPDFTransportTests: XCTestCase {
         }
         XCTAssertThrowsError(try budget.read(url, access: nil)) {
             XCTAssertEqual($0 as? ExportHTMLStopReason, .imageRequestLimit)
+        }
+    }
+
+    @MainActor
+    func testAssetProxyRejectsSVGAndDisguisedLinks() throws {
+        let fixture = try ExportHTMLCommandAppTests().makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let access = try XCTUnwrap(PreviewController.exportAssetContext(
+            fileURL: fixture.session.fileURL, workspaceRootURL: fixture.root
+        ).makeExportAccess())
+        let svg = fixture.root.appendingPathComponent("vector.SVG")
+        let link = fixture.root.appendingPathComponent("alias.png")
+        let alias = fixture.root.appendingPathComponent("alias.svg")
+        try Data("<svg/>".utf8).write(to: svg)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: svg)
+        try FileManager.default.createSymbolicLink(
+            at: alias, withDestinationURL: fixture.root.appendingPathComponent("assets/pixel.png")
+        )
+        var budget = ExportPDFAssetBudget()
+        for url in [svg, link, alias] {
+            guard case .failure(.unsupportedType) = try budget.read(url, access: access) else {
+                return XCTFail("SVG requests and targets must stay out of the export pipe")
+            }
         }
     }
 

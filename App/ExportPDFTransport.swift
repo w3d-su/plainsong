@@ -21,6 +21,14 @@ enum ExportRendererOutput: String, Codable, Sendable {
         }
     }
 
+    func sizeFailure(forByteCount count: Int) -> ExportPDFMessage? {
+        guard count > maximumBytes else { return nil }
+        switch self {
+        case .html: return .renderFailed("html-too-large")
+        case .pdf: return .renderFailed("pdf-too-large")
+        }
+    }
+
     func accepts(_ data: Data) -> Bool {
         switch self {
         case .html:
@@ -152,7 +160,7 @@ struct ExportPDFTransport: Sendable {
               pages.allSatisfy({ $0.pageNumber > 0 && $0.scale.isFinite && $0.scale > 0 && $0.scale < 1 })
         else { throw CocoaError(.fileReadCorruptFile) }
         let data = try read(bytes)
-        guard format.accepts(data), try input.read(upToCount: 1) == nil else {
+        guard format.accepts(data), try (input.read(upToCount: 1) ?? Data()).isEmpty else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return ExportRenderArtifact(data: data, omittedImageCount: omissions, shrunkPages: pages, timing: timing)

@@ -108,6 +108,20 @@ final class ExportPDFWorker: Sendable {
         return try run(request, with: process)
     }
 
+    private func launch(_ process: Process) throws -> DispatchGroup {
+        let exited = DispatchGroup()
+        exited.enter()
+        process.terminationHandler = { _ in exited.leave() }
+        do {
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            exited.leave()
+            throw error
+        }
+        return exited
+    }
+
     /// Run on the worker's blocking I/O queue. Tests can supply a process that
     /// exits without a protocol reply to exercise the real pipe and exit race.
     func run(_ request: ExportPDFRequest, with process: Process) throws -> ExportRenderArtifact {
@@ -125,10 +139,7 @@ final class ExportPDFWorker: Sendable {
         // only the process exit status or signal after its handler has run.
         process.standardError = FileHandle.nullDevice
         if let stopReason { throw stopReason }
-        let exited = DispatchGroup()
-        exited.enter()
-        process.terminationHandler = { _ in exited.leave() }
-        try process.run()
+        let exited = try launch(process)
         state.withLock { $0.process = process }
         // Bound the whole child, in addition to the initial render and per-piece limits.
         let watchdog = DispatchWorkItem { [weak self] in self?.stop(.renderFailed(reason: "renderer-deadline")) }
