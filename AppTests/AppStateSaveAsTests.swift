@@ -210,7 +210,7 @@ final class AppStateSaveAsTests: XCTestCase {
 
         XCTAssertFalse(fixture.appState.canSave)
         XCTAssertTrue(fixture.appState.canSaveAs)
-        XCTAssertTrue(MenuBarSnapshot(appState: fixture.appState).canSaveAs)
+        XCTAssertTrue(SaveMenuSnapshot(appState: fixture.appState).canSaveAs)
         try fixture.appState.saveCurrentDocumentAs(to: destination)
 
         XCTAssertEqual(try text(at: destination), "unsaved A")
@@ -224,8 +224,8 @@ final class AppStateSaveAsTests: XCTestCase {
         let appState = AppState(shouldRestoreLastOpenedFile: false)
 
         XCTAssertFalse(appState.canSaveAs)
-        XCTAssertFalse(MenuBarSnapshot(appState: appState).canSaveAs)
-        XCTAssertFalse(MenuBarSnapshot(appState: nil, recentItemURLs: []).canSaveAs)
+        XCTAssertFalse(SaveMenuSnapshot(appState: appState).canSaveAs)
+        XCTAssertFalse(SaveMenuSnapshot(appState: nil).canSaveAs)
     }
 
     func testFileMenuPlacesSaveAsAfterSaveWithShiftCommandS() async throws {

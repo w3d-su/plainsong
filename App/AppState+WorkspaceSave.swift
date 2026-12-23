@@ -123,6 +123,11 @@ extension AppState {
             refreshIndeterminateFileWriteReconciliation(for: session)
             throw MarkdownFileStoreError.writeRequiresReconciliation(destination, result)
         }
+        // The write replaced the file, and the image inserter the editor holds works only for the
+        // file it was made for. Saving an unchanged document publishes nothing else.
+        if !session.isDirty {
+            session.objectWillChange.send()
+        }
         session.markSaved(text: text, url: destination)
         _ = clearWorkspaceMutationTextRecovery(for: session)
         sessionPolicy.updateDirtyState(for: destination, isDirty: false)
