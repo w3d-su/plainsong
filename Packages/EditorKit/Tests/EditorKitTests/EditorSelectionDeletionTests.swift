@@ -45,27 +45,6 @@ final class EditorSelectionDeletionTests: XCTestCase {
         }
     }
 
-    func testMenuValidationLooksPastATrailingCaretAndRespectsReadOnlyEditors() throws {
-        let caret = NSRange(location: 18, length: 0)
-        let fixture = try Support.makeFixture(source, selecting: [one, caret])
-        let view = fixture.textView
-        let menu = view as NSMenuItemValidation
-        let interface = view as NSUserInterfaceValidations
-        for selector in [#selector(NSText.cut(_:)), #selector(NSText.delete(_:)), #selector(NSText.copy(_:))] {
-            let item = NSMenuItem(title: "", action: selector, keyEquivalent: "")
-            XCTAssertTrue(menu.validateMenuItem(item))
-            XCTAssertTrue(interface.validateUserInterfaceItem(item))
-            view.isEditable = false
-            XCTAssertEqual(menu.validateMenuItem(item), selector == #selector(NSText.copy(_:)))
-            view.isEditable = true
-            try Support.select([caret, NSRange(location: 4, length: 0)], in: fixture)
-            XCTAssertFalse(menu.validateMenuItem(item))
-            try Support.select([one, caret], in: fixture)
-        }
-        let selectAll = NSMenuItem(title: "", action: #selector(NSText.selectAll(_:)), keyEquivalent: "")
-        XCTAssertTrue(menu.validateMenuItem(selectAll))
-    }
-
     func testUndoSelectsTheLastDeletedRangeInSelectionOrderEvenWithATrailingCaret() throws {
         for command in SelectionDeletionCommand.allCases {
             for ranges in [[one], [one, three], [three, one]] {

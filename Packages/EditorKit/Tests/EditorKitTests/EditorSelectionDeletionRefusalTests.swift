@@ -50,14 +50,21 @@ final class EditorSelectionDeletionRefusalTests: XCTestCase {
         let fixture = try Support.makeFixture(source, selecting: [one, three], inOneSelection: true)
         let layout = fixture.textView.textLayoutManager
         let ranges = try XCTUnwrap(layout.textSelections.first).textRanges
-        layout.textSelections = [NSTextSelection(ranges, affinity: .upstream, granularity: .word)]
+        let content = fixture.textView.textContentManager
+        let end = content.documentRange.endLocation
+        let caret = NSTextSelection(end, affinity: .downstream)
+        caret.secondarySelectionLocation = content.location(content.documentRange.location, offsetBy: 8)
+        layout.textSelections = [NSTextSelection(ranges, affinity: .upstream, granularity: .word), caret]
         fixture.model.rejectsPublications = true
 
         fixture.textView.delete(nil)
 
         XCTAssertEqual(Support.text(in: fixture), source)
-        XCTAssertEqual(Support.selections(in: fixture), [one, three])
-        XCTAssertEqual(layout.textSelections.count, 1)
+        XCTAssertEqual(Support.selections(in: fixture), [one, three, NSRange(location: 18, length: 0)])
+        XCTAssertEqual(layout.textSelections.map(\.textRanges.count), [2, 1])
+        XCTAssertEqual(layout.textSelections.last?.affinity, .downstream)
+        let secondary = try XCTUnwrap(layout.textSelections.last?.secondarySelectionLocation)
+        XCTAssertEqual(content.offset(from: content.documentRange.location, to: secondary), 8)
         XCTAssertEqual(layout.textSelections.first?.affinity, .upstream)
         XCTAssertEqual(layout.textSelections.first?.granularity, .word)
         XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)

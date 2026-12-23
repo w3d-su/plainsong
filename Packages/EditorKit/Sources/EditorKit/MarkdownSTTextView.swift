@@ -39,6 +39,11 @@ final class MarkdownSTTextView: STTextView {
     var didResolveEditorSelectionContainer = false
     var selectionHighlightTreeScans = 0
 
+    override init(frame frameRect: NSRect) {
+        _ = Self.selectionMenuValidation
+        super.init(frame: frameRect)
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshEditorSelectionColor()
@@ -65,7 +70,6 @@ final class MarkdownSTTextView: STTextView {
 
     /// STTextView's scroll view setup, on the scroll view that tiles the line-number gutter.
     override static func scrollableTextView(frame: NSRect = .zero) -> NSScrollView {
-        _ = selectionMenuValidation
         let scrollView = EditorScrollView(frame: frame)
         let textView = MarkdownSTTextView()
         scrollView.clipsToBounds = true

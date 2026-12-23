@@ -6,29 +6,41 @@ extension MarkdownSTTextView {
     /// STTextView 2.4.1 exposes both validation methods as public, non-open Swift methods.
     /// Add the AppKit overrides only to this subclass, leaving STTextView itself untouched.
     static let selectionMenuValidation: Void = {
-        guard let method = class_getInstanceMethod(MarkdownSTTextView.self, #selector(validateSelectionItem(_:)))
-        else { return }
-        for selector in [
-            #selector(NSMenuItemValidation.validateMenuItem(_:)),
-            #selector(NSUserInterfaceValidations.validateUserInterfaceItem(_:)),
-        ] {
-            class_addMethod(
-                MarkdownSTTextView.self,
-                selector,
-                method_getImplementation(method),
-                method_getTypeEncoding(method)
-            )
+        let overrides = [
+            (#selector(NSMenuItemValidation.validateMenuItem(_:)), #selector(validateSelectionMenuItem(_:))),
+            (#selector(NSUserInterfaceValidations.validateUserInterfaceItem(_:)), #selector(validateSelectionItem(_:))),
+        ]
+        for (selector, implementation) in overrides {
+            guard let method = class_getInstanceMethod(MarkdownSTTextView.self, implementation),
+                  class_addMethod(
+                      MarkdownSTTextView.self,
+                      selector,
+                      method_getImplementation(method),
+                      method_getTypeEncoding(method)
+                  )
+            else {
+                assertionFailure("Cannot install editor validation for \(selector)")
+                continue
+            }
         }
     }()
 
+    @objc private func validateSelectionMenuItem(_ item: NSMenuItem) -> Bool {
+        validateSelectionAction(item.action) ?? super.validateMenuItem(item)
+    }
+
     @objc private func validateSelectionItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        switch item.action {
+        validateSelectionAction(item.action) ?? super.validateUserInterfaceItem(item)
+    }
+
+    private func validateSelectionAction(_ action: Selector?) -> Bool? {
+        switch action {
         case #selector(cut(_:)), #selector(delete(_:)):
             guard isEditable, !hasMarkedText() else { return false }
         case #selector(copy(_:)):
-            break
+            guard isSelectable else { return false }
         default:
-            return super.validateUserInterfaceItem(item)
+            return nil
         }
         return !textLayoutManager.documentRange.isEmpty && textLayoutManager.textSelections.contains {
             $0.textRanges.contains { !$0.isEmpty }
@@ -118,7 +130,7 @@ extension MarkdownTextViewCoordinator {
             else { return }
             let caret = NSRange(location: deletion.enclosing.location, length: 0)
             guard let base = currentInstalledSourceSnapshot else {
-                applyStandaloneDeletion(deletion, caret: caret, in: textView)
+                applyStandaloneDeletion(deletion, caret: caret, storage: storage, in: textView)
                 return
             }
             insertAuthorizedBatch(
@@ -148,21 +160,42 @@ extension MarkdownTextViewCoordinator {
     private func applyStandaloneDeletion(
         _ deletion: EditorSelectionDeletion,
         caret: NSRange,
+        storage: NSTextStorage,
         in textView: MarkdownSTTextView
     ) {
-        // A standalone editor has no App publication to observe or reject.
-        textView.breakUndoCoalescing()
+        // Plugins can veto the insert after the coordinator authorizes it. Open the
+        // group only after storage shrinks, just before STTextView registers native Undo.
+        let expectedLength = storage.length - deletion.enclosing.length + deletion.remaining.length
+        let wasEditing = isUserEditing
         let manager = textView.undoManager
-        manager?.beginUndoGrouping()
+        var applied = false
+        let observer = NotificationCenter.default.addObserver(
+            forName: STTextView.textDidChangeNotification, object: textView, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated {
+                guard !applied, MarkdownTextView.textStorage(of: textView)?.length == expectedLength else { return }
+                applied = true
+                manager?.beginUndoGrouping()
+            }
+        }
+        textView.breakUndoCoalescing()
         editingBehaviorGuard.isApplying = true
+        defer {
+            NotificationCenter.default.removeObserver(observer)
+            editingBehaviorGuard.isApplying = false
+            if applied { manager?.endUndoGrouping() }
+            textView.breakUndoCoalescing()
+        }
         textView.insertText(deletion.remaining, replacementRange: deletion.enclosing)
-        editingBehaviorGuard.isApplying = false
+        guard applied else {
+            isUserEditing = wasEditing
+            return
+        }
         textView.textSelection = caret
+        guard manager != nil else { return }
         EditorReplaceBatchSelectionUndo(textView: textView).register(
             priorSelection: deletion.priorSelection,
             postSelection: caret
         )
-        manager?.endUndoGrouping()
-        textView.breakUndoCoalescing()
     }
 }
