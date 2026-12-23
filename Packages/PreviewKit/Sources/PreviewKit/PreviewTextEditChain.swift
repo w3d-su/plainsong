@@ -37,10 +37,10 @@ struct PreviewTextEditChain {
     /// the renders submitted for the document since it was shown. A first edit from another
     /// render starts a new chain.
     mutating func admit(_ edit: TextEditedPayload, documentVersion: Int, renderIDs: Range<Int>) -> Refusal? {
+        guard renderIDs.contains(edit.renderID) else { return .unknownRender }
         guard edit.offset >= 0, edit.length >= 0, edit.offset <= Int.max - edit.length, edit.sequence >= 1 else {
             return .invalidRange
         }
-        guard renderIDs.contains(edit.renderID) else { return .unknownRender }
         if !isOfThisChain(edit) {
             guard edit.sequence == 1 else { return .outOfOrder }
             guard edit.version == documentVersion else { return .documentChanged }

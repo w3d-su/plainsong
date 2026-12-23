@@ -311,7 +311,7 @@ public final class PreviewController: NSObject, ObservableObject {
             renderID: renderID,
             baseDir: assetContext.baseDir,
             assetRootID: assetRootID,
-            textEdit: textEditReference(forRender: renderID, version: change.version, session: session)
+            textEdit: textEditReference(forRender: renderID, change: change, session: session)
         ))
         return renderID
     }
@@ -677,6 +677,8 @@ extension PreviewController {
         let renderID = nextRenderID
         nextRenderID += 1
         checkboxRenderID = renderID
+        // The new page has no record of the terminated page's edits.
+        textEdits = PreviewTextEditState(document: checkboxSession, firstRenderID: renderID)
         lastSubmittedRender = checkboxSession.map {
             renderSubmission(request.change, session: $0, renderID: renderID)
         }
@@ -690,7 +692,7 @@ extension PreviewController {
             renderID: renderID,
             baseDir: request.baseDir,
             assetRootID: request.assetRootID,
-            textEdit: request.textEdit
+            textEdit: nil
         ))
     }
 

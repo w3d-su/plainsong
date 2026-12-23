@@ -24,8 +24,14 @@ struct PreviewTextEditState {
     weak var document: DocumentSession?
     /// The first render submitted for `document` since it was shown.
     var firstRenderID = 0
-    /// The document's version before the admitted edit the App is applying right now.
-    var applyingFromVersion: Int?
+    /// Synchronous renders can see a writer rekey before the actual text change.
+    var applying: ApplyingEdit?
+
+    struct ApplyingEdit {
+        let version: Int
+        let source: String
+        let reference: TextEditReference
+    }
 }
 
 #if os(macOS)
@@ -50,7 +56,7 @@ extension PreviewController {
     /// renders the document again so the preview shows the source it has. iOS presents no
     /// `DocumentSession` here, and no edit is applied there.
     func handleTextEdited(_ payload: TextEditedPayload, session: DocumentSession?, nextRenderID: Int) {
-        guard allowsTextEditing, let session else { return }
+        guard allowsTextEditing, let session, textEdits.applying == nil else { return }
         let versionBefore = session.version
         let refusal = textEdits.chain.admit(
             payload,
@@ -69,15 +75,17 @@ extension PreviewController {
                 replacement: payload.replacement,
                 undoStep: payload.undoStep
             )
-            textEdits.applyingFromVersion = versionBefore
-            let applied = onTextEdited(edit, session) && session.version > versionBefore
-            // A render submitted during the write has already recorded the edit.
-            let recorded = textEdits.applyingFromVersion == nil
-            textEdits.applyingFromVersion = nil
-            if applied {
-                if !recorded {
-                    textEdits.chain.recordApplied(version: session.version)
-                }
+            let reference = TextEditReference(renderID: payload.renderID, sequence: payload.sequence)
+            textEdits.applying = PreviewTextEditState.ApplyingEdit(
+                version: versionBefore, source: session.text, reference: reference
+            )
+            let applied = onTextEdited(edit, session)
+            // Switching away (even away and back), disabling editing or reloading the page
+            // replaces the entire state. The old callback owns neither its chain nor a retry.
+            guard textEdits.document === session, textEdits.applying != nil else { return }
+            textEdits.applying = nil
+            if applied, session.version > versionBefore {
+                textEdits.chain.recordApplied(version: session.version)
                 return
             }
         }
@@ -100,16 +108,24 @@ extension PreviewController {
 
     /// The chain's name for a render of `version`, and the start of a new chain when the
     /// render shows another document.
-    func textEditReference(forRender renderID: Int, version: Int, session: DocumentSession?) -> TextEditReference? {
+    func textEditReference(
+        forRender renderID: Int,
+        change: DocumentTextChange,
+        session: DocumentSession?
+    ) -> TextEditReference? {
         if session !== textEdits.document {
             textEdits = PreviewTextEditState(document: session, firstRenderID: renderID)
         }
-        // The App may render from inside the write, before `handleTextEdited` sees it return.
-        // That render shows the edit being applied, and must carry its name.
-        if let before = textEdits.applyingFromVersion, version > before {
-            textEdits.chain.recordApplied(version: version)
-            textEdits.applyingFromVersion = nil
+        guard session != nil else { return nil }
+        // Name a render inside the callback without advancing the chain. Unchanged source
+        // still shows the preceding edit, so the page can skip it as superseded.
+        if let applying = textEdits.applying, change.version > applying.version {
+            let edit = applying.reference
+            if ExactSourceText.matches(change.text, applying.source) {
+                return TextEditReference(renderID: edit.renderID, sequence: edit.sequence - 1)
+            }
+            return edit
         }
-        return session == nil ? nil : textEdits.chain.reference(forVersion: version)
+        return textEdits.chain.reference(forVersion: change.version)
     }
 }

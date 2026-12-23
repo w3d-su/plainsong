@@ -9,7 +9,7 @@ import { previewLineBreaks } from "./line-breaks";
 import { type ActiveBlock, type ActiveText, type SourceEdit, type TextChange, textState } from "./text-edit-active";
 import { type ChainHost, SourceChain } from "./text-edit-chain";
 import { type BlockKey, blockForKey, blockKey, editableBlockFor } from "./text-edit-dom";
-import { textEditGuard } from "./text-edit-guard";
+import { syncDescendantLines, textEditGuard } from "./text-edit-guard";
 import { changeFor, insertedText, isCompositionInput, isInsertion } from "./text-edit-input";
 import { modelForBlock, planTextEdit } from "./text-edit-plan";
 import type { EditScope } from "./text-edit-source";
@@ -35,10 +35,6 @@ import {
 export interface TextEditHost extends ChainHost {
   root: HTMLElement;
 }
-
-/** The `id` the edited block and its rendered element share during a patch. */
-const pairingID = "plainsong-text-edit-block";
-const taskCheckbox = ':scope > input[data-task-checkbox="true"]';
 
 export class TextEditSession implements StructureSession {
   private enabled = false;
@@ -99,40 +95,21 @@ export class TextEditSession implements StructureSession {
     return !this.rendersOwnEdit && this.source.hasUnrenderedEdits;
   }
 
-  /**
-   * Before `next`, the render or the changed part of it, is patched into the page. The
-   * patch pairs elements by `id` before position, and a heading's `id` changes with its
-   * text, so the edited block and the element the render has for it get one `id`. The
-   * block also takes that element's attributes, which the patch does not give it.
-   */
   willPatch(next: Element): void {
     const active = this.active;
     const key = active?.kind === "text" ? active.model.key : active?.plan.marker;
     const rendered = key && blockForKey(next, key);
-    if (!active || !rendered) return;
-    const block = active.block;
-    for (const name of block.getAttributeNames()) {
-      if (name !== "contenteditable" && !rendered.hasAttribute(name)) block.removeAttribute(name);
-    }
-    for (const name of rendered.getAttributeNames()) block.setAttribute(name, rendered.getAttribute(name) ?? "");
-    if (!rendered.id) {
-      rendered.id = pairingID;
-      block.id = pairingID;
-    }
-    // The box of an item Return made can be toggled once a render gives the item its line.
-    const box = block.querySelector<HTMLInputElement>(taskCheckbox);
-    if (box?.disabled && rendered.querySelector(taskCheckbox)) box.disabled = false;
+    if (active && rendered) textEditGuard.pairBlock(active.block, rendered);
   }
 
   /** After the render is patched. A render that was not the chain's starts a new chain. */
   didRender(payload: RenderPayload): void {
     this.source.patched(payload, this.rendersOwnEdit);
     const active = this.active;
-    if (active?.block.id === pairingID) active.block.removeAttribute("id");
+    textEditGuard.pair = undefined;
     // The patch replaced the block after all (the segment patch replaces an element whose
     // tag changed, and the block with it): there is nothing left to edit.
     if (active && (!this.host.root.contains(active.block) || !active.block.hasAttribute("contenteditable"))) {
-      clearTimeout(this.compositionTimer);
       this.structure.clear();
       this.leave();
     }
@@ -192,7 +169,9 @@ export class TextEditSession implements StructureSession {
     const active = this.active;
     if (!active) return;
     this.active = undefined;
+    clearTimeout(this.compositionTimer);
     textEditGuard.active = undefined;
+    textEditGuard.pair = undefined;
     active.block.removeAttribute("contenteditable");
   }
 
@@ -264,6 +243,11 @@ export class TextEditSession implements StructureSession {
     const shown = ownText(active.block);
     const change = changeFor(event, active.block);
     this.readComposition();
+    // Deleting the last character may even have detached a loose item's paragraph.
+    if (this.active !== active) {
+      if (this.active?.kind === "empty") this.emptyInput(event);
+      return;
+    }
     const moved = change && movedChange(change, shown, ownText(active.block));
     if (moved) this.apply(active, moved);
   }
@@ -321,7 +305,9 @@ export class TextEditSession implements StructureSession {
     const block = active.block;
     const from = composition.from;
     const after = ownText(block);
-    const intact = islandsSignature(block) === composition.islands;
+    // WebKit can put the original children back with their pre-render lines.
+    const intact = islandsSignature(block) === composition.islands
+      && syncDescendantLines(block, composition.snapshot.querySelectorAll("[data-line]"));
     if (active.kind === "empty") {
       // The composed text is the block's first: the block is written with it.
       block.replaceChildren(...composition.snapshot.childNodes);

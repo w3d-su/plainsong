@@ -120,14 +120,14 @@ public enum EditorSourceEditDispatcher {
     /// The undo manager of the editor mounted in `window`: the stack source edits are
     /// steps of. Undo asked for while the preview has the focus goes to it. Nil where
     /// `send` would not deliver, while the editor shows none of `installations` or is
-    /// between documents, and while it composes marked text.
+    /// between documents, while read-only, and while it composes marked text.
     public static func undoManager(
         ofEditorIn window: NSWindow,
         installations: Set<EditorDocumentBindingInstallation>
     ) -> UndoManager? {
         guard let textView = EditorReplaceCommandDispatcher.installedEditor(in: window),
               installedCoordinator(of: textView, showingOneOf: installations) != nil,
-              !textView.hasMarkedText()
+              textView.isEditable, !textView.hasMarkedText()
         else {
             return nil
         }

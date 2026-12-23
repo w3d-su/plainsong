@@ -19,8 +19,9 @@ wrongly.
 
 `first` keeps the empty block's text and its block one step with the typing that follows
 it: undoing a new paragraph takes the paragraph away, as undoing typing in the editor
-takes a typed line away. A `first` edit that replaces text (none does today) starts no run,
-as no replacement does.
+takes a typed line away. A `first` edit that replaces text, for example when
+renumbering following ordered list items, starts no run. Further typing gets
+its own undo step.
 
 Alternatives:
 

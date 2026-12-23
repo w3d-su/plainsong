@@ -197,8 +197,12 @@ locate the empty item and checks the remaining outline before removing it.
 During composition the saved subtree provides the stable list of descendants.
 WebKit can temporarily remove a nested list when marked text spans it. A whole
 render or a changed segment updates the saved lines and any matching live subtree.
-A retained suffix shifts the lines in both. Restoring the saved children therefore
-restores current lines. A count or tag mismatch against the saved subtree, or
+A retained suffix shifts the lines in both. If WebKit puts back the original
+children with old line numbers before composition ends, the session copies the
+saved lines back onto matching descendants. A mismatch restores the saved
+children and rejects the composition. If composition deletes the last character,
+the following input goes to the new empty block, even when the loose item's
+paragraph has left the page. A count or tag mismatch against the saved subtree, or
 against the live subtree outside composition, ends the session. A change to the
 outer tag also ends the session. While editing, `morphdom` matches headings by
 position so a changing `id` cannot cause it to replace the active heading.
@@ -207,9 +211,10 @@ Swift names, in each `render`, the preview edit whose result its text is, when i
 Three cases follow from the name:
 
 - **The chain's last edit**, with the text the page believes the source to be. It is
-  patched with the block skipped. The patch pairs elements by `id` before position, and a
-  heading's `id` changes with its text, so before the patch the block and the element the
-  render has for it are given one `id`, and the block takes that element's attributes.
+  patched with the block skipped. The block takes its rendered attributes before
+  the patch. For a block without an ID the two elements share a key only in
+  `previewNodeKey`. Replacing a whole list or table therefore leaves no temporary
+  ID on a child that enters the page.
 - **An earlier edit of the chain.** The page already shows more than this render, and the
   render of the last edit follows, so it is answered and not shown. Patching it would take
   a block edited since back to an earlier text until that last render arrived.
@@ -241,9 +246,22 @@ expected text. The checkbox rule
 150 ms after each edit, so the next keystroke is often planned on the render before it.
 The version chain is what proves nothing else changed the source.
 
-An accepted edit goes through EditorKit's writer-authorized range write, the path single
-Replace takes (`EditorReplaceExecutor`), with the same refusals: marked text in the editor,
-a failed writer preflight, a rejected publication. A refused edit ends the chain, also when
+Swift checks the render ID before range and sequence validation. A malformed
+message from an earlier document or terminated page cannot refuse a live chain.
+During the write, a synchronous render after a URL change can still show the
+preceding text. It carries the preceding sequence. A render showing the write
+carries its sequence. Only the successful callback advances the chain, once at
+the final version. Switching documents, disabling editing or recovering the page
+retires the callback along with the chain.
+
+An accepted edit goes through EditorKit's writer-authorized range write. Both
+before and after writer activation the editor checks the installed binding,
+identity, editability, marked text, source, expected range and fold visibility.
+A revision advance during activation is safe only with the same exact source.
+The preview cannot request Undo from a read-only editor, and an existing typing
+run checks editability again before deleting text.
+
+A refused edit ends the chain, also when
 it is the chain's first: Swift answers with one render that is not one of the session's, the
 session ends on it, and the chain's edits still on their way are dropped without another.
 

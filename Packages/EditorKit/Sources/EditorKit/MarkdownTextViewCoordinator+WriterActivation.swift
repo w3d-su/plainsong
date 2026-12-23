@@ -113,11 +113,16 @@ extension MarkdownTextViewCoordinator {
         in textView: STTextView,
         retryingAfterSynchronization: Bool = false
     ) -> Bool {
+        let bindingID = installedDocument.installedBindingID
         guard let result = installedDocument.requestWriterActivation(
             installationID: documentBindingInstallationID
         ) else {
             return true
         }
+
+        // A synchronous host callback can install another binding. Even a rejection
+        // carries the old source and must never synchronize it into the new editor.
+        guard installedDocument.installedBindingID == bindingID else { return false }
 
         switch result {
         case let .activated(snapshot):

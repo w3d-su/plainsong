@@ -242,11 +242,58 @@ describe("preview text edit session lines in a document patched by segments", ()
     expect(edits().at(-1)).toMatchObject({ sequence: 3, offset: 22, length: 0, replacement: "Z" });
   });
 
+  it("does not leave a pairing ID behind when a segment replaces the edited item's list", async () => {
+    const source = `- a\n  b\n  c\n- other\n\n${prose}\n`;
+    await render(1, source);
+    const [item] = elements("li");
+    joinLines(item);
+    const list = item.parentElement!;
+    const changed = document.createElement("ol");
+    changed.append(...list.childNodes);
+    list.replaceWith(changed);
+    const parsed = await renderParsing(2, applied(source), 1);
+    expect(parsed).not.toContain("Filler 12");
+    expect(item.isConnected).toBe(false);
+    expect(elements("ul > li")[0].id).toBe("");
+    expect(elements("[contenteditable]")).toEqual([]);
+  });
+
   const modes = [
     ["whole render", "", ""],
     ["same segment", "", `\n${prose}\n`],
     ["suffix shift", `${prose}\n\n`, ""],
   ];
+  for (const committed of ["", "臺"]) {
+    it.each(modes)(`updates lines restored by WebKit before compositionend (${committed || "cancel"}) in %s`,
+      async (_mode, before, after) => {
+        const source = `a\nb\nc\n\n${before}- parent\n  - same\n- other\n- same\n${after}`;
+        await render(1, source);
+        joinLines(elements("p")[0]);
+        const [parent, nested] = elements("li");
+        press(parent);
+        const text = parent.firstChild as Text;
+        caret(text, 6);
+        parent.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        const list = parent.querySelector("ul")!;
+        const sibling = list.nextSibling;
+        list.remove();
+        const shifted = applied(source);
+        await renderParsing(2, shifted, 1);
+        parent.insertBefore(list, sibling);
+        text.insertData(6, committed);
+        caret(text, 6 + committed.length);
+        parent.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(nested.isConnected).toBe(true);
+        const line = String(shifted.split("\n").indexOf("  - same") + 1);
+        expect(lines(list, nested)).toEqual([line, line]);
+        press(nested);
+        caret(nested.firstChild!, 4);
+        type(nested, "Z");
+        expect(applied(source)).toBe(shifted.replace("parent", "parent" + committed).replace("  - same", "  - sameZ"));
+      });
+  }
+
   const cases = modes.flatMap(([mode, before, after]) =>
     ["focusout", "compositionend"].map((event) => ({ mode, before, after, event })));
   it.each(cases)("restores detached lines after $mode and $event", async ({ mode, before, after, event }) => {

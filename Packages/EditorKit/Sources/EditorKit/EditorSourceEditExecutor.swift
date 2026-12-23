@@ -100,9 +100,10 @@ final class EditorSourceEditTypingRun {
     /// Removes the run's text as a native replacement, which registers its own redo.
     private func undo() {
         isOpen = false
-        guard let textView, !textView.hasMarkedText(),
-              (textView.textDelegate as? MarkdownTextViewCoordinator)?.currentDocumentBindingInstallation
-              == installation,
+        guard let textView, textView.isEditable, !textView.hasMarkedText(),
+              let coordinator = textView.textDelegate as? MarkdownTextViewCoordinator,
+              coordinator.isPreparedDocumentInstalled,
+              coordinator.currentDocumentBindingInstallation == installation,
               let storage = MarkdownTextView.textStorage(of: textView)
         else { return }
         let range = NSRange(location: start, length: text.length)
@@ -135,25 +136,12 @@ extension MarkdownTextViewCoordinator {
         authorization: EditorReplaceAuthorization,
         in textView: STTextView
     ) -> EditorSourceEditOutcome {
-        if textView.hasMarkedText() {
-            return .refused(.markedText)
+        let base: EditorDocumentSourceSnapshot
+        switch validateSourceEdit(request, in: textView) {
+        case let .failure(reason): return .refused(reason)
+        case let .success(snapshot): base = snapshot
         }
-        guard request.documentIdentity == currentDocumentIdentity else {
-            return .refused(.staleIdentity)
-        }
-        let source = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        guard let snapshot = currentInstalledSourceSnapshot,
-              request.sourceRevision == snapshot.revision,
-              ExactSourceText.matches(source, snapshot.source)
-        else {
-            return .refused(.staleRevision)
-        }
-        let text = source as NSString
-        guard Self.isSourceRange(request.range, within: text.length),
-              ExactSourceText.matches(text.substring(with: request.range), request.expected)
-        else {
-            return .refused(.rangeMismatch)
-        }
+        let installation = currentDocumentBindingInstallation
         guard authorization.allowsCommit() else {
             return .refused(.unauthorized)
         }
@@ -161,18 +149,26 @@ extension MarkdownTextViewCoordinator {
             return .refused(.rangeNotRevealed)
         }
 
-        let planned = text.replacingCharacters(in: request.range, with: request.replacement)
+        let planned = (base.source as NSString).replacingCharacters(in: request.range, with: request.replacement)
         var write: EditorSourceEditWrite?
         let opened = performPreflightedTextMutation(in: textView) {
-            // As in Replace: preflight can advance the revision of an unchanged source.
-            write = currentInstalledSourceSnapshot.map {
-                insertSourceEdit(request, preWriteSource: source, preWriteRevision: $0.revision, in: textView)
-            }
+            // Activation can call back into the host. A rekey may advance the revision
+            // while preserving the installation, source and exact UTF-16 range.
+            guard currentDocumentBindingInstallation == installation,
+                  case let .success(current) = validateSourceEdit(request, afterActivationOf: base, in: textView),
+                  isReplaceRangeRevealed(request.range, in: textView)
+            else { return }
+            write = insertSourceEdit(
+                request, preWriteSource: current.source, preWriteRevision: current.revision, in: textView
+            )
         }
         guard opened, let write else {
             return .refused(.writerPreflightFailed)
         }
-        guard let observed = currentInstalledSourceSnapshot else {
+        guard currentDocumentBindingInstallation == installation,
+              currentDocumentIdentity == request.documentIdentity,
+              let observed = currentInstalledSourceSnapshot
+        else {
             endSourceEditTypingRun()
             return .unverifiedWrite
         }
@@ -183,10 +179,44 @@ extension MarkdownTextViewCoordinator {
         // Only an applied write belongs to a run: a refused or rejected one changed nothing,
         // and where an unverified one put its text is not known.
         endSourceEditTypingRun()
-        if observed.revision == write.preWriteRevision, ExactSourceText.matches(observed.source, source) {
+        if observed.revision == write.preWriteRevision, ExactSourceText.matches(observed.source, base.source) {
             return .refused(.writeNotApplied)
         }
         return .unverifiedWrite
+    }
+
+    private func validateSourceEdit(
+        _ request: EditorSourceEditRequest,
+        afterActivationOf base: EditorDocumentSourceSnapshot? = nil,
+        in textView: STTextView
+    ) -> Result<EditorDocumentSourceSnapshot, EditorSourceEditRefusal> {
+        if textView.hasMarkedText() { return .failure(.markedText) }
+        guard textView.isEditable else { return .failure(.unauthorized) }
+        guard textView.textDelegate === self, isPreparedDocumentInstalled, currentDocumentBindingInstallation != nil,
+              request.documentIdentity == currentDocumentIdentity
+        else { return .failure(.staleIdentity) }
+        guard let snapshot = currentInstalledSourceSnapshot,
+              let live = sourceEditText(in: textView), ExactSourceText.matches(live, snapshot.source)
+        else { return .failure(.staleRevision) }
+        if let base {
+            // An empty expected range alone cannot prove that an insertion still belongs here.
+            guard snapshot.revision >= base.revision, ExactSourceText.matches(base.source, snapshot.source)
+            else { return .failure(.staleRevision) }
+        } else if request.sourceRevision != snapshot.revision {
+            return .failure(.staleRevision)
+        }
+        let text = live as NSString
+        guard Self.isSourceRange(request.range, within: text.length),
+              ExactSourceText.matches(text.substring(with: request.range), request.expected)
+        else { return .failure(.rangeMismatch) }
+        return .success(snapshot)
+    }
+
+    /// Reuse the publication cache across activation. An open text storage edit forces
+    /// a fresh copy, and unpaired surrogates require the original bridged string.
+    private func sourceEditText(in textView: STTextView) -> String? {
+        guard let storage = MarkdownTextView.textStorage(of: textView) else { return nil }
+        return nativeSourceCache.copy(from: storage) ?? storage.string
     }
 
     /// Whether `range` lies in a source of `length` UTF-16 units. A range read from the

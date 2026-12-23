@@ -7,7 +7,23 @@ import type { ActiveBlock } from "./text-edit-active";
 
 export const textEditGuard = {
   active: undefined as ActiveBlock | undefined,
+  pair: undefined as Element | undefined,
   get block() { return this.active?.block; },
+
+  /** Copy the attributes the skipped block would have received. Give an unkeyed
+   * pair a shared morphdom key without putting a temporary ID on either node:
+   * a segment patch may insert the rendered subtree directly into the page. */
+  pairBlock(block: HTMLElement, rendered: Element): void {
+    for (const name of block.getAttributeNames()) {
+      if (name !== "contenteditable" && !rendered.hasAttribute(name)) block.removeAttribute(name);
+    }
+    for (const name of rendered.getAttributeNames()) block.setAttribute(name, rendered.getAttribute(name) ?? "");
+    this.pair = rendered.id ? undefined : rendered;
+    // The box of an item Return made can be toggled once a render gives the item its line.
+    const taskCheckbox = ':scope > input[data-task-checkbox="true"]';
+    const box = block.querySelector<HTMLInputElement>(taskCheckbox);
+    if (box?.disabled && rendered.querySelector(taskCheckbox)) box.disabled = false;
+  },
 };
 
 export function shouldUpdateEditedBlock(block: Element, rendered: Element): boolean {
@@ -21,7 +37,7 @@ export function shouldUpdateEditedBlock(block: Element, rendered: Element): bool
   return false;
 }
 
-function syncDescendantLines(target: Element, next: NodeListOf<Element>): boolean {
+export function syncDescendantLines(target: Element, next: NodeListOf<Element>): boolean {
   const current = target.querySelectorAll("[data-line]");
   if (current.length !== next.length || Array.from(current).some((element, index) => element.tagName !== next[index].tagName)) {
     return false;
@@ -57,6 +73,8 @@ export function previewNodeKey(node: Node): string | undefined {
   if (!(node instanceof Element)) return undefined;
   const pageOnly = node.getAttribute(pageOnlyAttribute);
   if (pageOnly?.startsWith(pageOnlyBlockPrefix)) return `plainsong-text-edit-${pageOnly}`;
+  const pair = textEditGuard.pair;
+  if (pair && (node === pair || node === textEditGuard.block)) return "plainsong-text-edit-block";
   const id = node.getAttribute("id") || undefined;
   return id?.startsWith(headingIDPrefix) && textEditGuard.block ? undefined : id;
 }

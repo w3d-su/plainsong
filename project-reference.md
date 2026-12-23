@@ -747,8 +747,12 @@ Backspace looks up that marker again and checks that removing the empty item
 preserves the rest of the outline.
 During composition the saved children determine whether nested elements pair by
 count and tag. Both full and segmented patches update their lines even while WebKit
-has detached live children. A mismatch in the saved structure, or in the live
-structure outside composition, ends editing and installs the rendered block.
+has detached live children. When WebKit restores those children, the session
+copies their latest lines from the saved subtree before accepting input. If a
+composition emptied a block, the next input uses the new empty block. A mismatch
+in the saved structure, or in the live structure outside composition, ends editing
+and installs the rendered block. Blocks without IDs share a temporary morphdom
+key during the patch without adding an ID to the page.
 Disabling editing invalidates the chain on both sides. Swift resubmits the current
 session once and ignores delayed edits based on older renders. The page reapplies
 the authoritative source even when the last sent edit never reached the document.
@@ -819,6 +823,15 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Swift→JS | `setTheme` | `{theme, allowRemoteImages, textEditing}`; `textEditing` (protocol v11) is whether the page may edit text, as in `render` |
 | Swift→JS | `exportHTML` | `{exportID, renderID, phase, documentTitle, resourceOutcomes}`; `phase` is `discovery` or `finalization`. PreviewKit—not JS—supplies typed embed/omit outcomes in the finalization round; a repeated accepted image names its first outcome through `dataURIFrom` instead of repeating the data URI (protocol v8). |
 | JS→Swift | `exportHTMLResult` | `{exportID, renderID, state}` where `state.kind` is `resourcesNeeded`, `ready(html)`, or `failed`. `ready` is the shared export-ready barrier and is illegal for MDX stale/error DOM, before finalization, or before fonts/images settle. |
+
+For `textEdited`, Swift discards messages from an earlier document or page
+before validating their ranges. A synchronous render during writer activation
+can still show the preceding edit. The chain advances once at the final version
+when the callback succeeds and the same document and page remain active.
+A new page after WebContent recovery starts a fresh chain. The Mac editor
+checks editability, the installed binding, marked text, exact source, range
+and fold visibility again after acquiring the writer. Read-only editors decline
+preview writes and preview Undo.
 
 For `checkboxToggled`, Swift counts lines the way the Markdown parser does. Only
 LF, CR and CRLF end a line. U+2028, U+2029, U+0085, vertical tab and form feed

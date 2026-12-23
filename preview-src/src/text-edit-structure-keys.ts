@@ -91,6 +91,8 @@ export class StructureKeys {
     const active = this.session.current();
     if (!ghost?.shell.contains(target) || active?.kind !== "text") return false;
     this.session.readComposition();
+    // Emptying the block removed the ghost. Consume the press on its detached shell.
+    if (this.session.current() !== active) return true;
     const plan = planReturn(active.model, 0);
     if (plan.kind !== "pending" || plan.side !== "before") return false;
     this.ghost = undefined;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applied, block, caret, caretPlace, editing, edits, input, key, pageOnly, press, render, texts, type, usePreviewPage,
+  applied, block, caret, caretPlace, compose, editing, edits, input, key, pageOnly, press, render, texts, type, usePreviewPage,
 } from "./text-edit-session-page";
 
 // docs/preview-text-editing-design.md §2.10: a paragraph left without text that is the only
@@ -70,4 +70,43 @@ describe.each([
     expect(applied(source)).toBe(emptied);
     expect(edits()).toHaveLength(1);
   });
+});
+
+it("fills a loose item when composition removes its last character just before typing", async () => {
+  const source = "- a\n\n- next\n";
+  await render(1, source);
+  const paragraph = block("li p");
+  press(paragraph);
+  caret(paragraph.firstChild!, 1);
+  compose(paragraph, () => {
+    paragraph.replaceChildren();
+    caret(paragraph, 0);
+  });
+  type(paragraph, "臺");
+  expect(paragraph.isConnected).toBe(false);
+  expect(edits().map((edit) => edit.undoStep)).toEqual(["own", "first"]);
+  expect(applied(source)).toBe("- 臺\n\n- next\n");
+  expect(editing()).toBe(block("li p"));
+  expect(texts("li")).toEqual(["臺", "next"]);
+  type(editing(), "北");
+  expect(applied(source)).toBe("- 臺北\n\n- next\n");
+});
+
+it("ignores a press on the ghost removed by an ended composition", async () => {
+  const source = "a\n";
+  await render(1, source);
+  const paragraph = block("p");
+  press(paragraph);
+  caret(paragraph.firstChild!, 0);
+  key(paragraph, "Enter");
+  const ghost = paragraph.previousElementSibling!;
+  compose(paragraph, () => {
+    paragraph.replaceChildren();
+    caret(paragraph, 0);
+  });
+  press(ghost);
+  expect(ghost.isConnected).toBe(false);
+  expect(editing()).toBe(paragraph);
+  type(paragraph, "臺");
+  expect(applied(source)).toBe("臺\n");
 });
