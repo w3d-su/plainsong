@@ -41,23 +41,26 @@ extension EditorFindHostedGateTests {
         let app = hosted.appState
         let editor = try hostedEditor(hosted)
         let undoManager = try XCTUnwrap(editor.undoManager)
+        let coordinator = try XCTUnwrap(editor.textDelegate as? MarkdownTextViewCoordinator)
         let version = app.shownSession.version
         editor.selectRanges(ranges(of: ["**one**", "`three`"], in: source))
+        let beforeDeletion = coordinator.lastAppliedHighlightRevision
 
         XCTAssertTrue(hosted.window.firstResponder?.tryToPerform(#selector(NSText.delete(_:)), with: nil) == true)
 
         XCTAssertEqual(app.shownSession.text, expected)
         XCTAssertEqual(app.shownSession.version, version + 1, "one publication")
         XCTAssertTrue(app.shownSession.isDirty)
-        try await waitForStyling(of: editor, in: app)
+        try await waitForStyling(of: editor, in: app, after: beforeDeletion)
         XCTAssertEqual(MarkdownTextView.textStorage(of: editor)?.string, expected)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 0))
 
+        let beforeUndo = coordinator.lastAppliedHighlightRevision
         undoManager.undo()
         XCTAssertEqual(app.shownSession.text, source, "one Undo restores every range")
         XCTAssertFalse(app.shownSession.isDirty)
         XCTAssertFalse(undoManager.canUndo)
-        try await waitForStyling(of: editor, in: app)
+        try await waitForStyling(of: editor, in: app, after: beforeUndo)
         XCTAssertEqual(MarkdownTextView.textStorage(of: editor)?.string, source)
 
         undoManager.redo()
@@ -69,10 +72,12 @@ extension EditorFindHostedGateTests {
         strings.map { (source as NSString).range(of: $0) }
     }
 
-    private func waitForStyling(of editor: MarkdownSTTextView, in app: AppState) async throws {
+    private func waitForStyling(of editor: MarkdownSTTextView, in app: AppState, after revision: Int?) async throws {
+        let coordinator = try XCTUnwrap(editor.textDelegate as? MarkdownTextViewCoordinator)
         try await waitUntil("the highlight pass reaches the current source") {
-            (editor.textDelegate as? MarkdownTextViewCoordinator)?.currentInstalledSourceSnapshot?.revision
-                == app.shownSession.version
+            coordinator.lastAppliedHighlightRevision != nil
+                && coordinator.lastAppliedHighlightRevision != revision
+                && coordinator.currentInstalledSourceSnapshot?.revision == app.shownSession.version
                 && (editor.wysiwygZeroWidthContentStorageDelegate == nil
                     || editor.replacePresentationSnapshot?.sourceRevision == app.shownSession.version)
         }

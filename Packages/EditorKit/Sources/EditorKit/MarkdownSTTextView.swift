@@ -65,6 +65,7 @@ final class MarkdownSTTextView: STTextView {
 
     /// STTextView's scroll view setup, on the scroll view that tiles the line-number gutter.
     override static func scrollableTextView(frame: NSRect = .zero) -> NSScrollView {
+        _ = selectionMenuValidation
         let scrollView = EditorScrollView(frame: frame)
         let textView = MarkdownSTTextView()
         scrollView.clipsToBounds = true

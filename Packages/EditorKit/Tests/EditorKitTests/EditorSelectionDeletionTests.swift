@@ -31,6 +31,62 @@ final class EditorSelectionDeletionTests: XCTestCase {
         EditorFindControllerTestSupport.tearDownWindows()
     }
 
+    func testInvalidRangeRejectsTheEntirePlanBeforeComputingAnyEndpoints() {
+        let storage = NSAttributedString(string: source)
+        for invalid in [
+            NSRange(location: NSNotFound, length: 1),
+            NSRange(location: -1, length: 1),
+            NSRange(location: 2, length: -1),
+            NSRange(location: 2, length: Int.max),
+            NSRange(location: storage.length, length: 1),
+            NSRange(location: storage.length + 1, length: 0),
+        ] {
+            XCTAssertNil(EditorSelectionDeletion(selections: [one, invalid, three], in: storage))
+        }
+    }
+
+    func testMenuValidationLooksPastATrailingCaretAndRespectsReadOnlyEditors() throws {
+        let caret = NSRange(location: 18, length: 0)
+        let fixture = try Support.makeFixture(source, selecting: [one, caret])
+        let view = fixture.textView
+        let menu = view as NSMenuItemValidation
+        let interface = view as NSUserInterfaceValidations
+        for selector in [#selector(NSText.cut(_:)), #selector(NSText.delete(_:)), #selector(NSText.copy(_:))] {
+            let item = NSMenuItem(title: "", action: selector, keyEquivalent: "")
+            XCTAssertTrue(menu.validateMenuItem(item))
+            XCTAssertTrue(interface.validateUserInterfaceItem(item))
+            view.isEditable = false
+            XCTAssertEqual(menu.validateMenuItem(item), selector == #selector(NSText.copy(_:)))
+            view.isEditable = true
+            try Support.select([caret, NSRange(location: 4, length: 0)], in: fixture)
+            XCTAssertFalse(menu.validateMenuItem(item))
+            try Support.select([one, caret], in: fixture)
+        }
+        let selectAll = NSMenuItem(title: "", action: #selector(NSText.selectAll(_:)), keyEquivalent: "")
+        XCTAssertTrue(menu.validateMenuItem(selectAll))
+    }
+
+    func testUndoSelectsTheLastDeletedRangeInSelectionOrderEvenWithATrailingCaret() throws {
+        for command in SelectionDeletionCommand.allCases {
+            for ranges in [[one], [one, three], [three, one]] {
+                let fixture = try Support.makeFixture(
+                    source, selecting: ranges + [NSRange(location: 18, length: 0)]
+                )
+                let manager = try XCTUnwrap(fixture.textView.undoManager)
+                command.perform(in: fixture.textView)
+                let edited = Support.text(in: fixture)
+                XCTAssertNotEqual(edited, source)
+                manager.undo()
+                XCTAssertEqual(Support.text(in: fixture), source)
+                XCTAssertEqual(Support.selections(in: fixture), try [XCTUnwrap(ranges.last)])
+                XCTAssertFalse(manager.canUndo)
+                manager.redo()
+                XCTAssertEqual(Support.text(in: fixture), edited)
+                XCTAssertEqual(Support.selections(in: fixture), [NSRange(location: 0, length: 0)])
+            }
+        }
+    }
+
     func testEverySelectedRangeIsDeletedAsOnePublication() throws {
         for command in SelectionDeletionCommand.allCases {
             for inOneSelection in [false, true] {
@@ -221,14 +277,20 @@ final class EditorSelectionDeletionTests: XCTestCase {
         )
         let coordinator = representable.makeCoordinator()
         textView.textDelegate = coordinator
-        textView.selectRanges([one, three])
+        let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: textView))
+        storage.addAttribute(.underlineStyle, value: 1, range: NSRange(location: 4, length: 3))
+        textView.selectRanges([one, three, NSRange(location: 18, length: 0)])
 
         textView.delete(nil)
 
         XCTAssertEqual(MarkdownTextView.textStorage(of: textView)?.string, " two  four")
         XCTAssertEqual(box.text, " two  four")
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 0))
+        XCTAssertEqual(storage.attribute(.underlineStyle, at: 1, effectiveRange: nil) as? Int, 1)
         textView.undoManager?.undo()
         XCTAssertEqual(box.text, source)
+        XCTAssertEqual(textView.selectedRange(), three)
+        textView.undoManager?.redo()
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 0))
     }
 }

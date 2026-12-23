@@ -46,6 +46,23 @@ final class EditorSelectionDeletionRefusalTests: XCTestCase {
         }
     }
 
+    func testRejectedPublicationPreservesGroupedRangesAndAffinity() throws {
+        let fixture = try Support.makeFixture(source, selecting: [one, three], inOneSelection: true)
+        let layout = fixture.textView.textLayoutManager
+        let ranges = try XCTUnwrap(layout.textSelections.first).textRanges
+        layout.textSelections = [NSTextSelection(ranges, affinity: .upstream, granularity: .word)]
+        fixture.model.rejectsPublications = true
+
+        fixture.textView.delete(nil)
+
+        XCTAssertEqual(Support.text(in: fixture), source)
+        XCTAssertEqual(Support.selections(in: fixture), [one, three])
+        XCTAssertEqual(layout.textSelections.count, 1)
+        XCTAssertEqual(layout.textSelections.first?.affinity, .upstream)
+        XCTAssertEqual(layout.textSelections.first?.granularity, .word)
+        XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
+    }
+
     func testRejectedWriterActivationDeletesNothing() throws {
         for command in SelectionDeletionCommand.allCases {
             let fixture = try Support.makeFixture(source, selecting: [one, three])
