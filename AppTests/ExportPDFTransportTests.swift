@@ -172,13 +172,12 @@ final class ExportPDFTransportTests: XCTestCase {
         }
         let probe = Probe()
         let worker = ExportPDFWorker(timeout: .milliseconds(20)) { process in
-            // Read from another thread: the lock is not recursive, so holding it here would trap.
-            let reply = DispatchSemaphore(value: 0)
-            Thread.detachNewThread {
-                _ = probe.worker.withLock { $0 }?.isRunning
-                reply.signal()
-            }
-            let result = reply.wait(timeout: .now() + .seconds(1)) == .success
+            // Read from another thread: the lock is not recursive, so taking it twice here would trap.
+            // Not with `Thread.detachNewThread`: CI's Swift 6.1 makes its closure `@MainActor` here, and it traps.
+            // Same priority as this thread, so it does not wait on a lower one.
+            let read = DispatchWorkItem { _ = probe.worker.withLock { $0 }?.isRunning }
+            DispatchQueue.global(qos: .userInitiated).async(execute: read)
+            let result = read.wait(timeout: .now() + .seconds(5)) == .success
             probe.answered.withLock { $0 = result }
             process.terminate()
         }

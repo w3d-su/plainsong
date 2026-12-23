@@ -48,6 +48,27 @@ class RendererSignatureTests(unittest.TestCase):
             SCRIPT["main"]()
         self.assertEqual(inspected, ["arm64", "x86_64"])
 
+    def test_unreadable_tool_output_is_reported_without_a_traceback(self):
+        failure = subprocess.CalledProcessError(1, "tool", stderr=b"first\nlast\n")
+        # The first codesign call merges its error text into its output.
+        merged = subprocess.CalledProcessError(1, "tool", output=b"first\nlast\n")
+        info = plistlib.dumps({"LSBackgroundOnly": True})
+        for outputs, expected in [
+            ([failure], "lipo failed: last"),
+            ([b"arm64", failure], "arm64: otool failed: last"),
+            ([b"arm64", b""], "arm64: no Info.plist in PDF renderer"),
+            ([b"arm64", b"text"], "arm64: unreadable Info.plist in PDF renderer"),
+            ([b"arm64", b"<?xml version='1.0'?><plist>"], "arm64: unreadable Info.plist in PDF renderer"),
+            ([b"arm64", info, merged], "arm64: codesign failed: last"),
+            ([b"arm64", info, IDENTIFIER.encode(), b""], "arm64: no entitlements in PDF renderer"),
+        ]:
+            with self.subTest(expected=expected), \
+                    patch.object(subprocess, "check_output", side_effect=outputs), \
+                    patch("sys.argv", ["verify-pdf-renderer.py", "helper"]), \
+                    self.assertRaisesRegex(SystemExit, rf"\Aerror: {expected}\Z"):
+                SCRIPT["main"]()
+
+    @unittest.skipUnless(sys.platform == "darwin", "lipo, otool and codesign run on macOS")
     def test_unreadable_renderers_are_reported_without_a_traceback(self):
         """Use the real tools: each fault must name itself in one formatted line."""
         with tempfile.TemporaryDirectory() as folder:
