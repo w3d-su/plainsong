@@ -265,7 +265,8 @@ extension MarkdownTextViewCoordinator {
         return installation
     }
 
-    func revokeInstalledDocumentBinding(in textView: STTextView? = nil) {
+    /// The installed editor still owns its typed fence after a popup has been dismissed.
+    func revokeInstalledDocumentBinding(in textView: STTextView) {
         (textView as? MarkdownSTTextView)?.typedFenceOpener = TypedFenceOpener()
         cancelCompletionRequest(in: textView)
         cancelDeferredDocumentTransition()

@@ -251,7 +251,7 @@ extension CompletionSupportTests {
         XCTAssertTrue(replaced.isCancelled)
         coordinator.requestCompletion(in: textView)
         let revoked = try XCTUnwrap(coordinator.completionTriggerTask)
-        coordinator.revokeInstalledDocumentBinding()
+        coordinator.revokeInstalledDocumentBinding(in: textView)
         await replaced.value
         await revoked.value
         XCTAssertTrue(revoked.isCancelled)
@@ -307,7 +307,7 @@ extension CompletionSupportTests {
         coordinator.textView(textView, insertCompletionItem: item)
         XCTAssertEqual(Self.text(in: textView), "```js")
         let latest = try await languageRow("jsx", in: textView, coordinator: coordinator)
-        coordinator.revokeInstalledDocumentBinding()
+        coordinator.revokeInstalledDocumentBinding(in: textView)
         coordinator.textView(textView, insertCompletionItem: latest)
         XCTAssertEqual(Self.text(in: textView), "```js")
         XCTAssertTrue(coordinator.recentCompletionIDs.isEmpty)

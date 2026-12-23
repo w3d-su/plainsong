@@ -380,7 +380,7 @@ extension EditorDocumentBindingLifecycleTests {
         fixture.window.orderOut(nil)
     }
 
-    private func completionEvent(
+    func completionEvent(
         _ characters: String, _ key: UInt16, _ flags: NSEvent.ModifierFlags = [], in fixture: Fixture
     ) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(

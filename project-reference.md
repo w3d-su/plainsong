@@ -508,8 +508,9 @@ replacement local to EditorKit.
   including blocks whose opening and closing markers look identical. Backspacing
   within the info string keeps the new opener active, even just before a newline.
   A new document identity, a different binding or revocation ends that tracking,
-  even when the installed text and caret are identical. Updating the same binding
-  without replacing the source preserves it.
+  even when the installed text and caret are identical. On macOS, pass the
+  installed editor to revocation even after dismissing completion. Updating
+  the same binding without replacing the source preserves fence tracking.
   On iOS, if UIKit reports no selection, use the storage edit range for fence
   tracking without recording a keystroke range.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
