@@ -50,6 +50,69 @@ extension WindowOpenRoutingAppTests {
         XCTAssertEqual(try contents(of: chosen), "keep me")
     }
 
+    func testNewFileCreatesAMissingDestinationWhenTheWindowAttaches() throws {
+        let source = try write("A.md", "alpha")
+        try primary.open(url: source, rememberAsLastOpened: false, preserveWorkspace: false)
+        let chosen = source.deletingLastPathComponent().appendingPathComponent("B.md")
+        attachesScenesImmediately = false
+        primary.createNewFile(at: chosen)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: chosen.path))
+
+        let opened = attachNextScene()
+
+        XCTAssertEqual(try contents(of: chosen), "")
+        XCTAssertEqual(opened.shownSession.fileURL?.lastPathComponent, "B.md")
+        XCTAssertNil(primary.presentedError)
+    }
+
+    func testNewFileRefusesADestinationCreatedWhileTheWindowOpens() throws {
+        try checkNewFileRace(initial: nil, expected: "other app") { url in
+            try Data("other app".utf8).write(to: url, options: .withoutOverwriting)
+        }
+    }
+
+    func testNewFileRefusesSameLengthEditsWhileTheWindowOpens() throws {
+        try checkNewFileRace(initial: "first", expected: "other") { url in
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: Data("other".utf8))
+        }
+    }
+
+    func testNewFileRefusesAReplacementWithIdenticalContentsWhileTheWindowOpens() throws {
+        try checkNewFileRace(initial: "first", expected: "first") { url in
+            try Data("first".utf8).write(to: url, options: .atomic)
+        }
+    }
+
+    func testNewFileDoesNotRecreateADeletedOverwriteTarget() throws {
+        try checkNewFileRace(initial: "first", expected: nil) { url in
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func checkNewFileRace(initial: String?, expected: String?, change: (URL) throws -> Void) throws {
+        let source = try write("A.md", "alpha")
+        try primary.open(url: source, rememberAsLastOpened: false, preserveWorkspace: false)
+        let chosen = source.deletingLastPathComponent().appendingPathComponent("B.md")
+        if let initial { try Data(initial.utf8).write(to: chosen) }
+        attachesScenesImmediately = false
+        primary.createNewFile(at: chosen)
+        XCTAssertEqual(sceneRequests, 1)
+        try change(chosen)
+
+        let opened = attachNextScene()
+
+        if let expected {
+            XCTAssertEqual(try contents(of: chosen), expected)
+        } else {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: chosen.path))
+        }
+        XCTAssertFalse(KeyWindowRouter.shared.hasAttachedWindow(opened))
+        XCTAssertEqual(primary.presentedError?.title, "Could Not Create File")
+        XCTAssertEqual(primary.shownSession.text, "alpha")
+    }
+
     func testNewFileRefusedInTheNewWindowLeavesTheChosenFileAlone() throws {
         try primary.open(url: write("A.md", "alpha"), rememberAsLastOpened: false, preserveWorkspace: false)
         let chosen = try write("B.md", "keep me")

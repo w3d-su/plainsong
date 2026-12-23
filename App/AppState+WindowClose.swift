@@ -66,6 +66,8 @@ extension AppState {
     /// every inventory as an empty window. Its blank owns nothing, so it takes no record.
     func reconnectReclaimedWindow() {
         clearWindowPrompts()
+        // The closed owner was outside the registry's preferences fanout.
+        reconcileLayoutModeAvailability()
         WindowOpenAdmission.set(windowState, admits: true)
         registry.register(windowState)
         refreshWorkspaceMutationReconciliationPrompt()

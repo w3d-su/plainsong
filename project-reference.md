@@ -392,9 +392,11 @@ revision.
   chosen window. The file is read and validated before the window joins the root. If the open fails in
   a new window, that window closes and the error appears where the request came from; a
   new window that never appears is reported there too. The window that opens New File's
-  chosen file empties it, after every refusal; until then its bytes stay. File › New Window
-  (⇧⌘N) opens an empty window. Only the launch window restores the last file, and until PR E only the
-  app-owned window is restorable.
+  chosen file empties it after checking ownership and the destination captured when the
+  save panel returned. Creation is exclusive. A replacement requires the same parent,
+  file identity and exact content digest. A stale choice fails without retrying.
+  File › New Window (⇧⌘N) opens an empty window. Only the launch window restores the
+  last file, and until PR E only the app-owned window is restorable.
 - Closing a window (⌘W, File › Close, the close button) is decided in
   `windowShouldClose`: pending editor source, a save or a read of the file in flight, a
   namespace mutation, an image insertion in that window, or quarantine refuse the close;
@@ -404,8 +406,10 @@ revision.
   text-recovery copy); otherwise the close is refused. The last window on a root releases
   it (D1b) and may refuse; when the blocking document is in no window, the refusal's Show
   displays the retained session without reopening its file. Closing or reclaiming a window
-  refreshes the shared recovery prompt. The closing window releases its editor installations and writer,
-  leaves every inventory (so the LRU counts its document again), cancels its search,
+  refreshes the shared recovery prompt. A reclaimed owner rechecks layout availability
+  because Settings may have changed while it was closed. The closing window releases
+  its editor installations and writer, leaves every inventory (so the LRU counts its
+  document again), cancels its search,
   completion, and Find work, and invalidates its preview. Every closed window keeps no
   document, the app-owned one included, so the next scene on it is empty. Closing the last
   window leaves the app running.
@@ -418,7 +422,8 @@ revision.
   arrive in a scene SwiftUI makes for each event, because close interception wraps window
   delegates: that scene is the open's new window, or closes as it appears when another
   window takes the open. An expired open or unused event scene releases only its own
-  unattached owner claim, so a retry can reclaim the owner.
+  unattached owner claim, so a retry can reclaim the owner. A deferred close checks
+  the claim again before closing an empty owner window.
 - Tabs: native window tabs (`NSWindow.tabbingMode`) deferred; Phase 1 uses sidebar
   selection to switch the single editor pane (like Typora). Files selections defer out of
   the native List update, read and verify the file off the main actor, and commit only the

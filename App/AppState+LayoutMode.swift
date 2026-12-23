@@ -113,7 +113,7 @@ extension AppState {
         scheduleAutosave()
     }
 
-    private func reconcileLayoutModeAvailability() {
+    func reconcileLayoutModeAvailability() {
         guard layoutMode == .wysiwyg, !isExperimentalWYSIWYGAvailable else { return }
 
         let reason = preferences.experimentalWYSIWYGEnabled

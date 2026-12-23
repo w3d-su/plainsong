@@ -370,6 +370,13 @@ window. External events use the frontmost workspace window by AppKit z-order, ev
 activation; they cannot rely only on `didBecomeKey` having fired. Exactly one window acts, and no blank scene
 is left behind.
 
+For New File, the save panel's destination is captured before requesting a scene.
+The receiving window rechecks document ownership and the original parent. A missing
+file requires exclusive creation. An overwrite requires the same file identity and
+SHA-256 digest, including when another process edits the same number of bytes in place.
+If the destination changes, report the failure where the user chose the file and let
+them choose again. The delayed write must never adopt a new overwrite target.
+
 | Entry point | Today | Target |
 |---|---|---|
 | Finder Open With, Dock drop, `open -a` (`onOpenURL`) | `WindowFacadeHolder.openExternalURL` (`App/WindowFacadeRoot.swift`); SwiftUI makes a scene for each event because close interception wraps window delegates (W0, probe D) | Same rule as Open; the event's scene is the new window, or closes as it attaches. |

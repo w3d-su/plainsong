@@ -148,7 +148,7 @@ final class WorkspaceWindowRequests {
     func noteAttached(_ facade: AppState, ownerClaimToken: UUID?) {
         let key = SceneKey(facade, ownerClaimToken)
         if let blank = blankScenes.removeValue(forKey: key), blank.facade === facade {
-            closeBlankWindow(of: facade)
+            closeBlankWindow(of: facade, ownerClaimToken: ownerClaimToken)
             return
         }
         guard let claim = claims[key], claim.facade === facade else { return }
@@ -222,10 +222,14 @@ final class WorkspaceWindowRequests {
 
     /// Deferred: `noteAttached` runs while SwiftUI reports the hosting window. The window
     /// stays if something opened in it meanwhile.
-    private func closeBlankWindow(of facade: AppState) {
+    private func closeBlankWindow(of facade: AppState, ownerClaimToken: UUID?) {
         Task { @MainActor [weak facade] in
-            guard let facade, facade.isEmptyWorkspaceWindow else { return }
-            KeyWindowRouter.shared.closeAttachedWindow(of: facade, skippingCloseChecks: true)
+            guard let facade else { return }
+            // A different scene may have reclaimed the same empty owner since attach.
+            let router = KeyWindowRouter.shared
+            if let ownerClaimToken, !router.isCurrentOwnerClaim(ownerClaimToken, facade: facade) { return }
+            guard facade.isEmptyWorkspaceWindow else { return }
+            router.closeAttachedWindow(of: facade, skippingCloseChecks: true)
         }
     }
 }

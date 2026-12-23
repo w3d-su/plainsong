@@ -121,6 +121,51 @@ final class WindowLateSceneAppTests: XCTestCase {
         XCTAssertTrue(primary.isEmptyWorkspaceWindow, "the expired open never runs there")
     }
 
+    func testDeferredBlankCloseDoesNotCloseAReclaimedOwnerAfterAttach() async throws {
+        let router = KeyWindowRouter.shared
+        let old = try XCTUnwrap(windows.first)
+        old.close()
+        let unused = makeScene()
+        XCTAssertTrue(unused.facade === primary)
+        let token = try XCTUnwrap(unused.ownerClaimToken)
+        WorkspaceWindowRequests.shared.closeWhenAttached(ExternalEventScene(facade: primary, ownerClaimToken: token))
+        let unusedWindow = makeWindow()
+        router.attach(unusedWindow, to: primary, ownerClaimToken: token)
+        // Reclaim synchronously before the deferred MainActor task can run.
+        unusedWindow.close()
+        let replacement = makeScene()
+        let replacementWindow = makeWindow()
+        XCTAssertTrue(replacement.facade === primary)
+        router.attach(replacementWindow, to: primary, ownerClaimToken: replacement.ownerClaimToken)
+        await settle()
+
+        XCTAssertTrue(router.facade(for: replacementWindow) === primary)
+        XCTAssertTrue(primary.isEmptyWorkspaceWindow)
+    }
+
+    func testReclaimedOwnerFallsBackWhenWYSIWYGWasDisabledWhileClosed() throws {
+        let router = KeyWindowRouter.shared
+        primary.preferences.setExperimentalWYSIWYGEnabled(true)
+        primary.setLayoutMode(.wysiwyg)
+        let sibling = makeScene().facade
+        router.attach(makeWindow(), to: sibling)
+        sibling.setLayoutMode(.sourcePreview)
+        try XCTUnwrap(windows.first).close()
+        XCTAssertFalse(router.hasAttachedWindow(primary))
+        sibling.preferences.setExperimentalWYSIWYGEnabled(false)
+
+        let reopened = makeScene()
+        XCTAssertTrue(reopened.facade === primary)
+        router.attach(makeWindow(), to: primary, ownerClaimToken: reopened.ownerClaimToken)
+
+        XCTAssertEqual(primary.layoutMode, .sourceOnly)
+        XCTAssertNotNil(primary.wysiwygFallbackMessage)
+        XCTAssertEqual(sibling.layoutMode, .sourcePreview)
+        sibling.preferences.setExperimentalWYSIWYGEnabled(true)
+        XCTAssertEqual(primary.layoutMode, .sourceOnly)
+        XCTAssertFalse(primary.shouldUseWYSIWYGPresentation)
+    }
+
     // MARK: - Fixture
 
     private func makeScene() -> WindowFacadeHolder {
