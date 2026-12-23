@@ -164,6 +164,11 @@ struct MarkdownTextView: NSViewRepresentable {
 
         coordinator.beginRepresentableUpdate()
         defer { coordinator.endRepresentableUpdate() }
+        // A composition or a pending image can defer installation of the next
+        // document. Revoking input must take effect on the current one immediately.
+        if !isEnabled, textView.isEditable {
+            textView.isEditable = false
+        }
         let candidate = prepareCoordinatorInputs(coordinator, for: textView)
         coordinator.attachFocusHandler(to: textView)
 

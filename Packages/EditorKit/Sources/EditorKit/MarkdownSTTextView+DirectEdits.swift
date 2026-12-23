@@ -47,9 +47,19 @@ extension MarkdownSTTextView {
         if hasMultipleTextRanges {
             return coordinator.performMultiRangeEdit(in: self, edit)
         }
-        return coordinator.performPreflightedTextMutation(in: self) {
+        let before = coordinator.sourceRejectionGeneration
+        let authorized = coordinator.performPreflightedTextMutation(in: self) {
+            let selection = selectedRange()
+            let base = coordinator.currentInstalledSourceSnapshot
             inputUndo.perform(edit)
+            if before != coordinator.sourceRejectionGeneration,
+               selection.location != NSNotFound,
+               base == coordinator.currentInstalledSourceSnapshot
+            {
+                textSelection = selection
+            }
         }
+        return authorized && before == coordinator.sourceRejectionGeneration
     }
 }
 
@@ -64,8 +74,43 @@ extension MarkdownSTTextView {
         performDeletion { super.deleteForward(sender) }
     }
 
-    override func deleteBackwardByDecomposingPreviousCharacter(_ sender: Any?) {
-        performDeletion { super.deleteBackwardByDecomposingPreviousCharacter(sender) }
+    override func deleteBackwardByDecomposingPreviousCharacter(_: Any?) {
+        // TextKit's deletionRanges(allowsDecomposition: true) can pass a nil
+        // location to NSTextContentStorage, even on an ASCII insertion point.
+        // Match NSTextView by removing the last scalar of the decomposed cluster.
+        performDirectEdit {
+            guard let source = MarkdownTextView.textStorage(of: self)?.mutableString else { return }
+            let selections = textLayoutManager.textSelections.flatMap(\.textRanges).map {
+                NSRange($0, in: textContentManager)
+            }
+            var changes: [(NSTextRange, String)] = []
+            var boundary = source.length
+            for var range in selections.sorted(by: { $0.location > $1.location }) {
+                guard range.location <= boundary else { return }
+                var replacement = ""
+                if range.length == 0 {
+                    guard range.location > 0 else { continue }
+                    let caret = range.location
+                    // NSString treats the two units of CRLF as separate sequences.
+                    if caret >= 2, source.character(at: caret - 1) == 10, source.character(at: caret - 2) == 13 {
+                        range = NSRange(location: caret - 2, length: 2)
+                    } else {
+                        range = source.rangeOfComposedCharacterSequence(at: caret - 1)
+                        guard NSMaxRange(range) == caret else { return }
+                        let cluster = source.substring(with: range)
+                        replacement = String(cluster.decomposedStringWithCanonicalMapping.unicodeScalars.dropLast())
+                    }
+                }
+                guard NSMaxRange(range) <= boundary, let target = NSTextRange(range, in: textContentManager) else {
+                    return
+                }
+                changes.append((target, replacement))
+                boundary = range.location
+            }
+            for (range, replacement) in changes {
+                replaceCharacters(in: range, with: replacement)
+            }
+        }
     }
 
     override func deleteWordBackward(_ sender: Any?) {

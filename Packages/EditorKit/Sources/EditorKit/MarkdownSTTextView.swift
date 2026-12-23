@@ -6,6 +6,21 @@ import UniformTypeIdentifiers
 @MainActor
 final class MarkdownSTTextView: STTextView {
     let inputUndo = EditorInputUndo()
+    override var isEditable: Bool {
+        didSet {
+            guard !isEditable, hasMarkedText() else { return }
+            if let coordinator = textDelegate as? MarkdownTextViewCoordinator {
+                coordinator.cancelReadOnlyComposition(in: self)
+            } else {
+                unmarkText()
+            }
+        }
+    }
+
+    override var inputContext: NSTextInputContext? {
+        isEditable ? super.inputContext : nil
+    }
+
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
@@ -244,25 +259,6 @@ final class MarkdownSTTextView: STTextView {
         }
     }
 
-    private func focusForMouseInteractionIfNeeded() {
-        guard acceptsFirstResponder,
-              window?.firstResponder !== self
-        else {
-            return
-        }
-
-        ensureInsertionPointIfNeeded()
-        window?.makeFirstResponder(self)
-    }
-
-    private func ensureInsertionPointIfNeeded() {
-        guard selectedRange().location == NSNotFound else {
-            return
-        }
-
-        textSelection = NSRange(location: 0, length: 0)
-    }
-
     private func markedTextSnapshot() -> MarkedTextSnapshot? {
         let range = markedRange()
         guard range.location != NSNotFound,
@@ -434,6 +430,27 @@ final class MarkdownSTTextView: STTextView {
     private func wysiwygZeroWidthCharacterIndex(at pointInView: CGPoint) -> Int? {
         let point = CGPoint(x: pointInView.x - (gutterView?.frame.width ?? 0), y: pointInView.y)
         return WYSIWYGPointerHitTest.characterIndex(at: point, in: self).offset
+    }
+}
+
+private extension MarkdownSTTextView {
+    func focusForMouseInteractionIfNeeded() {
+        guard acceptsFirstResponder,
+              window?.firstResponder !== self
+        else {
+            return
+        }
+
+        ensureInsertionPointIfNeeded()
+        window?.makeFirstResponder(self)
+    }
+
+    func ensureInsertionPointIfNeeded() {
+        guard selectedRange().location == NSNotFound else {
+            return
+        }
+
+        textSelection = NSRange(location: 0, length: 0)
     }
 }
 

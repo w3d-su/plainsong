@@ -26,7 +26,12 @@ extension MarkdownTextViewCoordinator {
         }
 
         defer { isChangingNativeText = false }
+        if !textView.isEditable, textView.hasMarkedText(), let view = textView as? MarkdownSTTextView {
+            cancelReadOnlyComposition(in: view)
+            return
+        }
         isUserEditing = true
+        guard multiRangeUndo == nil else { return }
         syncTextFromTextViewIfNeeded(textView)
         if let textView = textView as? MarkdownSTTextView {
             imageThumbnailPresentationController.documentTextDidChange(in: textView)
@@ -66,6 +71,12 @@ extension MarkdownTextViewCoordinator {
         replacementString: String?
     ) -> Bool {
         isNextNativeEditPreflighted = false
+        // STTextView checks every range before replacing any of them. A single-range
+        // behavior can insert or move the selection here and cancel all other carets.
+        // Use the native command for the full set and never queue per-caret completion.
+        if multiRangeUndo != nil {
+            return authorizeMultiRangeReplacement(affectedCharRange, with: replacementString, in: textView)
+        }
         if !isUpdating, editingBehaviorGuard.isApplying {
             return authorizeReentrantReplacement(in: textView)
         }
@@ -121,7 +132,7 @@ extension MarkdownTextViewCoordinator {
             )
         }
 
-        if !isUpdating, multiRangeUndo == nil {
+        if !isUpdating {
             guard preflightTextMutation(
                 in: textView,
                 allowsPendingStalePublication: true
@@ -161,6 +172,7 @@ extension MarkdownTextViewCoordinator {
         }
 
         isUserEditing = true
+        guard multiRangeUndo == nil else { return }
         syncTextFromTextViewIfNeeded(textView)
         if let textView = textView as? MarkdownSTTextView {
             imageThumbnailPresentationController.documentTextDidChange(in: textView)
@@ -171,7 +183,7 @@ extension MarkdownTextViewCoordinator {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard !isUpdating, let textView = notification.object as? STTextView else {
+        guard !isUpdating, multiRangeUndo == nil, let textView = notification.object as? STTextView else {
             return
         }
 
@@ -186,9 +198,7 @@ extension MarkdownTextViewCoordinator {
         if let textView = textView as? MarkdownSTTextView {
             scheduleMarkedTextReplacementRangeCleanup(for: textView)
         }
-        if multiRangeUndo == nil {
-            publishObservedSelection(textView.selectedRange())
-        }
+        publishObservedSelection(textView.selectedRange())
         // Scroll sync follows the visible top only. Also reporting the caret line sent the
         // preview two targets per keystroke, and it showed both, one frame apart.
         reportVisibleRangeIfNeeded(in: textView)

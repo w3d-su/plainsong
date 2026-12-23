@@ -22,6 +22,22 @@ replay the native group through the same writer and publication checks. Installi
 different source discards invalid ranges. The single-caret path keeps native typing
 coalescing and allocates no temporary manager.
 
+STTextView checks the proposed ranges before starting a native insertion or
+deletion. A single-selection Markdown helper can consume the first range and
+cancel the rest. Multi-range commands therefore use native input at each range.
+Thumbnail refresh, viewport reporting and pending navigation see the final
+selection after acceptance or rollback. If Undo starts with registration suspended,
+Foundation opens no inverse group. After rejecting input, EditorKit resumes its
+own suspension at the start of Undo or Redo, before Foundation decides whether to
+open that group. It leaves any caller-owned suspension in place.
+
+TextKit can raise an invalid-location exception even for ASCII when asked for
+deletion ranges with decomposition enabled. For that command, compute the
+replacement for each selection first. At an insertion point, remove the last
+scalar from the preceding canonically decomposed character, keeping CRLF as one
+line ending. Apply the changes from the end of the source through the same
+native replacement and history paths.
+
 Counting calls to `shouldChangeText` would miss direct edits and commands that
 skip a range. A group opened on the live manager would let the first registration
 erase a pending Redo before App could refuse the command. Rebuilding a single large

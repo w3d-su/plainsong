@@ -9,7 +9,7 @@ final class EditorInputUndo {
     private enum State {
         case idle
         case handling
-        case suspended(UndoManager)
+        case suspended(UndoManager, [CoordinatorNotificationObserver])
     }
 
     private var state = State.idle
@@ -30,7 +30,13 @@ final class EditorInputUndo {
     /// STTextView is done with a refused edit once another begins. Leaving that next
     /// edit unregistered would shift every earlier undo range if App accepts it.
     func resumeRegistration() {
-        guard case let .suspended(manager) = state else { return }
+        guard case let .suspended(manager, _) = state else { return }
+        guard !manager.isUndoing, !manager.isRedoing else { return }
+        restoreRegistration()
+    }
+
+    private func restoreRegistration() {
+        guard case let .suspended(manager, _) = state else { return }
         manager.enableUndoRegistration()
         state = .handling
     }
@@ -45,7 +51,17 @@ final class EditorInputUndo {
         view.breakUndoCoalescing()
         if manager.isUndoRegistrationEnabled {
             manager.disableUndoRegistration()
-            state = .suspended(manager)
+            // A second command in this input can be Undo or Redo. Restore our
+            // suspension before Foundation decides whether to open an inverse
+            // group. Waiting until the replay callback can unbalance the group.
+            let observers = [Notification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange].map { name in
+                CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+                    forName: name, object: manager, queue: nil
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.restoreRegistration() }
+                })
+            }
+            state = .suspended(manager, observers)
         }
         return true
     }

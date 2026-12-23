@@ -649,11 +649,20 @@ names, and `completionWorkspace` republishes only when its value changes literal
   A read-only editor or an active composition blocks paste, drop, Services insertion,
   yank and word-case edits before writer activation. A blocked paste or drop cannot
   start image placement. An outstanding placement checks editability again at commit.
+  Disabling input cancels marked text and restores any source it temporarily replaced.
+  A refused Services insertion or external text drop reports failure even if the
+  pasteboard read succeeded.
   Paste, Services, yank, word-case commands and text dropped from another view first catch
   up with App's revision. If the source has changed, the whole command is refused at every
   caret, never applied to some of them. Typing or pressing Delete at several carets after a
   cancelled composition follows the same rule; a commit still merges from its retained base.
   When one native command edits several ranges, Source submits the result once.
+  Typing and keyboard deletion at several carets use native text replacement.
+  Decomposing Backspace removes one component at each insertion point.
+  If two keyboard deletion ranges overlap, Source refuses the entire command
+  before changing the text. Adjacent ranges remain valid.
+  Single-selection behaviors such as pairing, skip-over, list continuation and
+  automatic completion do not run in the middle of a multi-range command.
   An exact rollback restores every selection and keeps earlier Undo and Redo.
   An accepted command is one Undo step, and Undo and Redo each submit once
   ([multi-range history](docs/decisions/2026-12-23-multi-range-source-history.md)).

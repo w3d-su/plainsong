@@ -3,6 +3,30 @@ import MarkdownCore
 import STTextView
 
 extension MarkdownTextViewCoordinator {
+    /// STTextView's non-open setMarkedText can still receive an in-flight IME
+    /// callback after input is disabled. Unmarking removes the provisional text,
+    /// but an explicit replacement may also have removed part of the source.
+    func cancelReadOnlyComposition(in view: MarkdownSTTextView) {
+        guard !isUpdating, !view.isEditable, view.hasMarkedText() else { return }
+        let base = currentInstalledSourceSnapshot?.source ?? text
+        let caret = view.markedRange().location
+        isUpdating = true
+        view.unmarkText()
+        isUpdating = false
+        view.clearPotentialMarkedTextReplacementRangeIfUnmarked()
+        if !nativeTextMatches(view, base) {
+            applyReconciledSource(base, replacing: "", preservingHistory: true, in: view)
+        }
+        isNativeSourceSynchronized = true
+        isUserEditing = false
+        isUpdating = true
+        view.textSelection = NSRange(location: min(caret, base.utf16.count), length: 0)
+        isUpdating = false
+        publishAppliedSelection(view.selectedRange())
+        settleSourceSynchronizationPending()
+        scheduleDeferredDocumentTransitionRetry()
+    }
+
     func scheduleMarkedTextReplacementRangeCleanup(
         for textView: MarkdownSTTextView
     ) {
@@ -198,6 +222,7 @@ extension MarkdownTextViewCoordinator {
     @discardableResult
     func syncTextFromTextViewIfNeeded(_ textView: STTextView) -> Bool {
         guard multiRangeUndo == nil else { return false }
+        if !textView.isEditable, textView.hasMarkedText() { return false }
         if shouldDeferTextSync(from: textView) {
             isNativeSourceSynchronized = false
             beginSourceSynchronizationPending()
@@ -272,6 +297,7 @@ extension MarkdownTextViewCoordinator {
             settleSourceSynchronizationPending()
             return replaced ? .replaced : .accepted
         case let .rejected(snapshot):
+            sourceRejectionGeneration &+= 1
             lastNativeEdit = nil
             let preservesHistory = preserveHistoryForRollback(to: snapshot, in: textView)
             let didRestoreSource = !nativeTextMatches(

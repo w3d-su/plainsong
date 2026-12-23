@@ -285,6 +285,43 @@ final class EditorProgrammaticWriterActivationTests: XCTestCase {
     }
 }
 
+extension EditorProgrammaticWriterActivationTests {
+    func testDelayedImageDropIsDiscardedWhenReadOnlyOrComposingAtCommit() async throws {
+        for composing in [false, true] {
+            let scenario = try makeScenario(firstWriterIsPending: false)
+            defer {
+                dismantle(scenario.first)
+                dismantle(scenario.second)
+            }
+            let gate = ImageInsertionGate()
+            let view = scenario.first.textView
+            view.textSelection = NSRange(location: 0, length: 0)
+            scenario.first.coordinator.updateImageAssetInserter { await gate.insert($0) }
+            scenario.first.coordinator.attachPasteAndDragHandlers(to: view)
+            XCTAssertEqual(view.imageFileDropHandler?(view, [URL(fileURLWithPath: "/tmp/late.png")]), true)
+            try await waitForImageInsertionInvocation(gate)
+            if composing {
+                view.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+            } else {
+                view.isEditable = false
+            }
+            let marked = view.markedRange()
+            gate.resume(relativePaths: ["assets/late.png"])
+            try await waitForDiscardCount(1, in: gate)
+            XCTAssertEqual(gate.commitCount, 0)
+            XCTAssertTrue(scenario.model.publications.isEmpty)
+            XCTAssertEqual(scenario.model.source, "Stale source")
+            XCTAssertEqual(view.markedRange(), marked)
+            XCTAssertEqual(scenario.first.coordinator.asynchronousTextMutationLeaseCount, 0)
+            if composing {
+                view.insertText("注", replacementRange: .notFound)
+                XCTAssertEqual(scenario.model.source, "注Stale source")
+            }
+            XCTAssertTrue(scenario.model.pendingWriterInstallations.isEmpty)
+        }
+    }
+}
+
 @MainActor
 private extension EditorProgrammaticWriterActivationTests {
     final class Model {

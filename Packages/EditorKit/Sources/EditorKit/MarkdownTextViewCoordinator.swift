@@ -24,6 +24,9 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var isNextNativeEditPreflighted = false
     var sourceHistoryObserver: CoordinatorNotificationObserver?
     var multiRangeUndo: UndoManager?
+    var pendingDeletionOffsets = IndexSet()
+    /// A pasteboard read may succeed even when App rolls back the resulting edit.
+    var sourceRejectionGeneration: UInt64 = 0
     var guardedReplacementBase: EditorDocumentSourceSnapshot?
     var isUserEditing = false
     var lastAppliedHighlightRevision: Int?

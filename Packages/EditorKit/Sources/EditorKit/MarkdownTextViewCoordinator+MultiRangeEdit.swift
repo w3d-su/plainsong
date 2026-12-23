@@ -40,9 +40,14 @@ extension MarkdownTextViewCoordinator {
         multiRangeUndo = actions
         withWriterAuthorizedTextMutation(in: view, edit)
         multiRangeUndo = nil
+        pendingDeletionOffsets.removeAll()
         isNextNativeEditPreflighted = false
         defer {
+            view.clearPotentialMarkedTextReplacementRangeIfUnmarked()
+            imageThumbnailPresentationController.documentTextDidChange(in: view)
             publishObservedSelection(view.selectedRange())
+            reportVisibleRangeIfNeeded(in: view)
+            schedulePendingNavigationAfterInput(in: view)
             scheduleDeferredDocumentTransitionRetry()
         }
         guard !isNativeSourceSynchronized else { return true }
@@ -59,13 +64,35 @@ extension MarkdownTextViewCoordinator {
             return true
         case let .rejected(restored, preservesHistory):
             if preservesHistory {
+                isUpdating = true
                 view.textLayoutManager.textSelections = selections
+                isUpdating = false
+                // Assigning textSelections posts a notification but does not request
+                // STTextView's selection overlay layout, even on a no-op rollback.
+                view.needsLayout = true
+                view.needsDisplay = true
                 if replaying { discardSourceHistory(in: view) }
             } else if !restored {
                 discardSourceHistory(in: view)
             }
             return false
         }
+    }
+
+    /// Two carets in one word or line may both delete through the same boundary.
+    /// STTextView checks all the ranges up front, then uses their original offsets
+    /// in descending order. A second overlapping deletion can reach past the end.
+    func authorizeMultiRangeReplacement(
+        _ range: NSTextRange, with replacement: String?, in textView: STTextView
+    ) -> Bool {
+        guard writerAuthorizedTextView === textView, writerAuthorizedTextMutationDepth > 0 else { return false }
+        guard replacement == "", !range.isEmpty else { return true }
+        let proposed = NSRange(range, in: textView.textContentManager)
+        guard let offsets = Range(proposed), !pendingDeletionOffsets.intersects(integersIn: offsets) else {
+            return false
+        }
+        pendingDeletionOffsets.insert(integersIn: offsets)
+        return true
     }
 
     /// Replay through the same publication boundary. STTextView writes its inverse
