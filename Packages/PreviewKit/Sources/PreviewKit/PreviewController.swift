@@ -321,6 +321,7 @@ public final class PreviewController: NSObject, ObservableObject {
     public func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
+        textEdits = PreviewTextEditState()
         finishInitialReadinessWatchdog()
         invalidatePageReadiness()
         isReady = false
@@ -552,6 +553,8 @@ public extension PreviewController {
 
 extension PreviewController: WKNavigationDelegate {
     public func webViewWebContentProcessDidTerminate(_: WKWebView) {
+        // The old page loses editing authority even when the recovery budget is exhausted.
+        textEdits = PreviewTextEditState(document: checkboxSession, firstRenderID: nextRenderID)
         finishInitialReadinessWatchdog()
         initialReadiness.requiresRetryProbe = false
         invalidatePageReadiness()
@@ -677,8 +680,6 @@ extension PreviewController {
         let renderID = nextRenderID
         nextRenderID += 1
         checkboxRenderID = renderID
-        // The new page has no record of the terminated page's edits.
-        textEdits = PreviewTextEditState(document: checkboxSession, firstRenderID: renderID)
         lastSubmittedRender = checkboxSession.map {
             renderSubmission(request.change, session: $0, renderID: renderID)
         }

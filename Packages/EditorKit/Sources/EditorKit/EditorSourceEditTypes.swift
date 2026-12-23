@@ -73,7 +73,7 @@ public enum EditorSourceEditOutcome: Equatable, Sendable {
 @MainActor
 public struct EditorSourceEditCommand {
     public let request: EditorSourceEditRequest
-    /// App's commit decision for the request's session, asked once before the write.
+    /// App's side-effect-free decision for the session, checked before and after writer activation.
     public let authorization: EditorReplaceAuthorization
     /// Live editor installations App has registered for that session.
     public let installations: Set<EditorDocumentBindingInstallation>

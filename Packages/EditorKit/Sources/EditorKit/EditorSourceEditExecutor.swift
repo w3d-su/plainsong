@@ -154,7 +154,7 @@ extension MarkdownTextViewCoordinator {
         let opened = performPreflightedTextMutation(in: textView) {
             // Activation can call back into the host. A rekey may advance the revision
             // while preserving the installation, source and exact UTF-16 range.
-            guard currentDocumentBindingInstallation == installation,
+            guard authorization.allowsCommit(), currentDocumentBindingInstallation == installation,
                   case let .success(current) = validateSourceEdit(request, afterActivationOf: base, in: textView),
                   isReplaceRangeRevealed(request.range, in: textView)
             else { return }

@@ -249,15 +249,22 @@ The version chain is what proves nothing else changed the source.
 Swift checks the render ID before range and sequence validation. A malformed
 message from an earlier document or terminated page cannot refuse a live chain.
 During the write, a synchronous render after a URL change can still show the
-preceding text. It carries the preceding sequence. A render showing the write
-carries its sequence. Only the successful callback advances the chain, once at
-the final version. Switching documents, disabling editing or recovering the page
-retires the callback along with the chain.
+preceding text. It carries the preceding sequence. Swift compares the exact
+prefix, replacement and suffix before naming a render after this edit or
+advancing the chain at the successful callback's final version. A reconciled
+source that differs from the plan gets no name. If another edit from the live
+page arrives inside the callback, the outer write finishes and Swift resends
+the current source once to replace any optimistic text. Switching documents,
+disabling editing or terminating the page retires the callback along with the
+chain, even if the page has exhausted its recovery attempts.
 
 An accepted edit goes through EditorKit's writer-authorized range write. Both
-before and after writer activation the editor checks the installed binding,
-identity, editability, marked text, source, expected range and fold visibility.
-A revision advance during activation is safe only with the same exact source.
+before and after writer activation the editor checks App's permission, the
+installed binding, identity, editability, marked text, source, expected range
+and fold visibility. Preparing or installing a document during activation
+invalidates the reply before it can update the editor, even when a round trip
+restores the same binding. A revision advance during activation is safe only
+with the same exact source.
 The preview cannot request Undo from a read-only editor, and an existing typing
 run checks editability again before deleting text.
 

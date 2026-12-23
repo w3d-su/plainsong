@@ -114,15 +114,21 @@ extension MarkdownTextViewCoordinator {
         retryingAfterSynchronization: Bool = false
     ) -> Bool {
         let bindingID = installedDocument.installedBindingID
+        let prepared = installedDocument.preparedCandidateGeneration
+        let installed = installedDocument.installedCandidateGeneration
         guard let result = installedDocument.requestWriterActivation(
             installationID: documentBindingInstallationID
         ) else {
             return true
         }
 
-        // A synchronous host callback can install another binding. Even a rejection
-        // carries the old source and must never synchronize it into the new editor.
-        guard installedDocument.installedBindingID == bindingID else { return false }
+        // The installation ID belongs to this coordinator. A synchronous transition
+        // can restore the same binding or leave a candidate waiting to install.
+        // Even a rejection carries a snapshot that belongs to the old generation.
+        guard installedDocument.installedBindingID == bindingID,
+              installedDocument.preparedCandidateGeneration == prepared,
+              installedDocument.installedCandidateGeneration == installed
+        else { return false }
 
         switch result {
         case let .activated(snapshot):

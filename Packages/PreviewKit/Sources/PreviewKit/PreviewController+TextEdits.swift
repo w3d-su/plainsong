@@ -31,6 +31,47 @@ struct PreviewTextEditState {
         let version: Int
         let source: String
         let reference: TextEditReference
+        let edit: PreviewTextEdit
+        private let range: Range<String.Index>
+        var sawReentrantEdit = false
+
+        init?(payload: TextEditedPayload, version: Int, source: String) {
+            let requested = NSRange(location: payload.offset, length: payload.length)
+            let units = source.utf16
+            guard requested.fits(inUTF16Length: units.count) else { return nil }
+            let start = String.Index(utf16Offset: requested.location, in: source)
+            let end = String.Index(utf16Offset: NSMaxRange(requested), in: source)
+            guard start.samePosition(in: source.unicodeScalars) != nil,
+                  end.samePosition(in: source.unicodeScalars) != nil,
+                  units[start ..< end].elementsEqual(payload.expected.utf16)
+            else { return nil }
+            self.version = version
+            self.source = source
+            reference = TextEditReference(renderID: payload.renderID, sequence: payload.sequence)
+            edit = PreviewTextEdit(
+                range: requested, expected: payload.expected, replacement: payload.replacement,
+                undoStep: payload.undoStep
+            )
+            range = start ..< end
+        }
+
+        /// Compare the three pieces directly for native strings. A second full document
+        /// allocation per keystroke would duplicate the editor's planned source.
+        func matchesResult(_ result: String) -> Bool {
+            let matches = source.utf8.withContiguousStorageIfAvailable { before in
+                result.utf8.withContiguousStorageIfAvailable { after in
+                    let prefix = source.utf8.distance(from: source.startIndex, to: range.lowerBound)
+                    let suffix = source.utf8.distance(from: range.upperBound, to: source.endIndex)
+                    guard after.count == prefix + edit.replacement.utf8.count + suffix else { return false }
+                    return after.prefix(prefix).elementsEqual(before.prefix(prefix))
+                        && after.suffix(suffix).elementsEqual(before.suffix(suffix))
+                        && after[prefix ..< (after.count - suffix)].elementsEqual(edit.replacement.utf8)
+                }
+            }
+            if let matches = matches ?? nil { return matches }
+            let planned = (source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+            return ExactSourceText.matches(result, planned)
+        }
     }
 }
 
@@ -56,35 +97,37 @@ extension PreviewController {
     /// renders the document again so the preview shows the source it has. iOS presents no
     /// `DocumentSession` here, and no edit is applied there.
     func handleTextEdited(_ payload: TextEditedPayload, session: DocumentSession?, nextRenderID: Int) {
-        guard allowsTextEditing, let session, textEdits.applying == nil else { return }
+        guard allowsTextEditing, let session, textEdits.document === session else { return }
+        let renderIDs = textEdits.firstRenderID ..< nextRenderID
+        if textEdits.applying != nil {
+            // A nested run loop can deliver more optimistic edits before this write
+            // settles. Resync once, after the outer callback has finished publishing.
+            if renderIDs.contains(payload.renderID) { textEdits.applying?.sawReentrantEdit = true }
+            return
+        }
         let versionBefore = session.version
         let refusal = textEdits.chain.admit(
             payload,
             documentVersion: versionBefore,
-            renderIDs: textEdits.firstRenderID ..< nextRenderID
+            renderIDs: renderIDs
         )
         // Nothing to render again: the edit names no render of the shown document, whose own
         // render is already submitted, or its chain's refusal already rendered it again.
         if refusal == .unknownRender || refusal == .chainRefused {
             return
         }
-        if refusal == nil, let onTextEdited {
-            let edit = PreviewTextEdit(
-                range: NSRange(location: payload.offset, length: payload.length),
-                expected: payload.expected,
-                replacement: payload.replacement,
-                undoStep: payload.undoStep
-            )
-            let reference = TextEditReference(renderID: payload.renderID, sequence: payload.sequence)
-            textEdits.applying = PreviewTextEditState.ApplyingEdit(
-                version: versionBefore, source: session.text, reference: reference
-            )
-            let applied = onTextEdited(edit, session)
+        if refusal == nil, let onTextEdited,
+           let plan = PreviewTextEditState.ApplyingEdit(payload: payload, version: versionBefore, source: session.text)
+        {
+            textEdits.applying = plan
+            let applied = onTextEdited(plan.edit, session)
             // Switching away (even away and back), disabling editing or reloading the page
             // replaces the entire state. The old callback owns neither its chain nor a retry.
-            guard textEdits.document === session, textEdits.applying != nil else { return }
+            guard textEdits.document === session, let applying = textEdits.applying else { return }
             textEdits.applying = nil
-            if applied, session.version > versionBefore {
+            if applied, !applying.sawReentrantEdit, session.version > versionBefore,
+               applying.matchesResult(session.text)
+            {
                 textEdits.chain.recordApplied(version: session.version)
                 return
             }
@@ -124,7 +167,7 @@ extension PreviewController {
             if ExactSourceText.matches(change.text, applying.source) {
                 return TextEditReference(renderID: edit.renderID, sequence: edit.sequence - 1)
             }
-            return edit
+            return applying.matchesResult(change.text) ? edit : nil
         }
         return textEdits.chain.reference(forVersion: change.version)
     }

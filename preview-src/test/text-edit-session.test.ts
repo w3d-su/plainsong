@@ -188,6 +188,21 @@ describe("preview text edit session", () => {
     expect(edits().at(-1)).toMatchObject({ renderID: 4, version: 4, sequence: 1 });
   });
 
+  it("skips the unchanged source at sequence zero during writer activation", async () => {
+    await render(1, "A");
+    const paragraph = block("p");
+    press(paragraph);
+    caret(paragraph.firstChild!, 1);
+    type(paragraph, "臺");
+    await render(2, "A", { textEdit: { renderID: 1, sequence: 0 } });
+    expect(paragraph.textContent).toBe("A臺");
+    type(paragraph, "北");
+    expect(edits().at(-1)).toMatchObject({ renderID: 1, version: 1, sequence: 2, offset: 2 });
+    await render(3, "A臺北", { textEdit: { renderID: 1, sequence: 2 } });
+    expect(block("p")).toBe(paragraph);
+    expect(paragraph.textContent).toBe("A臺北");
+  });
+
   it("does not show a render of an edit the page has since built on", async () => {
     await render(1, source);
     const [first, second] = [block("p"), block("p:last-of-type")];

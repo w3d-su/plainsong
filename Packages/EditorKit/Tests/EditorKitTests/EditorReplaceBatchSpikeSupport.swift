@@ -28,6 +28,7 @@ enum EditorReplaceBatchSpikeSupport {
         var rejectsPublications = false
         var rejectsWriterActivations = false
         var onWriterActivation: (() -> Void)?
+        var activationResult: EditorDocumentWriterEventResult?
         var revisionStep = 1
         /// Accepts a different source than published, as an App reconciliation would.
         var reconcilesPublication: ((String) -> String)?
@@ -66,7 +67,7 @@ enum EditorReplaceBatchSpikeSupport {
                         self.activeWriterInstallation = installation
                         self.writerActivations += 1
                         self.onWriterActivation?()
-                        return .activated(self.snapshot)
+                        return self.activationResult ?? .activated(self.snapshot)
                     case .release:
                         return .released
                     }

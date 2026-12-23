@@ -826,11 +826,14 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 
 For `textEdited`, Swift discards messages from an earlier document or page
 before validating their ranges. A synchronous render during writer activation
-can still show the preceding edit. The chain advances once at the final version
-when the callback succeeds and the same document and page remain active.
-A new page after WebContent recovery starts a fresh chain. The Mac editor
-checks editability, the installed binding, marked text, exact source, range
-and fold visibility again after acquiring the writer. Read-only editors decline
+can still show the preceding edit. Only the exact planned result carries the
+new sequence. The chain advances once at that result's final version when the
+callback succeeds and the same document and page remain active. A nested edit
+from the current page ends the chain and triggers one resync after the write.
+WebContent termination retires the chain even if recovery stops. The Mac editor
+discards writer replies after a transition is prepared or installed and checks
+App authorization, editability, the installed binding, marked text, exact source,
+range and fold visibility again after acquiring the writer. Read-only editors decline
 preview writes and preview Undo.
 
 For `checkboxToggled`, Swift counts lines the way the Markdown parser does. Only
