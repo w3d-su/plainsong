@@ -155,6 +155,66 @@ final class EditorTextDragTests: XCTestCase {
         }
     }
 
+    func testDropWithFoldedMarkdownUsesRawSourceOffsetsAndKeepsDelimiters() throws {
+        let markdown = "**one** two **三**"
+        let range = (markdown as NSString).range(of: "**三**")
+        let outside = NSRange(location: 8, length: 0)
+        let fixture = try Support.makeFixture(markdown, selecting: outside, enableWYSIWYG: true)
+        let view = fixture.textView
+        EditorReplaceBatchSpikeSupport.applyPresentation(markdown, selection: outside, revision: 1, to: view)
+        let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: view))
+        func assertFolded() {
+            for offset in [0, range.location, NSMaxRange(range) - 1] {
+                XCTAssertTrue(WYSIWYGInlineFoldPresentation.containsFoldedDelimiterAttributes(
+                    storage.attributes(at: offset, effectiveRange: nil)
+                ))
+            }
+        }
+        view.textSelection = range
+        assertFolded()
+
+        XCTAssertFalse(try Support.drag(in: view, to: range.location + 2))
+        XCTAssertEqual(Support.selections(in: fixture), [range])
+        XCTAssertEqual(fixture.model.publications, [])
+        XCTAssertFalse(view.undoManager?.canUndo == true)
+        assertFolded()
+
+        XCTAssertTrue(try Support.drag(in: view, to: 0))
+        XCTAssertEqual(fixture.model.source, "**三****one** two ")
+        XCTAssertEqual(Support.text(in: fixture), fixture.model.source)
+        view.undoManager?.undo()
+        XCTAssertEqual(fixture.model.source, markdown)
+        XCTAssertFalse(view.undoManager?.canUndo == true)
+    }
+
+    func testExternalDropDiscardsBothSnapshotsOfInterruptedInternalDrag() throws {
+        let fixture = try Support.makeFixture(source, selecting: four)
+        let view = fixture.textView
+        // AppKit never sent endedAt. Both the local and STTextView snapshots are live.
+        _ = try Support.beginDrag(in: view)
+        view.textSelection = NSRange(location: 16, length: 0)
+        let other = try Support.makeFixture("NEW", selecting: NSRange(location: 0, length: 3))
+        let info = EditorDraggingInfo(string: "NEW", source: other.textView, window: fixture.window)
+        XCTAssertTrue(Support.dropFromOutside(info, in: view))
+        XCTAssertNil(view.textDragOrigin)
+        XCTAssertEqual(fixture.model.source, "one two three foNEWur")
+        XCTAssertEqual(other.model.source, "NEW")
+
+        view.textSelection = three
+        _ = try Support.beginDrag(in: view)
+        view.textSelection = NSRange(location: 10, length: 0)
+        let url = URL(fileURLWithPath: "/tmp/picture.png")
+        var dropped: [URL] = []
+        view.imageFileDropHandler = { _, urls in
+            dropped = urls
+            return true
+        }
+        XCTAssertTrue(Support.dropFromOutside(EditorDraggingInfo(fileURL: url, window: fixture.window), in: view))
+        XCTAssertNil(view.textDragOrigin)
+        XCTAssertEqual(dropped.map(\.path), [url.path])
+        XCTAssertEqual(fixture.model.source, "one two three foNEWur")
+    }
+
     func testDropsFromOutsideTheEditorAreUnchanged() throws {
         let fixture = try Support.makeFixture(source, selecting: four)
         // An earlier drag inside the editor must leave nothing behind for the next drop.

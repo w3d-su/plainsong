@@ -506,8 +506,10 @@ replacement local to EditorKit.
   drop on the dragged text, either end included, changes nothing: the selection comes back
   and no Undo step is left. The drop is also refused, and nothing moves, when the text
   changed during the drag, when the view first has to install App's newer source, and during
-  an IME composition. `prepareForDragOperation` refuses all of these; the move itself is
-  STTextView's. Text from another view or app and image files are not affected.
+  an IME composition. If App refuses writer activation, the editor restores the selection
+  and typing style only while the original source is still installed. A newer source keeps
+  its clamped caret. Read-only editors refuse internal moves. Text from another view or app
+  and image files still drop normally after an interrupted local drag.
 - **Table helper:** Tab/Shift-Tab navigate cells. Tab at the last cell and Shift-Tab at
   the first keep the current selection without inserting text. If the selection extends
   into a list below the table, the same keys can still indent or outdent the selected

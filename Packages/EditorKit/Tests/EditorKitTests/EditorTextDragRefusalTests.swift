@@ -32,6 +32,11 @@ final class EditorTextDragRefusalTests: XCTestCase {
             XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
             if offset == 18 {
                 XCTAssertEqual(Support.text(in: fixture), newer)
+                XCTAssertEqual(Support.selections(in: fixture), [NSRange(location: offset, length: 0)])
+            } else {
+                // A drop on the original text does not even request writer activation.
+                XCTAssertEqual(Support.text(in: fixture), source)
+                XCTAssertEqual(Support.selections(in: fixture), [three])
             }
         }
     }
@@ -68,9 +73,51 @@ final class EditorTextDragRefusalTests: XCTestCase {
     func testRejectedWriterActivationMovesNothingAndLeavesNoUndoStep() throws {
         let fixture = try Support.makeFixture(source, selecting: three)
         fixture.model.rejectsWriterActivations = true
+        let font = NSFont.boldSystemFont(ofSize: 31)
+        fixture.textView.setWYSIWYGSelection(anchor: NSMaxRange(three), activeEnd: three.location)
+        fixture.textView.typingAttributes[.font] = font
 
         XCTAssertFalse(try Support.drag(in: fixture.textView, to: 18))
 
+        XCTAssertEqual(Support.text(in: fixture), source)
+        XCTAssertEqual(Support.selections(in: fixture), [three])
+        XCTAssertEqual(fixture.textView.currentWYSIWYGSelectionExtension()?.anchor, NSMaxRange(three))
+        XCTAssertEqual(fixture.textView.typingAttributes[.font] as? NSFont, font)
+        XCTAssertEqual(fixture.model.publications, [])
+        XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
+    }
+
+    func testRejectedActivationInstallingShorterSourceKeepsClampedCaret() throws {
+        let fixture = try Support.makeFixture(source, selecting: three)
+        fixture.model.rejectsWriterActivations = true
+        fixture.model.source = "new"
+        fixture.model.revision = 5
+
+        XCTAssertFalse(try Support.drag(in: fixture.textView, to: 18))
+
+        XCTAssertEqual(Support.text(in: fixture), "new")
+        XCTAssertEqual(Support.selections(in: fixture), [NSRange(location: 3, length: 0)])
+        XCTAssertEqual(fixture.model.publications, [])
+        XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
+    }
+
+    func testInvalidDropLocationsAreRefusedBeforeMovingText() throws {
+        let fixture = try Support.makeFixture(source, selecting: three)
+        let session = try Support.beginDrag(in: fixture.textView)
+        defer { fixture.textView.draggingSession(session, endedAt: .zero, operation: []) }
+        let origin = try XCTUnwrap(fixture.textView.textDragOrigin)
+        for offset in [-1, NSNotFound, 19] {
+            XCTAssertFalse(origin.allowsInsertion(at: offset))
+        }
+        XCTAssertTrue(origin.allowsInsertion(at: 18))
+    }
+
+    func testReadOnlyEditorRefusesInternalMove() throws {
+        let fixture = try Support.makeFixture(source, selecting: three)
+        XCTAssertFalse(try Support.drag(in: fixture.textView, to: 18) {
+            fixture.textView.isEditable = false
+        })
+        XCTAssertEqual(Support.selections(in: fixture), [three])
         XCTAssertEqual(Support.text(in: fixture), source)
         XCTAssertEqual(fixture.model.publications, [])
         XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
