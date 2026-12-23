@@ -57,20 +57,11 @@ extension MarkdownTextViewCoordinator {
         return requestWriterActivation(in: textView)
     }
 
-    /// A cancelled composition also leaves its base behind. Typing at several carets
-    /// must not publish from it: the first caret installs App's newer source, and the
-    /// others would be written at their old offsets there.
+    /// A cancelled composition also leaves its base behind. Only a composition
+    /// commit may reuse that base with several selections in the view.
     private func replacesSeveralRangesAfterCancelledComposition(in textView: STTextView) -> Bool {
         (textView as? MarkdownSTTextView)?.isCommittingMarkedText != true
             && textView.textLayoutManager.textSelections.flatMap(\.textRanges).count > 1
-    }
-
-    /// Paste, text drops, Services, yank and word-case commands ask here before they read
-    /// the selection, as typing does in shouldChangeText. A composition publishes from its
-    /// retained base.
-    func preflightDirectEdit(in textView: STTextView) -> Bool {
-        guard !isUpdating, !textView.hasMarkedText() else { return true }
-        return preflightTextMutation(in: textView)
     }
 
     /// Undo and Redo replace text without calling shouldChangeText. Rename, Move and an
@@ -139,7 +130,7 @@ extension MarkdownTextViewCoordinator {
         scheduleDeferredDocumentTransitionRetry()
     }
 
-    private func withWriterAuthorizedTextMutation<Result>(
+    func withWriterAuthorizedTextMutation<Result>(
         in textView: STTextView,
         _ mutation: () -> Result
     ) -> Result {

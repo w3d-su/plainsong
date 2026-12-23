@@ -1,5 +1,6 @@
 import AppKit
 @testable import EditorKit
+import STTextView
 import XCTest
 
 /// Rename, Move and an identical Reload release the writer and leave the text alone.
@@ -251,5 +252,148 @@ final class EditorReleasedWriterTests: XCTestCase {
         pasteboard.clearContents()
         XCTAssertTrue(pasteboard.setString(string, forType: .string))
         return fixture.textView.readSelection(from: pasteboard, type: .string)
+    }
+}
+
+extension EditorReleasedWriterTests {
+    func testSecondDiscardCancelsAnObserverWaitingForALateRegistration() throws {
+        for suspended in [false, true] {
+            let fixture = try makeReleasedFixture()
+            let coordinator = fixture.coordinator
+            let history = try XCTUnwrap(fixture.textView.undoManager)
+            coordinator.isChangingNativeText = true
+            coordinator.discardSourceHistory(in: fixture.textView)
+            coordinator.isChangingNativeText = false
+            XCTAssertNotNil(coordinator.sourceHistoryObserver)
+
+            if suspended { history.disableUndoRegistration() }
+            coordinator.discardSourceHistory(in: fixture.textView)
+            XCTAssertNil(coordinator.sourceHistoryObserver)
+            if suspended { history.enableUndoRegistration() }
+            XCTAssertTrue(try paste("!", into: fixture))
+            XCTAssertTrue(history.canUndo)
+            history.undo()
+            XCTAssertEqual(fixture.model.source, "One Two")
+            XCTAssertFalse(history.canUndo)
+        }
+    }
+
+    func testReadOnlyAndMarkedTextBlockDirectCommandsBeforeWriterActivation() throws {
+        for composing in [false, true] {
+            let fixture = try makeReleasedFixture()
+            let view = fixture.textView
+            try prepare(.yank, in: fixture)
+            view.textSelection = NSRange(location: 7, length: 0)
+            if composing {
+                view.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+            } else {
+                view.isEditable = false
+            }
+            let (original, markedRange, selection) = (view.text, view.markedRange(), view.selectedRange())
+            let activations = fixture.model.writerActivations
+            let publications = fixture.model.publications
+            view.pasteHandler = { _, _ in
+                XCTFail("A blocked paste must not start smart paste or image placement")
+                return true
+            }
+            view.paste(nil)
+            XCTAssertFalse(try paste("X", into: fixture))
+            view.yank(nil)
+            view.uppercaseWord(nil)
+            view.lowercaseWord(nil)
+            view.capitalizeWord(nil)
+            XCTAssertEqual(view.text, original)
+            XCTAssertEqual(view.markedRange(), markedRange)
+            XCTAssertEqual(view.selectedRange(), selection)
+            XCTAssertEqual(fixture.model.writerActivations, activations)
+            XCTAssertEqual(fixture.model.publications, publications)
+            XCTAssertNil(fixture.model.activeWriterInstallation)
+            XCTAssertEqual(fixture.model.source, "One Two")
+
+            if composing {
+                view.setMarkedText("ㄓㄨ", selectedRange: NSRange(location: 2, length: 0), replacementRange: .notFound)
+                view.insertText("注", replacementRange: .notFound)
+                XCTAssertEqual(fixture.model.source, "One Two注")
+                view.undoManager?.undo()
+                XCTAssertEqual(fixture.model.source, "One Two")
+            }
+        }
+    }
+
+    func testWriterLossDuringFirstRangeRefusesTheWholeCommandAndPreservesRedo() throws {
+        for command in MultiRangeCommand.allCases {
+            let fixture = try makeReleasedFixture()
+            let view = fixture.textView
+            if command == .yank { try prepare(.yank, in: fixture) }
+            view.insertText("!", replacementRange: NSRange(location: 7, length: 0))
+            let history = try XCTUnwrap(view.undoManager)
+            history.undo()
+            XCTAssertEqual(fixture.model.source, "One Two")
+            try setCarets([1, 3, 5], in: view)
+            let activations = fixture.model.writerActivations
+            let publications = fixture.model.publications.count
+            let base = fixture.model.snapshot
+            let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: view))
+            var revoked = false
+            let revokeOnce: @MainActor () -> Void = {
+                guard !revoked, storage.editedMask.contains(.editedCharacters) else { return }
+                revoked = true
+                fixture.model.activeWriterInstallation = nil
+            }
+            let observer = NotificationCenter.default.addObserver(
+                forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: nil
+            ) { _ in
+                MainActor.assumeIsolated { revokeOnce() }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            switch command {
+            case .paste: XCTAssertFalse(try paste("X", into: fixture))
+            case .yank: view.yank(nil)
+            case .typing: view.insertText("X", replacementRange: .notFound)
+            case .backspace: view.deleteBackward(nil)
+            case .uppercase: view.uppercaseWord(nil)
+            }
+            XCTAssertTrue(revoked)
+            XCTAssertEqual(fixture.model.writerActivations, activations + 1, "\(command)")
+            XCTAssertEqual(fixture.model.publications.count, publications + 1, "\(command)")
+            XCTAssertEqual(fixture.model.snapshot, base)
+            XCTAssertNil(fixture.model.activeWriterInstallation)
+            XCTAssertEqual(view.text, base.source)
+            XCTAssertEqual(view.textLayoutManager.textSelections.flatMap(\.textRanges).map {
+                NSRange($0, in: view.textContentManager).location
+            }, [1, 3, 5])
+            XCTAssertTrue(history.isUndoRegistrationEnabled)
+            XCTAssertTrue(history.canUndo)
+            XCTAssertTrue(history.canRedo)
+            history.redo()
+            XCTAssertEqual(fixture.model.source, "One Two!")
+        }
+    }
+
+    func testMultiRangePastePublishesOnceInEachDirection() throws {
+        let fixture = try makeReleasedFixture()
+        let view = fixture.textView
+        let history = try XCTUnwrap(view.undoManager)
+        try setCarets([0, 3, 7], in: view)
+        let publications = fixture.model.publications.count
+        XCTAssertTrue(try paste("🧪", into: fixture))
+        release(fixture)
+        history.undo()
+        release(fixture)
+        history.redo()
+        XCTAssertEqual(
+            Array(fixture.model.publications.dropFirst(publications)),
+            ["🧪One🧪 Two🧪", "One Two", "🧪One🧪 Two🧪"]
+        )
+        XCTAssertEqual(view.text, "🧪One🧪 Two🧪")
+        fixture.model.rejectsPublications = true
+        history.undo()
+        XCTAssertEqual(view.text, "🧪One🧪 Two🧪")
+        XCTAssertFalse(history.canUndo || history.canRedo)
+        XCTAssertEqual(history.groupingLevel, 0)
+    }
+
+    private enum MultiRangeCommand: CaseIterable {
+        case paste, yank, typing, backspace, uppercase
     }
 }

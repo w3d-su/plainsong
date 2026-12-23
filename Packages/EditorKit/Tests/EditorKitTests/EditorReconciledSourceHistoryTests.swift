@@ -280,6 +280,33 @@ extension EditorReconciledSourceHistoryTests {
         try assertFreshHistory(in: fixture, restored: "peer 🖋 One Two")
     }
 
+    func testClosingOuterGroupPreservesNestedRegistrationSuspensions() throws {
+        let fixture = try makeEditedFixture()
+        let history = try XCTUnwrap(fixture.textView.undoManager)
+        history.beginUndoGrouping()
+        fixture.model.reconcilesPublication = { "peer " + $0 }
+        fixture.textView.insertText("T", replacementRange: NSRange(location: 4, length: 1))
+        fixture.model.reconcilesPublication = nil
+        XCTAssertNotNil(fixture.coordinator.sourceHistoryObserver)
+        // endUndoGrouping itself does nothing when registration is already disabled.
+        let observer = NotificationCenter.default.addObserver(
+            forName: .NSUndoManagerWillCloseUndoGroup, object: history, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated {
+                history.disableUndoRegistration()
+                history.disableUndoRegistration()
+            }
+        }
+        history.endUndoGrouping()
+        NotificationCenter.default.removeObserver(observer)
+        XCTAssertNil(fixture.coordinator.sourceHistoryObserver)
+        for _ in 0 ..< 2 {
+            XCTAssertFalse(history.isUndoRegistrationEnabled)
+            if !history.isUndoRegistrationEnabled { history.enableUndoRegistration() }
+        }
+        try assertFreshHistory(in: fixture, restored: "peer One Two")
+    }
+
     func testReconciledBatchClearsTheSelectionAndNativeActionsTogether() async throws {
         let ready = try await EditorReplaceSingleSupport.makeReady(source: "one one", pattern: "one")
         let prepared = try EditorReplaceBatchProductSupport.prepare(ready, replacement: "ONE")

@@ -9,9 +9,6 @@ extension MarkdownTextViewCoordinator {
             guard let self, let textView else { return false }
             return handlePaste(in: textView, pasteboard: pasteboard)
         }
-        textView.directEditPreflight = { [weak self] textView in
-            self?.preflightDirectEdit(in: textView) ?? true
-        }
 
         if imageAssetInserter == nil {
             textView.imageFileDropHandler = nil
@@ -25,7 +22,6 @@ extension MarkdownTextViewCoordinator {
 
     func detachPasteAndDragHandlers(from textView: MarkdownSTTextView) {
         textView.pasteHandler = nil
-        textView.directEditPreflight = nil
         textView.imageFileDropHandler = nil
     }
 
@@ -132,7 +128,7 @@ extension MarkdownTextViewCoordinator {
     }
 
     private func handlePaste(in textView: MarkdownSTTextView, pasteboard: NSPasteboard) -> Bool {
-        guard MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText()) else {
+        guard textView.canPerformDirectEdit else {
             return false
         }
 
@@ -183,7 +179,7 @@ extension MarkdownTextViewCoordinator {
 
     private func handleImageFileDrop(in textView: MarkdownSTTextView, urls: [URL]) -> Bool {
         guard imageAssetInserter != nil,
-              MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText()),
+              textView.canPerformDirectEdit,
               !urls.isEmpty
         else {
             return false
@@ -270,7 +266,7 @@ extension MarkdownTextViewCoordinator {
               imageAssetInsertionGeneration == context.generation,
               imageAssetContextIDMatches(context.imageAssetContextID),
               !context.requiresPublicationProof || installedDocument.hasSourceContract,
-              MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText())
+              textView.canPerformDirectEdit
         else {
             return false
         }

@@ -8,8 +8,6 @@ final class MarkdownSTTextView: STTextView {
     let inputUndo = EditorInputUndo()
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
-    /// Returns false when the view was out of date or App refused the writer.
-    var directEditPreflight: ((MarkdownSTTextView) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
     /// The current insertText call commits marked text, which is always one replacement.
@@ -128,7 +126,7 @@ final class MarkdownSTTextView: STTextView {
         if Self.shouldReserveMarkedTextKeyForInputContext(event, hasMarkedText: hasMarkedText()) {
             let markedSnapshot = markedTextSnapshot()
             if let inputContext {
-                _ = inputContext.handleEvent(event)
+                inputUndo.perform { _ = inputContext.handleEvent(event) }
                 restoreMarkedTextIfInputContextDiscarded(markedSnapshot, after: event)
             }
             return
@@ -202,6 +200,7 @@ final class MarkdownSTTextView: STTextView {
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard isEditable else { return }
         let wasCommittingMarkedText = isCommittingMarkedText
         isCommittingMarkedText = hasMarkedText()
         defer { isCommittingMarkedText = wasCommittingMarkedText }
@@ -238,7 +237,11 @@ final class MarkdownSTTextView: STTextView {
     }
 
     private func insertNativeText(_ string: Any, replacementRange: NSRange) {
-        inputUndo.perform { super.insertText(string, replacementRange: replacementRange) }
+        if replacementRange == .notFound, hasMultipleTextRanges, !isCommittingMarkedText {
+            performDirectEdit { super.insertText(string, replacementRange: replacementRange) }
+        } else {
+            inputUndo.perform { super.insertText(string, replacementRange: replacementRange) }
+        }
     }
 
     private func focusForMouseInteractionIfNeeded() {
@@ -389,6 +392,7 @@ final class MarkdownSTTextView: STTextView {
     }
 
     @objc override func paste(_ sender: Any?) {
+        guard canPerformDirectEdit else { return }
         if pasteHandler?(self, .general) == true {
             return
         }
@@ -397,6 +401,7 @@ final class MarkdownSTTextView: STTextView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard canPerformDirectEdit else { return [] }
         if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
             return imageFileDropHandler == nil ? [] : .copy
         }
@@ -405,6 +410,7 @@ final class MarkdownSTTextView: STTextView {
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard canPerformDirectEdit else { return [] }
         if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
             guard imageFileDropHandler != nil else { return [] }
             _ = super.draggingUpdated(sender)
@@ -415,6 +421,7 @@ final class MarkdownSTTextView: STTextView {
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard canPerformDirectEdit else { return false }
         let imageURLs = Self.imageFileURLs(from: sender.draggingPasteboard)
         guard !imageURLs.isEmpty else {
             return super.performDragOperation(sender)

@@ -643,17 +643,24 @@ names, and `completionWorkspace` republishes only when its value changes literal
   reload, writer activation or reconciliation) discards stale undo and redo ranges,
   including the edit still being published.
   Rename, Move and an identical Reload release the writer but keep the text and its
-  history. In Source, the next Undo, Redo, paste, drop, Services or word-case edit
-  takes the writer back before it changes the text, as typing does, even if the view
-  has not received the new revision yet.
+  history. In Source, the next Undo, Redo, paste, text drop from another view,
+  Services, yank or word-case edit takes the writer back before it changes the text,
+  as typing does, even if the view has not received the new revision yet.
+  A read-only editor or an active composition blocks paste, drop, Services insertion,
+  yank and word-case edits before writer activation. A blocked paste or drop cannot
+  start image placement. An outstanding placement checks editability again at commit.
   Paste, Services, yank, word-case commands and text dropped from another view first catch
   up with App's revision. If the source has changed, the whole command is refused at every
   caret, never applied to some of them. Typing or pressing Delete at several carets after a
   cancelled composition follows the same rule; a commit still merges from its retained base.
+  When one native command edits several ranges, Source submits the result once.
+  An exact rollback restores every selection and keeps earlier Undo and Redo.
+  An accepted command is one Undo step, and Undo and Redo each submit once
+  ([multi-range history](docs/decisions/2026-12-23-multi-range-source-history.md)).
   Cut and Edit > Delete do not have this guard: they check each selection separately.
   A rejected publication revokes Preview's target even when the text already
   matches. Keep Mine with unchanged source preserves prior Undo and Redo. So do
-  refused typing, paste, text drops, Services, word-case and math commands, composition
+  refused typing, paste, text drops from another view, Services, yank, word-case and math commands, composition
   commits and Replace operations that restore their exact starting revision and text; the
   refusal itself is not registered. Formatting and Find remain focus-specific.
 - One `WKWebView` per editor pane loads the bundled `index.html` once and

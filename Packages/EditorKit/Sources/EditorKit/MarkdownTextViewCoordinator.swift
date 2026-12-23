@@ -23,6 +23,7 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     /// shouldChangeText already asked for the writer on behalf of the next native edit.
     var isNextNativeEditPreflighted = false
     var sourceHistoryObserver: CoordinatorNotificationObserver?
+    var multiRangeUndo: UndoManager?
     var guardedReplacementBase: EditorDocumentSourceSnapshot?
     var isUserEditing = false
     var lastAppliedHighlightRevision: Int?
@@ -103,7 +104,7 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var isLineBreakConversionSheetOpen = false
 
     var hasPendingWriterLease: Bool {
-        isSourceSynchronizationPending || asynchronousTextMutationLeaseCount > 0
+        isSourceSynchronizationPending || asynchronousTextMutationLeaseCount > 0 || multiRangeUndo != nil
     }
 
     init(text: Binding<String>, selection: Binding<NSRange?>) {

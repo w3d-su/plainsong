@@ -42,6 +42,7 @@ extension MarkdownTextViewCoordinator {
     /// A reused editor's undo ranges belong to the old source, even after a new
     /// native edit puts a valid action on top of them.
     func discardSourceHistory(in textView: STTextView) {
+        sourceHistoryObserver = nil
         lastNativeEdit = nil
         textView.breakUndoCoalescing()
         guard let history = textView.undoManager else { return }
@@ -70,15 +71,19 @@ extension MarkdownTextViewCoordinator {
         // Removing actions while a group is open would unbalance its caller.
         sourceHistoryObserver = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
             forName: completion, object: history, queue: nil
-        ) { [weak self, weak textView] _ in
+        ) { [weak self, weak textView, weak history] _ in
             MainActor.assumeIsolated {
-                guard let self, let textView, let history = textView.undoManager else { return }
+                guard let self, let textView, let history else { return }
                 guard history.groupingLevel == 0 else {
                     textView.breakUndoCoalescing()
                     return
                 }
                 self.sourceHistoryObserver = nil
-                history.removeAllActions()
+                if history.isUndoRegistrationEnabled {
+                    history.removeAllActions()
+                } else {
+                    history.removeAllActions(withTarget: textView)
+                }
             }
         })
     }
@@ -192,6 +197,7 @@ extension MarkdownTextViewCoordinator {
 
     @discardableResult
     func syncTextFromTextViewIfNeeded(_ textView: STTextView) -> Bool {
+        guard multiRangeUndo == nil else { return false }
         if shouldDeferTextSync(from: textView) {
             isNativeSourceSynchronized = false
             beginSourceSynchronizationPending()
@@ -204,6 +210,21 @@ extension MarkdownTextViewCoordinator {
             return false
         }
 
+        switch publishNativeSource(in: textView) {
+        case .accepted, .replaced: return true
+        case .unchanged: return false
+        case let .rejected(restored, _): return restored
+        }
+    }
+
+    enum NativePublication {
+        case accepted
+        case replaced
+        case unchanged
+        case rejected(restored: Bool, preservesHistory: Bool)
+    }
+
+    func publishNativeSource(in textView: STTextView) -> NativePublication {
         // SwiftUI compares published strings frequently. Prefer native UTF-8 and
         // preserve the bridged storage string if a surrogate is unpaired.
         let storage = MarkdownTextView.textStorage(of: textView)
@@ -215,7 +236,7 @@ extension MarkdownTextViewCoordinator {
             installedDocument.refreshSourceSnapshot()
             isNativeSourceSynchronized = true
             settleSourceSynchronizationPending()
-            return false
+            return .unchanged
         }
         guard let publicationResult = installedDocument.publishSource(
             newText,
@@ -224,7 +245,7 @@ extension MarkdownTextViewCoordinator {
             text = newText
             isNativeSourceSynchronized = true
             settleSourceSynchronizationPending()
-            return true
+            return .accepted
         }
 
         return applySourcePublication(publicationResult, nativeText: newText, in: textView)
@@ -234,7 +255,7 @@ extension MarkdownTextViewCoordinator {
         _ publicationResult: EditorDocumentSourcePublicationResult,
         nativeText: String,
         in textView: STTextView
-    ) -> Bool {
+    ) -> NativePublication {
         switch publicationResult {
         case let .accepted(snapshot, sourceWasReconciled):
             if let binding = installedDocument.installedBindingID, !sourceWasReconciled {
@@ -242,15 +263,14 @@ extension MarkdownTextViewCoordinator {
             } else {
                 lastNativeEdit = nil
             }
-            if sourceWasReconciled,
-               !nativeSourceStringMatches(nativeText, snapshot.source)
-            {
+            let replaced = sourceWasReconciled && !nativeSourceStringMatches(nativeText, snapshot.source)
+            if replaced {
                 applyReconciledSource(snapshot.source, replacing: nativeText, in: textView)
             }
             installedDocument.acceptSourceSnapshot(snapshot)
             isNativeSourceSynchronized = true
             settleSourceSynchronizationPending()
-            return true
+            return replaced ? .replaced : .accepted
         case let .rejected(snapshot):
             lastNativeEdit = nil
             let preservesHistory = preserveHistoryForRollback(to: snapshot, in: textView)
@@ -273,7 +293,7 @@ extension MarkdownTextViewCoordinator {
                 installationID: documentBindingInstallationID
             )
             scheduleDeferredDocumentTransitionRetry()
-            return didRestoreSource
+            return .rejected(restored: didRestoreSource, preservesHistory: preservesHistory)
         }
     }
 

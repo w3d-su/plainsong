@@ -121,7 +121,7 @@ extension MarkdownTextViewCoordinator {
             )
         }
 
-        if !isUpdating {
+        if !isUpdating, multiRangeUndo == nil {
             guard preflightTextMutation(
                 in: textView,
                 allowsPendingStalePublication: true
@@ -186,7 +186,9 @@ extension MarkdownTextViewCoordinator {
         if let textView = textView as? MarkdownSTTextView {
             scheduleMarkedTextReplacementRangeCleanup(for: textView)
         }
-        publishObservedSelection(textView.selectedRange())
+        if multiRangeUndo == nil {
+            publishObservedSelection(textView.selectedRange())
+        }
         // Scroll sync follows the visible top only. Also reporting the caret line sent the
         // preview two targets per keystroke, and it showed both, one frame apart.
         reportVisibleRangeIfNeeded(in: textView)
