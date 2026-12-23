@@ -190,6 +190,7 @@ extension EditorDirectInputTests {
         var source = ""
         var expected = ""
         var offsets: [Int] = []
+        var expectedCarets: [Int] = []
         for cluster in clusters {
             native.string = "a" + cluster
             source.append(native.string)
@@ -197,10 +198,14 @@ extension EditorDirectInputTests {
             native.setSelectedRange(NSRange(location: native.string.utf16.count, length: 0))
             native.deleteBackwardByDecomposingPreviousCharacter(nil)
             expected.append(native.string)
+            expectedCarets.append(expected.utf16.count)
         }
         let fixture = try makeFixture(source, offsets: offsets)
         fixture.textView.deleteBackwardByDecomposingPreviousCharacter(nil)
         XCTAssertEqual(Array(fixture.model.source.utf16), Array(expected.utf16))
+        XCTAssertEqual(fixture.textView.textLayoutManager.textSelections.flatMap(\.textRanges).map {
+            NSRange($0, in: fixture.textView.textContentManager)
+        }, expectedCarets.map { NSRange(location: $0, length: 0) })
         try checkHistory(fixture, original: source, expected: expected)
         XCTAssertEqual(Array(fixture.model.source.utf16), Array(source.utf16))
     }

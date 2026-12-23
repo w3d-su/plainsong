@@ -83,7 +83,7 @@ extension MarkdownSTTextView {
             let selections = textLayoutManager.textSelections.flatMap(\.textRanges).map {
                 NSRange($0, in: textContentManager)
             }
-            var changes: [(NSTextRange, String)] = []
+            var changes: [(range: NSTextRange, replacement: String)] = []
             var boundary = source.length
             for var range in selections.sorted(by: { $0.location > $1.location }) {
                 guard range.location <= boundary else { return }
@@ -107,10 +107,37 @@ extension MarkdownSTTextView {
                 changes.append((target, replacement))
                 boundary = range.location
             }
-            for (range, replacement) in changes {
-                replaceCharacters(in: range, with: replacement)
+            applyDecomposingDeletions(changes, selections: selections)
+        }
+    }
+
+    private func applyDecomposingDeletions(
+        _ changes: [(range: NSTextRange, replacement: String)], selections: [NSRange]
+    ) {
+        guard !changes.isEmpty else { return }
+        // Each native replacement leaves just its own caret. Compute the
+        // final positions from the original UTF-16 ranges before editing.
+        var carets = IndexSet()
+        if selections.count > 1 {
+            if selections.contains(NSRange(location: 0, length: 0)) { carets.insert(0) }
+            var shift = 0
+            for change in changes.reversed() {
+                let range = NSRange(change.range, in: textContentManager)
+                shift += change.replacement.utf16.count - range.length
+                carets.insert(NSMaxRange(range) + shift)
             }
         }
+        for (range, replacement) in changes {
+            replaceCharacters(in: range, with: replacement)
+        }
+        guard !carets.isEmpty else { return }
+        let start = textContentManager.documentRange.location
+        textLayoutManager.textSelections = carets.compactMap { offset in
+            guard let location = textContentManager.location(start, offsetBy: offset) else { return nil }
+            return NSTextSelection(location, affinity: .downstream)
+        }
+        needsLayout = true
+        needsDisplay = true
     }
 
     override func deleteWordBackward(_ sender: Any?) {

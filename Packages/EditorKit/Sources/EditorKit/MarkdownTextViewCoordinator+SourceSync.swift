@@ -14,7 +14,8 @@ extension MarkdownTextViewCoordinator {
         view.unmarkText()
         isUpdating = false
         view.clearPotentialMarkedTextReplacementRangeIfUnmarked()
-        if !nativeTextMatches(view, base) {
+        let restoredByUnmarking = nativeTextMatches(view, base)
+        if !restoredByUnmarking {
             applyReconciledSource(base, replacing: "", preservingHistory: true, in: view)
         }
         isNativeSourceSynchronized = true
@@ -23,6 +24,17 @@ extension MarkdownTextViewCoordinator {
         view.textSelection = NSRange(location: min(caret, base.utf16.count), length: 0)
         isUpdating = false
         publishAppliedSelection(view.selectedRange())
+        // Only a composition that began while editable invalidated the thumbnail
+        // plan and could have left a request waiting for marked text to clear.
+        if isSourceSynchronizationPending {
+            if restoredByUnmarking {
+                imageThumbnailPresentationController.documentTextDidChange(in: view)
+                if lastAppliedHighlightFoldPlan?.imageRegions.isEmpty == false {
+                    requestReconciledSourcePresentation()
+                }
+            }
+            schedulePendingNavigationAfterInput(in: view)
+        }
         settleSourceSynchronizationPending()
         scheduleDeferredDocumentTransitionRetry()
     }

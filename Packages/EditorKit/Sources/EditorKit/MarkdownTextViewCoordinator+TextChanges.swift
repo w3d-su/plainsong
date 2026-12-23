@@ -167,7 +167,9 @@ extension MarkdownTextViewCoordinator {
         didChangeTextIn _: NSTextRange,
         replacementString _: String
     ) {
-        guard !isUpdating else {
+        // A late IME update is removed by textViewDidChangeText immediately
+        // after this callback. Keep the installed thumbnail plan and navigation.
+        guard !isUpdating, textView.isEditable || !textView.hasMarkedText() else {
             return
         }
 
@@ -183,7 +185,9 @@ extension MarkdownTextViewCoordinator {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard !isUpdating, multiRangeUndo == nil, let textView = notification.object as? STTextView else {
+        guard !isUpdating, multiRangeUndo == nil, let textView = notification.object as? STTextView,
+              textView.isEditable || !textView.hasMarkedText()
+        else {
             return
         }
 
