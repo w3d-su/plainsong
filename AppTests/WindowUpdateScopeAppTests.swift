@@ -148,6 +148,37 @@ final class WindowUpdateScopeAppTests: XCTestCase {
         XCTAssertEqual(window.count, 0)
     }
 
+    /// The editor does not hold an edit made elsewhere, such as in the Inspector, until the session
+    /// publishes. It already shows its own typing.
+    func testOnlyEditsFromOutsideTheEditorPublishTheSessionAfterAPause() async throws {
+        let document = try makeDocument(text: "day 1\n")
+        let session = document.session
+        // The first completion refresh publishes the window; let it finish.
+        document.appState.scheduleCompletionWorkspaceRefresh()
+        await document.appState.completionWorkspaceTask?.value
+        // Every text here has the same counts, so none of them publishes by itself.
+        func edit(_ day: Int, _ apply: (String, DocumentSession) -> Void) {
+            apply("day \(day)\n", session)
+            document.appState.cancelAutosave(for: session)
+        }
+        let window = PublishCounter(document.appState.objectWillChange)
+        let published = PublishCounter(session.objectWillChange)
+
+        edit(2, document.appState.replaceDocumentText)
+        XCTAssertEqual(published.count, 1, "the dirty state")
+        try await waitUntil("the first pause publishes") { published.count == 2 }
+        for day in 3 ... 5 {
+            edit(day, document.appState.replaceDocumentText)
+        }
+        XCTAssertEqual(published.count, 2, "typing in an Inspector field must not reload the editor on every key")
+        try await waitUntil("the second pause publishes") { published.count == 3 }
+        edit(6, document.appState.applyAuthorizedEditorText)
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(published.count, 3, "typing in the editor")
+
+        XCTAssertEqual(window.count, 0)
+    }
+
     /// The title, the jump bar and the `hasOpenDocument` checks read these through `AppState`.
     func testARenamePublishesTheWindowBeforeTheChange() throws {
         let document = try makeDocument(text: "alpha\n")

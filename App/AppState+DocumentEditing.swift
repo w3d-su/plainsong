@@ -23,9 +23,12 @@ extension AppState {
     func applyDocumentText(_ newText: String, to session: DocumentSession) {
         let previousVersion = session.version
         session.replaceText(newText, refreshStatistics: false)
+        // The editor takes text from elsewhere when the session publishes, and refuses a key until
+        // then. An edit that keeps the counts, such as a date's next day, publishes nothing else.
         scheduleDocumentTextSideEffects(
             for: session,
-            shouldRefreshWorkspaceSearch: session.version != previousVersion
+            shouldRefreshWorkspaceSearch: session.version != previousVersion,
+            onStatisticsReady: { $0.objectWillChange.send() }
         )
     }
 
@@ -40,13 +43,14 @@ extension AppState {
 
     private func scheduleDocumentTextSideEffects(
         for session: DocumentSession,
-        shouldRefreshWorkspaceSearch: Bool
+        shouldRefreshWorkspaceSearch: Bool,
+        onStatisticsReady: (@MainActor @Sendable (DocumentSession) -> Void)? = nil
     ) {
         if let url = sessionStateURL(for: session) {
             sessionPolicy.updateDirtyState(for: url, isDirty: session.isDirty)
         }
         scheduleWorkspaceMutationTextRecovery(for: session)
-        session.scheduleStatisticsRefreshAfterEdit()
+        session.scheduleStatisticsRefreshAfterEdit(onReady: onStatisticsReady)
         if session === shownSession {
             scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
             scheduleAutosave()

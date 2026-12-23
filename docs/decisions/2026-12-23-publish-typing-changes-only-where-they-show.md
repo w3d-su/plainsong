@@ -29,8 +29,8 @@ Now each of them publishes on its own:
 
 **A view that shows dirty state, word counts or search state must observe the session or the
 store.** Reading them through `AppState` compiles, but the view then keeps an old value until
-something else updates the window. The same holds for a value that `AppState` computes and does
-not publish, if it changes together with one of these. Three such cases came up here:
+something else updates the window. The same holds for a value that nothing publishes, if one of
+these changes used to refresh it. Four such cases came up here:
 
 - The missing-file banner reads whether there are unsaved edits when Close is clicked, and
   keeps the answer for its dialog.
@@ -41,6 +41,12 @@ not publish, if it changes together with one of these. Three such cases came up 
   watcher's report of the save updated the window.
 - The editor gets no image inserter while a workspace item is created, renamed, moved or moved
   to the Trash. Those operations publish the shown sessions when they start and when they end.
+- The editor takes text from elsewhere, such as the Inspector, when the session publishes. In a
+  document with unsaved edits, an edit that keeps the word and character counts, such as a
+  date's next day, publishes nothing. The source then showed the old text until the next save
+  and refused the first key typed into it, unless a search restarting in the sidebar updated
+  the window first. Now such an edit publishes the session when its count is ready, 0.3 s after
+  the last one. Typing in the editor does not.
 
 In Release builds the stalls after a save, at the start of a Zhuyin phrase and with a search
 left behind are gone. The cost is that the second and third key after a save take 3 to 4 ms
