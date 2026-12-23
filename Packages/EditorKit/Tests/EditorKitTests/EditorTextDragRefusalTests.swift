@@ -1,6 +1,7 @@
 import AppKit
 @testable import EditorKit
 import STTextView
+import SwiftUI
 import XCTest
 
 /// A drag remembers offsets when it starts and applies them at the drop. If the text is no
@@ -113,14 +114,62 @@ final class EditorTextDragRefusalTests: XCTestCase {
     }
 
     func testReadOnlyEditorRefusesInternalMove() throws {
-        let fixture = try Support.makeFixture(source, selecting: three)
-        XCTAssertFalse(try Support.drag(in: fixture.textView, to: 18) {
-            fixture.textView.isEditable = false
-        })
-        XCTAssertEqual(Support.selections(in: fixture), [three])
-        XCTAssertEqual(Support.text(in: fixture), source)
+        for readOnlyAtStart in [false, true] {
+            let fixture = try Support.makeFixture(source, selecting: three)
+            let view = fixture.textView
+            view.isEditable = !readOnlyAtStart
+            let session = try Support.beginDrag(in: view)
+            let info = EditorDraggingInfo(string: "three", source: view, window: fixture.window)
+            _ = view.draggingEntered(info)
+            view.textSelection = NSRange(location: 18, length: 0)
+            XCTAssertEqual(view.selectedRange(), NSRange(location: 18, length: 0))
+            view.isEditable = false
+            let activations = fixture.model.writerActivations
+
+            XCTAssertFalse(Support.finish(session, info: info, in: view))
+            XCTAssertEqual(Support.selections(in: fixture), [three])
+            XCTAssertEqual(Support.text(in: fixture), source)
+            XCTAssertEqual(fixture.model.writerActivations, activations)
+            XCTAssertEqual(fixture.model.publications, [])
+            XCTAssertFalse(view.undoManager?.canUndo == true)
+        }
+    }
+
+    func testWYSIWYGRejectionPublishesRestoredSelectionAfterHover() throws {
+        var observed: [NSRange?] = []
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(
+            source: source, enableWYSIWYG: true,
+            selectionBinding: Binding(get: { observed.last ?? nil }, set: { observed.append($0) })
+        )
+        let view = fixture.textView
+        view.setWYSIWYGSelection(anchor: NSMaxRange(three), activeEnd: three.location)
+        fixture.model.rejectsWriterActivations = true
+        let point = try Support.point(at: 4, in: view)
+        observed.removeAll()
+
+        XCTAssertFalse(try Support.drag(in: view, throughWindowPoints: [point]))
+
+        XCTAssertTrue(observed.contains(NSRange(location: 4, length: 0)))
+        XCTAssertEqual(observed.last ?? nil, three)
+        XCTAssertEqual(view.currentWYSIWYGSelectionExtension()?.anchor, NSMaxRange(three))
+        XCTAssertEqual(view.currentWYSIWYGSelectionExtension()?.activeEnd, three.location)
         XCTAssertEqual(fixture.model.publications, [])
-        XCTAssertFalse(fixture.textView.undoManager?.canUndo == true)
+    }
+
+    func testMissingDropPointRestoresSelectionWithoutActivatingWriter() throws {
+        let fixture = try Support.makeFixture(source, selecting: three)
+        let view = fixture.textView
+        let session = try Support.beginDrag(in: view)
+        let info = EditorDraggingInfo(string: "three", source: view, window: fixture.window)
+        _ = view.draggingEntered(info)
+        view.textLayoutManager.textSelections = []
+        let activations = fixture.model.writerActivations
+
+        XCTAssertFalse(Support.finish(session, info: info, in: view))
+        XCTAssertEqual(Support.selections(in: fixture), [three])
+        XCTAssertEqual(fixture.model.writerActivations, activations)
+        XCTAssertEqual(Support.text(in: fixture), source)
+        XCTAssertFalse(view.undoManager?.canUndo == true)
     }
 
     /// Zhuyin, with part of the composition selected. The insertion ended the composition after

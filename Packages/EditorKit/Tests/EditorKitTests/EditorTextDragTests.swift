@@ -106,20 +106,14 @@ final class EditorTextDragTests: XCTestCase {
 
     /// The caret follows the pointer during a drag, over the dragged text and out again.
     func testDropPointComesFromThePointer() throws {
-        func point(at offset: Int, in textView: MarkdownSTTextView) throws -> NSPoint {
-            let window = try XCTUnwrap(textView.window)
-            let rect = textView.firstRect(forCharacterRange: NSRange(location: offset, length: 1), actualRange: nil)
-            return window.convertPoint(fromScreen: NSPoint(x: rect.minX + 1, y: rect.midY))
-        }
-
         let inside = try Support.makeFixture(source, selecting: three)
-        let insidePoints = try [2, 10].map { try point(at: $0, in: inside.textView) }
+        let insidePoints = try [2, 10].map { try Support.point(at: $0, in: inside.textView) }
         XCTAssertFalse(try Support.drag(in: inside.textView, throughWindowPoints: insidePoints))
         XCTAssertEqual(Support.text(in: inside), source)
         XCTAssertEqual(Support.selections(in: inside), [three])
 
         let outside = try Support.makeFixture(source, selecting: three)
-        let outsidePoints = try [10, 4].map { try point(at: $0, in: outside.textView) }
+        let outsidePoints = try [10, 4].map { try Support.point(at: $0, in: outside.textView) }
         XCTAssertTrue(try Support.drag(in: outside.textView, throughWindowPoints: outsidePoints))
         XCTAssertEqual(Support.text(in: outside), "one threetwo  four")
         XCTAssertEqual(Support.selections(in: outside), [NSRange(location: 9, length: 0)])
@@ -154,7 +148,9 @@ final class EditorTextDragTests: XCTestCase {
             }
         }
     }
+}
 
+extension EditorTextDragTests {
     func testDropWithFoldedMarkdownUsesRawSourceOffsetsAndKeepsDelimiters() throws {
         let markdown = "**one** two **三**"
         let range = (markdown as NSString).range(of: "**三**")
@@ -173,18 +169,29 @@ final class EditorTextDragTests: XCTestCase {
         view.textSelection = range
         assertFolded()
 
-        XCTAssertFalse(try Support.drag(in: view, to: range.location + 2))
-        XCTAssertEqual(Support.selections(in: fixture), [range])
-        XCTAssertEqual(fixture.model.publications, [])
-        XCTAssertFalse(view.undoManager?.canUndo == true)
-        assertFolded()
+        let manager = try XCTUnwrap(view.undoManager)
+        for offset in range.location ... NSMaxRange(range) {
+            XCTAssertFalse(try Support.drag(in: view, to: offset))
+            XCTAssertEqual(Support.selections(in: fixture), [range])
+            XCTAssertEqual(fixture.model.publications, [])
+            XCTAssertFalse(manager.canUndo)
+            assertFolded()
+        }
 
         XCTAssertTrue(try Support.drag(in: view, to: 0))
-        XCTAssertEqual(fixture.model.source, "**三****one** two ")
-        XCTAssertEqual(Support.text(in: fixture), fixture.model.source)
-        view.undoManager?.undo()
+        let moved = "**三****one** two "
+        XCTAssertEqual(fixture.model.source, moved)
+        XCTAssertEqual(Support.text(in: fixture), moved)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: range.length, length: 0))
+        manager.undo()
         XCTAssertEqual(fixture.model.source, markdown)
-        XCTAssertFalse(view.undoManager?.canUndo == true)
+        XCTAssertEqual(Support.text(in: fixture), markdown)
+        XCTAssertEqual(view.selectedRange(), range)
+        XCTAssertFalse(manager.canUndo)
+        manager.redo()
+        XCTAssertEqual(fixture.model.source, moved)
+        XCTAssertEqual(Support.text(in: fixture), moved)
+        XCTAssertFalse(manager.canRedo)
     }
 
     func testExternalDropDiscardsBothSnapshotsOfInterruptedInternalDrag() throws {
@@ -192,13 +199,21 @@ final class EditorTextDragTests: XCTestCase {
         let view = fixture.textView
         // AppKit never sent endedAt. Both the local and STTextView snapshots are live.
         _ = try Support.beginDrag(in: view)
-        view.textSelection = NSRange(location: 16, length: 0)
+        let point = try Support.point(at: 16, in: view)
         let other = try Support.makeFixture("NEW", selecting: NSRange(location: 0, length: 3))
         let info = EditorDraggingInfo(string: "NEW", source: other.textView, window: fixture.window)
-        XCTAssertTrue(Support.dropFromOutside(info, in: view))
+        XCTAssertTrue(Support.dropFromOutside(info, in: view, at: point))
         XCTAssertNil(view.textDragOrigin)
         XCTAssertEqual(fixture.model.source, "one two three foNEWur")
         XCTAssertEqual(other.model.source, "NEW")
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(fixture.model.source, source)
+        XCTAssertEqual(Support.text(in: fixture), source)
+        XCTAssertFalse(manager.canUndo)
+        manager.redo()
+        XCTAssertEqual(fixture.model.source, "one two three foNEWur")
+        XCTAssertFalse(manager.canRedo)
 
         view.textSelection = three
         _ = try Support.beginDrag(in: view)
@@ -209,10 +224,65 @@ final class EditorTextDragTests: XCTestCase {
             dropped = urls
             return true
         }
-        XCTAssertTrue(Support.dropFromOutside(EditorDraggingInfo(fileURL: url, window: fixture.window), in: view))
+        XCTAssertTrue(try Support.dropFromOutside(
+            EditorDraggingInfo(fileURL: url, window: fixture.window),
+            in: view,
+            at: Support.point(at: 10, in: view)
+        ))
         XCTAssertNil(view.textDragOrigin)
         XCTAssertEqual(dropped.map(\.path), [url.path])
         XCTAssertEqual(fixture.model.source, "one two three foNEWur")
+    }
+
+    func testDragCanLeaveAndReenterBeforeMovingTheOriginalText() throws {
+        let fixture = try Support.makeFixture(source, selecting: three)
+        let view = fixture.textView
+        let session = try Support.beginDrag(in: view)
+        let info = EditorDraggingInfo(string: "three", source: view, window: fixture.window)
+        XCTAssertEqual(view.draggingEntered(info), .move)
+        info.draggingLocation = try Support.point(at: 10, in: view)
+        XCTAssertEqual(view.draggingUpdated(info), .move)
+        view.draggingExited(info)
+        XCTAssertNotNil(view.textDragOrigin)
+        XCTAssertEqual(view.draggingEntered(info), .move)
+        info.draggingLocation = try Support.point(at: 4, in: view)
+        XCTAssertEqual(view.draggingUpdated(info), .move)
+
+        XCTAssertTrue(Support.finish(session, info: info, in: view))
+        XCTAssertNil(view.textDragOrigin)
+        XCTAssertEqual(fixture.model.source, "one threetwo  four")
+        view.undoManager?.undo()
+        XCTAssertEqual(fixture.model.source, source)
+        XCTAssertFalse(view.undoManager?.canUndo == true)
+    }
+
+    func testDraggingAnInlineImageMovesOnlyItsRawMarkdown() async throws {
+        typealias Image = WYSIWYGImageThumbnailGateSupport
+        let fixture = try Image.makeWindowedEditor()
+        defer { fixture.window.orderOut(nil) }
+        let view = fixture.textView
+        let range = Image.imageRange
+        _ = try await Image.waitForMarker(
+            in: view, range: range, matching: { if case .ready = $0.visualState { true } else { false } }
+        )
+        view.textSelection = range
+        _ = try Image.assertLiveAttachment(in: view, imageRange: range)
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.removeAllActions()
+        XCTAssertFalse(try Support.drag(in: view, to: range.location + 1))
+        XCTAssertEqual(view.selectedRange(), range)
+        XCTAssertEqual(Image.text(in: view), Image.source)
+        XCTAssertFalse(manager.canUndo)
+
+        XCTAssertTrue(try Support.drag(in: view, to: 0))
+        let moved = Image.imageSource + (Image.source as NSString).replacingCharacters(in: range, with: "")
+        XCTAssertEqual(Image.text(in: view), moved)
+        Image.assertNoObjectReplacementOrZeroWidth(Image.text(in: view))
+        manager.undo()
+        XCTAssertEqual(Image.text(in: view), Image.source)
+        XCTAssertFalse(manager.canUndo)
+        manager.redo()
+        XCTAssertEqual(Image.text(in: view), moved)
     }
 
     func testDropsFromOutsideTheEditorAreUnchanged() throws {

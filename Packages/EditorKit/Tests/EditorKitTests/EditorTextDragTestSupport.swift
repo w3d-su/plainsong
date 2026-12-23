@@ -51,9 +51,23 @@ enum EditorTextDragTestSupport {
     }
 
     /// A drop that no drag in this editor started, such as text from another app.
-    static func dropFromOutside(_ info: EditorDraggingInfo, in textView: MarkdownSTTextView) -> Bool {
+    static func dropFromOutside(
+        _ info: EditorDraggingInfo,
+        in textView: MarkdownSTTextView,
+        at point: NSPoint? = nil
+    ) -> Bool {
         _ = textView.draggingEntered(info)
+        if let point {
+            info.draggingLocation = point
+            XCTAssertFalse(textView.draggingUpdated(info).isEmpty)
+        }
         return drop(info, in: textView)
+    }
+
+    static func point(at offset: Int, in textView: MarkdownSTTextView) throws -> NSPoint {
+        let window = try XCTUnwrap(textView.window)
+        let rect = textView.firstRect(forCharacterRange: NSRange(location: offset, length: 1), actualRange: nil)
+        return window.convertPoint(fromScreen: NSPoint(x: rect.minX + 1, y: rect.midY))
     }
 
     static func beginDrag(in textView: MarkdownSTTextView) throws -> NSDraggingSession {
@@ -73,7 +87,7 @@ enum EditorTextDragTestSupport {
         }
     }
 
-    private static func finish(
+    static func finish(
         _ session: NSDraggingSession,
         info: EditorDraggingInfo,
         in textView: MarkdownSTTextView
