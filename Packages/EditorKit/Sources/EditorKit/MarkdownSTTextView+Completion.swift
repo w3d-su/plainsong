@@ -112,7 +112,7 @@ final class EditorCompletionViewController: STCompletionViewController {
     weak var editor: STTextView?
 
     override func insertNewline(_ sender: Any?) {
-        if let editor = dismissStaleRows() {
+        if let editor = dismissRows(onlyIfStale: true) {
             editor.insertNewline(sender)
         } else {
             super.insertNewline(sender)
@@ -120,7 +120,7 @@ final class EditorCompletionViewController: STCompletionViewController {
     }
 
     override func insertTab(_ sender: Any?) {
-        if let editor = dismissStaleRows() {
+        if let editor = dismissRows(onlyIfStale: true) {
             editor.insertTab(sender)
         } else {
             super.insertTab(sender)
@@ -128,17 +128,26 @@ final class EditorCompletionViewController: STCompletionViewController {
     }
 
     override func insertLineBreak(_ sender: Any?) {
-        if let editor = dismissStaleRows() {
+        if let editor = dismissRows(onlyIfStale: true) {
             editor.insertLineBreak(sender)
         } else {
             super.insertLineBreak(sender)
         }
     }
 
-    private func dismissStaleRows() -> STTextView? {
+    /// Option-Return and Option-Tab are editor commands even when the rows are current.
+    override func insertNewlineIgnoringFieldEditor(_ sender: Any?) {
+        dismissRows(onlyIfStale: false)?.insertNewlineIgnoringFieldEditor(sender)
+    }
+
+    override func insertTabIgnoringFieldEditor(_ sender: Any?) {
+        dismissRows(onlyIfStale: false)?.insertTabIgnoringFieldEditor(sender)
+    }
+
+    private func dismissRows(onlyIfStale: Bool) -> STTextView? {
         guard let editor, let coordinator = editor.textDelegate as? MarkdownTextViewCoordinator,
               let row = items.first as? MarkdownCompletionItem,
-              row.request !== coordinator.completionRequest,
+              row.request.textView === editor, !onlyIfStale || row.request !== coordinator.completionRequest,
               editor.window != nil, EditorCompletionRequest.canComplete(in: editor) else { return nil }
         editor.cancelComplete(nil)
         return editor

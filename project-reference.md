@@ -496,6 +496,8 @@ replacement local to EditorKit.
   typed identifier, including its case. Use ↓ to choose another language, then Enter.
   A second Enter closes a new fence. Language completion and Enter ignore one leading
   document BOM before a fence. The BOM stays in the file and contributes no indentation.
+  Callers of `typingExtendsFenceInfo` omit that one BOM at document offset zero.
+  U+FEFF on a later line or after the first BOM remains part of the prefix.
   A fence example inside a closed frontmatter block offers no language suggestions.
   Inside an open block or on the opening line of an
   existing closed block, Enter inserts an ordinary newline. A later unclosed block has
@@ -505,6 +507,9 @@ replacement local to EditorKit.
   distinguishes that opener from an existing one so it can preserve blocks below it,
   including blocks whose opening and closing markers look identical. Backspacing
   within the info string keeps the new opener active, even just before a newline.
+  A new document identity, a different binding or revocation ends that tracking,
+  even when the installed text and caret are identical. Updating the same binding
+  without replacing the source preserves it.
   On iOS, if UIKit reports no selection, use the storage edit range for fence
   tracking without recording a keystroke range.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
@@ -630,7 +635,7 @@ the trigger characters below, or ⌃Space manually. Engine is pure Swift in Mark
 | Inside `![](` | `(` | image files in workspace |
 | Emoji shortcode | Type the second alphanumeric character after `:`, as in `:sm` | Insert the Unicode emoji |
 | Frontmatter block | line start on a content line of a closed `---` block | keys: `title`, `description`, `date`, `tags`, `draft`, `slug` + keys learned from sibling files in workspace |
-| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, including compact forms such as `import{Card}from'ui'` and excluding type-only imports such as `import type{Card}from'ui'` and invalid local identifiers. A line whose import clause is malformed (such as a missing `}`) suggests nothing |
+| `.mdx` after `<` | `<` | uppercase local names from single-line default, named, aliased and namespace imports in the first 200 physical lines, including compact forms such as `import{Card}from'ui'` and excluding type-only imports such as `import type{Card}from'ui'`. A malformed clause (invalid binding, missing `}`, empty entry or namespace `* as UI` inside braces) suppresses the whole line. Empty braces and one trailing comma after a named binding are valid |
 
 Ranking preserves prefix over fuzzy matches, recent-item boosts, natural label order
 and source order for ties. When fence languages have alternatives, the typed
@@ -654,7 +659,9 @@ An abandoned edit cannot trigger suggestions on a later change. Reuse the
 installed source snapshot while its revision and native buffer are synchronized.
 Invalidate old items when an edit starts, keeping the window for new results.
 Return and Tab during a refresh reach the editor once if the displayed rows
-belong to the previous edit. Close the list if no results match, if TextKit
+belong to the previous edit. Option-Return and Option-Tab dismiss either current
+or stale suggestions and send the original command to the focused editor once.
+Close the list if no results match, if TextKit
 cannot present them, or if the current request is cancelled. A late result
 cannot close or replace its successor.
 

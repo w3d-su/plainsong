@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownCore
 import STTextView
 import SwiftUI
 
@@ -243,6 +244,8 @@ extension MarkdownTextViewCoordinator {
         if currentDocumentIdentity != candidate.documentIdentity
             || installedDocument.installedBindingID != candidate.documentBinding?.id
         {
+            // Equal source and caret can skip both replacement and selection callbacks.
+            (textView as? MarkdownSTTextView)?.typedFenceOpener = TypedFenceOpener()
             cancelCompletionRequest(in: textView)
             invalidateDeferredReconciledSourcePresentation()
         }
@@ -263,6 +266,7 @@ extension MarkdownTextViewCoordinator {
     }
 
     func revokeInstalledDocumentBinding(in textView: STTextView? = nil) {
+        (textView as? MarkdownSTTextView)?.typedFenceOpener = TypedFenceOpener()
         cancelCompletionRequest(in: textView)
         cancelDeferredDocumentTransition()
         imageAssetInsertionGeneration &+= 1

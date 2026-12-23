@@ -18,6 +18,16 @@ final class CompletionEngineFenceTriggerTests: XCTestCase {
         XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: "```", typed: "sw"))
     }
 
+    func testOnlyTheDocumentAwareCallerRemovesOneLeadingBOM() {
+        let marker = "\u{FEFF}~~~"
+        XCTAssertFalse(CompletionEngine.typingExtendsFenceInfo(linePrefix: marker, typed: "s"))
+        XCTAssertTrue(CompletionEngine.typingExtendsFenceInfo(linePrefix: "~~~", typed: "s"))
+        XCTAssertEqual(completions(from: marker + "sw<caret>").map(\.label), ["sw", "swift"])
+        for prefix in ["\u{FEFF}", "intro\n"] {
+            XCTAssertTrue(completions(from: prefix + marker + "sw<caret>").isEmpty)
+        }
+    }
+
     func testInfoStringStartsAfterTheWholeOpeningMarker() {
         for marker in ["````", "~~~~", "``````", "~~~~~~"] {
             XCTAssertTrue(CompletionEngine.typingExtendsFenceInfo(linePrefix: marker, typed: "s"), marker)

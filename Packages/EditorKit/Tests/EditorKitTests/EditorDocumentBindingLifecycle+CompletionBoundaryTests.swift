@@ -322,16 +322,19 @@ extension EditorDocumentBindingLifecycleTests {
         assertCompletionEnded(in: fixture)
     }
 
-    func testCompletionRefreshingPathDoesNotEatImmediateTabOrReturn() async throws {
+    func testCompletionForwardsTabAndReturnDuringRefreshAndOptionCommandsEvenOnCurrentRows() async throws {
         for (key, code) in [("\t", UInt16(48)), ("\r", UInt16(36))] {
-            let fixture = try await openCompletionFixture("[link](po")
-            defer { closeCompletionFixture(fixture) }
-            fixture.textView.insertText("s", replacementRange: .notFound)
-            XCTAssertTrue(fixture.textView.isCompletionActive)
-            try NSApp.sendEvent(completionEvent(key, code, in: fixture))
-            XCTAssertEqual(Self.text(in: fixture.textView), "[link](pos" + (code == 36 ? "\n" : "\t"))
-            XCTAssertTrue(fixture.coordinator.recentCompletionIDs.isEmpty)
-            assertCompletionEnded(in: fixture)
+            for (refresh, flags) in [(true, NSEvent.ModifierFlags()), (true, .option), (false, .option)] {
+                let fixture = try await openCompletionFixture("[link](po")
+                defer { closeCompletionFixture(fixture) }
+                if refresh { fixture.textView.insertText("s", replacementRange: .notFound) }
+                XCTAssertTrue(fixture.textView.isCompletionActive)
+                try NSApp.sendEvent(completionEvent(key, code, flags, in: fixture))
+                let prefix = refresh ? "[link](pos" : "[link](po"
+                XCTAssertEqual(Self.text(in: fixture.textView), prefix + (code == 36 ? "\n" : "\t"))
+                XCTAssertTrue(fixture.coordinator.recentCompletionIDs.isEmpty)
+                assertCompletionEnded(in: fixture)
+            }
         }
     }
 
@@ -375,16 +378,6 @@ extension EditorDocumentBindingLifecycleTests {
     private func closeCompletionFixture(_ fixture: Fixture) {
         MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: fixture.coordinator)
         fixture.window.orderOut(nil)
-    }
-
-    private func assertCompletionEnded(in fixture: Fixture, line: UInt = #line) {
-        XCTAssertFalse(fixture.textView.isCompletionActive, line: line)
-        XCTAssertFalse(fixture.textView.hasRequestedCompletion, line: line)
-        XCTAssertNil(fixture.textView.queuedCompletion, line: line)
-        XCTAssertNil(fixture.coordinator.completionAfterEdit, line: line)
-        XCTAssertNil(fixture.coordinator.completionRequest, line: line)
-        XCTAssertNil(fixture.coordinator.completionTriggerTask, line: line)
-        XCTAssertNil(fixture.coordinator.completionTask, line: line)
     }
 
     private func completionEvent(

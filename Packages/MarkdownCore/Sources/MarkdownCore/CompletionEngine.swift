@@ -76,6 +76,9 @@ public struct CompletionEngine: Sendable {
 
     public init() {}
 
+    /// Tests the current line up to the caret, before inserting `typed`.
+    /// The caller must omit one leading U+FEFF only at document offset zero.
+    /// This line-only check treats any remaining U+FEFF as content.
     public static func typingExtendsFenceInfo(linePrefix: @autoclosure () -> String?, typed: String) -> Bool {
         guard typed.utf16.count == 1, typed != "`", typed != "~", !typed.contains(where: \.isWhitespace),
               let prefix = linePrefix() else { return false }

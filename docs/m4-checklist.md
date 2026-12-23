@@ -93,6 +93,7 @@ keyboard sequences preserved `c` and `ts`.
 - [ ] Type the full `` ```swift `` without selecting a completion. Confirm the list closes and one Enter closes the fence.
 - [ ] Accept `tsx`, then type `` ```ts `` on a new opener and press Enter. Confirm `ts` stays `ts`. Repeat with `c`, `md` and `tex`.
 - [ ] In a folder workspace, type `[post](` and confirm Markdown/MDX file paths and image paths are suggested.
+- [ ] With path suggestions visible, press Option-Return or Option-Tab. Confirm the list closes and the editor inserts one newline or tab without accepting a suggestion. Repeat immediately after typing another path character.
 - [ ] Type `[section](#` in a document with headings and confirm current-file heading anchors are suggested.
 - [ ] Type `![](` and confirm only image paths are suggested.
 - [ ] Type `:sm` and confirm emoji shortcode suggestions insert the Unicode emoji.
@@ -101,6 +102,7 @@ keyboard sequences preserved `c` and `ts`.
 - [ ] With key suggestions open, type `title:` yourself. Confirm the list closes and pressing Return or Tab keeps the colon without inserting an emoji.
 - [ ] In an `.mdx` file with component imports, type `<` and confirm imported component names are suggested.
 - [ ] In an `.mdx` file with `import type{Card}from'ui'` and `import {Button}from'ui'`, type `<`. Confirm only `Button` appears.
+- [ ] Replace the type-only import with `import { * as Card } from 'ui'` and repeat. Confirm only `Button` appears.
 - [ ] Select `old` in `[post](old)`, press Control-Space, then type `p`. Confirm the text becomes `[post](p)` with no suggestions. Repeat with Escape while Find is closed.
 - [ ] With suggestions open for `:sm`, press Cmd-F and press Return in Find. Repeat with the sidebar search field. Confirm the focused field handles Return and the document stays unchanged.
 - [ ] Switch to another window while suggestions are pending or visible. Confirm the list closes and stays closed on returning to the editor.

@@ -5,45 +5,70 @@ public enum MDXImportParser {
         CompletionDocument(text: text, headings: false, imports: true).componentNames
     }
 
-    /// The line needs the whole shape `import <bindings> from "module"`; otherwise it
-    /// suggests nothing. Within that shape, only a binding that cannot be a component is skipped.
+    /// Validate the entire import clause before suggesting any of its local names.
     static func names(on line: Substring) -> [String] {
         var tokens = ImportTokens(rest: line)
-        guard tokens.next() == "import" else { return [] }
-        var bindings: [[Substring]] = []
-        var token = tokens.next()
-        if let name = token, name != "{", name != "*" {
-            bindings.append([name])
-            token = tokens.next()
-            // `type` names a default binding only before "," or "from". Before
-            // anything else it makes the import type-only.
-            if token == "," {
-                token = tokens.next()
-                guard token == "{" || token == "*" else { return [] }
-            } else if token != "from" {
-                return []
+        guard tokens.next() == "import", let locals = bindingsBeforeFrom(in: &tokens),
+              let module = tokens.next(), isString(module) else { return [] }
+        return locals.compactMap { name in
+            guard let first = name.unicodeScalars.first,
+                  CharacterSet.uppercaseLetters.contains(first) else { return nil }
+            return String(name)
+        }
+    }
+
+    private static func bindingsBeforeFrom(in tokens: inout ImportTokens) -> [Substring]? {
+        var locals: [Substring] = []
+        guard var token = tokens.next() else { return nil }
+        if token != "{", token != "*" {
+            guard isIdentifier(token) else { return nil }
+            locals.append(token)
+            // Without a comma only `from` may follow the default binding.
+            let separator = tokens.next()
+            if separator == "from" { return locals }
+            guard separator == ",", let group = tokens.next() else { return nil }
+            token = group
+        }
+        switch token {
+        case "*":
+            guard tokens.next() == "as", let name = tokens.next(), isIdentifier(name) else { return nil }
+            locals.append(name)
+        case "{":
+            guard readNamedBindings(from: &tokens, into: &locals) else { return nil }
+        default:
+            return nil
+        }
+        return tokens.next() == "from" ? locals : nil
+    }
+
+    /// An empty group and a single trailing comma are both legal.
+    private static func readNamedBindings(from tokens: inout ImportTokens, into locals: inout [Substring]) -> Bool {
+        var binding: [Substring] = []
+        while let token = tokens.next() {
+            if token == "}", binding.isEmpty { return true }
+            if token == "," || token == "}" {
+                guard appendBinding(binding, to: &locals) else { return false }
+                if token == "}" { return true }
+                binding.removeAll(keepingCapacity: true)
+            } else {
+                guard binding.count < 4 else { return false }
+                binding.append(token)
             }
         }
-        if token == "*" {
-            bindings.append(["*", tokens.next() ?? "", tokens.next() ?? ""])
-            token = tokens.next()
-        } else if token == "{" {
-            bindings += tokens.bindingsBeforeClosingBrace()
-            token = tokens.next()
+        return false
+    }
+
+    private static func appendBinding(_ binding: [Substring], to locals: inout [Substring]) -> Bool {
+        // `type as Label` imports a value. `type Foo` and `type Foo as Bar` import only types.
+        let typeOnly = binding.first == "type" && (binding.count == 2 || binding.count == 4)
+        let parts = binding.dropFirst(typeOnly ? 1 : 0)
+        guard let local = parts.last, isIdentifier(local) else { return false }
+        if parts.count != 1 {
+            guard parts.count == 3, parts[parts.startIndex + 1] == "as",
+                  let exported = parts.first, isString(exported) || isIdentifier(exported) else { return false }
         }
-        guard token == "from", let module = tokens.next(), isString(module) else { return [] }
-        return bindings.compactMap(componentName)
-    }
-
-    private static func componentName(in binding: [Substring]) -> String? {
-        guard binding.count == 1 || (binding.count == 3 && binding[1] == "as" && isExport(binding[0])),
-              let name = binding.last, let first = name.unicodeScalars.first,
-              CharacterSet.uppercaseLetters.contains(first), isIdentifier(name) else { return nil }
-        return String(name)
-    }
-
-    private static func isExport(_ name: Substring) -> Bool {
-        name == "*" || isString(name) || isIdentifier(name)
+        if !typeOnly { locals.append(local) }
+        return true
     }
 
     private static func isString(_ token: Substring) -> Bool {
@@ -85,20 +110,6 @@ private struct ImportTokens {
         }
         defer { rest = rest[end...] }
         return rest[..<end]
-    }
-
-    /// The comma-separated bindings of a named group whose `{` was just read. A group
-    /// that never closes, or opens another, leaves no more tokens.
-    mutating func bindingsBeforeClosingBrace() -> [[Substring]] {
-        var bindings: [[Substring]] = [[]]
-        while let token = next(), token != "}" {
-            switch token {
-            case "{": rest = rest[rest.endIndex...]
-            case ",": bindings.append([])
-            default: bindings[bindings.count - 1].append(token)
-            }
-        }
-        return bindings
     }
 
     private func closingQuote(_ quote: Character) -> Substring.Index? {

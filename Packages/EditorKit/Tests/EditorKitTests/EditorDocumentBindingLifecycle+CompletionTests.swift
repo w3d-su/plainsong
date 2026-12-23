@@ -194,6 +194,61 @@ extension EditorDocumentBindingLifecycleTests {
         XCTAssertTrue(popup.isVisible)
     }
 
+    func testDismantlingAnInstalledBindingForgetsTheTypedFence() throws {
+        let (_, fixture) = try makeLinkFixture(source: "")
+        defer { fixture.window.orderOut(nil) }
+        let editor = fixture.textView
+        editor.textSelection = NSRange(location: 0, length: 0)
+        for key in "```js" {
+            editor.insertText(String(key), replacementRange: .notFound)
+        }
+        let caret = editor.selectedRange()
+        XCTAssertTrue(editor.typedFenceOpener.ends(at: caret))
+        MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: fixture.coordinator)
+        XCTAssertFalse(editor.typedFenceOpener.ends(at: caret))
+        assertCompletionEnded(in: fixture)
+    }
+
+    func testTypedFenceBelongsToTheInstalledDocumentAndBindingEvenWithIdenticalText() throws {
+        let block = "\n```\ncode\n```"
+        for changeIdentity in [true, false] {
+            let (model, fixture) = try makeLinkFixture(source: block)
+            let editor = fixture.textView
+            let coordinator = fixture.coordinator
+            defer {
+                MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: coordinator)
+                fixture.window.orderOut(nil)
+            }
+            let identity = try XCTUnwrap(coordinator.currentDocumentIdentity)
+            let binding = try XCTUnwrap(coordinator.installedDocument.installedBindingID)
+            editor.textSelection = NSRange(location: 0, length: 0)
+            for key in "```js" {
+                editor.insertText(String(key), replacementRange: .notFound)
+            }
+            let caret = editor.selectedRange()
+            XCTAssertEqual(model.sourceA, "```js" + block)
+            let current = representable(
+                text: .constant(model.sourceA), identity: identity, bindingID: binding, model: model
+            )
+            current.updateRepresentedTextView(fixture.scrollView, coordinator: coordinator)
+            XCTAssertTrue(editor.typedFenceOpener.ends(at: caret))
+
+            model.sourceB = model.sourceA
+            let next = representable(
+                text: Binding(get: { model.sourceB }, set: { model.sourceB = $0 }),
+                identity: changeIdentity ? EditorDocumentIdentity(rawValue: "next") : identity,
+                bindingID: changeIdentity ? binding : EditorDocumentBindingID(), model: model
+            )
+            next.updateRepresentedTextView(fixture.scrollView, coordinator: coordinator)
+            XCTAssertEqual(editor.selectedRange(), caret)
+            assertCompletionEnded(in: fixture)
+            XCTAssertFalse(editor.typedFenceOpener.ends(at: caret))
+            editor.insertText("\n", replacementRange: .notFound)
+            XCTAssertEqual(model.sourceB, "```js\n" + block)
+            XCTAssertEqual(model.sourceA, "```js" + block)
+        }
+    }
+
     func testUnownedPopupClosesOnEqualSourceRebindingAndDismantle() async throws {
         for rebind in [true, false] {
             let (model, fixture) = try makeLinkFixture()
@@ -293,6 +348,16 @@ extension EditorDocumentBindingLifecycleTests {
         MarkdownTextView.dismantleNSView(fixture.scrollView, coordinator: coordinator)
         XCTAssertTrue(dismantled.isCancelled)
         XCTAssertNil(coordinator.completionRequest)
+    }
+
+    func assertCompletionEnded(in fixture: Fixture, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(fixture.textView.isCompletionActive, file: file, line: line)
+        XCTAssertFalse(fixture.textView.hasRequestedCompletion, file: file, line: line)
+        XCTAssertNil(fixture.textView.queuedCompletion, file: file, line: line)
+        XCTAssertNil(fixture.coordinator.completionAfterEdit, file: file, line: line)
+        XCTAssertNil(fixture.coordinator.completionRequest, file: file, line: line)
+        XCTAssertNil(fixture.coordinator.completionTriggerTask, file: file, line: line)
+        XCTAssertNil(fixture.coordinator.completionTask, file: file, line: line)
     }
 
     func visibleCompletionList(in fixture: Fixture) throws -> STCompletionViewController {

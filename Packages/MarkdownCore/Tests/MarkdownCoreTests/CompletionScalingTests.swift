@@ -54,6 +54,16 @@ final class CompletionScalingTests: XCTestCase {
             "import Card { Broken } from 'ui'",
             "import { Broken, { Card } } from 'ui'",
             "import { \"open as Broken } from 'ui'",
+            "import { * as Card } from 'ui'",
+            "import Card, { Button, * as UI } from 'ui'",
+            "import { , Card } from 'ui'",
+            "import { Card,, } from 'ui'",
+            "import \"bad\", { Card } from 'ui'",
+            "import Card, * as Bad-Name from 'ui'",
+            "import Card, * Panel from 'ui'",
+            "import { Card, Item as } from 'ui'",
+            "import { Card, Bad-Name } from 'ui'",
+            "import { Card, 'quoted' } from 'ui'",
         ] {
             XCTAssertEqual(MDXImportParser.componentNames(in: line + "\nimport Real from 'ui'"), ["Real"], line)
         }
@@ -66,6 +76,8 @@ final class CompletionScalingTests: XCTestCase {
             ("import* as UI from'ui'", ["UI"]),
             ("import*as UI from'ui'", ["UI"]),
             ("import Card,*as UI from'ui'", ["Card", "UI"]),
+            ("import Card,{}from'ui'", ["Card"]),
+            ("import{'*' as Star,lower,type Foo as Bar,Card,}from'ui'", ["Star", "Card"]),
             ("importCard from 'ui'", []),
             ("import'ui'", []),
             ("import('ui')", []),
