@@ -156,7 +156,7 @@ final class WindowUpdateScopeAppTests: XCTestCase {
         // The first completion refresh publishes the window; let it finish.
         document.appState.scheduleCompletionWorkspaceRefresh()
         await document.appState.completionWorkspaceTask?.value
-        // Every text here has the same counts, so none of them publishes by itself.
+        // Every text here has the same counts, so after the first, none of them publishes by itself.
         func edit(_ day: Int, _ apply: (String, DocumentSession) -> Void) {
             apply("day \(day)\n", session)
             document.appState.cancelAutosave(for: session)
@@ -173,7 +173,8 @@ final class WindowUpdateScopeAppTests: XCTestCase {
         XCTAssertEqual(published.count, 2, "typing in an Inspector field must not reload the editor on every key")
         try await waitUntil("the second pause publishes") { published.count == 3 }
         edit(6, document.appState.applyAuthorizedEditorText)
-        try await Task.sleep(nanoseconds: 600_000_000)
+        let count = try XCTUnwrap(session.statisticsTask)
+        await count.value
         XCTAssertEqual(published.count, 3, "typing in the editor")
 
         XCTAssertEqual(window.count, 0)

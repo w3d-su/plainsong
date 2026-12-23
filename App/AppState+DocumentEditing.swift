@@ -24,7 +24,7 @@ extension AppState {
         let previousVersion = session.version
         session.replaceText(newText, refreshStatistics: false)
         // The editor takes text from elsewhere when the session publishes, and refuses a key until
-        // then. An edit that keeps the counts, such as a date's next day, publishes nothing else.
+        // then. With unsaved edits, one that keeps the counts (a date's next day) publishes nothing else.
         scheduleDocumentTextSideEffects(
             for: session,
             shouldRefreshWorkspaceSearch: session.version != previousVersion,

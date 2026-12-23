@@ -43,16 +43,19 @@ these changes used to refresh it. Four such cases came up here:
   to the Trash. Those operations publish the shown sessions when they start and when they end.
 - The editor takes text from elsewhere, such as the Inspector, when the session publishes. In a
   document with unsaved edits, an edit that keeps the word and character counts, such as a
-  date's next day, publishes nothing. The source then showed the old text until the next save
-  and refused the first key typed into it, unless a search restarting in the sidebar updated
-  the window first. Now such an edit publishes the session when its count is ready, 0.3 s after
-  the last one. Typing in the editor does not.
+  date's next day, publishes nothing. The source then kept the old text until something else
+  updated the editor, such as the next save, a moved caret or a search restarting in the
+  sidebar, and refused the first key typed before that. Now such an edit publishes the session
+  when its count is ready, 0.3 s after the last one. Typing in the editor does not.
 
-In Release builds the stalls after a save, at the start of a Zhuyin phrase and with a search
-left behind are gone. The cost is that the second and third key after a save take 3 to 4 ms
-longer. They execute the same instructions, but the stall no longer runs just before them, and
-macOS then runs the main thread more slowly. Highlight trimming was reverted for a similar
-effect ([2026-12-14](../perf/2026-12-14-editor-ablation.md)).
+In Release builds the first key after a save takes 19 ms instead of 41 to 45 ms, and the stalls
+at the start of a Zhuyin phrase and with a search left behind are gone. The cost is that in plain
+typing the second and third key after a save take 3 to 4 ms longer
+([measurements](../perf/2026-12-24-window-update-scope.md)). They execute the same instructions,
+but no longer run right after the stall, when the CPU works faster, and now take as long as any
+other key. The old build slows them as much when its autosave is postponed. Zhuyin phrases do not
+show the cost. Highlight trimming was reverted for a similar effect
+([2026-12-14](../perf/2026-12-14-editor-ablation.md)).
 
 **Open: the owner's acceptance of that cost.** `project-reference.md` §12 rejects every pull
 request that regresses typing latency, whatever it adds. This change waits for an explicit
