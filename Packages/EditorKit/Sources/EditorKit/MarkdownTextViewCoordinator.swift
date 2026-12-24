@@ -86,7 +86,10 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var imageAssetInsertionGeneration: UInt64 = 0
     let imageThumbnailPresentationController = WYSIWYGImagePresentationController()
     var recentCompletionIDs: [String] = []
-    var completionRequestID = 0
+    var proposedCompletion: ProposedCompletionEdit?
+    weak var completionAfterEdit: STTextView?
+    var completionTriggerTask: Task<Void, Never>?
+    var completionRequest: EditorCompletionRequest?
     var completionTask: Task<[Completion], Never>?
     weak var visibleRangeTextView: STTextView?
     var visibleRangeObserver: CoordinatorNotificationObserver?

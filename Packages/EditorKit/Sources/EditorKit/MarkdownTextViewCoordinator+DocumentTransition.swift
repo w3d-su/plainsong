@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownCore
 import STTextView
 import SwiftUI
 
@@ -245,6 +246,9 @@ extension MarkdownTextViewCoordinator {
         if currentDocumentIdentity != candidate.documentIdentity
             || installedDocument.installedBindingID != candidate.documentBinding?.id
         {
+            // Equal source and caret can skip both replacement and selection callbacks.
+            (textView as? MarkdownSTTextView)?.typedFenceOpener = TypedFenceOpener()
+            cancelCompletionRequest(in: textView)
             invalidateDeferredReconciledSourcePresentation()
         }
         let (installation, bindingTransition) = installedDocument.install(candidate)
@@ -266,7 +270,10 @@ extension MarkdownTextViewCoordinator {
         return installation
     }
 
-    func revokeInstalledDocumentBinding() {
+    /// The installed editor still owns its typed fence after a popup has been dismissed.
+    func revokeInstalledDocumentBinding(in textView: STTextView) {
+        (textView as? MarkdownSTTextView)?.typedFenceOpener = TypedFenceOpener()
+        cancelCompletionRequest(in: textView)
         cancelDeferredDocumentTransition()
         imageAssetInsertionGeneration &+= 1
         if hasPendingWriterLease {

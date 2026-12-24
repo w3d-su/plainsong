@@ -2,91 +2,123 @@ import Foundation
 
 public enum MDXImportParser {
     public static func componentNames(in text: String) -> [String] {
-        var names: [String] = []
-        var seen: Set<String> = []
+        CompletionDocument(text: text, headings: false, imports: true).componentNames
+    }
 
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false).prefix(200) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard line.hasPrefix("import "),
-                  let fromRange = line.range(of: " from ")
-            else {
-                continue
-            }
+    /// Validate the entire import clause before suggesting any of its local names.
+    static func names(on line: Substring) -> [String] {
+        var tokens = ImportTokens(rest: line)
+        guard tokens.next() == "import", let locals = bindingsBeforeFrom(in: &tokens),
+              let module = tokens.next(), isString(module) else { return [] }
+        return locals.compactMap { name in
+            guard let first = name.unicodeScalars.first,
+                  CharacterSet.uppercaseLetters.contains(first) else { return nil }
+            return String(name)
+        }
+    }
 
-            let clauseStart = line.index(line.startIndex, offsetBy: "import ".count)
-            let clause = String(line[clauseStart ..< fromRange.lowerBound])
-            for name in importedComponentNames(from: clause) where !seen.contains(name) {
-                seen.insert(name)
-                names.append(name)
+    private static func bindingsBeforeFrom(in tokens: inout ImportTokens) -> [Substring]? {
+        var locals: [Substring] = []
+        guard var token = tokens.next() else { return nil }
+        if token != "{", token != "*" {
+            guard isIdentifier(token) else { return nil }
+            locals.append(token)
+            // Without a comma only `from` may follow the default binding.
+            let separator = tokens.next()
+            if separator == "from" { return locals }
+            guard separator == ",", let group = tokens.next() else { return nil }
+            token = group
+        }
+        switch token {
+        case "*":
+            guard tokens.next() == "as", let name = tokens.next(), isIdentifier(name) else { return nil }
+            locals.append(name)
+        case "{":
+            guard readNamedBindings(from: &tokens, into: &locals) else { return nil }
+        default:
+            return nil
+        }
+        return tokens.next() == "from" ? locals : nil
+    }
+
+    /// An empty group and a single trailing comma are both legal.
+    private static func readNamedBindings(from tokens: inout ImportTokens, into locals: inout [Substring]) -> Bool {
+        var binding: [Substring] = []
+        while let token = tokens.next() {
+            if token == "}", binding.isEmpty { return true }
+            if token == "," || token == "}" {
+                guard appendBinding(binding, to: &locals) else { return false }
+                if token == "}" { return true }
+                binding.removeAll(keepingCapacity: true)
+            } else {
+                guard binding.count < 4 else { return false }
+                binding.append(token)
             }
         }
+        return false
+    }
 
-        return names
+    private static func appendBinding(_ binding: [Substring], to locals: inout [Substring]) -> Bool {
+        // `type as Label` imports a value. `type Foo` and `type Foo as Bar` import only types.
+        let typeOnly = binding.first == "type" && (binding.count == 2 || binding.count == 4)
+        let parts = binding.dropFirst(typeOnly ? 1 : 0)
+        guard let local = parts.last, isIdentifier(local) else { return false }
+        if parts.count != 1 {
+            guard parts.count == 3, parts[parts.startIndex + 1] == "as",
+                  let exported = parts.first, isString(exported) || isIdentifier(exported) else { return false }
+        }
+        if !typeOnly { locals.append(local) }
+        return true
+    }
+
+    private static func isString(_ token: Substring) -> Bool {
+        token.first == "'" || token.first == "\""
+    }
+
+    private static func isIdentifier(_ name: Substring) -> Bool {
+        guard let first = name.unicodeScalars.first,
+              first.properties.isIDStart || first == "_" || first == "$" else { return false }
+        return name.unicodeScalars.dropFirst().allSatisfy {
+            $0.properties.isIDContinue || $0 == "$" || $0 == "\u{200C}" || $0 == "\u{200D}"
+        }
     }
 }
 
-private extension MDXImportParser {
-    static func importedComponentNames(from clause: String) -> [String] {
-        let trimmedClause = clause.trimmingCharacters(in: .whitespaces)
-        guard !trimmedClause.hasPrefix("type ") else { return [] }
+/// Splits an import line into words, quoted strings and the punctuation `{ } , *`.
+/// After an unterminated string there are no more tokens.
+private struct ImportTokens {
+    private var rest: Substring
 
-        // Braces identify the named group; comma splitting first would split pure named imports.
-        if trimmedClause.hasPrefix("{") {
-            return namedComponentNames(from: trimmedClause)
-        }
-
-        if let openBrace = trimmedClause.firstIndex(of: "{") {
-            var defaultClause = String(trimmedClause[..<openBrace]).trimmingCharacters(in: .whitespaces)
-            if defaultClause.hasSuffix(",") {
-                defaultClause.removeLast()
-            }
-            return defaultComponentName(from: defaultClause) +
-                namedComponentNames(from: String(trimmedClause[openBrace...]))
-        }
-
-        if let comma = trimmedClause.firstIndex(of: ",") {
-            return defaultComponentName(from: String(trimmedClause[..<comma])) +
-                namedComponentNames(from: String(trimmedClause[trimmedClause.index(after: comma)...]))
-        }
-
-        return defaultComponentName(from: trimmedClause)
+    init(rest: Substring) {
+        self.rest = rest
     }
 
-    static func defaultComponentName(from clause: String) -> [String] {
-        let trimmed = clause.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return [] }
-
-        let name: String = if trimmed.hasPrefix("* as ") {
-            String(trimmed.dropFirst("* as ".count))
-        } else {
-            trimmed
-        }
-
-        return isComponentName(name) ? [name] : []
-    }
-
-    static func namedComponentNames(from clause: String) -> [String] {
-        guard let openBrace = clause.firstIndex(of: "{"),
-              let closeBrace = clause[openBrace...].firstIndex(of: "}")
-        else {
-            return []
-        }
-
-        let imports = clause[clause.index(after: openBrace) ..< closeBrace]
-        return imports.split(separator: ",").compactMap { rawImport -> String? in
-            var name = rawImport.trimmingCharacters(in: .whitespaces)
-            if name.hasPrefix("type ") {
+    mutating func next() -> Substring? {
+        rest = rest.drop(while: \.isWhitespace)
+        guard let first = rest.first else { return nil }
+        let end: Substring.Index
+        if first == "'" || first == "\"" {
+            guard let close = closingQuote(first) else {
+                rest = rest[rest.endIndex...]
                 return nil
             }
-            if let aliasRange = name.range(of: " as ") {
-                name = String(name[aliasRange.upperBound...])
-            }
-            return isComponentName(name) ? name : nil
+            end = rest.index(after: close)
+        } else if "{},*".contains(first) {
+            end = rest.index(after: rest.startIndex)
+        } else {
+            end = rest.firstIndex { $0.isWhitespace || "{},*'\"".contains($0) } ?? rest.endIndex
         }
+        defer { rest = rest[end...] }
+        return rest[..<end]
     }
 
-    static func isComponentName(_ name: String) -> Bool {
-        guard let firstScalar = name.unicodeScalars.first else { return false }
-        return CharacterSet.uppercaseLetters.contains(firstScalar)
+    private func closingQuote(_ quote: Character) -> Substring.Index? {
+        var escaped = false
+        return rest.indices.dropFirst().first { index in
+            let character = rest[index]
+            if !escaped, character == quote { return true }
+            escaped = !escaped && character == "\\"
+            return false
+        }
     }
 }

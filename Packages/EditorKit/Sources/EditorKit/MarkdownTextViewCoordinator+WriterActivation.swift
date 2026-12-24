@@ -54,7 +54,12 @@ extension MarkdownTextViewCoordinator {
             return true
         }
 
-        return requestWriterActivation(in: textView)
+        guard requestWriterActivation(in: textView) else {
+            // An equal snapshot bypasses source assignment and its cancellation.
+            cancelCompletionRequest(in: textView)
+            return false
+        }
+        return true
     }
 
     /// A cancelled composition also leaves its base behind. Only a composition

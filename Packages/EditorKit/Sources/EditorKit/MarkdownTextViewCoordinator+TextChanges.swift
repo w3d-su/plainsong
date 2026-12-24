@@ -2,18 +2,27 @@ import AppKit
 import MarkdownCore
 import STTextView
 
+struct ProposedCompletionEdit {
+    weak var textView: STTextView?
+    weak var range: NSTextRange?
+    let replacement: String
+}
+
 extension MarkdownTextViewCoordinator {
     func textViewWillChangeText(_ notification: Notification) {
-        guard !isUpdating else {
-            return
+        let textView = notification.object as? STTextView
+        let applyingPair = editingBehaviorGuard.isApplying && completionAfterEdit === textView
+        if isUpdating || (proposedCompletion == nil && !applyingPair) {
+            cancelCompletionRequest(in: textView)
         }
+        guard !isUpdating else { return }
 
-        if let textView = notification.object as? STTextView {
+        if let textView {
             (textView as? MarkdownSTTextView)?.inputUndo.resumeRegistration()
             acquireWriterForDirectEdit(in: textView)
         }
         isChangingNativeText = true
-        if let textView = notification.object as? MarkdownSTTextView {
+        if let textView = textView as? MarkdownSTTextView {
             textView.capturePotentialMarkedTextReplacementRange(textView.selectedRange())
         }
         isNativeSourceSynchronized = false
@@ -40,6 +49,9 @@ extension MarkdownTextViewCoordinator {
         }
         reportVisibleRangeIfNeeded(in: textView)
         schedulePendingNavigationAfterInput(in: textView)
+        if completionAfterEdit === textView, !editingBehaviorGuard.isApplying {
+            requestCompletion(in: textView)
+        }
     }
 
     func textView(
@@ -47,22 +59,31 @@ extension MarkdownTextViewCoordinator {
         willChangeTextIn affectedCharRange: NSTextRange,
         replacementString: String
     ) {
+        if let proposal = proposedCompletion {
+            if proposal.textView === textView, proposal.range === affectedCharRange,
+               proposal.replacement == replacementString, !textView.hasMarkedText()
+            {
+                invalidateCompletionItems()
+                completionAfterEdit = textView
+            } else {
+                cancelCompletionRequest(in: textView)
+            }
+        }
         guard let textView = textView as? MarkdownSTTextView else {
             return
         }
         // Every replacement, including programmatic updates, keeps the shared line index
         // (scroll sync, line numbers) in step without rescanning the document.
-        textView.lineIndexCache.textWillChange(
-            in: NSRange(affectedCharRange, in: textView.textContentManager),
-            replacementString: replacementString
-        )
+        let range = NSRange(affectedCharRange, in: textView.textContentManager)
+        textView.lineIndexCache.textWillChange(in: range, replacementString: replacementString)
         guard !isUpdating else {
+            textView.typedFenceOpener = TypedFenceOpener()
             return
         }
-        textView.confirmPotentialMarkedTextReplacementRange(NSRange(
-            affectedCharRange,
-            in: textView.textContentManager
-        ))
+        textView.typedFenceOpener.trackReplacement(
+            in: range, with: replacementString, storage: MarkdownTextView.textStorage(of: textView)?.mutableString
+        )
+        textView.confirmPotentialMarkedTextReplacementRange(range)
     }
 
     func textView(
@@ -81,17 +102,32 @@ extension MarkdownTextViewCoordinator {
             return authorizeReentrantReplacement(in: textView)
         }
 
+        proposedCompletion = nil
         let fileKind = commandProxy?.currentFileKind() ?? .markdown
         let selection = NSRange(affectedCharRange, in: textView.textContentManager)
         if let textView = textView as? MarkdownSTTextView {
             textView.capturePotentialMarkedTextReplacementRange(selection)
         }
         let shouldTriggerCompletion = replacementString.map {
-            EditorCompletionSupport.shouldTriggerCompletion(
+            if let request = completionRequest, request.selection == selection,
+               $0.count == 1, !$0.contains(where: \.isWhitespace), request.matches(textView),
+               completionTriggerTask?.isCancelled == false || completionTask?.isCancelled == false ||
+               textView.isCompletionActive
+            {
+                return EditorCompletionSupport.continuesCompletion(
+                    with: $0, kind: (textView as? MarkdownSTTextView)?.completionPresentation?.kind
+                )
+            }
+            return EditorCompletionSupport.shouldTriggerCompletion(
                 replacementString: $0,
                 emojiShortcodePrefixBeforeChange: EditorCompletionSupport.emojiShortcodePrefixBeforeSelection(
                     in: textView,
                     selection: selection
+                ),
+                linePrefixBeforeChange: EditorCompletionSupport.linePrefixBeforeSelection(
+                    in: textView,
+                    selection: selection,
+                    requiringFence: true
                 ),
                 fileKind: fileKind
             )
@@ -103,7 +139,15 @@ extension MarkdownTextViewCoordinator {
             fileKind: fileKind,
             editingGuard: editingBehaviorGuard
         )
-        return applyProposedChange(proposedBehavior, to: textView, triggerCompletion: shouldTriggerCompletion)
+        let allowNativeInput = applyProposedChange(
+            proposedBehavior, to: textView, triggerCompletion: shouldTriggerCompletion
+        )
+        if allowNativeInput, shouldTriggerCompletion, !isUpdating, let replacementString {
+            proposedCompletion = ProposedCompletionEdit(
+                textView: textView, range: affectedCharRange, replacement: replacementString
+            )
+        }
+        return allowNativeInput
     }
 
     private func authorizeReentrantReplacement(in textView: STTextView) -> Bool {
@@ -121,6 +165,7 @@ extension MarkdownTextViewCoordinator {
         _ proposedBehavior: EditingBehaviorProposal, to textView: STTextView, triggerCompletion: Bool
     ) -> Bool {
         if case .selectionOnly = proposedBehavior {
+            cancelCompletionRequest(in: textView)
             // Skip-over is selection-only. It must not enter the native-source
             // publication state machine or acquire source mutation authority.
             (textView as? MarkdownSTTextView)?
@@ -144,16 +189,19 @@ extension MarkdownTextViewCoordinator {
             isUserEditing = true
         }
 
+        if triggerCompletion, !isUpdating, case .textMutation = proposedBehavior {
+            invalidateCompletionItems()
+            completionAfterEdit = textView
+        }
         let shouldAllowNativeInput = applyPreflightedEditingBehavior(
             proposedBehavior,
             to: textView
         )
 
-        if triggerCompletion {
-            requestCompletion(afterApplyingChangeIn: textView)
-        }
-
         if !shouldAllowNativeInput {
+            if completionAfterEdit === textView {
+                requestCompletion(in: textView)
+            }
             (textView as? MarkdownSTTextView)?
                 .discardUnconfirmedMarkedTextReplacementRange()
         }
@@ -185,9 +233,11 @@ extension MarkdownTextViewCoordinator {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard !isUpdating, multiRangeUndo == nil, let textView = notification.object as? STTextView,
-              textView.isEditable || !textView.hasMarkedText()
-        else {
+        guard let textView = notification.object as? STTextView else { return }
+        if completionAfterEdit == nil, completionRequest?.matches(textView) != true {
+            cancelCompletionRequest(in: textView)
+        }
+        guard !isUpdating, multiRangeUndo == nil, textView.isEditable || !textView.hasMarkedText() else {
             return
         }
 
@@ -200,6 +250,7 @@ extension MarkdownTextViewCoordinator {
         (textView as? MarkdownSTTextView)?
             .clearPotentialMarkedTextReplacementRangeIfUnmarked()
         if let textView = textView as? MarkdownSTTextView {
+            textView.typedFenceOpener.selectionDidChange(to: textView.selectedRange())
             scheduleMarkedTextReplacementRangeCleanup(for: textView)
         }
         publishObservedSelection(textView.selectedRange())

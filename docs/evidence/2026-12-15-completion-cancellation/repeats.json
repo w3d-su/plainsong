@@ -1,0 +1,64 @@
+{
+  "cases": [
+    "CompletionFenceTriggerTests testChoosingAnAlternativeKeepsTheNewOpenerAboveAnExistingBlock",
+    "CompletionFenceTriggerTests testFenceLanguageListWaitsForTheFirstInfoCharacter",
+    "CompletionFenceTriggerTests testKeepingTypedLanguageDiscardsAlternativesWithoutLosingNewOpener",
+    "CompletionFenceTriggerTests testLinePrefixBeforeSelectionStopsAtLineStartAndStaysBounded",
+    "CompletionFenceTriggerTests testNewlyTypedFenceBeforeBareBlockIsForgottenAfterMovingTheCaret",
+    "CompletionFenceTriggerTests testNonInfoCharactersSkipReadingTheLinePrefix",
+    "TypedFenceCompletionTests testFirstInfoCharacterSkipsOnlyOneDocumentBOM",
+    "TypedFenceCompletionTests testRapidTypingAfterTheDocumentBOMOnlyOpensTheLatestRequest",
+    "TypedFenceCompletionTests testReturnKeepsSwAfterCancellingAndReopeningAtTheSameCaret",
+    "TypedFenceCompletionTests testTypingSwiftDismissesPrefixSuggestionsAndFirstReturnClosesTheFence",
+    "EditorDocumentBindingLifecycleTests testCancellingCurrentQueryClosesTheVisiblePopupAndAllowsReopening",
+    "PendingCompletionTests testAbandonedPreflightCannotTriggerAnUnrelatedChange",
+    "PendingCompletionTests testCancelledTriggerClosesOnlyItsOwnPopup",
+    "PendingCompletionTests testUnownedPopupClosesOnCaretMovementOrOrdinaryInput"
+  ],
+  "runs": {
+    "beforeFixtureLayout": {
+      "logSHA256": "41e0930b03461a0dad7336cf7f06574ab7ccf7b4b4d6326ed6f5a324f1d0fded",
+      "passesOutOf25": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 24, 25, 25, 25],
+      "failures": [
+        "EditorDocumentBindingLifecycleTests testCancellingCurrentQueryClosesTheVisiblePopupAndAllowsReopening"
+      ]
+    },
+    "layoutFirst": {
+      "logSHA256": "a15204aa8884963b915116c50ecaa688fd457b24a3079a8a5d6db12057ffbd5e",
+      "passesOutOf25": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+      "failures": []
+    },
+    "layoutSecond": {
+      "logSHA256": "a838b3ac452dd4403382081adda89ec1d00b1565a0871f4027eeb6322d589866",
+      "passesOutOf25": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+      "failures": []
+    },
+    "manualFirst": {
+      "logSHA256": "849767fa7edab987d1ec20d9702686a7ee8b1b0f3058bc1db74e6fd31d925e44",
+      "passesOutOf25": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 24, 25, 25, 25],
+      "failures": [
+        "EditorDocumentBindingLifecycleTests testCancellingCurrentQueryClosesTheVisiblePopupAndAllowsReopening"
+      ]
+    },
+    "manualSecond": {
+      "logSHA256": "f53789a17b7ce2fb7d8714008000fef918210e328bef5396d090bf16c12f61ce",
+      "passesOutOf25": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+      "failures": []
+    },
+    "typedFirst": {
+      "logSHA256": "835be7df2d5effc27d4d496b4f46c17599f2066f4d2db6783fd83fadd37f4837",
+      "passesOutOf25": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+      "failures": []
+    },
+    "typedSecond": {
+      "logSHA256": "8f6cce9559462b3a1afc03b36960ffacb5eb61399c27f2bc3d8e02a811411759",
+      "passesOutOf25": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+      "failures": []
+    }
+  },
+  "relaunch": {
+    "logSHA256": "d524e7642dac4cc04344cf587d1a180641849a52a5bf0d978bf481e8d1e13e0e",
+    "case": "EditorDocumentBindingLifecycleTests testCancellingCurrentQueryClosesTheVisiblePopupAndAllowsReopening",
+    "passesOutOf10": 10
+  }
+}

@@ -1,0 +1,18 @@
+--- a/PerformanceTests/AppBackedEditorPerformanceTestSupport.swift
++++ b/PerformanceTests/AppBackedEditorPerformanceTestSupport.swift
+@@ -286,8 +286,13 @@
+         let generationBefore = fixture.coordinator.preparedDocumentTransitionGeneration
+         let start = DispatchTime.now().uptimeNanoseconds
+         operation()
+-        await settleScheduledSwiftUIUpdate(in: fixture)
+-        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
++        let handled = DispatchTime.now().uptimeNanoseconds
++        await Task.yield()
++        let resumed = DispatchTime.now().uptimeNanoseconds
++        fixture.hostingView.layoutSubtreeIfNeeded()
++        let laidOut = DispatchTime.now().uptimeNanoseconds
++        let elapsed = Double(laidOut - start) / 1_000_000
++        print("STAGES_NS", handled - start, resumed - handled, laidOut - resumed, laidOut - start)
+         guard let generationBefore,
+               let generationAfter = fixture.coordinator.preparedDocumentTransitionGeneration
+         else {
