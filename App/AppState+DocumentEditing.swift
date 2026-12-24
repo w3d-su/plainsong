@@ -27,6 +27,9 @@ extension AppState {
             for: session,
             shouldRefreshWorkspaceSearch: session.version != previousVersion
         )
+        if session === shownSession {
+            notifyEditorFindDocumentDidChange()
+        }
     }
 
     func applyAuthorizedEditorText(_ newText: String, to session: DocumentSession) {
@@ -36,6 +39,9 @@ extension AppState {
             for: session,
             shouldRefreshWorkspaceSearch: session.version != previousVersion
         )
+        if session === shownSession {
+            notifyEditorFindDocumentDidChange(fromEditor: true)
+        }
     }
 
     private func scheduleDocumentTextSideEffects(
@@ -56,9 +62,6 @@ extension AppState {
         if shouldRefreshWorkspaceSearch {
             cancelPendingEditorNavigationIfNeeded(targeting: session)
             restartActiveWorkspaceSearchAfterRelevantEdit(in: session)
-        }
-        if session === shownSession {
-            notifyEditorFindDocumentDidChange()
         }
     }
 

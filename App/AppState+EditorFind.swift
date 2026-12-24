@@ -38,7 +38,7 @@ extension AppState {
             if editorFindHost.controller.session == nil,
                editorFindHost.controller.pendingNavigationCommand == nil
             {
-                cancelPublishedFindNavigationOnSharedChannel()
+                cancelPendingFindNavigationIfNeeded()
             } else {
                 applyEditorFindNavigationIfNeeded()
             }
@@ -363,6 +363,13 @@ extension AppState {
         }
         var ui = editorFindHost.ui
         ui.applySessionPresentation(editorFindHost.controller.session)
+        // Nothing shows the counter or the highlight while the bar is closed, and a publish would
+        // update the whole window on every key. Both are still kept current: ⌘F does not run an
+        // empty query, so it shows them as they are.
+        guard ui.isBarVisible else {
+            editorFindHost.ui = ui
+            return
+        }
         // The highlight request is outside `ui`: publish it even when the chrome is unchanged.
         if !setEditorFindUI(ui), editorFindHost.matchHighlightRequest != previousRequest {
             objectWillChange.send()
@@ -386,15 +393,5 @@ extension AppState {
         // Reassign so SwiftUI/EditorKit observes a new command value.
         publishEditorNavigationCommand(nil)
         publishEditorNavigationCommand(command)
-    }
-
-    /// Supersede any find (or other) navigation already on the shared channel with a newer cancel.
-    func cancelPublishedFindNavigationOnSharedChannel(
-        file: StaticString = #fileID,
-        line: UInt = #line
-    ) {
-        let id = advanceEditorNavigationGeneration()
-        editorFindHost.lastPublishedFindNavigationID = id
-        publishEditorNavigationCommand(.cancel(id: id), file: file, line: line)
     }
 }

@@ -31,7 +31,7 @@ relocated, and changed ones now cite the B1 head, where `AppState`'s storage is 
 (§3.2); the rest were unchanged. References: `project-reference.md` §4, §5, §6.4, §12, §13,
 §16, §17; the 2026-06-15 Decision Log row "Defer independent multi-window document state"
 (`docs/decision-log.md:51`); `docs/editor-find-gates.md` F7 (dual-window note at
-`docs/editor-find-gates.md:789-794`); `docs/editor-replace-gates.md` §5.1 (key-window-only
+`docs/editor-find-gates.md:814-819`); `docs/editor-replace-gates.md` §5.1 (key-window-only
 delivery); `docs/export-gates.md` D5 (ownership inventory).
 
 ## 1. Problem, goals, and non-goals
@@ -156,7 +156,7 @@ the release set by root and prunes only those sessions. Per-window search refres
 | 298 direct `AppState(` initializers in `AppTests` at `282a798` (286 at `e95ac36`); 365 substring matches include helper names. Performance tests construct it in three places. | `git grep -E '(^\|[^A-Za-z0-9_])AppState\(' 282a798 -- AppTests`; `PerformanceTests/AppBackedEditorPerformanceTestSupport.swift:84` |
 | UI tests pick "the" window as the first hittable one and query identifiers app-wide. | `PlainsongUITests/EditorFindAcceptanceTests.swift:119-129`, `PlainsongUITests/WorkspaceSearchAcceptanceTests.swift:29-37` |
 | Accessibility identifiers are not unique across windows. | `App/Views/DocumentJumpBar.swift` (`plainsong.editor.fileName`) |
-| Real dual-window key activation has never been verified. | `docs/editor-find-gates.md:789-794`, `docs/decision-log.md:199` |
+| Real dual-window key activation has never been verified. | `docs/editor-find-gates.md:814-819`, `docs/decision-log.md:199` |
 | The memory gate is 8 warm sessions + 2 live webviews under 400 MB host RSS. Recorded runs: 141.6–149.8 MB host, with about 500 MB across two WebKit helpers (diagnostic, R16). | `PerformanceTests/PerformanceBudgetTests.swift:325`, `:447`, `docs/perf-log.md:76`, `:94`, `docs/risk-register.md:26` |
 | The typing-latency gate. | `PerformanceTests/PerformanceBudgetTests.swift:28` |
 
