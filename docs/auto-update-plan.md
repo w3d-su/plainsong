@@ -323,21 +323,24 @@ Two defects came out of the run. Neither is caused by installing an update:
   "Your macOS version is too old" notice, with OK and no install button, and the archive
   was never requested. 9107 on the `beta` channel: "You're up to date!" with Receive beta
   updates off. With it on, 9107 was offered and installed.
-- [x] **U-G8** With the updater running, hosted typing latency and app host RSS stay within the
-  [release performance budgets](release-performance.md), and the updater's cost is recorded
-  under `docs/perf/`. Until 2026-12-24 this gate asked for both to be unchanged. The owner
-  accepted the measured RSS cost that day
+- [x] **U-G8** With the updater running, typing latency is unchanged and app host RSS stays
+  within the memory budget ([release performance gates](release-performance.md)), with the
+  updater's cost recorded under `docs/perf/`. Until 2026-12-24 this gate asked for host RSS to
+  be unchanged too. The owner accepted the measured RSS cost that day
   (`docs/decisions/2026-12-24-updater-memory-cost-accepted.md`).
   RSS measured 2026-12-02 (`docs/perf/2026-12-02-updater-typing-memory-ab.md`, 20
-  interleaved pairs, updater off and on): host RSS is 2.6 MB higher with the updater
-  running (paired median, higher in 19 of 20 pairs; arm medians 156.05 vs 153.45 MB).
+  interleaved pairs of Debug products, updater off and on): host RSS is 2.6 MB higher with
+  the updater running (paired median, higher in 19 of 20 pairs; arm medians 156.05 vs
+  153.45 MB).
   That is a fixed cost, not "unchanged", although 156 MB is 39% of the 400 MB budget.
   The December 2 typing probe timed a windowless EditorKit handler before #328.
   The [2026-12-15 Release run](perf/2026-12-15-updater-validation.md) used the
   app-backed editor and deferred startup (§3.1). In 20 pairs, all 40 updater-on
   typing and memory runs held a real Sparkle request across the sample. None of the
   40 updater-off runs requested the feed. Maximum hosted edit latency was 10.077 ms
-  off and 9.195 ms on. Maximum host RSS was 141.969 and 142.031 MiB respectively.
+  off and 9.195 ms on. The paired median edit differences went both ways (+0.033,
+  −0.099 and +0.172 ms), so the run found no consistent slowdown. Maximum host RSS was
+  141.969 and 142.031 MiB respectively.
   The paired median RSS change was +1.531 MiB, higher in 13 of 20 pairs, with an
   order effect. The absolute hosted budgets passed. Physical key-to-screen latency
   remains open under `project-reference.md` §12.
