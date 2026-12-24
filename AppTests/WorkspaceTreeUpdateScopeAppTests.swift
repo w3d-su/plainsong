@@ -79,6 +79,27 @@ final class WorkspaceTreeUpdateScopeAppTests: SharedRootAppTestCase {
         XCTAssertEqual(publishes.count, beforeReading + 1, "a folder read that finds nothing new")
     }
 
+    /// The reverse: another program replaced the file's folder, so the inserter stops working.
+    /// The editor has to hear of that as well, or it takes an image and drops it.
+    func testLosingTheImageAuthorityPublishesTheWindow() async throws {
+        let root = try makeRoot("root", files: ["posts/a.md": "alpha text"])
+        try await open(primary, root: root)
+        try await settle()
+        XCTAssertNotNil(primary.editorImageAssetInserter)
+        let posts = root.appendingPathComponent("posts", isDirectory: true)
+        // Outside the folder: a new Markdown path would publish the completions.
+        try FileManager.default.moveItem(at: posts, to: directory.appendingPathComponent("old", isDirectory: true))
+        try FileManager.default.createDirectory(at: posts, withIntermediateDirectories: false)
+        try Data("alpha text".utf8).write(to: posts.appendingPathComponent("a.md"))
+
+        primary.scheduleWorkspaceReload(root: root, selectFirstIfNeeded: false, errorTitle: "Reload")
+        let publishes = PublishCount(primary.objectWillChange)
+        await primary.workspaceReloadTask?.value
+
+        XCTAssertNil(primary.editorImageAssetInserter)
+        XCTAssertGreaterThan(publishes.count, 0)
+    }
+
     // MARK: - Views
 
     /// No window update announces the new file or the new selection.

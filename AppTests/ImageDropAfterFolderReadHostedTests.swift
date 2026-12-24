@@ -8,13 +8,15 @@ import XCTest
 @MainActor
 extension EditorFindHostedGateTests {
     /// As if the file could not be opened again right after a save: the editor refuses images until
-    /// the folder is read. That read does not update the window, so it has to update the editor.
+    /// the folder is read. The end of that read does not update the window, so it has to update
+    /// the editor.
     func testHostedEditorAcceptsImagesAgainAfterTheFolderIsRead() async throws {
         let hosted = try await makeHostedEditorWorkspace(source: "alpha\n")
         let appState = hosted.appState
         appState.workspaceWatcher?.stop()
         await appState.workspaceReloadTask?.value
         await appState.completionWorkspaceTask?.value
+        try await waitForHostedReplaceObservationQuiescence(hosted)
         let editor = try hostedEditor(hosted)
         let picture = FileManager.default.temporaryDirectory.appendingPathComponent("drop-\(UUID().uuidString).png")
         try reconciledFixturePNG().write(to: picture)

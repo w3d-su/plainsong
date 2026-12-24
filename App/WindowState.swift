@@ -39,8 +39,9 @@ final class WindowState: ObservableObject {
         }
     }
 
-    /// The file tree publishes on its own, so reading the folder again does not re-evaluate the
-    /// whole window. The Files navigator observes this store; other code uses `workspaceTree`.
+    /// The file tree publishes on its own, so storing it at the end of a folder read does not
+    /// re-evaluate the whole window. The Files navigator draws it from this store, and the Search
+    /// navigator listens to it to learn that a read has ended. Other code uses `workspaceTree`.
     let workspaceTreeStore = WorkspaceTreeStore()
     /// Bumped when a file opened from outside the sidebar (a preview link) must be revealed,
     /// so the sidebar re-expands a collapsed root disclosure.
