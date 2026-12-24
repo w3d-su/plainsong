@@ -296,6 +296,28 @@ describe("preview text edit structure keys", () => {
     expect(applied(source)).toBe("Hello\n\n臺北市\n");
   });
 
+  it.each(["臺北", "臺🎉", "臺"])("applies Backspace before the first composition timer for %s", async (commit) => {
+    const source = "Hello\n";
+    await render(1, source);
+    press(block("p"));
+    caret(block("p").firstChild!, 5);
+    key(block("p"), "Enter");
+    const empty = editing();
+    const text = document.createTextNode(commit);
+    compose(empty, () => {
+      empty.replaceChildren(text);
+      caret(text, commit.length);
+    });
+    const kept = commit === "臺" ? "" : "臺";
+    expect(input(empty, "deleteContentBackward", null, [text, kept.length, text, commit.length])).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(edits()).toHaveLength(2);
+    expect(applied(source)).toBe(kept ? "Hello\n\n臺\n" : source);
+    expect(editing().textContent).toBe(kept);
+    type(editing(), "中");
+    expect(applied(source)).toBe("Hello\n\n" + kept + "中\n");
+  });
+
   it("writes a waiting break with the composition after it", async () => {
     const source = "Hello\n";
     await render(1, source);

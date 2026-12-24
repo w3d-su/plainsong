@@ -150,6 +150,24 @@ async function edit(
 }
 
 describe("preview text edit planning", () => {
+  it.each([
+    ["😀", "😁", 2, 0, "😁"],
+    ["a😀b", "a😁b", 3, 1, "😁"],
+    // Shared low surrogate. The caret before the change allows the whole suffix to match.
+    ["a𠀀b", "a𤀀b", 1, 1, "𤀀"],
+    ["🎉😀𠀀終", "🎉😁𤀀終", 4, 2, "😁𤀀"],
+  ] as const)("keeps whole scalars when changing %s to %s", async (before, after, caret, offset, replacement) => {
+    expect(await edit("md", before, before, after, caret)).toMatchObject({
+      kind: "edit", offset, length: replacement.length, replacement, source: after,
+    });
+  });
+
+  it("refuses deletion of only one surrogate", async () => {
+    for (const target of ["a\ud83db", "a\ude00b"]) {
+      expect(await edit("md", "a😀b", "a😀b", target, 1)).toMatchObject({ kind: "rejected" });
+    }
+  });
+
   it("inserts and deletes inside a paragraph", async () => {
     expect(await edit("md", "Hello world\n", "Hello world", "HelloX world", 6))
       .toMatchObject({ kind: "edit", offset: 5, length: 0, replacement: "X", source: "HelloX world\n" });

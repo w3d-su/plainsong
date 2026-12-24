@@ -32,12 +32,14 @@ export function changeFor(event: InputEvent, block: Element): TextChange | undef
   if (start === undefined || end === undefined || end < start) return undefined;
   if (!inserts) return end > start ? { start, end, text: "" } : undefined;
   const text = insertedText(event);
-  return text === "" && end === start ? undefined : { start, end, text };
+  // An unreadable or non-text paste must leave even a nonempty selection intact.
+  if (text === "" && (end === start || event.inputType === "insertFromPaste")) return undefined;
+  return { start, end, text };
 }
 
 /** The text an input inserts. A line ending or a tab would be structure: pasted lines
  * become one. */
 export function insertedText(event: InputEvent): string {
-  const data = event.data ?? event.dataTransfer?.getData("text/plain") ?? "";
+  const data = event.data || event.dataTransfer?.getData("text/plain") || "";
   return data.replace(/[\t\n\r]+/g, " ");
 }

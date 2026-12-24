@@ -189,12 +189,13 @@ function planExact(
 ): { kind: "edit"; offset: number; length: number; replacement: string; model: BlockTextModel } | undefined {
   const current = model.text;
   const source = model.scope.source;
-  const suffix = Math.min(commonSuffix(current, target), target.length - caret);
-  const prefix = Math.min(commonPrefix(current, target), current.length - suffix, target.length - suffix);
+  const { prefix, suffix } = unchangedEnds(current, target, caret);
   const removedEnd = current.length - suffix;
   const inserted = target.slice(prefix, target.length - suffix);
   // Return is planned on its own (§2.10): a line ending in text would start or join blocks.
-  if (/[\n\r]/.test(inserted)) return undefined;
+  // In Unicode mode the surrogate range catches only unpaired units (e.g. a
+  // malformed input range deleting half a scalar).
+  if (/[\n\r\uD800-\uDFFF]/u.test(inserted)) return undefined;
 
   for (const runIndex of candidateRuns(model, prefix, removedEnd, preferredRun)) {
     const run = model.runs[runIndex];
@@ -311,18 +312,32 @@ function formattingAfter(model: BlockTextModel, from: number, to: number, length
   return [...before.slice(0, from), ...Array<string>(length).fill(inserted), ...before.slice(to)];
 }
 
-export function commonPrefix(left: string, right: string): number {
-  const limit = Math.min(left.length, right.length);
-  let length = 0;
-  while (length < limit && left[length] === right[length]) length += 1;
-  return length;
+/** The source plan, DOM patch and composition must agree on the same UTF-16
+ * cuts. Limit the suffix by the caret before aligning either end to a scalar. */
+export function unchangedEnds(before: string, after: string, caret: number) {
+  const suffix = commonSuffix(before, after, after.length - caret);
+  const prefix = commonPrefix(before, after, Math.min(before.length, after.length) - suffix);
+  return { prefix, suffix };
 }
 
-export function commonSuffix(left: string, right: string): number {
-  const limit = Math.min(left.length, right.length);
+function splitsPair(text: string, offset: number): boolean {
+  const high = text.charCodeAt(offset - 1);
+  const low = text.charCodeAt(offset);
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
+}
+
+export function commonPrefix(left: string, right: string, maximum = Infinity): number {
+  const limit = Math.min(left.length, right.length, maximum);
+  let length = 0;
+  while (length < limit && left[length] === right[length]) length += 1;
+  return splitsPair(left, length) || splitsPair(right, length) ? length - 1 : length;
+}
+
+export function commonSuffix(left: string, right: string, maximum = Infinity): number {
+  const limit = Math.min(left.length, right.length, maximum);
   let length = 0;
   while (length < limit && left[left.length - 1 - length] === right[right.length - 1 - length]) length += 1;
-  return length;
+  return splitsPair(left, left.length - length) || splitsPair(right, right.length - length) ? length - 1 : length;
 }
 
 function unique<T>(values: T[]): T[] {

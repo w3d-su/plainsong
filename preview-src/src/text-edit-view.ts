@@ -5,7 +5,7 @@
 import { type DomTextPiece, domIslands, domOwnTextPieces, isInOwnText } from "./text-edit-dom";
 import { isPageOnly } from "./text-edit-guard";
 import type { TextChange } from "./text-edit-active";
-import { type BlockTextModel, commonPrefix, commonSuffix } from "./text-edit-plan";
+import { type BlockTextModel, commonPrefix, commonSuffix, unchangedEnds } from "./text-edit-plan";
 
 const noBreakSpace = "\u{a0}";
 
@@ -112,8 +112,7 @@ export function show(block: Element, text: string, bound: number, side?: Side): 
   const pieces = domOwnTextPieces(block);
   const current = pieces.map((piece) => piece.node.data.slice(piece.from, piece.to)).join("");
   if (current === text) return undefined;
-  const suffix = Math.min(commonSuffix(current, text), Math.max(0, text.length - bound));
-  const prefix = Math.min(commonPrefix(current, text), current.length - suffix, text.length - suffix);
+  const { prefix, suffix } = unchangedEnds(current, text, bound);
   const removedEnd = current.length - suffix;
   const inserted = text.slice(prefix, text.length - suffix);
   const home = inserted === "" ? undefined : homePiece(pieces, prefix, side);
@@ -184,8 +183,7 @@ export function nodeOfRun(block: Element, model: BlockTextModel, run: number | u
  * before it when the run it went into starts before it. The page puts it there too. */
 export function insertionSide(before: string, model: BlockTextModel, caret: number): Side | undefined {
   const after = model.text;
-  const suffix = Math.min(commonSuffix(before, after), Math.max(0, after.length - caret));
-  const start = Math.min(commonPrefix(before, after), before.length - suffix, after.length - suffix);
+  const { prefix: start, suffix } = unchangedEnds(before, after, caret);
   const end = after.length - suffix;
   if (end === start) return undefined;
   const run = model.runs.find((candidate) => candidate.textStart <= start && end <= candidate.textEnd);
@@ -198,8 +196,7 @@ export function insertionSide(before: string, model: BlockTextModel, caret: numb
 export function composedChange(from: string, after: string, caret: number): TextChange | undefined {
   const [loose, looseAfter] = [from, after].map((text) => text.replaceAll(noBreakSpace, " "));
   if (loose === looseAfter) return undefined;
-  const suffix = Math.min(commonSuffix(loose, looseAfter), Math.max(0, after.length - caret));
-  const start = Math.min(commonPrefix(loose, looseAfter), from.length - suffix, after.length - suffix);
+  const { prefix: start, suffix } = unchangedEnds(loose, looseAfter, caret);
   return { start, end: from.length - suffix, text: after.slice(start, after.length - suffix) };
 }
 
@@ -227,7 +224,7 @@ export function restoreSpaces(block: Element, from: string, change: TextChange):
 export function movedChange(change: TextChange, before: string, after: string): TextChange | undefined {
   if (before === after) return change;
   const prefix = commonPrefix(before, after);
-  const suffix = Math.min(commonSuffix(before, after), Math.min(before.length, after.length) - prefix);
+  const suffix = commonSuffix(before, after, Math.min(before.length, after.length) - prefix);
   const move = (offset: number) => {
     if (offset <= prefix) return offset;
     return offset >= before.length - suffix ? offset + after.length - before.length : undefined;

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TextEditReference } from "../src/bridge";
 import { SegmentedRenderer } from "../src/segmented-render";
-import { block, caret, caretPlace, edits, input, press, render, type, usePreviewPage } from "./text-edit-session-page";
+import { applied, block, caret, caretPlace, compose, edits, input, press, render, type, usePreviewPage } from "./text-edit-session-page";
 
 // docs/preview-text-editing-design.md §2.2, §2.5, §2.6 (gates PT6 and PT11): the editing
 // session in the page. text-edit-session-edges.test.ts has pending whitespace,
@@ -48,6 +48,48 @@ describe("preview text edit session", () => {
     caret(block("p").firstChild!, text.length);
     type(block("p"), "Z");
     expect(edits().at(-1)).toMatchObject({ renderID: 2, sequence: 1, offset: text.length, replacement: "Z" });
+  });
+
+  it("waits for the reset render on rapid re-enable, even before the first edit", async () => {
+    await render(1, "Hello");
+    press(block("p"));
+    for (const textEditing of [false, true]) {
+      window.PlainsongBridge.receive({ name: "setTheme", payload: { theme: "light", allowRemoteImages: false, textEditing } });
+    }
+    press(block("p"));
+    expect(block("p").hasAttribute("contenteditable")).toBe(false);
+    expect(edits()).toEqual([]);
+    await render(2, "Hello");
+    press(block("p"));
+    caret(block("p").firstChild!, 5);
+    type(block("p"), "!");
+    expect(edits()).toMatchObject([{ renderID: 2, sequence: 1, offset: 5, replacement: "!" }]);
+  });
+
+  it.each(["insertFromPaste", "composition"])("sends whole scalars through %s and continues the chain", async (method) => {
+    const source = "前🎉\n\na😀𠀀b";
+    await render(1, source);
+    const paragraph = block("p:last-of-type");
+    press(paragraph);
+    const text = paragraph.firstChild as Text;
+    document.getSelection()!.setBaseAndExtent(text, 1, text, 5);
+    if (method === "composition") {
+      compose(paragraph, () => {
+        text.data = "a😁𤀀b";
+        caret(text, 3);
+      });
+      // An input-method Return reads the commit before its timer and adds no paragraph.
+      expect(input(paragraph, "insertParagraph")).toBe(true);
+    } else {
+      expect(input(paragraph, method, "😁𤀀", [text, 1, text, 5])).toBe(true);
+    }
+    expect(edits()).toMatchObject([{
+      renderID: 1, sequence: 1, offset: 6, length: 4, expected: "😀𠀀", replacement: "😁𤀀",
+    }]);
+    expect(paragraph.textContent).toBe("a😁𤀀b");
+    caret(paragraph.firstChild!, 5);
+    type(paragraph, "!");
+    expect(applied(source)).toBe("前🎉\n\na😁𤀀!b");
   });
 
   it("sends typed characters as a chain of source edits and shows them at once", async () => {
@@ -143,6 +185,29 @@ describe("preview text edit session", () => {
     expect(input(paragraph, "insertParagraph")).toBe(true);
     await vi.waitFor(() => expect(edits()).toEqual([expect.objectContaining({ offset: 5, length: 0, replacement: "臺" })]));
     expect(paragraph.textContent).toBe("Hello臺");
+  });
+
+  it("preserves selected text until a paste has readable plain text", async () => {
+    await render(1, "a😀b");
+    const paragraph = block("p");
+    press(paragraph);
+    const text = paragraph.firstChild!;
+    document.getSelection()!.setBaseAndExtent(text, 1, text, 3);
+    const paste = (plain: string) => {
+      const event = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertFromPaste", data: "" });
+      Object.defineProperty(event, "dataTransfer", {
+        value: { getData: (format: string) => format === "text/plain" ? plain : "<img>" },
+      });
+      paragraph.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    for (const data of ["", null]) expect(input(paragraph, "insertFromPaste", data)).toBe(true);
+    paste("");
+    expect(edits()).toEqual([]);
+    expect(paragraph.textContent).toBe("a😀b");
+    expect(document.getSelection()!.toString()).toBe("😀");
+    paste("😁");
+    expect(edits()).toMatchObject([{ sequence: 1, offset: 1, length: 2, expected: "😀", replacement: "😁" }]);
   });
 
   it("puts pasted lines on one line", async () => {

@@ -234,7 +234,7 @@ export class TextEditSession implements StructureSession {
       this.structure.lineKey(event.inputType === "insertParagraph" ? "return" : "break");
       return;
     }
-    if (active.kind === "empty") {
+    if (active.kind === "empty" && (!active.composition || isInsertion(event))) {
       this.emptyInput(event);
       return;
     }
@@ -243,13 +243,16 @@ export class TextEditSession implements StructureSession {
     const shown = ownText(active.block);
     const change = changeFor(event, active.block);
     this.readComposition();
-    // Deleting the last character may even have detached a loose item's paragraph.
-    if (this.active !== active) {
-      if (this.active?.kind === "empty") this.emptyInput(event);
+    // A first composition fills the block and replaces its text nodes. Backspace
+    // still targets the range captured above, even if a loose item gained a paragraph.
+    const current = this.active;
+    if (!current) return;
+    if (current.kind === "empty") {
+      this.emptyInput(event);
       return;
     }
-    const moved = change && movedChange(change, shown, ownText(active.block));
-    if (moved) this.apply(active, moved);
+    const moved = change && movedChange(change, shown, ownText(current.block));
+    if (moved) this.apply(current, moved);
   }
 
   /** Input in an empty block: its first text, or Backspace that removes it. */

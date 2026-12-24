@@ -51,6 +51,112 @@
             try await fixture.waitForSource("Intro\n\n嗨🎉 **bold** world! x臺北\n\nTail\n")
         }
 
+        func testPasteWithoutReadableTextPreservesSelectionAndSource() async throws {
+            let fixture = try await PreviewTextEditHostedFixture.make(source: "前🎉a😀𠀀b😀")
+            defer { fixture.close() }
+            try await fixture.pressBlock("p", caretInLastTextNodeAt: 4)
+            let state = try await fixture.string("""
+            (() => {
+              const block = document.querySelector("#preview-root p");
+              const text = block.firstChild;
+              getSelection().setBaseAndExtent(text, 4, text, 8);
+              const event = new InputEvent("beforeinput", {
+                bubbles: true, cancelable: true, inputType: "insertFromPaste"
+              });
+              block.dispatchEvent(event);
+              return [event.defaultPrevented, block.textContent, getSelection().toString()].join("|");
+            })()
+            """)
+            XCTAssertEqual(state, "true|前🎉a😀𠀀b😀|😀𠀀")
+            // A subsequent native insertion replaces the original selection in one edit.
+            fixture.insert("好")
+            try await fixture.waitForSource("前🎉a好b😀")
+            XCTAssertEqual(fixture.undoSteps.count, 1)
+            XCTAssertEqual(fixture.refused, 0)
+        }
+
+        func testPasteAndMarkedReplacementOfSupplementaryScalarsReachTheDocument() async throws {
+            let fixture = try await PreviewTextEditHostedFixture.make(source: "前🎉a😀𠀀b😀")
+            defer { fixture.close() }
+            try await fixture.pressBlock("p", caretInLastTextNodeAt: 4)
+
+            // Exercise the shipped paste handler and native bridge without touching the system clipboard.
+            let pasted = try await fixture.string("""
+            (() => {
+              const block = document.querySelector("#preview-root p");
+              const text = block.firstChild;
+              getSelection().setBaseAndExtent(text, 4, text, 8);
+              const dataTransfer = new DataTransfer();
+              dataTransfer.setData("text/plain", "😁𤀀");
+              // WebKit drops dataTransfer from the synthetic InputEvent constructor.
+              const event = new InputEvent("beforeinput", {
+                bubbles: true, cancelable: true, inputType: "insertFromPaste"
+              });
+              Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+              block.dispatchEvent(event);
+              return block.textContent;
+            })()
+            """)
+            XCTAssertEqual(pasted, "前🎉a😁𤀀b😀")
+            try await fixture.waitForSource("前🎉a😁𤀀b😀")
+            try await fixture.waitForRenderOfCurrentSource()
+
+            let selected = try await fixture.string("""
+            (() => {
+              const text = document.querySelector("#preview-root p").lastChild;
+              getSelection().setBaseAndExtent(text, text.length - 2, text, text.length);
+              return getSelection().toString();
+            })()
+            """)
+            XCTAssertEqual(selected, "😀")
+            try await fixture.compose(["ㄊ", "ㄊㄞˊ"])
+            XCTAssertEqual(fixture.session.text, "前🎉a😁𤀀b😀")
+            fixture.insert("😁")
+            try await fixture.waitForSource("前🎉a😁𤀀b😁")
+            try await fixture.waitForRenderOfCurrentSource()
+            fixture.insert("!")
+            try await fixture.waitForSource("前🎉a😁𤀀b😁!")
+            XCTAssertEqual(fixture.undoSteps.count, 3)
+            XCTAssertEqual(fixture.refused, 0)
+        }
+
+        func testBackspaceImmediatelyAfterCommittingTheFirstCompositionInAnEmptyBlock() async throws {
+            let fixture = try await PreviewTextEditHostedFixture.make(source: "Hello\n")
+            defer { fixture.close() }
+            try await fixture.pressBlock("p", caretInLastTextNodeAt: 5)
+            fixture.press(.returnKey)
+            try await fixture.wait("empty paragraph") {
+                try await fixture.string("""
+                String(!!document.querySelector("#preview-root [contenteditable][data-text-edit-page-only]"))
+                """) == "true"
+            }
+            try await fixture.compose(["ㄊ", "ㄊㄞˊ", "臺ㄅㄟˇ"])
+            XCTAssertEqual(fixture.session.text, "Hello\n")
+            fixture.insert("臺北")
+            fixture.press(.backspace)
+            try await fixture.waitForSource("Hello\n\n臺\n")
+            try await fixture.waitForRenderOfCurrentSource()
+            fixture.insert("中")
+            try await fixture.waitForSource("Hello\n\n臺中\n")
+            XCTAssertEqual(fixture.undoSteps, [.first, nil, nil])
+            XCTAssertEqual(fixture.refused, 0)
+        }
+
+        func testRapidReenableUsesTheResubmittedRender() async throws {
+            let fixture = try await PreviewTextEditHostedFixture.make(source: "Hello")
+            defer { fixture.close() }
+            try await fixture.pressBlock("p", caretInLastTextNodeAt: 5)
+            let original = fixture.controller.previewProvenanceForTesting.renderID
+            fixture.controller.setTextEditingEnabled(false)
+            fixture.controller.setTextEditingEnabled(true)
+            try await fixture.waitForRenderOfCurrentSource()
+            XCTAssertNotEqual(fixture.controller.previewProvenanceForTesting.renderID, original)
+            try await fixture.pressBlock("p", caretInLastTextNodeAt: 5)
+            fixture.insert("!")
+            try await fixture.waitForSource("Hello!")
+            XCTAssertEqual(fixture.undoSteps.count, 1)
+        }
+
         /// A heading's `id` changes with its text, and the patch pairs elements by `id`.
         func testTypingInAHeadingKeepsTheSession() async throws {
             let fixture = try await PreviewTextEditHostedFixture.make(source: "# Title\n\nBody\n")

@@ -836,14 +836,21 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Swift→JS | `exportHTML` | `{exportID, renderID, phase, documentTitle, resourceOutcomes}`; `phase` is `discovery` or `finalization`. PreviewKit—not JS—supplies typed embed/omit outcomes in the finalization round; a repeated accepted image names its first outcome through `dataURIFrom` instead of repeating the data URI (protocol v8). |
 | JS→Swift | `exportHTMLResult` | `{exportID, renderID, state}` where `state.kind` is `resourcesNeeded`, `ready(html)`, or `failed`. `ready` is the shared export-ready barrier and is illegal for MDX stale/error DOM, before finalization, or before fonts/images settle. |
 
-For `textEdited`, Swift discards messages from an earlier document or page
-before validating their ranges. A synchronous render during writer activation
-can still show the preceding edit. Only the exact planned result carries the
+For `textEdited`, the page keeps both ends of a UTF-16 replacement on Unicode
+scalar boundaries, including paste and composition. If a paste event has no
+text in `data`, the page reads `text/plain` from the transfer and preserves
+the selection if neither contains text. A deletion following a first
+composition uses the input range captured before rebuilding the block.
+Disabling editing retires the chain. Re-enabling waits for the resubmitted
+source before accepting input. Swift discards messages from an earlier
+document or page before validating their ranges. A synchronous render during
+writer activation can still show the preceding edit. Only the exact planned result carries the
 new sequence. The chain advances once at that result's final version when the
 callback succeeds and the same document and page remain active. A nested edit
 from the current page ends the chain and triggers one resync after the write.
 WebContent termination retires the chain even if recovery stops. The Mac editor
-discards writer replies after a transition is prepared or installed and checks
+checks the binding and transition generations both on writer reply and after
+the synchronous pending-source callback before retrying activation. It checks
 App authorization, editability, the installed binding, marked text, exact source,
 range and fold visibility again after acquiring the writer. Read-only editors decline
 preview writes and preview Undo.
