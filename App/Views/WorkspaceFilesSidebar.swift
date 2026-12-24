@@ -9,6 +9,16 @@ import WorkspaceKit
 /// selecting one goes through `selectWorkspaceNode(id:)` exactly like the former row button.
 struct WorkspaceFilesSidebar: View {
     @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        WorkspaceFilesSidebarContent(treeStore: appState.windowState.workspaceTreeStore)
+    }
+}
+
+/// Observes `WorkspaceTreeStore` itself: the tree does not publish the window.
+private struct WorkspaceFilesSidebarContent: View {
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject var treeStore: WorkspaceTreeStore
     @State private var selectionDeferral = FilesSelectionDeferral()
     /// Read by body so a dropped pick re-evaluates the List binding and reverts
     /// its highlight to the tree's selection (the still-current document).
@@ -24,7 +34,7 @@ struct WorkspaceFilesSidebar: View {
             // Body dependency: this read lets a dropped pick re-read the List binding.
             // Unread @State writes do not re-evaluate body.
             let _ = selectionRevertTick
-            if let tree = appState.workspaceTree {
+            if let tree = treeStore.tree {
                 list(tree)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         bottomControls
@@ -176,7 +186,7 @@ struct WorkspaceFilesSidebar: View {
 
     private var selectionBinding: Binding<WorkspaceFileNode.ID?> {
         Binding(
-            get: { selectionDeferral.pendingID ?? appState.workspaceTree?.selectedNodeID },
+            get: { selectionDeferral.pendingID ?? treeStore.tree?.selectedNodeID },
             set: { newValue in
                 // This setter runs inside the List/NavigationAuthority view update that
                 // changed the selection, so `currentEvent` is read now while it is still
@@ -198,7 +208,7 @@ struct WorkspaceFilesSidebar: View {
     /// Native selection and filename taps can both report one click. Record it once,
     /// before starting any async work, so they share cancellation/retry/focus ownership.
     private func selectFile(id nodeID: WorkspaceFileNode.ID?, requestingEditorFocus: Bool) {
-        let current = selectionDeferral.pendingID ?? appState.workspaceTree?.selectedNodeID
+        let current = selectionDeferral.pendingID ?? treeStore.tree?.selectedNodeID
         // Empty space and non-file rows must not drop the open file's highlight.
         guard let nodeID else { return }
         let event = NSApp.currentEvent
@@ -271,7 +281,7 @@ struct WorkspaceFilesSidebar: View {
     }
 
     private var selectedDirectoryID: WorkspaceFileNode.ID? {
-        guard let selectedNode = appState.workspaceTree?.selectedNode else { return nil }
+        guard let selectedNode = treeStore.tree?.selectedNode else { return nil }
         return selectedNode.isDirectory ? selectedNode.id : nil
     }
 

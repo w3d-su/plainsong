@@ -225,6 +225,9 @@ extension AppState {
         } else if !allowsBootstrapWithoutRetainedLineage {
             return
         }
+        // The inserter the editor holds works only for the replaced authority, so the editor has to
+        // ask for a new one. No published value changes with it.
+        session.objectWillChange.send()
         editorImageAssetDocumentAuthorities[sessionIdentity] =
             RetainedEditorImageAssetDocumentAuthority(preparedAuthority)
     }
