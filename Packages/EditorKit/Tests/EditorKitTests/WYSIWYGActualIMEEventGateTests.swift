@@ -84,6 +84,19 @@ final class WYSIWYGActualIMEEventGateTests: XCTestCase {
         ))
     }
 
+    func testActualZhuyinEventStreamDismissesCompletion() throws {
+        try Self.requireActualIMEOptIn()
+        try Self.requireActualIMEEventPostingAccess()
+        let inputSource = try XCTUnwrap(ActualIMEInputSource.enabled(matching: .zhuyin))
+        let scenario = ActualIMEFoldBoundaryScenario(
+            name: "open language suggestions", source: "```sw", insertionLocation: 5,
+            foldedRanges: [], startsWithCompletion: true
+        )
+        try ActualIMEEventHarness.withSelectedInputSource(inputSource) { harness in
+            try harness.assertEventStream(script: .zhuyin, scenarios: [scenario])
+        }
+    }
+
     func testActualZhuyinEventStreamAtFoldBoundaries() throws {
         try Self.requireActualIMEOptIn()
         try Self.requireActualIMEEventPostingAccess()

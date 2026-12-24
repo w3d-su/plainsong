@@ -1,18 +1,20 @@
 import AppKit
-import ImageIO
+import MarkdownCore
 import STTextView
-import UniformTypeIdentifiers
 
 @MainActor
 final class MarkdownSTTextView: STTextView {
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
+    var completionPresentation: EditorCompletionPresentation?
+    var completionWindowObserver: CoordinatorNotificationObserver?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
     var replacePresentationSnapshot: EditorReplacePresentationSnapshot?
+    var typedFenceOpener = TypedFenceOpener()
     private var previousTextContentStorageDelegate: NSTextContentStorageDelegate?
     /// Source lines for scroll sync and line numbers, edited in place as the text changes.
     private(set) lazy var lineIndexCache = EditorLineIndexCache(textView: self)
@@ -67,6 +69,7 @@ final class MarkdownSTTextView: STTextView {
     override static func scrollableTextView(frame: NSRect = .zero) -> NSScrollView {
         let scrollView = EditorScrollView(frame: frame)
         let textView = MarkdownSTTextView()
+        textView.shouldDimissCompletionOnSelectionChange = false
         scrollView.clipsToBounds = true
         scrollView.wantsLayer = true
         scrollView.hasVerticalScroller = true
@@ -119,35 +122,8 @@ final class MarkdownSTTextView: STTextView {
         }
     }
 
-    override func keyDown(with event: NSEvent) {
-        if Self.shouldReserveMarkedTextKeyForInputContext(event, hasMarkedText: hasMarkedText()) {
-            let markedSnapshot = markedTextSnapshot()
-            if let inputContext {
-                _ = inputContext.handleEvent(event)
-                restoreMarkedTextIfInputContextDiscarded(markedSnapshot, after: event)
-            }
-            return
-        }
-
-        super.keyDown(with: event)
-    }
-
-    /// Escape closes the find bar when nothing more local owns it.
-    ///
-    /// Order matters and is deliberately conservative. An active IME composition and an open
-    /// completion list are both *more* local than the find bar, so they keep `super`'s
-    /// behaviour. Only when neither applies does the find hook get a chance, and when the hook
-    /// declines (no bar open) `super` still runs — STTextView opens the completion list on
-    /// Escape, and that must not regress.
-    override func cancelOperation(_ sender: Any?) {
-        guard !hasMarkedText(), !isCompletionActive else {
-            super.cancelOperation(sender)
-            return
-        }
-        if EditorFindActionHooks.cancelFind?(window) == true {
-            return
-        }
-        super.cancelOperation(sender)
+    override var isCompletionActive: Bool {
+        hasRequestedCompletion && super.isCompletionActive
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -186,6 +162,7 @@ final class MarkdownSTTextView: STTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
 
+        observeCompletionWindow(window)
         if window != nil {
             windowAttachmentHandler?(self)
             // Leaving the last window removed the selection observer; a custom color
@@ -247,106 +224,6 @@ final class MarkdownSTTextView: STTextView {
         textSelection = NSRange(location: 0, length: 0)
     }
 
-    private func markedTextSnapshot() -> MarkedTextSnapshot? {
-        let range = markedRange()
-        guard range.location != NSNotFound,
-              let fullText = plainText(),
-              let markedText = markedTextPlainString(in: range)
-        else {
-            return nil
-        }
-
-        return MarkedTextSnapshot(range: range, markedText: markedText, fullText: fullText)
-    }
-
-    private func restoreMarkedTextIfInputContextDiscarded(_ snapshot: MarkedTextSnapshot?, after event: NSEvent) {
-        guard let snapshot,
-              !hasMarkedText(),
-              let currentText = plainText(),
-              let replacementLength = discardedReplacementLength(
-                  currentText: currentText,
-                  snapshot: snapshot,
-                  event: event
-              )
-        else {
-            return
-        }
-
-        let replacementRange = NSRange(location: snapshot.range.location, length: replacementLength)
-        textSelection = replacementRange
-        guard !snapshot.markedText.isEmpty else {
-            return
-        }
-
-        super.insertText(snapshot.markedText, replacementRange: replacementRange)
-    }
-
-    private func discardedReplacementLength(
-        currentText: String,
-        snapshot: MarkedTextSnapshot,
-        event: NSEvent
-    ) -> Int? {
-        Self.discardedReplacementLength(
-            currentText: currentText,
-            fullText: snapshot.fullText,
-            markedRange: snapshot.range,
-            strayReplacements: Self.strayReplacementStrings(forReservedMarkedTextKey: event)
-        )
-    }
-
-    /// The length of what replaced the marked text when the input context dropped it, or nil
-    /// when the text changed in any other way. A normal commit differs in length or in the
-    /// replaced units, so those are checked before any copy of the document is built.
-    static func discardedReplacementLength(
-        currentText: String,
-        fullText: String,
-        markedRange: NSRange,
-        strayReplacements: [String]
-    ) -> Int? {
-        let current = currentText as NSString
-        let lengthWithoutMarkedText = (fullText as NSString).length - markedRange.length
-        for replacement in [""] + strayReplacements {
-            let replacementRange = NSRange(location: markedRange.location, length: replacement.utf16.count)
-            guard current.length == lengthWithoutMarkedText + replacementRange.length,
-                  NSMaxRange(replacementRange) <= current.length,
-                  current.substring(with: replacementRange) == replacement,
-                  let expected = fullText.replacing(range: markedRange, with: replacement),
-                  expected == currentText
-            else {
-                continue
-            }
-            return replacementRange.length
-        }
-
-        return nil
-    }
-
-    private static func strayReplacementStrings(forReservedMarkedTextKey event: NSEvent) -> [String] {
-        switch event.keyCode {
-        case 36, 76:
-            ["\n", "\r"]
-        case 49:
-            [" "]
-        default:
-            []
-        }
-    }
-
-    private func markedTextPlainString(in range: NSRange) -> String? {
-        guard let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage,
-              range.location >= 0,
-              NSMaxRange(range) <= textStorage.length
-        else {
-            return nil
-        }
-
-        return (textStorage.string as NSString).substring(with: range)
-    }
-
-    private func plainText() -> String? {
-        (textContentManager as? NSTextContentStorage)?.textStorage?.string
-    }
-
     override func moveLeft(_ sender: Any?) {
         guard applyWYSIWYGComposedCharacterMovement(delta: -1, extending: false) else {
             super.moveLeft(sender)
@@ -373,42 +250,6 @@ final class MarkdownSTTextView: STTextView {
             super.moveRightAndModifySelection(sender)
             return
         }
-    }
-
-    @objc override func paste(_ sender: Any?) {
-        if pasteHandler?(self, .general) == true {
-            return
-        }
-
-        super.paste(sender)
-    }
-
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
-            return imageFileDropHandler == nil ? [] : .copy
-        }
-
-        return super.draggingEntered(sender)
-    }
-
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
-            guard imageFileDropHandler != nil else { return [] }
-            _ = super.draggingUpdated(sender)
-            return .copy
-        }
-
-        return super.draggingUpdated(sender)
-    }
-
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        let imageURLs = Self.imageFileURLs(from: sender.draggingPasteboard)
-        guard !imageURLs.isEmpty else {
-            return super.performDragOperation(sender)
-        }
-
-        _ = super.draggingUpdated(sender)
-        return imageFileDropHandler?(self, imageURLs) == true
     }
 
     private func wysiwygZeroWidthCharacterIndex(at pointInView: CGPoint) -> Int? {
@@ -450,12 +291,6 @@ enum WYSIWYGCaretSnap {
         }
         return offset
     }
-}
-
-private struct MarkedTextSnapshot {
-    let range: NSRange
-    let markedText: String
-    let fullText: String
 }
 
 extension MarkdownSTTextView {
@@ -502,83 +337,5 @@ extension MarkdownSTTextView {
         }
         markedTextReplacementRange = nil
         isMarkedTextReplacementRangeConfirmed = false
-    }
-
-    static func shouldReserveMarkedTextKeyForInputContext(_ event: NSEvent, hasMarkedText: Bool) -> Bool {
-        guard event.type == .keyDown,
-              hasMarkedText,
-              event.modifierFlags.intersection([.command, .control, .option]).isEmpty
-        else {
-            return false
-        }
-
-        let imeSelectionKeys: Set<UInt16> = [36, 49, 76]
-        return imeSelectionKeys.contains(event.keyCode)
-    }
-
-    static func imageAssets(from pasteboard: NSPasteboard) -> [EditorImageAsset] {
-        let fileURLs = imageFileURLs(from: pasteboard)
-        if !fileURLs.isEmpty {
-            return fileURLs.map(EditorImageAsset.file)
-        }
-
-        if let pngData = pasteboard.data(forType: .png) ?? pasteboard.data(forType: pngPasteboardType) {
-            return [.data(pngData, suggestedFilename: "image.png")]
-        }
-
-        if let tiff = pasteboard.data(forType: .tiff) {
-            if let source = CGImageSourceCreateWithData(tiff as CFData, nil),
-               CGImageSourceGetType(source) == UTType.tiff.identifier as CFString,
-               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-               let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
-               let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0
-            {
-                return [.tiff(tiff, fallbackText: pasteboard.string(forType: .string))]
-            }
-            if pasteboard.availableType(from: [.string]) != nil { return [] }
-        }
-        return NSImage(pasteboard: pasteboard)?.tiffRepresentation.map {
-            [.tiff($0, fallbackText: pasteboard.string(forType: .string))]
-        } ?? []
-    }
-
-    static func imageFileURLs(from pasteboard: NSPasteboard) -> [URL] {
-        let objects = pasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        ) ?? []
-
-        return objects
-            .compactMap { object -> URL? in
-                if let url = object as? URL {
-                    return url
-                }
-                return (object as? NSURL)?.absoluteURL
-            }
-            .filter(isImageFileURL)
-    }
-
-    private static func isImageFileURL(_ url: URL) -> Bool {
-        guard url.isFileURL,
-              let type = UTType(filenameExtension: url.pathExtension)
-        else {
-            return false
-        }
-        return type.conforms(to: .image)
-    }
-
-    private static let pngPasteboardType = NSPasteboard.PasteboardType("public.png")
-}
-
-private extension String {
-    func replacing(range: NSRange, with replacement: String) -> String? {
-        let nsString = self as NSString
-        guard range.location >= 0,
-              NSMaxRange(range) <= nsString.length
-        else {
-            return nil
-        }
-
-        return nsString.replacingCharacters(in: range, with: replacement)
     }
 }
