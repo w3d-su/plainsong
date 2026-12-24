@@ -184,7 +184,7 @@ Sparkle's second-launch prompt leaves the app with no workspace window, which
 `0.9.0-beta.1` has too. #328 fixed it on `main` (§3.1, §6). On 2026-12-15 the
 isolated tests covered warm recovery across two processes and app-backed typing
 with an outstanding Sparkle request (§5.1). U-G5 still needs a warm copy across a
-real installation. U-G8 still needs the owner's assessment of the measured cost.
+real installation. The owner accepted U-G8's measured cost on 2026-12-24 (§5).
 The public feed has been live since 2026-12-24 (§3.4). The owner's unsigned update from
 `0.9.0-beta.1` to `0.9.0-beta.2` is still to come, and also covers quarantine, Gatekeeper
 and the no-window check (§6). U-G9 needs a Developer ID–signed build, so it waits with signing
@@ -199,9 +199,9 @@ Downloader.xpc, Autoupdate, Updater.app, Sparkle.framework, and the app, then
 `build/release` was deleted. The Developer ID path is the same signer plus
 `-o runtime --timestamp` and stays open until a signed release, because this machine has
 no Developer ID identity. On 2026-12-02, against a local HTTPS feed, U-G4, U-G6 and U-G7
-passed, U-G5 passed in part, and U-G8's RSS cost was measured (below). The open parts of
-U-G5 and U-G8 and the real-feed pass on unsigned builds remain for U3; U-G9 needs a
-signed build.
+passed, U-G5 passed in part, and U-G8's RSS cost was measured (below). U-G8 closed on
+2026-12-24. The open part of U-G5 and the real-feed pass on unsigned builds remain for
+U3; U-G9 needs a signed build.
 
 Unsigned Gatekeeper probe, 2026-11-10 (owner-run, macOS 27, Apple Silicon). Two Release
 builds of `main` at `2a555d9` (`CFBundleVersion` 9001 and 9002, arm64 only, ad-hoc
@@ -323,15 +323,15 @@ Two defects came out of the run. Neither is caused by installing an update:
   "Your macOS version is too old" notice, with OK and no install button, and the archive
   was never requested. 9107 on the `beta` channel: "You're up to date!" with Receive beta
   updates off. With it on, 9107 was offered and installed.
-- [ ] **U-G8** Typing latency and app host RSS ([release performance gates](release-performance.md)) are unchanged with the
-  updater running. Record the result under `docs/perf/`.
+- [x] **U-G8** With the updater running, hosted typing latency and app host RSS stay within the
+  [release performance budgets](release-performance.md), and the updater's cost is recorded
+  under `docs/perf/`. Until 2026-12-24 this gate asked for both to be unchanged. The owner
+  accepted the measured RSS cost that day
+  (`docs/decisions/2026-12-24-updater-memory-cost-accepted.md`).
   RSS measured 2026-12-02 (`docs/perf/2026-12-02-updater-typing-memory-ab.md`, 20
   interleaved pairs, updater off and on): host RSS is 2.6 MB higher with the updater
   running (paired median, higher in 19 of 20 pairs; arm medians 156.05 vs 153.45 MB).
   That is a fixed cost, not "unchanged", although 156 MB is 39% of the 400 MB budget.
-  Open: whether that cost is accepted. It is the owner's decision; accepting it means a
-  `docs/decisions/` entry and rewording this gate to host RSS within the release
-  performance memory budget, with the updater's cost recorded.
   The December 2 typing probe timed a windowless EditorKit handler before #328.
   The [2026-12-15 Release run](perf/2026-12-15-updater-validation.md) used the
   app-backed editor and deferred startup (§3.1). In 20 pairs, all 40 updater-on
@@ -339,8 +339,8 @@ Two defects came out of the run. Neither is caused by installing an update:
   40 updater-off runs requested the feed. Maximum hosted edit latency was 10.077 ms
   off and 9.195 ms on. Maximum host RSS was 141.969 and 142.031 MiB respectively.
   The paired median RSS change was +1.531 MiB, higher in 13 of 20 pairs, with an
-  order effect. The absolute hosted budgets passed. The owner still decides whether
-  the observed difference is acceptable. Physical key-to-screen latency remains open.
+  order effect. The absolute hosted budgets passed. Physical key-to-screen latency
+  remains open under `project-reference.md` §12.
 - [ ] **U-G9** Clean-machine pass: the owner installs a signed build N on a second Mac,
   publishes N+1, and the update installs with no Gatekeeper prompt.
 
@@ -418,7 +418,8 @@ the logs and JSON with any reported result.
   test measures the host with eight warm sessions and two settled live views. It
   records WebKit helper RSS and count separately. Both RSS fields use 1,048,576 bytes
   per unit, as in `PerformanceBudgetTests`. Record the run and any regressions under
-  `docs/perf/`. The owner decides whether the observed RSS cost is acceptable.
+  `docs/perf/`. The owner accepted the cost measured on 2026-12-02 and 2026-12-15; a
+  clearly larger one needs a new decision.
 
 The owner still controls Pages settings, real-feed upgrades on unsigned builds,
 quarantine and Gatekeeper checks on a second Mac, and any HTTPS trust changes.
