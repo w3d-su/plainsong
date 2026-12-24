@@ -154,6 +154,10 @@ struct WorkspaceSearchSidebar: View {
         .onChange(of: appState.isWorkspaceSearchReady) { _, _ in
             refreshResultsPresentationMemo()
         }
+        // Search is ready again once a folder read installs, and only the tree announces that.
+        .onReceive(appState.windowState.workspaceTreeStore.$tree) { _ in
+            refreshResultsPresentationMemo()
+        }
         #if DEBUG
         .overlay(alignment: .topLeading) {
             ZStack {

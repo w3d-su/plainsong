@@ -179,7 +179,9 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
 - `CompletionEngine` (MarkdownCore) — pure function: `(text, cursorOffset, context) -> [Completion]`.
 - `SyncMap` (MarkdownCore) — source line → preview anchor id mapping helpers.
 - `WindowState` (App) — one window's document, layout, navigation, Find host, sidebar tree
-  and search, completion metadata, prompts, errors, and export bookkeeping.
+  and search, completion metadata, prompts, errors, and export bookkeeping. The sidebar tree
+  publishes on its own: a view that shows it observes the `WorkspaceTreeStore`
+  (`docs/decisions/2026-12-24-publish-the-file-tree-on-its-own.md`).
 - `WorkspaceRootContext` (App) — one workspace root's scan snapshot, authority, generation,
   security scope, watcher, deferred refresh, and image-placement fence.
 - `AppDocumentRegistry` (App) — per-file and app-global state that the cross-window
