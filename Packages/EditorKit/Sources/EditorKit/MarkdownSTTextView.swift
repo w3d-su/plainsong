@@ -9,10 +9,14 @@ final class MarkdownSTTextView: STTextView {
         didSet {
             if oldValue, !isEditable { cancelComplete(nil) }
             guard !isEditable, hasMarkedText() else { return }
+            // The read-only view no longer exposes its input context. Notify the
+            // context that owned the composition only on the editable transition.
+            let context = oldValue ? super.inputContext : nil
             if let coordinator = textDelegate as? MarkdownTextViewCoordinator {
-                coordinator.cancelReadOnlyComposition(in: self)
+                coordinator.cancelReadOnlyComposition(in: self, discarding: context)
             } else {
-                unmarkText()
+                context?.discardMarkedText()
+                if hasMarkedText() { unmarkText() }
             }
         }
     }

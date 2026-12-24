@@ -1,5 +1,6 @@
 import AppKit
 @testable import EditorKit
+import ObjectiveC
 import STTextView
 import XCTest
 
@@ -10,6 +11,86 @@ final class EditorReadOnlyCompositionTests: XCTestCase {
 
     override func tearDown() async throws {
         EditorFindControllerTestSupport.tearDownWindows()
+    }
+
+    func testDisablingInputDiscardsTheActiveContextOnceAndSurvivesSynchronousUnmark() throws {
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: "a🖋b")
+        let view = fixture.textView
+        let context = try XCTUnwrap(view.inputContext)
+        let history = try XCTUnwrap(view.undoManager)
+        view.insertText("A", replacementRange: NSRange(location: 0, length: 1))
+        view.insertText("B", replacementRange: NSRange(location: 3, length: 1))
+        history.undo()
+        XCTAssertTrue(history.canUndo)
+        XCTAssertTrue(history.canRedo)
+        let base = fixture.model.snapshot
+        let publications = fixture.model.publications
+        let activations = fixture.model.writerActivations
+        let replacement = NSRange(location: 1, length: 2)
+        view.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0), replacementRange: replacement)
+        XCTAssertEqual(view.text, "Aㄓb")
+        XCTAssertTrue(fixture.coordinator.hasPendingWriterLease)
+
+        var discards = 0
+        try interceptDiscard(in: context) {
+            discards += 1
+            XCTAssertNil(view.inputContext)
+            XCTAssertTrue(view.hasMarkedText())
+            view.unmarkText()
+            view.insertText("注", replacementRange: .notFound)
+        } perform: {
+            view.isEditable = false
+            view.isEditable = false
+            view.setMarkedText("ㄓㄨ", selectedRange: NSRange(location: 2, length: 0), replacementRange: replacement)
+        }
+
+        XCTAssertEqual(discards, 1)
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(view.text, "A🖋b")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 1, length: 0))
+        XCTAssertEqual(fixture.model.snapshot, base)
+        XCTAssertEqual(fixture.model.publications, publications)
+        XCTAssertEqual(fixture.model.writerActivations, activations)
+        XCTAssertFalse(fixture.coordinator.hasPendingWriterLease)
+        XCTAssertTrue(history.isUndoRegistrationEnabled)
+        view.isEditable = true
+        history.redo()
+        XCTAssertEqual(fixture.model.source, "A🖋B")
+        history.undo()
+        history.undo()
+        XCTAssertEqual(fixture.model.source, "a🖋b")
+        XCTAssertFalse(history.canUndo)
+    }
+
+    func testDisablingWithoutMarkedTextLeavesInputContextAlone() throws {
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: "abc")
+        let view = fixture.textView
+        try interceptDiscard(in: XCTUnwrap(view.inputContext)) {
+            XCTFail("There is no composition to discard")
+        } perform: {
+            view.isEditable = false
+        }
+        XCTAssertNil(view.inputContext)
+    }
+
+    /// Intercept only this editor's context for one synchronous read-only transition.
+    private func interceptDiscard(
+        in context: NSTextInputContext, onDiscard: @escaping () -> Void, perform: () -> Void
+    ) throws {
+        let selector = #selector(NSTextInputContext.discardMarkedText)
+        let method = try XCTUnwrap(class_getInstanceMethod(NSTextInputContext.self, selector))
+        let original = method_getImplementation(method)
+        let forward = unsafeBitCast(original, to: (@convention(c) (NSTextInputContext, Selector) -> Void).self)
+        let replacement: @convention(block) (NSTextInputContext) -> Void = { receiver in
+            if receiver === context {
+                onDiscard()
+            } else {
+                forward(receiver, selector)
+            }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(replacement))
+        defer { imp_removeBlock(method_setImplementation(method, original)) }
+        perform()
     }
 
     func testLateMarkKeepsVisibleThumbnailAndDoesNotDeferNavigation() throws {

@@ -6,12 +6,15 @@ extension MarkdownTextViewCoordinator {
     /// STTextView's non-open setMarkedText can still receive an in-flight IME
     /// callback after input is disabled. Unmarking removes the provisional text,
     /// but an explicit replacement may also have removed part of the source.
-    func cancelReadOnlyComposition(in view: MarkdownSTTextView) {
+    func cancelReadOnlyComposition(in view: MarkdownSTTextView, discarding context: NSTextInputContext? = nil) {
         guard !isUpdating, !view.isEditable, view.hasMarkedText() else { return }
         let base = currentInstalledSourceSnapshot?.source ?? text
         let caret = view.markedRange().location
         isUpdating = true
-        view.unmarkText()
+        // The input method may synchronously unmark. Keep its callbacks inside
+        // the restoration and preserve the original source and caret above.
+        context?.discardMarkedText()
+        if view.hasMarkedText() { view.unmarkText() }
         isUpdating = false
         view.clearPotentialMarkedTextReplacementRangeIfUnmarked()
         let restoredByUnmarking = nativeTextMatches(view, base)
