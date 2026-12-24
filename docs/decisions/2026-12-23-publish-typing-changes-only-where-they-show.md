@@ -57,9 +57,10 @@ other key. The old build slows them as much when its autosave is postponed. Zhuy
 show the cost. Highlight trimming was reverted for a similar effect
 ([2026-12-14](../perf/2026-12-14-editor-ablation.md)).
 
-**Open: the owner's acceptance of that cost.** `project-reference.md` §12 rejects every pull
-request that regresses typing latency, whatever it adds. This change waits for an explicit
-decision, which will replace this paragraph.
+**The owner accepted that cost on 2026-12-24** to get rid of the first key's stall. This is an
+exception to `project-reference.md` §12, which rejects every pull request that regresses typing
+latency, whatever it adds. It covers the measured cost only: 3 to 4 ms on the second and third
+key after a save, in plain typing.
 
 Some typing still updates the whole window: every edit while Find holds a query, even after its
 bar is closed; the pause after a heading or an MDX component name changed; and, with a folder

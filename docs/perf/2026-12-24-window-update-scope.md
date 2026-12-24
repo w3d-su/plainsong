@@ -12,10 +12,10 @@
 - Procedure: 76 launches in the order main, PR, PR, main. Commands below.
 - Result: the first key after a save takes 19 ms instead of 41 to 45 ms, and the stalls at the
   start of a Zhuyin phrase and with a search left behind are gone. **In plain typing the second
-  and third key after a save take 3 to 4 ms longer.** Zhuyin phrases do not show this.
-  [§12](../../project-reference.md) rejects a pull request that slows typing, so the owner has to
-  decide. Physical key-to-screen latency was not measured, so **the release typing gate stays
-  open**.
+  and third key after a save take 3 to 4 ms longer.** Zhuyin phrases do not show this. The owner
+  accepted that cost on 2026-12-24 as an exception to [§12](../../project-reference.md), which
+  rejects a pull request that slows typing. Physical key-to-screen latency was not measured, so
+  **the release typing gate stays open**.
 
 The [decision](../decisions/2026-12-23-publish-typing-changes-only-where-they-show.md) describes
 the change. An [earlier probe](2026-11-20-appstate-typing-redraw.md) counted no window update
