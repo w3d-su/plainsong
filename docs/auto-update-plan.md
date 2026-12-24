@@ -143,9 +143,11 @@ quit, such as a save that cannot complete.
    file was available and matched `de3e8284` byte for byte (6,136 bytes, SHA-256
    `f25fcb1d13dee0908fec035ae6af9f7323ba9c1256395c23e85de251bed7b300`).
    The published `v0.9.0-beta.1` release asset had the same SHA-256. The repository
-   reported `has_pages: false`. The owner can enable Pages from the root of
-   `gh-pages` and repeat the read-only check. Public delivery remains open until
-   the endpoint returns the published bytes.
+   reported `has_pages: false`. On 2026-12-24 Pages was enabled from the root of
+   `gh-pages`, with the owner's approval, and the same check passed: HTTP 200 with
+   the same 6,136 bytes. The signatures of the feed and of the `v0.9.0-beta.1` DMG
+   also verified against the `SUPublicEDKey` in `project.yml`. No installed app has
+   been checked against the public feed yet.
 4. `generate_appcast` takes each item's `sparkle:minimumSystemVersion` from the app's
    `LSMinimumSystemVersion` (14.0, `project-reference.md` §1). A tag with a hyphen (`v0.9.0-beta.1`)
    carries `<sparkle:channel>beta</sparkle:channel>` (U-D5), so only users who turned on
@@ -183,9 +185,9 @@ Sparkle's second-launch prompt leaves the app with no workspace window, which
 isolated tests covered warm recovery across two processes and app-backed typing
 with an outstanding Sparkle request (§5.1). U-G5 still needs a warm copy across a
 real installation. U-G8 still needs the owner's assessment of the measured cost.
-Public feed delivery must work before the owner's unsigned update from `0.9.0-beta.1`
-to `0.9.0-beta.2`, which also covers quarantine, Gatekeeper and the no-window check
-(§6). U-G9 needs a Developer ID–signed build, so it waits with signing
+The public feed has been live since 2026-12-24 (§3.4). The owner's unsigned update from
+`0.9.0-beta.1` to `0.9.0-beta.2` is still to come, and also covers quarantine, Gatekeeper
+and the no-window check (§6). U-G9 needs a Developer ID–signed build, so it waits with signing
 (release plan P1/P2; `docs/release-1.0-scope.md` V4), and so does the ad-hoc → Developer
 ID transition test (§6).
 
