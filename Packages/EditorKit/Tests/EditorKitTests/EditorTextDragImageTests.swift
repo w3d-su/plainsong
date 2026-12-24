@@ -218,8 +218,10 @@ final class EditorTextDragImageTests: XCTestCase {
 
         let context = "\(range): the text is at \(text.bounds), its picture at \(picture.bounds)"
         XCTAssertGreaterThan(text.count, 20, context, file: file, line: line)
-        XCTAssertLessThanOrEqual(text.countMissing(from: picture), text.count / 50, context, file: file, line: line)
-        XCTAssertLessThanOrEqual(picture.countMissing(from: text), text.count / 50, context, file: file, line: line)
+        // The two renderings can smooth the edge of a glyph differently.
+        let allowance = 2 + text.count / 50
+        XCTAssertLessThanOrEqual(text.countMissing(from: picture), allowance, context, file: file, line: line)
+        XCTAssertLessThanOrEqual(picture.countMissing(from: text), allowance, context, file: file, line: line)
         XCTAssertEqual(Support.selections(in: fixture), [range], file: file, line: line)
         return item
     }
