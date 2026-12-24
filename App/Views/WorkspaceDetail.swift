@@ -105,7 +105,13 @@ struct EditorWorkspace: View {
             scrollCoordinator.previewScrolled(to: line)
         }
         controller.onCheckboxToggled = { line, checked, version, session in
-            appState.setTaskCheckbox(line: line, checked: checked, version: version, in: session)
+            appState.setTaskCheckbox(
+                line: line,
+                checked: checked,
+                version: version,
+                in: session,
+                editor: scrollCoordinator.editorCommandProxy
+            )
         }
         controller.onTextEdited = { [weak controller] edit, session in
             // The write can move the editor's viewport; that must not scroll the preview
@@ -158,6 +164,7 @@ private struct DocumentEditor: View {
             navigationCommand: appState.editorNavigationCommand,
             findMatchHighlight: appState.editorFindMatchHighlight,
             scrollProxy: scrollCoordinator.editorProxy,
+            commandProxy: scrollCoordinator.editorCommandProxy,
             completionWorkspace: appState.completionWorkspace,
             imageAssetInserter: appState.editorImageAssetInserter,
             imageAssetContextID: appState.sessionStateURL(for: session)?.path(percentEncoded: false),

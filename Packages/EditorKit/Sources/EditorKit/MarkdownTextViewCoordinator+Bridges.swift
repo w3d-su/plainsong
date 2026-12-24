@@ -62,11 +62,16 @@ extension MarkdownTextViewCoordinator {
 
         proxy?.attach(
             to: textView,
-            fileKind: proxy?.currentFileKind() ?? .markdown
-        ) { [weak self, weak textView] command in
-            guard let self, let textView else { return }
-            performCommand(command, in: textView)
-        }
+            fileKind: proxy?.currentFileKind() ?? .markdown,
+            performCommand: { [weak self, weak textView] command in
+                guard let self, let textView else { return }
+                performCommand(command, in: textView)
+            },
+            performReplacement: { [weak self, weak textView] replacement in
+                guard let self, let textView else { return false }
+                return performTextReplacement(replacement, in: textView)
+            }
+        )
     }
 
     func detachCommandProxy(from textView: STTextView) {

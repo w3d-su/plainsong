@@ -22,12 +22,12 @@ enum EditorReplaceBatchSpikeSupport {
         var revision = 0
         var activeWriterInstallation: EditorDocumentBindingInstallation?
         var writerActivations = 0
+        var onWriterActivation: (() -> Void)?
         var publications: [String] = []
         let bindingID = EditorDocumentBindingID()
         /// PR D publication knobs. Defaults keep the R0 accept-and-advance-by-one model.
         var rejectsPublications = false
         var rejectsWriterActivations = false
-        var onWriterActivation: (() -> Void)?
         var activationResult: EditorDocumentWriterEventResult?
         var revisionStep = 1
         /// Accepts a different source than published, as an App reconciliation would.
