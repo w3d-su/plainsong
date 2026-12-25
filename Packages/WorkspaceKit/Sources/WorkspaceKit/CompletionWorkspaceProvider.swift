@@ -6,8 +6,7 @@ public enum CompletionWorkspaceProviderError: Error, Equatable {
     case workspaceEntryEscapesRoot(String)
 }
 
-/// Completion metadata that depends on the installed workspace capture and the current
-/// file's location, but not on the current file's text.
+/// Completion metadata depending on the installed workspace capture and current file location.
 public struct CompletionWorkspaceBase: Sendable, Equatable {
     public let currentFilePath: String
     public let currentFileKind: FileKind?
@@ -42,9 +41,7 @@ public struct CompletionWorkspaceProvider: Sendable {
         let rootAuthority = try WorkspaceFileSystemRootAuthority(rootURL: rootURL)
         let currentFileLocation: WorkspaceFileSystemLocation
         do {
-            currentFileLocation = try rootAuthority.canonicalizedLocation(
-                forFileURL: currentFileURL
-            )
+            currentFileLocation = try rootAuthority.canonicalizedLocation(forFileURL: currentFileURL)
         } catch {
             throw CompletionWorkspaceProviderError.currentFileOutsideWorkspace
         }
@@ -56,8 +53,6 @@ public struct CompletionWorkspaceProvider: Sendable {
         )
     }
 
-    /// Builds completion metadata through the same retained root authority as the installed
-    /// workspace snapshot. Sibling contents are never reopened from a mutable root URL.
     public func workspace(
         rootAuthority: WorkspaceFileSystemRootAuthority,
         currentFileLocation: WorkspaceFileSystemLocation,
@@ -74,10 +69,6 @@ public struct CompletionWorkspaceProvider: Sendable {
         )
     }
 
-    /// The workspace-derived half of completion metadata: snapshot paths and the sibling
-    /// frontmatter keys. It depends only on the installed capture and the current file's
-    /// location, so callers cache it per capture and recompute only `workspace(base:...)`
-    /// while the user types.
     public func workspaceBase(
         rootAuthority: WorkspaceFileSystemRootAuthority,
         currentFileLocation: WorkspaceFileSystemLocation,
@@ -100,7 +91,7 @@ public struct CompletionWorkspaceProvider: Sendable {
                 throw CompletionWorkspaceProviderError.workspaceEntryEscapesRoot(relativePath)
             }
         }
-        let frontmatterKeys = siblingFrontmatterKeys(
+        let frontmatterKeys = try siblingFrontmatterKeys(
             rootAuthority: rootAuthority,
             currentRelativePath: currentRelativePath,
             markdownPaths: markdownPaths
@@ -115,7 +106,6 @@ public struct CompletionWorkspaceProvider: Sendable {
         )
     }
 
-    /// Combines a cached base with metadata derived from the current text only.
     public func workspace(base: CompletionWorkspaceBase, currentText: String) -> CompletionWorkspace {
         CompletionWorkspace(
             currentFilePath: base.currentFilePath,
@@ -143,7 +133,6 @@ public struct CompletionWorkspaceProvider: Sendable {
                     .flatMap(FileKind.init(url:)) == .mdx ? MDXImportParser.componentNames(in: currentText) : []
             )
         }
-
         return try workspace(
             rootURL: rootURL,
             currentFileURL: currentFileURL,
@@ -154,80 +143,154 @@ public struct CompletionWorkspaceProvider: Sendable {
 }
 
 extension CompletionWorkspaceProvider {
-    /// Frontmatter sits at the start of a file; reading a bounded prefix keeps a typing pause
-    /// from loading (and hashing) whole sibling documents. A sibling whose frontmatter does
-    /// not close within this many bytes offers no keys.
     static let siblingFrontmatterPrefixByteLimit = 32 * 1024
+    private static let initialFrontmatterPeekBytes = 4 * 1024
 
-    /// Reads at most `siblingFrontmatterPrefixByteLimit` bytes through the anchored,
-    /// no-follow descriptor walk. No digest is computed: completion only needs keys.
     static func frontmatterPrefixText(at location: WorkspaceFileSystemLocation) -> String? {
-        guard FileKind(url: location.fileURL) != nil,
-              let read = try? WorkspaceAnchoredFileSystem.read(
-                  location,
-                  maximumByteCount: siblingFrontmatterPrefixByteLimit
-              )
-        else {
-            return nil
-        }
-        // The read checks the file's size, so a file of exactly the limit is still whole.
-        let isTruncated = read.metadata.byteCount > Int64(read.data.count)
-        guard let text = decodedUTF8Prefix(read.data, mayEndInsideScalar: isTruncated) else {
-            return nil
-        }
-        return isTruncated ? completeLines(of: text) : text
+        try? frontmatterPrefixTextThrowing(
+            rootAuthority: location.rootAuthority,
+            relativePath: location.relativePath
+        )
     }
 
-    /// `text` through its last line terminator. A bounded read can stop inside a line whose
-    /// start reads as a closing fence, such as the `---` of `----`.
+    static func frontmatterPrefixTextThrowing(
+        rootAuthority: WorkspaceFileSystemRootAuthority,
+        relativePath: String
+    ) throws -> String? {
+        guard hasSupportedMarkdownExtension(relativePath) else { return nil }
+        let peek: WorkspaceAnchoredFileSystem.ReadResult
+        do {
+            peek = try WorkspaceAnchoredFileSystem.fastReadOnly(
+                rootAuthority: rootAuthority,
+                relativePath: relativePath,
+                maximumByteCount: initialFrontmatterPeekBytes
+            )
+        } catch WorkspaceAnchoredFileSystemError.cancelled {
+            throw CancellationError()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return nil
+        }
+
+        // Fast-reject siblings without a leading `---` (optionally after UTF-8 BOM).
+        guard startsWithYAMLFrontmatterOpener(peek.data) else { return nil }
+
+        let read: WorkspaceAnchoredFileSystem.ReadResult
+        if peek.metadata.byteCount > Int64(peek.data.count),
+           let peekText = decodeCompletePrefix(peek.data, isTruncated: true),
+           MarkdownFenceScanner.frontmatter(in: peekText) != nil
+        {
+            return peekText
+        } else if peek.metadata.byteCount > Int64(peek.data.count) {
+            do {
+                read = try WorkspaceAnchoredFileSystem.fastReadOnly(
+                    rootAuthority: rootAuthority,
+                    relativePath: relativePath,
+                    maximumByteCount: siblingFrontmatterPrefixByteLimit
+                )
+            } catch WorkspaceAnchoredFileSystemError.cancelled {
+                throw CancellationError()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return nil
+            }
+        } else {
+            read = peek
+        }
+
+        let isTruncated = read.metadata.byteCount > Int64(read.data.count)
+        return decodeCompletePrefix(read.data, isTruncated: isTruncated)
+    }
+
     static func completeLines(of text: String) -> String {
         guard let lastTerminator = text.utf8.lastIndex(where: { $0 == 0x0A || $0 == 0x0D }) else {
             return ""
         }
-        // The bound follows an ASCII unit, so it is a scalar boundary.
         return String(text.utf8[...lastTerminator]) ?? ""
     }
 
-    /// The `key:` names on the content lines of the leading YAML block in `text`, as
-    /// `MarkdownFenceScanner` reads the block: none for a TOML (`+++`) block or an
-    /// unclosed opener.
     static func frontmatterKeys(in text: String) -> [String] {
         guard let frontmatter = MarkdownFenceScanner.frontmatter(in: text), frontmatter.format == .yaml else {
             return []
         }
 
         var keys: [String] = []
+        var blockScalarIndent: Int?
         let content = (text as NSString).substring(with: frontmatter.contentRange)
         for rawLine in content.split(whereSeparator: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty,
-                  !line.hasPrefix("#"),
-                  let colon = line.firstIndex(of: ":")
-            else {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let indent = rawLine.prefix { $0 == " " || $0 == "\t" }.count
+            if let scalarIndent = blockScalarIndent {
+                if indent > scalarIndent { continue }
+                blockScalarIndent = nil
+            }
+            guard !trimmed.hasPrefix("#") else { continue }
+            // Skip YAML sequence items (`- value` or `- key: value`).
+            if trimmed.hasPrefix("-"), trimmed.count == 1 || trimmed.dropFirst().first?.isWhitespace == true {
                 continue
             }
-
-            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+            guard let colon = trimmed.firstIndex(of: ":") else { continue }
+            let key = trimmed[..<colon].trimmingCharacters(in: .whitespaces)
             if !key.isEmpty {
                 keys.append(key)
+            }
+            let afterColon = trimmed[trimmed.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if isYAMLBlockScalarIndicator(afterColon) {
+                blockScalarIndent = indent
             }
         }
         return keys
     }
 
-    /// A bounded read can stop inside a multi-byte scalar. Drop at most the three bytes of an
-    /// incomplete trailing scalar; anything else that is not UTF-8 is rejected as before.
     static func decodedUTF8Prefix(_ data: Data, mayEndInsideScalar: Bool) -> String? {
-        if let text = String(data: data, encoding: .utf8) {
-            return text
-        }
+        if let text = String(data: data, encoding: .utf8) { return text }
         guard mayEndInsideScalar else { return nil }
-        for droppedByteCount in 1 ... 3 where data.count > droppedByteCount {
-            if let text = String(data: data.dropLast(droppedByteCount), encoding: .utf8) {
-                return text
-            }
+        for dropped in 1 ... 3 where data.count > dropped {
+            if let text = String(data: data.dropLast(dropped), encoding: .utf8) { return text }
         }
         return nil
+    }
+
+    private static func decodeCompletePrefix(_ data: Data, isTruncated: Bool) -> String? {
+        guard let text = decodedUTF8Prefix(data, mayEndInsideScalar: isTruncated) else { return nil }
+        return isTruncated ? completeLines(of: text) : text
+    }
+
+    private static func startsWithYAMLFrontmatterOpener(_ data: Data) -> Bool {
+        data.withUnsafeBytes { raw in
+            var offset = 0
+            if raw.count >= 3, raw[0] == 0xEF, raw[1] == 0xBB, raw[2] == 0xBF {
+                offset = 3
+            }
+            guard raw.count >= offset + 3,
+                  raw[offset] == 0x2D, raw[offset + 1] == 0x2D, raw[offset + 2] == 0x2D
+            else { return false }
+            let next = offset + 3
+            guard next < raw.count else { return true }
+            let byte = raw[next]
+            return byte == 0x0A || byte == 0x0D || byte == 0x20 || byte == 0x09
+        }
+    }
+
+    private static func isYAMLBlockScalarIndicator(_ value: String) -> Bool {
+        guard let first = value.first, first == "|" || first == ">" else { return false }
+        let rest = value.dropFirst()
+        return rest.allSatisfy { $0 == "-" || $0 == "+" || ($0 >= "1" && $0 <= "9") }
+            || rest.first?.isWhitespace == true
+            || rest.contains("#")
+    }
+
+    private static func hasSupportedMarkdownExtension(_ path: String) -> Bool {
+        let utf8 = path.utf8
+        guard let dot = utf8.lastIndex(of: 0x2E) else { return false }
+        let slash = utf8.lastIndex(of: 0x2F)
+        if let slash, dot <= slash { return false }
+        let afterDot = utf8.index(after: dot)
+        guard afterDot < utf8.endIndex else { return false }
+        return FileKind(fileExtension: String(path[afterDot...])) != nil
     }
 }
 
@@ -252,32 +315,26 @@ private extension CompletionWorkspaceProvider {
         rootAuthority: WorkspaceFileSystemRootAuthority,
         currentRelativePath: String,
         markdownPaths: [String]
-    ) -> [String] {
+    ) throws -> [String] {
         var keys: [String] = []
         var seen: Set<String> = []
         let currentPathKey = WorkspacePathByteKey(currentRelativePath)
-
         let siblingPaths = markdownPaths.lazy
             .filter { WorkspacePathByteKey($0) != currentPathKey }
-            // Keep completion metadata refresh bounded in large content workspaces.
             .prefix(Self.siblingFrontmatterReadLimit)
 
-        // Every sibling shares the root's security scope: enter it once for the whole pass.
-        SecurityScopedAccess.withAccess(to: rootAuthority.securityScopedURL) {
+        try SecurityScopedAccess.withAccess(to: rootAuthority.securityScopedURL) {
             for relativePath in siblingPaths {
-                guard let location = try? rootAuthority.location(relativePath: relativePath),
-                      let text = Self.frontmatterPrefixText(at: location)
-                else {
-                    continue
-                }
-
-                for key in Self.frontmatterKeys(in: text) where !seen.contains(key) {
-                    seen.insert(key)
+                try Task.checkCancellation()
+                guard let text = try Self.frontmatterPrefixTextThrowing(
+                    rootAuthority: rootAuthority,
+                    relativePath: relativePath
+                ) else { continue }
+                for key in Self.frontmatterKeys(in: text) where seen.insert(key).inserted {
                     keys.append(key)
                 }
             }
         }
-
         return keys
     }
 
@@ -286,15 +343,49 @@ private extension CompletionWorkspaceProvider {
     }
 
     func headingAnchors(in text: String) -> [String] {
+        let body: Substring
+        if let frontmatter = MarkdownFenceScanner.frontmatter(in: text) {
+            let nsText = text as NSString
+            let endUTF16 = frontmatter.range.location + frontmatter.range.length
+            let endIndex = String.Index(utf16Offset: min(endUTF16, nsText.length), in: text)
+            body = text[endIndex...]
+        } else if text.first == "\u{FEFF}" {
+            body = text.dropFirst()
+        } else {
+            body = text[...]
+        }
+
         var anchors: [String] = []
-        for rawLine in text.split(whereSeparator: \.isNewline) {
+        var openFenceChar: Character?
+        var openFenceCount = 0
+
+        for rawLine in body.split(whereSeparator: \.isNewline) {
+            let trimmedLeading = rawLine.drop { $0 == " " || $0 == "\t" }
+            if let fence = openFenceChar {
+                let count = trimmedLeading.prefix { $0 == fence }.count
+                if count >= openFenceCount, trimmedLeading.dropFirst(count).allSatisfy({ $0 == " " || $0 == "\t" }) {
+                    openFenceChar = nil
+                    openFenceCount = 0
+                }
+                continue
+            }
+            if let first = trimmedLeading.first, first == "`" || first == "~" {
+                let count = trimmedLeading.prefix { $0 == first }.count
+                if count >= 3 {
+                    let info = trimmedLeading.dropFirst(count)
+                    if first == "~" || !info.contains("`") {
+                        openFenceChar = first
+                        openFenceCount = count
+                        continue
+                    }
+                }
+            }
+
             let line = String(rawLine)
             let markerCount = line.prefix { $0 == "#" }.count
             guard (1 ... 6).contains(markerCount),
                   line.dropFirst(markerCount).first?.isWhitespace == true
-            else {
-                continue
-            }
+            else { continue }
 
             let heading = line.dropFirst(markerCount).trimmingCharacters(in: .whitespaces)
             let anchor = slug(for: heading)
@@ -308,7 +399,6 @@ private extension CompletionWorkspaceProvider {
     func slug(for heading: String) -> String {
         var result = ""
         var previousWasSeparator = false
-
         for scalar in heading.lowercased().unicodeScalars {
             if CharacterSet.alphanumerics.contains(scalar) {
                 result.unicodeScalars.append(scalar)
@@ -320,10 +410,7 @@ private extension CompletionWorkspaceProvider {
                 }
             }
         }
-
-        while result.hasSuffix("-") {
-            result.removeLast()
-        }
+        while result.hasSuffix("-") { result.removeLast() }
         return result
     }
 }

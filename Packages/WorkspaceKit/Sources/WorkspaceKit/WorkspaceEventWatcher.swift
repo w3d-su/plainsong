@@ -2,22 +2,10 @@ import CoreServices
 import Foundation
 import WorkspaceCore
 
-/// Concurrency rule behind `@unchecked Sendable`:
-/// - `stream` is owned by the caller's thread (the main thread in the app): only `start()`,
-///   `stop()` and `deinit` touch it, and callers must not race them against each other.
-/// - `debounceTask`, `debounceToken`, `pendingSince`, `eventPathFilter`, `stopped` and
-///   `generation` are confined to `queue` through `runOnQueue`; the FSEvents callback,
-///   debounce tasks, `isStopped`, `setEventPathFilter`, `stop()` and `deinit` reach them
-///   only there.
-/// - `eventHandler` runs inside `queue`'s critical section (a `runOnQueue` block), so it
-///   must never block on the main thread: `stop()`/`isStopped` on main wait on `queue`, and
-///   a handler that synchronously waited for main would deadlock. Hop asynchronously.
-///
-/// Each delivered batch restarts the debounce, but never past `maximumDelayNanoseconds`
-/// after the first batch the handler has not seen yet: a tool that keeps writing (a dev
-/// server, a long `git` operation) no longer postpones the handler indefinitely. A batch
-/// whose every path `eventPathFilter` rejects does not count at all.
+/// FSEvents workspace watcher with single-stage `DispatchSourceTimer` debounce and cap.
 public final class WorkspaceEventWatcher: @unchecked Sendable {
+    private static let teardownQueue = DispatchQueue(label: "Plainsong.workspace-events.teardown")
+
     private let rootURL: URL
     private let debounceNanoseconds: UInt64
     private let maximumDelayNanoseconds: UInt64
@@ -25,20 +13,12 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Plainsong.workspace-events")
     private let queueMarker = DispatchSpecificKey<Void>()
 
-    /// Owned by the caller's thread; see the type comment.
     private var stream: FSEventStreamRef?
-
-    // Confined to `queue`; reach it through `runOnQueue`.
-    private var debounceTask: Task<Void, Never>?
-    private var debounceToken: UInt64 = 0
-    /// Uptime of the first delivered batch the handler has not run for yet.
+    private var debounceTimer: DispatchSourceTimer?
     private var pendingSince: UInt64?
     private var eventPathFilter: WorkspaceEventPathFilter?
     private var stopped = true
-    private var generation = 0
 
-    /// `true` before `start()` and after `stop()` returns. Once `stop()` returns, no
-    /// `eventHandler` invocation can begin: `stop()` is a hard boundary, not a hint.
     public var isStopped: Bool {
         runOnQueue { stopped }
     }
@@ -60,8 +40,6 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
         stop()
     }
 
-    /// Runs `work` serialized on `queue`. Safe to call from `queue` itself, so the
-    /// debounce task and `deinit` cannot deadlock against an in-flight callback.
     private func runOnQueue<T>(_ work: () -> T) -> T {
         if DispatchQueue.getSpecific(key: queueMarker) != nil {
             return work()
@@ -69,8 +47,6 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
         return queue.sync(execute: work)
     }
 
-    /// Replaces the filter batches are matched against; `nil` makes every batch count.
-    /// Takes effect for batches delivered after it returns.
     public func setEventPathFilter(_ filter: WorkspaceEventPathFilter?) {
         runOnQueue { eventPathFilter = filter }
     }
@@ -78,9 +54,6 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
     public func start() {
         guard stream == nil else { return }
 
-        // The stream owns a box that holds the watcher weakly. A callback already on `queue`
-        // while the last reference goes away then loads `nil` instead of retaining an object
-        // that is being deinitialized.
         let box = Unmanaged.passRetained(WeakWatcherBox(self))
         defer { box.release() }
         var context = FSEventStreamContext(
@@ -98,10 +71,12 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
             copyDescription: nil
         )
         let flags = UInt32(
-            kFSEventStreamCreateFlagFileEvents |
-                kFSEventStreamCreateFlagNoDefer |
-                kFSEventStreamCreateFlagUseCFTypes
+            kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagUseCFTypes
         )
+        // Small kernel coalesce window avoids double-debouncing on top of the timer below.
+        let kernelLatency = min(0.05, Double(debounceNanoseconds) / 1_000_000_000)
 
         guard let stream = FSEventStreamCreate(
             nil,
@@ -109,7 +84,7 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
             &context,
             [rootURL.path] as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            Double(debounceNanoseconds) / 1_000_000_000,
+            kernelLatency,
             flags
         ) else {
             return
@@ -117,98 +92,84 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
 
         self.stream = stream
         FSEventStreamSetDispatchQueue(stream, queue)
-        // Accept events before the stream starts delivering so the earliest batch
-        // after a `stop()`/`start()` cycle is not dropped.
         runOnQueue { stopped = false }
         guard FSEventStreamStart(stream) else {
-            // Leave no stream behind, so a later `start()` tries again.
             stop()
             return
         }
     }
 
     public func stop() {
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-            self.stream = nil
+        let activeStream = stream
+        stream = nil
+        if let activeStream {
+            if DispatchQueue.getSpecific(key: queueMarker) != nil {
+                // Never tear down an FSEventStream synchronously on its own callback queue.
+                nonisolated(unsafe) let ref = activeStream
+                Self.teardownQueue.async {
+                    FSEventStreamStop(ref)
+                    FSEventStreamInvalidate(ref)
+                    FSEventStreamRelease(ref)
+                }
+            } else {
+                FSEventStreamStop(activeStream)
+                FSEventStreamInvalidate(activeStream)
+                FSEventStreamRelease(activeStream)
+            }
         }
-        // The sync block is also a barrier: a callback already dequeued schedules its
-        // debounce first and is then cancelled/generation-invalidated here; a
-        // callback queued behind it sees `stopped`. Either way nothing that begins
-        // after `stop()` returns can reach `eventHandler`.
         runOnQueue {
             stopped = true
-            generation += 1
-            debounceTask?.cancel()
-            debounceTask = nil
+            debounceTimer?.cancel()
+            debounceTimer = nil
             pendingSince = nil
         }
     }
 
-    /// Runs on `queue` (the FSEvents dispatch queue).
     private func handleDeliveredEvents(_ events: [WorkspaceEventPathFilter.Event]) {
         guard !stopped else { return }
         if let eventPathFilter, !eventPathFilter.isRelevant(events) { return }
         scheduleDebouncedHandler()
     }
 
-    /// Runs on `queue`. The debounce re-validates `generation`/`stopped` and its own token
-    /// under `queue` before invoking the handler, so a `stop()` or a newer batch
-    /// interleaving between the event and the fire always wins.
     private func scheduleDebouncedHandler() {
-        debounceTask?.cancel()
+        debounceTimer?.cancel()
+        debounceTimer = nil
+
         let now = DispatchTime.now().uptimeNanoseconds
         let firstPending = pendingSince ?? now
         pendingSince = firstPending
-        let deadline = firstPending &+ maximumDelayNanoseconds
-        guard deadline > now else {
-            // Past the cap. A zero-length sleep would be cancelled by the next batch of a
-            // steady writer before it ran, so the handler runs in this batch's turn.
-            debounceToken &+= 1
-            debounceTask = nil
+        let (deadline, overflowed) = firstPending.addingReportingOverflow(maximumDelayNanoseconds)
+        if !overflowed, deadline <= now {
             pendingSince = nil
             eventHandler()
             return
         }
-        let delay = min(debounceNanoseconds, deadline - now)
-        let generation = generation
-        debounceToken &+= 1
-        let token = debounceToken
-        debounceTask = Task { [weak self] in
-            do {
-                try await Task.sleep(nanoseconds: delay)
-            } catch {
-                return
-            }
-            guard let self, !Task.isCancelled else { return }
-            runOnQueue {
-                guard !self.stopped,
-                      self.generation == generation,
-                      self.debounceToken == token
-                else { return }
-                self.debounceTask = nil
-                self.pendingSince = nil
-                self.eventHandler()
-            }
+        let remaining = overflowed ? debounceNanoseconds : (deadline - now)
+        let delay = min(debounceNanoseconds, remaining)
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: DispatchTime(uptimeNanoseconds: now &+ delay))
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.debounceTimer?.cancel()
+            self.debounceTimer = nil
+            self.pendingSince = nil
+            self.eventHandler()
         }
+        debounceTimer = timer
+        timer.resume()
     }
 
-    /// `@testable` seam: behaves like a delivered FSEvents batch — debounce, then the
-    /// handler — without depending on real filesystem event timing.
     func simulateDeliveredEventForTesting() {
         simulateDeliveredEventsForTesting([])
     }
 
-    /// `@testable` seam for a batch with specific paths and flags.
     func simulateDeliveredEventsForTesting(_ events: [WorkspaceEventPathFilter.Event]) {
         queue.async { [weak self] in
             self?.handleDeliveredEvents(events)
         }
     }
 
-    /// `@testable` seam: a batch that arrives after an unseen batch has waited this long.
     func simulateDeliveredEventForTesting(pendingSinceNanosecondsAgo age: UInt64) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -221,7 +182,6 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
         guard let info,
               let watcher = Unmanaged<WeakWatcherBox>.fromOpaque(info).takeUnretainedValue().watcher
         else { return }
-        // `kFSEventStreamCreateFlagUseCFTypes`: the paths are a CFArray of CFString.
         let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as? [String] ?? []
         var events: [WorkspaceEventPathFilter.Event] = []
         events.reserveCapacity(eventCount)
@@ -231,27 +191,16 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
                 flags: eventFlags[index]
             ))
         }
-        // Already running on `queue`.
         watcher.handleDeliveredEvents(events)
     }
 }
 
 private final class WeakWatcherBox {
     weak var watcher: WorkspaceEventWatcher?
-
-    init(_ watcher: WorkspaceEventWatcher) {
-        self.watcher = watcher
-    }
+    init(_ watcher: WorkspaceEventWatcher) { self.watcher = watcher }
 }
 
-/// Which delivered paths can change what the workspace shows.
-///
-/// With "Show all files" off the scan skips ignored directories (`node_modules`, `.git`,
-/// `dist`, …) except the chain down to an open document. A batch whose every path lies in
-/// such a skipped subtree changes neither the tree nor an open document, so it is not
-/// delivered: a dev server rewriting `node_modules/.vite` no longer triggers a full rescan.
-/// Any path outside the root, an event without a path, and every rescan, drop, mount or
-/// root-change flag always count.
+/// Filters delivered FSEvents paths against the active scan pruning policy.
 public struct WorkspaceEventPathFilter: Sendable {
     public struct Event: Sendable, Equatable {
         public let path: String?
@@ -264,48 +213,54 @@ public struct WorkspaceEventPathFilter: Sendable {
     }
 
     private static let alwaysRelevantFlags = FSEventStreamEventFlags(
-        kFSEventStreamEventFlagMustScanSubDirs |
-            kFSEventStreamEventFlagUserDropped |
-            kFSEventStreamEventFlagKernelDropped |
-            kFSEventStreamEventFlagRootChanged |
-            kFSEventStreamEventFlagMount |
-            kFSEventStreamEventFlagUnmount
+        kFSEventStreamEventFlagMustScanSubDirs
+            | kFSEventStreamEventFlagUserDropped
+            | kFSEventStreamEventFlagKernelDropped
+            | kFSEventStreamEventFlagEventIdsWrapped
+            | kFSEventStreamEventFlagRootChanged
+            | kFSEventStreamEventFlagMount
+            | kFSEventStreamEventFlagUnmount
     )
 
-    /// The root's path spellings, each ending in `/` (FSEvents reports resolved paths).
+    private static let fileFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile)
+    private static let dirFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir)
+
     private let rootPrefixes: [String]
-    private let pruning: WorkspaceScanPruning
+    private let pruning: PreparedScanPruning
 
     public init(rootURL: URL, pruning: WorkspaceScanPruning) {
         let spellings = [rootURL.standardizedFileURL, rootURL.resolvingSymlinksInPath()]
             .map { $0.path(percentEncoded: false) }
             .map { $0.hasTrailingPathSeparator ? $0 : $0 + "/" }
-        rootPrefixes = Array(Set(spellings))
-        self.pruning = pruning
+        var unique: [String] = []
+        var seen = Set<WorkspacePathByteKey>()
+        for spelling in spellings where seen.insert(WorkspacePathByteKey(spelling)).inserted {
+            unique.append(spelling)
+        }
+        rootPrefixes = unique
+        self.pruning = PreparedScanPruning(pruning)
     }
 
     func isRelevant(_ events: [Event]) -> Bool {
-        guard case .ignoredDirectories = pruning, !events.isEmpty else { return true }
+        guard pruning.isActive, !events.isEmpty else { return true }
         return events.contains { event in
             guard event.flags & Self.alwaysRelevantFlags == 0, let path = event.path else { return true }
-            return isRelevant(path: path)
+            let isRegularFileLeaf = (event.flags & Self.fileFlag) != 0 && (event.flags & Self.dirFlag) == 0
+            return isRelevant(path: path, isRegularFileLeaf: isRegularFileLeaf)
         }
     }
 
-    func isRelevant(path: String) -> Bool {
-        guard case let .ignoredDirectories(retained) = pruning,
+    func isRelevant(path: String, isRegularFileLeaf: Bool = false) -> Bool {
+        guard pruning.isActive,
               let prefix = rootPrefixes.first(where: { path.utf8.starts(with: $0.utf8) })
-        else {
-            return true
-        }
+        else { return true }
         let relativePath = String(path.utf8.dropFirst(prefix.utf8.count)) ?? ""
         let components = relativePath.splitOnPathSeparator(omittingEmptySubsequences: true)
-        guard components.contains(where: { WorkspaceIgnoredDirectories.contains(String($0)) }) else {
+        let directoryComponents = isRegularFileLeaf ? components.dropLast() : components[...]
+        guard directoryComponents.contains(where: { WorkspaceIgnoredDirectories.contains(String($0)) }) else {
             return true
         }
-        // Inside an ignored directory only the retained chain is scanned.
         let normalized = components.joined(separator: "/")
-        let descendantPrefix = normalized + "/"
-        return retained.contains { $0 == normalized || $0.hasPrefix(descendantPrefix) }
+        return pruning.isRetainedOrAncestor(normalized)
     }
 }

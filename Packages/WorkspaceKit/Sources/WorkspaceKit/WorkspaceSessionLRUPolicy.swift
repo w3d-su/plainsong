@@ -37,19 +37,17 @@ public struct WorkspaceSessionLRUPolicy: Sendable, Equatable {
         protectedURLs: Set<URL> = [],
         installedURLs: Set<URL> = []
     ) -> [WorkspaceSessionEviction] {
-        // Session maps use the retained lexical URL spelling. `standardizedFileURL` silently
-        // rewrites NFC to NFD on macOS, collapsing distinct exact locations and returning an
-        // eviction key that cannot address the App's retained-session cache.
-        let key = url
-        entries[key] = Entry(isDirty: isDirty)
-        refreshRecency(for: key)
-        return enforceLimit(protectedURLs: protectedURLs, installedURLs: installedURLs)
+        entries[url] = Entry(isDirty: isDirty)
+        refreshRecency(for: url)
+        var effectiveProtected = protectedURLs
+        // Accessing an entry must never immediately evict that same entry when protected entries fill `limit`.
+        effectiveProtected.insert(url)
+        return enforceLimit(protectedURLs: effectiveProtected, installedURLs: installedURLs)
     }
 
     public mutating func updateDirtyState(for url: URL, isDirty: Bool) {
-        let key = url
-        guard entries[key] != nil else { return }
-        entries[key] = Entry(isDirty: isDirty)
+        guard entries[url] != nil else { return }
+        entries[url] = Entry(isDirty: isDirty)
     }
 
     public func dirtyState(for url: URL) -> Bool? {
@@ -57,20 +55,15 @@ public struct WorkspaceSessionLRUPolicy: Sendable, Equatable {
     }
 
     public mutating func remove(_ url: URL) {
-        let key = url
-        entries[key] = nil
-        leastRecentURLs.removeAll { $0 == key }
+        entries[url] = nil
+        leastRecentURLs.removeAll { $0 == url }
     }
 
-    /// Rekeys an existing warm-session entry without changing dirty state or recency.
-    ///
-    /// Destination ownership is exclusive. Failing before either collection is changed keeps
-    /// the policy suitable for the App's larger all-or-nothing session relocation transaction.
     public mutating func relocate(from sourceURL: URL, to destinationURL: URL) throws {
-        guard sourceURL != destinationURL else { return }
         guard let entry = entries[sourceURL] else {
             throw WorkspaceSessionRelocationError.sourceMissing(sourceURL)
         }
+        guard sourceURL != destinationURL else { return }
         guard entries[destinationURL] == nil else {
             throw WorkspaceSessionRelocationError.destinationOccupied(destinationURL)
         }
@@ -95,16 +88,11 @@ public struct WorkspaceSessionLRUPolicy: Sendable, Equatable {
         leastRecentURLs.append(url)
     }
 
-    /// Installed entries stay tracked, never count toward `limit`, and are never evicted.
-    /// Protected entries are never evicted but still consume `limit`. A protected URL that is
-    /// not cached does not free a slot, and a pass that cannot find an evictable entry keeps
-    /// the over-limit cache.
     private mutating func enforceLimit(
         protectedURLs: Set<URL>,
         installedURLs: Set<URL>
     ) -> [WorkspaceSessionEviction] {
         var evictions: [WorkspaceSessionEviction] = []
-
         while countableSessionCount(excluding: installedURLs) > limit {
             guard let evictionIndex = leastRecentURLs.firstIndex(where: { url in
                 !installedURLs.contains(url) && !protectedURLs.contains(url)
@@ -113,22 +101,14 @@ public struct WorkspaceSessionLRUPolicy: Sendable, Equatable {
             }
             let evicted = leastRecentURLs.remove(at: evictionIndex)
             let entry = entries.removeValue(forKey: evicted)
-            evictions.append(
-                WorkspaceSessionEviction(
-                    url: evicted,
-                    requiresSave: entry?.isDirty == true
-                )
-            )
+            evictions.append(WorkspaceSessionEviction(url: evicted, requiresSave: entry?.isDirty == true))
         }
-
         return evictions
     }
 
     private func countableSessionCount(excluding installedURLs: Set<URL>) -> Int {
         leastRecentURLs.reduce(into: 0) { count, url in
-            if !installedURLs.contains(url) {
-                count += 1
-            }
+            if !installedURLs.contains(url) { count += 1 }
         }
     }
 

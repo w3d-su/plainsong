@@ -1,3 +1,0 @@
-import WorkspaceCore
-
-typealias WorkspacePathByteKey = WorkspaceCore.WorkspacePathByteKey
