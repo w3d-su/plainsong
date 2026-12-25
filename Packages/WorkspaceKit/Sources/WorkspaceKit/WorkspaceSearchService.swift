@@ -159,6 +159,101 @@ struct WorkspaceSearchPipeline {
         )
         var state = SearchExecutionState()
 
+        if config.canBatchExecute(candidatesCount: candidates.count) {
+            try await executeBatched(plan: plan, candidates: candidates, config: config, state: &state)
+        } else {
+            try await executeWindowed(plan: plan, candidates: candidates, config: config, state: &state)
+        }
+
+        try Task.checkCancellation()
+        try emitProgressIfNeeded(for: plan, state: &state, forceFinal: true)
+        try yield(.completed(context, state.summary(for: plan)))
+    }
+
+    /// Runs batched parallel worker tasks when using the production disk reader without
+    /// fault-injection hooks, amortizing Swift Task creation and actor-hop overhead across chunks.
+    private func executeBatched(
+        plan: WorkspaceSearchCandidatePlan,
+        candidates: [(Int, WorkspaceSearchCandidate)],
+        config: SearchRunConfig,
+        state: inout SearchExecutionState
+    ) async throws {
+        let workerCount = min(candidates.count, max(1, config.concurrencyLimit))
+        let batchSize = max(16, min(128, (candidates.count + workerCount * 4 - 1) / (workerCount * 4)))
+        let batches: [ArraySlice<(Int, WorkspaceSearchCandidate)>] = stride(
+            from: 0, to: candidates.count, by: batchSize
+        ).map { candidates[$0 ..< min($0 + batchSize, candidates.count)] }
+
+        var nextBatch = 0
+        var inFlightBatches = 0
+        var bufferedBatches: [Int: [SearchWorkerOutcome]] = [:]
+        var readyOutcomes: [Int: SearchWorkerOutcome] = [:]
+
+        try await withThrowingTaskGroup(of: (Int, [SearchWorkerOutcome]).self) { group in
+            defer { group.cancelAll() }
+            func enqueueBatches() throws {
+                while nextBatch < batches.count, inFlightBatches < workerCount {
+                    try Task.checkCancellation()
+                    let batchIndex = nextBatch
+                    let slice = batches[batchIndex]
+                    group.addTask {
+                        var results: [SearchWorkerOutcome] = []
+                        results.reserveCapacity(slice.count)
+                        for (planIndex, candidate) in slice {
+                            try Task.checkCancellation()
+                            results.append(try await config.readAndMatch(candidate: candidate, at: planIndex))
+                        }
+                        return (batchIndex, results)
+                    }
+                    nextBatch += 1
+                    inFlightBatches += 1
+                    state.maximumConcurrent = max(state.maximumConcurrent, inFlightBatches)
+                    state.maximumOutstanding = max(state.maximumOutstanding, inFlightBatches)
+                }
+            }
+            try enqueueBatches()
+
+            var nextExpectedBatch = 0
+            for planIndex in plan.items.indices {
+                try Task.checkCancellation()
+                switch plan.items[planIndex] {
+                case .ignored:
+                    state.completedFileCount += 1
+                case let .skipped(_, skipped):
+                    try recordSkipped(skipped, state: &state)
+                    state.completedFileCount += 1
+                case .candidate:
+                    while readyOutcomes[planIndex] == nil {
+                        if let batch = bufferedBatches.removeValue(forKey: nextExpectedBatch) {
+                            for outcome in batch { readyOutcomes[outcome.planIndex] = outcome }
+                            nextExpectedBatch += 1
+                            continue
+                        }
+                        guard let (batchIndex, outcomes) = try await group.next() else {
+                            throw WorkspaceSearchPipelineInvariantError()
+                        }
+                        inFlightBatches -= 1
+                        bufferedBatches[batchIndex] = outcomes
+                        try enqueueBatches()
+                    }
+                    guard let outcome = readyOutcomes.removeValue(forKey: planIndex) else {
+                        throw WorkspaceSearchPipelineInvariantError()
+                    }
+                    state.recordDiskRead(outcome.diskReadByteCount)
+                    try processPayload(outcome.payload, config: config, state: &state)
+                    state.completedFileCount += 1
+                }
+                try emitProgressIfNeeded(for: plan, state: &state)
+            }
+        }
+    }
+
+    private func executeWindowed(
+        plan: WorkspaceSearchCandidatePlan,
+        candidates: [(Int, WorkspaceSearchCandidate)],
+        config: SearchRunConfig,
+        state: inout SearchExecutionState
+    ) async throws {
         try await withThrowingTaskGroup(of: SearchWorkerOutcome.self) { group in
             defer {
                 group.cancelAll()
@@ -179,10 +274,6 @@ struct WorkspaceSearchPipeline {
                 try emitProgressIfNeeded(for: plan, state: &state)
             }
         }
-
-        try Task.checkCancellation()
-        try emitProgressIfNeeded(for: plan, state: &state, forceFinal: true)
-        try yield(.completed(context, state.summary(for: plan)))
     }
 
     private func processItem(

@@ -166,10 +166,10 @@ private struct WorkspaceSearchIgnoreRule: Sendable {
         if isRooted || hasPathSeparator {
             return WorkspaceSearchGlob.matches(patternComponents: patternComponents, path: path)
         }
-        for component in path.splitOnPathSeparator(omittingEmptySubsequences: true) {
-            if WorkspaceSearchGlob.matchesComponent(pattern: pattern, value: component) {
-                return true
-            }
+        for component in path.splitOnPathSeparator(omittingEmptySubsequences: true)
+            where WorkspaceSearchGlob.matchesComponent(pattern: pattern, value: component)
+        {
+            return true
         }
         return false
     }

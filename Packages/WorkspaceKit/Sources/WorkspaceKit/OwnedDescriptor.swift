@@ -66,7 +66,7 @@ enum SHA256Hex {
             bytes[offset + 1] = table[Int(byte & 0x0F)]
             offset += 2
         }
-        return String(decoding: bytes, as: UTF8.self)
+        return String(bytes: bytes, encoding: .utf8) ?? ""
     }
 
     static func digest(of data: Data) -> String {
@@ -174,9 +174,43 @@ enum DarwinFS {
         hooks: WorkspaceAnchoredFileSystem.Hooks = .production
     ) throws -> Data {
         let maximum = maximumByteCount.map { max(0, $0) }
-        let reserve = maximum.map { min(max(0, hintCapacity), $0) } ?? max(0, hintCapacity)
+        let target = maximum.map { min(max(0, hintCapacity), $0) } ?? max(0, hintCapacity)
+        if !hooks.hasTestInstrumentation, target > 0, target <= 1024 * 1024 {
+            let cap = maximum.map { min(target + 1, $0) } ?? (target + 1)
+            var data = Data(count: cap)
+            var total = 0
+            while total < cap {
+                try WorkspaceAnchoredFileSystem.checkCancellation()
+                let count = data.withUnsafeMutableBytes { raw in
+                    Darwin.read(descriptor, raw.baseAddress!.advanced(by: total), cap - total)
+                }
+                if count == 0 {
+                    data.count = total
+                    return data
+                }
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw WorkspaceAnchoredFileSystemError.unreadable
+                }
+                total += count
+            }
+            if maximum == nil {
+                var overflow = [UInt8](repeating: 0, count: 64 * 1024)
+                while true {
+                    try WorkspaceAnchoredFileSystem.checkCancellation()
+                    let count = overflow.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+                    if count == 0 { break }
+                    if count < 0 {
+                        if errno == EINTR { continue }
+                        throw WorkspaceAnchoredFileSystemError.unreadable
+                    }
+                    data.append(contentsOf: overflow.prefix(count))
+                }
+            }
+            return data
+        }
         var data = Data()
-        if reserve > 0, reserve <= 16 * 1024 * 1024 { data.reserveCapacity(reserve) }
+        if target > 0, target <= 16 * 1024 * 1024 { data.reserveCapacity(target) }
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         var chunkIndex = 0
         while maximum.map({ data.count < $0 }) ?? true {

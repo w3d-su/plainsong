@@ -253,26 +253,30 @@ struct SearchRunConfig: Sendable {
         max(1, request.limits.maximumConcurrentReads)
     }
 
+    func canBatchExecute(candidatesCount: Int) -> Bool {
+        cache != nil && runMatchingInWorker && candidatesCount >= 64
+    }
+
+    /// Reads cached bytes directly or opens through the 3-syscall `openat(O_NOFOLLOW_ANY)` path
+    /// without constructing intermediate `URL` / `WorkspaceFileSystemLocation` objects unless a
+    /// file actually matches and publishes a `WorkspaceSearchFileResult`.
     func readAndMatch(candidate: WorkspaceSearchCandidate, at planIndex: Int) async throws -> SearchWorkerOutcome {
         try Task.checkCancellation()
-        let location: WorkspaceFileSystemLocation
-        do {
-            location = try request.rootAuthority.location(relativePath: candidate.relativePath)
-        } catch {
-            return .skipped(planIndex, candidate.relativePath, .symlinkEscape, diskBytes: nil)
-        }
-        guard WorkspaceSearchCandidatePlanner.hasMarkdownExtension(location.relativePath) else {
+        guard WorkspaceSearchCandidatePlanner.hasMarkdownExtension(candidate.relativePath) else {
             return .skipped(planIndex, candidate.relativePath, .unsupportedPhysicalFileKind, diskBytes: nil)
         }
         if let overlay = candidate.overlay {
+            let location: WorkspaceFileSystemLocation
+            do {
+                location = try request.rootAuthority.location(relativePath: candidate.relativePath)
+            } catch {
+                return .skipped(planIndex, candidate.relativePath, .symlinkEscape, diskBytes: nil)
+            }
             return try await readOverlay(
-                candidate: candidate,
-                overlay: overlay,
-                location: location,
-                planIndex: planIndex
+                candidate: candidate, overlay: overlay, location: location, planIndex: planIndex
             )
         }
-        return try await readDisk(candidate: candidate, location: location, planIndex: planIndex)
+        return try await readDisk(candidate: candidate, planIndex: planIndex)
     }
 
     private func readOverlay(
@@ -321,7 +325,6 @@ struct SearchRunConfig: Sendable {
 
     private func readDisk(
         candidate: WorkspaceSearchCandidate,
-        location: WorkspaceFileSystemLocation,
         planIndex: Int
     ) async throws -> SearchWorkerOutcome {
         let pathKey = WorkspacePathByteKey(candidate.relativePath)
@@ -331,12 +334,57 @@ struct SearchRunConfig: Sendable {
                 utf8Scan: cached.utf8Scan,
                 candidate: candidate,
                 planIndex: planIndex,
-                fileAuthority: WorkspaceSearchFileAuthority(location: location, identity: cached.identity),
-                diskBytes: 0
+                fileAuthority: { [rootAuthority = request.rootAuthority] in
+                    (try? rootAuthority.location(relativePath: candidate.relativePath))
+                        .map { WorkspaceSearchFileAuthority(location: $0, identity: cached.identity) }
+                },
+                diskBytes: nil
             )
         }
 
         let readLimit = fileSizeLimit < Int.max ? fileSizeLimit + 1 : fileSizeLimit
+        let data: Data
+        let authorityProvider: () -> WorkspaceSearchFileAuthority?
+
+        if cache != nil {
+            // Fast 3-syscall production disk read directly via retained root FD (zero URL allocation on misses).
+            let result: WorkspaceAnchoredFileSystem.ReadResult
+            do {
+                result = try readFastWithRetries(relativePath: candidate.relativePath, maximumByteCount: readLimit)
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                return .skipped(planIndex, candidate.relativePath, Self.skipReason(for: error), diskBytes: 0)
+            }
+            data = result.data
+            let identity = result.metadata.identity
+            authorityProvider = { [rootAuthority = request.rootAuthority] in
+                (try? rootAuthority.location(relativePath: candidate.relativePath))
+                    .map { WorkspaceSearchFileAuthority(location: $0, identity: identity) }
+            }
+            guard data.count <= fileSizeLimit else {
+                return .skipped(
+                    planIndex, candidate.relativePath, .oversized(byteCount: data.count), diskBytes: data.count
+                )
+            }
+            let utf8Scan = RawUTF8Prefilter.scanUTF8(data)
+            if let cache, let planKey {
+                cache.storeFile(
+                    .init(data: data, identity: identity, utf8Scan: utf8Scan), pathKey: pathKey, planKey: planKey
+                )
+            }
+            return evaluateDiskBytes(
+                data, utf8Scan: utf8Scan, candidate: candidate, planIndex: planIndex,
+                fileAuthority: authorityProvider, diskBytes: data.count
+            )
+        }
+
+        let location: WorkspaceFileSystemLocation
+        do {
+            location = try request.rootAuthority.location(relativePath: candidate.relativePath)
+        } catch {
+            return .skipped(planIndex, candidate.relativePath, .symlinkEscape, diskBytes: nil)
+        }
         let readResult: WorkspaceSearchFileReadResult
         do {
             readResult = try await reader.readFileWithAuthority(at: location, maximumByteCount: readLimit)
@@ -346,27 +394,45 @@ struct SearchRunConfig: Sendable {
         } catch {
             return .skipped(planIndex, candidate.relativePath, Self.skipReason(for: error), diskBytes: 0)
         }
-
-        let data = readResult.data
+        data = readResult.data
         guard data.count <= fileSizeLimit else {
-            return .skipped(planIndex, candidate.relativePath, .oversized(byteCount: data.count), diskBytes: data.count)
-        }
-        let utf8Scan = RawUTF8Prefilter.scanUTF8(data)
-        if let cache, let planKey, let identity = readResult.fileAuthority?.identity {
-            cache.storeFile(
-                .init(data: data, identity: identity, utf8Scan: utf8Scan),
-                pathKey: pathKey,
-                planKey: planKey
+            return .skipped(
+                planIndex, candidate.relativePath, .oversized(byteCount: data.count), diskBytes: data.count
             )
         }
+        let utf8Scan = RawUTF8Prefilter.scanUTF8(data)
         return evaluateDiskBytes(
-            data,
-            utf8Scan: utf8Scan,
-            candidate: candidate,
-            planIndex: planIndex,
-            fileAuthority: readResult.fileAuthority,
-            diskBytes: data.count
+            data, utf8Scan: utf8Scan, candidate: candidate, planIndex: planIndex,
+            fileAuthority: { readResult.fileAuthority }, diskBytes: data.count
         )
+    }
+
+    private func readFastWithRetries(
+        relativePath: String,
+        maximumByteCount: Int
+    ) throws -> WorkspaceAnchoredFileSystem.ReadResult {
+        for attempt in 0 ..< 3 {
+            do {
+                return try WorkspaceAnchoredFileSystem.fastReadOnly(
+                    rootAuthority: request.rootAuthority,
+                    relativePath: relativePath,
+                    maximumByteCount: maximumByteCount
+                )
+            } catch WorkspaceAnchoredFileSystemError.unstable where attempt < 2 {
+                continue
+            } catch WorkspaceAnchoredFileSystemError.missing {
+                throw WorkspaceSearchFileReadError.disappeared
+            } catch WorkspaceAnchoredFileSystemError.symbolicLink {
+                throw WorkspaceSearchFileReadError.symbolicLink
+            } catch WorkspaceAnchoredFileSystemError.notRegularFile {
+                throw WorkspaceSearchFileReadError.notRegularFile
+            } catch WorkspaceAnchoredFileSystemError.cancelled {
+                throw CancellationError()
+            } catch {
+                throw WorkspaceSearchFileReadError.unreadable
+            }
+        }
+        throw WorkspaceSearchFileReadError.unreadable
     }
 
     private func evaluateDiskBytes(
@@ -374,8 +440,8 @@ struct SearchRunConfig: Sendable {
         utf8Scan: RawUTF8Prefilter.UTF8Scan,
         candidate: WorkspaceSearchCandidate,
         planIndex: Int,
-        fileAuthority: WorkspaceSearchFileAuthority?,
-        diskBytes: Int
+        fileAuthority: () -> WorkspaceSearchFileAuthority?,
+        diskBytes: Int?
     ) -> SearchWorkerOutcome {
         guard utf8Scan.isValid else {
             return .skipped(planIndex, candidate.relativePath, .invalidUTF8, diskBytes: diskBytes)
@@ -390,13 +456,14 @@ struct SearchRunConfig: Sendable {
             }
             let matches = TextSearchEngine.matches(in: text, query: request.query, limit: perFileMatcherLimit)
             let fingerprint = matches.isEmpty ? nil : WorkspaceSearchContentFingerprint(utf8Data: data)
+            let authority = matches.isEmpty ? nil : fileAuthority()
             return SearchWorkerOutcome(
                 planIndex: planIndex,
                 payload: .matched(
                     relativePath: candidate.relativePath,
                     matches: matches,
                     fingerprint: fingerprint,
-                    fileAuthority: fileAuthority
+                    fileAuthority: authority
                 ),
                 diskReadByteCount: diskBytes
             )
@@ -406,7 +473,7 @@ struct SearchRunConfig: Sendable {
         }
         return SearchWorkerOutcome(
             planIndex: planIndex,
-            payload: .deferredText(text: text, relativePath: candidate.relativePath, fileAuthority: fileAuthority),
+            payload: .deferredText(text: text, relativePath: candidate.relativePath, fileAuthority: fileAuthority()),
             diskReadByteCount: diskBytes
         )
     }
