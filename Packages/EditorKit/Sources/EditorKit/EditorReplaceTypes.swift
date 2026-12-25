@@ -1,9 +1,9 @@
+import AppKit
 import Foundation
 import MarkdownCore
+import STTextView
 
-/// Injected commit decision for one single Replace. App supplies its
-/// session-bound authorization here; the executor asks once, after validation and
-/// before writer preflight, in the same synchronous turn as the native insert.
+/// Injected commit decision for one Replace (single or batch).
 public struct EditorReplaceAuthorization: Sendable {
     public var allowsCommit: @Sendable () -> Bool
 
@@ -11,16 +11,11 @@ public struct EditorReplaceAuthorization: Sendable {
         self.allowsCommit = allowsCommit
     }
 
-    public static func allowed() -> EditorReplaceAuthorization {
-        EditorReplaceAuthorization { true }
-    }
-
-    public static func refused() -> EditorReplaceAuthorization {
-        EditorReplaceAuthorization { false }
-    }
+    public static func allowed() -> Self { Self { true } }
+    public static func refused() -> Self { Self { false } }
 }
 
-/// Plain snapshot a single Replace must agree with before it touches the editor.
+/// Plain snapshot a Replace must agree with before touching the editor.
 public struct EditorReplaceRequest: Equatable, Sendable {
     public let documentIdentity: EditorDocumentIdentity?
     public let sourceRevision: UInt64
@@ -43,43 +38,83 @@ public struct EditorReplaceRequest: Equatable, Sendable {
     }
 }
 
-/// Why a single Replace did not change the source.
 public enum EditorReplaceRefusal: Equatable, Sendable, Error {
-    case staleIdentity
-    case staleRevision
-    case staleQueryGeneration
-    case staleSession
-    case noCurrentMatch
-    case markedText
-    case unauthorized
-    /// Experimental WYSIWYG: the selected raw match lacks a current applied proof that
-    /// the match, each overlapping owner's own fold chrome, and each overlapping image
-    /// source are revealed. Zero effect; it never reveals and writes in one action.
-    case wysiwygRangeNotRevealed
+    case staleIdentity, staleRevision, staleQueryGeneration, staleSession
+    case noCurrentMatch, markedText, unauthorized, wysiwygRangeNotRevealed
     case invalidPlan(EditorReplacePlanRefusal)
-    case writerPreflightFailed
-    /// Writer preflight passed, but the observed post-write snapshot is still
-    /// the pre-write source at the pre-write revision: native insertion was
-    /// refused or its publication was rejected and restored.
-    case writeNotApplied
+    case writerPreflightFailed, writeNotApplied
 }
 
-/// Result of one single Replace. No STTextView type crosses this boundary.
 public enum EditorReplaceOutcome: Equatable, Sendable {
-    /// The current match was not the applied selection. Exact navigation was
-    /// emitted and nothing was queued.
     case navigatedToCurrentMatch(NSRange)
-    /// The observed post-write snapshot is exactly the planned source at a newer
-    /// revision. The controller consumes that revision once and continues with
-    /// `afterOneReplace`; `plan.resumeUTF16` is the continuation anchor.
     case replaced(EditorReplaceOneMatchPlan)
-    /// UTF-16-identical replacement. No writer, revision, undo, or rescan.
     case advancedIdentical(EditorReplaceContinuation)
-    /// The native insert ran, but its result cannot be credited to this Replace:
-    /// the observed snapshot is not exactly the planned text (for example an App
-    /// reconciliation), is no longer observable, or a rebind / document close
-    /// superseded Find during the write. No continuation runs; a changed
-    /// publication is recomputed as an ordinary edit.
     case unverifiedWrite
     case refused(EditorReplaceRefusal)
+}
+
+@MainActor
+public struct EditorReplaceBatchCommand {
+    public let request: EditorReplaceRequest
+    public let prepared: EditorReplacePreparedBatch
+    public let authorization: EditorReplaceAuthorization
+    public let controller: EditorFindController
+    public let editorStamp: EditorReplaceEditorStamp
+    public let installations: Set<EditorDocumentBindingInstallation>
+    public let recheck: @MainActor () -> EditorReplaceBatchRefusal?
+
+    public init(
+        request: EditorReplaceRequest,
+        prepared: EditorReplacePreparedBatch,
+        authorization: EditorReplaceAuthorization,
+        controller: EditorFindController,
+        editorStamp: EditorReplaceEditorStamp,
+        installations: Set<EditorDocumentBindingInstallation>,
+        recheck: @escaping @MainActor () -> EditorReplaceBatchRefusal?
+    ) {
+        self.request = request
+        self.prepared = prepared
+        self.authorization = authorization
+        self.controller = controller
+        self.editorStamp = editorStamp
+        self.installations = installations
+        self.recheck = recheck
+    }
+}
+
+public enum EditorReplaceBatchRefusal: Equatable, Sendable, Error {
+    case staleIdentity, staleRevision, staleQueryGeneration, staleSession
+    case superseded, markedText, unauthorized
+    case invalidPlan(EditorReplacePlanRefusal)
+    case writerPreflightFailed, writeNotApplied
+}
+
+public enum EditorReplaceBatchOutcome: Equatable, Sendable {
+    case noChanges(EditorReplaceBatchPlan)
+    case replaced(EditorReplaceBatchPlan)
+    case unverifiedWrite
+    case refused(EditorReplaceBatchRefusal)
+}
+
+public enum EditorReplaceBatchDelivery: Equatable, Sendable {
+    case delivered(EditorReplaceBatchOutcome)
+    case notDelivered(EditorReplaceDeliveryRefusal)
+}
+
+/// Preparation-only selection observation removed by App before commit.
+@MainActor
+public final class EditorReplaceBatchSelectionObservation {
+    private let token: NotificationToken
+
+    init(textView: STTextView, onChange: @escaping @MainActor @Sendable () -> Void) {
+        token = NotificationToken(NotificationCenter.default.addObserver(
+            forName: STTextView.didChangeSelectionNotification,
+            object: textView,
+            queue: nil
+        ) { _ in
+            MainActor.assumeIsolated { onChange() }
+        })
+    }
+
+    public func stop() { token.cancel() }
 }

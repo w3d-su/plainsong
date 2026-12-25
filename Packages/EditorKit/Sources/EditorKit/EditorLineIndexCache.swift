@@ -1,79 +1,100 @@
 import AppKit
 import STTextView
 
-/// The one source-line index of a text view, shared by scroll sync and the line-number
-/// gutter so neither rescans the document per keystroke.
+/// Shared incremental source-line index for scroll sync and the line-number gutter.
 ///
-/// Native replacements are applied in place from `textWillChange`, before the content
-/// storage changes. Any change that bypassed it drops the index at its change
-/// notification, and the next reader rebuilds it once.
+/// Driven by `NSTextStorage.didProcessEditingNotification` using `mutableString` directly
+/// (zero String bridging), so every character mutation — including direct storage writes or
+/// same-length newline replacements that bypass `STTextViewDelegate` — keeps line numbers
+/// and scroll sync exact in O(edit).
 @MainActor
 final class EditorLineIndexCache {
     private weak var textView: STTextView?
     private var index: EditorScrollLineIndex?
-    /// Forwarded replacements whose `textDidChangeNotification` has not arrived yet.
-    private var editsAwaitingDidChange = 0
-    private var textObserver: CoordinatorNotificationObserver?
-    /// Runs after the cache has accounted for each text change (the line-number gutter).
+    private var storageObserver: NotificationToken?
+    private var fallbackObserver: NotificationToken?
     var textDidChangeHandler: (() -> Void)?
-    /// Full scans of the document; typing must not add any.
     private(set) var rebuildCount = 0
 
     init(textView: STTextView) {
         self.textView = textView
-        textObserver = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+        if let storage = MarkdownTextView.textStorage(of: textView) {
+            storageObserver = NotificationToken(NotificationCenter.default.addObserver(
+                forName: NSTextStorage.didProcessEditingNotification,
+                object: storage,
+                queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          let textView = self.textView,
+                          let liveStorage = MarkdownTextView.textStorage(of: textView),
+                          liveStorage.editedMask.contains(.editedCharacters)
+                    else { return }
+                    self.storageDidEditCharacters(
+                        in: liveStorage,
+                        editedRange: liveStorage.editedRange,
+                        changeInLength: liveStorage.changeInLength
+                    )
+                }
+            })
+        }
+        fallbackObserver = NotificationToken(NotificationCenter.default.addObserver(
             forName: STTextView.textDidChangeNotification,
             object: textView,
             queue: .main
         ) { [weak self] _ in
-            // Delivered on the main queue. A change that was not forwarded through
-            // `textWillChange` invalidates here, before a same-turn source installation
-            // can issue navigation into the new text.
             MainActor.assumeIsolated {
-                self?.textDidChange()
+                guard let self else { return }
+                if self.storageObserver == nil { self.index = nil }
+                self.textDidChangeHandler?()
             }
         })
     }
 
-    /// The text view's own cache when it has one; a plain STTextView gets a private one.
     static func cache(for textView: STTextView) -> EditorLineIndexCache {
         (textView as? MarkdownSTTextView)?.lineIndexCache ?? EditorLineIndexCache(textView: textView)
     }
 
-    /// `range` in pre-edit UTF-16 offsets. Call once per native replacement.
+    /// Kept for callers/tests forwarding `STTextViewDelegate.willChangeTextIn`; the storage
+    /// observer already handles every character edit authoritatively when storage is present.
     func textWillChange(in range: NSRange, replacementString: String) {
-        editsAwaitingDidChange += 1
-        guard var index else { return }
-        // Release the stored copy first so the edit mutates a uniquely referenced buffer.
-        self.index = nil
-        if index.replaceCharacters(in: range, with: replacementString) {
-            self.index = index
+        guard storageObserver == nil, var current = index else { return }
+        index = nil
+        if current.replaceCharacters(in: range, with: replacementString) {
+            index = current
         }
     }
 
     func currentIndex() -> EditorScrollLineIndex {
-        // `mutableString` reads the storage in place, without bridging it to `String`.
-        let text = textView.map { textView -> NSString in
-            MarkdownTextView.textStorage(of: textView)?.mutableString
-                ?? (textView.text ?? "") as NSString
+        let text: NSString = textView.map {
+            MarkdownTextView.textStorage(of: $0)?.mutableString ?? ($0.text ?? "") as NSString
         } ?? ""
-        // The length check is O(1) and catches any edit that bypassed `textWillChange`.
-        if let index, index.textUTF16Count == text.length {
-            return index
-        }
-
-        let newIndex = EditorScrollLineIndex(utf16: text)
+        if let index, index.textUTF16Count == text.length { return index }
+        let rebuilt = EditorScrollLineIndex(utf16: text)
         rebuildCount += 1
-        index = newIndex
-        return newIndex
+        index = rebuilt
+        return rebuilt
     }
 
-    private func textDidChange() {
-        if editsAwaitingDidChange > 0 {
-            editsAwaitingDidChange -= 1
-        } else {
-            index = nil
+    private func storageDidEditCharacters(
+        in storage: NSTextStorage,
+        editedRange: NSRange,
+        changeInLength: Int
+    ) {
+        guard var current = index else { return }
+        index = nil
+        let previousLength = editedRange.length - changeInLength
+        let source = storage.mutableString
+        guard editedRange.location != NSNotFound,
+              previousLength >= 0,
+              NSMaxRange(editedRange) <= source.length
+        else { return }
+        let replacement = source.substring(with: editedRange)
+        if current.replaceCharacters(
+            in: NSRange(location: editedRange.location, length: previousLength),
+            with: replacement
+        ), current.textUTF16Count == source.length {
+            index = current
         }
-        textDidChangeHandler?()
     }
 }

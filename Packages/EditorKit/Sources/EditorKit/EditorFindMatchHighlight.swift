@@ -1,18 +1,10 @@
 import AppKit
 import Foundation
 
-/// Find-match highlight requested by the App for the focused editor (docs/editor-find-gates.md F8).
-///
-/// Ranges are raw UTF-16 offsets into the backing source, exactly like
-/// `EditorNavigationRequest.selection`. Highlighting is presentation only: it never mutates
-/// source text, never registers undo, and never moves the selection.
+/// Find-match highlight requested by App for the focused editor (presentation only).
 public struct EditorFindMatchHighlightRequest: Equatable, Sendable {
-    /// Monotonic identity of the producing find session. A newer generation replaces older
-    /// decoration wholesale rather than merging into it.
     public let generation: UInt64
-    /// Match ranges to decorate, in ascending UTF-16 order.
     public let matches: [NSRange]
-    /// Index into `matches` for the current match, or `nil` when there is no current match.
     public let currentIndex: Int?
 
     public init(generation: UInt64, matches: [NSRange], currentIndex: Int?) {
@@ -21,39 +13,16 @@ public struct EditorFindMatchHighlightRequest: Equatable, Sendable {
         self.currentIndex = currentIndex
     }
 
-    public static let none = EditorFindMatchHighlightRequest(
-        generation: 0,
-        matches: [],
-        currentIndex: nil
-    )
+    public static let none = EditorFindMatchHighlightRequest(generation: 0, matches: [], currentIndex: nil)
 }
 
 /// Marker carried by backing ranges that currently show a find-match highlight.
-///
-/// This exists for the same reason `WYSIWYGImagePresentationMarker` does: highlight
-/// application uses `setAttributes`, which replaces every attribute in the range. Without a
-/// marker to collect and restore, find decoration would be wiped on the next visible-range
-/// recompute — the failure this gate (F8) exists to prevent.
+/// Keeps NSObject identity equality so adjacent matches preserve per-match boundaries.
 final class EditorFindMatchHighlightMarker: NSObject {
     static let attribute = NSAttributedString.Key("app.plainsong.editorFind.matchHighlight")
-    /// Original `.backgroundColor` stored as an attributed-string run while find paints over it.
-    ///
-    /// This must be a separate attribute rather than an `NSRange` inside the marker value:
-    /// `NSTextStorage` moves, expands, shrinks, and splits attribute runs with character edits,
-    /// while ranges captured inside an arbitrary object stay frozen at decoration time.
-    static let coveredBackgroundAttribute = NSAttributedString.Key(
-        "app.plainsong.editorFind.coveredBackground"
-    )
+    static let coveredBackgroundAttribute = NSAttributedString.Key("app.plainsong.editorFind.coveredBackground")
 
-    // Keep NSObject's identity equality. Adjacent matches can have the same role/generation;
-    // semantic equality would let NSTextStorage merge them and erase the per-match boundary.
-
-    enum Role: Equatable {
-        /// The match the user is currently on.
-        case current
-        /// Any other match of the same query.
-        case other
-    }
+    enum Role: Equatable { case current, other }
 
     let role: Role
     let generation: UInt64
@@ -67,7 +36,10 @@ final class EditorFindMatchHighlightMarker: NSObject {
 /// Applies, clears, and preserves find-match decoration on a text storage.
 @MainActor
 enum EditorFindMatchHighlight {
-    /// Background colour for a role. System colours so both appearances follow the OS.
+    typealias CoveredBackground = (range: NSRange, color: NSColor)
+
+    static let visibleRangePadding = 2000
+
     static func backgroundColor(for role: EditorFindMatchHighlightMarker.Role) -> NSColor {
         switch role {
         case .current: .findHighlightColor
@@ -75,22 +47,6 @@ enum EditorFindMatchHighlight {
         }
     }
 
-    /// How far beyond the visible range decoration is materialised, so small scrolls do not
-    /// immediately expose undecorated matches.
-    static let visibleRangePadding = 2000
-
-    /// Replaces find decoration with `request`, materialising only what is near the viewport.
-    ///
-    /// Two costs are bounded here. Decoration covers matches intersecting `visibleRange` padded
-    /// by `visibleRangePadding` rather than all `retainedMatchCeiling` (10_000) of them, and the
-    /// removal pass searches `previouslyDecorated` rather than walking the whole storage — a
-    /// full-document enumeration walks every syntax run, so its cost comes from the document
-    /// size, not from how few runs carry find decoration.
-    ///
-    /// Returns the span that now holds decoration, to be passed back as `previouslyDecorated`.
-    ///
-    /// A match that no longer fits the current text is dropped rather than clamped: clamping
-    /// would light up characters that are not matches.
     @discardableResult
     static func apply(
         _ request: EditorFindMatchHighlightRequest?,
@@ -98,237 +54,285 @@ enum EditorFindMatchHighlight {
         previouslyDecorated: NSRange?,
         to textStorage: NSTextStorage
     ) -> NSRange? {
+        apply(
+            request,
+            previousRequest: nil,
+            visibleRange: visibleRange,
+            previouslyDecorated: previouslyDecorated,
+            previousMaterialisation: nil,
+            to: textStorage
+        )
+    }
+
+    /// Replaces find decoration with `request`, binary-searching sorted matches in the padded
+    /// viewport and using an O(1) 2-range fast path when `⌘G` steps only `currentIndex`.
+    @discardableResult
+    static func apply(
+        _ request: EditorFindMatchHighlightRequest?,
+        previousRequest: EditorFindMatchHighlightRequest?,
+        visibleRange: NSRange?,
+        previouslyDecorated: NSRange?,
+        previousMaterialisation: NSRange?,
+        to textStorage: NSTextStorage
+    ) -> NSRange? {
+        let length = textStorage.length
+        let materialisation = materialisationRange(for: visibleRange, storageLength: length)
+
+        if let request,
+           let previous = previousRequest,
+           let previousMaterialisation,
+           previousMaterialisation == materialisation,
+           previous.generation == request.generation,
+           previous.matches == request.matches,
+           previouslyDecorated != nil
+        {
+            return updateCurrentMatchOnly(
+                request: request,
+                previousIndex: previous.currentIndex,
+                materialisation: materialisation,
+                previouslyDecorated: previouslyDecorated,
+                in: textStorage
+            )
+        }
+
         textStorage.beginEditing()
         defer { textStorage.endEditing() }
-        let length = textStorage.length
-        let materialisationRange = materialisationRange(for: visibleRange, storageLength: length)
-        // Search where decoration was and where it is about to go as separate windows. Taking
-        // their union would scan the entire gap after a large edit moved the old marker far from
-        // the viewport, defeating the viewport bound precisely when cleanup matters most.
-        let clearRanges = [previouslyDecorated, materialisationRange]
-            .compactMap { $0 }
+        let clearRanges = [previouslyDecorated, materialisation].compactMap { $0 }
         clear(in: textStorage, searching: clearRanges)
 
-        guard let request, !request.matches.isEmpty else { return nil }
+        guard let request, !request.matches.isEmpty, materialisation.length > 0 else { return nil }
+        let startIndex = firstCandidateIndex(in: request.matches, windowStart: materialisation.location)
+        let windowEnd = NSMaxRange(materialisation)
         var decorated: NSRange?
 
-        for (index, match) in request.matches.enumerated() {
-            // Subtraction, not `location + length <= storageLength`: this is a public request,
-            // and a range near `Int.max` would trap on the addition instead of being dropped.
-            guard match.length > 0,
-                  match.location >= 0,
-                  match.location <= length,
-                  length - match.location >= match.length,
-                  NSIntersectionRange(match, materialisationRange).length > 0
-            else {
-                continue
-            }
-            let role: EditorFindMatchHighlightMarker.Role =
-                index == request.currentIndex ? .current : .other
+        for index in startIndex ..< request.matches.count {
+            let match = request.matches[index]
+            if request.matches.count > 32, match.location >= windowEnd { break }
+            guard isValidMatch(match, inLength: length),
+                  NSIntersectionRange(match, materialisation).length > 0
+            else { continue }
+            let role: EditorFindMatchHighlightMarker.Role = index == request.currentIndex ? .current : .other
             decorate(range: match, role: role, generation: request.generation, in: textStorage)
             decorated = decorated.map { NSUnionRange($0, match) } ?? match
         }
         return decorated
     }
 
-    /// The span decoration is materialised in: the padded visible range, or the whole storage
-    /// when the viewport is unknown (no reporter attached yet).
-    static func materialisationRange(
-        for visibleRange: NSRange?,
-        storageLength: Int
-    ) -> NSRange {
-        let safeStorageLength = max(0, storageLength)
-        let whole = NSRange(location: 0, length: safeStorageLength)
+    static func materialisationRange(for visibleRange: NSRange?, storageLength: Int) -> NSRange {
+        let safeLength = max(0, storageLength)
+        let whole = NSRange(location: 0, length: safeLength)
         guard let visibleRange, visibleRange.location != NSNotFound else { return whole }
-        guard visibleRange.location >= 0,
-              visibleRange.location <= safeStorageLength,
-              visibleRange.length >= 0
-        else {
+        guard visibleRange.location >= 0, visibleRange.location <= safeLength, visibleRange.length >= 0 else {
             return NSRange(location: 0, length: 0)
         }
         let visibleStart = visibleRange.location
-        let visibleLength = min(visibleRange.length, safeStorageLength - visibleStart)
+        let visibleLength = min(visibleRange.length, safeLength - visibleStart)
         let start = visibleStart - min(visibleStart, visibleRangePadding)
         let visibleEnd = visibleStart + visibleLength
-        let end = visibleEnd + min(safeStorageLength - visibleEnd, visibleRangePadding)
-        guard end > start else { return NSRange(location: 0, length: 0) }
-        return NSRange(location: start, length: end - start)
+        let end = visibleEnd + min(safeLength - visibleEnd, visibleRangePadding)
+        return end > start ? NSRange(location: start, length: end - start) : NSRange(location: 0, length: 0)
     }
 
-    /// Overflow-safe containment for viewport/materialisation bookkeeping.
     static func range(_ outer: NSRange, contains inner: NSRange) -> Bool {
-        guard outer.location >= 0,
-              outer.length >= 0,
-              inner.location >= outer.location,
-              inner.length >= 0
-        else {
+        guard outer.location >= 0, outer.length >= 0, inner.location >= outer.location, inner.length >= 0 else {
             return false
         }
         let offset = inner.location - outer.location
         return offset <= outer.length && inner.length <= outer.length - offset
     }
 
-    /// Moves a tracked presentation span through an authoritative `NSTextStorage` character edit.
-    /// `editedRange` is in post-edit coordinates; `changeInLength` reconstructs the replaced range.
     static func range(
-        _ tracked: NSRange,
-        afterEditing editedRange: NSRange,
-        changeInLength: Int,
-        storageLength: Int
+        _ tracked: NSRange, afterEditing editedRange: NSRange, changeInLength: Int, storageLength: Int
     ) -> NSRange? {
-        guard tracked.location >= 0,
-              tracked.length >= 0,
-              editedRange.location >= 0,
-              editedRange.length >= 0
-        else {
+        guard tracked.location >= 0, tracked.length >= 0, editedRange.location >= 0, editedRange.length >= 0 else {
             return nil
         }
-        let (trackedEnd, trackedEndOverflow) = tracked.location.addingReportingOverflow(tracked.length)
-        let (postEditEnd, postEditEndOverflow) = editedRange.location.addingReportingOverflow(editedRange.length)
-        let (replacedLength, replacedLengthOverflow) = editedRange.length
-            .subtractingReportingOverflow(changeInLength)
-        guard !trackedEndOverflow,
-              !postEditEndOverflow,
-              !replacedLengthOverflow,
-              replacedLength >= 0
-        else {
-            return nil
-        }
-        let (replacedEnd, replacedEndOverflow) = editedRange.location
-            .addingReportingOverflow(replacedLength)
-        guard !replacedEndOverflow else { return nil }
+        let (trackedEnd, endOverflow) = tracked.location.addingReportingOverflow(tracked.length)
+        let (postEditEnd, postOverflow) = editedRange.location.addingReportingOverflow(editedRange.length)
+        let (replacedLength, repLenOverflow) = editedRange.length.subtractingReportingOverflow(changeInLength)
+        guard !endOverflow, !postOverflow, !repLenOverflow, replacedLength >= 0 else { return nil }
+        let (replacedEnd, repEndOverflow) = editedRange.location.addingReportingOverflow(replacedLength)
+        guard !repEndOverflow else { return nil }
 
         let transformed: NSRange
-        if replacedEnd < tracked.location
-            || (replacedEnd == tracked.location && replacedLength > 0)
-        {
-            let (shiftedLocation, locationOverflow) = tracked.location
-                .addingReportingOverflow(changeInLength)
-            guard !locationOverflow else { return nil }
-            transformed = NSRange(location: shiftedLocation, length: tracked.length)
-        } else if editedRange.location > trackedEnd
-            || (editedRange.location == trackedEnd && replacedLength > 0)
-        {
+        if replacedEnd < tracked.location || (replacedEnd == tracked.location && replacedLength > 0) {
+            let (shiftedLoc, locOverflow) = tracked.location.addingReportingOverflow(changeInLength)
+            guard !locOverflow else { return nil }
+            transformed = NSRange(location: shiftedLoc, length: tracked.length)
+        } else if editedRange.location > trackedEnd || (editedRange.location == trackedEnd && replacedLength > 0) {
             transformed = tracked
         } else {
-            // The edit intersects or is an insertion at a marker boundary. Include both the
-            // surviving old span and replacement because attributed-string insertion can inherit
-            // neighbouring attributes at either boundary.
             let lower = min(tracked.location, editedRange.location)
-            let (shiftedTrackedEnd, shiftedEndOverflow) = trackedEnd
-                .addingReportingOverflow(changeInLength)
-            guard !shiftedEndOverflow else { return nil }
-            let upper = max(postEditEnd, shiftedTrackedEnd)
+            let (shiftedEnd, shiftOverflow) = trackedEnd.addingReportingOverflow(changeInLength)
+            guard !shiftOverflow else { return nil }
+            let upper = max(postEditEnd, shiftedEnd)
             guard upper >= lower else { return nil }
             transformed = NSRange(location: lower, length: upper - lower)
         }
-
         let clamped = transformed.clamped(toLength: max(0, storageLength))
         return clamped.length > 0 ? clamped : nil
     }
 
-    /// Removes find decoration and puts back whatever background it covered.
-    ///
-    /// `searchRange` bounds the enumeration; `nil` searches the whole storage, which is correct
-    /// but walks every syntax run in the document. Callers that know where they decorated should
-    /// say so.
-    ///
-    /// Restoring the covered background matters because syntax highlighting owns
-    /// `.backgroundColor` for inline code, fenced blocks, and frontmatter. Removing it outright
-    /// stripped that styling from any match that overlapped one, and nothing recomputes it when
-    /// the find bar closes.
     static func clear(in textStorage: NSTextStorage, searching searchRange: NSRange? = nil) {
-        clear(
-            in: textStorage,
-            searching: [searchRange ?? NSRange(location: 0, length: textStorage.length)]
-        )
+        clear(in: textStorage, searching: [searchRange ?? NSRange(location: 0, length: textStorage.length)])
     }
 
-    /// Clears several independent windows without enumerating the gaps between them.
     @discardableResult
     static func clear(in textStorage: NSTextStorage, searching searchRanges: [NSRange]) -> Int {
         let bounds = mergedSearchBounds(searchRanges, storageLength: textStorage.length)
         guard !bounds.isEmpty else { return 0 }
         let decorated = decoratedRanges(in: textStorage, searching: bounds)
-        let coveredBackgrounds = coveredBackgrounds(in: textStorage, ranges: decorated)
+        let covered = coveredBackgrounds(in: textStorage, ranges: decorated)
         removeDecoration(in: textStorage, ranges: decorated, searchBounds: bounds)
-        restore(coveredBackgrounds, in: textStorage)
+        restore(covered, in: textStorage)
         return bounds.reduce(0) { $0 + $1.length }
     }
 
-    /// Collects markers so they can survive a `setAttributes` pass (F8).
     static func collect(
-        in textStorage: NSTextStorage,
-        range: NSRange
+        in textStorage: NSTextStorage, range: NSRange
     ) -> [(range: NSRange, marker: EditorFindMatchHighlightMarker)] {
         var preserved: [(range: NSRange, marker: EditorFindMatchHighlightMarker)] = []
         guard range.length > 0 else { return preserved }
-        textStorage.enumerateAttribute(
-            EditorFindMatchHighlightMarker.attribute,
-            in: range
-        ) { value, attributeRange, _ in
-            guard let marker = value as? EditorFindMatchHighlightMarker else { return }
-            preserved.append((attributeRange, marker))
+        textStorage.enumerateAttribute(EditorFindMatchHighlightMarker.attribute, in: range) { value, attrRange, _ in
+            if let marker = value as? EditorFindMatchHighlightMarker { preserved.append((attrRange, marker)) }
         }
         return preserved
     }
 
-    /// Restores collected markers *and* their visual attribute after a `setAttributes` pass.
-    ///
-    /// Both must be restored: `setAttributes` replaces the whole attribute dictionary, so
-    /// putting back only the marker would leave a marked range with no visible highlight.
     static func restore(
-        _ markers: [(range: NSRange, marker: EditorFindMatchHighlightMarker)],
-        in textStorage: NSTextStorage
+        _ markers: [(range: NSRange, marker: EditorFindMatchHighlightMarker)], in textStorage: NSTextStorage
     ) {
         for preserved in markers {
             let clamped = preserved.range.clamped(toLength: textStorage.length)
             guard clamped.length > 0 else { continue }
-            decorate(
-                range: clamped,
-                role: preserved.marker.role,
-                generation: preserved.marker.generation,
-                in: textStorage
-            )
+            decorate(range: clamped, role: preserved.marker.role, generation: preserved.marker.generation, in: textStorage)
+        }
+    }
+
+    static func mergedSearchBounds(_ ranges: [NSRange], storageLength: Int) -> [NSRange] {
+        let sorted = ranges.map { $0.clamped(toLength: storageLength) }.filter { $0.length > 0 }
+            .sorted { $0.location < $1.location }
+        var merged: [NSRange] = []
+        for candidate in sorted {
+            if let last = merged.last, last.location + last.length >= candidate.location {
+                merged[merged.count - 1] = NSUnionRange(last, candidate)
+            } else {
+                merged.append(candidate)
+            }
+        }
+        return merged
+    }
+
+    private static func updateCurrentMatchOnly(
+        request: EditorFindMatchHighlightRequest,
+        previousIndex: Int?,
+        materialisation: NSRange,
+        previouslyDecorated: NSRange?,
+        in textStorage: NSTextStorage
+    ) -> NSRange? {
+        guard previousIndex != request.currentIndex else { return previouslyDecorated }
+        let length = textStorage.length
+        let oldMatch = previousIndex.flatMap { request.matches.indices.contains($0) ? request.matches[$0] : nil }
+        let newMatch = request.currentIndex.flatMap { request.matches.indices.contains($0) ? request.matches[$0] : nil }
+        let targets: [(NSRange, EditorFindMatchHighlightMarker.Role)] = [
+            oldMatch.map { ($0, .other) },
+            newMatch.map { ($0, .current) },
+        ].compactMap { $0 }.filter { isValidMatch($0.0, inLength: length) && NSIntersectionRange($0.0, materialisation).length > 0 }
+        guard !targets.isEmpty else { return previouslyDecorated }
+        textStorage.beginEditing()
+        for (matchRange, role) in targets {
+            clear(in: textStorage, searching: [matchRange])
+            decorate(range: matchRange, role: role, generation: request.generation, in: textStorage)
+        }
+        textStorage.endEditing()
+        return previouslyDecorated
+    }
+
+    private static func firstCandidateIndex(in matches: [NSRange], windowStart: Int) -> Int {
+        guard matches.count > 32 else { return 0 }
+        var low = 0, high = matches.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let match = matches[mid]
+            let (end, overflow) = match.location.addingReportingOverflow(max(0, match.length))
+            if match.location >= 0 && !overflow && end <= windowStart {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    private static func isValidMatch(_ match: NSRange, inLength length: Int) -> Bool {
+        match.length > 0 && match.location >= 0 && match.location <= length && length - match.location >= match.length
+    }
+
+    private static func decoratedRanges(in textStorage: NSTextStorage, searching bounds: [NSRange]) -> [NSRange] {
+        var decorated: [NSRange] = []
+        for bound in bounds {
+            textStorage.enumerateAttribute(EditorFindMatchHighlightMarker.attribute, in: bound) { value, range, _ in
+                if value is EditorFindMatchHighlightMarker { decorated.append(range) }
+            }
+        }
+        return decorated
+    }
+
+    private static func coveredBackgrounds(in textStorage: NSTextStorage, ranges: [NSRange]) -> [CoveredBackground] {
+        var covered: [CoveredBackground] = []
+        for range in ranges {
+            textStorage.enumerateAttribute(
+                EditorFindMatchHighlightMarker.coveredBackgroundAttribute, in: range
+            ) { value, range, _ in
+                if let color = value as? NSColor { covered.append((range, color)) }
+            }
+        }
+        return covered
+    }
+
+    private static func removeDecoration(in textStorage: NSTextStorage, ranges: [NSRange], searchBounds: [NSRange]) {
+        for range in ranges {
+            textStorage.removeAttribute(EditorFindMatchHighlightMarker.attribute, range: range)
+            textStorage.removeAttribute(.backgroundColor, range: range)
+        }
+        var stranded: [NSRange] = []
+        for bound in searchBounds {
+            textStorage.enumerateAttribute(
+                EditorFindMatchHighlightMarker.coveredBackgroundAttribute, in: bound
+            ) { value, range, _ in
+                if value != nil { stranded.append(range) }
+            }
+        }
+        for range in stranded {
+            textStorage.removeAttribute(EditorFindMatchHighlightMarker.coveredBackgroundAttribute, range: range)
+        }
+    }
+
+    private static func restore(_ backgrounds: [CoveredBackground], in textStorage: NSTextStorage) {
+        for covered in backgrounds {
+            let clamped = covered.range.clamped(toLength: textStorage.length)
+            if clamped.length > 0 { textStorage.addAttribute(.backgroundColor, value: covered.color, range: clamped) }
         }
     }
 
     private static func decorate(
-        range: NSRange,
-        role: EditorFindMatchHighlightMarker.Role,
-        generation: UInt64,
-        in textStorage: NSTextStorage
+        range: NSRange, role: EditorFindMatchHighlightMarker.Role, generation: UInt64, in textStorage: NSTextStorage
     ) {
-        // Captured at decoration time, not once per query: after a syntax recompute the
-        // restore path re-decorates, and the backgrounds underneath are the fresh ones.
-        var coveredBackgrounds: [(range: NSRange, color: NSColor)] = []
+        var covered: [CoveredBackground] = []
         textStorage.enumerateAttribute(.backgroundColor, in: range) { value, subrange, _ in
-            guard let color = value as? NSColor else { return }
-            coveredBackgrounds.append((subrange, color))
+            if let color = value as? NSColor { covered.append((subrange, color)) }
         }
-        textStorage.removeAttribute(
-            EditorFindMatchHighlightMarker.coveredBackgroundAttribute,
-            range: range
-        )
-        for covered in coveredBackgrounds {
+        textStorage.removeAttribute(EditorFindMatchHighlightMarker.coveredBackgroundAttribute, range: range)
+        for item in covered {
             textStorage.addAttribute(
-                EditorFindMatchHighlightMarker.coveredBackgroundAttribute,
-                value: covered.color,
-                range: covered.range
+                EditorFindMatchHighlightMarker.coveredBackgroundAttribute, value: item.color, range: item.range
             )
         }
         textStorage.addAttribute(
             EditorFindMatchHighlightMarker.attribute,
-            value: EditorFindMatchHighlightMarker(
-                role: role,
-                generation: generation
-            ),
+            value: EditorFindMatchHighlightMarker(role: role, generation: generation),
             range: range
         )
-        textStorage.addAttribute(
-            .backgroundColor,
-            value: backgroundColor(for: role),
-            range: range
-        )
+        textStorage.addAttribute(.backgroundColor, value: backgroundColor(for: role), range: range)
     }
 }

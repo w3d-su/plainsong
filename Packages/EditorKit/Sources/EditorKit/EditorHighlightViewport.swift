@@ -1,9 +1,27 @@
 import Combine
 import Foundation
+import MarkdownCore
 
-/// Viewport observation is deliberately not published: scrolling inside the prepared
-/// window must not rebuild the SwiftUI editor or restart its parser. Content/settings
-/// changes still start a fresh revision unconditionally through the existing scheduler.
+/// Revision-fenced debounced highlight scheduler delegating to `MarkdownCore.HighlightScheduler`.
+@MainActor
+final class EditorHighlightScheduler: ObservableObject {
+    typealias Debounce = HighlightScheduler.Debounce
+    private let scheduler: HighlightScheduler
+
+    init(debounce: @escaping Debounce = { await MarkdownEditorView.waitForHighlightDebounce() }) {
+        scheduler = HighlightScheduler(debounce: debounce)
+    }
+
+    func restart(revision: Int, apply: @escaping @MainActor (Int) async -> Void) {
+        scheduler.restart { _ in await apply(revision) }
+    }
+
+    func activate() { scheduler.activate() }
+    func cancel() { scheduler.cancel() }
+}
+
+/// Padded highlight viewport window. Kept unpublished so scrolling inside the prepared
+/// window never rebuilds SwiftUI or restarts the parser.
 @MainActor
 final class EditorHighlightViewport: ObservableObject {
     private(set) var visibleRange: NSRange?
@@ -29,8 +47,7 @@ final class EditorHighlightViewport: ObservableObject {
         let padding = max(1024, min(4096, range.length / 2))
         let start = max(0, range.location - padding)
         let end = NSMaxRange(range)
-        let paddedEnd = end + min(padding, Int.max - end)
-        return NSRange(location: start, length: paddedEnd - start)
+        return NSRange(location: start, length: end + min(padding, Int.max - end) - start)
     }
 
     private nonisolated static func isValid(_ range: NSRange) -> Bool {

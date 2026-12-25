@@ -37,8 +37,8 @@ final class EditingBehaviorsSupportTests: XCTestCase {
             secondCommands.append(command)
         }
 
-        firstTextView.plainsongFormatBold(nil)
-        secondTextView.plainsongFormatBold(nil)
+        firstTextView.plainsongPerformEditCommand(MarkdownEditCommandBox(.format(.bold)))
+        secondTextView.plainsongPerformEditCommand(MarkdownEditCommandBox(.format(.bold)))
 
         XCTAssertEqual(firstCommands, [.format(.bold)])
         XCTAssertEqual(secondCommands, [.format(.bold)])
