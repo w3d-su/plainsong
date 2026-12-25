@@ -57,23 +57,49 @@ public final class GlassBackdropView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public var isMoving: Bool { tree.hasAnimations && !tree.isPaused }
-    public var paletteVariant: GlassPalette.Variant { tree.palette.variant }
+    public var isMoving: Bool {
+        tree.hasAnimations && !tree.isPaused
+    }
 
-    var keepsMovingForTesting = false { didSet { updateMotion() } }
+    public var paletteVariant: GlassPalette.Variant {
+        tree.palette.variant
+    }
+
+    var keepsMovingForTesting = false {
+        didSet { updateMotion() }
+    }
 
     public nonisolated static func shouldMove(appIsActive: Bool, windowIsVisible: Bool) -> Bool {
         appIsActive && windowIsVisible
     }
 
-    override public func hitTest(_: NSPoint) -> NSView? { nil }
-    override public func isAccessibilityElement() -> Bool { false }
-    override public func accessibilityChildren() -> [Any]? { [] }
+    override public func hitTest(_: NSPoint) -> NSView? {
+        nil
+    }
 
-    override public func layout() { super.layout(); layoutLayers() }
-    override public func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); layoutLayers() }
-    override public func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); layoutLayers() }
-    override public func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyPalette() }
+    override public func isAccessibilityElement() -> Bool {
+        false
+    }
+
+    override public func accessibilityChildren() -> [Any]? {
+        []
+    }
+
+    override public func layout() {
+        super.layout(); layoutLayers()
+    }
+
+    override public func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize); layoutLayers()
+    }
+
+    override public func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties(); layoutLayers()
+    }
+
+    override public func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance(); applyPalette()
+    }
 
     override public func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
@@ -111,7 +137,10 @@ public final class GlassBackdropView: NSView {
     private func updateMotion() {
         guard tree.hasAnimations else { return }
         let visible = window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
-        let moves = keepsMovingForTesting || Self.shouldMove(appIsActive: NSApp?.isActive ?? false, windowIsVisible: visible)
+        let moves = keepsMovingForTesting || Self.shouldMove(
+            appIsActive: NSApp?.isActive ?? false,
+            windowIsVisible: visible
+        )
         tree.setPaused(!moves)
     }
 

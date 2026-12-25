@@ -9,8 +9,13 @@ public enum MarkdownEditorDevelopmentPresentation: Equatable, Sendable {
     case inlineFoldReveal
     case inlineFoldRevealWithLinkFolding
 
-    var enablesInlineFoldReveal: Bool { self != .source }
-    var enablesLinkFolding: Bool { self == .inlineFoldRevealWithLinkFolding }
+    var enablesInlineFoldReveal: Bool {
+        self != .source
+    }
+
+    var enablesLinkFolding: Bool {
+        self == .inlineFoldRevealWithLinkFolding
+    }
 }
 
 struct WYSIWYGInlineFoldPresentation {
@@ -129,10 +134,20 @@ enum WYSIWYGLineEndHangingSpace {
     }
 }
 
-/// TextKit 2 projection delegate for Experimental WYSIWYG.
-/// Scans attributes in-place on `textStorage` before copying plain paragraphs, and preserves
-/// all line terminators so multiline links/images never corrupt paragraph boundaries.
+// TextKit 2 projection delegate for Experimental WYSIWYG.
+// Scans attributes in-place on `textStorage` before copying plain paragraphs, and preserves
+// all line terminators so multiline links/images never corrupt paragraph boundaries.
+// swiftlint:disable:next type_name
 final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentStorageDelegate {
+    private struct ParagraphMarkers {
+        var foldedRanges: [NSRange] = []
+        var imageMarkers: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)] = []
+        var tableMarkers: [(range: NSRange, marker: WYSIWYGTableRowPresentationMarker)] = []
+        var isEmpty: Bool {
+            foldedRanges.isEmpty && imageMarkers.isEmpty && tableMarkers.isEmpty
+        }
+    }
+
     weak var previousDelegate: NSTextContentStorageDelegate?
     var imagePresentationGeneration: UInt64?
     var tablePresentationGeneration: UInt64?
@@ -147,17 +162,35 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
         textParagraphWith range: NSRange
     ) -> NSTextParagraph? {
         guard let textStorage = textContentStorage.textStorage else { return nil }
+        let markers = collectMarkers(in: textStorage, range: range)
+        guard !markers.isEmpty else {
+            return previousDelegate?.textContentStorage?(textContentStorage, textParagraphWith: range)
+        }
+        guard let paragraph = textStorage.attributedSubstring(from: range).mutableCopy() as? NSMutableAttributedString
+        else { return nil }
 
-        // Fast in-place scan on textStorage avoids copying plain paragraphs (90%+ of a document).
-        // Use per-attribute enumeration so adjacent syntax color runs never split image/table spans.
-        var foldedRanges: [NSRange] = []
-        var imageMarkers: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)] = []
-        var tableMarkers: [(range: NSRange, marker: WYSIWYGTableRowPresentationMarker)] = []
+        let projectedFolds = replaceFoldedPreservingLineTerminators(markers.foldedRanges, in: paragraph)
+        let projectedImages = projectImages(markers.imageMarkers, in: paragraph)
+        var projectedTableTrailing: [NSRange] = []
+        for entry in markers.tableMarkers {
+            projectedTableTrailing.append(contentsOf: entry.marker.project(
+                into: paragraph, rowLocation: entry.range.location
+            ))
+        }
+        WYSIWYGLineEndHangingSpace.apply(
+            to: paragraph,
+            projectedRanges: projectedFolds + projectedImages + projectedTableTrailing
+        )
+        precondition(paragraph.length == range.length, "WYSIWYG projection must preserve every raw UTF-16 offset")
+        return NSTextParagraph(attributedString: paragraph)
+    }
 
+    private func collectMarkers(in textStorage: NSTextStorage, range: NSRange) -> ParagraphMarkers {
+        var markers = ParagraphMarkers()
         textStorage.enumerateAttribute(
             WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute, in: range
         ) { value, attrRange, _ in
-            if (value as? Bool) == true { foldedRanges.append(attrRange.offset(by: -range.location)) }
+            if (value as? Bool) == true { markers.foldedRanges.append(attrRange.offset(by: -range.location)) }
         }
         if let imageGen = imagePresentationGeneration {
             textStorage.enumerateAttribute(
@@ -167,7 +200,7 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
                    marker.generation == imageGen,
                    attrRange == marker.sourceRange
                 {
-                    imageMarkers.append((attrRange.offset(by: -range.location), marker))
+                    markers.imageMarkers.append((attrRange.offset(by: -range.location), marker))
                 }
             }
         }
@@ -179,20 +212,21 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
                    marker.generation == tableGen,
                    attrRange == marker.rowRange
                 {
-                    tableMarkers.append((attrRange.offset(by: -range.location), marker))
+                    markers.tableMarkers.append((attrRange.offset(by: -range.location), marker))
                 }
             }
         }
+        return markers
+    }
 
-        guard !foldedRanges.isEmpty || !imageMarkers.isEmpty || !tableMarkers.isEmpty else {
-            return previousDelegate?.textContentStorage?(textContentStorage, textParagraphWith: range)
-        }
-        guard let paragraph = textStorage.attributedSubstring(from: range).mutableCopy() as? NSMutableAttributedString
-        else { return nil }
-
-        let projectedFolds = replaceFoldedPreservingLineTerminators(foldedRanges, in: paragraph)
-        var projectedImages: [NSRange] = []
-        for entry in imageMarkers where entry.range.length > 0 && !containsLineTerminator(in: paragraph.mutableString, range: entry.range) {
+    private func projectImages(
+        _ imageMarkers: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)],
+        in paragraph: NSMutableAttributedString
+    ) -> [NSRange] {
+        var projected: [NSRange] = []
+        for entry in imageMarkers where entry.range.length > 0 && !containsLineTerminator(
+            in: paragraph.mutableString, range: entry.range
+        ) {
             paragraph.mutableString.replaceCharacters(
                 in: entry.range,
                 with: "\u{FFFC}" + String(repeating: "\u{200B}", count: entry.range.length - 1)
@@ -200,21 +234,10 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
             let head = NSRange(location: entry.range.location, length: 1)
             paragraph.addAttribute(.attachment, value: entry.marker.makeAttachment(), range: head)
             paragraph.addAttribute(.font, value: entry.marker.lineHeightFont, range: head)
-            projectedImages.append(entry.range)
+            projected.append(entry.range)
         }
-        if !projectedImages.isEmpty { WYSIWYGImagePresentationMetrics.paintLinesWhereLaidOut(in: paragraph) }
-
-        var projectedTableTrailing: [NSRange] = []
-        for entry in tableMarkers {
-            projectedTableTrailing.append(contentsOf: entry.marker.project(into: paragraph, rowLocation: entry.range.location))
-        }
-
-        WYSIWYGLineEndHangingSpace.apply(
-            to: paragraph,
-            projectedRanges: projectedFolds + projectedImages + projectedTableTrailing
-        )
-        precondition(paragraph.length == range.length, "WYSIWYG projection must preserve every raw UTF-16 offset")
-        return NSTextParagraph(attributedString: paragraph)
+        if !projected.isEmpty { WYSIWYGImagePresentationMetrics.paintLinesWhereLaidOut(in: paragraph) }
+        return projected
     }
 
     private func replaceFoldedPreservingLineTerminators(
@@ -247,7 +270,9 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
     }
 
     private func containsLineTerminator(in string: NSMutableString, range: NSRange) -> Bool {
-        for offset in range.location ..< NSMaxRange(range) where WYSIWYGLineEndHangingSpace.isLineTerminator(string.character(at: offset)) {
+        for offset in range.location ..< NSMaxRange(range)
+            where WYSIWYGLineEndHangingSpace.isLineTerminator(string.character(at: offset))
+        {
             return true
         }
         return false

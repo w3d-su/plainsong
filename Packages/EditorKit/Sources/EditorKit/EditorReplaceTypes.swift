@@ -11,8 +11,13 @@ public struct EditorReplaceAuthorization: Sendable {
         self.allowsCommit = allowsCommit
     }
 
-    public static func allowed() -> Self { Self { true } }
-    public static func refused() -> Self { Self { false } }
+    public static func allowed() -> Self {
+        Self { true }
+    }
+
+    public static func refused() -> Self {
+        Self { false }
+    }
 }
 
 /// Plain snapshot a Replace must agree with before touching the editor.
@@ -116,5 +121,7 @@ public final class EditorReplaceBatchSelectionObservation {
         })
     }
 
-    public func stop() { token.cancel() }
+    public func stop() {
+        token.cancel()
+    }
 }

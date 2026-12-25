@@ -27,57 +27,59 @@ final class EditorTextElementCacheTrimmer {
     }
 
     func visibleRangeDidChange(_ visibleRange: NSRange, in textView: STTextView, canTrim: @escaping () -> Bool) {
-        let storageLength = MarkdownTextView.textStorage(of: textView)?.length ?? 0
-        if visibleRange.location != NSNotFound {
-            let keepEnd = min(storageLength, NSMaxRange(visibleRange) + max(visibleRange.length, 8192))
-            let sel = textView.selectedRange()
-            let selEnd = sel.location != NSNotFound ? min(storageLength, NSMaxRange(sel) + 8192) : 0
-            if let high = highestPotentiallyCachedOffset {
-                let updatedHigh = min(storageLength, max(high, keepEnd, selEnd))
-                highestPotentiallyCachedOffset = updatedHigh
-                if updatedHigh - keepEnd < Self.minimumTrimLength {
-                    task?.cancel()
-                    task = nil
-                    return
-                }
-            }
+        if hasNoTrimWork(for: visibleRange, in: textView) {
+            task?.cancel()
+            task = nil
+            return
         }
-
         task?.cancel()
         probeHandler?("schedule", visibleRange)
         task = Task { [weak self, weak textView] in
-            do {
-                try await Task.sleep(nanoseconds: Self.settleNanoseconds)
-                self?.probeHandler?("start", visibleRange)
-                let initialLength = textView.flatMap { MarkdownTextView.textStorage(of: $0)?.length } ?? 0
-                var end = min(initialLength, self?.highestPotentiallyCachedOffset ?? initialLength)
-                var highestRemaining = 0
-                while let textView, let range = Self.nextChunk(below: visibleRange, endingAt: end, in: textView) {
-                    self?.probeHandler?("trim", range)
-                    guard canTrim(),
-                          let protectedRange = Self.protectedChunk(range, in: textView),
-                          Self.trim(protectedRange, in: textView)
-                    else {
-                        self?.probeHandler?("refused", range)
-                        return
-                    }
-                    if NSMaxRange(protectedRange) < end {
-                        highestRemaining = max(highestRemaining, end)
-                    }
-                    self?.trimmedLength += protectedRange.length
-                    self?.probeHandler?("trimmed", protectedRange)
-                    end = protectedRange.location
-                    try await Task.sleep(nanoseconds: 1_000_000)
+            await self?.runTrimLoop(visibleRange: visibleRange, textView: textView, canTrim: canTrim)
+        }
+    }
+
+    private func hasNoTrimWork(for visibleRange: NSRange, in textView: STTextView) -> Bool {
+        guard visibleRange.location != NSNotFound, let high = highestPotentiallyCachedOffset else { return false }
+        let storageLength = MarkdownTextView.textStorage(of: textView)?.length ?? 0
+        let keepEnd = min(storageLength, NSMaxRange(visibleRange) + max(visibleRange.length, 8192))
+        let sel = textView.selectedRange()
+        let selEnd = sel.location != NSNotFound ? min(storageLength, NSMaxRange(sel) + 8192) : 0
+        let updatedHigh = min(storageLength, max(high, keepEnd, selEnd))
+        highestPotentiallyCachedOffset = updatedHigh
+        return updatedHigh - keepEnd < Self.minimumTrimLength
+    }
+
+    private func runTrimLoop(visibleRange: NSRange, textView: STTextView?, canTrim: @escaping () -> Bool) async {
+        do {
+            try await Task.sleep(nanoseconds: Self.settleNanoseconds)
+            probeHandler?("start", visibleRange)
+            let initialLength = textView.flatMap { MarkdownTextView.textStorage(of: $0)?.length } ?? 0
+            var end = min(initialLength, highestPotentiallyCachedOffset ?? initialLength)
+            var highestRemaining = 0
+            while let textView, let range = Self.nextChunk(below: visibleRange, endingAt: end, in: textView) {
+                probeHandler?("trim", range)
+                guard canTrim(),
+                      let protectedRange = Self.protectedChunk(range, in: textView),
+                      Self.trim(protectedRange, in: textView)
+                else {
+                    probeHandler?("refused", range)
+                    return
                 }
-                if let self, let textView {
-                    let liveLen = MarkdownTextView.textStorage(of: textView)?.length ?? 0
-                    let keepEnd = min(liveLen, NSMaxRange(visibleRange) + max(visibleRange.length, 8192))
-                    highestPotentiallyCachedOffset = max(keepEnd, highestRemaining)
-                }
-                self?.probeHandler?("complete", visibleRange)
-            } catch {
-                self?.probeHandler?("cancelled", visibleRange)
+                if NSMaxRange(protectedRange) < end { highestRemaining = max(highestRemaining, end) }
+                trimmedLength += protectedRange.length
+                probeHandler?("trimmed", protectedRange)
+                end = protectedRange.location
+                try await Task.sleep(nanoseconds: 1_000_000)
             }
+            if let textView {
+                let liveLen = MarkdownTextView.textStorage(of: textView)?.length ?? 0
+                let keepEnd = min(liveLen, NSMaxRange(visibleRange) + max(visibleRange.length, 8192))
+                highestPotentiallyCachedOffset = max(keepEnd, highestRemaining)
+            }
+            probeHandler?("complete", visibleRange)
+        } catch {
+            probeHandler?("cancelled", visibleRange)
         }
     }
 

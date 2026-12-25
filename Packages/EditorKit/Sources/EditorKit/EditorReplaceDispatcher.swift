@@ -146,10 +146,7 @@ public enum EditorReplaceCommandDispatcher {
         case let .failure(refusal):
             .notDelivered(refusal)
         case let .success((coordinator, textView)):
-            .delivered(coordinator.performBatchReplace(
-                command.request, prepared: command.prepared, authorization: command.authorization,
-                controller: command.controller, recheck: command.recheck, in: textView
-            ))
+            .delivered(coordinator.performBatchReplace(command, in: textView))
         }
     }
 

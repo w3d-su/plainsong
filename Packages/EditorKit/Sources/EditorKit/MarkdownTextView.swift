@@ -33,7 +33,7 @@ struct MarkdownTextView: NSViewRepresentable {
     private let imageThumbnailPresentationConfiguration: EditorImageThumbnailConfiguration?
     private let onWYSIWYGMechanismFailure: ((String) -> Void)?
     private let onVisibleRangeChange: (NSRange) -> Void
-    private let onReconciledSourcePresentationInvalidated: (() -> Int)?
+    private let onReconciledInvalidated: (() -> Int)?
     private let highlightConfiguration: EditorHighlightConfiguration?
     private let publishesSelectionBinding: Bool
 
@@ -59,7 +59,7 @@ struct MarkdownTextView: NSViewRepresentable {
         isWYSIWYGZeroWidthFoldingEnabled: Bool = false,
         imageThumbnailPresentationConfiguration: EditorImageThumbnailConfiguration? = nil,
         onWYSIWYGMechanismFailure: ((String) -> Void)? = nil,
-        onReconciledSourcePresentationInvalidated: (() -> Int)? = nil,
+        onReconciledSourcePresentationInvalidated reconciledInvalidated: (() -> Int)? = nil,
         highlightConfiguration: EditorHighlightConfiguration? = nil,
         publishesSelectionBinding: Bool = true,
         font: NSFont = MarkdownSyntaxHighlighter.defaultFont,
@@ -87,7 +87,7 @@ struct MarkdownTextView: NSViewRepresentable {
         self.isWYSIWYGZeroWidthFoldingEnabled = isWYSIWYGZeroWidthFoldingEnabled
         self.imageThumbnailPresentationConfiguration = imageThumbnailPresentationConfiguration
         self.onWYSIWYGMechanismFailure = onWYSIWYGMechanismFailure
-        self.onReconciledSourcePresentationInvalidated = onReconciledSourcePresentationInvalidated
+        onReconciledInvalidated = reconciledInvalidated
         self.highlightConfiguration = highlightConfiguration
         self.publishesSelectionBinding = publishesSelectionBinding
         self.font = font
@@ -253,41 +253,6 @@ extension MarkdownTextView {
         )
     }
 
-    func applyFindMatchHighlightIfNeeded(_ coordinator: Coordinator, to textView: MarkdownSTTextView) {
-        let documentChanged = coordinator.appliedFindHighlightDocument != documentIdentity
-        guard let textStorage = Self.textStorage(of: textView) else { return }
-        coordinator.trackFindHighlightEdits(in: textStorage)
-
-        let visibleRange = coordinator.lastVisibleTextRange
-        let viewportLeftMaterialisedWindow: Bool = if findMatchHighlight == nil {
-            false
-        } else if let visibleRange, let applied = coordinator.appliedFindMatchHighlightMaterialisation {
-            !EditorFindMatchHighlight.range(applied, contains: visibleRange)
-        } else {
-            coordinator.appliedFindMatchHighlightMaterialisation == nil
-        }
-
-        guard documentChanged
-            || coordinator.appliedFindMatchHighlight != findMatchHighlight
-            || viewportLeftMaterialisedWindow
-        else { return }
-        let previousRequest = documentChanged ? nil : coordinator.appliedFindMatchHighlight
-        coordinator.appliedFindMatchHighlightSpan = EditorFindMatchHighlight.apply(
-            findMatchHighlight,
-            previousRequest: previousRequest,
-            visibleRange: visibleRange,
-            previouslyDecorated: coordinator.appliedFindMatchHighlightSpan,
-            previousMaterialisation: documentChanged ? nil : coordinator.appliedFindMatchHighlightMaterialisation,
-            to: textStorage
-        )
-        coordinator.appliedFindMatchHighlightMaterialisation = findMatchHighlight == nil
-            ? nil
-            : EditorFindMatchHighlight.materialisationRange(for: visibleRange, storageLength: textStorage.length)
-        coordinator.appliedFindMatchHighlight = findMatchHighlight
-        coordinator.appliedFindHighlightDocument = documentIdentity
-        textView.needsDisplay = true
-    }
-
     private func applyIncomingTextIfNeeded(
         _ candidate: EditorDocumentTransitionCandidate,
         to textView: MarkdownSTTextView,
@@ -343,7 +308,9 @@ extension MarkdownTextView {
         if textView.isEditable != isEnabled { textView.isEditable = isEnabled }
         if textView.isSelectable != isEnabled { textView.isSelectable = isEnabled }
         if textView.font.fontName != font.fontName || textView.font.pointSize != font.pointSize {
+            coordinator.isUpdating = true
             textView.font = font
+            coordinator.isUpdating = false
         }
         applyEditorChrome(to: textView)
 
@@ -373,7 +340,7 @@ extension MarkdownTextView {
     }
 
     private func updateNonDocumentCoordinatorInputs(_ coordinator: Coordinator, for textView: MarkdownSTTextView) {
-        coordinator.invalidateReconciledPresentation = onReconciledSourcePresentationInvalidated
+        coordinator.invalidateReconciledPresentation = onReconciledInvalidated
         coordinator.attachScrollProxy(scrollProxy, to: textView)
         coordinator.attachCommandProxy(commandProxy, to: textView)
         coordinator.updateCompletionWorkspace(completionWorkspace)

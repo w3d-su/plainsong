@@ -5,13 +5,17 @@ import SwiftUI
 /// Opaque identity for one App-owned editor model binding.
 public struct EditorDocumentBindingID: Hashable, Sendable {
     private let rawValue: UUID
-    public init() { rawValue = UUID() }
+    public init() {
+        rawValue = UUID()
+    }
 }
 
 /// Opaque identity for one live EditorKit coordinator installation lifetime.
 public struct EditorDocumentBindingInstallationID: Hashable, Sendable {
     private let rawValue: UUID
-    public init() { rawValue = UUID() }
+    public init() {
+        rawValue = UUID()
+    }
 }
 
 /// Exact binding/coordinator pair used for idempotent lifecycle ownership.
@@ -108,7 +112,8 @@ public struct EditorDocumentSourceContract {
     let pendingSource: (EditorDocumentPendingSourceEvent) -> Void
     let publish: (EditorDocumentSourcePublication) -> EditorDocumentSourcePublicationResult
     let recordFullSourceComparison: (EditorDocumentSourceFullComparisonKind) -> Void
-    let registerSourceSynchronizer: (EditorDocumentBindingInstallation, @escaping EditorDocumentSourceSynchronizer) -> Void
+    let registerSourceSynchronizer: (EditorDocumentBindingInstallation, @escaping EditorDocumentSourceSynchronizer)
+        -> Void
     let unregisterSourceSynchronizer: (EditorDocumentBindingInstallation) -> Void
 
     public init(
@@ -171,10 +176,21 @@ struct EditorInstalledDocumentState {
         set { selectionBinding.wrappedValue = newValue }
     }
 
-    var isPreparedCandidateInstalled: Bool { isInstalled && preparedCandidateGeneration == installedCandidateGeneration }
-    var installedSourceSnapshot: EditorDocumentSourceSnapshot? { sourceSnapshot }
-    var hasSourceContract: Bool { documentBinding?.sourceContract != nil }
-    var installedBindingID: EditorDocumentBindingID? { documentBinding?.id }
+    var isPreparedCandidateInstalled: Bool {
+        isInstalled && preparedCandidateGeneration == installedCandidateGeneration
+    }
+
+    var installedSourceSnapshot: EditorDocumentSourceSnapshot? {
+        sourceSnapshot
+    }
+
+    var hasSourceContract: Bool {
+        documentBinding?.sourceContract != nil
+    }
+
+    var installedBindingID: EditorDocumentBindingID? {
+        documentBinding?.id
+    }
 
     mutating func prepare(
         text: Binding<String>,
@@ -229,9 +245,14 @@ struct EditorInstalledDocumentState {
         return documentBinding
     }
 
-    func requestWriterActivation(installationID: EditorDocumentBindingInstallationID) -> EditorDocumentWriterEventResult? {
+    func requestWriterActivation(installationID: EditorDocumentBindingInstallationID)
+        -> EditorDocumentWriterEventResult?
+    {
         guard let documentBinding, let contract = documentBinding.sourceContract, let sourceSnapshot else { return nil }
-        let installation = EditorDocumentBindingInstallation(bindingID: documentBinding.id, installationID: installationID)
+        let installation = EditorDocumentBindingInstallation(
+            bindingID: documentBinding.id,
+            installationID: installationID
+        )
         return contract.writer(.activate(installation, from: sourceSnapshot))
     }
 
@@ -240,8 +261,15 @@ struct EditorInstalledDocumentState {
         installationID: EditorDocumentBindingInstallationID
     ) -> EditorDocumentSourcePublicationResult? {
         guard let documentBinding, let contract = documentBinding.sourceContract, let sourceSnapshot else { return nil }
-        let installation = EditorDocumentBindingInstallation(bindingID: documentBinding.id, installationID: installationID)
-        return contract.publish(EditorDocumentSourcePublication(installation: installation, base: sourceSnapshot, source: source))
+        let installation = EditorDocumentBindingInstallation(
+            bindingID: documentBinding.id,
+            installationID: installationID
+        )
+        return contract.publish(EditorDocumentSourcePublication(
+            installation: installation,
+            base: sourceSnapshot,
+            source: source
+        ))
     }
 
     mutating func acceptSourceSnapshot(_ snapshot: EditorDocumentSourceSnapshot) {
@@ -249,7 +277,9 @@ struct EditorInstalledDocumentState {
         textBinding.wrappedValue = snapshot.source
     }
 
-    mutating func synchronizeSourceSnapshot(_ snapshot: EditorDocumentSourceSnapshot) { sourceSnapshot = snapshot }
+    mutating func synchronizeSourceSnapshot(_ snapshot: EditorDocumentSourceSnapshot) {
+        sourceSnapshot = snapshot
+    }
 
     mutating func refreshSourceSnapshot() {
         if let snapshot = documentBinding?.sourceContract?.snapshot() { sourceSnapshot = snapshot }

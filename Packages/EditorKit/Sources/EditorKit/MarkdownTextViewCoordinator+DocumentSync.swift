@@ -3,107 +3,6 @@ import MarkdownCore
 import STTextView
 import SwiftUI
 
-@MainActor
-struct EditorDocumentTransitionCandidate {
-    let generation: UInt64
-    let sourceText: String
-    let sourceSnapshot: EditorDocumentSourceSnapshot?
-    let requestedSelection: NSRange?
-    let navigationCommand: EditorNavigationCommand?
-    let text: Binding<String>
-    let selection: Binding<NSRange?>
-    let documentIdentity: EditorDocumentIdentity?
-    let documentBinding: EditorDocumentBindingRegistration?
-
-    func recordFullSourceComparison(_ kind: EditorDocumentSourceFullComparisonKind) {
-        documentBinding?.sourceContract?.recordFullSourceComparison(kind)
-    }
-
-    func refreshingSourceSnapshotForRetry() -> Self {
-        let currentSnapshot = documentBinding?.sourceContract?.snapshot()
-        let refreshedSelection: NSRange? = if case .navigate? = navigationCommand {
-            requestedSelection
-        } else {
-            selection.wrappedValue
-        }
-        return Self(
-            generation: generation,
-            sourceText: currentSnapshot?.source ?? text.wrappedValue,
-            sourceSnapshot: currentSnapshot,
-            requestedSelection: refreshedSelection,
-            navigationCommand: navigationCommand,
-            text: text,
-            selection: selection,
-            documentIdentity: documentIdentity,
-            documentBinding: documentBinding
-        )
-    }
-}
-
-struct EditorDocumentInstallation: Equatable {
-    let generation: UInt64
-}
-
-@MainActor
-struct EditorDocumentBindingRegistration {
-    let id: EditorDocumentBindingID
-    let lifecycle: (EditorDocumentBindingLifecycleEvent) -> Void
-    let sourceContract: EditorDocumentSourceContract?
-
-    init?(
-        id: EditorDocumentBindingID?,
-        lifecycle: ((EditorDocumentBindingLifecycleEvent) -> Void)?,
-        sourceContract: EditorDocumentSourceContract?
-    ) {
-        if let sourceContract {
-            self.id = sourceContract.bindingID
-            self.lifecycle = sourceContract.lifecycle
-        } else if let id, let lifecycle {
-            self.id = id
-            self.lifecycle = lifecycle
-        } else {
-            return nil
-        }
-        self.sourceContract = sourceContract
-    }
-}
-
-@MainActor
-struct EditorDocumentBindingTransition {
-    let revoked: EditorDocumentBindingRegistration?
-    let installed: EditorDocumentBindingRegistration?
-
-    func notify(installationID: EditorDocumentBindingInstallationID) {
-        if let installed {
-            installed.lifecycle(.installed(EditorDocumentBindingInstallation(
-                bindingID: installed.id, installationID: installationID
-            )))
-        }
-        if let revoked {
-            let pair = EditorDocumentBindingInstallation(bindingID: revoked.id, installationID: installationID)
-            if let contract = revoked.sourceContract { _ = contract.writer(.release(pair)) }
-            revoked.lifecycle(.revoked(pair))
-        }
-    }
-
-    func updateSourceSynchronizers(
-        installationID: EditorDocumentBindingInstallationID,
-        synchronizer: @escaping EditorDocumentSourceSynchronizer
-    ) {
-        if let revoked, let contract = revoked.sourceContract {
-            contract.unregisterSourceSynchronizer(
-                EditorDocumentBindingInstallation(bindingID: revoked.id, installationID: installationID)
-            )
-        }
-        if let installed, let contract = installed.sourceContract {
-            contract.registerSourceSynchronizer(
-                EditorDocumentBindingInstallation(bindingID: installed.id, installationID: installationID),
-                synchronizer
-            )
-        }
-    }
-}
-
 typealias EditorDeferredInstallationHandler = (
     MarkdownTextViewCoordinator,
     EditorDocumentTransitionCandidate,
@@ -123,14 +22,33 @@ struct EditorDocumentTransitionState {
 
 @MainActor
 extension MarkdownTextViewCoordinator {
-    var isInsideRepresentableUpdate: Bool { representableUpdateDepth > 0 }
-    var isPreparedDocumentInstalled: Bool { installedDocument.isPreparedCandidateInstalled }
+    var isInsideRepresentableUpdate: Bool {
+        representableUpdateDepth > 0
+    }
 
-    func beginRepresentableUpdate() { representableUpdateDepth += 1 }
-    func endRepresentableUpdate() { precondition(representableUpdateDepth > 0); representableUpdateDepth -= 1 }
-    func invalidateDeferredSelectionPublication() { selectionPublicationGeneration &+= 1 }
-    func publishAppliedSelection(_ range: NSRange) { publishSelection(range) }
-    func publishObservedSelection(_ range: NSRange) { publishSelection(range) }
+    var isPreparedDocumentInstalled: Bool {
+        installedDocument.isPreparedCandidateInstalled
+    }
+
+    func beginRepresentableUpdate() {
+        representableUpdateDepth += 1
+    }
+
+    func endRepresentableUpdate() {
+        precondition(representableUpdateDepth > 0); representableUpdateDepth -= 1
+    }
+
+    func invalidateDeferredSelectionPublication() {
+        selectionPublicationGeneration &+= 1
+    }
+
+    func publishAppliedSelection(_ range: NSRange) {
+        publishSelection(range)
+    }
+
+    func publishObservedSelection(_ range: NSRange) {
+        publishSelection(range)
+    }
 
     private func publishSelection(_ range: NSRange) {
         guard publishesSelectionBinding else { return }
@@ -287,7 +205,8 @@ extension MarkdownTextViewCoordinator {
     }
 
     func scheduleDeferredDocumentTransitionRetry() {
-        guard documentTransition.deferredCandidate != nil, let textView = documentTransition.deferredTextView else { return }
+        guard documentTransition.deferredCandidate != nil,
+              let textView = documentTransition.deferredTextView else { return }
         documentTransition.retryTask?.cancel()
         documentTransition.retryTask = Task { @MainActor [weak self, weak textView] in
             await Task.yield()
@@ -400,7 +319,7 @@ extension MarkdownTextViewCoordinator {
         hasDeferredReconciliationPresentation = false
     }
 
-    private func requestReconciledSourcePresentation(in textView: STTextView) {
+    func requestReconciledSourcePresentation(in textView: STTextView) {
         reconciledSourcePresentationGeneration &+= 1
         hasDeferredReconciliationPresentation = false
         let trigger: (() -> Int?)? = if let custom = invalidateReconciledPresentation {
@@ -428,69 +347,5 @@ extension MarkdownTextViewCoordinator {
             hasDeferredReconciliationPresentation = false
             minimumReconciledHighlightRevision = trigger()
         }
-    }
-
-    @discardableResult
-    func syncTextFromTextViewIfNeeded(_ textView: STTextView) -> Bool {
-        if shouldDeferTextSync(from: textView) {
-            isNativeSourceSynchronized = false
-            beginSourceSynchronizationPending()
-            return false
-        }
-        if installedDocument.hasSourceContract, isNativeSourceSynchronized, !isSourceSynchronizationPending {
-            return false
-        }
-        let storage = MarkdownTextView.textStorage(of: textView)
-        if !installedDocument.hasSourceContract,
-           let storage,
-           ExactSourceText.matches(storage: storage.mutableString, source: text)
-        {
-            installedDocument.recordFullSourceComparison(.nativeView)
-            installedDocument.refreshSourceSnapshot()
-            isNativeSourceSynchronized = true
-            settleSourceSynchronizationPending()
-            return false
-        }
-        let newText = storage.flatMap { ExactSourceText.nativeCopy(of: $0.mutableString) }
-            ?? storage?.string ?? textView.text ?? ""
-        guard let publicationResult = installedDocument.publishSource(
-            newText, installationID: documentBindingInstallationID
-        ) else {
-            text = newText
-            isNativeSourceSynchronized = true
-            settleSourceSynchronizationPending()
-            return true
-        }
-        return applySourcePublication(publicationResult, nativeText: newText, in: textView)
-    }
-
-    private func applySourcePublication(
-        _ publicationResult: EditorDocumentSourcePublicationResult,
-        nativeText: String,
-        in textView: STTextView
-    ) -> Bool {
-        switch publicationResult {
-        case let .accepted(snapshot, sourceWasReconciled):
-            if sourceWasReconciled, !nativeSourceStringMatches(nativeText, snapshot.source) {
-                applyReconciledSource(snapshot.source, replacing: nativeText, in: textView)
-            }
-            installedDocument.acceptSourceSnapshot(snapshot)
-            isNativeSourceSynchronized = true
-            settleSourceSynchronizationPending()
-            return true
-        case let .rejected(snapshot):
-            let didRestore = !nativeTextMatches(textView, snapshot.source)
-            if didRestore { applyReconciledSource(snapshot.source, replacing: nativeText, in: textView) }
-            installedDocument.synchronizeSourceSnapshot(snapshot)
-            isNativeSourceSynchronized = true
-            settleSourceSynchronizationPending()
-            installedDocument.releaseWriter(installationID: documentBindingInstallationID)
-            scheduleDeferredDocumentTransitionRetry()
-            return didRestore
-        }
-    }
-
-    private func shouldDeferTextSync(from textView: STTextView) -> Bool {
-        (textView as? MarkdownSTTextView)?.isSuppressingIntermediateMarkedTextRemoval == true || textView.hasMarkedText()
     }
 }

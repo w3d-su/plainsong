@@ -40,7 +40,8 @@ enum WYSIWYGTablePresentationPlanner {
         let collapsedStyle = collapsedRowStyle(base: context.baseParagraphStyle, font: context.baseFont)
 
         return rows.enumerated().map { rowIndex, row in
-            let kind: WYSIWYGTableRowPresentationMarker.Kind = rowIndex == 0 ? .header : (rowIndex == 1 ? .delimiter : .body)
+            let kind: WYSIWYGTableRowPresentationMarker
+                .Kind = rowIndex == 0 ? .header : (rowIndex == 1 ? .delimiter : .body)
             return WYSIWYGTableRowPresentationMarker(
                 generation: context.generation,
                 rowRange: row.lineRange,
@@ -58,7 +59,9 @@ enum WYSIWYGTablePresentationPlanner {
         let header = rows[0]
         var widths = [CGFloat](repeating: baseFont.pointSize, count: header.cells.count)
         for row in cellWidths {
-            for (column, width) in row.enumerated() { widths[column] = max(widths[column], width) }
+            for (column, width) in row.enumerated() {
+                widths[column] = max(widths[column], width)
+            }
         }
         var contentLefts: [CGFloat] = []
         var cursor: CGFloat = 0
@@ -126,7 +129,9 @@ enum WYSIWYGTablePresentationPlanner {
             if attributes[.font] == nil { fontless.append(run) }
             if WYSIWYGInlineFoldPresentation.containsFoldedDelimiterAttributes(attributes) { folded.append(run) }
         }
-        for run in fontless { content.addAttribute(.font, value: baseFont, range: run) }
+        for run in fontless {
+            content.addAttribute(.font, value: baseFont, range: run)
+        }
         for run in folded {
             content.mutableString.replaceCharacters(in: run, with: String(repeating: "\u{200B}", count: run.length))
         }
@@ -293,10 +298,10 @@ extension MarkdownSTTextView {
         else { return nil }
         for probe in [offset, offset - 1] where probe >= 0 && probe < textStorage.length {
             if let marker = textStorage.attribute(
-                WYSIWYGTableRowPresentationMarker.attribute, at: probe, effectiveRange: nil
-            ) as? WYSIWYGTableRowPresentationMarker,
-                marker.generation == generation,
-                offset >= marker.rowRange.location, offset <= NSMaxRange(marker.rowRange)
+                   WYSIWYGTableRowPresentationMarker.attribute, at: probe, effectiveRange: nil
+               ) as? WYSIWYGTableRowPresentationMarker,
+               marker.generation == generation,
+               offset >= marker.rowRange.location, offset <= NSMaxRange(marker.rowRange)
             {
                 return marker
             }

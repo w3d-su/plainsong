@@ -71,7 +71,9 @@ extension MarkdownTextViewCoordinator {
         storage.enumerateAttribute(WYSIWYGImagePresentationMarker.attribute, in: match) { value, _, _ in
             if let marker = value as? WYSIWYGImagePresentationMarker { locations.insert(marker.sourceRange.location) }
         }
-        for location in locations { view.revealWYSIWYGImagePresentationIfNeeded(at: location) }
+        for location in locations {
+            view.revealWYSIWYGImagePresentationIfNeeded(at: location)
+        }
     }
 
     /// Suspends WYSIWYG projection attributes over the paragraph-expanded enclosing batch slice.
@@ -238,5 +240,111 @@ final class EditorReplaceRejectedWriteUndo {
     private func finish() {
         observer = nil
         if didSuppressUndoRegistration { textView?.undoManager?.enableUndoRegistration() }
+    }
+}
+
+// MARK: - Replace Batch Spike Compatibility (`AppTests/EditorReplaceBatchSpikeAppTests`)
+
+enum EditorReplaceBatchMechanism: String {
+    case reverseOrderedNativeEdits, minimalEnclosingRange, fullDocument
+}
+
+struct EditorReplaceBatchRequest {
+    let ranges: [NSRange]
+    let replacement: String
+    let isAuthorized: Bool
+    let postSelection: NSRange?
+
+    init(ranges: [NSRange], replacement: String, isAuthorized: Bool = true, postSelection: NSRange? = nil) {
+        self.ranges = ranges
+        self.replacement = replacement
+        self.isAuthorized = isAuthorized
+        self.postSelection = postSelection
+    }
+}
+
+struct EditorReplaceBatchResult: Equatable {
+    let applied: Bool
+    let mechanism: EditorReplaceBatchMechanism
+    let nativeEditCount: Int
+}
+
+enum EditorReplaceBatchSpikePlan: Equatable {
+    case reverseOrderedNativeEdits
+    case minimalEnclosingRange(range: NSRange, text: String)
+    case fullDocument(text: String)
+}
+
+enum EditorReplaceBatchSpike {
+    static func plan(
+        source: String, ranges: [NSRange], replacement: String, mechanism: EditorReplaceBatchMechanism
+    ) -> EditorReplaceBatchSpikePlan? {
+        guard !ranges.isEmpty,
+              let enclosing = EditorReplaceSourceConstruction.enclosingRange(of: ranges),
+              let slice = EditorReplaceSourceConstruction.replacedSlice(
+                  source, enclosing: enclosing, ranges: ranges, replacement: replacement
+              )
+        else { return nil }
+        switch mechanism {
+        case .reverseOrderedNativeEdits: return .reverseOrderedNativeEdits
+        case .minimalEnclosingRange: return .minimalEnclosingRange(range: enclosing, text: slice)
+        case .fullDocument:
+            return EditorReplaceSourceConstruction.replacedSource(
+                source, ranges: ranges, replacement: replacement
+            ).map(EditorReplaceBatchSpikePlan.fullDocument)
+        }
+    }
+}
+
+@MainActor
+extension MarkdownTextViewCoordinator {
+    @discardableResult
+    func performReplaceBatchSpike(
+        _ request: EditorReplaceBatchRequest,
+        using mechanism: EditorReplaceBatchMechanism,
+        in textView: STTextView
+    ) -> EditorReplaceBatchResult {
+        let source = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
+        guard request.isAuthorized,
+              let plan = EditorReplaceBatchSpike.plan(
+                  source: source, ranges: request.ranges, replacement: request.replacement, mechanism: mechanism
+              )
+        else { return EditorReplaceBatchResult(applied: false, mechanism: mechanism, nativeEditCount: 0) }
+        var editCount = 0
+        let applied = performPreflightedTextMutation(in: textView) {
+            textView.breakUndoCoalescing()
+            let manager = textView.undoManager
+            manager?.beginUndoGrouping()
+            defer { manager?.endUndoGrouping() }
+            let priorSelection = textView.selectedRange()
+            manager?.registerUndo(withTarget: textView) { view in
+                MainActor.assumeIsolated { view.textSelection = priorSelection }
+            }
+            editingBehaviorGuard.isApplying = true
+            switch plan {
+            case .reverseOrderedNativeEdits:
+                for range in request.ranges.reversed() {
+                    textView.insertText(request.replacement, replacementRange: range)
+                    editCount += 1
+                }
+            case let .minimalEnclosingRange(range, text):
+                textView.insertText(text, replacementRange: range); editCount += 1
+            case let .fullDocument(text):
+                textView.insertText(text, replacementRange: NSRange(location: 0, length: (source as NSString).length))
+                editCount += 1
+            }
+            editingBehaviorGuard.isApplying = false
+            if let post = request.postSelection {
+                textView.textSelection = post
+                EditorReplaceBatchSelectionUndo(textView: textView).register(
+                    priorSelection: priorSelection, postSelection: post
+                )
+            }
+        }
+        return EditorReplaceBatchResult(
+            applied: applied && editCount > 0,
+            mechanism: mechanism,
+            nativeEditCount: editCount
+        )
     }
 }

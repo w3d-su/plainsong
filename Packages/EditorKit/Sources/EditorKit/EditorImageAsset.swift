@@ -1,6 +1,9 @@
+import AppKit
 import Foundation
+import ImageIO
 import MarkdownCore
 import os
+import UniformTypeIdentifiers
 
 public enum EditorImageAsset: Equatable, Sendable {
     case data(Data, suggestedFilename: String)
@@ -38,9 +41,17 @@ public struct EditorImageAssetInsertion: Sendable {
         terminal = EditorImageAssetInsertionTerminal(commit: {}, discard: {})
     }
 
-    @MainActor func validateBeforeCommit() async -> Bool { await validateBeforeCommitHandler() }
-    @MainActor func commit() { terminal.commit() }
-    @MainActor func discard() async { await terminal.discard() }
+    @MainActor func validateBeforeCommit() async -> Bool {
+        await validateBeforeCommitHandler()
+    }
+
+    @MainActor func commit() {
+        terminal.commit()
+    }
+
+    @MainActor func discard() async {
+        await terminal.discard()
+    }
 }
 
 private final class EditorImageAssetInsertionTerminal: Sendable {
@@ -160,11 +171,18 @@ public final class EditorImageThumbnailRefreshProxy {
     public func invalidateThumbnails(forWorkspaceRelativePaths paths: [String]) {
         let normalizedPaths = Set(paths.compactMap(Self.normalizedWorkspaceRelativePath))
         guard !normalizedPaths.isEmpty else { return }
-        for handler in handlers.values { handler(normalizedPaths) }
+        for handler in handlers.values {
+            handler(normalizedPaths)
+        }
     }
 
-    func attach(id: UUID, handler: @escaping (Set<String>) -> Void) { handlers[id] = handler }
-    func detach(id: UUID) { handlers[id] = nil }
+    func attach(id: UUID, handler: @escaping (Set<String>) -> Void) {
+        handlers[id] = handler
+    }
+
+    func detach(id: UUID) {
+        handlers[id] = nil
+    }
 
     static func normalizedWorkspaceRelativePath(_ path: String) -> String? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -172,5 +190,68 @@ public final class EditorImageThumbnailRefreshProxy {
         let standardized = (trimmed as NSString).standardizingPath
         guard standardized != ".", standardized != "..", !standardized.hasPrefix("../") else { return nil }
         return standardized
+    }
+}
+
+// MARK: - Pasteboard & Drag-Drop Image Asset Extraction
+
+extension MarkdownSTTextView {
+    private static let pngPasteboardType = NSPasteboard.PasteboardType("public.png")
+
+    @objc override func paste(_ sender: Any?) {
+        if pasteHandler?(self, .general) == true { return }
+        super.paste(sender)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
+            return imageFileDropHandler == nil ? [] : .copy
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
+            guard imageFileDropHandler != nil else { return [] }
+            _ = super.draggingUpdated(sender)
+            return .copy
+        }
+        return super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let imageURLs = Self.imageFileURLs(from: sender.draggingPasteboard)
+        guard !imageURLs.isEmpty else { return super.performDragOperation(sender) }
+        _ = super.draggingUpdated(sender)
+        return imageFileDropHandler?(self, imageURLs) == true
+    }
+
+    static func imageAssets(from pasteboard: NSPasteboard) -> [EditorImageAsset] {
+        let fileURLs = imageFileURLs(from: pasteboard)
+        if !fileURLs.isEmpty { return fileURLs.map(EditorImageAsset.file) }
+        if let pngData = pasteboard.data(forType: .png) ?? pasteboard.data(forType: pngPasteboardType) {
+            return [.data(pngData, suggestedFilename: "image.png")]
+        }
+        if let tiff = pasteboard.data(forType: .tiff) {
+            if let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+               CGImageSourceGetType(source) == UTType.tiff.identifier as CFString,
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+               let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0
+            {
+                return [.tiff(tiff, fallbackText: pasteboard.string(forType: .string))]
+            }
+            if pasteboard.availableType(from: [.string]) != nil { return [] }
+        }
+        return NSImage(pasteboard: pasteboard)?.tiffRepresentation.map {
+            [.tiff($0, fallbackText: pasteboard.string(forType: .string))]
+        } ?? []
+    }
+
+    static func imageFileURLs(from pasteboard: NSPasteboard) -> [URL] {
+        let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ?? []
+        return objects
+            .compactMap { ($0 as? URL) ?? ($0 as? NSURL)?.absoluteURL }
+            .filter { $0.isFileURL && UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
     }
 }

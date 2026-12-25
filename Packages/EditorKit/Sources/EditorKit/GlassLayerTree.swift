@@ -39,7 +39,9 @@ enum GlassGrain {
 /// Small seedable PRNG (also used by `PerformanceTests` via `@testable import EditorKit`).
 struct SplitMix64 {
     private var state: UInt64
-    init(seed: UInt64) { state = seed }
+    init(seed: UInt64) {
+        state = seed
+    }
 
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
@@ -130,8 +132,8 @@ final class GlassLayerTree {
             let glowScale = min(contentsScale, 1)
             let longer = max(bounds.width, bounds.height)
             for (layer, orb) in zip(orbLayers, motion.orbs) {
-                let d = longer * orb.diameter
-                layer.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+                let diameter = longer * orb.diameter
+                layer.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
                 layer.position = point(orb.center, in: bounds)
                 layer.contentsScale = glowScale
             }

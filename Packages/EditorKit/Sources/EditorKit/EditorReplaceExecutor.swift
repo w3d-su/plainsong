@@ -161,29 +161,62 @@ extension MarkdownTextViewCoordinator {
 
 @MainActor
 extension MarkdownTextViewCoordinator {
+    private struct BatchWriteContext {
+        let slice: String
+        let enclosing: NSRange
+        let postSelection: NSRange
+        let preWriteSource: String
+        let preWriteRevision: Int
+    }
+
     func performBatchReplace(
-        _ request: EditorReplaceRequest,
-        prepared: EditorReplacePreparedBatch,
-        authorization: EditorReplaceAuthorization,
-        controller: EditorFindController,
-        recheck: @MainActor () -> EditorReplaceBatchRefusal?,
+        _ command: EditorReplaceBatchCommand,
         in textView: STTextView
     ) -> EditorReplaceBatchOutcome {
-        guard !textView.hasMarkedText() else { return .refused(.markedText) }
+        let prepared = command.prepared
         let source: String
-        switch validatedBatchReplace(request, prepared: prepared, controller: controller, in: textView) {
+        switch preflightBatchChecks(command, in: textView) {
         case let .failure(refusal): return .refused(refusal)
         case let .success(value): source = value
         }
-        if let refusal = recheck() { return .refused(refusal) }
-        guard !textView.hasMarkedText() else { return .refused(.markedText) }
-        guard authorization.allowsCommit() else { return .refused(.unauthorized) }
-        if let refusal = recheck() { return .refused(refusal) }
-        guard !textView.hasMarkedText() else { return .refused(.markedText) }
         guard prepared.plan.changedCount > 0 else { return .noChanges(prepared.plan) }
         guard let enclosing = prepared.plan.enclosingRange, let slice = prepared.replacementSlice else {
             return .refused(.invalidPlan(.noCurrentMatch))
         }
+        return commitBatchWrite(
+            command: command, source: source, enclosing: enclosing, slice: slice, in: textView
+        )
+    }
+
+    private func preflightBatchChecks(
+        _ command: EditorReplaceBatchCommand,
+        in textView: STTextView
+    ) -> Result<String, EditorReplaceBatchRefusal> {
+        guard !textView.hasMarkedText() else { return .failure(.markedText) }
+        let source: String
+        switch validatedBatchReplace(
+            command.request, prepared: command.prepared, controller: command.controller, in: textView
+        ) {
+        case let .failure(refusal): return .failure(refusal)
+        case let .success(value): source = value
+        }
+        if let refusal = command.recheck() { return .failure(refusal) }
+        guard !textView.hasMarkedText() else { return .failure(.markedText) }
+        guard command.authorization.allowsCommit() else { return .failure(.unauthorized) }
+        if let refusal = command.recheck() { return .failure(refusal) }
+        guard !textView.hasMarkedText() else { return .failure(.markedText) }
+        return .success(source)
+    }
+
+    private func commitBatchWrite(
+        command: EditorReplaceBatchCommand,
+        source: String,
+        enclosing: NSRange,
+        slice: String,
+        in textView: STTextView
+    ) -> EditorReplaceBatchOutcome {
+        let prepared = command.prepared
+        let controller = command.controller
         let preWriteCaret = textView.selectedRange().location
         var preWriteRevision: Int?
         var suspendedPresentation = false
@@ -200,8 +233,11 @@ extension MarkdownTextViewCoordinator {
             controller.armReplacementPublication()
             suspendedPresentation = suspendBatchReplacePresentation(in: textView, enclosing: enclosing)
             insertAuthorizedBatch(
-                slice, enclosing: enclosing, postSelection: prepared.postSelection,
-                preWriteSource: source, preWriteRevision: revision, in: textView
+                BatchWriteContext(
+                    slice: slice, enclosing: enclosing, postSelection: prepared.postSelection,
+                    preWriteSource: source, preWriteRevision: revision
+                ),
+                in: textView
             )
         }
         guard opened, let preWriteRevision else {
@@ -213,11 +249,11 @@ extension MarkdownTextViewCoordinator {
             return .unverifiedWrite
         }
         if observed.revision > preWriteRevision, ExactSourceText.matches(observed.source, prepared.expectedSource) {
-            let admitted = controller.admitBatchReplacementPublication(
+            let admitted = controller.admitBatchReplacementPublication(.init(
                 plan: prepared.plan, text: observed.source, revision: UInt64(observed.revision),
-                preWriteCurrentMatch: request.session.currentMatch,
+                preWriteCurrentMatch: command.request.session.currentMatch,
                 preWriteCaretUTF16: preWriteCaret, mappedAnchorUTF16: prepared.postSelection.location
-            )
+            ))
             replaced = admitted
             return admitted ? .replaced(prepared.plan) : .unverifiedWrite
         }
@@ -257,14 +293,7 @@ extension MarkdownTextViewCoordinator {
         return .success(snapshot.source)
     }
 
-    private func insertAuthorizedBatch(
-        _ slice: String,
-        enclosing: NSRange,
-        postSelection: NSRange,
-        preWriteSource: String,
-        preWriteRevision: Int,
-        in textView: STTextView
-    ) {
+    private func insertAuthorizedBatch(_ context: BatchWriteContext, in textView: STTextView) {
         textView.breakUndoCoalescing()
         let manager = textView.undoManager
         var openedUndoGroup = false
@@ -273,7 +302,7 @@ extension MarkdownTextViewCoordinator {
         editingBehaviorGuard.isApplying = true
         let rejectedUndo = EditorReplaceRejectedWriteUndo(
             textView: textView, coordinator: self,
-            preWriteSource: preWriteSource, preWriteRevision: preWriteRevision,
+            preWriteSource: context.preWriteSource, preWriteRevision: context.preWriteRevision,
             onAppliedChange: {
                 guard !openedUndoGroup else { return }
                 observedAppliedChange = true
@@ -281,119 +310,17 @@ extension MarkdownTextViewCoordinator {
                 openedUndoGroup = manager != nil
             }
         )
-        rejectedUndo.guarding { textView.insertText(slice, replacementRange: enclosing) }
+        rejectedUndo.guarding { textView.insertText(context.slice, replacementRange: context.enclosing) }
         editingBehaviorGuard.isApplying = false
         if !observedAppliedChange || rejectedUndo.didSuppressUndoRegistration {
             textView.textSelection = priorSelection
         } else {
-            textView.textSelection = postSelection
+            textView.textSelection = context.postSelection
             EditorReplaceBatchSelectionUndo(textView: textView).register(
-                priorSelection: priorSelection, postSelection: postSelection
+                priorSelection: priorSelection, postSelection: context.postSelection
             )
         }
         if openedUndoGroup { manager?.endUndoGrouping() }
         textView.breakUndoCoalescing()
-    }
-}
-
-// MARK: - Replace Batch Spike Compatibility (`AppTests/EditorReplaceBatchSpikeAppTests`)
-
-enum EditorReplaceBatchMechanism: String {
-    case reverseOrderedNativeEdits, minimalEnclosingRange, fullDocument
-}
-
-struct EditorReplaceBatchRequest {
-    let ranges: [NSRange]
-    let replacement: String
-    let isAuthorized: Bool
-    let postSelection: NSRange?
-
-    init(ranges: [NSRange], replacement: String, isAuthorized: Bool = true, postSelection: NSRange? = nil) {
-        self.ranges = ranges
-        self.replacement = replacement
-        self.isAuthorized = isAuthorized
-        self.postSelection = postSelection
-    }
-}
-
-struct EditorReplaceBatchResult: Equatable {
-    let applied: Bool
-    let mechanism: EditorReplaceBatchMechanism
-    let nativeEditCount: Int
-}
-
-enum EditorReplaceBatchSpikePlan: Equatable {
-    case reverseOrderedNativeEdits
-    case minimalEnclosingRange(range: NSRange, text: String)
-    case fullDocument(text: String)
-}
-
-enum EditorReplaceBatchSpike {
-    static func plan(
-        source: String, ranges: [NSRange], replacement: String, mechanism: EditorReplaceBatchMechanism
-    ) -> EditorReplaceBatchSpikePlan? {
-        guard !ranges.isEmpty,
-              let enclosing = EditorReplaceSourceConstruction.enclosingRange(of: ranges),
-              let slice = EditorReplaceSourceConstruction.replacedSlice(
-                  source, enclosing: enclosing, ranges: ranges, replacement: replacement
-              )
-        else { return nil }
-        switch mechanism {
-        case .reverseOrderedNativeEdits: return .reverseOrderedNativeEdits
-        case .minimalEnclosingRange: return .minimalEnclosingRange(range: enclosing, text: slice)
-        case .fullDocument:
-            return EditorReplaceSourceConstruction.replacedSource(
-                source, ranges: ranges, replacement: replacement
-            ).map(EditorReplaceBatchSpikePlan.fullDocument)
-        }
-    }
-}
-
-@MainActor
-extension MarkdownTextViewCoordinator {
-    @discardableResult
-    func performReplaceBatchSpike(
-        _ request: EditorReplaceBatchRequest,
-        using mechanism: EditorReplaceBatchMechanism,
-        in textView: STTextView
-    ) -> EditorReplaceBatchResult {
-        let source = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        guard request.isAuthorized,
-              let plan = EditorReplaceBatchSpike.plan(
-                  source: source, ranges: request.ranges, replacement: request.replacement, mechanism: mechanism
-              )
-        else { return EditorReplaceBatchResult(applied: false, mechanism: mechanism, nativeEditCount: 0) }
-        var editCount = 0
-        let applied = performPreflightedTextMutation(in: textView) {
-            textView.breakUndoCoalescing()
-            let manager = textView.undoManager
-            manager?.beginUndoGrouping()
-            defer { manager?.endUndoGrouping() }
-            let priorSelection = textView.selectedRange()
-            manager?.registerUndo(withTarget: textView) { view in
-                MainActor.assumeIsolated { view.textSelection = priorSelection }
-            }
-            editingBehaviorGuard.isApplying = true
-            switch plan {
-            case .reverseOrderedNativeEdits:
-                for range in request.ranges.reversed() {
-                    textView.insertText(request.replacement, replacementRange: range)
-                    editCount += 1
-                }
-            case let .minimalEnclosingRange(range, text):
-                textView.insertText(text, replacementRange: range); editCount += 1
-            case let .fullDocument(text):
-                textView.insertText(text, replacementRange: NSRange(location: 0, length: (source as NSString).length))
-                editCount += 1
-            }
-            editingBehaviorGuard.isApplying = false
-            if let post = request.postSelection {
-                textView.textSelection = post
-                EditorReplaceBatchSelectionUndo(textView: textView).register(
-                    priorSelection: priorSelection, postSelection: post
-                )
-            }
-        }
-        return EditorReplaceBatchResult(applied: applied && editCount > 0, mechanism: mechanism, nativeEditCount: editCount)
     }
 }

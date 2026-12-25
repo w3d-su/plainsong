@@ -79,10 +79,17 @@ public final class EditorFindController {
         scheduleMatch(reason: emitsNavigation ? .query : .patternOnly)
     }
 
-    public func setCaretAnchor(_ utf16: Int) { caretAnchorUTF16 = max(0, utf16) }
+    public func setCaretAnchor(_ utf16: Int) {
+        caretAnchorUTF16 = max(0, utf16)
+    }
 
-    public func findNext() { step(delta: 1) }
-    public func findPrevious() { step(delta: -1) }
+    public func findNext() {
+        step(delta: 1)
+    }
+
+    public func findPrevious() {
+        step(delta: -1)
+    }
 
     public func activateCurrentMatch() {
         stepIntentState.clearCurrentActivation()
@@ -124,7 +131,9 @@ public final class EditorFindController {
 // MARK: - Scheduling & Replacement Handoff
 
 extension EditorFindController {
-    func armReplacementPublication() { armedReplacementPublication = EditorFindReplacementArm() }
+    func armReplacementPublication() {
+        armedReplacementPublication = EditorFindReplacementArm()
+    }
 
     func recordArmedReplacementPublication(text: String, revision: UInt64) -> Bool {
         guard armedReplacementPublication != nil else { return false }
@@ -142,19 +151,27 @@ extension EditorFindController {
         return true
     }
 
-    func admitBatchReplacementPublication(
-        plan: MarkdownCore.EditorReplaceBatchPlan,
-        text: String,
-        revision: UInt64,
-        preWriteCurrentMatch: TextSearchMatch?,
-        preWriteCaretUTF16: Int,
-        mappedAnchorUTF16: Int
-    ) -> Bool {
+    struct BatchReplacementAdmission {
+        let plan: MarkdownCore.EditorReplaceBatchPlan
+        let text: String
+        let revision: UInt64
+        let preWriteCurrentMatch: TextSearchMatch?
+        let preWriteCaretUTF16: Int
+        let mappedAnchorUTF16: Int
+    }
+
+    func admitBatchReplacementPublication(_ admission: BatchReplacementAdmission) -> Bool {
         guard armedReplacementPublication != nil else { return false }
         armedReplacementPublication = nil
         startReplacementGeneration(
-            work: .batch(plan, preWriteCurrentMatch, preWriteCaretUTF16, mappedAnchorUTF16),
-            text: text, revision: revision
+            work: .batch(
+                admission.plan,
+                admission.preWriteCurrentMatch,
+                admission.preWriteCaretUTF16,
+                admission.mappedAnchorUTF16
+            ),
+            text: admission.text,
+            revision: admission.revision
         )
         return true
     }
@@ -307,9 +324,17 @@ struct EditorFindStepIntentState {
     private var shouldActivateCurrentOnNextStep = false
     private var pendingStepIntent: PendingStepIntent?
 
-    mutating func clear() { shouldActivateCurrentOnNextStep = false; pendingStepIntent = nil }
-    mutating func clearPendingSteps() { pendingStepIntent = nil }
-    mutating func clearCurrentActivation() { shouldActivateCurrentOnNextStep = false }
+    mutating func clear() {
+        shouldActivateCurrentOnNextStep = false; pendingStepIntent = nil
+    }
+
+    mutating func clearPendingSteps() {
+        pendingStepIntent = nil
+    }
+
+    mutating func clearCurrentActivation() {
+        shouldActivateCurrentOnNextStep = false
+    }
 
     mutating func consumeCurrentActivation() -> Bool {
         guard shouldActivateCurrentOnNextStep else { return false }
@@ -346,106 +371,6 @@ struct EditorFindStepIntentState {
             pendingStepIntent = intent
         } else {
             pendingStepIntent = PendingStepIntent(generation: generation, firstDirection: delta, netSteps: delta)
-        }
-    }
-}
-
-@MainActor
-final class EditorFindMatchWorker {
-    enum Replacement: Sendable {
-        case one(EditorReplaceOneMatchPlan)
-        case batch(EditorReplaceBatchPlan, TextSearchMatch?, Int, Int)
-
-        var resumeUTF16: Int {
-            switch self {
-            case let .one(plan): plan.resumeUTF16
-            case let .batch(_, _, _, anchor): anchor
-            }
-        }
-
-        nonisolated func continuation(postWriteSource: String) -> EditorReplaceContinuation {
-            switch self {
-            case let .one(plan):
-                EditorReplaceContinuationPlanning.afterOneReplace(plan: plan, postWriteSource: postWriteSource)
-            case let .batch(plan, match, caret, _):
-                EditorReplaceContinuationPlanning.afterBatch(
-                    plan: plan, preWriteCurrentMatch: match,
-                    preWriteCaretUTF16: caret, postWriteSource: postWriteSource
-                )
-            }
-        }
-    }
-
-    struct Request {
-        let binding: EditorFindDocumentBinding
-        let generation: UInt64
-        let hold: EditorFindMatchHold?
-        let forceMain: Bool
-    }
-
-    private struct Fence: Equatable {
-        let documentIdentity: EditorDocumentIdentity?
-        let sourceRevision: UInt64
-        let queryGeneration: UInt64
-    }
-
-    private var matchTask: Task<Void, Never>?
-    private var debounceTask: Task<Void, Never>?
-
-    deinit {
-        matchTask?.cancel()
-        debounceTask?.cancel()
-    }
-
-    func cancel() -> Bool {
-        let hadWork = debounceTask != nil || matchTask != nil
-        debounceTask?.cancel(); debounceTask = nil
-        matchTask?.cancel(); matchTask = nil
-        return hadWork
-    }
-
-    func schedule<Owner: AnyObject, Work>(
-        owner: Owner, work: Work, debounce: UInt64, run: @escaping @MainActor (Owner, Work) -> Void
-    ) {
-        debounceTask = Task { @MainActor [weak owner] in
-            if debounce > 0 { try? await Task.sleep(nanoseconds: debounce) }
-            guard !Task.isCancelled, let owner else { return }
-            run(owner, work)
-        }
-    }
-
-    func start<Owner: AnyObject, Output: Sendable>(
-        owner: Owner,
-        request: Request,
-        compute: @escaping @Sendable () -> Output,
-        current: @escaping @MainActor (Owner) -> (EditorFindDocumentBinding, UInt64),
-        apply: @escaping @MainActor (Owner, Output, Bool, Bool) -> Void
-    ) {
-        let fence = Fence(
-            documentIdentity: request.binding.identity,
-            sourceRevision: request.binding.revision,
-            queryGeneration: request.generation
-        )
-        let hold = request.hold
-        let forceMain = request.forceMain
-        matchTask?.cancel()
-        matchTask = Task { @MainActor [weak owner] in
-            let result: (output: Output, ranOffMain: Bool)
-            if forceMain {
-                if let hold { await hold.waitIfHeld() }
-                result = (compute(), pthread_main_np() == 0)
-            } else {
-                result = await Task.detached(priority: .userInitiated) {
-                    if let hold { await hold.waitIfHeld() }
-                    return (compute(), pthread_main_np() == 0)
-                }.value
-            }
-            guard let owner else { return }
-            let (binding, generation) = current(owner)
-            let currentFence = Fence(
-                documentIdentity: binding.identity, sourceRevision: binding.revision, queryGeneration: generation
-            )
-            apply(owner, result.output, result.ranOffMain, currentFence == fence)
         }
     }
 }

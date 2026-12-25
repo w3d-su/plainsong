@@ -38,22 +38,42 @@ public extension GlassMotion {
         orbs: [
             Orb(
                 center: CGPoint(x: 0.16, y: 0.18), diameter: 1.0,
-                drift: [.zero, CGVector(dx: 0.07, dy: -0.05), CGVector(dx: 0.03, dy: 0.06), CGVector(dx: -0.05, dy: 0.02)],
+                drift: [
+                    .zero,
+                    CGVector(dx: 0.07, dy: -0.05),
+                    CGVector(dx: 0.03, dy: 0.06),
+                    CGVector(dx: -0.05, dy: 0.02),
+                ],
                 driftDuration: 31, breathe: 0.8 ... 1, breatheDuration: 11.5
             ),
             Orb(
                 center: CGPoint(x: 0.88, y: 0.26), diameter: 0.86,
-                drift: [.zero, CGVector(dx: -0.06, dy: 0.05), CGVector(dx: -0.02, dy: -0.05), CGVector(dx: 0.05, dy: 0.02)],
+                drift: [
+                    .zero,
+                    CGVector(dx: -0.06, dy: 0.05),
+                    CGVector(dx: -0.02, dy: -0.05),
+                    CGVector(dx: 0.05, dy: 0.02),
+                ],
                 driftDuration: 37, breathe: 0.75 ... 1, breatheDuration: 14.5
             ),
             Orb(
                 center: CGPoint(x: 0.72, y: 0.92), diameter: 0.92,
-                drift: [.zero, CGVector(dx: 0.05, dy: -0.07), CGVector(dx: -0.06, dy: -0.02), CGVector(dx: 0.02, dy: 0.05)],
+                drift: [
+                    .zero,
+                    CGVector(dx: 0.05, dy: -0.07),
+                    CGVector(dx: -0.06, dy: -0.02),
+                    CGVector(dx: 0.02, dy: 0.05),
+                ],
                 driftDuration: 41, breathe: 0.78 ... 1, breatheDuration: 15.5
             ),
             Orb(
                 center: CGPoint(x: 0.06, y: 0.94), diameter: 0.74,
-                drift: [.zero, CGVector(dx: 0.07, dy: 0.02), CGVector(dx: 0.02, dy: -0.06), CGVector(dx: -0.04, dy: -0.02)],
+                drift: [
+                    .zero,
+                    CGVector(dx: 0.07, dy: 0.02),
+                    CGVector(dx: 0.02, dy: -0.06),
+                    CGVector(dx: -0.04, dy: -0.02),
+                ],
                 driftDuration: 27, breathe: 0.72 ... 1, breatheDuration: 9.5
             ),
         ],

@@ -9,7 +9,9 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
     case duskGlass = "dusk-glass"
     case frostedGlass = "frosted-glass"
 
-    public var id: String { rawValue }
+    public var id: String {
+        rawValue
+    }
 
     public var displayName: String {
         switch self {
@@ -303,7 +305,8 @@ enum EditorSyntaxThemeChrome {
     ) {
         if textView.backgroundColor != theme.backgroundColor { textView.backgroundColor = theme.backgroundColor }
         if textView.insertionPointColor != theme.caretColor { textView.insertionPointColor = theme.caretColor }
-        if textView.editorSelectionColor != theme.selectionColor { textView.editorSelectionColor = theme.selectionColor }
+        if textView.editorSelectionColor != theme
+            .selectionColor { textView.editorSelectionColor = theme.selectionColor }
         textView.setLineNumberGutterStyle(.init(showing: showsLineNumbers, syntaxTheme: theme, font: font))
     }
 }
@@ -311,6 +314,8 @@ enum EditorSyntaxThemeChrome {
 #if DEBUG
     enum EditorThemeResolutionProbe {
         static let count = OSAllocatedUnfairLock(initialState: 0)
-        static func recordResolve() { count.withLock { $0 += 1 } }
+        static func recordResolve() {
+            count.withLock { $0 += 1 }
+        }
     }
 #endif

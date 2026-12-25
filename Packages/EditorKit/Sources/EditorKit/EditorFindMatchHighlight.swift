@@ -38,6 +38,12 @@ final class EditorFindMatchHighlightMarker: NSObject {
 enum EditorFindMatchHighlight {
     typealias CoveredBackground = (range: NSRange, color: NSColor)
 
+    struct PreviousHighlightState {
+        let request: EditorFindMatchHighlightRequest?
+        let decoratedSpan: NSRange?
+        let materialisation: NSRange?
+    }
+
     static let visibleRangePadding = 2000
 
     static func backgroundColor(for role: EditorFindMatchHighlightMarker.Role) -> NSColor {
@@ -56,10 +62,8 @@ enum EditorFindMatchHighlight {
     ) -> NSRange? {
         apply(
             request,
-            previousRequest: nil,
+            previous: PreviousHighlightState(request: nil, decoratedSpan: previouslyDecorated, materialisation: nil),
             visibleRange: visibleRange,
-            previouslyDecorated: previouslyDecorated,
-            previousMaterialisation: nil,
             to: textStorage
         )
     }
@@ -69,35 +73,33 @@ enum EditorFindMatchHighlight {
     @discardableResult
     static func apply(
         _ request: EditorFindMatchHighlightRequest?,
-        previousRequest: EditorFindMatchHighlightRequest?,
+        previous: PreviousHighlightState,
         visibleRange: NSRange?,
-        previouslyDecorated: NSRange?,
-        previousMaterialisation: NSRange?,
         to textStorage: NSTextStorage
     ) -> NSRange? {
         let length = textStorage.length
         let materialisation = materialisationRange(for: visibleRange, storageLength: length)
 
         if let request,
-           let previous = previousRequest,
-           let previousMaterialisation,
+           let previousRequest = previous.request,
+           let previousMaterialisation = previous.materialisation,
            previousMaterialisation == materialisation,
-           previous.generation == request.generation,
-           previous.matches == request.matches,
-           previouslyDecorated != nil
+           previousRequest.generation == request.generation,
+           previousRequest.matches == request.matches,
+           previous.decoratedSpan != nil
         {
             return updateCurrentMatchOnly(
                 request: request,
-                previousIndex: previous.currentIndex,
+                previousIndex: previousRequest.currentIndex,
                 materialisation: materialisation,
-                previouslyDecorated: previouslyDecorated,
+                previouslyDecorated: previous.decoratedSpan,
                 in: textStorage
             )
         }
 
         textStorage.beginEditing()
         defer { textStorage.endEditing() }
-        let clearRanges = [previouslyDecorated, materialisation].compactMap { $0 }
+        let clearRanges = [previous.decoratedSpan, materialisation].compactMap { $0 }
         clear(in: textStorage, searching: clearRanges)
 
         guard let request, !request.matches.isEmpty, materialisation.length > 0 else { return nil }
@@ -205,7 +207,12 @@ enum EditorFindMatchHighlight {
         for preserved in markers {
             let clamped = preserved.range.clamped(toLength: textStorage.length)
             guard clamped.length > 0 else { continue }
-            decorate(range: clamped, role: preserved.marker.role, generation: preserved.marker.generation, in: textStorage)
+            decorate(
+                range: clamped,
+                role: preserved.marker.role,
+                generation: preserved.marker.generation,
+                in: textStorage
+            )
         }
     }
 
@@ -222,8 +229,10 @@ enum EditorFindMatchHighlight {
         }
         return merged
     }
+}
 
-    private static func updateCurrentMatchOnly(
+private extension EditorFindMatchHighlight {
+    static func updateCurrentMatchOnly(
         request: EditorFindMatchHighlightRequest,
         previousIndex: Int?,
         materialisation: NSRange,
@@ -237,7 +246,8 @@ enum EditorFindMatchHighlight {
         let targets: [(NSRange, EditorFindMatchHighlightMarker.Role)] = [
             oldMatch.map { ($0, .other) },
             newMatch.map { ($0, .current) },
-        ].compactMap { $0 }.filter { isValidMatch($0.0, inLength: length) && NSIntersectionRange($0.0, materialisation).length > 0 }
+        ].compactMap { $0 }
+            .filter { isValidMatch($0.0, inLength: length) && NSIntersectionRange($0.0, materialisation).length > 0 }
         guard !targets.isEmpty else { return previouslyDecorated }
         textStorage.beginEditing()
         for (matchRange, role) in targets {
@@ -255,7 +265,7 @@ enum EditorFindMatchHighlight {
             let mid = low + (high - low) / 2
             let match = matches[mid]
             let (end, overflow) = match.location.addingReportingOverflow(max(0, match.length))
-            if match.location >= 0 && !overflow && end <= windowStart {
+            if match.location >= 0, !overflow, end <= windowStart {
                 low = mid + 1
             } else {
                 high = mid

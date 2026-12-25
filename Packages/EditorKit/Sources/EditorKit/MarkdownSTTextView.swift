@@ -9,7 +9,7 @@ final class MarkdownSTTextView: STTextView {
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
-    private(set) var isSuppressingIntermediateMarkedTextRemoval = false
+    private(set) var isSuppressingMarkedTextRemoval = false
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
@@ -162,11 +162,11 @@ final class MarkdownSTTextView: STTextView {
                 if currentMarkedRange.location != NSNotFound {
                     let rawReplacement = markedTextReplacementRange
                         ?? NSRange(location: currentMarkedRange.location, length: 0)
-                    isSuppressingIntermediateMarkedTextRemoval = true
+                    isSuppressingMarkedTextRemoval = true
                     unmarkText()
                     let effectiveRange = rawReplacement.clamped(toLength: storage?.length ?? 0)
                     textSelection = effectiveRange
-                    isSuppressingIntermediateMarkedTextRemoval = false
+                    isSuppressingMarkedTextRemoval = false
                     markedTextReplacementRange = nil
                     isMarkedTextReplacementRangeConfirmed = false
                     let lengthBefore = storage?.length
@@ -210,34 +210,6 @@ final class MarkdownSTTextView: STTextView {
         if !applyWYSIWYGComposedCharacterMovement(delta: 1, extending: true) {
             super.moveRightAndModifySelection(sender)
         }
-    }
-
-    @objc override func paste(_ sender: Any?) {
-        if pasteHandler?(self, .general) == true { return }
-        super.paste(sender)
-    }
-
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
-            return imageFileDropHandler == nil ? [] : .copy
-        }
-        return super.draggingEntered(sender)
-    }
-
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
-            guard imageFileDropHandler != nil else { return [] }
-            _ = super.draggingUpdated(sender)
-            return .copy
-        }
-        return super.draggingUpdated(sender)
-    }
-
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        let imageURLs = Self.imageFileURLs(from: sender.draggingPasteboard)
-        guard !imageURLs.isEmpty else { return super.performDragOperation(sender) }
-        _ = super.draggingUpdated(sender)
-        return imageFileDropHandler?(self, imageURLs) == true
     }
 
     private func ensureInsertionPointIfNeeded() {
@@ -284,7 +256,7 @@ extension MarkdownSTTextView {
     }
 
     func clearPotentialMarkedTextReplacementRangeIfUnmarked() {
-        guard !hasMarkedText(), !isSuppressingIntermediateMarkedTextRemoval else { return }
+        guard !hasMarkedText(), !isSuppressingMarkedTextRemoval else { return }
         markedTextReplacementRange = nil
         isMarkedTextReplacementRangeConfirmed = false
     }
@@ -317,7 +289,7 @@ extension MarkdownSTTextView {
     static func shouldReserveMarkedTextKeyForInputContext(_ event: NSEvent, hasMarkedText: Bool) -> Bool {
         guard event.type == .keyDown,
               hasMarkedText,
-              event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option])
         else { return false }
         return event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76
     }
@@ -407,40 +379,5 @@ extension MarkdownSTTextView {
             return repLen
         }
         return nil
-    }
-}
-
-// MARK: - Pasteboard Image Asset Extraction
-
-extension MarkdownSTTextView {
-    private static let pngPasteboardType = NSPasteboard.PasteboardType("public.png")
-
-    static func imageAssets(from pasteboard: NSPasteboard) -> [EditorImageAsset] {
-        let fileURLs = imageFileURLs(from: pasteboard)
-        if !fileURLs.isEmpty { return fileURLs.map(EditorImageAsset.file) }
-        if let pngData = pasteboard.data(forType: .png) ?? pasteboard.data(forType: pngPasteboardType) {
-            return [.data(pngData, suggestedFilename: "image.png")]
-        }
-        if let tiff = pasteboard.data(forType: .tiff) {
-            if let source = CGImageSourceCreateWithData(tiff as CFData, nil),
-               CGImageSourceGetType(source) == UTType.tiff.identifier as CFString,
-               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-               let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
-               let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0
-            {
-                return [.tiff(tiff, fallbackText: pasteboard.string(forType: .string))]
-            }
-            if pasteboard.availableType(from: [.string]) != nil { return [] }
-        }
-        return NSImage(pasteboard: pasteboard)?.tiffRepresentation.map {
-            [.tiff($0, fallbackText: pasteboard.string(forType: .string))]
-        } ?? []
-    }
-
-    static func imageFileURLs(from pasteboard: NSPasteboard) -> [URL] {
-        let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ?? []
-        return objects
-            .compactMap { ($0 as? URL) ?? ($0 as? NSURL)?.absoluteURL }
-            .filter { $0.isFileURL && UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
     }
 }

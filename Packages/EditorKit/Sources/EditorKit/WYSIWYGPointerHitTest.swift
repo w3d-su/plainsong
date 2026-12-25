@@ -40,7 +40,12 @@ enum WYSIWYGPointerHitTest {
         let reach = bandReachInLines * (font.ascender - font.descender + font.leading)
             * max(textView.defaultParagraphStyle.lineHeightMultiple, 1)
         let minY = max(0, point.y - reach)
-        let band = CGRect(x: 0, y: minY, width: textView.textContainer.size.width, height: max(point.y + reach - minY, 1))
+        let band = CGRect(
+            x: 0,
+            y: minY,
+            width: textView.textContainer.size.width,
+            height: max(point.y + reach - minY, 1)
+        )
         let next = textView.viewportBounds(for: layoutManager.textViewportLayoutController)
         let layoutMinY = (next.minY ... next.maxY).contains(point.y) ? min(next.minY, band.minY) : band.minY
         layoutManager.ensureLayout(for: CGRect(x: 0, y: layoutMinY, width: band.width, height: band.maxY - layoutMinY))
@@ -51,7 +56,9 @@ enum WYSIWYGPointerHitTest {
     }
 
     @MainActor
-    private static func lastFragment(above band: CGRect, in layoutManager: NSTextLayoutManager) -> NSTextLayoutFragment? {
+    private static func lastFragment(above band: CGRect,
+                                     in layoutManager: NSTextLayoutManager) -> NSTextLayoutFragment?
+    {
         var last: NSTextLayoutFragment?
         layoutManager.enumerateTextLayoutFragments(from: nil, options: [.reverse]) { fragment in
             last = fragment

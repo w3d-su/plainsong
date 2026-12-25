@@ -159,7 +159,14 @@ final class WYSIWYGImagePresentationMarker: NSObject {
             let context = NSGraphicsContext.current
             let previous = context?.imageInterpolation
             context?.imageInterpolation = .high
-            thumbnail.draw(in: contentRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            thumbnail.draw(
+                in: contentRect,
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1,
+                respectFlipped: true,
+                hints: nil
+            )
             if let previous { context?.imageInterpolation = previous }
             return true
         }
@@ -245,7 +252,10 @@ enum WYSIWYGImagePresentationMetrics {
         let availW = max(canvasSize.width - 16, 1)
         let availH = max(canvasSize.height - 16, 1)
         let scale = min(availW / CGFloat(pixelWidth), availH / CGFloat(pixelHeight))
-        let size = NSSize(width: max(floor(CGFloat(pixelWidth) * scale), 1), height: max(floor(CGFloat(pixelHeight) * scale), 1))
+        let size = NSSize(
+            width: max(floor(CGFloat(pixelWidth) * scale), 1),
+            height: max(floor(CGFloat(pixelHeight) * scale), 1)
+        )
         return NSRect(
             x: floor((canvasSize.width - size.width) / 2), y: floor((canvasSize.height - size.height) / 2),
             width: size.width, height: size.height
@@ -290,7 +300,10 @@ extension MarkdownSTTextView {
             textStorage.beginEditing()
             for range in changedRanges {
                 let target = range.clamped(toLength: textStorage.length)
-                if target.length > 0 { textStorage.removeAttribute(WYSIWYGImagePresentationMarker.attribute, range: target) }
+                if target.length > 0 { textStorage.removeAttribute(
+                    WYSIWYGImagePresentationMarker.attribute,
+                    range: target
+                ) }
             }
             for range in changedRanges {
                 guard let marker = nextMap[range] else { continue }
@@ -305,7 +318,9 @@ extension MarkdownSTTextView {
     }
 
     func removeAllWYSIWYGImagePresentationMarkers() {
-        guard let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage, textStorage.length > 0 else {
+        guard let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage,
+              textStorage.length > 0
+        else {
             return
         }
         let full = NSRange(location: 0, length: textStorage.length)
@@ -335,7 +350,8 @@ extension MarkdownSTTextView {
         performPresentationAttributeMutation(in: textStorage) {
             textStorage.removeAttribute(WYSIWYGImagePresentationMarker.attribute, range: range)
         }
-        (textDelegate as? MarkdownTextViewCoordinator)?.imageThumbnailPresentationController.markersWereRemoved(in: range)
+        (textDelegate as? MarkdownTextViewCoordinator)?.imageThumbnailPresentationController
+            .markersWereRemoved(in: range)
         invalidatePresentationParagraphs(containing: [range])
     }
 

@@ -25,7 +25,9 @@ public final class EditorCommandProxy: ObservableObject {
         performCommand?(command)
     }
 
-    public func update(fileKind: FileKind) { self.fileKind = fileKind }
+    public func update(fileKind: FileKind) {
+        self.fileKind = fileKind
+    }
 
     func attach(
         to textView: STTextView, fileKind: FileKind,
@@ -44,12 +46,16 @@ public final class EditorCommandProxy: ObservableObject {
         EditorCommandResponderRegistry.detach(from: textView)
     }
 
-    func currentFileKind() -> FileKind { fileKind }
+    func currentFileKind() -> FileKind {
+        fileKind
+    }
 }
 
 final class MarkdownEditCommandBox: NSObject {
     let command: MarkdownEditCommand
-    init(_ command: MarkdownEditCommand) { self.command = command }
+    init(_ command: MarkdownEditCommand) {
+        self.command = command
+    }
 }
 
 @MainActor
@@ -67,7 +73,9 @@ public enum EditorCommandDispatcher {
 private enum EditorCommandResponderRegistry {
     private final class Route: NSObject {
         let performCommand: (MarkdownEditCommand) -> Void
-        init(performCommand: @escaping (MarkdownEditCommand) -> Void) { self.performCommand = performCommand }
+        init(performCommand: @escaping (MarkdownEditCommand) -> Void) {
+            self.performCommand = performCommand
+        }
     }
 
     /// Weak-keyed table so detached or deallocated text views never leak routes or hit pointer reuse.

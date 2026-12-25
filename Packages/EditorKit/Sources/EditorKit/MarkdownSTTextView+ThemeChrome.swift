@@ -129,7 +129,8 @@ extension MarkdownSTTextView {
             lineNumberGutter.update(style: style)
             return
         }
-        guard let scrollView = enclosingScrollView as? EditorScrollView, scrollView.documentView === self else { return }
+        guard let scrollView = enclosingScrollView as? EditorScrollView,
+              scrollView.documentView === self else { return }
         let gutter = EditorLineNumberGutterView(textView: self, scrollView: scrollView, style: style)
         lineNumberGutter = gutter
         scrollView.lineNumberGutter = gutter

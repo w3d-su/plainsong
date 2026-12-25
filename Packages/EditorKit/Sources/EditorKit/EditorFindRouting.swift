@@ -95,7 +95,9 @@ final class EditorFindMatchHold: Sendable {
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    var waiterCount: Int { state.withLock { $0.waiters.count } }
+    var waiterCount: Int {
+        state.withLock { $0.waiters.count }
+    }
 
     func waitIfHeld() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -117,7 +119,9 @@ final class EditorFindMatchHold: Sendable {
             current.waiters = []
             return waiters
         }
-        for waiter in pending { waiter.resume() }
+        for waiter in pending {
+            waiter.resume()
+        }
     }
 }
 
@@ -147,7 +151,115 @@ extension STTextView {
         EditorFindActionHooks.showFind?(window)
     }
 
-    @objc func plainsongFindNext(_: Any?) { EditorFindActionHooks.findNext?(window) }
-    @objc func plainsongFindPrevious(_: Any?) { EditorFindActionHooks.findPrevious?(window) }
-    @objc func plainsongUseSelectionForFind(_: Any?) { EditorFindActionHooks.useSelectionForFind?(window) }
+    @objc func plainsongFindNext(_: Any?) {
+        EditorFindActionHooks.findNext?(window)
+    }
+
+    @objc func plainsongFindPrevious(_: Any?) {
+        EditorFindActionHooks.findPrevious?(window)
+    }
+
+    @objc func plainsongUseSelectionForFind(_: Any?) {
+        EditorFindActionHooks.useSelectionForFind?(window)
+    }
+}
+
+@MainActor
+final class EditorFindMatchWorker {
+    enum Replacement: Sendable {
+        case one(EditorReplaceOneMatchPlan)
+        case batch(EditorReplaceBatchPlan, TextSearchMatch?, Int, Int)
+
+        var resumeUTF16: Int {
+            switch self {
+            case let .one(plan): plan.resumeUTF16
+            case let .batch(_, _, _, anchor): anchor
+            }
+        }
+
+        nonisolated func continuation(postWriteSource: String) -> EditorReplaceContinuation {
+            switch self {
+            case let .one(plan):
+                EditorReplaceContinuationPlanning.afterOneReplace(plan: plan, postWriteSource: postWriteSource)
+            case let .batch(plan, match, caret, _):
+                EditorReplaceContinuationPlanning.afterBatch(
+                    plan: plan, preWriteCurrentMatch: match,
+                    preWriteCaretUTF16: caret, postWriteSource: postWriteSource
+                )
+            }
+        }
+    }
+
+    struct Request {
+        let binding: EditorFindDocumentBinding
+        let generation: UInt64
+        let hold: EditorFindMatchHold?
+        let forceMain: Bool
+    }
+
+    private struct Fence: Equatable {
+        let documentIdentity: EditorDocumentIdentity?
+        let sourceRevision: UInt64
+        let queryGeneration: UInt64
+    }
+
+    private var matchTask: Task<Void, Never>?
+    private var debounceTask: Task<Void, Never>?
+
+    deinit {
+        matchTask?.cancel()
+        debounceTask?.cancel()
+    }
+
+    func cancel() -> Bool {
+        let hadWork = debounceTask != nil || matchTask != nil
+        debounceTask?.cancel(); debounceTask = nil
+        matchTask?.cancel(); matchTask = nil
+        return hadWork
+    }
+
+    func schedule<Owner: AnyObject, Work>(
+        owner: Owner, work: Work, debounce: UInt64, run: @escaping @MainActor (Owner, Work) -> Void
+    ) {
+        debounceTask = Task { @MainActor [weak owner] in
+            if debounce > 0 { try? await Task.sleep(nanoseconds: debounce) }
+            guard !Task.isCancelled, let owner else { return }
+            run(owner, work)
+        }
+    }
+
+    func start<Owner: AnyObject, Output: Sendable>(
+        owner: Owner,
+        request: Request,
+        compute: @escaping @Sendable () -> Output,
+        current: @escaping @MainActor (Owner) -> (EditorFindDocumentBinding, UInt64),
+        apply: @escaping @MainActor (Owner, Output, Bool, Bool) -> Void
+    ) {
+        let fence = Fence(
+            documentIdentity: request.binding.identity,
+            sourceRevision: request.binding.revision,
+            queryGeneration: request.generation
+        )
+        let hold = request.hold
+        let forceMain = request.forceMain
+        matchTask?.cancel()
+        matchTask = Task { @MainActor [weak owner] in
+            let result: (output: Output, ranOffMain: Bool)
+            if forceMain {
+                if let hold { await hold.waitIfHeld() }
+                result = (compute(), pthread_main_np() == 0)
+            } else {
+                result = await Task.detached(priority: .userInitiated) {
+                    if let hold { await hold.waitIfHeld() }
+                    return (compute(), pthread_main_np() == 0)
+                }.value
+            }
+            guard let owner else { return }
+            let (binding, generation) = current(owner)
+            let currentFence = Fence(
+                documentIdentity: binding.identity, sourceRevision: binding.revision, queryGeneration: generation
+            )
+            apply(owner, result.output, result.ranOffMain, currentFence == fence)
+        }
+    }
 }

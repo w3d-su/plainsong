@@ -2,85 +2,6 @@ import AppKit
 import CoreGraphics
 import STTextView
 
-/// Pure line-number gutter layout and digit hysteresis.
-enum EditorLineNumberGutterLayout {
-    struct Line: Equatable {
-        var frame: CGRect
-        var baseline: CGFloat
-    }
-
-    struct Fragment: Equatable {
-        var location: Int
-        var firstLine: Line?
-        var bodyFrame: CGRect?
-        var extraLine: Line?
-    }
-
-    struct Label: Equatable {
-        var number: Int
-        var baseline: CGFloat
-        var frame: CGRect
-        var isCurrent: Bool
-    }
-
-    static func labels(
-        for fragments: [Fragment], lineIndex: EditorScrollLineIndex, selection: NSRange?
-    ) -> [Label] {
-        let current = currentLineRange(for: selection, in: lineIndex)
-        var labels: [Label] = []
-        labels.reserveCapacity(fragments.count)
-        for fragment in fragments {
-            if let first = fragment.firstLine, let number = lineNumber(startingAt: fragment.location, in: lineIndex) {
-                labels.append(Label(
-                    number: number, baseline: first.baseline,
-                    frame: fragment.bodyFrame ?? first.frame, isCurrent: current?.contains(number) == true
-                ))
-            }
-            if let extra = fragment.extraLine,
-               let number = lineNumber(startingAt: lineIndex.textUTF16Count, in: lineIndex)
-            {
-                labels.append(Label(
-                    number: number, baseline: extra.baseline,
-                    frame: extra.frame, isCurrent: current?.contains(number) == true
-                ))
-            }
-        }
-        return labels
-    }
-
-    static func lineNumber(startingAt offset: Int, in lineIndex: EditorScrollLineIndex) -> Int? {
-        guard offset >= 0, offset <= lineIndex.textUTF16Count else { return nil }
-        let line = lineIndex.oneBasedLine(containingUTF16Offset: offset)
-        return lineIndex.utf16Offset(forOneBasedLine: line) == offset ? line : nil
-    }
-
-    static func currentLineRange(for selection: NSRange?, in lineIndex: EditorScrollLineIndex) -> ClosedRange<Int>? {
-        guard let selection, selection.location != NSNotFound, selection.location >= 0 else { return nil }
-        let first = lineIndex.oneBasedLine(containingUTF16Offset: selection.location)
-        let last = selection.length > 0
-            ? lineIndex.oneBasedLine(containingUTF16Offset: NSMaxRange(selection) - 1) : first
-        return first ... max(first, last)
-    }
-}
-
-enum EditorLineNumberGutterDigits {
-    static let minimum = 3
-
-    static func required(forLineCount lineCount: Int) -> Int {
-        max(minimum, String(max(lineCount, 1)).count)
-    }
-
-    static func next(forLineCount lineCount: Int, current: Int?) -> Int {
-        let required = required(forLineCount: lineCount)
-        guard let current, required < current else { return required }
-        return lineCount < shrinkThreshold(below: current) ? required : current
-    }
-
-    static func shrinkThreshold(below digits: Int) -> Int {
-        (0 ..< max(digits - 1, 0)).reduce(1) { acc, _ in acc * 10 } * 9 / 10
-    }
-}
-
 enum EditorLineNumberGutterFragments {
     @MainActor
     static func visible(
@@ -100,7 +21,7 @@ enum EditorLineNumberGutterFragments {
                 line = EditorLineNumberGutterLayout.Line(frame: frame, baseline: frame.minY + baselinePosition + shift)
                 return false
             }
-            return (line.map { [EditorLineNumberGutterLayout.Fragment(location: 0, firstLine: $0, bodyFrame: $0.frame)] } ?? [], 0)
+            return (line.map { [.init(location: 0, firstLine: $0, bodyFrame: $0.frame)] } ?? [], 0)
         }
         guard let viewportRange = layoutManager.textViewportLayoutController.viewportRange else { return ([], 0) }
         var fragments: [EditorLineNumberGutterLayout.Fragment] = []
@@ -115,7 +36,11 @@ enum EditorLineNumberGutterFragments {
             guard frame.maxY >= minY, fragment.state == .layoutAvailable else { return true }
             let location = contentManager.offset(from: documentRange.location, to: fragment.rangeInElement.location)
             guard location != NSNotFound else { return true }
-            fragments.append(self.fragment(fragment, at: location, defaultParagraphStyle: textView.defaultParagraphStyle))
+            fragments.append(self.fragment(
+                fragment,
+                at: location,
+                defaultParagraphStyle: textView.defaultParagraphStyle
+            ))
             return true
         }
         return (fragments, visited)
@@ -130,10 +55,15 @@ enum EditorLineNumberGutterFragments {
         for lineFragment in fragment.textLineFragments {
             let bounds = lineFragment.typographicBounds
             let ownStyle = lineFragment.characterRange.length > 0
-                ? lineFragment.attributedString.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+                ? lineFragment.attributedString.attribute(
+                    .paragraphStyle,
+                    at: 0,
+                    effectiveRange: nil
+                ) as? NSParagraphStyle
                 : nil
             let shift = paintedBaselineShift(
-                lineHeight: bounds.height, paragraphStyle: ownStyle ?? defaultParagraphStyle
+                lineHeight: bounds.height,
+                paragraphStyle: ownStyle ?? defaultParagraphStyle
             )
             let line = EditorLineNumberGutterLayout.Line(
                 frame: bounds.offsetBy(dx: origin.x, dy: origin.y),
@@ -224,11 +154,21 @@ final class EditorLineNumberGutterView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
-    override var isFlipped: Bool { true }
-    override var isOpaque: Bool { false }
-    override func isAccessibilityElement() -> Bool { false }
+    override var isFlipped: Bool {
+        true
+    }
+
+    override var isOpaque: Bool {
+        false
+    }
+
+    override func isAccessibilityElement() -> Bool {
+        false
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -259,7 +199,9 @@ final class EditorLineNumberGutterView: NSView {
         textView = nil
     }
 
-    func textViewDidLayoutViewport() { needsDisplay = true }
+    func textViewDidLayoutViewport() {
+        needsDisplay = true
+    }
 
     nonisolated static func thickness(digits: Int, digitWidth: CGFloat) -> CGFloat {
         ceil(leadingInset + CGFloat(digits) * digitWidth + trailingInset)
@@ -292,36 +234,47 @@ final class EditorLineNumberGutterView: NSView {
         lastDrawnLabels = labels
 
         if textView.highlightSelectedLine, selection.length == 0 {
-            textView.selectedLineHighlightColor.setFill()
-            for label in labels where label.isCurrent {
-                let minY = convert(NSPoint(x: 0, y: label.frame.minY), from: textView).y
-                let maxY = convert(NSPoint(x: 0, y: label.frame.maxY), from: textView).y
-                backingAlignedRect(
-                    NSRect(x: bounds.minX, y: min(minY, maxY), width: bounds.width, height: abs(maxY - minY)),
-                    options: .alignAllEdgesNearest
-                ).fill()
-            }
+            drawCurrentLineBands(for: labels, in: textView)
         }
-
         if let context = NSGraphicsContext.current?.cgContext {
-            let appearance = effectiveAppearance.name
-            if appearance != typesetAppearance || typesetNumbers.count > Self.typesetNumberLimit {
-                typesetNumbers.removeAll()
-                typesetAppearance = appearance
-            }
-            context.saveGState()
-            context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-            for label in labels {
-                let entry = typesetNumber(label.number, isCurrent: label.isCurrent)
-                let baseline = convert(NSPoint(x: 0, y: label.baseline), from: textView).y
-                context.textPosition = CGPoint(x: bounds.maxX - Self.trailingInset - entry.width, y: baseline)
-                CTLineDraw(entry.line, context)
-            }
-            context.restoreGState()
+            drawNumbers(labels, in: textView, context: context)
         }
-
         NSColor.separatorColor.withAlphaComponent(0.1).setFill()
         NSRect(x: bounds.maxX - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+    }
+
+    private func drawCurrentLineBands(
+        for labels: [EditorLineNumberGutterLayout.Label],
+        in textView: MarkdownSTTextView
+    ) {
+        textView.selectedLineHighlightColor.setFill()
+        for label in labels where label.isCurrent {
+            let minY = convert(NSPoint(x: 0, y: label.frame.minY), from: textView).y
+            let maxY = convert(NSPoint(x: 0, y: label.frame.maxY), from: textView).y
+            backingAlignedRect(
+                NSRect(x: bounds.minX, y: min(minY, maxY), width: bounds.width, height: abs(maxY - minY)),
+                options: .alignAllEdgesNearest
+            ).fill()
+        }
+    }
+
+    private func drawNumbers(
+        _ labels: [EditorLineNumberGutterLayout.Label], in textView: MarkdownSTTextView, context: CGContext
+    ) {
+        let appearance = effectiveAppearance.name
+        if appearance != typesetAppearance || typesetNumbers.count > Self.typesetNumberLimit {
+            typesetNumbers.removeAll()
+            typesetAppearance = appearance
+        }
+        context.saveGState()
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        for label in labels {
+            let entry = typesetNumber(label.number, isCurrent: label.isCurrent)
+            let baseline = convert(NSPoint(x: 0, y: label.baseline), from: textView).y
+            context.textPosition = CGPoint(x: bounds.maxX - Self.trailingInset - entry.width, y: baseline)
+            CTLineDraw(entry.line, context)
+        }
+        context.restoreGState()
     }
 
     private func typesetNumber(_ number: Int, isCurrent: Bool) -> (line: CTLine, width: CGFloat) {

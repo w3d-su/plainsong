@@ -15,7 +15,9 @@ public final class EditorScrollProxy: ObservableObject {
 
     public init() {}
 
-    public func scrollToLine(_ line: Int) { attachment?.scrollToLine(line) }
+    public func scrollToLine(_ line: Int) {
+        attachment?.scrollToLine(line)
+    }
 
     func emitVisibleLine(containingUTF16Offset offset: Int, in textView: STTextView) {
         guard attachment?.isAttached(to: textView) == true else { return }
@@ -45,7 +47,9 @@ public final class EditorScrollProxy: ObservableObject {
         attachment = nil
     }
 
-    var lineIndexRebuildCount: Int { attachment?.lineIndexRebuildCount ?? 0 }
+    var lineIndexRebuildCount: Int {
+        attachment?.lineIndexRebuildCount ?? 0
+    }
 }
 
 @MainActor
@@ -56,7 +60,9 @@ private final class EditorScrollAttachment {
     private let lineIndexCache: EditorLineIndexCache
     private var lastEmittedLine: Int?
 
-    var lineIndexRebuildCount: Int { lineIndexCache.rebuildCount }
+    var lineIndexRebuildCount: Int {
+        lineIndexCache.rebuildCount
+    }
 
     init(textView: STTextView, proxy: EditorScrollProxy, observesBounds: Bool) {
         self.textView = textView
@@ -66,7 +72,9 @@ private final class EditorScrollAttachment {
         emitVisibleLineIfNeeded()
     }
 
-    func isAttached(to candidate: STTextView) -> Bool { textView === candidate }
+    func isAttached(to candidate: STTextView) -> Bool {
+        textView === candidate
+    }
 
     func setObservesBounds(_ observes: Bool) {
         if !observes {
@@ -76,7 +84,9 @@ private final class EditorScrollAttachment {
         }
     }
 
-    func detach() { boundsObserver = nil }
+    func detach() {
+        boundsObserver = nil
+    }
 
     func scrollToLine(_ line: Int) {
         guard let textView else { return }

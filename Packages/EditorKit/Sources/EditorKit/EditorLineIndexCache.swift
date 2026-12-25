@@ -98,3 +98,82 @@ final class EditorLineIndexCache {
         }
     }
 }
+
+enum EditorLineNumberGutterDigits {
+    static let minimum = 3
+
+    static func required(forLineCount lineCount: Int) -> Int {
+        max(minimum, String(max(lineCount, 1)).count)
+    }
+
+    static func next(forLineCount lineCount: Int, current: Int?) -> Int {
+        let required = required(forLineCount: lineCount)
+        guard let current, required < current else { return required }
+        return lineCount < shrinkThreshold(below: current) ? required : current
+    }
+
+    static func shrinkThreshold(below digits: Int) -> Int {
+        (0 ..< max(digits - 1, 0)).reduce(1) { acc, _ in acc * 10 } * 9 / 10
+    }
+}
+
+/// Pure line-number gutter layout mapping visible fragments to numbered labels.
+enum EditorLineNumberGutterLayout {
+    struct Line: Equatable {
+        var frame: CGRect
+        var baseline: CGFloat
+    }
+
+    struct Fragment: Equatable {
+        var location: Int
+        var firstLine: Line?
+        var bodyFrame: CGRect?
+        var extraLine: Line?
+    }
+
+    struct Label: Equatable {
+        var number: Int
+        var baseline: CGFloat
+        var frame: CGRect
+        var isCurrent: Bool
+    }
+
+    static func labels(
+        for fragments: [Fragment], lineIndex: EditorScrollLineIndex, selection: NSRange?
+    ) -> [Label] {
+        let current = currentLineRange(for: selection, in: lineIndex)
+        var labels: [Label] = []
+        labels.reserveCapacity(fragments.count)
+        for fragment in fragments {
+            if let first = fragment.firstLine, let number = lineNumber(startingAt: fragment.location, in: lineIndex) {
+                labels.append(Label(
+                    number: number, baseline: first.baseline,
+                    frame: fragment.bodyFrame ?? first.frame, isCurrent: current?.contains(number) == true
+                ))
+            }
+            if let extra = fragment.extraLine,
+               let number = lineNumber(startingAt: lineIndex.textUTF16Count, in: lineIndex)
+            {
+                labels.append(Label(
+                    number: number, baseline: extra.baseline,
+                    frame: extra.frame, isCurrent: current?.contains(number) == true
+                ))
+            }
+        }
+        return labels
+    }
+
+    static func lineNumber(startingAt offset: Int, in lineIndex: EditorScrollLineIndex) -> Int? {
+        guard offset >= 0, offset <= lineIndex.textUTF16Count else { return nil }
+        let line = lineIndex.oneBasedLine(containingUTF16Offset: offset)
+        return lineIndex.utf16Offset(forOneBasedLine: line) == offset ? line : nil
+    }
+
+    static func currentLineRange(for selection: NSRange?, in lineIndex: EditorScrollLineIndex) -> ClosedRange<Int>? {
+        guard let selection, selection.location != NSNotFound, selection.location >= 0 else { return nil }
+        let first = lineIndex.oneBasedLine(containingUTF16Offset: selection.location)
+        let last = selection.length > 0
+            ? lineIndex.oneBasedLine(containingUTF16Offset: NSMaxRange(selection) - 1) : first
+        return first ... max(first, last)
+    }
+}

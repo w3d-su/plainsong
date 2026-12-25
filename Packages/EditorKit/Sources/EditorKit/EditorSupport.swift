@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import MarkdownCore
 import os
+import SwiftUI
 @_exported import SyntaxKit
 
 /// Stable accessibility identifiers exported by EditorKit for app-level focus routing and UI
@@ -121,5 +122,106 @@ struct HighlightedText: Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.revision == rhs.revision
+    }
+}
+
+@MainActor
+struct EditorDocumentTransitionCandidate {
+    let generation: UInt64
+    let sourceText: String
+    let sourceSnapshot: EditorDocumentSourceSnapshot?
+    let requestedSelection: NSRange?
+    let navigationCommand: EditorNavigationCommand?
+    let text: Binding<String>
+    let selection: Binding<NSRange?>
+    let documentIdentity: EditorDocumentIdentity?
+    let documentBinding: EditorDocumentBindingRegistration?
+
+    func recordFullSourceComparison(_ kind: EditorDocumentSourceFullComparisonKind) {
+        documentBinding?.sourceContract?.recordFullSourceComparison(kind)
+    }
+
+    func refreshingSourceSnapshotForRetry() -> Self {
+        let currentSnapshot = documentBinding?.sourceContract?.snapshot()
+        let refreshedSelection: NSRange? = if case .navigate? = navigationCommand {
+            requestedSelection
+        } else {
+            selection.wrappedValue
+        }
+        return Self(
+            generation: generation,
+            sourceText: currentSnapshot?.source ?? text.wrappedValue,
+            sourceSnapshot: currentSnapshot,
+            requestedSelection: refreshedSelection,
+            navigationCommand: navigationCommand,
+            text: text,
+            selection: selection,
+            documentIdentity: documentIdentity,
+            documentBinding: documentBinding
+        )
+    }
+}
+
+struct EditorDocumentInstallation: Equatable {
+    let generation: UInt64
+}
+
+@MainActor
+struct EditorDocumentBindingRegistration {
+    let id: EditorDocumentBindingID
+    let lifecycle: (EditorDocumentBindingLifecycleEvent) -> Void
+    let sourceContract: EditorDocumentSourceContract?
+
+    init?(
+        id: EditorDocumentBindingID?,
+        lifecycle: ((EditorDocumentBindingLifecycleEvent) -> Void)?,
+        sourceContract: EditorDocumentSourceContract?
+    ) {
+        if let sourceContract {
+            self.id = sourceContract.bindingID
+            self.lifecycle = sourceContract.lifecycle
+        } else if let id, let lifecycle {
+            self.id = id
+            self.lifecycle = lifecycle
+        } else {
+            return nil
+        }
+        self.sourceContract = sourceContract
+    }
+}
+
+@MainActor
+struct EditorDocumentBindingTransition {
+    let revoked: EditorDocumentBindingRegistration?
+    let installed: EditorDocumentBindingRegistration?
+
+    func notify(installationID: EditorDocumentBindingInstallationID) {
+        if let installed {
+            installed.lifecycle(.installed(EditorDocumentBindingInstallation(
+                bindingID: installed.id, installationID: installationID
+            )))
+        }
+        if let revoked {
+            let pair = EditorDocumentBindingInstallation(bindingID: revoked.id, installationID: installationID)
+            if let contract = revoked.sourceContract { _ = contract.writer(.release(pair)) }
+            revoked.lifecycle(.revoked(pair))
+        }
+    }
+
+    func updateSourceSynchronizers(
+        installationID: EditorDocumentBindingInstallationID,
+        synchronizer: @escaping EditorDocumentSourceSynchronizer
+    ) {
+        if let revoked, let contract = revoked.sourceContract {
+            contract.unregisterSourceSynchronizer(
+                EditorDocumentBindingInstallation(bindingID: revoked.id, installationID: installationID)
+            )
+        }
+        if let installed, let contract = installed.sourceContract {
+            contract.registerSourceSynchronizer(
+                EditorDocumentBindingInstallation(bindingID: installed.id, installationID: installationID),
+                synchronizer
+            )
+        }
     }
 }

@@ -9,7 +9,9 @@ import STTextView
 /// Opaque identity for the document currently rendered by an editor instance.
 public struct EditorDocumentIdentity: RawRepresentable, Hashable, Sendable {
     public let rawValue: String
-    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
 }
 
 /// A monotonic request to select an exact raw UTF-16 range in one document.

@@ -14,18 +14,18 @@ final class WYSIWYGImagePresentationController {
         let documentIdentity: EditorDocumentIdentity?
     }
 
-    private struct LoadKey: Hashable {
+    fileprivate struct LoadKey: Hashable {
         let source: String
         let maximumPixelSize: Int
     }
 
-    private struct RegionKey: Hashable {
+    fileprivate struct RegionKey: Hashable {
         let location: Int
         let length: Int
         let source: String
     }
 
-    private struct Region {
+    fileprivate struct Region {
         let key: RegionKey
         let sourceRange: NSRange
         let paragraphRange: NSRange
@@ -47,7 +47,9 @@ final class WYSIWYGImagePresentationController {
     }
 
     static let retainedOutcomeLimit = 64
-    var retainedOutcomeCount: Int { outcomes.count }
+    var retainedOutcomeCount: Int {
+        outcomes.count
+    }
 
     private var configuration: EditorImageThumbnailConfiguration?
     private var context: Context?
@@ -157,7 +159,12 @@ final class WYSIWYGImagePresentationController {
         let oldMarkers = Array(appliedMarkers.values)
         appliedMarkers.removeAll()
         activePlan = nil
-        textView.applyWYSIWYGImagePresentationMarkers([], replacing: oldMarkers, generation: generation, forceReapply: false)
+        textView.applyWYSIWYGImagePresentationMarkers(
+            [],
+            replacing: oldMarkers,
+            generation: generation,
+            forceReapply: false
+        )
     }
 
     private func teardown(in textView: MarkdownSTTextView, removeAllMarkers: Bool) {
@@ -171,8 +178,10 @@ final class WYSIWYGImagePresentationController {
         if removeAllMarkers { textView.removeAllWYSIWYGImagePresentationMarkers() }
         textView.setWYSIWYGImagePresentationGeneration(nil, invalidating: [])
     }
+}
 
-    private func makeRegions(from imageRegions: [MarkdownInlineImageRegion], source: String) -> [Region] {
+private extension WYSIWYGImagePresentationController {
+    func makeRegions(from imageRegions: [MarkdownInlineImageRegion], source: String) -> [Region] {
         let storage = source as NSString
         var seen: Set<RegionKey> = []
         let maxPixels = configuration?.maximumPixelSize ?? EditorImageThumbnailConfiguration.defaultMaximumPixelSize
@@ -183,7 +192,11 @@ final class WYSIWYGImagePresentationController {
                   NSMaxRange(region.sourcePathRange) <= storage.length
             else { return nil }
             let imageSource = storage.substring(with: region.sourcePathRange)
-            let key = RegionKey(location: region.sourceRange.location, length: region.sourceRange.length, source: imageSource)
+            let key = RegionKey(
+                location: region.sourceRange.location,
+                length: region.sourceRange.length,
+                source: imageSource
+            )
             guard seen.insert(key).inserted else { return nil }
             return Region(
                 key: key,
@@ -231,7 +244,9 @@ final class WYSIWYGImagePresentationController {
             Array(nextMarkers.values), replacing: previousMarkers,
             generation: generation, forceReapply: forceReapply
         )
-        for key in keysNeedingLoad { scheduleLoad(for: key, in: textView) }
+        for key in keysNeedingLoad {
+            scheduleLoad(for: key, in: textView)
+        }
     }
 
     private func scheduleLoad(for key: LoadKey, in textView: MarkdownSTTextView) {
@@ -274,7 +289,9 @@ final class WYSIWYGImagePresentationController {
     }
 
     private func cancelAllRequests() {
-        for request in inFlight.values { request.task.cancel() }
+        for request in inFlight.values {
+            request.task.cancel()
+        }
         inFlight.removeAll()
     }
 
@@ -289,7 +306,8 @@ final class WYSIWYGImagePresentationController {
         guard let textView else { return }
         let knownKeys = Set(outcomes.keys).union(inFlight.keys)
         var affected = Set(knownKeys.compactMap { key -> LoadKey? in
-            if case let .ready(thumb)? = outcomes[key], paths.contains(thumb.resolvedWorkspaceRelativePath) { return key }
+            if case let .ready(thumb)? = outcomes[key],
+               paths.contains(thumb.resolvedWorkspaceRelativePath) { return key }
             return expectedWorkspaceRelativePath(for: key.source).flatMap { paths.contains($0) ? key : nil }
         })
         if let activePlan {

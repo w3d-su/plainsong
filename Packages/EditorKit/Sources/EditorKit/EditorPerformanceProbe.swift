@@ -90,7 +90,10 @@ enum EditorPerformanceProbe {
             fontSize: MarkdownSyntaxHighlighter.defaultFont.pointSize,
             developmentPresentation: developmentPresentation, selection: selectedRange
         )
-        let didApply = MarkdownTextView.applyHighlightedText(HighlightedText(revision: 1, result: highlighted), to: textView)
+        let didApply = MarkdownTextView.applyHighlightedText(
+            HighlightedText(revision: 1, result: highlighted),
+            to: textView
+        )
         scrollView.displayIfNeeded()
 
         return VisibleRangeHighlightUpdateResult(

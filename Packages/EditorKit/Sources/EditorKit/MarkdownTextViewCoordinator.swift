@@ -45,9 +45,17 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     weak var findHighlightStorage: NSTextStorage?
     var findHighlightEditObserver: NotificationToken?
 
-    var currentDocumentIdentity: EditorDocumentIdentity? { installedDocument.identity }
-    var currentInstalledSourceSnapshot: EditorDocumentSourceSnapshot? { installedDocument.installedSourceSnapshot }
-    var preparedDocumentTransitionGeneration: UInt64? { installedDocument.preparedCandidateGeneration }
+    var currentDocumentIdentity: EditorDocumentIdentity? {
+        installedDocument.identity
+    }
+
+    var currentInstalledSourceSnapshot: EditorDocumentSourceSnapshot? {
+        installedDocument.installedSourceSnapshot
+    }
+
+    var preparedDocumentTransitionGeneration: UInt64? {
+        installedDocument.preparedCandidateGeneration
+    }
 
     var navigationState = EditorNavigationStateMachine()
     var navigationRetryTask: Task<Void, Never>?
@@ -212,13 +220,13 @@ extension MarkdownTextViewCoordinator {
         )
 
         guard MarkdownEditorView.shouldApplyScheduledHighlight(
-            revision: revision,
-            currentRevision: highlightRevision,
-            taskIsCancelled: Task.isCancelled
-        ),
-            canApplyHighlightRevision(revision),
-            !isUserEditing,
-            !textView.hasMarkedText()
+                  revision: revision,
+                  currentRevision: highlightRevision,
+                  taskIsCancelled: Task.isCancelled
+              ),
+              canApplyHighlightRevision(revision),
+              !isUserEditing,
+              !textView.hasMarkedText()
         else { return }
 
         highlightViewport.didComplete(range: highlighted.range)
@@ -250,10 +258,10 @@ extension MarkdownTextViewCoordinator {
         else { return }
         appliedFindMatchHighlightSpan = EditorFindMatchHighlight.apply(
             request,
-            previousRequest: request,
+            previous: .init(
+                request: request, decoratedSpan: appliedFindMatchHighlightSpan, materialisation: applied
+            ),
             visibleRange: visibleRange,
-            previouslyDecorated: appliedFindMatchHighlightSpan,
-            previousMaterialisation: applied,
             to: textStorage
         )
         appliedFindMatchHighlightMaterialisation = EditorFindMatchHighlight.materialisationRange(
