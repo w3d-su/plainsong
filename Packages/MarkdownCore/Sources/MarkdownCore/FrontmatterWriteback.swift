@@ -39,7 +39,9 @@ extension Frontmatter {
                     try validateMappingKeys(in: value)
                 }
             case let .sequence(sequence):
-                for item in sequence { try validateMappingKeys(in: item) }
+                for item in sequence {
+                    try validateMappingKeys(in: item)
+                }
             case .scalar, .alias: break
             }
         }
@@ -56,7 +58,9 @@ extension Frontmatter {
         let key: String
         let keyToken: String
         let inlineValue: String
-        var hasQuotedInlineValue: Bool { inlineValue.hasPrefix("\"") || inlineValue.hasPrefix("'") }
+        var hasQuotedInlineValue: Bool {
+            inlineValue.hasPrefix("\"") || inlineValue.hasPrefix("'")
+        }
     }
 
     static func topLevelEntries(in parsed: ParsedMapping, lines: [String]) -> [TopLevelEntry] {
@@ -104,7 +108,11 @@ extension Frontmatter {
             var replacementLines = try formattedLines(
                 keyToken: entry.span.keyToken, value: value, quotesDate: entry.span.hasQuotedInlineValue
             )
-            try preserveComments(in: lines[entry.startLine ..< endIndex], rawYAML: rawYAML, replacement: &replacementLines)
+            try preserveComments(
+                in: lines[entry.startLine ..< endIndex],
+                rawYAML: rawYAML,
+                replacement: &replacementLines
+            )
             let range = sourceLines[entry.startLine].startIndex ..< sourceLines[endIndex - 1].endIndex
             return rawYAML.replacingCharacters(in: range, with: replacementLines.joined(separator: lineEnding))
         }
@@ -124,7 +132,8 @@ extension Frontmatter {
         case let .string(expected): (written as? String) == expected
         case let .bool(expected): (written as? Bool) == expected
         case let .stringList(expected):
-            (written as? [Any]).map { $0.compactMap { $0 as? String } == expected && $0.count == expected.count } ?? false
+            (written as? [Any])
+                .map { $0.compactMap { $0 as? String } == expected && $0.count == expected.count } ?? false
         case let .date(expected): updated.root?[key]?.scalar?.string == expected && !(written is NSNull)
         case .raw: true
         }
@@ -134,12 +143,16 @@ extension Frontmatter {
         switch value {
         case let .bool(flag): ["\(keyToken): \(flag ? "true" : "false")"]
         case let .date(text):
-            if !quotesDate, isPlainScalarRoundTrip(text) { ["\(keyToken): \(text)"] }
-            else { try ["\(keyToken): \(formattedScalar(text))"] }
+            if !quotesDate, isPlainScalarRoundTrip(text) {
+                ["\(keyToken): \(text)"]
+            } else {
+                try ["\(keyToken): \(formattedScalar(text))"]
+            }
         case let .string(text): try ["\(keyToken): \(formattedScalar(text))"]
         case let .raw(text): ["\(keyToken): \(text)"]
         case let .stringList(values):
-            values.isEmpty ? ["\(keyToken): []"] : try ["\(keyToken):"] + values.map { try "  - \(formattedScalar($0))" }
+            values.isEmpty ? ["\(keyToken): []"] : try ["\(keyToken):"] + values
+                .map { try "  - \(formattedScalar($0))" }
         }
     }
 
@@ -183,7 +196,9 @@ extension Frontmatter {
         if first == "\"" || first == "'" {
             guard let close = closingQuoteIndex(in: line, quote: first) else { return nil }
             var index = line.index(after: close)
-            while index < line.endIndex, line[index] == " " || line[index] == "\t" { index = line.index(after: index) }
+            while index < line.endIndex, line[index] == " " || line[index] == "\t" {
+                index = line.index(after: index)
+            }
             guard index < line.endIndex, line[index] == ":", isMappingIndicator(at: index, in: line) else { return nil }
             colonIndex = index
             keyToken = String(line[...close])
@@ -219,9 +234,9 @@ extension Frontmatter {
         if let mapping = loaded as? [String: Any] { return mapping }
         if let mapping = loaded as? [AnyHashable: Any] {
             var out: [String: Any] = [:]
-            for (k, v) in mapping {
-                guard let s = k as? String else { throw ParseError.notMapping }
-                out[s] = v
+            for (rawKey, rawVal) in mapping {
+                guard let keyString = rawKey as? String else { throw ParseError.notMapping }
+                out[keyString] = rawVal
             }
             return out
         }

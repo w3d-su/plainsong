@@ -53,8 +53,13 @@ public struct WYSIWYGTableRegion: Equatable, Sendable {
         Self(sourceRange: sourceRange, rows: [], alignments: [], rawReason: reason)
     }
 
-    public var isEligible: Bool { rawReason == nil }
-    public var columnCount: Int { alignments.count }
+    public var isEligible: Bool {
+        rawReason == nil
+    }
+
+    public var columnCount: Int {
+        alignments.count
+    }
 
     public func structuralRanges(ofRow index: Int) -> [NSRange] {
         let row = rows[index]
@@ -138,7 +143,8 @@ public extension MarkdownSyntaxParser {
         return WYSIWYGTableParseRange(
             range: context,
             leadingCut: leadingCut == context.location ? leadingCut : nil,
-            trailingCut: trailingCut.flatMap { lines.nextLineStart(afterContentsEnd: $0) == NSMaxRange(context) ? $0 : nil }
+            trailingCut: trailingCut
+                .flatMap { lines.nextLineStart(afterContentsEnd: $0) == NSMaxRange(context) ? $0 : nil }
         )
     }
 }
@@ -155,7 +161,8 @@ extension MarkdownSyntaxParser {
                 base: fragmentBase ?? parseRange.range.location, isNested: isNested
             ))
             return
-        case "paragraph", "inline", "fenced_code_block", "indented_code_block", "minus_metadata", "plus_metadata", "html_block":
+        case "paragraph", "inline", "fenced_code_block", "indented_code_block", "minus_metadata", "plus_metadata",
+             "html_block":
             return
         default: break
         }
@@ -180,7 +187,8 @@ extension MarkdownSyntaxParser {
         var lastContentsEnd = 0
         for idx in 0 ..< table.childCount {
             guard let row = table.child(at: idx),
-                  row.nodeType == "pipe_table_header" || row.nodeType == "pipe_table_delimiter_row" || row.nodeType == "pipe_table_row"
+                  let rowType = row.nodeType,
+                  rowType == "pipe_table_header" || rowType == "pipe_table_delimiter_row" || rowType == "pipe_table_row"
             else { continue }
             let lineStart = lines.lineStart(containing: nsRange(for: row).location)
             let contentsEnd = lines.contentsEnd(ofLineStartingAt: lineStart)
@@ -196,7 +204,9 @@ extension MarkdownSyntaxParser {
         let localStart = firstLineStart ?? nsRange(for: table).location
         let sourceRange = NSRange(location: base + localStart, length: max(0, lastContentsEnd - localStart))
         let placement: WYSIWYGTableRegion.Placement = isNested ? .nested
-            : (sourceRange.location == parseRange.leadingCut || NSMaxRange(sourceRange) == parseRange.trailingCut ? .truncated : .complete)
+            :
+            (sourceRange.location == parseRange.leadingCut || NSMaxRange(sourceRange) == parseRange
+                .trailingCut ? .truncated : .complete)
         return WYSIWYGTableRegion.make(
             sourceRange: sourceRange,
             sourceText: fragment.substring(with: NSRange(location: localStart, length: sourceRange.length)),
@@ -213,8 +223,8 @@ struct MarkdownTableLineScanner {
         var idx = min(max(offset, 0), text.length)
         if idx > 0, idx < text.length, text.character(at: idx) == 10, text.character(at: idx - 1) == 13 { idx -= 1 }
         while idx > 0 {
-            let u = text.character(at: idx - 1)
-            if u == 10 || u == 13 { break }
+            let unit = text.character(at: idx - 1)
+            if unit == 10 || unit == 13 { break }
             idx -= 1
         }
         return idx
@@ -223,8 +233,8 @@ struct MarkdownTableLineScanner {
     func contentsEnd(ofLineStartingAt start: Int) -> Int {
         var idx = start
         while idx < text.length {
-            let u = text.character(at: idx)
-            if u == 10 || u == 13 { break }
+            let unit = text.character(at: idx)
+            if unit == 10 || unit == 13 { break }
             idx += 1
         }
         return idx
@@ -232,7 +242,8 @@ struct MarkdownTableLineScanner {
 
     func nextLineStart(afterContentsEnd end: Int) -> Int {
         guard end < text.length else { return end }
-        return (text.character(at: end) == 13 && end + 1 < text.length && text.character(at: end + 1) == 10) ? end + 2 : end + 1
+        return (text.character(at: end) == 13 && end + 1 < text.length && text.character(at: end + 1) == 10) ? end + 2 :
+            end + 1
     }
 
     func previousLineStart(before start: Int) -> Int? {
@@ -273,7 +284,7 @@ struct MarkdownTableLineScanner {
     }
 
     private func isBlank(_ start: Int, _ end: Int) -> Bool {
-        (start ..< end).allSatisfy { let u = text.character(at: $0); return u == 32 || u == 9 }
+        (start ..< end).allSatisfy { let unit = text.character(at: $0); return unit == 32 || unit == 9 }
     }
 
     private func isDelimiterShaped(_ start: Int, _ end: Int) -> Bool {
@@ -293,18 +304,26 @@ struct MarkdownTableLineScanner {
     private func startsBlockInterrupter(_ start: Int, _ end: Int, includeFences: Bool) -> Bool {
         var idx = start
         var spaces = 0
-        while idx < end, text.character(at: idx) == 32, spaces < 4 { idx += 1; spaces += 1 }
+        while idx < end, text.character(at: idx) == 32, spaces < 4 {
+            idx += 1; spaces += 1
+        }
         guard spaces <= 3, idx < end else { return false }
         let first = text.character(at: idx)
         if first == 0x3E { return true }
         if first == 0x23 {
             var hashes = 0
-            while idx + hashes < end, text.character(at: idx + hashes) == 0x23 { hashes += 1 }
-            return (1 ... 6).contains(hashes) && (idx + hashes == end || text.character(at: idx + hashes) == 32 || text.character(at: idx + hashes) == 9)
+            while idx + hashes < end, text.character(at: idx + hashes) == 0x23 {
+                hashes += 1
+            }
+            return (1 ... 6)
+                .contains(hashes) &&
+                (idx + hashes == end || text.character(at: idx + hashes) == 32 || text.character(at: idx + hashes) == 9)
         }
         if includeFences, first == 0x60 || first == 0x7E {
             var run = 0
-            while idx + run < end, text.character(at: idx + run) == first { run += 1 }
+            while idx + run < end, text.character(at: idx + run) == first {
+                run += 1
+            }
             return run >= 3
         }
         return false

@@ -1,5 +1,5 @@
-import Foundation
 internal import SourceTextBuffers
+import Foundation
 
 /// Literal source-text equality without Unicode normalization.
 public enum ExactSourceText {
@@ -97,7 +97,8 @@ public enum ExactSourceText {
                 bytes.append(contentsOf: UnsafeBufferPointer(start: encoded.baseAddress!, count: written))
                 offset += count
             }
-            result.append(String(decoding: bytes, as: UTF8.self))
+            guard let tail = String(bytes: bytes, encoding: .utf8) else { return false }
+            result.append(tail)
             return true
         }
     }

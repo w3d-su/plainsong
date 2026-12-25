@@ -25,11 +25,15 @@ struct MarkdownParagraph: Equatable {
     let lines: [MarkdownParagraphLine]
     let containers: [MarkdownBlockContainer]
 
-    var continuationPrefix: String { containers.map(\.continuationPrefix).joined() }
+    var continuationPrefix: String {
+        containers.map(\.continuationPrefix).joined()
+    }
 
     var blankLinePrefix: String {
         var prefix = continuationPrefix
-        while prefix.last == " " { prefix.removeLast() }
+        while prefix.last == " " {
+            prefix.removeLast()
+        }
         return prefix
     }
 }
@@ -71,7 +75,9 @@ struct MarkdownParagraphScanner {
         self.followsMDXAcrossLines = followsMDXAcrossLines
     }
 
-    var isInContainer: Bool { !stack.isEmpty }
+    var isInContainer: Bool {
+        !stack.isEmpty
+    }
 
     func makeCursor(from start: Int, to end: Int) -> MarkdownLineCursor {
         MarkdownLineCursor(units: units, start: start, end: end, allowsIndentedCode: fileKind != .mdx)
@@ -130,7 +136,11 @@ struct MarkdownParagraphScanner {
         while matched < stack.count {
             let continued = switch stack[matched].container {
             case .blockQuote: Self.continueBlockQuote(&cursor)
-            case let .listItem(indent): Self.continueListItem(&cursor, contentIndent: indent, hasContent: stack[matched].hasContent)
+            case let .listItem(indent): Self.continueListItem(
+                    &cursor,
+                    contentIndent: indent,
+                    hasContent: stack[matched].hasContent
+                )
             }
             guard continued else { break }
             matched += 1
@@ -139,14 +149,17 @@ struct MarkdownParagraphScanner {
     }
 
     private static func continueBlockQuote(_ cursor: inout MarkdownLineCursor) -> Bool {
-        guard !cursor.isIndented, cursor.unit(at: cursor.nextNonspace.offset) == MarkdownUnit.greaterThan else { return false }
+        guard !cursor.isIndented,
+              cursor.unit(at: cursor.nextNonspace.offset) == MarkdownUnit.greaterThan else { return false }
         cursor.advanceToNextNonspace()
         cursor.advance(characters: 1)
         if MarkdownUnit.isSpaceOrTab(cursor.current) { cursor.advance(columns: 1) }
         return true
     }
 
-    private static func continueListItem(_ cursor: inout MarkdownLineCursor, contentIndent: Int, hasContent: Bool) -> Bool {
+    private static func continueListItem(_ cursor: inout MarkdownLineCursor, contentIndent: Int,
+                                         hasContent: Bool) -> Bool
+    {
         if cursor.isBlank {
             guard hasContent else { return false }
             cursor.advanceToNextNonspace()
@@ -168,20 +181,41 @@ struct MarkdownParagraphScanner {
             leaf = .none
             return false
         case let .html(end):
-            if end.isEnded(byLineIn: units, from: cursor.offset, to: cursor.end, isBlank: cursor.isBlank) { leaf = .none }
+            if end.isEnded(byLineIn: units, from: cursor.offset, to: cursor.end, isBlank: cursor.isBlank) {
+                leaf = .none
+            }
             return true
-        case var .mdx(balance):
-            if balance.isBalanced, balance.mode == .markup { leaf = .none; return false }
-            if balance.isBalanced, cursor.isBlank { leaf = .none }
-            else { balance.consumeLine(units, from: cursor.offset, to: cursor.end); leaf = .mdx(balance) }
-            return true
+        case let .mdx(balance):
+            return continueMDXLeaf(balance, at: cursor)
         case .table:
-            if cursor.isBlank { leaf = .none; return true }
-            guard startsBlock(at: cursor) else { return true }
-            isTrusted = false
+            return continueTableLeaf(at: cursor)
+        }
+    }
+
+    private mutating func continueMDXLeaf(_ existing: MarkdownMDXBalance, at cursor: MarkdownLineCursor) -> Bool {
+        var balance = existing
+        if balance.isBalanced, balance.mode == .markup {
             leaf = .none
             return false
         }
+        if balance.isBalanced, cursor.isBlank {
+            leaf = .none
+        } else {
+            balance.consumeLine(units, from: cursor.offset, to: cursor.end)
+            leaf = .mdx(balance)
+        }
+        return true
+    }
+
+    private mutating func continueTableLeaf(at cursor: MarkdownLineCursor) -> Bool {
+        if cursor.isBlank {
+            leaf = .none
+            return true
+        }
+        guard startsBlock(at: cursor) else { return true }
+        isTrusted = false
+        leaf = .none
+        return false
     }
 
     private mutating func startsBlock(at cursor: MarkdownLineCursor) -> Bool {
@@ -214,7 +248,9 @@ struct MarkdownParagraphScanner {
         return headerCells == cells ? true : nil
     }
 
-    private mutating func openContainers(_ cursor: inout MarkdownLineCursor, depth: inout Int, paragraphIsOpen: Bool) -> Bool {
+    private mutating func openContainers(_ cursor: inout MarkdownLineCursor, depth: inout Int,
+                                         paragraphIsOpen: Bool) -> Bool
+    {
         var opened = false
         while !cursor.isIndented, let unit = cursor.unit(at: cursor.nextNonspace.offset) {
             if unit == MarkdownUnit.greaterThan {
@@ -237,34 +273,46 @@ struct MarkdownParagraphScanner {
         stack.append(OpenContainer(container: container, hasContent: false))
         depth = stack.count
     }
+}
 
-    private mutating func continueParagraph(at cursor: MarkdownLineCursor, line: SourceLine, isLazy: Bool) -> Bool {
+private extension MarkdownParagraphScanner {
+    mutating func continueParagraph(at cursor: MarkdownLineCursor, line: SourceLine, isLazy: Bool) -> Bool {
         guard !cursor.isBlank else { return false }
         if !cursor.isIndented {
             if leafStart(at: cursor, interruptsParagraph: true) != nil { return false }
             if isLazy, fileKind == .markdown,
                leafStart(at: cursor, interruptsParagraph: false) == .leaf(.html(.blankLine))
-            { isTrusted = false; return false }
+            {
+                isTrusted = false
+                return false
+            }
         }
         draft.lines.append(paragraphLine(line, at: cursor, isLazy: isLazy))
         return true
     }
 
-    private mutating func openLeaf(at cursor: inout MarkdownLineCursor, line: SourceLine) {
+    mutating func openLeaf(at cursor: inout MarkdownLineCursor, line: SourceLine) {
         guard !cursor.isBlank else { return }
         markContainersHaveContent()
-        if cursor.isIndented { leaf = .indentedCode; return }
+        if cursor.isIndented {
+            leaf = .indentedCode
+            return
+        }
         switch leafStart(at: cursor, interruptsParagraph: false) {
         case .singleLine: return
         case let .leaf(opened): leaf = opened
-        case let .unsureLeaf(opened): isTrusted = false; leaf = opened
+        case let .unsureLeaf(opened):
+            isTrusted = false
+            leaf = opened
         case .excludedParagraph: startParagraph(line, at: cursor, isExcluded: true)
-        case .footnoteDefinition: isTrusted = false; startParagraph(line, at: cursor, isExcluded: true)
+        case .footnoteDefinition:
+            isTrusted = false
+            startParagraph(line, at: cursor, isExcluded: true)
         case nil: startParagraph(line, at: cursor, isExcluded: false)
         }
     }
 
-    private mutating func startParagraph(_ line: SourceLine, at cursor: MarkdownLineCursor, isExcluded: Bool) {
+    mutating func startParagraph(_ line: SourceLine, at cursor: MarkdownLineCursor, isExcluded: Bool) {
         draft = ParagraphDraft(
             lines: [paragraphLine(line, at: cursor, isLazy: false)],
             containers: stack.map(\.container),
@@ -273,7 +321,7 @@ struct MarkdownParagraphScanner {
         leaf = .paragraph
     }
 
-    private func paragraphLine(_ line: SourceLine, at cursor: MarkdownLineCursor, isLazy: Bool) -> MarkdownParagraphLine {
+    func paragraphLine(_ line: SourceLine, at cursor: MarkdownLineCursor, isLazy: Bool) -> MarkdownParagraphLine {
         let next = cursor.nextNonspace
         let prefixHasTab = units[line.start ..< next.offset].contains(MarkdownUnit.tab)
         return MarkdownParagraphLine(
@@ -283,13 +331,13 @@ struct MarkdownParagraphScanner {
         )
     }
 
-    private mutating func closeContainers(deeperThan depth: Int) {
+    mutating func closeContainers(deeperThan depth: Int) {
         guard stack.count > depth else { return }
         closeLeaf()
         stack.removeLast(stack.count - depth)
     }
 
-    private mutating func closeLeaf() {
+    mutating func closeLeaf() {
         if leaf == .paragraph, !draft.isExcluded, draft.lines.count > 1 {
             paragraphs.append(MarkdownParagraph(lines: draft.lines, containers: draft.containers))
         }
@@ -297,7 +345,9 @@ struct MarkdownParagraphScanner {
         leaf = .none
     }
 
-    private mutating func markContainersHaveContent() {
-        for idx in stack.indices { stack[idx].hasContent = true }
+    mutating func markContainersHaveContent() {
+        for idx in stack.indices {
+            stack[idx].hasContent = true
+        }
     }
 }

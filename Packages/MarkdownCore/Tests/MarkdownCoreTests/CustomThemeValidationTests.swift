@@ -334,7 +334,8 @@ final class CustomThemeValidationTests: XCTestCase {
             ),
             RawRejection(
                 label: "precision-lost float schema",
-                payload: Data("{\"schemaVersion\":1.00000000000000001,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}".utf8),
+                payload: Data("{\"schemaVersion\":1.00000000000000001,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}"
+                    .utf8),
                 expected: .invalidJSON
             ),
             RawRejection(
@@ -344,7 +345,8 @@ final class CustomThemeValidationTests: XCTestCase {
             ),
             RawRejection(
                 label: "int64 overflow schema",
-                payload: Data("{\"schemaVersion\":9223372036854775808,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}".utf8),
+                payload: Data("{\"schemaVersion\":9223372036854775808,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}"
+                    .utf8),
                 expected: .invalidJSON
             ),
         ]

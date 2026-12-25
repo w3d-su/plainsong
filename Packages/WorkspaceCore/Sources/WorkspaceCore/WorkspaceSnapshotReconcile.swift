@@ -2,7 +2,9 @@ import Foundation
 
 public struct WorkspaceNodeStabilityKey: Hashable, Sendable {
     public let bytes: [UInt8]
-    public init(bytes: [UInt8]) { self.bytes = bytes }
+    public init(bytes: [UInt8]) {
+        self.bytes = bytes
+    }
 }
 
 public struct WorkspaceExpansionState: Equatable, Sendable {
@@ -51,7 +53,9 @@ public struct WorkspacePortableNode: Equatable, Sendable {
         self.children = children
     }
 
-    public var relativeSpelling: String? { location.relativeSpelling }
+    public var relativeSpelling: String? {
+        location.relativeSpelling
+    }
 }
 
 public struct WorkspacePortableTree: Equatable, Sendable {
@@ -101,14 +105,18 @@ public struct WorkspacePortableTree: Equatable, Sendable {
         nodesByKey[stabilityKey]
     }
 
-    public func stabilityKeys() -> Set<WorkspaceNodeStabilityKey> { Set(nodesByKey.keys) }
+    public func stabilityKeys() -> Set<WorkspaceNodeStabilityKey> {
+        Set(nodesByKey.keys)
+    }
 
     private static func indexNodes(
         _ node: WorkspacePortableNode,
         into index: inout [WorkspaceNodeStabilityKey: WorkspacePortableNode]
     ) {
         if let key = node.stabilityKey, index[key] == nil { index[key] = node }
-        for child in node.children { indexNodes(child, into: &index) }
+        for child in node.children {
+            indexNodes(child, into: &index)
+        }
     }
 }
 

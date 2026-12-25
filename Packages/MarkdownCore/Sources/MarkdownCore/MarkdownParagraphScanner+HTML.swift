@@ -33,7 +33,8 @@ extension MarkdownParagraphScanner {
     private static let esmKeywords = ["import", "export"].map { Array($0.utf16) }
 
     func htmlStart(at index: Int, to end: Int, interruptsParagraph: Bool) -> MarkdownLeafStart? {
-        guard let blockEnd = htmlBlockEnd(at: index, to: end, interruptsParagraph: interruptsParagraph) else { return nil }
+        guard let blockEnd = htmlBlockEnd(at: index, to: end, interruptsParagraph: interruptsParagraph)
+        else { return nil }
         if blockEnd != .blankLine, blockEnd.isEnded(byLineIn: units, from: index, to: end, isBlank: false) {
             return .singleLine
         }
@@ -56,12 +57,15 @@ extension MarkdownParagraphScanner {
         let nameStart = isClosing ? next + 1 : next
         guard nameStart < end, MarkdownUnit.isASCIILetter(units[nameStart]) else { return nil }
         var nameEnd = nameStart
-        while nameEnd < end, Self.isTagNameUnit(units[nameEnd]) { nameEnd += 1 }
+        while nameEnd < end, Self.isTagNameUnit(units[nameEnd]) {
+            nameEnd += 1
+        }
         let name = String(decoding: units[nameStart ..< nameEnd].map(MarkdownUnit.lowercased), as: UTF16.self)
         let after: UInt16? = nameEnd < end ? units[nameEnd] : nil
         let endsName = after == nil || MarkdownUnit.isSpaceOrTab(after) || after == MarkdownUnit.greaterThan
         if !isClosing, endsName, Self.rawTextTags.contains(name) { return .containing(Self.rawTextClosers) }
-        let selfClosing = after == MarkdownUnit.slash && nameEnd + 1 < end && units[nameEnd + 1] == MarkdownUnit.greaterThan
+        let selfClosing = after == MarkdownUnit.slash && nameEnd + 1 < end && units[nameEnd + 1] == MarkdownUnit
+            .greaterThan
         if endsName || selfClosing, Self.blockTags.contains(name) { return .blankLine }
         guard !interruptsParagraph, isCompleteTagLine(from: index, to: end) else { return nil }
         return .blankLine
@@ -72,10 +76,13 @@ extension MarkdownParagraphScanner {
         let isClosing = cursor < end && units[cursor] == MarkdownUnit.slash
         if isClosing { cursor += 1 }
         guard cursor < end, MarkdownUnit.isASCIILetter(units[cursor]) else { return false }
-        while cursor < end, Self.isTagNameUnit(units[cursor]) { cursor += 1 }
+        while cursor < end, Self.isTagNameUnit(units[cursor]) {
+            cursor += 1
+        }
         if isClosing {
             cursor = skipSpaces(from: cursor, to: end)
-            return cursor < end && units[cursor] == MarkdownUnit.greaterThan && skipSpaces(from: cursor + 1, to: end) == end
+            return cursor < end && units[cursor] == MarkdownUnit
+                .greaterThan && skipSpaces(from: cursor + 1, to: end) == end
         }
         while true {
             let spacesStart = cursor
@@ -83,7 +90,10 @@ extension MarkdownParagraphScanner {
             guard cursor < end else { return false }
             if units[cursor] == MarkdownUnit.greaterThan { return skipSpaces(from: cursor + 1, to: end) == end }
             if units[cursor] == MarkdownUnit.slash {
-                return cursor + 1 < end && units[cursor + 1] == MarkdownUnit.greaterThan && skipSpaces(from: cursor + 2, to: end) == end
+                return cursor + 1 < end && units[cursor + 1] == MarkdownUnit.greaterThan && skipSpaces(
+                    from: cursor + 2,
+                    to: end
+                ) == end
             }
             guard cursor > spacesStart, let attrEnd = attributeEnd(at: cursor, to: end) else { return false }
             cursor = attrEnd
@@ -92,9 +102,12 @@ extension MarkdownParagraphScanner {
 
     private func attributeEnd(at start: Int, to end: Int) -> Int? {
         let first = units[start]
-        guard MarkdownUnit.isASCIILetter(first) || first == MarkdownUnit.underscore || first == MarkdownUnit.colon else { return nil }
+        guard MarkdownUnit.isASCIILetter(first) || first == MarkdownUnit.underscore || first == MarkdownUnit.colon
+        else { return nil }
         var cursor = start + 1
-        while cursor < end, Self.isAttributeNameUnit(units[cursor]) { cursor += 1 }
+        while cursor < end, Self.isAttributeNameUnit(units[cursor]) {
+            cursor += 1
+        }
         var valStart = skipSpaces(from: cursor, to: end)
         guard valStart < end, units[valStart] == MarkdownUnit.equals else { return cursor }
         valStart = skipSpaces(from: valStart + 1, to: end)
@@ -102,25 +115,31 @@ extension MarkdownParagraphScanner {
         let quote = units[valStart]
         if quote == MarkdownUnit.quote || quote == MarkdownUnit.apostrophe {
             var close = valStart + 1
-            while close < end, units[close] != quote { close += 1 }
+            while close < end, units[close] != quote {
+                close += 1
+            }
             return close < end ? close + 1 : nil
         }
         var valEnd = valStart
-        while valEnd < end, !MarkdownUnit.isSpaceOrTab(units[valEnd]), !Self.endsUnquotedValue(units[valEnd]) { valEnd += 1 }
+        while valEnd < end, !MarkdownUnit.isSpaceOrTab(units[valEnd]),
+              !Self.endsUnquotedValue(units[valEnd])
+        {
+            valEnd += 1
+        }
         return valEnd > valStart ? valEnd : nil
     }
 
-    static func isTagNameUnit(_ u: UInt16) -> Bool {
-        MarkdownUnit.isASCIILetter(u) || MarkdownUnit.isASCIIDigit(u) || u == MarkdownUnit.dash
+    static func isTagNameUnit(_ unit: UInt16) -> Bool {
+        MarkdownUnit.isASCIILetter(unit) || MarkdownUnit.isASCIIDigit(unit) || unit == MarkdownUnit.dash
     }
 
-    static func isAttributeNameUnit(_ u: UInt16) -> Bool {
-        isTagNameUnit(u) || u == MarkdownUnit.underscore || u == MarkdownUnit.dot || u == MarkdownUnit.colon
+    static func isAttributeNameUnit(_ unit: UInt16) -> Bool {
+        isTagNameUnit(unit) || unit == MarkdownUnit.underscore || unit == MarkdownUnit.dot || unit == MarkdownUnit.colon
     }
 
-    static func endsUnquotedValue(_ u: UInt16) -> Bool {
-        u == MarkdownUnit.quote || u == MarkdownUnit.apostrophe || u == MarkdownUnit.equals
-            || u == MarkdownUnit.lessThan || u == MarkdownUnit.greaterThan || u == MarkdownUnit.backtick
+    static func endsUnquotedValue(_ unit: UInt16) -> Bool {
+        unit == MarkdownUnit.quote || unit == MarkdownUnit.apostrophe || unit == MarkdownUnit.equals
+            || unit == MarkdownUnit.lessThan || unit == MarkdownUnit.greaterThan || unit == MarkdownUnit.backtick
     }
 
     // MARK: - MDX flow & ESM
@@ -135,10 +154,16 @@ extension MarkdownParagraphScanner {
                 if cursor > lineEnd { mdxLookaheadEnd = cursor }
                 return nil
             }
-            repeat { cursor = balance.step(units, at: cursor, end: limit) } while cursor < limit && !balance.isBalanced
-            guard balance.isBalanced else { break }
+            repeat {
+                cursor = balance.step(units, at: cursor, end: limit)
+            } while cursor < limit && !balance.isBalanced
+            guard balance.isBalanced else {
+                break
+            }
             cursor = skipSpaces(from: cursor, to: limit)
-            if cursor == limit || units[cursor] == MarkdownUnit.lineFeed || units[cursor] == MarkdownUnit.carriageReturn {
+            if cursor == limit || units[cursor] == MarkdownUnit.lineFeed || units[cursor] == MarkdownUnit
+                .carriageReturn
+            {
                 var firstLine = MarkdownMDXBalance(mode: .markup)
                 firstLine.consumeLine(units, from: index, to: lineEnd)
                 return .leaf(.mdx(firstLine))
@@ -174,19 +199,21 @@ extension MarkdownParagraphScanner {
         if cells.first?.allSatisfy(MarkdownUnit.isSpaceOrTab) == true { cells.removeFirst() }
         if cells.last?.allSatisfy(MarkdownUnit.isSpaceOrTab) == true { cells.removeLast() }
         let valid = !cells.isEmpty && cells.allSatisfy { cell in
-            var c = cell.drop(while: MarkdownUnit.isSpaceOrTab)
-            while let last = c.last, MarkdownUnit.isSpaceOrTab(last) { c = c.dropLast() }
-            if c.first == MarkdownUnit.colon { c = c.dropFirst() }
-            if c.last == MarkdownUnit.colon { c = c.dropLast() }
-            return !c.isEmpty && c.allSatisfy { $0 == MarkdownUnit.dash }
+            var trimmed = cell.drop(while: MarkdownUnit.isSpaceOrTab)
+            while let last = trimmed.last, MarkdownUnit.isSpaceOrTab(last) {
+                trimmed = trimmed.dropLast()
+            }
+            if trimmed.first == MarkdownUnit.colon { trimmed = trimmed.dropFirst() }
+            if trimmed.last == MarkdownUnit.colon { trimmed = trimmed.dropLast() }
+            return !trimmed.isEmpty && trimmed.allSatisfy { $0 == MarkdownUnit.dash }
         }
         return valid ? cells.count : nil
     }
 
     func looksLikeDelimiterRow(from start: Int, to end: Int) -> Bool {
         var hasDash = false; var hasPipeOrColon = false
-        for u in units[start ..< end] {
-            switch u {
+        for unit in units[start ..< end] {
+            switch unit {
             case MarkdownUnit.dash: hasDash = true
             case MarkdownUnit.pipe, MarkdownUnit.colon: hasPipeOrColon = true
             case MarkdownUnit.space, MarkdownUnit.tab: break
@@ -208,7 +235,9 @@ extension MarkdownParagraphScanner {
             idx += 1
         }
         var trimmedEnd = end
-        while trimmedEnd > start, MarkdownUnit.isSpaceOrTab(units[trimmedEnd - 1]) { trimmedEnd -= 1 }
+        while trimmedEnd > start, MarkdownUnit.isSpaceOrTab(units[trimmedEnd - 1]) {
+            trimmedEnd -= 1
+        }
         guard trimmedEnd > start else { return nil }
         var count = pipeCount + 1
         if firstPipe == start { count -= 1 }

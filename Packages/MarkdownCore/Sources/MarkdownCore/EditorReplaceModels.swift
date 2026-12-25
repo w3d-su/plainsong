@@ -40,7 +40,9 @@ public struct EditorReplaceBatchPlan: Equatable, Sendable {
     public let enclosingRange: NSRange?
     public let projectedUTF16Length: Int
 
-    public var isNoOp: Bool { changedCount == 0 }
+    public var isNoOp: Bool {
+        changedCount == 0
+    }
 }
 
 public struct EditorReplaceContinuation: Equatable, Sendable {

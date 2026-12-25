@@ -1,5 +1,5 @@
-import Foundation
 internal import SourceTextBuffers
+import Foundation
 
 /// One-based source lines for scroll sync and the line-number gutter. Only `\n` starts a
 /// line, matching the preview's `data-line` numbering.
@@ -41,7 +41,12 @@ public struct SourceLineIndex: Equatable {
                 var offset = 0
                 while offset < bytes.count {
                     let count = min(found.count, bytes.count - offset)
-                    let lines = plainsong_utf8_line_starts(bytes.baseAddress! + offset, count, offset, found.baseAddress!)
+                    let lines = plainsong_utf8_line_starts(
+                        bytes.baseAddress! + offset,
+                        count,
+                        offset,
+                        found.baseAddress!
+                    )
                     starts.append(contentsOf: UnsafeBufferPointer(start: found.baseAddress, count: lines))
                     offset += count
                 }
@@ -137,7 +142,13 @@ public struct SourceLineIndex: Equatable {
             return true
         }
 
-        // General edit: splice affected blocks and shift subsequent block base offsets in O(blocks).
+        spliceBlocks(from: first, to: kept, inserted: inserted, delta: delta)
+        lineCount += inserted.count - removedCount
+        textUTF16Count += delta
+        return true
+    }
+
+    private mutating func spliceBlocks(from first: LinePosition, to kept: LinePosition, inserted: [Int], delta: Int) {
         let startBlock = min(first.block, blocks.count - 1)
         let endBlock = min(kept.block, blocks.count - 1)
         let localStart = first.block < blocks.count ? first.local : blocks[startBlock].relativeStarts.count
@@ -145,25 +156,16 @@ public struct SourceLineIndex: Equatable {
 
         var combined: [Int] = []
         let firstBase = blocks[startBlock].baseOffset
-        for idx in 0 ..< localStart { combined.append(firstBase + blocks[startBlock].relativeStarts[idx]) }
+        for idx in 0 ..< localStart {
+            combined.append(firstBase + blocks[startBlock].relativeStarts[idx])
+        }
         combined.append(contentsOf: inserted)
         let lastBase = blocks[endBlock].baseOffset
         for idx in localEnd ..< blocks[endBlock].relativeStarts.count {
             combined.append(lastBase + blocks[endBlock].relativeStarts[idx] + delta)
         }
 
-        var replacementBlocks: [Block] = []
-        var pos = 0
-        while pos < combined.count {
-            let chunkEnd = min(pos + Self.targetBlockSize, combined.count)
-            let base = combined[pos]
-            var rel: [Int] = []
-            rel.reserveCapacity(chunkEnd - pos)
-            for idx in pos ..< chunkEnd { rel.append(combined[idx] - base) }
-            replacementBlocks.append(Block(baseOffset: base, relativeStarts: rel))
-            pos = chunkEnd
-        }
-
+        let replacementBlocks = Self.chunkedBlocks(from: combined)
         blocks.replaceSubrange(startBlock ... endBlock, with: replacementBlocks)
         if delta != 0 {
             let shiftStart = startBlock + replacementBlocks.count
@@ -171,15 +173,32 @@ public struct SourceLineIndex: Equatable {
                 blocks[idx].baseOffset += delta
             }
         }
-        lineCount += inserted.count - removedCount
-        textUTF16Count += delta
-        return true
+    }
+
+    private static func chunkedBlocks(from starts: [Int]) -> [Block] {
+        var result: [Block] = []
+        result.reserveCapacity((starts.count + targetBlockSize - 1) / targetBlockSize)
+        var pos = 0
+        while pos < starts.count {
+            let chunkEnd = min(pos + targetBlockSize, starts.count)
+            let base = starts[pos]
+            var rel: [Int] = []
+            rel.reserveCapacity(chunkEnd - pos)
+            for idx in pos ..< chunkEnd {
+                rel.append(starts[idx] - base)
+            }
+            result.append(Block(baseOffset: base, relativeStarts: rel))
+            pos = chunkEnd
+        }
+        return result
     }
 
     private mutating func shiftStarts(fromBlock blockIndex: Int, localIndex: Int, by delta: Int) {
         guard blockIndex < blocks.count else { return }
         if localIndex == 0 {
-            for idx in blockIndex ..< blocks.count { blocks[idx].baseOffset += delta }
+            for idx in blockIndex ..< blocks.count {
+                blocks[idx].baseOffset += delta
+            }
             return
         }
         for idx in localIndex ..< blocks[blockIndex].relativeStarts.count {
@@ -190,8 +209,10 @@ public struct SourceLineIndex: Equatable {
         }
     }
 
+    private struct LinePosition { let block: Int; let local: Int; let globalIndex: Int }
+
     /// Position of the first line start strictly greater than `offset`.
-    private func firstLineStart(after offset: Int) -> (block: Int, local: Int, globalIndex: Int) {
+    private func firstLineStart(after offset: Int) -> LinePosition {
         var low = 0
         var high = blocks.count
         while low < high {
@@ -205,10 +226,12 @@ public struct SourceLineIndex: Equatable {
             }
         }
         guard low < blocks.count else {
-            return (blocks.count, 0, lineCount)
+            return LinePosition(block: blocks.count, local: 0, globalIndex: lineCount)
         }
         var globalBefore = 0
-        for idx in 0 ..< low { globalBefore += blocks[idx].relativeStarts.count }
+        for idx in 0 ..< low {
+            globalBefore += blocks[idx].relativeStarts.count
+        }
         let block = blocks[low]
         let targetRel = offset - block.baseOffset
         var lo = 0
@@ -217,6 +240,6 @@ public struct SourceLineIndex: Equatable {
             let mid = lo + (hi - lo) / 2
             if block.relativeStarts[mid] <= targetRel { lo = mid + 1 } else { hi = mid }
         }
-        return (low, lo, globalBefore + lo)
+        return LinePosition(block: low, local: lo, globalIndex: globalBefore + lo)
     }
 }

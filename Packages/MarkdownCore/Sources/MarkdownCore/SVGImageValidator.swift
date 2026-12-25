@@ -1,6 +1,6 @@
 import Foundation
 
-/// Accept or reject a user SVG before preview serves it as an image.
+/// Accept or reject a user SVG before preview serves it as image data.
 /// The bytes are never rewritten: callers serve the original data or nothing.
 public enum SVGImageAdmission: Equatable, Sendable {
     case admit
@@ -34,7 +34,7 @@ public enum SVGImageValidator {
 
     /// Inert authoring-tool metadata namespaces preserved so Inkscape/Illustrator exports stay valid,
     /// while XHTML, MathML, and all other non-SVG namespaces are rejected on every element.
-    fileprivate static let allowedNamespaces: Set<String> = [
+    static let allowedNamespaces: Set<String> = [
         namespace,
         "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd",
         "http://www.inkscape.org/namespaces/inkscape",
@@ -42,22 +42,21 @@ public enum SVGImageValidator {
         "http://creativecommons.org/ns#",
         "http://purl.org/dc/elements/1.1/",
     ]
-    fileprivate static let forbiddenElements: Set<String> = [
+    static let forbiddenElements: Set<String> = [
         "embed", "foreignobject", "handler", "iframe", "listener", "object", "script",
     ]
-    fileprivate static let smilElements: Set<String> = [
+    static let smilElements: Set<String> = [
         "animate", "animatecolor", "animatemotion", "animatetransform", "set",
     ]
-    private static let alwaysDisallowedURLAttributes: Set<String> = [
+    static let alwaysDisallowedURLAttributes: Set<String> = [
         "action", "background", "base", "codebase", "formaction", "ping", "poster", "srcset",
     ]
-    private static let cssValuedAttributes: Set<String> = [
+    static let cssValuedAttributes: Set<String> = [
         "background-image", "border-image", "border-image-source", "clip-path", "content",
         "cursor", "fill", "filter", "list-style-image", "marker", "marker-end", "marker-mid",
         "marker-start", "mask", "mask-image", "shape-outside", "stroke", "style",
     ]
-    private static let smilValueAttributes: Set<String> = ["by", "from", "to", "values"]
-    private static let disallowedCSSTokens = ["@import", "image-set(", "cross-fade(", "src("]
+    static let smilValueAttributes: Set<String> = ["by", "from", "to", "values"]
     static let urlEdgeSpaces = CharacterSet(charactersIn: "\u{0}" ... "\u{20}")
 
     /// Structural check only. `data` is not mutated and is not returned.
@@ -80,20 +79,20 @@ public enum SVGImageValidator {
         return parsed && probe.sawRoot ? .admit : .reject(.malformed)
     }
 
-    fileprivate static func localName(of key: String) -> String {
+    static func localName(of key: String) -> String {
         if let brace = key.lastIndex(of: "}") { return String(key[key.index(after: brace)...]) }
         if let colon = key.lastIndex(of: ":") { return String(key[key.index(after: colon)...]) }
         return key
     }
 
-    fileprivate static func attributeRejection(_ attributes: [String: String], isSMIL: Bool) -> SVGImageRejection? {
+    static func attributeRejection(_ attributes: [String: String], isSMIL: Bool) -> SVGImageRejection? {
         for (key, value) in attributes {
             let name = localName(of: key).lowercased()
             if name.count > 2, name.hasPrefix("on"), name[name.index(name.startIndex, offsetBy: 2)].isLetter {
                 return .eventHandlerAttribute(name)
             }
             if alwaysDisallowedURLAttributes.contains(name) { return .externalReference(name) }
-            if (name == "href" || name == "src"), !isFragmentToken(value.trimmingCharacters(in: urlEdgeSpaces)) {
+            if name == "href" || name == "src", !isFragmentToken(value.trimmingCharacters(in: urlEdgeSpaces)) {
                 return .externalReference(name)
             }
             let carriesCSS = cssValuedAttributes.contains(name) || (isSMIL && smilValueAttributes.contains(name))
@@ -102,7 +101,7 @@ public enum SVGImageValidator {
         return nil
     }
 
-    fileprivate static func targetsHref(_ attributes: [String: String]) -> Bool {
+    static func targetsHref(_ attributes: [String: String]) -> Bool {
         attributes.contains { key, value in
             guard localName(of: key).lowercased() == "attributename" else { return false }
             let target = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -113,118 +112,10 @@ public enum SVGImageValidator {
     static func isFragmentToken(_ value: some StringProtocol) -> Bool {
         let scalars = value.unicodeScalars
         guard scalars.count >= 2, scalars.first == "#" else { return false }
-        return scalars.dropFirst().allSatisfy { s in
-            s != "#" && s != "(" && s != ")" && s != "\\" && s != "/" && s != ":"
-                && s != "\"" && s != "'" && !s.properties.isWhitespace
+        return scalars.dropFirst().allSatisfy { scalar in
+            scalar != "#" && scalar != "(" && scalar != ")" && scalar != "\\" && scalar != "/" && scalar != ":"
+                && scalar != "\"" && scalar != "'" && !scalar.properties.isWhitespace
         }
-    }
-
-    static func cssContainsDisallowedReference(_ css: String) -> Bool {
-        // Normalize newlines, strip CSS /* ... */ comments outside strings, then decode escapes.
-        let stripped = strippingCSSComments(normalizingCSSNewlines(css))
-        let text = Array(decodingCSSEscapes(stripped).lowercased().unicodeScalars)
-        if disallowedCSSTokens.contains(where: { firstIndex(of: $0, in: text, from: 0) != nil }) { return true }
-        var position = 0
-        while let start = firstIndex(of: "url(", in: text, from: position) {
-            let after = start + 4
-            guard let close = text[after...].firstIndex(of: ")") else { return true }
-            let raw = String(String.UnicodeScalarView(text[after ..< close])).trimmingCharacters(in: urlEdgeSpaces)
-            guard let reference = unquotedCSSReference(raw), isFragmentToken(reference) else { return true }
-            position = close + 1
-        }
-        return false
-    }
-
-    static func strippingCSSComments(_ css: String) -> String {
-        guard css.contains("/*") else { return css }
-        let scalars = Array(css.unicodeScalars)
-        var output = String.UnicodeScalarView()
-        var index = 0
-        var quote: Unicode.Scalar?
-        while index < scalars.count {
-            let scalar = scalars[index]
-            if scalar == "\\", index + 1 < scalars.count {
-                output.append(scalar)
-                output.append(scalars[index + 1])
-                index += 2
-                continue
-            }
-            if let activeQuote = quote {
-                output.append(scalar)
-                if scalar == activeQuote || scalar == "\n" { quote = nil }
-                index += 1
-                continue
-            }
-            if scalar == "\"" || scalar == "'" {
-                quote = scalar
-                output.append(scalar)
-                index += 1
-                continue
-            }
-            if scalar == "/", index + 1 < scalars.count, scalars[index + 1] == "*" {
-                var close = index + 2
-                while close + 1 < scalars.count, !(scalars[close] == "*" && scalars[close + 1] == "/") {
-                    close += 1
-                }
-                if close + 1 < scalars.count {
-                    output.append(" ")
-                    index = close + 2
-                    continue
-                }
-            }
-            output.append(scalar)
-            index += 1
-        }
-        return String(output)
-    }
-
-    static func normalizingCSSNewlines(_ css: String) -> String {
-        guard css.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\u{0C}" }) else { return css }
-        var output = String.UnicodeScalarView()
-        var previousCR = false
-        for scalar in css.unicodeScalars {
-            defer { previousCR = scalar == "\r" }
-            switch scalar {
-            case "\r", "\u{0C}": output.append("\n")
-            case "\n" where previousCR: continue
-            default: output.append(scalar)
-            }
-        }
-        return String(output)
-    }
-
-    static func decodingCSSEscapes(_ css: String) -> String {
-        guard css.contains("\\") else { return css }
-        var output = String.UnicodeScalarView()
-        let scalars = Array(css.unicodeScalars)
-        var index = 0
-        while index < scalars.count {
-            let scalar = scalars[index]
-            guard scalar == "\\", index + 1 < scalars.count, scalars[index + 1] != "\n" else {
-                output.append(scalar)
-                index += 1
-                continue
-            }
-            var cursor = index + 1
-            var value: UInt32 = 0
-            var digits = 0
-            while cursor < scalars.count, digits < 6, let digit = hexValue(scalars[cursor].value) {
-                value = value * 16 + digit
-                digits += 1
-                cursor += 1
-            }
-            if digits == 0 {
-                output.append(scalars[index + 1])
-                index += 2
-                continue
-            }
-            if cursor < scalars.count, scalars[cursor] == " " || scalars[cursor] == "\t" || scalars[cursor] == "\n" {
-                cursor += 1
-            }
-            output.append(value == 0 ? "\u{FFFD}" : Unicode.Scalar(value) ?? "\u{FFFD}")
-            index = cursor
-        }
-        return String(output)
     }
 
     static func declaredEncoding(in declaration: Substring) -> String? {
@@ -241,26 +132,20 @@ public enum SVGImageValidator {
         var index = source.hasPrefix("\u{FEFF}") ? source.index(after: source.startIndex) : source.startIndex
         var allowsXMLDecl = true
         while index < source.endIndex {
-            while index < source.endIndex, source[index].isWhitespace { index = source.index(after: index) }
+            while index < source.endIndex, source[index].isWhitespace {
+                index = source.index(after: index)
+            }
             guard index < source.endIndex else { break }
             guard hasPrefix(source, from: index, "<") else { return .malformed }
             if hasPrefix(source, from: index, "<?") {
-                let afterOpen = source.index(index, offsetBy: 2)
-                guard let end = source.range(of: "?>", range: afterOpen ..< source.endIndex)?.upperBound else {
-                    return .malformed
+                switch inspectProcessingInstruction(in: source, at: index, allowsXMLDecl: allowsXMLDecl) {
+                case let .advance(next):
+                    allowsXMLDecl = false
+                    index = next
+                    continue
+                case let .reject(reason):
+                    return reason
                 }
-                var targetEnd = afterOpen
-                while targetEnd < source.endIndex, !source[targetEnd].isWhitespace, source[targetEnd] != "?" {
-                    targetEnd = source.index(after: targetEnd)
-                }
-                let target = source[afterOpen ..< targetEnd].lowercased()
-                guard target == "xml", allowsXMLDecl else { return .processingInstruction(target) }
-                if let encoding = declaredEncoding(in: source[index ..< end]), encoding != "utf-8" {
-                    return .invalidEncoding
-                }
-                allowsXMLDecl = false
-                index = end
-                continue
             }
             allowsXMLDecl = false
             if hasPrefix(source, from: index, "<!--") {
@@ -270,39 +155,40 @@ public enum SVGImageValidator {
                 continue
             }
             if hasPrefix(source, from: index, "<!doctype") { return .doctype }
-            if hasPrefix(source, from: index, "<!") { return .malformed }
-            return nil
+            return hasPrefix(source, from: index, "<!") ? .malformed : nil
         }
         return .malformed
+    }
+
+    private enum PrologStep {
+        case advance(String.Index)
+        case reject(SVGImageRejection)
+    }
+
+    private static func inspectProcessingInstruction(
+        in source: String,
+        at index: String.Index,
+        allowsXMLDecl: Bool
+    ) -> PrologStep {
+        let afterOpen = source.index(index, offsetBy: 2)
+        guard let end = source.range(of: "?>", range: afterOpen ..< source.endIndex)?.upperBound else {
+            return .reject(.malformed)
+        }
+        var targetEnd = afterOpen
+        while targetEnd < source.endIndex, !source[targetEnd].isWhitespace, source[targetEnd] != "?" {
+            targetEnd = source.index(after: targetEnd)
+        }
+        let target = source[afterOpen ..< targetEnd].lowercased()
+        guard target == "xml", allowsXMLDecl else { return .reject(.processingInstruction(target)) }
+        if let encoding = declaredEncoding(in: source[index ..< end]), encoding != "utf-8" {
+            return .reject(.invalidEncoding)
+        }
+        return .advance(end)
     }
 
     private static func hasPrefix(_ source: String, from index: String.Index, _ prefix: String) -> Bool {
         guard let end = source.index(index, offsetBy: prefix.count, limitedBy: source.endIndex) else { return false }
         return source[index ..< end].lowercased() == prefix
-    }
-
-    private static func firstIndex(of token: String, in text: [Unicode.Scalar], from start: Int) -> Int? {
-        let needle = Array(token.unicodeScalars)
-        guard text.count >= needle.count, start <= text.count - needle.count else { return nil }
-        return (start ... text.count - needle.count).first { text[$0 ..< $0 + needle.count].elementsEqual(needle) }
-    }
-
-    private static func hexValue(_ value: UInt32) -> UInt32? {
-        switch value {
-        case 0x30 ... 0x39: value - 0x30
-        case 0x41 ... 0x46: value - 0x41 + 10
-        case 0x61 ... 0x66: value - 0x61 + 10
-        default: nil
-        }
-    }
-
-    private static func unquotedCSSReference(_ raw: String) -> String? {
-        let scalars = raw.unicodeScalars
-        guard let first = scalars.first, first == "\"" || first == "'" else {
-            return (scalars.contains("\"") || scalars.contains("'")) ? nil : raw
-        }
-        guard scalars.last == first, scalars.count >= 2 else { return nil }
-        return String(String.UnicodeScalarView(scalars.dropFirst().dropLast())).trimmingCharacters(in: urlEdgeSpaces)
     }
 }
 
@@ -322,35 +208,44 @@ private final class SVGDocumentProbe: NSObject, XMLParserDelegate {
         attributes: [String: String] = [:]
     ) {
         guard rejection == nil else { return }
-        elementCount += 1
-        if elementCount > SVGImageValidator.maximumElementCount {
-            return reject(.tooManyElements(elementCount), parser: parser)
-        }
-        depth += 1
-        if depth > SVGImageValidator.maximumDepth { return reject(.tooDeep(depth), parser: parser) }
-        if !sawRoot {
-            sawRoot = true
-            if elementName != "svg" || namespaceURI != SVGImageValidator.namespace {
-                return reject(.rootIsNotSVG, parser: parser)
-            }
+        if let limitRejection = recordElementEntry(elementName: elementName, namespaceURI: namespaceURI) {
+            return reject(limitRejection, parser: parser)
         }
         let name = elementName.lowercased()
-        if inStyle { return reject(.externalStyle, parser: parser) }
-        guard let ns = namespaceURI, SVGImageValidator.allowedNamespaces.contains(ns) else {
-            return reject(.forbiddenElement(name), parser: parser)
-        }
-        if SVGImageValidator.forbiddenElements.contains(name) {
-            return reject(.forbiddenElement(name), parser: parser)
-        }
-        let isSMIL = SVGImageValidator.smilElements.contains(name)
-        if isSMIL, SVGImageValidator.targetsHref(attributes) { return reject(.smilHrefTarget, parser: parser) }
-        if let attrRejection = SVGImageValidator.attributeRejection(attributes, isSMIL: isSMIL) {
-            return reject(attrRejection, parser: parser)
+        if let elemRejection = validateElement(name: name, namespaceURI: namespaceURI, attributes: attributes) {
+            return reject(elemRejection, parser: parser)
         }
         if name == "style" {
             inStyle = true
             styleText = ""
         }
+    }
+
+    private func recordElementEntry(elementName: String, namespaceURI: String?) -> SVGImageRejection? {
+        elementCount += 1
+        if elementCount > SVGImageValidator.maximumElementCount { return .tooManyElements(elementCount) }
+        depth += 1
+        if depth > SVGImageValidator.maximumDepth { return .tooDeep(depth) }
+        if !sawRoot {
+            sawRoot = true
+            if elementName != "svg" || namespaceURI != SVGImageValidator.namespace { return .rootIsNotSVG }
+        }
+        return nil
+    }
+
+    private func validateElement(
+        name: String,
+        namespaceURI: String?,
+        attributes: [String: String]
+    ) -> SVGImageRejection? {
+        if inStyle { return .externalStyle }
+        guard let ns = namespaceURI, SVGImageValidator.allowedNamespaces.contains(ns) else {
+            return .forbiddenElement(name)
+        }
+        if SVGImageValidator.forbiddenElements.contains(name) { return .forbiddenElement(name) }
+        let isSMIL = SVGImageValidator.smilElements.contains(name)
+        if isSMIL, SVGImageValidator.targetsHref(attributes) { return .smilHrefTarget }
+        return SVGImageValidator.attributeRejection(attributes, isSMIL: isSMIL)
     }
 
     func parser(_ parser: XMLParser, didEndElement _: String, namespaceURI _: String?, qualifiedName _: String?) {
@@ -365,7 +260,9 @@ private final class SVGDocumentProbe: NSObject, XMLParserDelegate {
         depth = max(0, depth - 1)
     }
 
-    func parser(_: XMLParser, foundCharacters string: String) { if inStyle { styleText += string } }
+    func parser(_: XMLParser, foundCharacters string: String) {
+        if inStyle { styleText += string }
+    }
 
     func parser(_ parser: XMLParser, foundCDATA block: Data) {
         guard inStyle else { return }
@@ -378,15 +275,43 @@ private final class SVGDocumentProbe: NSObject, XMLParserDelegate {
     }
 
     func parser(_: XMLParser, resolveExternalEntityName _: String, systemID _: String?) -> Data? {
-        rejection = rejection ?? .doctype; return nil
+        rejection = rejection ?? .doctype
+        return nil
     }
 
-    func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName _: String, value _: String?) { reject(.doctype, parser: parser) }
-    func parser(_ parser: XMLParser, foundExternalEntityDeclarationWithName _: String, publicID _: String?, systemID _: String?) { reject(.doctype, parser: parser) }
-    func parser(_ parser: XMLParser, foundElementDeclarationWithName _: String, model _: String) { reject(.doctype, parser: parser) }
-    func parser(_ parser: XMLParser, foundAttributeDeclarationWithName _: String, forElement _: String, type _: String?, defaultValue _: String?) { reject(.doctype, parser: parser) }
-    func parser(_ parser: XMLParser, foundUnparsedEntityDeclarationWithName _: String, publicID _: String?, systemID _: String?, notationName _: String?) { reject(.doctype, parser: parser) }
-    func parser(_ parser: XMLParser, foundNotationDeclarationWithName _: String, publicID _: String?, systemID _: String?) { reject(.doctype, parser: parser) }
+    func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName _: String, value _: String?) {
+        reject(.doctype, parser: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser, foundExternalEntityDeclarationWithName _: String, publicID _: String?, systemID _: String?
+    ) {
+        reject(.doctype, parser: parser)
+    }
+
+    func parser(_ parser: XMLParser, foundElementDeclarationWithName _: String, model _: String) {
+        reject(.doctype, parser: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser, foundAttributeDeclarationWithName _: String, forElement _: String,
+        type _: String?, defaultValue _: String?
+    ) {
+        reject(.doctype, parser: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser, foundUnparsedEntityDeclarationWithName _: String,
+        publicID _: String?, systemID _: String?, notationName _: String?
+    ) {
+        reject(.doctype, parser: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser, foundNotationDeclarationWithName _: String, publicID _: String?, systemID _: String?
+    ) {
+        reject(.doctype, parser: parser)
+    }
 
     private func reject(_ reason: SVGImageRejection, parser: XMLParser) {
         guard rejection == nil else { return }

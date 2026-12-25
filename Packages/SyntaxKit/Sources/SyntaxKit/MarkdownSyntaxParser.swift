@@ -31,26 +31,43 @@ public final class MarkdownSyntaxParser {
     public func tokens(in source: String, fileKind: FileKind) -> [MarkdownSyntaxToken] {
         analyze(
             fragment: MarkdownParseFragment(source),
-            fileKind: fileKind,
-            parsesInlineMarkup: source.utf8.count <= Self.inlineParsingLimit,
-            collectTokens: true,
-            collectFolds: false,
-            tableParseRange: nil
+            request: AnalysisRequest(
+                fileKind: fileKind,
+                parsesInlineMarkup: source.utf8.count <= Self.inlineParsingLimit,
+                collectTokens: true,
+                collectFolds: false,
+                tableParseRange: nil
+            )
         ).tokens
     }
 
-    public func tokens(in source: String, fileKind: FileKind, visibleRange requestedRange: NSRange) -> [MarkdownSyntaxToken] {
-        tokens(in: source, fileKind: fileKind, expandedVisibleRange: Self.visibleHighlightRange(in: source, requestedRange: requestedRange))
+    public func tokens(in source: String, fileKind: FileKind,
+                       visibleRange requestedRange: NSRange) -> [MarkdownSyntaxToken]
+    {
+        tokens(
+            in: source,
+            fileKind: fileKind,
+            expandedVisibleRange: Self.visibleHighlightRange(in: source, requestedRange: requestedRange)
+        )
     }
 
-    public func tokens(in source: String, fileKind: FileKind, expandedVisibleRange range: NSRange) -> [MarkdownSyntaxToken] {
+    public func tokens(in source: String, fileKind: FileKind,
+                       expandedVisibleRange range: NSRange) -> [MarkdownSyntaxToken]
+    {
         guard let fragment = MarkdownParseFragment(source: source, range: range) else { return [] }
         return analyze(
-            fragment: fragment, fileKind: fileKind, parsesInlineMarkup: true,
-            collectTokens: true, collectFolds: false, tableParseRange: nil
+            fragment: fragment,
+            request: AnalysisRequest(
+                fileKind: fileKind,
+                parsesInlineMarkup: true,
+                collectTokens: true,
+                collectFolds: false,
+                tableParseRange: nil
+            )
         ).tokens
     }
 
+    // swiftlint:disable large_tuple
     public func visibleTokensAndFoldPlan(
         in source: String,
         fileKind: FileKind,
@@ -59,25 +76,40 @@ public final class MarkdownSyntaxParser {
         linkFoldingEnabled: Bool = false,
         tableRegionsEnabled: Bool = false
     ) -> (visibleRange: NSRange, tokens: [MarkdownSyntaxToken], foldPlan: WYSIWYGFoldPlan) {
+        // swiftlint:enable large_tuple
         let sourceLength = (source as NSString).length
         guard sourceLength > 0 else {
             let empty = NSRange(location: 0, length: 0)
-            return (empty, [], WYSIWYGFoldPlan(visibleRange: empty, regions: [], linkFoldingEnabled: linkFoldingEnabled))
+            return (
+                empty,
+                [],
+                WYSIWYGFoldPlan(visibleRange: empty, regions: [], linkFoldingEnabled: linkFoldingEnabled)
+            )
         }
         let parseRange = Self.wysiwygParseRange(
-            in: source, requestedRange: requestedRange.clamped(toLength: sourceLength), tableRegionsEnabled: tableRegionsEnabled
+            in: source, requestedRange: requestedRange.clamped(toLength: sourceLength),
+            tableRegionsEnabled: tableRegionsEnabled
         )
         let visibleRange = parseRange.range
         guard let fragment = MarkdownParseFragment(source: source, range: visibleRange) else {
-            return (visibleRange, [], WYSIWYGFoldPlan(visibleRange: visibleRange, regions: [], linkFoldingEnabled: linkFoldingEnabled))
+            return (
+                visibleRange,
+                [],
+                WYSIWYGFoldPlan(visibleRange: visibleRange, regions: [], linkFoldingEnabled: linkFoldingEnabled)
+            )
         }
         let pass = analyze(
-            fragment: fragment, fileKind: fileKind, parsesInlineMarkup: true,
-            collectTokens: true, collectFolds: true,
-            tableParseRange: tableRegionsEnabled ? parseRange : nil
+            fragment: fragment,
+            request: AnalysisRequest(
+                fileKind: fileKind,
+                parsesInlineMarkup: true,
+                collectTokens: true,
+                collectFolds: true,
+                tableParseRange: tableRegionsEnabled ? parseRange : nil
+            )
         )
         let foldPlan = buildFoldPlan(
-            candidates: pass.candidates, imageRegions: pass.imageRegions, tableRegions: pass.tableRegions,
+            output: pass,
             visibleRange: visibleRange, selection: selection.clamped(toLength: sourceLength),
             linkFoldingEnabled: linkFoldingEnabled
         )
@@ -96,19 +128,25 @@ public final class MarkdownSyntaxParser {
             return WYSIWYGFoldPlan(visibleRange: NSRange(location: 0, length: 0), regions: [])
         }
         let parseRange = Self.wysiwygParseRange(
-            in: source, requestedRange: requestedRange.clamped(toLength: sourceLength), tableRegionsEnabled: tableRegionsEnabled
+            in: source, requestedRange: requestedRange.clamped(toLength: sourceLength),
+            tableRegionsEnabled: tableRegionsEnabled
         )
         let visibleRange = parseRange.range
         guard let fragment = MarkdownParseFragment(source: source, range: visibleRange) else {
             return WYSIWYGFoldPlan(visibleRange: visibleRange, regions: [])
         }
         let pass = analyze(
-            fragment: fragment, fileKind: fileKind, parsesInlineMarkup: true,
-            collectTokens: false, collectFolds: true,
-            tableParseRange: tableRegionsEnabled ? parseRange : nil
+            fragment: fragment,
+            request: AnalysisRequest(
+                fileKind: fileKind,
+                parsesInlineMarkup: true,
+                collectTokens: false,
+                collectFolds: true,
+                tableParseRange: tableRegionsEnabled ? parseRange : nil
+            )
         )
         return buildFoldPlan(
-            candidates: pass.candidates, imageRegions: pass.imageRegions, tableRegions: pass.tableRegions,
+            output: pass,
             visibleRange: visibleRange, selection: selection.clamped(toLength: sourceLength),
             linkFoldingEnabled: false
         )
@@ -201,9 +239,13 @@ public final class MarkdownSyntaxParser {
     private static func incrementalEdit(from old: [UInt16], to new: [UInt16]) -> InputEdit? {
         let minLen = min(old.count, new.count)
         var prefix = 0
-        while prefix < minLen, old[prefix] == new[prefix] { prefix += 1 }
+        while prefix < minLen, old[prefix] == new[prefix] {
+            prefix += 1
+        }
         var suffix = 0
-        while suffix < minLen - prefix, old[old.count - 1 - suffix] == new[new.count - 1 - suffix] { suffix += 1 }
+        while suffix < minLen - prefix, old[old.count - 1 - suffix] == new[new.count - 1 - suffix] {
+            suffix += 1
+        }
         let oldEnd = old.count - suffix
         let newEnd = new.count - suffix
         guard prefix > 0 || suffix > 0 else { return nil }
@@ -229,6 +271,7 @@ public final class MarkdownSyntaxParser {
         in source: String, requestedRange: NSRange, tableRegionsEnabled: Bool
     ) -> WYSIWYGTableParseRange {
         let visible = visibleHighlightRange(in: source, requestedRange: requestedRange)
-        return tableRegionsEnabled ? tableParseRange(in: source, expanding: visible) : WYSIWYGTableParseRange(range: visible)
+        return tableRegionsEnabled ? tableParseRange(in: source, expanding: visible) :
+            WYSIWYGTableParseRange(range: visible)
     }
 }

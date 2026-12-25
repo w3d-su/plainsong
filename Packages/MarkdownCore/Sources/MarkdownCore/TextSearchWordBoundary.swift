@@ -31,6 +31,8 @@ struct TextSearchComposedSequenceCache {
     private static let capacity = 8
 
     let storage: NSString
+    let storageLength: Int
+    let isPureASCII: Bool
     let instrumentation: TextSearchInstrumentation?
     let utf16Units: [UInt16]?
     private var recentRanges = TextSearchComposedRangeRing(capacity: capacity)
@@ -38,8 +40,16 @@ struct TextSearchComposedSequenceCache {
     private var mostRecentRange: NSRange?
     private var wordSegmentation: TextSearchWordSegmentation?
 
-    init(storage: NSString, instrumentation: TextSearchInstrumentation?, utf16Units: [UInt16]? = nil) {
+    init(
+        storage: NSString,
+        storageLength: Int? = nil,
+        isPureASCII: Bool = false,
+        instrumentation: TextSearchInstrumentation?,
+        utf16Units: [UInt16]? = nil
+    ) {
         self.storage = storage
+        self.storageLength = storageLength ?? storage.length
+        self.isPureASCII = isPureASCII
         self.instrumentation = instrumentation
         self.utf16Units = utf16Units
     }
@@ -58,9 +68,19 @@ struct TextSearchComposedSequenceCache {
     }
 
     mutating func range(containing location: Int) -> NSRange {
-        precondition(location >= 0 && location < storage.length)
-        if let units = utf16Units, let fast = Self.fastComposedRange(containing: location, in: units) {
-            return fast
+        precondition(location >= 0 && location < storageLength)
+        if let units = utf16Units {
+            if let fast = Self.fastComposedRange(containing: location, in: units) { return fast }
+        } else if isPureASCII {
+            // In pure-ASCII text, every UTF-16 unit is its own grapheme cluster except `\r\n`.
+            let unit = storage.character(at: location)
+            if unit == 13, location + 1 < storageLength, storage.character(at: location + 1) == 10 {
+                return NSRange(location: location, length: 2)
+            }
+            if unit == 10, location > 0, storage.character(at: location - 1) == 13 {
+                return NSRange(location: location - 1, length: 2)
+            }
+            return NSRange(location: location, length: 1)
         }
         if let mostRecent = mostRecentRange,
            location >= mostRecent.location, location < mostRecent.location + mostRecent.length
@@ -103,58 +123,65 @@ struct TextSearchComposedSequenceCache {
     /// Zero-ObjC fast path for UAX #29 extended grapheme clusters composed solely of simple
     /// non-joining BMP bases (`0x20...0x7E`, Latin `0xA1...0x24F` excl. `0xAD`, Greek/Cyrillic,
     /// CJK `0x4E00...0x9FFF`) with optional U+0300..U+036F combining marks.
+    @inline(__always)
     private static func fastComposedRange(containing location: Int, in units: [UInt16]) -> NSRange? {
-        let count = units.count
-        var start = location
-        while start > 0, isSimpleCombiningMark(units[start]) { start -= 1 }
-        guard isSimpleBase(units[start]) else { return nil }
-        if start > 0, !isSimpleBoundaryBefore(units[start - 1]) { return nil }
-        var end = start + 1
-        while end < count, isSimpleCombiningMark(units[end]) { end += 1 }
-        if end < count, !isSimpleBoundaryAfter(units[end]) { return nil }
-        return NSRange(location: start, length: end - start)
+        units.withUnsafeBufferPointer { buf in
+            let count = buf.count
+            var start = location
+            while start > 0, isSimpleCombiningMark(buf[start]) {
+                start -= 1
+            }
+            guard isSimpleBase(buf[start]) else { return nil }
+            if start > 0, !isSimpleBoundaryBefore(buf[start - 1]) { return nil }
+            var end = start + 1
+            while end < count, isSimpleCombiningMark(buf[end]) {
+                end += 1
+            }
+            if end < count, !isSimpleBoundaryAfter(buf[end]) { return nil }
+            return NSRange(location: start, length: end - start)
+        }
     }
 
     @inline(__always)
-    private static func isSimpleCombiningMark(_ u: UInt16) -> Bool {
-        u >= 0x0300 && u <= 0x036F
+    private static func isSimpleCombiningMark(_ unit: UInt16) -> Bool {
+        unit >= 0x0300 && unit <= 0x036F
     }
 
     @inline(__always)
-    private static func isSimpleBase(_ u: UInt16) -> Bool {
-        (u >= 0x20 && u <= 0x7E)
-            || (u >= 0x00A1 && u <= 0x024F && u != 0x00AD)
-            || (u >= 0x0370 && u <= 0x04FF)
-            || (u >= 0x4E00 && u <= 0x9FFF)
-            || u == 0x3001 || u == 0x3002
+    private static func isSimpleBase(_ unit: UInt16) -> Bool {
+        (unit >= 0x20 && unit <= 0x7E)
+            || (unit >= 0x00A1 && unit <= 0x024F && unit != 0x00AD)
+            || (unit >= 0x0370 && unit <= 0x04FF)
+            || (unit >= 0x4E00 && unit <= 0x9FFF)
+            || unit == 0x3001 || unit == 0x3002
     }
 
     @inline(__always)
-    private static func isSimpleBoundaryBefore(_ u: UInt16) -> Bool {
-        isSimpleBase(u) || isSimpleCombiningMark(u) || u == 0x0A || u == 0x0D || u == 0x09
+    private static func isSimpleBoundaryBefore(_ unit: UInt16) -> Bool {
+        isSimpleBase(unit) || isSimpleCombiningMark(unit) || unit == 0x0A || unit == 0x0D || unit == 0x09
     }
 
     @inline(__always)
-    private static func isSimpleBoundaryAfter(_ u: UInt16) -> Bool {
-        isSimpleBase(u) || u == 0x0A || u == 0x0D || u == 0x09
+    private static func isSimpleBoundaryAfter(_ unit: UInt16) -> Bool {
+        isSimpleBase(unit) || unit == 0x0A || unit == 0x0D || unit == 0x09
     }
 }
 
 enum TextSearchWordBoundary {
     static func isWholeWordMatch(
         _ range: NSRange,
-        storage: NSString,
+        storageLength: Int,
         composedSequences: inout TextSearchComposedSequenceCache
     ) -> Bool {
         let matchEnd = range.location + range.length
-        guard range.location >= 0, range.length > 0, matchEnd <= storage.length,
-              isBoundary(range.location, length: storage.length, cache: &composedSequences),
-              isBoundary(matchEnd, length: storage.length, cache: &composedSequences)
+        guard range.location >= 0, range.length > 0, matchEnd <= storageLength,
+              isBoundary(range.location, length: storageLength, cache: &composedSequences),
+              isBoundary(matchEnd, length: storageLength, cache: &composedSequences)
         else { return false }
         return isWordEdge(at: range.location, outside: range.location - 1, inside: range.location,
-                          length: storage.length, cache: &composedSequences)
+                          length: storageLength, cache: &composedSequences)
             && isWordEdge(at: matchEnd, outside: matchEnd, inside: matchEnd - 1,
-                          length: storage.length, cache: &composedSequences)
+                          length: storageLength, cache: &composedSequences)
     }
 
     private static func isWordEdge(
@@ -238,12 +265,16 @@ enum TextSearchWordBoundary {
     }
 
     private static func isWordScalar(_ scalar: Unicode.Scalar) -> Bool {
-        if scalar.value == 0x5F { return true }
-        if scalar.value < 0x80 {
-            return (scalar.value >= 0x30 && scalar.value <= 0x39)
-                || (scalar.value >= 0x41 && scalar.value <= 0x5A)
-                || (scalar.value >= 0x61 && scalar.value <= 0x7A)
+        let value = scalar.value
+        if value == 0x5F { return true }
+        if value < 0x80 {
+            return (value >= 0x30 && value <= 0x39)
+                || (value >= 0x41 && value <= 0x5A)
+                || (value >= 0x61 && value <= 0x7A)
         }
+        if value >= 0x00C0, value <= 0x00FF, value != 0x00D7, value != 0x00F7 { return true }
+        if value >= 0x0100, value <= 0x024F { return true }
+        if value >= 0x4E00, value <= 0x9FFF { return true }
         return switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter,
              .otherLetter, .decimalNumber, .letterNumber, .otherNumber: true

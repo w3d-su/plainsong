@@ -32,7 +32,11 @@ public enum EditorReplaceBatchPreparation {
             var expected = ""
             expected.reserveCapacity(plan.projectedUTF16Length)
             try work.append(nsSource, range: NSRange(location: 0, length: enclosing.location), to: &expected)
-            try work.append(slice as NSString, range: NSRange(location: 0, length: (slice as NSString).length), to: &expected)
+            try work.append(
+                slice as NSString,
+                range: NSRange(location: 0, length: (slice as NSString).length),
+                to: &expected
+            )
             try work.append(nsSource, range: NSRange(location: end, length: nsSource.length - end), to: &expected)
             try work.checkpoint()
             progress(.init(completedMatchCount: session.total, totalMatchCount: session.total))
@@ -72,12 +76,7 @@ private struct PrepWork {
         session: EditorFindSession, source: String, replacement: String,
         progress: (EditorReplacePreparationProgress) -> Void
     ) throws -> EditorReplaceBatchPlan {
-        let validity = EditorReplacePlanning.validateReplacement(replacement)
-        guard validity == .valid else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.invalidReplacement(validity)) }
-        guard !session.isTruncated, session.total <= EditorFindLimits.retainedMatchCeiling else {
-            throw EditorReplaceBatchPreparationFailure.invalidPlan(.truncatedSession)
-        }
-        guard session.total > 0 else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.emptySession) }
+        try validateSession(session, replacement: replacement)
         let nsSource = source as NSString
         let replacementLength = (replacement as NSString).length
         let milestones = EditorReplaceSourceConstruction.progressUpdateMilestones(totalMatchCount: session.total)
@@ -89,38 +88,27 @@ private struct PrepWork {
         var previousEnd = 0
         var removedLength = 0
         for match in session.matches {
-            let range = match.range
-            guard range.length > 0, range.location >= previousEnd,
-                  let end = EditorReplacePlanning.rangeEnd(range), end <= nsSource.length,
-                  isScalarBoundary(range.location, in: nsSource), isScalarBoundary(end, in: nsSource)
-            else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.noCurrentMatch) }
+            let end = try validatedMatchEnd(match.range, previousEnd: previousEnd, in: nsSource)
             previousEnd = end
-            allRanges.append(range)
-            if range.length != replacementLength
-                || nsSource.compare(replacement, options: .literal, range: range) != .orderedSame
+            allRanges.append(match.range)
+            if match.range.length != replacementLength
+                || nsSource.compare(replacement, options: .literal, range: match.range) != .orderedSame
             {
-                differing.append(range)
-                let (next, overflow) = removedLength.addingReportingOverflow(range.length)
-                guard !overflow else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.projectedLengthOverflow) }
+                differing.append(match.range)
+                let (next, overflow) = removedLength.addingReportingOverflow(match.range.length)
+                guard !overflow
+                else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.projectedLengthOverflow) }
                 removedLength = next
             }
-            plannedMatchCount += 1
-            matchesSinceCheck += 1
-            if matchesSinceCheck == EditorReplaceLimits.cancellationMatchChunk { try checkpoint() }
-            if milestoneIndex < milestones.count, plannedMatchCount == milestones[milestoneIndex] {
-                if plannedMatchCount < session.total {
-                    progress(.init(completedMatchCount: plannedMatchCount, totalMatchCount: session.total))
-                    try checkCancellation()
-                }
-                milestoneIndex += 1
-            }
+            try advancePlanProgress(
+                total: session.total, milestones: milestones, milestoneIndex: &milestoneIndex, progress: progress
+            )
         }
         try checkpoint()
-        let (added, addedOverflow) = differing.count.multipliedReportingOverflow(by: replacementLength)
-        let (projected, projectedOverflow) = (nsSource.length - removedLength).addingReportingOverflow(added)
-        guard !addedOverflow, !projectedOverflow,
-              projected <= nsSource.length || projected - nsSource.length <= EditorReplaceLimits.maximumGrowthUTF16
-        else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.projectedLengthOverflow) }
+        let projected = try projectedLength(
+            sourceLength: nsSource.length, removed: removedLength,
+            changedCount: differing.count, replacementLength: replacementLength
+        )
         let enclosing = differing.first.flatMap { first in
             differing.last.map { NSRange(location: first.location, length: NSMaxRange($0) - first.location) }
         }
@@ -129,6 +117,52 @@ private struct PrepWork {
             changedCount: differing.count, totalCount: session.total,
             enclosingRange: enclosing, projectedUTF16Length: projected
         )
+    }
+
+    private func validateSession(_ session: EditorFindSession, replacement: String) throws {
+        let validity = EditorReplacePlanning.validateReplacement(replacement)
+        guard validity == .valid else {
+            throw EditorReplaceBatchPreparationFailure.invalidPlan(.invalidReplacement(validity))
+        }
+        guard !session.isTruncated, session.total <= EditorFindLimits.retainedMatchCeiling else {
+            throw EditorReplaceBatchPreparationFailure.invalidPlan(.truncatedSession)
+        }
+        guard session.total > 0 else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.emptySession) }
+    }
+
+    private func validatedMatchEnd(_ range: NSRange, previousEnd: Int, in nsSource: NSString) throws -> Int {
+        guard range.length > 0, range.location >= previousEnd,
+              let end = EditorReplacePlanning.rangeEnd(range), end <= nsSource.length,
+              isScalarBoundary(range.location, in: nsSource), isScalarBoundary(end, in: nsSource)
+        else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.noCurrentMatch) }
+        return end
+    }
+
+    private mutating func advancePlanProgress(
+        total: Int, milestones: [Int], milestoneIndex: inout Int,
+        progress: (EditorReplacePreparationProgress) -> Void
+    ) throws {
+        plannedMatchCount += 1
+        matchesSinceCheck += 1
+        if matchesSinceCheck == EditorReplaceLimits.cancellationMatchChunk { try checkpoint() }
+        if milestoneIndex < milestones.count, plannedMatchCount == milestones[milestoneIndex] {
+            if plannedMatchCount < total {
+                progress(.init(completedMatchCount: plannedMatchCount, totalMatchCount: total))
+                try checkCancellation()
+            }
+            milestoneIndex += 1
+        }
+    }
+
+    private func projectedLength(
+        sourceLength: Int, removed: Int, changedCount: Int, replacementLength: Int
+    ) throws -> Int {
+        let (added, addedOverflow) = changedCount.multipliedReportingOverflow(by: replacementLength)
+        let (projected, projectedOverflow) = (sourceLength - removed).addingReportingOverflow(added)
+        guard !addedOverflow, !projectedOverflow,
+              projected <= sourceLength || projected - sourceLength <= EditorReplaceLimits.maximumGrowthUTF16
+        else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.projectedLengthOverflow) }
+        return projected
     }
 
     mutating func mappedSelection(

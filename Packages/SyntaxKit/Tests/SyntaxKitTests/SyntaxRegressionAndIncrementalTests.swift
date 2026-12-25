@@ -42,7 +42,10 @@ final class SyntaxRegressionAndIncrementalTests: XCTestCase {
         // Small table immediately followed by `# Heading` + huge prose stops at `# Heading`.
         let hugeSection = "# Next Section\n" + String(repeating: String(repeating: "x", count: 80) + "\n", count: 600)
         let doc = "| a | b |\n|---|---|\n| 1 | 2 |\n" + hugeSection
-        let visible = MarkdownSyntaxParser.visibleHighlightRange(in: doc, requestedRange: NSRange(location: 0, length: 10))
+        let visible = MarkdownSyntaxParser.visibleHighlightRange(
+            in: doc,
+            requestedRange: NSRange(location: 0, length: 10)
+        )
         let tpr = MarkdownSyntaxParser.tableParseRange(in: doc, expanding: visible)
         XCTAssertNil(tpr.trailingCut)
     }
@@ -78,7 +81,10 @@ final class SyntaxRegressionAndIncrementalTests: XCTestCase {
         var current = base
         for (loc, len, insert) in edits {
             let ns = NSMutableString(string: current)
-            ns.replaceCharacters(in: NSRange(location: min(loc, ns.length), length: min(len, ns.length - min(loc, ns.length))), with: insert)
+            ns.replaceCharacters(
+                in: NSRange(location: min(loc, ns.length), length: min(len, ns.length - min(loc, ns.length))),
+                with: insert
+            )
             current = ns as String
             XCTAssertEqual(
                 incrementalParser.tokens(in: current, fileKind: .markdown),

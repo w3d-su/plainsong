@@ -26,8 +26,13 @@ public struct FrontmatterField: Identifiable, Equatable, Sendable {
     public let key: String
     public let value: FrontmatterValue
     public let rawValue: String?
-    public var id: String { key }
-    public var isEditable: Bool { value.isEditable }
+    public var id: String {
+        key
+    }
+
+    public var isEditable: Bool {
+        value.isEditable
+    }
 
     public init(key: String, value: FrontmatterValue, rawValue: String? = nil) {
         self.key = key
@@ -62,14 +67,21 @@ public struct FrontmatterBlock: Equatable, Sendable {
 
 public struct FrontmatterError: Equatable, Sendable {
     public let message: String
-    public init(message: String) { self.message = message }
+    public init(message: String) {
+        self.message = message
+    }
 }
 
 public struct FrontmatterParseResult: Equatable, Sendable {
     public let block: FrontmatterBlock?
     public let error: FrontmatterError?
-    public var hasFrontmatter: Bool { block != nil }
-    public var isMalformed: Bool { error != nil }
+    public var hasFrontmatter: Bool {
+        block != nil
+    }
+
+    public var isMalformed: Bool {
+        error != nil
+    }
 
     public init(block: FrontmatterBlock?, error: FrontmatterError? = nil) {
         self.block = block
@@ -137,7 +149,9 @@ public enum Frontmatter {
     }
 
     /// The first body position after a closed YAML or TOML block, without parsing its fields.
-    public static func bodyStart(in text: String) -> (utf16Offset: Int, lineEnding: String, needsLineEnding: Bool)? {
+    public static func bodyStart(
+        in text: String
+    ) -> (utf16Offset: Int, lineEnding: String, needsLineEnding: Bool)? { // swiftlint:disable:this large_tuple
         guard let bounds = scanFences(in: text), bounds.isClosed else { return nil }
         let needsLineEnding = bounds.closingEnd == bounds.end
         return (
@@ -176,7 +190,9 @@ private extension Frontmatter {
         let closingEnd: String.Index
         let end: String.Index
         let isTOML: Bool
-        var isClosed: Bool { content.upperBound < closingEnd }
+        var isClosed: Bool {
+            content.upperBound < closingEnd
+        }
     }
 
     static func parseClosedBlock(_ rawYAML: String, lineEnding: String) -> FrontmatterParseResult {
@@ -263,11 +279,11 @@ private extension Frontmatter {
         result.reserveCapacity(values.count)
         for value in values {
             switch value {
-            case let s as String: result.append(s)
-            case let b as Bool: result.append(b ? "true" : "false")
-            case let i as Int: result.append(String(i))
-            case let d as Double: result.append(String(d))
-            case let f as Float: result.append(String(f))
+            case let str as String: result.append(str)
+            case let flag as Bool: result.append(flag ? "true" : "false")
+            case let intVal as Int: result.append(String(intVal))
+            case let doubleVal as Double: result.append(String(doubleVal))
+            case let floatVal as Float: result.append(String(floatVal))
             default: return nil
             }
         }

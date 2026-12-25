@@ -144,7 +144,11 @@ final class FrontmatterWritebackTests: XCTestCase {
 
         // BUG-04: multiline block scalar containing an internal blank line must be replaced completely.
         let blockScalar = "---\ndescription: |\n  para 1\n\n  para 2\ndraft: false\n---\nBody\n"
-        let scalarUpdated = try XCTUnwrap(Frontmatter.updating(blockScalar, key: "description", value: .string("short")))
+        let scalarUpdated = try XCTUnwrap(Frontmatter.updating(
+            blockScalar,
+            key: "description",
+            value: .string("short")
+        ))
         XCTAssertEqual(scalarUpdated, "---\ndescription: \"short\"\ndraft: false\n---\nBody\n")
 
         // BUG-04: quoted draft string stays .string, not coerced to .bool.

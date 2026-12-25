@@ -51,8 +51,13 @@ public struct LineBreakConversion: Equatable, Sendable {
         self.skippedLineBreaks = skippedLineBreaks
     }
 
-    public var convertedLineBreakCount: Int { edits.count }
-    public var isEmpty: Bool { edits.isEmpty }
+    public var convertedLineBreakCount: Int {
+        edits.count
+    }
+
+    public var isEmpty: Bool {
+        edits.isEmpty
+    }
 
     public func applied(to source: String) -> String {
         replacing(NSRange(location: 0, length: (source as NSString).length), in: source)
@@ -134,7 +139,9 @@ public enum LineBreakConverter {
         let paragraphs = MarkdownParagraphScanner.paragraphs(
             in: units, from: bodyStart(of: source, units: units), fileKind: fileKind, stopAfterUTF16: stopAfter
         )
-        for paragraph in paragraphs { planner.plan(paragraph) }
+        for paragraph in paragraphs {
+            planner.plan(paragraph)
+        }
         return LineBreakConversion(operation: operation, edits: planner.edits, skippedLineBreaks: planner.skipped)
     }
 
@@ -220,10 +227,16 @@ private struct LineBreakPlanner {
             ) || createsTable(header: line, before: next, headerEnd: editStart, appendingBackslash: false) {
                 return skip(line, .blockStructure)
             }
-            edits.append(LineBreakConversionEdit(range: NSRange(location: editStart, length: line.end - editStart), replacement: ""))
+            edits.append(LineBreakConversionEdit(
+                range: NSRange(location: editStart, length: line.end - editStart),
+                replacement: ""
+            ))
         case .spaces:
             let editStart = softEndingStart(before: line.end, lineStart: line.contentStart)
-            edits.append(LineBreakConversionEdit(range: NSRange(location: editStart, length: line.end - editStart), replacement: ""))
+            edits.append(LineBreakConversionEdit(
+                range: NSRange(location: editStart, length: line.end - editStart),
+                replacement: ""
+            ))
         }
     }
 
@@ -234,7 +247,9 @@ private struct LineBreakPlanner {
 
     private func hardSpacesStart(before end: Int, lineStart: Int) -> Int? {
         var start = end
-        while start > lineStart, units[start - 1] == MarkdownUnit.space { start -= 1 }
+        while start > lineStart, units[start - 1] == MarkdownUnit.space {
+            start -= 1
+        }
         guard end - start >= 2, start == lineStart || units[start - 1] != MarkdownUnit.tab else { return nil }
         return start
     }
@@ -245,7 +260,11 @@ private struct LineBreakPlanner {
         let scanner = MarkdownParagraphScanner(units: units, fileKind: fileKind)
         guard scanner.looksLikeDelimiterRow(from: next.contentStart, to: next.end) else { return false }
         guard let cells = scanner.delimiterRowCellCount(from: next.contentStart, to: next.end) else { return true }
-        return scanner.tableRowCellCount(from: header.contentStart, to: headerEnd, appendingBackslash: appendingBackslash) == cells
+        return scanner.tableRowCellCount(
+            from: header.contentStart,
+            to: headerEnd,
+            appendingBackslash: appendingBackslash
+        ) == cells
     }
 
     private mutating func splitParagraph(
@@ -260,7 +279,10 @@ private struct LineBreakPlanner {
         let terminator = String(decoding: units[line.end ..< line.terminatorEnd], as: UTF16.self)
         let blankLine = paragraph.blankLinePrefix + terminator
         if next.keepsPrefix {
-            edits.append(LineBreakConversionEdit(range: NSRange(location: next.start, length: 0), replacement: blankLine))
+            edits.append(LineBreakConversionEdit(
+                range: NSRange(location: next.start, length: 0),
+                replacement: blankLine
+            ))
         } else {
             edits.append(LineBreakConversionEdit(
                 range: NSRange(location: next.start, length: next.contentStart - next.start),
@@ -288,22 +310,29 @@ private struct LineBreakPlanner {
 
     private func trailingBackslashCount(endingAt end: Int, lineStart: Int) -> Int {
         var count = 0
-        while end - count > lineStart, units[end - count - 1] == MarkdownUnit.backslash { count += 1 }
+        while end - count > lineStart, units[end - count - 1] == MarkdownUnit.backslash {
+            count += 1
+        }
         return count
     }
 
     private func opensDelimiterRun(endingAt end: Int, lineStart: Int) -> Bool {
         guard end > lineStart else { return false }
         let marker = units[end - 1]
-        guard marker == MarkdownUnit.asterisk || marker == MarkdownUnit.underscore || marker == MarkdownUnit.tilde else { return false }
+        guard marker == MarkdownUnit.asterisk || marker == MarkdownUnit.underscore || marker == MarkdownUnit.tilde
+        else { return false }
         var start = end - 1
-        while start > lineStart, units[start - 1] == marker { start -= 1 }
+        while start > lineStart, units[start - 1] == marker {
+            start -= 1
+        }
         return start == lineStart || MarkdownCharacterGroup(endingAt: start, in: units) != .other
     }
 
     private func endsInLiteralAutolink(at end: Int, lineStart: Int) -> Bool {
         var start = end
-        while start > lineStart, !MarkdownUnit.isSpaceOrTab(units[start - 1]) { start -= 1 }
+        while start > lineStart, !MarkdownUnit.isSpaceOrTab(units[start - 1]) {
+            start -= 1
+        }
         return containsLiteralAutolink(from: start, to: end)
     }
 
@@ -315,7 +344,9 @@ private struct LineBreakPlanner {
     private func endsInMDXLessThan(_ line: MarkdownParagraphLine) -> Bool {
         guard fileKind == .mdx else { return false }
         var end = line.end
-        while end > line.contentStart, MarkdownUnit.isSpaceOrTab(units[end - 1]) { end -= 1 }
+        while end > line.contentStart, MarkdownUnit.isSpaceOrTab(units[end - 1]) {
+            end -= 1
+        }
         return end > line.contentStart && units[end - 1] == MarkdownUnit.lessThan
     }
 
@@ -323,8 +354,9 @@ private struct LineBreakPlanner {
         var start = line.contentStart
         for idx in start ..< line.end {
             let unit = units[idx]
-            if MarkdownUnit.isSpaceOrTab(unit) { start = idx + 1 }
-            else if unit == MarkdownUnit.backtick || unit == MarkdownUnit.dollar {
+            if MarkdownUnit.isSpaceOrTab(unit) {
+                start = idx + 1
+            } else if unit == MarkdownUnit.backtick || unit == MarkdownUnit.dollar {
                 if containsLiteralAutolink(from: start, to: idx) { return true }
                 start = idx + 1
             }
@@ -346,10 +378,14 @@ private struct LineBreakPlanner {
 
     private func isEmptyListItemMarker(from start: Int, to end: Int) -> Bool {
         var idx = start
-        if idx < end, units[idx] == MarkdownUnit.dash || units[idx] == MarkdownUnit.plus || units[idx] == MarkdownUnit.asterisk {
+        if idx < end,
+           units[idx] == MarkdownUnit.dash || units[idx] == MarkdownUnit.plus || units[idx] == MarkdownUnit.asterisk
+        {
             idx += 1
         } else {
-            while idx < end, MarkdownUnit.isASCIIDigit(units[idx]) { idx += 1 }
+            while idx < end, MarkdownUnit.isASCIIDigit(units[idx]) {
+                idx += 1
+            }
             guard idx > start, idx - start <= 9, idx < end,
                   units[idx] == MarkdownUnit.dot || units[idx] == MarkdownUnit.closeParen else { return false }
             idx += 1

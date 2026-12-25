@@ -24,8 +24,13 @@ public enum WorkspaceFileKind: Sendable, Equatable {
         }
     }
 
-    public var isEditableMarkdown: Bool { self == .markdown || self == .mdx }
-    public var isVisibleByDefault: Bool { self != .other }
+    public var isEditableMarkdown: Bool {
+        self == .markdown || self == .mdx
+    }
+
+    public var isVisibleByDefault: Bool {
+        self != .other
+    }
 
     private static let imageExtensions: Set<String> = [
         "apng", "avif", "gif", "heic", "heif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp",

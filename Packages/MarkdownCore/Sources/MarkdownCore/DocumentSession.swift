@@ -21,7 +21,9 @@ public enum FileKind: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    public init?(url: URL) { self.init(fileExtension: url.pathExtension) }
+    public init?(url: URL) {
+        self.init(fileExtension: url.pathExtension)
+    }
 }
 
 public extension NSRange {
@@ -46,7 +48,9 @@ public struct DocumentSnapshot: Sendable, Equatable {
     public let fileURL: URL?
     public let isDirty: Bool
     public let availableStatistics: TextStatistics?
-    public var statistics: TextStatistics { availableStatistics ?? TextStatistics(text: text) }
+    public var statistics: TextStatistics {
+        availableStatistics ?? TextStatistics(text: text)
+    }
 
     public init(
         text: String,
@@ -87,7 +91,9 @@ public struct DocumentSessionTextTransition: Sendable {
     fileprivate let destinationDiffers: Bool
     fileprivate let destinationStatistics: TextStatistics
 
-    public var changesText: Bool { destinationDiffers }
+    public var changesText: Bool {
+        destinationDiffers
+    }
 
     public init(sourceText: String, sourceRevision: Int, destinationText: String) {
         self.sourceRevision = sourceRevision
@@ -106,7 +112,10 @@ public final class DocumentSession: ObservableObject {
     @Published public private(set) var fileKind: FileKind
     @Published public private(set) var isDirty: Bool
     @Published public private(set) var availableStatistics: TextStatistics?
-    public var statistics: TextStatistics { availableStatistics ?? TextStatistics(text: text) }
+    public var statistics: TextStatistics {
+        availableStatistics ?? TextStatistics(text: text)
+    }
+
     private(set) var statisticsTask: Task<Void, Never>?
     public private(set) var savedText: String?
     private var textChangeContinuations: [UUID: AsyncStream<DocumentTextChange>.Continuation] = [:]
@@ -173,7 +182,9 @@ public final class DocumentSession: ObservableObject {
 
     deinit {
         statisticsTask?.cancel()
-        for continuation in textChangeContinuations.values { continuation.finish() }
+        for continuation in textChangeContinuations.values {
+            continuation.finish()
+        }
     }
 
     private init(text: String, url: URL?, fileKind: FileKind?, isDirty: Bool, statistics: TextStatistics?) {
@@ -212,7 +223,9 @@ public final class DocumentSession: ObservableObject {
         replaceText(newText, refreshStatistics: refreshStatistics)
     }
 
-    public func refreshStatistics() { applyStatistics(TextStatistics(text: text)) }
+    public func refreshStatistics() {
+        applyStatistics(TextStatistics(text: text))
+    }
 
     public func applyStatistics(_ newStatistics: TextStatistics) {
         cancelStatisticsTask()
@@ -309,6 +322,8 @@ public final class DocumentSession: ObservableObject {
 
     private func emitTextChange() {
         let change = currentTextChange
-        for continuation in textChangeContinuations.values { continuation.yield(change) }
+        for continuation in textChangeContinuations.values {
+            continuation.yield(change)
+        }
     }
 }

@@ -72,26 +72,37 @@ public struct CompletionEngine: Sendable {
         let prefixRange = NSRange(location: line.range.location, length: max(0, cursor - line.range.location))
         let linePrefix = MarkdownTextEditingSupport.substring(prefixRange, in: text)
 
-        if let frontmatterContext = frontmatterKeyContext(text: text, line: line, linePrefix: linePrefix, cursor: cursor) {
-            return frontmatterCompletions(context: frontmatterContext, workspace: workspace)
+        if let fmCtx = frontmatterKeyContext(text: text, line: line, linePrefix: linePrefix, cursor: cursor) {
+            return rankSimple(
+                unique(Self.builtInFrontmatterKeys + workspace.frontmatterKeys),
+                kind: .frontmatterKey, context: fmCtx, workspace: workspace
+            ) { "\($0): " }
         }
         if isInsideFrontmatter(text: text, cursor: cursor) { return [] }
-        if let fenceContext = fenceInfoContext(in: text, linePrefix: linePrefix, lineStart: line.range.location, cursor: cursor) {
-            return languageCompletions(context: fenceContext, workspace: workspace)
+        if let fence = fenceInfoContext(
+            in: text,
+            linePrefix: linePrefix,
+            lineStart: line.range.location,
+            cursor: cursor
+        ) {
+            return rankSimple(Self.languageIDs, kind: .language, context: fence, workspace: workspace)
         }
         if MarkdownFenceScanner.openFence(in: text, before: line.range.location, indentation: .anyWhitespace) != nil {
             return []
         }
-        if let destination = destinationContext(in: linePrefix, cursor: cursor) {
-            return destination.isImage
-                ? imageCompletions(context: destination, workspace: workspace)
-                : linkCompletions(context: destination, workspace: workspace)
+        if let dest = destinationContext(in: linePrefix, cursor: cursor) {
+            return dest.isImage
+                ? imageCompletions(context: dest, workspace: workspace)
+                : linkCompletions(context: dest, workspace: workspace)
         }
         if let emoji = emojiContext(in: linePrefix, lineStart: line.range.location, cursor: cursor) {
             return emojiCompletions(context: emoji, workspace: workspace)
         }
-        if let component = componentContext(linePrefix: linePrefix, lineStart: line.range.location, cursor: cursor, workspace: workspace) {
-            return componentCompletions(context: component, text: text, workspace: workspace)
+        if let comp = componentContext(
+            linePrefix: linePrefix, lineStart: line.range.location, cursor: cursor, workspace: workspace
+        ) {
+            let names = unique(workspace.componentNames + MDXImportParser.componentNames(in: text))
+            return rankSimple(names, kind: .component, context: comp, workspace: workspace)
         }
         if let snippet = lineStartContext(line: line, linePrefix: linePrefix, cursor: cursor) {
             return snippetCompletions(context: snippet, workspace: workspace)
@@ -104,7 +115,9 @@ private struct CompletionContext { let query: String; let replacementRange: NSRa
 private struct DestinationContext {
     let matchQuery: String; let replacementRange: NSRange; let prefixesDotSlash: Bool; let isImage: Bool
 }
+
 private struct RankedCompletion { let completion: Completion; let matchText: String; let order: Int }
+private struct ScoredCompletion { let completion: Completion; let score: Int; let order: Int }
 
 private extension CompletionEngine {
     static let languageIDs = [
@@ -173,15 +186,13 @@ private extension CompletionEngine {
         guard query.count >= 2,
               query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "+" })
         else { return nil }
-        let colonOffset = MarkdownTextEditingSupport.utf16Length(String(linePrefix[..<colon.lowerBound]))
-        let location = lineStart + colonOffset
+        let location = lineStart + MarkdownTextEditingSupport.utf16Length(String(linePrefix[..<colon.lowerBound]))
         return CompletionContext(query: query, replacementRange: NSRange(location: location, length: cursor - location))
     }
 
     func fenceInfoContext(in text: String, linePrefix: String, lineStart: Int, cursor: Int) -> CompletionContext? {
         let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let contentStart = Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)
-        let content = linePrefix[contentStart...]
+        let content = linePrefix[Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)...]
         guard let first = content.first, first == "`" || first == "~" else { return nil }
         let markerCount = content.prefix { $0 == first }.count
         guard markerCount >= 3 else { return nil }
@@ -199,8 +210,7 @@ private extension CompletionEngine {
     ) -> CompletionContext? {
         guard isInsideFrontmatter(text: text, cursor: cursor) else { return nil }
         let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let contentStart = Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)
-        let query = String(linePrefix[contentStart...])
+        let query = String(linePrefix[Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)...])
         guard !query.contains(":"), query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
             return nil
         }
@@ -226,25 +236,28 @@ private extension CompletionEngine {
         guard !query.hasPrefix("/"),
               query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." })
         else { return nil }
-        let queryStart = MarkdownTextEditingSupport.utf16Length(String(linePrefix[..<openAngle.upperBound]))
-        let location = lineStart + queryStart
+        let location = lineStart + MarkdownTextEditingSupport.utf16Length(String(linePrefix[..<openAngle.upperBound]))
         return CompletionContext(query: query, replacementRange: NSRange(location: location, length: cursor - location))
     }
 
     func lineStartContext(line: MarkdownLine, linePrefix: String, cursor: Int) -> CompletionContext? {
         let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let contentStart = Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)
-        let query = String(linePrefix[contentStart...])
+        let query = String(linePrefix[Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)...])
         guard query.isEmpty || query.allSatisfy({ "#>-".contains($0) }) else { return nil }
         let location = line.range.location + leadingWhitespace
         return CompletionContext(query: query, replacementRange: NSRange(location: location, length: cursor - location))
     }
 
-    func languageCompletions(context: CompletionContext, workspace: CompletionWorkspace) -> [Completion] {
-        ranked(Self.languageIDs.enumerated().map {
+    func rankSimple(
+        _ items: [String], kind: Completion.Kind, context: CompletionContext,
+        workspace: CompletionWorkspace, insert: (String) -> String = { $0 }
+    ) -> [Completion] {
+        ranked(items.enumerated().map { order, item in
             RankedCompletion(
-                completion: Completion(label: $1, insertText: $1, kind: .language, replacementRange: context.replacementRange),
-                matchText: $1, order: $0
+                completion: Completion(
+                    label: item, insertText: insert(item), kind: kind, replacementRange: context.replacementRange
+                ),
+                matchText: item, order: order
             )
         }, query: context.query, workspace: workspace)
     }
@@ -266,7 +279,9 @@ private extension CompletionEngine {
         let base = candidates.count
         for (offset, anchor) in workspace.currentFileHeadingAnchors.enumerated() {
             candidates.append(RankedCompletion(
-                completion: Completion(label: anchor, insertText: anchor, kind: .headingAnchor, replacementRange: context.replacementRange),
+                completion: Completion(
+                    label: anchor, insertText: anchor, kind: .headingAnchor, replacementRange: context.replacementRange
+                ),
                 matchText: anchor, order: base + offset
             ))
         }
@@ -287,33 +302,13 @@ private extension CompletionEngine {
     }
 
     func emojiCompletions(context: CompletionContext, workspace: CompletionWorkspace) -> [Completion] {
-        ranked(Self.emojiShortcodes.enumerated().map {
+        ranked(Self.emojiShortcodes.enumerated().map { offset, entry in
             RankedCompletion(
                 completion: Completion(
-                    id: "emoji:\($1.name)", label: ":\($1.name):", insertText: $1.character,
+                    id: "emoji:\(entry.name)", label: ":\(entry.name):", insertText: entry.character,
                     kind: .emoji, replacementRange: context.replacementRange
                 ),
-                matchText: $1.name, order: $0
-            )
-        }, query: context.query, workspace: workspace)
-    }
-
-    func frontmatterCompletions(context: CompletionContext, workspace: CompletionWorkspace) -> [Completion] {
-        let keys = unique(Self.builtInFrontmatterKeys + workspace.frontmatterKeys)
-        return ranked(keys.enumerated().map {
-            RankedCompletion(
-                completion: Completion(label: $1, insertText: "\($1): ", kind: .frontmatterKey, replacementRange: context.replacementRange),
-                matchText: $1, order: $0
-            )
-        }, query: context.query, workspace: workspace)
-    }
-
-    func componentCompletions(context: CompletionContext, text: String, workspace: CompletionWorkspace) -> [Completion] {
-        let names = unique(workspace.componentNames + MDXImportParser.componentNames(in: text))
-        return ranked(names.enumerated().map {
-            RankedCompletion(
-                completion: Completion(label: $1, insertText: $1, kind: .component, replacementRange: context.replacementRange),
-                matchText: $1, order: $0
+                matchText: entry.name, order: offset
             )
         }, query: context.query, workspace: workspace)
     }
@@ -323,34 +318,38 @@ private extension CompletionEngine {
             ? Self.snippets.filter { $0.label != "Frontmatter Block" } : Self.snippets
         let recentRanks = recentIDMap(workspace)
         let query = context.query
-        return items.enumerated().map { order, snippet -> (completion: Completion, score: Int, order: Int) in
+        return items.enumerated().map { order, snippet -> ScoredCompletion in
             let completion = Completion(
                 label: snippet.label, insertText: snippet.insertText, detail: "Markdown snippet",
                 kind: .snippet, replacementRange: context.replacementRange
             )
             let prefixBoost = !query.isEmpty && snippet.insertText.hasPrefix(query) ? 1000 : 0
             let recentBoost = recentRanks[completion.id].map { max(0, 250 - $0) } ?? 0
-            return (completion, prefixBoost + recentBoost, order)
+            return ScoredCompletion(completion: completion, score: prefixBoost + recentBoost, order: order)
         }
         .sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }
         .map(\.completion)
     }
 
     func ranked(_ candidates: [RankedCompletion], query: String, workspace: CompletionWorkspace) -> [Completion] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let recentRanks = recentIDMap(workspace)
-        return candidates.compactMap { candidate -> (completion: Completion, score: Int, order: Int)? in
+        return candidates.compactMap { candidate -> ScoredCompletion? in
             let base: Int
-            if q.isEmpty {
+            if normalized.isEmpty {
                 base = 1000
             } else {
                 let text = candidate.matchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if text.hasPrefix(q) { base = 2000 }
-                else if fuzzyMatches(query: q, candidate: text) { base = 1000 }
-                else { return nil }
+                if text.hasPrefix(normalized) {
+                    base = 2000
+                } else if fuzzyMatches(query: normalized, candidate: text) {
+                    base = 1000
+                } else {
+                    return nil
+                }
             }
             let recent = recentRanks[candidate.completion.id].map { max(0, 250 - $0) } ?? 0
-            return (candidate.completion, base + recent, candidate.order)
+            return ScoredCompletion(completion: candidate.completion, score: base + recent, order: candidate.order)
         }
         .sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
@@ -365,7 +364,9 @@ private extension CompletionEngine {
 
     func recentIDMap(_ workspace: CompletionWorkspace) -> [String: Int] {
         var ranks: [String: Int] = [:]
-        for (rank, id) in workspace.recentlyUsedCompletionIDs.enumerated() where ranks[id] == nil { ranks[id] = rank }
+        for (rank, id) in workspace.recentlyUsedCompletionIDs.enumerated() where ranks[id] == nil {
+            ranks[id] = rank
+        }
         return ranks
     }
 

@@ -9,9 +9,17 @@ public struct MarkdownInlineImageRegion: Sendable, Equatable {
     public let titleRange: NSRange?
     public let chromeRanges: MarkdownInlineImageChromeRanges
 
-    public var openingChromeRange: NSRange { chromeRanges.opening }
-    public var separatorChromeRange: NSRange { chromeRanges.separator }
-    public var closingChromeRange: NSRange { chromeRanges.closing }
+    public var openingChromeRange: NSRange {
+        chromeRanges.opening
+    }
+
+    public var separatorChromeRange: NSRange {
+        chromeRanges.separator
+    }
+
+    public var closingChromeRange: NSRange {
+        chromeRanges.closing
+    }
 
     public init?(
         in source: String,
@@ -104,7 +112,11 @@ public struct MarkdownInlineImageChromeRanges: Sendable, Equatable {
     }
 
     fileprivate func shifted(by delta: Int) -> Self {
-        Self(opening: opening.shifted(by: delta), separator: separator.shifted(by: delta), closing: closing.shifted(by: delta))
+        Self(
+            opening: opening.shifted(by: delta),
+            separator: separator.shifted(by: delta),
+            closing: closing.shifted(by: delta)
+        )
     }
 }
 
@@ -175,26 +187,32 @@ public enum MarkdownImageThumbnailPolicy {
     public static func eligibility(for source: MarkdownImageWorkspaceSource) -> MarkdownImageThumbnailEligibility {
         let trimmed = source.source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .stayRaw(.emptySource) }
-        if let scheme = sourceScheme(in: trimmed) {
-            return switch scheme {
-            case "http", "https": .stayRaw(.remoteHTTPSource(scheme: scheme))
-            case "data": .stayRaw(.dataSource)
-            case "file": .stayRaw(.fileSource)
-            default: .stayRaw(.unsupportedSourceScheme(scheme))
-            }
-        }
-        guard source.hasDirectoryScope else { return .stayRaw(.noDirectoryScope) }
-        guard source.isInsideWorkspaceRoot else { return .stayRaw(.outsideWorkspace) }
-        guard let path = source.resolvedWorkspaceRelativePath else { return .stayRaw(.unresolvedWorkspacePath) }
-        let ext = (path as NSString).pathExtension.lowercased()
-        guard MarkdownImageAssetPolicy.isAllowedPathExtension(ext) else {
-            return .stayRaw(.unsupportedPathExtension(ext))
-        }
-        guard let bytes = source.fileByteCount else { return .stayRaw(.missingFileSize) }
-        guard bytes <= MarkdownImageAssetPolicy.maximumFileSizeBytes else {
-            return .stayRaw(.fileTooLarge(actualBytes: bytes, maximumBytes: MarkdownImageAssetPolicy.maximumFileSizeBytes))
-        }
+        if let schemeReason = schemeRejection(for: trimmed) { return .stayRaw(schemeReason) }
+        if let workspaceReason = workspaceRejection(for: source) { return .stayRaw(workspaceReason) }
         return .thumbnailEligible
+    }
+
+    private static func schemeRejection(for trimmed: String) -> MarkdownImageStayRawReason? {
+        guard let scheme = sourceScheme(in: trimmed) else { return nil }
+        return switch scheme {
+        case "http", "https": .remoteHTTPSource(scheme: scheme)
+        case "data": .dataSource
+        case "file": .fileSource
+        default: .unsupportedSourceScheme(scheme)
+        }
+    }
+
+    private static func workspaceRejection(for source: MarkdownImageWorkspaceSource) -> MarkdownImageStayRawReason? {
+        guard source.hasDirectoryScope else { return .noDirectoryScope }
+        guard source.isInsideWorkspaceRoot else { return .outsideWorkspace }
+        guard let path = source.resolvedWorkspaceRelativePath else { return .unresolvedWorkspacePath }
+        let ext = (path as NSString).pathExtension.lowercased()
+        guard MarkdownImageAssetPolicy.isAllowedPathExtension(ext) else { return .unsupportedPathExtension(ext) }
+        guard let bytes = source.fileByteCount else { return .missingFileSize }
+        guard bytes <= MarkdownImageAssetPolicy.maximumFileSizeBytes else {
+            return .fileTooLarge(actualBytes: bytes, maximumBytes: MarkdownImageAssetPolicy.maximumFileSizeBytes)
+        }
+        return nil
     }
 
     private static func sourceScheme(in source: String) -> String? {

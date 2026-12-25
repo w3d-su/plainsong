@@ -18,7 +18,9 @@ public struct EditorFindSession: Equatable, Sendable {
     public let currentOrdinal: Int?
     public let caretAnchorUTF16: Int
 
-    public var total: Int { matches.count }
+    public var total: Int {
+        matches.count
+    }
 
     public var currentMatch: TextSearchMatch? {
         guard let currentOrdinal, matches.indices.contains(currentOrdinal - 1) else { return nil }
@@ -75,8 +77,13 @@ public struct EditorFindSession: Equatable, Sendable {
              caretAnchorUTF16: caretAnchorUTF16, preferredOrdinal: ordinal)
     }
 
-    public func next() -> Self { stepped(by: 1) }
-    public func previous() -> Self { stepped(by: -1) }
+    public func next() -> Self {
+        stepped(by: 1)
+    }
+
+    public func previous() -> Self {
+        stepped(by: -1)
+    }
 
     public func stepped(by steps: Int) -> Self {
         guard !matches.isEmpty, steps != 0 else { return self }

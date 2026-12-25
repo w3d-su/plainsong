@@ -19,20 +19,38 @@ struct MarkdownLineCursor {
         var idx = offset
         var col = column
         while idx < end {
-            let u = units[idx]
-            if u == MarkdownUnit.space { col += 1 }
-            else if u == MarkdownUnit.tab { col += 4 - col % 4 }
-            else { return (idx, col) }
+            let unit = units[idx]
+            if unit == MarkdownUnit.space {
+                col += 1
+            } else if unit == MarkdownUnit.tab {
+                col += 4 - col % 4
+            } else {
+                return (idx, col)
+            }
             idx += 1
         }
         return (idx, col)
     }
 
-    var indent: Int { nextNonspace.column - column }
-    var isIndented: Bool { allowsIndentedCode && indent >= 4 }
-    var isBlank: Bool { nextNonspace.offset >= end }
-    var current: UInt16? { unit(at: offset) }
-    func unit(at index: Int) -> UInt16? { index < end ? units[index] : nil }
+    var indent: Int {
+        nextNonspace.column - column
+    }
+
+    var isIndented: Bool {
+        allowsIndentedCode && indent >= 4
+    }
+
+    var isBlank: Bool {
+        nextNonspace.offset >= end
+    }
+
+    var current: UInt16? {
+        unit(at: offset)
+    }
+
+    func unit(at index: Int) -> UInt16? {
+        index < end ? units[index] : nil
+    }
 
     mutating func advanceToNextNonspace() {
         let next = nextNonspace
@@ -78,12 +96,25 @@ enum MarkdownUnit {
     static let openBrace: UInt16 = 0x7B, pipe: UInt16 = 0x7C, closeBrace: UInt16 = 0x7D
     static let tilde: UInt16 = 0x7E, byteOrderMark: UInt16 = 0xFEFF
 
-    static func isSpaceOrTab(_ unit: UInt16?) -> Bool { unit == space || unit == tab }
-    static func isASCIILetter(_ unit: UInt16) -> Bool { (0x41 ... 0x5A).contains(unit) || (0x61 ... 0x7A).contains(unit) }
-    static func isASCIIDigit(_ unit: UInt16) -> Bool { (0x30 ... 0x39).contains(unit) }
+    static func isSpaceOrTab(_ unit: UInt16?) -> Bool {
+        unit == space || unit == tab
+    }
+
+    static func isASCIILetter(_ unit: UInt16) -> Bool {
+        (0x41 ... 0x5A).contains(unit) || (0x61 ... 0x7A)
+            .contains(unit)
+    }
+
+    static func isASCIIDigit(_ unit: UInt16) -> Bool {
+        (0x30 ... 0x39).contains(unit)
+    }
+
     static func isASCIIPunctuation(_ unit: UInt16) -> Bool {
         (0x21 ... 0x2F).contains(unit) || (0x3A ... 0x40).contains(unit)
             || (0x5B ... 0x60).contains(unit) || (0x7B ... 0x7E).contains(unit)
     }
-    static func lowercased(_ unit: UInt16) -> UInt16 { (0x41 ... 0x5A).contains(unit) ? unit + 0x20 : unit }
+
+    static func lowercased(_ unit: UInt16) -> UInt16 {
+        (0x41 ... 0x5A).contains(unit) ? unit + 0x20 : unit
+    }
 }

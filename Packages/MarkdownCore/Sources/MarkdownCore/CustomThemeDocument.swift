@@ -106,24 +106,32 @@ public enum CustomThemeValidation {
         guard let text = String(bytes: data, encoding: .utf8) else { throw .invalidUTF8 }
         guard let root = StrictJSONParser.parseObject(text) else { throw .invalidJSON }
         if let unknown = unknownField(in: root, allowed: rootKeys, path: "") { throw .unknownField(unknown) }
-
-        guard let schemaValue = root["schemaVersion"] else { throw .missingField("schemaVersion") }
-        guard case let .integer(version) = schemaValue else { throw .invalidJSON }
-        guard version == CustomThemeDocument.schemaVersion else { throw .unsupportedSchemaVersion(version) }
-
-        let id = try requiredString("id", in: root)
-        guard isIdentifier(id) else { throw .identifier }
-        guard !reservedIdentifiers.contains(id) else { throw .reservedIdentifier(id) }
-
-        let rawName = try requiredString("name", in: root)
-        guard let name = normalizedName(rawName) else { throw .name }
-
+        try validateSchemaVersion(in: root)
+        let id = try validatedIdentifier(in: root, reservedIdentifiers: reservedIdentifiers)
+        guard let name = try normalizedName(requiredString("name", in: root)) else { throw .name }
         guard let lightValue = root["light"] else { throw .missingField("light") }
         let light = try parsePalette(lightValue, path: "light")
         let dark = try root["dark"].map { value throws(CustomThemeValidationFailure) in
             try parsePalette(value, path: "dark")
         }
         return CustomThemeDocument(id: id, name: name, light: light, dark: dark)
+    }
+
+    private static func validateSchemaVersion(
+        in root: [String: StrictJSONValue]
+    ) throws(CustomThemeValidationFailure) {
+        guard let schemaValue = root["schemaVersion"] else { throw .missingField("schemaVersion") }
+        guard case let .integer(version) = schemaValue else { throw .invalidJSON }
+        guard version == CustomThemeDocument.schemaVersion else { throw .unsupportedSchemaVersion(version) }
+    }
+
+    private static func validatedIdentifier(
+        in root: [String: StrictJSONValue], reservedIdentifiers: Set<String>
+    ) throws(CustomThemeValidationFailure) -> String {
+        let id = try requiredString("id", in: root)
+        guard isIdentifier(id) else { throw .identifier }
+        guard !reservedIdentifiers.contains(id) else { throw .reservedIdentifier(id) }
+        return id
     }
 
     private static func requiredString(
@@ -288,21 +296,15 @@ private struct StrictJSONParser {
         return nil
     }
 
+    private static let escapeMap: [Unicode.Scalar: Unicode.Scalar] = [
+        "\"": "\"", "\\": "\\", "/": "/", "b": "\u{08}", "f": "\u{0C}", "n": "\n", "r": "\r", "t": "\t",
+    ]
+
     private mutating func parseEscape() -> Unicode.Scalar? {
         guard let scalar = peek() else { return nil }
         index += 1
-        switch scalar {
-        case "\"": return "\""
-        case "\\": return "\\"
-        case "/": return "/"
-        case "b": return "\u{08}"
-        case "f": return "\u{0C}"
-        case "n": return "\n"
-        case "r": return "\r"
-        case "t": return "\t"
-        case "u": return parseUnicodeEscape()
-        default: return nil
-        }
+        if scalar == "u" { return parseUnicodeEscape() }
+        return Self.escapeMap[scalar]
     }
 
     private mutating func parseUnicodeEscape() -> Unicode.Scalar? {
@@ -332,20 +334,18 @@ private struct StrictJSONParser {
         if peek() == "-" { index += 1 }
         guard let first = peek(), ("0" ... "9").contains(first) else { return nil }
         index += 1
-        if first != "0" { while let s = peek(), ("0" ... "9").contains(s) { index += 1 } }
+        if first != "0" { skipDigits() }
         var isExactInteger = true
         if peek() == "." {
             isExactInteger = false
             index += 1
-            guard let frac = peek(), ("0" ... "9").contains(frac) else { return nil }
-            while let s = peek(), ("0" ... "9").contains(s) { index += 1 }
+            guard skipAtLeastOneDigit() else { return nil }
         }
         if peek() == "e" || peek() == "E" {
             isExactInteger = false
             index += 1
             if peek() == "+" || peek() == "-" { index += 1 }
-            guard let exp = peek(), ("0" ... "9").contains(exp) else { return nil }
-            while let s = peek(), ("0" ... "9").contains(s) { index += 1 }
+            guard skipAtLeastOneDigit() else { return nil }
         }
         guard isExactInteger, let value = Int(String(String.UnicodeScalarView(scalars[start ..< index]))) else {
             return .other
@@ -353,16 +353,35 @@ private struct StrictJSONParser {
         return .integer(value)
     }
 
+    private mutating func skipDigits() {
+        while let scalar = peek(), ("0" ... "9").contains(scalar) {
+            index += 1
+        }
+    }
+
+    private mutating func skipAtLeastOneDigit() -> Bool {
+        guard let scalar = peek(), ("0" ... "9").contains(scalar) else { return false }
+        index += 1
+        skipDigits()
+        return true
+    }
+
     private mutating func consumeLiteral(_ literal: String) -> Bool {
-        for scalar in literal.unicodeScalars { guard consume(scalar) else { return false } }
+        for scalar in literal.unicodeScalars {
+            guard consume(scalar) else { return false }
+        }
         return true
     }
 
     private mutating func skipWhitespace() {
-        while let s = peek(), s == " " || s == "\n" || s == "\r" || s == "\t" { index += 1 }
+        while let scalar = peek(), scalar == " " || scalar == "\n" || scalar == "\r" || scalar == "\t" {
+            index += 1
+        }
     }
 
-    private func peek() -> Unicode.Scalar? { index < scalars.count ? scalars[index] : nil }
+    private func peek() -> Unicode.Scalar? {
+        index < scalars.count ? scalars[index] : nil
+    }
 
     private mutating func consume(_ expected: Unicode.Scalar) -> Bool {
         guard peek() == expected else { return false }

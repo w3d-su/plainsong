@@ -1,5 +1,5 @@
-import Foundation
 internal import SourceTextBuffers
+import Foundation
 
 /// The opening line of a fenced code block that is still open.
 public struct MarkdownFence: Equatable, Sendable {
@@ -72,7 +72,9 @@ extension MarkdownFenceScanner {
     ) -> MarkdownFence? {
         var scan = MarkdownFenceLineScan(units: units, indentation: indentation)
         let limit = units.unitLimit(beforeUTF16Offset: location)
-        while scan.position < limit, scan.position < units.count { scan.consumeLine() }
+        while scan.position < limit, scan.position < units.count {
+            scan.consumeLine()
+        }
         return scan.openFence.map { units.publicFence($0) }
     }
 
@@ -105,13 +107,19 @@ extension MarkdownFenceScanner {
             }
         }
         let startLimit = units.unitLimit(beforeUTF16Offset: start)
-        while scan.position < startLimit, scan.position < units.count { scan.consumeLine() }
+        while scan.position < startLimit, scan.position < units.count {
+            scan.consumeLine()
+        }
         if let open = scan.openFence { start = units.utf16Offset(ofUnit: open.lineStart) }
 
         let endLimit = units.unitLimit(beforeUTF16Offset: end)
-        while scan.position < endLimit, scan.position < units.count { scan.consumeLine() }
+        while scan.position < endLimit, scan.position < units.count {
+            scan.consumeLine()
+        }
         if scan.openFence != nil {
-            while scan.position < units.count { if scan.consumeLine() { break } }
+            while scan.position < units.count {
+                if scan.consumeLine() { break }
+            }
             end = max(end, units.utf16Offset(ofUnit: scan.position))
         }
         return NSRange(location: start, length: max(0, end - start))
@@ -186,7 +194,10 @@ struct MarkdownFenceScanUnits {
     }
 
     func stringIndex(at unit: Int, in text: String) -> String.Index {
-        source != nil ? text.utf8.index(text.startIndex, offsetBy: unit) : text.utf16.index(text.startIndex, offsetBy: unit)
+        source != nil ? text.utf8.index(text.startIndex, offsetBy: unit) : text.utf16.index(
+            text.startIndex,
+            offsetBy: unit
+        )
     }
 
     func unitLimit(beforeUTF16Offset offset: Int) -> Int {
@@ -251,7 +262,9 @@ struct MarkdownFenceScanUnits {
             return nil
         }
         var index = start + 3
-        while index < count, self[index] == 0x20 || self[index] == 0x09 { index += 1 }
+        while index < count, self[index] == 0x20 || self[index] == 0x09 {
+            index += 1
+        }
         return index == count || self[index] == 0x0A || self[index] == 0x0D ? index : nil
     }
 }
@@ -261,7 +274,9 @@ struct MarkdownFenceLineScan {
     struct Frontmatter {
         let marker: UInt16; let openingEnd: Int; let contentStart: Int
         let closingLineStart: Int; let closingEnd: Int; let end: Int
-        var isClosed: Bool { closingLineStart < closingEnd }
+        var isClosed: Bool {
+            closingLineStart < closingEnd
+        }
     }
 
     let units: MarkdownFenceScanUnits
@@ -269,7 +284,10 @@ struct MarkdownFenceLineScan {
     private(set) var position = 0
     private(set) var openFence: OpenFence?
     let frontmatter: Frontmatter?
-    var frontmatterEnd: Int { frontmatter?.end ?? 0 }
+    var frontmatterEnd: Int {
+        frontmatter?.end ?? 0
+    }
+
     private var nextLF = -1
     private var nextCR = -1
 
@@ -291,7 +309,9 @@ struct MarkdownFenceLineScan {
         }
         let marker = units[runStart]
         var index = runStart
-        while index < count, units[index] == marker { index += 1 }
+        while index < count, units[index] == marker {
+            index += 1
+        }
         let length = index - runStart
         guard length >= 3 else {
             position = units.fullLineEnd(terminatorAt: nextTerminator(from: index))
@@ -302,8 +322,12 @@ struct MarkdownFenceLineScan {
         while index < count {
             let unit = units[index]
             if unit == 0x0A || unit == 0x0D { break }
-            if unit == 0x60 { restHasBacktick = true; restIsBlank = false }
-            else if unit != 0x20, unit != 0x09 { restIsBlank = false }
+            if unit == 0x60 {
+                restHasBacktick = true
+                restIsBlank = false
+            } else if unit != 0x20, unit != 0x09 {
+                restIsBlank = false
+            }
             index += 1
         }
         position = units.fullLineEnd(terminatorAt: index)
@@ -324,8 +348,11 @@ struct MarkdownFenceLineScan {
         while index < units.count {
             let unit = units[index]
             if unit == 0x60 || unit == 0x7E { return !isCommonMark || spaces <= 3 ? index : nil }
-            if unit == 0x20 { spaces += 1 }
-            else if unit != 0x09 || isCommonMark { return nil }
+            if unit == 0x20 {
+                spaces += 1
+            } else if unit != 0x09 || isCommonMark {
+                return nil
+            }
             index += 1
         }
         return nil

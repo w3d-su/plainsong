@@ -14,7 +14,13 @@ enum MathEditing {
     static func insertInlineMath(in text: String, selection: NSRange, fileKind: FileKind) -> MarkdownEditResult? {
         let storage = text as NSString
         let selection = MarkdownTextEditingSupport.clamped(selection, to: text)
-        switch MathInsertionContext.evaluate(in: text, storage: storage, selection: selection, fileKind: fileKind, display: false) {
+        switch MathInsertionContext.evaluate(
+            in: text,
+            storage: storage,
+            selection: selection,
+            fileKind: fileKind,
+            display: false
+        ) {
         case .refused: return nil
         case let .existingFormula(inner): return selectionOnly(inner, at: selection.location)
         case .allowed: break
@@ -38,7 +44,13 @@ enum MathEditing {
     static func insertDisplayMath(in text: String, selection: NSRange, fileKind: FileKind) -> MarkdownEditResult? {
         let storage = text as NSString
         let selection = MarkdownTextEditingSupport.clamped(selection, to: text)
-        switch MathInsertionContext.evaluate(in: text, storage: storage, selection: selection, fileKind: fileKind, display: true) {
+        switch MathInsertionContext.evaluate(
+            in: text,
+            storage: storage,
+            selection: selection,
+            fileKind: fileKind,
+            display: true
+        ) {
         case .refused: return nil
         case let .existingFormula(inner): return selectionOnly(inner, at: selection.location)
         case .allowed: break
@@ -54,8 +66,14 @@ enum MathEditing {
         }
         let trimmed = selected.trimmingCharacters(in: .newlines)
         let inner = trimmed.isEmpty ? "x" : trimmed
-        let prefix = paragraphBreaks(existing: lineBreakCount(before: insertionRange.location, in: storage), needed: insertionRange.location > 0)
-        let suffix = paragraphBreaks(existing: lineBreakCount(after: NSMaxRange(insertionRange), in: storage), needed: NSMaxRange(insertionRange) < storage.length)
+        let prefix = paragraphBreaks(
+            existing: lineBreakCount(before: insertionRange.location, in: storage),
+            needed: insertionRange.location > 0
+        )
+        let suffix = paragraphBreaks(
+            existing: lineBreakCount(after: NSMaxRange(insertionRange), in: storage),
+            needed: NSMaxRange(insertionRange) < storage.length
+        )
         let replacement = "\(prefix)$$\n\(inner)\n$$\(suffix)"
         let innerStart = insertionRange.location + MarkdownTextEditingSupport.utf16Length(prefix) + 3
         return MarkdownTextEditingSupport.replacement(
@@ -75,12 +93,18 @@ enum MathEditing {
 
     private static func isEscaped(at location: Int, in storage: NSString) -> Bool {
         var count = 0; var index = location
-        while index > 0, storage.character(at: index - 1) == backslash { count += 1; index -= 1 }
+        while index > 0, storage.character(at: index - 1) == backslash {
+            count += 1; index -= 1
+        }
         return count % 2 == 1
     }
 
     private static func selectionOnly(_ selection: NSRange, at location: Int) -> MarkdownEditResult {
-        MarkdownTextEditingSupport.replacement(range: NSRange(location: location, length: 0), string: "", selection: selection)
+        MarkdownTextEditingSupport.replacement(
+            range: NSRange(location: location, length: 0),
+            string: "",
+            selection: selection
+        )
     }
 
     private static func paragraphBreaks(existing: Int, needed: Bool) -> String {
@@ -89,24 +113,34 @@ enum MathEditing {
     }
 
     private static func lineBreakCount(before location: Int, in storage: NSString) -> Int {
-        var count = 0; var index = location
+        var count = 0
+        var index = location
         while index > 0 {
-            let u = storage.character(at: index - 1)
-            if u == 10, index >= 2, storage.character(at: index - 2) == 13 { index -= 2 }
-            else if u == 10 || u == 13 { index -= 1 }
-            else { break }
+            let unit = storage.character(at: index - 1)
+            if unit == 10, index >= 2, storage.character(at: index - 2) == 13 {
+                index -= 2
+            } else if unit == 10 || unit == 13 {
+                index -= 1
+            } else {
+                break
+            }
             count += 1
         }
         return count
     }
 
     private static func lineBreakCount(after location: Int, in storage: NSString) -> Int {
-        var count = 0; var index = location
+        var count = 0
+        var index = location
         while index < storage.length {
-            let u = storage.character(at: index)
-            if u == 13, index + 1 < storage.length, storage.character(at: index + 1) == 10 { index += 2 }
-            else if u == 10 || u == 13 { index += 1 }
-            else { break }
+            let unit = storage.character(at: index)
+            if unit == 13, index + 1 < storage.length, storage.character(at: index + 1) == 10 {
+                index += 2
+            } else if unit == 10 || unit == 13 {
+                index += 1
+            } else {
+                break
+            }
             count += 1
         }
         return count
@@ -120,7 +154,9 @@ enum MathInsertionContext {
     private static let dollar: unichar = 0x24
     private static let backslash: unichar = 0x5C
 
-    static func evaluate(in text: String, selection: NSRange, fileKind: FileKind, display: Bool) -> MathInsertionVerdict {
+    static func evaluate(in text: String, selection: NSRange, fileKind: FileKind,
+                         display: Bool) -> MathInsertionVerdict
+    {
         evaluate(in: text, storage: text as NSString, selection: selection, fileKind: fileKind, display: display)
     }
 
@@ -128,7 +164,12 @@ enum MathInsertionContext {
         in text: String, storage: NSString, selection: NSRange, fileKind: FileKind, display: Bool
     ) -> MathInsertionVerdict {
         let selection = MarkdownTextEditingSupport.clamped(selection, to: text)
-        if let verdict = blockVerdict(in: text, storage: storage, start: selection.location, end: NSMaxRange(selection)) {
+        if let verdict = blockVerdict(
+            in: text,
+            storage: storage,
+            start: selection.location,
+            end: NSMaxRange(selection)
+        ) {
             return verdict
         }
         let lines = MarkdownTextEditingSupport.lines(overlapping: selection, in: storage)
@@ -145,7 +186,9 @@ enum MathInsertionContext {
     private enum RegionKind { case fence(marker: unichar, length: Int), dollarBlock }
     private struct OpenRegion { let kind: RegionKind; let isFormula: Bool; let start: Int; let innerStart: Int }
 
-    private static func blockVerdict(in text: String, storage: NSString, start: Int, end: Int) -> MathInsertionVerdict? {
+    private static func blockVerdict(in text: String, storage: NSString, start: Int,
+                                     end: Int) -> MathInsertionVerdict?
+    {
         var next: MarkdownLine? = MarkdownTextEditingSupport.line(containing: 0, in: storage)
         if let fm = MarkdownFenceScanner.frontmatter(in: text) {
             let closing = MarkdownTextEditingSupport.line(containing: NSMaxRange(fm.contentRange), in: storage)
@@ -199,7 +242,12 @@ enum MathInsertionContext {
             )
         }
         if isDollarBlockLine(units) {
-            return OpenRegion(kind: .dollarBlock, isFormula: true, start: line.range.location, innerStart: line.fullEndLocation)
+            return OpenRegion(
+                kind: .dollarBlock,
+                isFormula: true,
+                start: line.range.location,
+                innerStart: line.fullEndLocation
+            )
         }
         return nil
     }
@@ -231,7 +279,9 @@ enum MathInsertionContext {
             if unit == backslash { index += 2; continue }
             guard unit == backtick || unit == dollar else { index += 1; continue }
             let run = runLength(units, at: index, of: unit)
-            guard let close = closingRun(in: units, from: index + run, length: run, of: unit), close > index + run else {
+            guard let close = closingRun(in: units, from: index + run, length: run, of: unit),
+                  close > index + run
+            else {
                 index += run; continue
             }
             let outer = NSRange(location: base + index, length: close + run - index)
@@ -251,12 +301,15 @@ enum MathInsertionContext {
     private static func closingRun(in units: [unichar], from start: Int, length: Int, of marker: unichar) -> Int? {
         var index = start
         while index < units.count {
-            if marker == dollar, units[index] == backslash { index += 2 }
-            else if units[index] == marker {
+            if marker == dollar, units[index] == backslash {
+                index += 2
+            } else if units[index] == marker {
                 let run = runLength(units, at: index, of: marker)
                 if run == length { return index }
                 index += run
-            } else { index += 1 }
+            } else {
+                index += 1
+            }
         }
         return nil
     }
@@ -284,17 +337,27 @@ enum MathInsertionContext {
             return indent + 1 < units.count && (units[indent + 1] == 32 || units[indent + 1] == 9)
         }
         var digits = 0
-        while indent + digits < units.count, (0x30 ... 0x39).contains(units[indent + digits]) { digits += 1 }
+        while indent + digits < units.count, (0x30 ... 0x39).contains(units[indent + digits]) {
+            digits += 1
+        }
         let after = indent + digits
         guard (1 ... 9).contains(digits), after + 1 < units.count else { return false }
         return (units[after] == 0x2E || units[after] == 0x29) && (units[after + 1] == 32 || units[after + 1] == 9)
     }
 
     private static func leadingSpaces(_ units: [unichar]) -> Int {
-        var c = 0; while c < units.count, units[c] == 32 { c += 1 }; return c
+        var count = 0
+        while count < units.count, units[count] == 32 {
+            count += 1
+        }
+        return count
     }
 
     private static func runLength(_ units: [unichar], at index: Int, of marker: unichar) -> Int {
-        var l = 0; while index + l < units.count, units[index + l] == marker { l += 1 }; return l
+        var length = 0
+        while index + length < units.count, units[index + length] == marker {
+            length += 1
+        }
+        return length
     }
 }

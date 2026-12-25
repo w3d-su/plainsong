@@ -1,5 +1,5 @@
-import Foundation
 internal import SourceTextBuffers
+import Foundation
 
 struct TextSearchLiteralCursor {
     private enum Backend {
@@ -41,21 +41,38 @@ struct TextSearchLiteralCursor {
         let length = storage.length
         var units = [UInt16](repeating: 0, count: length)
         storage.getCharacters(&units, range: NSRange(location: 0, length: length))
-        let patUnits = Array(pattern.utf16)
+        utf16Units = units
+        backend = Self.selectUTF16Backend(
+            UTF16SelectionInput(
+                text: text, units: units, pattern: Array(pattern.utf16), asciiPattern: asciiPattern,
+                caseSensitive: caseSensitive, wholeWord: wholeWord, instrumentation: instrumentation
+            )
+        )
+    }
 
-        let srcFlags = units.withUnsafeBufferPointer { plainsong_classify_utf16($0.baseAddress, $0.count) }
-        let patFlags = patUnits.withUnsafeBufferPointer { plainsong_classify_utf16($0.baseAddress, $0.count) }
+    private struct UTF16SelectionInput {
+        let text: String
+        let units: [UInt16]
+        let pattern: [UInt16]
+        let asciiPattern: Bool
+        let caseSensitive: Bool
+        let wholeWord: Bool
+        let instrumentation: TextSearchInstrumentation?
+    }
+
+    private static func selectUTF16Backend(_ input: UTF16SelectionInput) -> Backend {
+        let srcFlags = input.units.withUnsafeBufferPointer { plainsong_classify_utf16($0.baseAddress, $0.count) }
+        let patFlags = input.pattern.withUnsafeBufferPointer { plainsong_classify_utf16($0.baseAddress, $0.count) }
         let combined = srcFlags | patFlags
 
-        let asciiFold = !caseSensitive
         var useUTF16KMP = false
         var rejectTrailingCombining = false
         var prefilterASCIIWholeWord = false
 
-        if asciiPattern, Self.supportsMixedASCII(text, caseSensitive: caseSensitive) {
+        if input.asciiPattern, supportsMixedASCII(input.text, caseSensitive: input.caseSensitive) {
             useUTF16KMP = true
-            prefilterASCIIWholeWord = wholeWord
-        } else if caseSensitive {
+            prefilterASCIIWholeWord = input.wholeWord
+        } else if input.caseSensitive {
             let formA = (combined & UInt32(PLAINSONG_UTF16_SAFE_NFC_SENSITIVE)) == 0
             let formB = (combined & UInt32(PLAINSONG_UTF16_DECOMPOSABLE_OR_SPECIAL)) == 0
                 && (combined & UInt32(PLAINSONG_UTF16_ADJACENT_COMBINING)) == 0
@@ -67,29 +84,25 @@ struct TextSearchLiteralCursor {
             useUTF16KMP = true
         }
 
-        utf16Units = units
-        if useUTF16KMP {
-            backend = .utf16KMP(UTF16KMPCursor(
-                units: units, pattern: patUnits, asciiFold: asciiFold,
-                rejectTrailingCombining: rejectTrailingCombining,
-                prefilterASCIIWholeWord: prefilterASCIIWholeWord,
-                instrumentation: instrumentation
-            ))
-        } else {
-            backend = .foundation
-        }
+        guard useUTF16KMP else { return .foundation }
+        return .utf16KMP(UTF16KMPCursor(
+            units: input.units, pattern: input.pattern, asciiFold: !input.caseSensitive,
+            rejectTrailingCombining: rejectTrailingCombining,
+            prefilterASCIIWholeWord: prefilterASCIIWholeWord,
+            instrumentation: input.instrumentation
+        ))
     }
 
     mutating func next(minimumLocation: Int) -> NSRange? {
         switch backend {
         case var .ascii(cursor):
-            let hit = cursor.next(minimumLocation: minimumLocation)
-            backend = .ascii(cursor)
-            return hit
+            backend = .foundation
+            defer { backend = .ascii(cursor) }
+            return cursor.next(minimumLocation: minimumLocation)
         case var .utf16KMP(cursor):
-            let hit = cursor.next(minimumLocation: minimumLocation)
-            backend = .utf16KMP(cursor)
-            return hit
+            backend = .foundation
+            defer { backend = .utf16KMP(cursor) }
+            return cursor.next(minimumLocation: minimumLocation)
         case .foundation:
             let range = NSRange(location: minimumLocation, length: storage.length - minimumLocation)
             let found = storage.range(of: pattern, options: options, range: range)
@@ -107,7 +120,7 @@ struct TextSearchLiteralCursor {
             let folded = caseSensitive
                 ? source.decomposedStringWithCanonicalMapping
                 : source.folding(options: [.caseInsensitive], locale: nil)
-                    .decomposedStringWithCompatibilityMapping
+                .decomposedStringWithCompatibilityMapping
             return !folded.isEmpty && folded.unicodeScalars.allSatisfy { $0.value >= 0x80 }
         }
     }
@@ -147,21 +160,25 @@ private struct ASCIICursor {
                 let visited = sourceLocation - initial
                 instrumentation?.recordLiteralVisit(sourceLength: visited, keyLength: visited)
             }
-            while sourceLocation < bytes.count {
-                let loc = plainsong_next_ascii_match(
-                    bytes.baseAddress, bytes.count, pattern, pattern.count, prefixTable, caseSensitive,
-                    &sourceLocation, &matchedLength
-                )
-                guard loc >= 0 else { break }
-                guard loc >= minimumLocation else { continue }
-                if wholeWord {
-                    if loc > 0, Self.isASCIIWord(bytes[loc - 1]) { continue }
-                    let end = loc + pattern.count
-                    if end < bytes.count, Self.isASCIIWord(bytes[end]) { continue }
+            return pattern.withUnsafeBufferPointer { patBuf in
+                prefixTable.withUnsafeBufferPointer { prefBuf in
+                    while sourceLocation < bytes.count {
+                        let loc = plainsong_next_ascii_match(
+                            bytes.baseAddress, bytes.count, patBuf.baseAddress, patBuf.count, prefBuf.baseAddress,
+                            caseSensitive, &sourceLocation, &matchedLength
+                        )
+                        guard loc >= 0 else { break }
+                        guard loc >= minimumLocation else { continue }
+                        if wholeWord {
+                            if loc > 0, Self.isASCIIWord(bytes[loc - 1]) { continue }
+                            let end = loc + patBuf.count
+                            if end < bytes.count, Self.isASCIIWord(bytes[end]) { continue }
+                        }
+                        return NSRange(location: loc, length: patBuf.count)
+                    }
+                    return nil
                 }
-                return NSRange(location: loc, length: pattern.count)
             }
-            return nil
         } ?? nil
     }
 
@@ -174,7 +191,9 @@ private struct ASCIICursor {
         var table = Array(repeating: 0, count: pattern.count)
         var prefixLength = 0
         for index in 1 ..< pattern.count {
-            while prefixLength > 0, pattern[index] != pattern[prefixLength] { prefixLength = table[prefixLength - 1] }
+            while prefixLength > 0, pattern[index] != pattern[prefixLength] {
+                prefixLength = table[prefixLength - 1]
+            }
             if pattern[index] == pattern[prefixLength] {
                 prefixLength += 1
                 table[index] = prefixLength
@@ -221,21 +240,25 @@ private struct UTF16KMPCursor {
             instrumentation?.recordLiteralVisit(sourceLength: visited, keyLength: visited)
         }
         return units.withUnsafeBufferPointer { buf -> NSRange? in
-            while sourceLocation < buf.count {
-                let loc = plainsong_next_utf16_kmp(
-                    buf.baseAddress, buf.count, pattern, pattern.count, prefixTable,
-                    asciiFold, rejectTrailingCombining, &sourceLocation, &matchedLength
-                )
-                guard loc >= 0 else { break }
-                guard loc >= minimumLocation else { continue }
-                if prefilterASCIIWholeWord {
-                    if loc > 0, Self.isASCIIWord(buf[loc - 1]) { continue }
-                    let end = loc + pattern.count
-                    if end < buf.count, Self.isASCIIWord(buf[end]) { continue }
+            pattern.withUnsafeBufferPointer { patBuf in
+                prefixTable.withUnsafeBufferPointer { prefBuf in
+                    while sourceLocation < buf.count {
+                        let loc = plainsong_next_utf16_kmp(
+                            buf.baseAddress, buf.count, patBuf.baseAddress, patBuf.count, prefBuf.baseAddress,
+                            asciiFold, rejectTrailingCombining, &sourceLocation, &matchedLength
+                        )
+                        guard loc >= 0 else { break }
+                        guard loc >= minimumLocation else { continue }
+                        if prefilterASCIIWholeWord {
+                            if loc > 0, Self.isASCIIWord(buf[loc - 1]) { continue }
+                            let end = loc + patBuf.count
+                            if end < buf.count, Self.isASCIIWord(buf[end]) { continue }
+                        }
+                        return NSRange(location: loc, length: patBuf.count)
+                    }
+                    return nil
                 }
-                return NSRange(location: loc, length: pattern.count)
             }
-            return nil
         }
     }
 

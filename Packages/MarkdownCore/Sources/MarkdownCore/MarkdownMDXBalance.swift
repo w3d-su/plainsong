@@ -28,9 +28,13 @@ struct MarkdownMDXBalance: Equatable {
     private var isInBlockComment = false
     private var slashContext = SlashContext.literal
 
-    init(mode: Mode) { self.mode = mode }
+    init(mode: Mode) {
+        self.mode = mode
+    }
 
-    private var atTopLevel: Bool { braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 }
+    private var atTopLevel: Bool {
+        braceDepth == 0 && parenDepth == 0 && bracketDepth == 0
+    }
 
     var isBalanced: Bool {
         !isUncertain && atTopLevel && !isInTag && quote == nil && !isInBlockComment
@@ -39,46 +43,70 @@ struct MarkdownMDXBalance: Equatable {
 
     mutating func consumeLine(_ units: [UInt16], from start: Int, to end: Int) {
         var idx = start
-        while idx < end { idx = step(units, at: idx, end: end) }
+        while idx < end {
+            idx = step(units, at: idx, end: end)
+        }
         if idx == end { endLine() }
     }
 
     mutating func step(_ units: [UInt16], at index: Int, end: Int) -> Int {
         let unit = units[index]
         if isUncertain { return end }
-        if unit == MarkdownUnit.lineFeed || unit == MarkdownUnit.carriageReturn { endLine(); return index + 1 }
+        if unit == MarkdownUnit.lineFeed || unit == MarkdownUnit.carriageReturn {
+            endLine()
+            return index + 1
+        }
         if let open = quote { return stepInQuote(units, at: index, end: end, open: open) }
-        if isInBlockComment {
-            if unit == MarkdownUnit.asterisk, index + 1 < end, units[index + 1] == MarkdownUnit.slash {
-                isInBlockComment = false; return index + 2
-            }
-            return index + 1
-        }
+        if isInBlockComment { return stepInBlockComment(units, at: index, end: end) }
         if braceDepth > 0 || mode == .script { return stepInCode(units, at: index, end: end) }
-        if isInTag {
-            switch unit {
-            case MarkdownUnit.quote, MarkdownUnit.apostrophe: quote = unit; quoteEndsAtLineEnding = false
-            case MarkdownUnit.openBrace: braceDepth += 1; slashContext = .literal
-            case MarkdownUnit.greaterThan: isInTag = false
-            default: break
-            }
-            return index + 1
+        return isInTag ? stepInTag(unit, at: index) : stepInMarkup(unit, at: index)
+    }
+
+    private mutating func stepInBlockComment(_ units: [UInt16], at index: Int, end: Int) -> Int {
+        if units[index] == MarkdownUnit.asterisk, index + 1 < end, units[index + 1] == MarkdownUnit.slash {
+            isInBlockComment = false
+            return index + 2
         }
+        return index + 1
+    }
+
+    private mutating func stepInTag(_ unit: UInt16, at index: Int) -> Int {
         switch unit {
-        case MarkdownUnit.backslash: return index + 2
-        case MarkdownUnit.lessThan: isInTag = true
-        case MarkdownUnit.openBrace: braceDepth += 1; slashContext = .literal
+        case MarkdownUnit.quote, MarkdownUnit.apostrophe:
+            quote = unit
+            quoteEndsAtLineEnding = false
+        case MarkdownUnit.openBrace:
+            braceDepth += 1
+            slashContext = .literal
+        case MarkdownUnit.greaterThan:
+            isInTag = false
         default: break
         }
         return index + 1
     }
 
-    private mutating func endLine() { if quote != nil, quoteEndsAtLineEnding { quote = nil } }
+    private mutating func stepInMarkup(_ unit: UInt16, at index: Int) -> Int {
+        switch unit {
+        case MarkdownUnit.backslash: return index + 2
+        case MarkdownUnit.lessThan: isInTag = true
+        case MarkdownUnit.openBrace:
+            braceDepth += 1
+            slashContext = .literal
+        default: break
+        }
+        return index + 1
+    }
+
+    private mutating func endLine() {
+        if quote != nil, quoteEndsAtLineEnding { quote = nil }
+    }
 
     private mutating func stepInQuote(_ units: [UInt16], at index: Int, end: Int, open: UInt16) -> Int {
         let unit = units[index]
         if unit == MarkdownUnit.backslash, braceDepth > 0 || mode == .script {
-            if index + 2 < end, units[index + 1] == MarkdownUnit.carriageReturn, units[index + 2] == MarkdownUnit.lineFeed {
+            if index + 2 < end, units[index + 1] == MarkdownUnit.carriageReturn,
+               units[index + 2] == MarkdownUnit.lineFeed
+            {
                 return index + 3
             }
             return index + 2
@@ -100,35 +128,60 @@ struct MarkdownMDXBalance: Equatable {
         if MarkdownUnit.isASCIILetter(unit) || unit == MarkdownUnit.underscore || unit == MarkdownUnit.dollar {
             return readWord(units, at: index, end: end)
         }
-        switch unit {
-        case MarkdownUnit.quote, MarkdownUnit.apostrophe:
-            if atTopLevel, pendingDeclaration == .moduleSpecifier { pendingDeclaration = nil }
-            quote = unit; quoteEndsAtLineEnding = true
-        case MarkdownUnit.backtick:
-            quote = unit; quoteEndsAtLineEnding = false
-        case MarkdownUnit.slash:
-            return stepAtSlash(units, at: index, end: end, next: next)
-        case MarkdownUnit.lessThan:
-            guard slashContext == .division else { isUncertain = true; return end }
-            needsOperand = true; slashContext = .literal
-            return index + (next == unit ? 2 : 1)
-        case MarkdownUnit.plus where next == unit, MarkdownUnit.dash where next == unit:
-            slashContext = .ambiguous; return index + 2
-        case MarkdownUnit.question where next == MarkdownUnit.question || next == MarkdownUnit.dot:
-            needsOperand = true; slashContext = .literal; return index + 2
-        default: trackDelimiters(unit)
-        }
+        if let advanced = stepSpecialCodeToken(units, at: index, end: end, unit: unit, next: next) { return advanced }
+        trackDelimiters(unit)
         needsOperand = Self.operandPunctuators.contains(unit) || unit == MarkdownUnit.dot
         slashContext = (unit == MarkdownUnit.closeParen || unit == MarkdownUnit.closeBrace)
             ? .ambiguous : (needsOperand || unit == MarkdownUnit.semicolon ? .literal : .division)
         return index + 1
     }
 
+    private mutating func stepSpecialCodeToken(
+        _ units: [UInt16], at index: Int, end: Int, unit: UInt16, next: UInt16?
+    ) -> Int? {
+        switch unit {
+        case MarkdownUnit.quote, MarkdownUnit.apostrophe:
+            if atTopLevel, pendingDeclaration == .moduleSpecifier { pendingDeclaration = nil }
+            quote = unit
+            quoteEndsAtLineEnding = true
+            needsOperand = false
+            slashContext = .division
+            return index + 1
+        case MarkdownUnit.backtick:
+            quote = unit
+            quoteEndsAtLineEnding = false
+            needsOperand = false
+            slashContext = .division
+            return index + 1
+        case MarkdownUnit.slash:
+            return stepAtSlash(units, at: index, end: end, next: next)
+        case MarkdownUnit.lessThan:
+            guard slashContext == .division else {
+                isUncertain = true
+                return end
+            }
+            needsOperand = true
+            slashContext = .literal
+            return index + (next == unit ? 2 : 1)
+        case MarkdownUnit.plus where next == unit, MarkdownUnit.dash where next == unit:
+            slashContext = .ambiguous
+            return index + 2
+        case MarkdownUnit.question where next == MarkdownUnit.question || next == MarkdownUnit.dot:
+            needsOperand = true
+            slashContext = .literal
+            return index + 2
+        default:
+            return nil
+        }
+    }
+
     private mutating func stepAtSlash(_ units: [UInt16], at index: Int, end: Int, next: UInt16?) -> Int {
         if next == MarkdownUnit.asterisk { isInBlockComment = true; return index + 2 }
         if next == MarkdownUnit.slash {
             var lineEnd = index + 2
-            while lineEnd < end, units[lineEnd] != MarkdownUnit.lineFeed, units[lineEnd] != MarkdownUnit.carriageReturn {
+            while lineEnd < end, units[lineEnd] != MarkdownUnit.lineFeed,
+                  units[lineEnd] != MarkdownUnit.carriageReturn
+            {
                 lineEnd += 1
             }
             return lineEnd
@@ -142,27 +195,42 @@ struct MarkdownMDXBalance: Equatable {
     }
 
     private mutating func trackDelimiters(_ unit: UInt16) {
-        if atTopLevel, pendingDeclaration == .moduleSpecifier, unit == MarkdownUnit.openParen || unit == MarkdownUnit.dot {
+        if atTopLevel, pendingDeclaration == .moduleSpecifier,
+           unit == MarkdownUnit.openParen || unit == MarkdownUnit.dot
+        {
             pendingDeclaration = nil
         }
+        if trackBrackets(unit) { return }
+        if atTopLevel {
+            if unit == MarkdownUnit.equals, pendingDeclaration == .initializer {
+                pendingDeclaration = nil
+            } else if unit == MarkdownUnit.question {
+                pendingConditionals += 1
+            } else if unit == MarkdownUnit.colon {
+                pendingConditionals = max(0, pendingConditionals - 1)
+            }
+        }
+    }
+
+    private mutating func trackBrackets(_ unit: UInt16) -> Bool {
         switch unit {
         case MarkdownUnit.openBrace:
             if atTopLevel, pendingDeclaration == .body { pendingDeclaration = nil }
             braceDepth += 1
         case MarkdownUnit.closeBrace:
             if interpolations.last == braceDepth {
-                interpolations.removeLast(); quote = MarkdownUnit.backtick; quoteEndsAtLineEnding = false
+                interpolations.removeLast()
+                quote = MarkdownUnit.backtick
+                quoteEndsAtLineEnding = false
             }
             braceDepth = max(0, braceDepth - 1)
         case MarkdownUnit.openParen: parenDepth += 1
         case MarkdownUnit.closeParen: parenDepth = max(0, parenDepth - 1)
         case MarkdownUnit.openBracket: bracketDepth += 1
         case MarkdownUnit.closeBracket: bracketDepth = max(0, bracketDepth - 1)
-        case MarkdownUnit.equals where atTopLevel && pendingDeclaration == .initializer: pendingDeclaration = nil
-        case MarkdownUnit.question where atTopLevel: pendingConditionals += 1
-        case MarkdownUnit.colon where atTopLevel: pendingConditionals = max(0, pendingConditionals - 1)
-        default: break
+        default: return false
         }
+        return true
     }
 
     /// Reads a full JS identifier including ASCII digits, `_`, and `$` so `class_name` / `const2`
@@ -170,9 +238,9 @@ struct MarkdownMDXBalance: Equatable {
     private mutating func readWord(_ units: [UInt16], at index: Int, end: Int) -> Int {
         var cursor = index + 1
         while cursor < end {
-            let u = units[cursor]
-            guard MarkdownUnit.isASCIILetter(u) || MarkdownUnit.isASCIIDigit(u)
-                || u == MarkdownUnit.underscore || u == MarkdownUnit.dollar else { break }
+            let unit = units[cursor]
+            guard MarkdownUnit.isASCIILetter(unit) || MarkdownUnit.isASCIIDigit(unit)
+                || unit == MarkdownUnit.underscore || unit == MarkdownUnit.dollar else { break }
             cursor += 1
         }
         let word = String(decoding: units[index ..< cursor], as: UTF16.self)
@@ -188,8 +256,10 @@ struct MarkdownMDXBalance: Equatable {
         slashContext = needsOperand ? .ambiguous : .division
         return cursor
     }
+}
 
-    private static func literalEnd(_ units: [UInt16], from start: Int, end: Int) -> Int? {
+private extension MarkdownMDXBalance {
+    static func literalEnd(_ units: [UInt16], from start: Int, end: Int) -> Int? {
         var idx = start; var inClass = false
         while idx < end {
             switch units[idx] {

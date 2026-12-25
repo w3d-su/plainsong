@@ -3,10 +3,21 @@ import Foundation
 /// Path separator operations over UTF-8 bytes (`0x2F`), matching POSIX even when a
 /// combining scalar follows `/`.
 public extension Substring {
-    var hasLeadingPathSeparator: Bool { utf8.first == 0x2F }
-    var hasTrailingPathSeparator: Bool { utf8.last == 0x2F }
-    var containsPathSeparator: Bool { utf8.contains(0x2F) }
-    var lastPathSeparatorIndex: Index? { utf8.lastIndex(of: 0x2F) }
+    var hasLeadingPathSeparator: Bool {
+        utf8.first == 0x2F
+    }
+
+    var hasTrailingPathSeparator: Bool {
+        utf8.last == 0x2F
+    }
+
+    var containsPathSeparator: Bool {
+        utf8.contains(0x2F)
+    }
+
+    var lastPathSeparatorIndex: Index? {
+        utf8.lastIndex(of: 0x2F)
+    }
 
     func splitOnPathSeparator(omittingEmptySubsequences: Bool = true) -> [Substring] {
         utf8.split(separator: 0x2F, omittingEmptySubsequences: omittingEmptySubsequences)
@@ -15,10 +26,21 @@ public extension Substring {
 }
 
 public extension String {
-    var hasLeadingPathSeparator: Bool { utf8.first == 0x2F }
-    var hasTrailingPathSeparator: Bool { utf8.last == 0x2F }
-    var containsPathSeparator: Bool { utf8.contains(0x2F) }
-    var lastPathSeparatorIndex: Index? { utf8.lastIndex(of: 0x2F) }
+    var hasLeadingPathSeparator: Bool {
+        utf8.first == 0x2F
+    }
+
+    var hasTrailingPathSeparator: Bool {
+        utf8.last == 0x2F
+    }
+
+    var containsPathSeparator: Bool {
+        utf8.contains(0x2F)
+    }
+
+    var lastPathSeparatorIndex: Index? {
+        utf8.lastIndex(of: 0x2F)
+    }
 
     func splitOnPathSeparator(omittingEmptySubsequences: Bool = true) -> [Substring] {
         self[...].splitOnPathSeparator(omittingEmptySubsequences: omittingEmptySubsequences)
@@ -100,8 +122,12 @@ public enum WorkspacePathOrder {
                 guard byte < 128 else { return nil }
                 if (48 ... 57).contains(byte) {
                     let start = index
-                    repeat { index += 1 } while index < bytes.count && (48 ... 57).contains(bytes[index])
-                    guard index - start <= maximumDigitRun else { return nil }
+                    repeat {
+                        index += 1
+                    } while index < bytes.count && (48 ... 57).contains(bytes[index])
+                    guard index - start <= maximumDigitRun else {
+                        return nil
+                    }
                     let significant = bytes[start ..< index].drop(while: { $0 == zero })
                     key.append(zero)
                     key.append(UInt8(significant.count))
@@ -127,10 +153,17 @@ public enum WorkspaceRelativePathRejection: Equatable, Sendable {
 public struct WorkspaceRelativePath: Hashable, Sendable {
     public let spelling: String
 
-    public var byteKey: WorkspacePathByteKey { WorkspacePathByteKey(spelling) }
+    public var byteKey: WorkspacePathByteKey {
+        WorkspacePathByteKey(spelling)
+    }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.byteKey == rhs.byteKey }
-    public func hash(into hasher: inout Hasher) { hasher.combine(byteKey) }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.byteKey == rhs.byteKey
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(byteKey)
+    }
 
     public init?(spelling: String) {
         guard Self.rejection(for: spelling) == nil else { return nil }
@@ -163,7 +196,7 @@ public enum WorkspaceTreeLocation: Hashable, Sendable {
     case relative(WorkspaceRelativePath)
 
     public static func file(spelling: String) -> Self? {
-        WorkspaceRelativePath(spelling: spelling).map(Self.relative)
+        WorkspaceRelativePath(spelling: spelling).map(relative)
     }
 
     public var relativeSpelling: String? {

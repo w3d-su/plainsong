@@ -1,5 +1,5 @@
-import Foundation
 internal import SourceTextBuffers
+import Foundation
 
 /// User-facing text metrics for the current document contents.
 public struct TextStatistics: Sendable, Equatable {

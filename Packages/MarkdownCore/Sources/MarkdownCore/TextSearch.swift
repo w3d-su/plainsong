@@ -1,5 +1,5 @@
-import Foundation
 internal import SourceTextBuffers
+import Foundation
 
 public enum TextSearchCaseSensitivity: String, Sendable, Equatable, CaseIterable {
     case smart
@@ -53,14 +53,27 @@ final class TextSearchInstrumentation {
     private(set) var wordSegmentationWindows = 0
     private(set) var wordSegmentationUTF16UnitsVisited = 0
 
-    func recordCandidate() { literalCandidatesExamined += 1 }
+    func recordCandidate() {
+        literalCandidatesExamined += 1
+    }
+
     func recordWordSegmentationWindow(length: Int) {
         wordSegmentationWindows += 1
         wordSegmentationUTF16UnitsVisited += length
     }
-    func recordLineVisit(length: Int) { lineUTF16UnitsVisited += length }
-    func recordComposedSequenceLoad(length: Int) { uncachedComposedUTF16UnitsVisited += length }
-    func recordPreviewCopy(length: Int) { previewUTF16UnitsCopied += length }
+
+    func recordLineVisit(length: Int) {
+        lineUTF16UnitsVisited += length
+    }
+
+    func recordComposedSequenceLoad(length: Int) {
+        uncachedComposedUTF16UnitsVisited += length
+    }
+
+    func recordPreviewCopy(length: Int) {
+        previewUTF16UnitsCopied += length
+    }
+
     func recordLiteralVisit(sourceLength: Int, keyLength: Int) {
         literalSourceUTF16UnitsVisited += sourceLength
         literalKeyUTF16UnitsVisited += keyLength
@@ -115,6 +128,7 @@ private struct TextSearchScanner {
     let contextGraphemes: Int
     private let text: String
     private let storage: NSString
+    private let storageLength: Int
     private let instrumentation: TextSearchInstrumentation?
     private var lineCursor: TextSearchLineCursor?
     private var composedSequences: TextSearchComposedSequenceCache
@@ -128,11 +142,13 @@ private struct TextSearchScanner {
         instrumentation: TextSearchInstrumentation?
     ) {
         let storage = text as NSString
+        let storageLength = storage.length
         self.text = text
         self.query = query
         self.limit = limit
         contextGraphemes = max(0, previewContextGraphemes)
         self.storage = storage
+        self.storageLength = storageLength
         self.instrumentation = instrumentation
         let caseSensitive = Self.resolvesCaseSensitive(query)
         let cursor = TextSearchLiteralCursor(
@@ -143,6 +159,8 @@ private struct TextSearchScanner {
         literalMatches = cursor
         composedSequences = TextSearchComposedSequenceCache(
             storage: storage,
+            storageLength: storageLength,
+            isPureASCII: cursor.isPureASCII,
             instrumentation: instrumentation,
             utf16Units: cursor.utf16Units
         )
@@ -152,11 +170,11 @@ private struct TextSearchScanner {
         var results: [TextSearchMatch] = []
         results.reserveCapacity(min(limit, 64))
         var minimumLocation = 0
-        while results.count < limit, minimumLocation < storage.length {
+        while results.count < limit, minimumLocation < storageLength {
             guard let found = literalMatches.next(minimumLocation: minimumLocation) else { break }
             instrumentation?.recordCandidate()
             if query.wholeWord, !TextSearchWordBoundary.isWholeWordMatch(
-                found, storage: storage, composedSequences: &composedSequences
+                found, storageLength: storageLength, composedSequences: &composedSequences
             ) {
                 minimumLocation = nextWholeWordSearchLocation(after: found)
                 continue
@@ -180,18 +198,18 @@ private struct TextSearchScanner {
 
     private mutating func nextWholeWordSearchLocation(after rejected: NSRange) -> Int {
         let nextLocation = rejected.location + 1
-        guard nextLocation < storage.length else { return storage.length }
+        guard nextLocation < storageLength else { return storageLength }
         let containing = composedSequences.range(containing: nextLocation)
         if containing.location != nextLocation { return NSMaxRange(containing) }
         var location = nextLocation
-        while location < storage.length {
-            while location < storage.length,
+        while location < storageLength {
+            while location < storageLength,
                   Self.isASCIIWord(composedSequences.unit(at: location - 1)),
                   Self.isASCIIWord(composedSequences.unit(at: location))
             {
                 location += 1
             }
-            guard location < storage.length else { return storage.length }
+            guard location < storageLength else { return storageLength }
             let previous = composedSequences.range(containing: location - 1)
             if !composedSequences.isWordCharacter(in: previous) { return location }
             let current = composedSequences.range(containing: location)
@@ -202,7 +220,7 @@ private struct TextSearchScanner {
             }
             location = NSMaxRange(current)
         }
-        return storage.length
+        return storageLength
     }
 
     private static func isASCIIWord(_ unit: UInt16) -> Bool {
@@ -252,7 +270,10 @@ private struct TextSearchLineCursor {
         self.isASCII = isASCII
         self.utf16Units = utf16Units
         self.instrumentation = instrumentation
-        advanceLineBounds(from: 0)
+        if storage.length > 0 {
+            lineNumber = 0
+            advance(toMatchLocation: 0)
+        }
     }
 
     mutating func advance(toMatchLocation location: Int) {
@@ -276,8 +297,10 @@ private struct TextSearchLineCursor {
         var pos = start
         var lastLineStart = start
         while pos <= location, pos < bytes.count {
-            let nl = memchr(base + pos, 10, bytes.count - pos).map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? bytes.count
-            let cr = memchr(base + pos, 13, nl - pos).map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? nl
+            let nl = memchr(base + pos, 10, bytes.count - pos)
+                .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? bytes.count
+            let cr = memchr(base + pos, 13, nl - pos)
+                .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? nl
             let term = min(nl, cr)
             if term >= location || term == bytes.count {
                 lineNumber += 1
@@ -302,7 +325,9 @@ private struct TextSearchLineCursor {
             lineNumber += 1
             contentStart = pos
             var end = pos
-            while end < units.count, units[end] != 10, units[end] != 13 { end += 1 }
+            while end < units.count, units[end] != 10, units[end] != 13 {
+                end += 1
+            }
             contentEnd = end
             nextLineStart = end < units.count
                 ? (units[end] == 13 && end + 1 < units.count && units[end + 1] == 10 ? end + 2 : end + 1)
@@ -342,49 +367,5 @@ private struct TextSearchLineCursor {
             }
         }
         instrumentation?.recordLineVisit(length: nextLineStart - startVisited)
-    }
-
-    private mutating func advanceLineBounds(from start: Int) {
-        let total = storage.length
-        guard start < total else {
-            contentEnd = total
-            nextLineStart = total
-            return
-        }
-        if isASCII, text.utf8.withContiguousStorageIfAvailable({ bytes -> Bool in
-            guard let base = bytes.baseAddress else { return false }
-            let nl = memchr(base + start, 10, bytes.count - start)
-                .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? bytes.count
-            let cr = memchr(base + start, 13, nl - start)
-                .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? nl
-            contentEnd = min(nl, cr)
-            nextLineStart = contentEnd < bytes.count
-                ? (bytes[contentEnd] == 13 && contentEnd + 1 < bytes.count && bytes[contentEnd + 1] == 10
-                    ? contentEnd + 2 : contentEnd + 1)
-                : bytes.count
-            instrumentation?.recordLineVisit(length: nextLineStart - start)
-            return true
-        }) == true { return }
-
-        var end = start
-        if let units = utf16Units {
-            while end < units.count, units[end] != 10, units[end] != 13 { end += 1 }
-            contentEnd = end
-            nextLineStart = end < units.count
-                ? (units[end] == 13 && end + 1 < units.count && units[end + 1] == 10 ? end + 2 : end + 1)
-                : units.count
-        } else {
-            while end < total {
-                let unit = storage.character(at: end)
-                if unit == 10 || unit == 13 { break }
-                end += 1
-            }
-            contentEnd = end
-            nextLineStart = end < total
-                ? (storage.character(at: end) == 13 && end + 1 < total && storage.character(at: end + 1) == 10
-                    ? end + 2 : end + 1)
-                : total
-        }
-        instrumentation?.recordLineVisit(length: nextLineStart - start)
     }
 }

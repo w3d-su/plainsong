@@ -17,7 +17,9 @@ public enum LineNumberGutterDigits {
 
     public static func shrinkThreshold(below digits: Int) -> Int {
         var limit = 1
-        for _ in 0 ..< max(digits - 1, 0) { limit *= 10 }
+        for _ in 0 ..< max(digits - 1, 0) {
+            limit *= 10
+        }
         return limit * 9 / 10
     }
 }
@@ -128,8 +130,13 @@ public struct HighlightViewportWindow: Equatable, Sendable {
         return range.location < requestedRange.location || NSMaxRange(range) > NSMaxRange(requestedRange)
     }
 
-    public mutating func didBeginRequest(range: NSRange) { requestedRange = range }
-    public mutating func didComplete(range: NSRange) { requestedRange = range }
+    public mutating func didBeginRequest(range: NSRange) {
+        requestedRange = range
+    }
+
+    public mutating func didComplete(range: NSRange) {
+        requestedRange = range
+    }
 
     public static func padded(_ range: NSRange) -> NSRange {
         guard isValid(range) else { return NSRange(location: 0, length: 0) }

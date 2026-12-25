@@ -286,7 +286,8 @@ final class CompletionEngineTests: XCTestCase {
             imageFilePaths: ["assets/hero.png"],
             recentlyUsedCompletionIDs: ["snippet:- [ ] "]
         )
-        // Emoji requires >=2 chars after ':' and SOL/whitespace boundary; never fires inside URLs, code, or frontmatter.
+        // Emoji requires >=2 chars after ':' and SOL/whitespace boundary; never fires inside URLs, code, or
+        // frontmatter.
         XCTAssertTrue(completions(from: "Mood :s<caret>").isEmpty)
         XCTAssertTrue(completions(from: "https://example.com:sm<caret>").isEmpty)
         XCTAssertTrue(completions(from: "foo:sm<caret>").isEmpty)

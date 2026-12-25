@@ -3,13 +3,17 @@ import MarkdownCore
 
 public struct IOSWorkspaceIdentity: Hashable, Codable, Sendable {
     public let rawValue: UUID
-    public init(rawValue: UUID) { self.rawValue = rawValue }
+    public init(rawValue: UUID) {
+        self.rawValue = rawValue
+    }
 }
 
 /// Provider-supplied opaque bytes scoped to a workspace; never a Darwin inode proof.
 public struct IOSWorkspaceResourceIdentity: Hashable, Codable, Sendable {
     public let rawValue: Data
-    public init(rawValue: Data) { self.rawValue = rawValue }
+    public init(rawValue: Data) {
+        self.rawValue = rawValue
+    }
 }
 
 /// A descriptor, not a grant. Preserve relativePath spelling; never use String/URL equality as authority.

@@ -58,7 +58,9 @@ public struct WorkspacePureNode: Equatable, Sendable {
 public struct WorkspacePureTree: Equatable, Sendable {
     public struct Options: Equatable, Sendable {
         public let showAllFiles: Bool
-        public init(showAllFiles: Bool) { self.showAllFiles = showAllFiles }
+        public init(showAllFiles: Bool) {
+            self.showAllFiles = showAllFiles
+        }
     }
 
     public static let rootSidecarIndex = -1
@@ -121,13 +123,23 @@ public struct WorkspacePureTree: Equatable, Sendable {
         if isExpanded { expandedNodeIDs.insert(nodeID) } else { expandedNodeIDs.remove(nodeID) }
     }
 
-    public func isExpanded(_ nodeID: String) -> Bool { expandedNodeIDs.contains(nodeID) }
-    public mutating func selectNode(id nodeID: String?) { selectedNodeID = nodeID }
-    public func node(id nodeID: String) -> WorkspacePureNode? { nodesByID[nodeID] }
+    public func isExpanded(_ nodeID: String) -> Bool {
+        expandedNodeIDs.contains(nodeID)
+    }
+
+    public mutating func selectNode(id nodeID: String?) {
+        selectedNodeID = nodeID
+    }
+
+    public func node(id nodeID: String) -> WorkspacePureNode? {
+        nodesByID[nodeID]
+    }
 
     private static func indexNodes(_ node: WorkspacePureNode, into index: inout [String: WorkspacePureNode]) {
         if index[node.id] == nil { index[node.id] = node }
-        for child in node.children { indexNodes(child, into: &index) }
+        for child in node.children {
+            indexNodes(child, into: &index)
+        }
     }
 }
 
@@ -209,7 +221,7 @@ private struct PureTreeBuilder {
         guard let leaf = components.last else { return nil }
         let parent = components.count > 1 ? components.dropLast().joined(separator: "/") : ""
         let name = String(leaf)
-        let priority: Int = if options.showAllFiles {
+        let priority = if options.showAllFiles {
             0
         } else {
             switch entry.kind {

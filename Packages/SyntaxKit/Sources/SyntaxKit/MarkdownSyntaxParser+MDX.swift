@@ -36,7 +36,7 @@ extension MarkdownSyntaxParser {
             while location < nsSource.length {
                 let lineRange = nsSource.markdownLineRange(containing: location)
                 let trimmed = nsSource.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
-                if (isMDXESMLine(trimmed) || isMDXJSXLine(trimmed)), !excluded.intersects(lineRange) {
+                if isMDXESMLine(trimmed) || isMDXJSXLine(trimmed), !excluded.intersects(lineRange) {
                     tokens.append(MarkdownSyntaxToken(kind: .mdxSource, range: lineRange))
                 }
                 location = NSMaxRange(lineRange)
@@ -50,7 +50,7 @@ extension MarkdownSyntaxParser {
             let lineRange = nsSource.markdownLineRange(containing: location)
             let rawLine = nsSource.substring(with: lineRange)
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if (isMDXESMLine(trimmed) || isMDXJSXLine(trimmed)), !excluded.intersects(lineRange) {
+            if isMDXESMLine(trimmed) || isMDXJSXLine(trimmed), !excluded.intersects(lineRange) {
                 appendTSXTokens(in: rawLine, baseLocation: lineRange.location, fallbackRange: lineRange, to: &tokens)
                 lineRanges.append(lineRange)
             }
@@ -58,14 +58,29 @@ extension MarkdownSyntaxParser {
         }
         let lineRangeSet = MDXRangeSet(lineRanges)
         for range in htmlBlocks where NSMaxRange(range) <= nsSource.length {
-            appendTSXTokens(in: nsSource.substring(with: range), baseLocation: range.location, fallbackRange: range, to: &tokens)
+            appendTSXTokens(
+                in: nsSource.substring(with: range),
+                baseLocation: range.location,
+                fallbackRange: range,
+                to: &tokens
+            )
         }
         for range in inlineHTMLs where !lineRangeSet.intersects(range) && NSMaxRange(range) <= nsSource.length {
-            appendTSXTokens(in: nsSource.substring(with: range), baseLocation: range.location, fallbackRange: range, to: &tokens)
+            appendTSXTokens(
+                in: nsSource.substring(with: range),
+                baseLocation: range.location,
+                fallbackRange: range,
+                to: &tokens
+            )
         }
     }
 
-    func appendTSXTokens(in source: String, baseLocation: Int, fallbackRange: NSRange, to tokens: inout [MarkdownSyntaxToken]) {
+    func appendTSXTokens(
+        in source: String,
+        baseLocation: Int,
+        fallbackRange: NSRange,
+        to tokens: inout [MarkdownSyntaxToken]
+    ) {
         guard !source.isEmpty, let resources = tsxResources(),
               let tree = resources.parser.parse(source), let root = tree.rootNode
         else {
@@ -75,7 +90,10 @@ extension MarkdownSyntaxParser {
         for highlight in resources.query.execute(node: root, in: tree).highlights() {
             guard let kind = MarkdownSyntaxToken.Kind(tsxCaptureName: highlight.name) else { continue }
             tokens.append(MarkdownSyntaxToken(
-                kind: kind, range: NSRange(location: baseLocation + highlight.range.location, length: highlight.range.length)
+                kind: kind, range: NSRange(
+                    location: baseLocation + highlight.range.location,
+                    length: highlight.range.length
+                )
             ))
         }
     }
@@ -120,7 +138,7 @@ extension MarkdownSyntaxParser {
         guard !inner.contains(where: \.isWhitespace) else { return false }
         if let colon = inner.firstIndex(of: ":") {
             let scheme = inner[..<colon]
-            if (2 ... 32).contains(scheme.count), let f = scheme.first, f.isASCII, f.isLetter,
+            if (2 ... 32).contains(scheme.count), let first = scheme.first, first.isASCII, first.isLetter,
                scheme.dropFirst().allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) })
             {
                 let afterColon = inner[inner.index(after: colon)...]
@@ -154,7 +172,10 @@ struct MDXRangeSet {
         var merged: [NSRange] = []
         for range in ranges.sorted(by: { $0.location < $1.location }) where range.length > 0 {
             if let last = merged.last, range.location <= NSMaxRange(last) {
-                merged[merged.count - 1] = NSRange(location: last.location, length: max(NSMaxRange(last), NSMaxRange(range)) - last.location)
+                merged[merged.count - 1] = NSRange(
+                    location: last.location,
+                    length: max(NSMaxRange(last), NSMaxRange(range)) - last.location
+                )
             } else {
                 merged.append(range)
             }
@@ -233,7 +254,10 @@ struct MarkdownParseFragment {
     func documentTokens(_ tokens: [MarkdownSyntaxToken]) -> [MarkdownSyntaxToken] {
         let sorted = tokens
             .filter { $0.range.location != NSNotFound && $0.range.length > 0 }
-            .sorted { $0.range.location != $1.range.location ? $0.range.location < $1.range.location : $0.range.length > $1.range.length }
+            .sorted {
+                $0.range.location != $1.range.location ? $0.range.location < $1.range.location : $0.range.length > $1
+                    .range.length
+            }
         guard base != 0 else { return sorted }
         return sorted.map { MarkdownSyntaxToken(kind: $0.kind, range: $0.range.offset(by: base)) }
     }
@@ -248,8 +272,13 @@ extension NSRange {
         return NSRange(location: loc, length: end - loc)
     }
 
-    func offset(by delta: Int) -> NSRange { NSRange(location: location + delta, length: length) }
-    func intersects(_ other: NSRange) -> Bool { NSIntersectionRange(self, other).length > 0 }
+    func offset(by delta: Int) -> NSRange {
+        NSRange(location: location + delta, length: length)
+    }
+
+    func intersects(_ other: NSRange) -> Bool {
+        NSIntersectionRange(self, other).length > 0
+    }
 }
 
 extension NSString {
@@ -264,10 +293,10 @@ extension NSString {
         }
         var end = start
         while end < length {
-            let u = character(at: end)
+            let unit = character(at: end)
             end += 1
-            if u == 10 { break }
-            if u == 13 { if end < length, character(at: end) == 10 { end += 1 }; break }
+            if unit == 10 { break }
+            if unit == 13 { if end < length, character(at: end) == 10 { end += 1 }; break }
         }
         return NSRange(location: start, length: end - start)
     }

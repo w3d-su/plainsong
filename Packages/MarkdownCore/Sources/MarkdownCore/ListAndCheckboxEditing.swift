@@ -7,6 +7,21 @@ public extension MarkdownEditing {
     static func previewCheckboxStateRange(in text: String, line: Int) -> Range<String.Index>? {
         guard line > 0 else { return nil }
         let utf8 = text.utf8
+        guard var idx = lineStartIndex(in: utf8, oneBasedLine: line) else { return nil }
+        while idx < utf8.endIndex {
+            skipHorizontalWhitespace(in: utf8, index: &idx)
+            guard idx < utf8.endIndex else { return nil }
+            if utf8[idx] == 0x3E { idx = utf8.index(after: idx); continue } // '>'
+            guard consumeListMarker(in: utf8, index: &idx) else { return nil }
+            skipHorizontalWhitespace(in: utf8, index: &idx)
+            if idx < utf8.endIndex, utf8[idx] == 0x5B { // '['
+                return taskMarkerRange(in: utf8, afterOpenBracket: utf8.index(after: idx))
+            }
+        }
+        return nil
+    }
+
+    private static func lineStartIndex(in utf8: String.UTF8View, oneBasedLine line: Int) -> String.Index? {
         var idx = utf8.startIndex
         for _ in 1 ..< line {
             guard let nl = utf8[idx...].firstIndex(where: { $0 == 10 || $0 == 13 }) else { return nil }
@@ -16,17 +31,13 @@ public extension MarkdownEditing {
         if line == 1, utf8[idx...].starts(with: [0xEF, 0xBB, 0xBF]) {
             idx = utf8.index(idx, offsetBy: 3)
         }
-        while idx < utf8.endIndex {
-            while idx < utf8.endIndex, utf8[idx] == 32 || utf8[idx] == 9 { idx = utf8.index(after: idx) }
-            guard idx < utf8.endIndex else { return nil }
-            if utf8[idx] == 0x3E { idx = utf8.index(after: idx); continue } // '>'
-            guard consumeListMarker(in: utf8, index: &idx) else { return nil }
-            while idx < utf8.endIndex, utf8[idx] == 32 || utf8[idx] == 9 { idx = utf8.index(after: idx) }
-            if idx < utf8.endIndex, utf8[idx] == 0x5B { // '['
-                return taskMarkerRange(in: utf8, afterOpenBracket: utf8.index(after: idx))
-            }
+        return idx
+    }
+
+    private static func skipHorizontalWhitespace(in utf8: String.UTF8View, index: inout String.Index) {
+        while index < utf8.endIndex, utf8[index] == 32 || utf8[index] == 9 {
+            index = utf8.index(after: index)
         }
-        return nil
     }
 
     private static func taskMarkerRange(
@@ -70,15 +81,25 @@ enum CheckboxEditing {
         let replacement = MarkdownTextEditingSupport.joinedLineText(lines, in: text) { toggleLine($0.text) }
         guard replacement != original else { return nil }
         if selection.length == 0 {
-            let offset = mappedCursorOffset(from: original, to: replacement, cursorOffset: selection.location - replacementRange.location)
+            let offset = mappedCursorOffset(
+                from: original,
+                to: replacement,
+                cursorOffset: selection.location - replacementRange.location
+            )
             return MarkdownTextEditingSupport.replacement(
                 range: replacementRange, string: replacement,
-                selection: NSRange(location: max(replacementRange.location, replacementRange.location + offset), length: 0)
+                selection: NSRange(
+                    location: max(replacementRange.location, replacementRange.location + offset),
+                    length: 0
+                )
             )
         }
         return MarkdownTextEditingSupport.replacement(
             range: replacementRange, string: replacement,
-            selection: NSRange(location: replacementRange.location, length: MarkdownTextEditingSupport.utf16Length(replacement))
+            selection: NSRange(
+                location: replacementRange.location,
+                length: MarkdownTextEditingSupport.utf16Length(replacement)
+            )
         )
     }
 
@@ -93,7 +114,8 @@ enum CheckboxEditing {
             return MarkdownTextEditingSupport.isBlank(line) ? "- [ ] " : "- [ ] \(line)"
         }
         let storage = line as NSString
-        return "\(storage.substring(with: NSRange(location: 0, length: item.prefixLength)))[ ] \(storage.substring(from: item.prefixLength))"
+        let prefix = storage.substring(with: NSRange(location: 0, length: item.prefixLength))
+        return "\(prefix)[ ] \(storage.substring(from: item.prefixLength))"
     }
 
     private static func mappedCursorOffset(from original: String, to replacement: String, cursorOffset: Int) -> Int {
@@ -101,10 +123,15 @@ enum CheckboxEditing {
         let repl = Array(replacement.utf16)
         let clamped = min(max(cursorOffset, 0), orig.count)
         var prefix = 0
-        while prefix < min(orig.count, repl.count), orig[prefix] == repl[prefix] { prefix += 1 }
+        while prefix < min(orig.count, repl.count), orig[prefix] == repl[prefix] {
+            prefix += 1
+        }
         var suffix = 0
         while suffix < min(orig.count - prefix, repl.count - prefix),
-              orig[orig.count - suffix - 1] == repl[repl.count - suffix - 1] { suffix += 1 }
+              orig[orig.count - suffix - 1] == repl[repl.count - suffix - 1]
+        {
+            suffix += 1
+        }
         if clamped <= prefix { return clamped }
         if clamped >= orig.count - suffix { return clamped + repl.count - orig.count }
         return repl.count - suffix
@@ -120,7 +147,10 @@ enum ListEditing {
             let range = NSRange(location: line.range.location, length: item.prefixLength)
             return MarkdownTextEditingSupport.replacement(
                 range: range, string: item.indent,
-                selection: NSRange(location: line.range.location + MarkdownTextEditingSupport.utf16Length(item.indent), length: 0)
+                selection: NSRange(
+                    location: line.range.location + MarkdownTextEditingSupport.utf16Length(item.indent),
+                    length: 0
+                )
             )
         }
         let newline = MarkdownTextEditingSupport.insertedLineTerminator(on: line, in: text)
@@ -132,7 +162,8 @@ enum ListEditing {
             )
         }
         let tail = renumberFollowingOrderedItems(
-            in: text, after: line, indent: item.indent, delimiter: item.orderedDelimiter ?? ".", startingAt: orderedNumber + 2
+            in: text, after: line, indent: item.indent, delimiter: item.orderedDelimiter ?? ".",
+            startingAt: orderedNumber + 2
         )
         if tail.range.length == 0 {
             return MarkdownTextEditingSupport.replacement(
@@ -199,15 +230,26 @@ enum ListEditing {
         guard didChange else { return nil }
         return MarkdownTextEditingSupport.replacement(
             range: replacementRange, string: replacement,
-            selection: NSRange(location: replacementRange.location, length: MarkdownTextEditingSupport.utf16Length(replacement))
+            selection: NSRange(
+                location: replacementRange.location,
+                length: MarkdownTextEditingSupport.utf16Length(replacement)
+            )
         )
+    }
+
+    private struct RenumberTail {
+        let range: NSRange
+        let leadingNewline: String
+        let text: String
     }
 
     private static func renumberFollowingOrderedItems(
         in text: String, after line: MarkdownLine, indent: String, delimiter: String, startingAt number: Int
-    ) -> (range: NSRange, leadingNewline: String, text: String) {
+    ) -> RenumberTail {
         let storage = text as NSString
-        guard line.terminatorRange.length > 0 else { return (NSRange(location: line.fullEndLocation, length: 0), "", "") }
+        guard line.terminatorRange.length > 0 else {
+            return RenumberTail(range: NSRange(location: line.fullEndLocation, length: 0), leadingNewline: "", text: "")
+        }
         var cursor = line.fullEndLocation
         var nextNumber = number
         var rewritten = ""
@@ -218,18 +260,23 @@ enum ListEditing {
                   item.indent == indent, item.orderedNumber != nil, item.orderedDelimiter == delimiter
             else { break }
             let checkbox = item.hasCheckbox ? "[\(String(item.checkboxState ?? " "))] " : ""
-            let contentRange = NSRange(location: nextLine.range.location + item.prefixLength, length: nextLine.range.length - item.prefixLength)
+            let contentRange = NSRange(
+                location: nextLine.range.location + item.prefixLength,
+                length: nextLine.range.length - item.prefixLength
+            )
             rewritten += "\(indent)\(nextNumber)\(delimiter) \(checkbox)" + storage.substring(with: contentRange)
             if nextLine.terminatorRange.length > 0 { rewritten += storage.substring(with: nextLine.terminatorRange) }
             blockEnd = nextLine.fullEndLocation
             cursor = nextLine.fullEndLocation
             nextNumber += 1
         }
-        guard blockEnd > line.fullEndLocation else { return (NSRange(location: line.fullEndLocation, length: 0), "", "") }
-        return (
-            NSRange(location: line.fullEndLocation, length: blockEnd - line.fullEndLocation),
-            storage.substring(with: line.terminatorRange),
-            rewritten
+        guard blockEnd > line.fullEndLocation else {
+            return RenumberTail(range: NSRange(location: line.fullEndLocation, length: 0), leadingNewline: "", text: "")
+        }
+        return RenumberTail(
+            range: NSRange(location: line.fullEndLocation, length: blockEnd - line.fullEndLocation),
+            leadingNewline: storage.substring(with: line.terminatorRange),
+            text: rewritten
         )
     }
 }
@@ -248,58 +295,67 @@ struct MarkdownListItem {
 
     init?(_ line: String) {
         let units = Array(line.utf16)
-        var idx = 0
-        while idx < units.count, units[idx] == 32 || units[idx] == 9 { idx += 1 }
+        var idx = Self.skipSpaces(in: units, from: 0)
         let indentLength = idx
-        guard idx < units.count else { return nil }
-        let marker: String
-        let orderedNumber: Int?
-        let orderedDelimiter: String?
-        if units[idx] == 45 || units[idx] == 42 || units[idx] == 43 {
-            marker = String(UnicodeScalar(units[idx])!)
-            orderedNumber = nil
-            orderedDelimiter = nil
-            idx += 1
-        } else {
-            guard units[idx] >= 48, units[idx] <= 57 else { return nil }
-            let numStart = idx
-            while idx < units.count, units[idx] >= 48, units[idx] <= 57 { idx += 1 }
-            guard idx - numStart <= Self.maximumOrderedMarkerDigits, idx < units.count,
-                  units[idx] == 46 || units[idx] == 41 else { return nil }
-            let numText = String(decoding: units[numStart ..< idx], as: UTF16.self)
-            let delim = String(UnicodeScalar(units[idx])!)
-            marker = numText + delim
-            orderedNumber = Int(numText)
-            orderedDelimiter = delim
-            idx += 1
-        }
+        guard let parsedMarker = Self.parseMarker(in: units, index: &idx) else { return nil }
         let spacesStart = idx
-        while idx < units.count, units[idx] == 32 || units[idx] == 9 { idx += 1 }
+        idx = Self.skipSpaces(in: units, from: idx)
         guard idx > spacesStart else { return nil }
-        var hasCheckbox = false
-        var checkboxState: Character?
-        if idx + 2 < units.count, units[idx] == 91, units[idx + 2] == 93,
-           units[idx + 1] == 32 || units[idx + 1] == 9 || units[idx + 1] == 120 || units[idx + 1] == 88
-        {
-            let after = idx + 3
-            if after == units.count || units[after] == 32 || units[after] == 9 {
-                hasCheckbox = true
-                checkboxState = Character(UnicodeScalar(units[idx + 1])!)
-                idx = after
-                while idx < units.count, units[idx] == 32 || units[idx] == 9 { idx += 1 }
-            }
-        }
+        let checkbox = Self.parseCheckbox(in: units, index: &idx)
         indent = String(decoding: units[0 ..< indentLength], as: UTF16.self)
-        self.marker = marker
-        self.orderedNumber = orderedNumber
-        self.orderedDelimiter = orderedDelimiter
-        self.hasCheckbox = hasCheckbox
-        self.checkboxState = checkboxState
+        marker = parsedMarker.marker
+        orderedNumber = parsedMarker.number
+        orderedDelimiter = parsedMarker.delimiter
+        hasCheckbox = checkbox != nil
+        checkboxState = checkbox
         prefixLength = idx
         content = String(decoding: units[idx...], as: UTF16.self)
     }
 
-    var isEmpty: Bool { MarkdownTextEditingSupport.isBlank(content) }
+    private struct ParsedMarker { let marker: String; let number: Int?; let delimiter: String? }
+
+    private static func skipSpaces(in units: [UInt16], from start: Int) -> Int {
+        var idx = start
+        while idx < units.count, units[idx] == 32 || units[idx] == 9 {
+            idx += 1
+        }
+        return idx
+    }
+
+    private static func parseMarker(in units: [UInt16], index idx: inout Int) -> ParsedMarker? {
+        guard idx < units.count else { return nil }
+        if units[idx] == 45 || units[idx] == 42 || units[idx] == 43 {
+            let marker = String(UnicodeScalar(units[idx])!)
+            idx += 1
+            return ParsedMarker(marker: marker, number: nil, delimiter: nil)
+        }
+        guard units[idx] >= 48, units[idx] <= 57 else { return nil }
+        let numStart = idx
+        while idx < units.count, units[idx] >= 48, units[idx] <= 57 {
+            idx += 1
+        }
+        guard idx - numStart <= maximumOrderedMarkerDigits, idx < units.count,
+              units[idx] == 46 || units[idx] == 41 else { return nil }
+        let numText = String(decoding: units[numStart ..< idx], as: UTF16.self)
+        let delim = String(UnicodeScalar(units[idx])!)
+        idx += 1
+        return ParsedMarker(marker: numText + delim, number: Int(numText), delimiter: delim)
+    }
+
+    private static func parseCheckbox(in units: [UInt16], index idx: inout Int) -> Character? {
+        guard idx + 2 < units.count, units[idx] == 91, units[idx + 2] == 93,
+              units[idx + 1] == 32 || units[idx + 1] == 9 || units[idx + 1] == 120 || units[idx + 1] == 88
+        else { return nil }
+        let after = idx + 3
+        guard after == units.count || units[after] == 32 || units[after] == 9 else { return nil }
+        let state = Character(UnicodeScalar(units[idx + 1])!)
+        idx = skipSpaces(in: units, from: after)
+        return state
+    }
+
+    var isEmpty: Bool {
+        MarkdownTextEditingSupport.isBlank(content)
+    }
 
     var nextMarkerText: String {
         if let orderedNumber, let orderedDelimiter {

@@ -14,8 +14,10 @@ struct MarkdownDelimiterRun: Equatable {
         let after = MarkdownCharacterGroup(startingAt: end, in: text)
         let unitBefore = start > 0 ? text[start - 1] : nil
         let unitAfter = end < text.count ? text[end] : nil
-        let open = after == .other || (after == .punctuation && before != .other) || unitAfter.map(Self.isAttention) == true
-        let close = before == .other || (before == .punctuation && after != .other) || unitBefore.map(Self.isAttention) == true
+        let open = after == .other || (after == .punctuation && before != .other) || unitAfter
+            .map(Self.isAttention) == true
+        let close = before == .other || (before == .punctuation && after != .other) || unitBefore
+            .map(Self.isAttention) == true
         position = start
         self.marker = marker
         length = end - start
@@ -28,8 +30,8 @@ struct MarkdownDelimiterRun: Equatable {
         }
     }
 
-    private static func isAttention(_ u: UInt16) -> Bool {
-        u == MarkdownUnit.asterisk || u == MarkdownUnit.underscore || u == MarkdownUnit.tilde
+    private static func isAttention(_ unit: UInt16) -> Bool {
+        unit == MarkdownUnit.asterisk || unit == MarkdownUnit.underscore || unit == MarkdownUnit.tilde
     }
 }
 
@@ -38,21 +40,21 @@ enum MarkdownCharacterGroup: Equatable {
 
     init(startingAt index: Int, in text: [UInt16]) {
         guard index < text.count else { self = .whitespace; return }
-        let u = text[index]
-        if UTF16.isLeadSurrogate(u), index + 1 < text.count, UTF16.isTrailSurrogate(text[index + 1]) {
-            self.init(Unicode.Scalar(0x10000 + (UInt32(u - 0xD800) << 10) + UInt32(text[index + 1] - 0xDC00)))
+        let unit = text[index]
+        if UTF16.isLeadSurrogate(unit), index + 1 < text.count, UTF16.isTrailSurrogate(text[index + 1]) {
+            self.init(Unicode.Scalar(0x10000 + (UInt32(unit - 0xD800) << 10) + UInt32(text[index + 1] - 0xDC00)))
         } else {
-            self.init(Unicode.Scalar(u))
+            self.init(Unicode.Scalar(unit))
         }
     }
 
     init(endingAt index: Int, in text: [UInt16]) {
         guard index > 0 else { self = .whitespace; return }
-        let u = text[index - 1]
-        if UTF16.isTrailSurrogate(u), index > 1, UTF16.isLeadSurrogate(text[index - 2]) {
-            self.init(Unicode.Scalar(0x10000 + (UInt32(text[index - 2] - 0xD800) << 10) + UInt32(u - 0xDC00)))
+        let unit = text[index - 1]
+        if UTF16.isTrailSurrogate(unit), index > 1, UTF16.isLeadSurrogate(text[index - 2]) {
+            self.init(Unicode.Scalar(0x10000 + (UInt32(text[index - 2] - 0xD800) << 10) + UInt32(unit - 0xDC00)))
         } else {
-            self.init(Unicode.Scalar(u))
+            self.init(Unicode.Scalar(unit))
         }
     }
 
@@ -90,7 +92,9 @@ enum MarkdownEmphasisMatcher {
             let upper = runs.partitioningIndex { $0.position >= linkText.upperBound }
             let members = (lower ..< max(lower, upper)).filter { state.isActive[$0] }
             state.resolve(members)
-            for member in members { state.isActive[member] = false }
+            for member in members {
+                state.isActive[member] = false
+            }
         }
         state.resolve(runs.indices.filter { state.isActive[$0] })
         return state.spans
@@ -126,7 +130,9 @@ enum MarkdownEmphasisMatcher {
                     remaining[closer] -= used
                     spans.append(runs[op].position ..< runs[closer].position + runs[closer].length)
                     if !isTilde {
-                        for mid in members[(openerSlot + 1) ..< closerSlot] { isActive[mid] = false }
+                        for mid in members[(openerSlot + 1) ..< closerSlot] {
+                            isActive[mid] = false
+                        }
                     }
                 }
             }
@@ -137,7 +143,9 @@ enum MarkdownEmphasisMatcher {
             for slot in candidates.indices.reversed() {
                 let candidate = candidates[slot]
                 let opening = runs[candidate]
-                guard isActive[candidate], remaining[candidate] > 0, opening.canOpen, opening.marker == closing.marker else {
+                guard isActive[candidate], remaining[candidate] > 0, opening.canOpen,
+                      opening.marker == closing.marker
+                else {
                     continue
                 }
                 if closing.marker == MarkdownUnit.tilde {
@@ -161,5 +169,55 @@ private extension Array {
             if predicate(self[mid]) { high = mid } else { low = mid + 1 }
         }
         return low
+    }
+}
+
+/// Zero-regex CommonMark §6.5 URI and email autolink check directly over UTF-16 code units.
+enum MarkdownAutolinkMatcher {
+    static func isAutolink(_ slice: ArraySlice<UInt16>) -> Bool {
+        guard let first = slice.first else { return false }
+        if MarkdownUnit.isASCIILetter(first), hasAutolinkScheme(slice) { return true }
+        return isEmailAutolink(slice)
+    }
+
+    private static func hasAutolinkScheme(_ slice: ArraySlice<UInt16>) -> Bool {
+        var idx = slice.index(after: slice.startIndex)
+        var schemeRest = 0
+        while idx < slice.endIndex, schemeRest <= 31 {
+            let unit = slice[idx]
+            if unit == MarkdownUnit.colon { return schemeRest >= 1 }
+            guard isASCIIAlnum(unit) || unit == MarkdownUnit.plus || unit == MarkdownUnit.dot
+                || unit == MarkdownUnit.dash else { return false }
+            schemeRest += 1
+            idx = slice.index(after: idx)
+        }
+        return false
+    }
+
+    private static func isEmailAutolink(_ slice: ArraySlice<UInt16>) -> Bool {
+        guard let atIdx = slice.firstIndex(of: 0x40), atIdx > slice.startIndex else { return false }
+        let afterAt = slice.index(after: atIdx)
+        guard afterAt < slice.endIndex, !slice[afterAt...].contains(0x40),
+              slice[..<atIdx].allSatisfy(isEmailLocalUnit) else { return false }
+        var labelStart = afterAt
+        while true {
+            let dot = slice[labelStart...].firstIndex(of: MarkdownUnit.dot) ?? slice.endIndex
+            let len = dot - labelStart
+            guard (1 ... 63).contains(len), isASCIIAlnum(slice[labelStart]), isASCIIAlnum(slice[dot - 1]),
+                  slice[labelStart ..< dot].allSatisfy({ isASCIIAlnum($0) || $0 == MarkdownUnit.dash })
+            else { return false }
+            if dot == slice.endIndex { return true }
+            labelStart = dot + 1
+        }
+    }
+
+    private static func isEmailLocalUnit(_ unit: UInt16) -> Bool {
+        isASCIIAlnum(unit) || unit == 0x2E || unit == 0x21 || (0x23 ... 0x27).contains(unit) || unit == 0x2A
+            || unit == 0x2B || unit == 0x2D || unit == 0x2F || unit == 0x3D || unit == 0x3F
+            || (0x5E ... 0x60).contains(unit) || (0x7B ... 0x7E).contains(unit)
+    }
+
+    private static func isASCIIAlnum(_ unit: UInt16) -> Bool {
+        MarkdownUnit.isASCIILetter(unit) || MarkdownUnit.isASCIIDigit(unit)
     }
 }
