@@ -14,148 +14,87 @@ struct TextSearchPreviewRequest {
 }
 
 enum TextSearchPreview {
-    private struct CoreBounds {
-        let left: Int
-        let right: Int
-    }
-
     static func make(
         _ request: TextSearchPreviewRequest,
         composedSequences: inout TextSearchComposedSequenceCache
     ) -> TextSearchPreviewSnippet {
         let lineRange = request.lineRange.clipped(toUTF16Length: request.storage.length)
-        let exactMatch = request.matchRange.clipped(toUTF16Length: request.storage.length)
-        let enclosing = enclosingRange(
-            exactMatch,
-            lineStart: lineRange.location,
-            lineEnd: NSMaxRange(lineRange),
-            cache: &composedSequences
-        )
-        let core = boundedCore(
-            exactMatch: exactMatch,
-            enclosing: enclosing,
-            lineRange: lineRange,
-            contextGraphemes: request.contextGraphemes,
-            cache: &composedSequences
-        )
-        return assemble(
-            request: request,
-            exactMatch: exactMatch,
-            core: core,
-            lineRange: lineRange
-        )
-    }
+        let exact = request.matchRange.clipped(toUTF16Length: request.storage.length)
+        let lineEnd = NSMaxRange(lineRange)
+        let enclosing: NSRange = if exact.length > 0 {
+            NSRange(
+                location: max(composedSequences.range(containing: exact.location).location, lineRange.location),
+                length: max(0, min(
+                    NSMaxRange(composedSequences.range(containing: exact.location + exact.length - 1)), lineEnd
+                ) - max(composedSequences.range(containing: exact.location).location, lineRange.location))
+            )
+        } else {
+            exact
+        }
 
-    private static func enclosingRange(
-        _ match: NSRange,
-        lineStart: Int,
-        lineEnd: Int,
-        cache: inout TextSearchComposedSequenceCache
-    ) -> NSRange {
-        guard match.length > 0 else { return match }
-        let first = cache.range(containing: match.location)
-        let last = cache.range(containing: match.location + match.length - 1)
-        let start = max(first.location, lineStart)
-        let end = min(last.location + last.length, lineEnd)
-        return NSRange(location: start, length: max(0, end - start))
-    }
-
-    private static func boundedCore(
-        exactMatch: NSRange,
-        enclosing: NSRange,
-        lineRange: NSRange,
-        contextGraphemes: Int,
-        cache: inout TextSearchComposedSequenceCache
-    ) -> CoreBounds {
-        let matchEnd = exactMatch.location + exactMatch.length
-        let enclosingEnd = enclosing.location + enclosing.length
         let cap = TextSearchEngine.maximumPreviewContextUTF16PerSide
-        let enclosedLeft = exactMatch.location - enclosing.location
-        let enclosedRight = enclosingEnd - matchEnd
-        let baseLeft = enclosedLeft <= cap ? enclosing.location : exactMatch.location
-        let baseRight = enclosedRight <= cap ? enclosingEnd : matchEnd
-
+        let exactEnd = NSMaxRange(exact)
+        let enclosedLeft = exact.location - enclosing.location
+        let enclosedRight = NSMaxRange(enclosing) - exactEnd
         let left = expandBackward(
-            from: baseLeft,
+            from: enclosedLeft <= cap ? enclosing.location : exact.location,
             to: lineRange.location,
-            graphemeLimit: contextGraphemes,
-            utf16Budget: cap - min(enclosedLeft, cap),
-            cache: &cache
+            graphemes: request.contextGraphemes,
+            budget: cap - min(enclosedLeft, cap),
+            cache: &composedSequences
         )
         let right = expandForward(
-            from: baseRight,
-            to: lineRange.location + lineRange.length,
-            graphemeLimit: contextGraphemes,
-            utf16Budget: cap - min(enclosedRight, cap),
-            cache: &cache
+            from: enclosedRight <= cap ? NSMaxRange(enclosing) : exactEnd,
+            to: lineEnd,
+            graphemes: request.contextGraphemes,
+            budget: cap - min(enclosedRight, cap),
+            cache: &composedSequences
         )
-        return CoreBounds(left: left, right: right)
+
+        let coreRange = NSRange(location: left, length: right - left)
+        request.instrumentation?.recordPreviewCopy(length: coreRange.length)
+        let leading = left > lineRange.location ? TextSearchEngine.previewEllipsis : ""
+        let trailing = right < lineEnd ? TextSearchEngine.previewEllipsis : ""
+        let preview = leading + request.storage.substring(with: coreRange) + trailing
+        return TextSearchPreviewSnippet(
+            preview: preview,
+            matchRange: NSRange(location: (leading as NSString).length + exact.location - left, length: exact.length)
+        )
     }
 
     private static func expandBackward(
-        from start: Int,
-        to limit: Int,
-        graphemeLimit: Int,
-        utf16Budget: Int,
+        from start: Int, to limit: Int, graphemes: Int, budget: Int,
         cache: inout TextSearchComposedSequenceCache
     ) -> Int {
         var cursor = start
-        var remainingGraphemes = graphemeLimit
-        var remainingUTF16 = utf16Budget
-        while remainingGraphemes > 0, remainingUTF16 > 0, cursor > limit {
-            let previous = cache.range(containing: cursor - 1)
-            guard previous.location >= limit else { break }
-            let step = cursor - previous.location
-            guard step <= remainingUTF16 else { break }
-            cursor = previous.location
-            remainingGraphemes -= 1
-            remainingUTF16 -= step
+        var remG = graphemes
+        var remU = budget
+        while remG > 0, remU > 0, cursor > limit {
+            let prev = cache.range(containing: cursor - 1)
+            let step = cursor - prev.location
+            guard prev.location >= limit, step <= remU else { break }
+            cursor = prev.location
+            remG -= 1
+            remU -= step
         }
         return cursor
     }
 
     private static func expandForward(
-        from start: Int,
-        to limit: Int,
-        graphemeLimit: Int,
-        utf16Budget: Int,
+        from start: Int, to limit: Int, graphemes: Int, budget: Int,
         cache: inout TextSearchComposedSequenceCache
     ) -> Int {
         var cursor = start
-        var remainingGraphemes = graphemeLimit
-        var remainingUTF16 = utf16Budget
-        while remainingGraphemes > 0, remainingUTF16 > 0, cursor < limit {
-            let next = cache.range(containing: cursor)
-            let nextEnd = next.location + next.length
-            guard nextEnd <= limit else { break }
+        var remG = graphemes
+        var remU = budget
+        while remG > 0, remU > 0, cursor < limit {
+            let nextEnd = NSMaxRange(cache.range(containing: cursor))
             let step = nextEnd - cursor
-            guard step <= remainingUTF16 else { break }
+            guard nextEnd <= limit, step <= remU else { break }
             cursor = nextEnd
-            remainingGraphemes -= 1
-            remainingUTF16 -= step
+            remG -= 1
+            remU -= step
         }
         return cursor
-    }
-
-    private static func assemble(
-        request: TextSearchPreviewRequest,
-        exactMatch: NSRange,
-        core: CoreBounds,
-        lineRange: NSRange
-    ) -> TextSearchPreviewSnippet {
-        let truncatedLeft = core.left > lineRange.location
-        let truncatedRight = core.right < lineRange.location + lineRange.length
-        let coreRange = NSRange(location: core.left, length: core.right - core.left)
-        request.instrumentation?.recordPreviewCopy(length: coreRange.length)
-
-        let leading = truncatedLeft ? TextSearchEngine.previewEllipsis : ""
-        let trailing = truncatedRight ? TextSearchEngine.previewEllipsis : ""
-        let preview = leading + request.storage.substring(with: coreRange) + trailing
-        let leadingLength = (leading as NSString).length
-        let previewMatch = NSRange(
-            location: leadingLength + exactMatch.location - core.left,
-            length: exactMatch.length
-        )
-        return TextSearchPreviewSnippet(preview: preview, matchRange: previewMatch)
     }
 }

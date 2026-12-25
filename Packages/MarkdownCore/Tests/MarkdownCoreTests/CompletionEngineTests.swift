@@ -279,6 +279,38 @@ final class CompletionEngineTests: XCTestCase {
         XCTAssertLessThan(fastest, .milliseconds(16), "samples: \(samples)")
     }
 
+    func testBug05AndBug16CompletionAndMDXImportEdgeCases() {
+        let workspace = CompletionWorkspace(
+            currentFilePath: "posts/page.mdx",
+            markdownFilePaths: ["posts/hello.md"],
+            imageFilePaths: ["assets/hero.png"],
+            recentlyUsedCompletionIDs: ["snippet:- [ ] "]
+        )
+        // Emoji requires >=2 chars after ':' and SOL/whitespace boundary; never fires inside URLs, code, or
+        // frontmatter.
+        XCTAssertTrue(completions(from: "Mood :s<caret>").isEmpty)
+        XCTAssertTrue(completions(from: "https://example.com:sm<caret>").isEmpty)
+        XCTAssertTrue(completions(from: "foo:sm<caret>").isEmpty)
+        XCTAssertTrue(completions(from: "---\ntitle: :sm<caret>\n---\n").isEmpty)
+        XCTAssertTrue(completions(from: "```md\n:sm<caret>\n```").isEmpty)
+        XCTAssertTrue(completions(from: "```md\n#<caret>\n```").isEmpty)
+        XCTAssertTrue(completions(from: "```md\n[link](po<caret>)\n```", workspace: workspace).isEmpty)
+
+        // 4-backtick fences compute replacementRange after all 4 backticks.
+        let quad = completions(from: "````sw<caret>")
+        XCTAssertEqual(quad.first?.label, "swift")
+        XCTAssertEqual(quad.first?.replacementRange, NSRange(location: 4, length: 2))
+
+        // Nested brackets in image alt still detect image destination.
+        let nestedImg = completions(from: "![alt [v2]](assets/h<caret>)", workspace: workspace)
+        XCTAssertEqual(nestedImg.map(\.label), ["assets/hero.png"])
+        XCTAssertEqual(nestedImg.first?.kind, .imagePath)
+
+        // MDXImportParser: CR-only, Default + * as NS, multiline, ignores fenced code blocks, rejects invalid identifiers.
+        let mdx = "import Default, * as NS from './a'\rimport {\r  Card,\r  Hero as LandingHero\r} from './b'\r```tsx\rimport Fake from './c'\r```\rimport Bad; from './d'\r"
+        XCTAssertEqual(MDXImportParser.componentNames(in: mdx), ["Default", "NS", "Card", "LandingHero"])
+    }
+
     private func completions(
         from rawText: String,
         workspace: CompletionWorkspace = .empty,

@@ -109,6 +109,37 @@ final class WorkspaceSnapshotRejectionTests: XCTestCase {
         XCTAssertNil(tree?.root.stabilityKey)
     }
 
+    func testHierarchyViolationFileChildrenAndDuplicatePathsAreOmitted() {
+        let dir = makeEntry(
+            "docs",
+            workspace: rootA,
+            generation: 1,
+            kind: .directory,
+            children: [
+                makeEntry("other/escaped.md", workspace: rootA, generation: 1),
+                makeEntry("docs/ok.md", workspace: rootA, generation: 1),
+            ]
+        )
+        let fileWithChildren = makeEntry(
+            "leaf.md",
+            workspace: rootA,
+            generation: 1,
+            kind: .document(.markdown),
+            children: [makeEntry("leaf.md/child.md", workspace: rootA, generation: 1)]
+        )
+        let dupA = makeEntry("dup.md", workspace: rootA, generation: 1)
+        let dupB = makeEntry("dup.md", workspace: rootA, generation: 1)
+        let tree = requireApplied(
+            WorkspaceSnapshotReconciler.reconcile(
+                previous: nil,
+                snapshot: snapshot(workspace: rootA, generation: 1, entries: [dir, fileWithChildren, dupA, dupB])
+            )
+        )?.0
+        let allSpellings = tree?.root.children.flatMap(spellings) ?? []
+        XCTAssertEqual(allSpellings, ["docs", "docs/ok.md", "dup.md", "leaf.md"])
+        XCTAssertEqual(tree?.stabilityKeys().count, 4)
+    }
+
     private let rootA = WorkspaceSnapshotFixtures.rootA
     private let rootB = WorkspaceSnapshotFixtures.rootB
 

@@ -1,29 +1,16 @@
 import Foundation
 
-/// Which line endings of one paragraph sit inside inline syntax, for the line-break
-/// conversions. Line `k`'s ending is index `k`; the last line has none.
-///
-/// The scan runs over the paragraph's text with container prefixes and indentation
-/// removed, left to right as CommonMark does, and marks a line ending protected when it
-/// lies inside a code span, inline math (`$…$`, `$$…$$`), raw HTML or an autolink
-/// (Markdown), a JSX tag or `{…}` expression (MDX), a `[…]` pair, or a link's `(…)`
-/// destination and title. A construct it cannot close in MDX protects the rest of the
-/// paragraph: MDX rejects such a file, so nothing there is converted.
 struct MarkdownInlineLineEndings {
-    /// Inside a code span, math, HTML, JSX, an expression, a bracket pair or a link
-    /// destination.
     let isProtected: [Bool]
-    /// Inside emphasis, strong emphasis, strikethrough or (MDX) a JSX element, paired
-    /// across the line ending: a span that must stay in one paragraph. Computed only
-    /// when asked for; all `false` otherwise.
     let isInsideSpan: [Bool]
 
     init(paragraph: MarkdownParagraph, units: [UInt16], fileKind: FileKind, findsSpans: Bool) {
         var text: [UInt16] = []
         var breaks: [Int] = []
-        for (index, line) in paragraph.lines.enumerated() {
+        breaks.reserveCapacity(max(0, paragraph.lines.count - 1))
+        for (idx, line) in paragraph.lines.enumerated() {
             text.append(contentsOf: units[line.contentStart ..< line.end])
-            if index < paragraph.lines.count - 1 {
+            if idx < paragraph.lines.count - 1 {
                 breaks.append(text.count)
                 text.append(MarkdownUnit.lineFeed)
             }
@@ -35,17 +22,13 @@ struct MarkdownInlineLineEndings {
         var inside = Array(repeating: false, count: breaks.count)
         if findsSpans {
             if let spans = MarkdownEmphasisMatcher.matchedSpans(
-                runs: scan.runs,
-                inlineLinkTexts: scan.inlineLinkTexts,
-                bracketPairs: scan.bracketPairs
+                runs: scan.runs, inlineLinkTexts: scan.inlineLinkTexts, bracketPairs: scan.bracketPairs
             ) {
                 for span in spans + scan.elementSpans {
-                    for index in MarkdownInlineScan.breakIndices(
-                        in: breaks,
-                        after: span.lowerBound,
-                        before: span.upperBound
+                    for idx in MarkdownInlineScan.breakIndices(
+                        in: breaks, after: span.lowerBound, before: span.upperBound
                     ) {
-                        inside[index] = true
+                        inside[idx] = true
                     }
                 }
             } else {
@@ -56,38 +39,30 @@ struct MarkdownInlineLineEndings {
     }
 }
 
-/// The left-to-right pass behind `MarkdownInlineLineEndings`. Each construct it skips
-/// resumes the scan past its end, and each failed search for a closer is remembered,
-/// so the pass stays linear in the paragraph's length.
 struct MarkdownInlineScan {
+    private static let commentOpen = Array("!--".utf16)
+    private static let commentClose = Array("-->".utf16)
+    private static let commentShortClose = Array("->".utf16)
+    private static let piClose = Array("?>".utf16)
+    private static let cdataOpen = Array("![CDATA[".utf16)
+    private static let cdataClose = Array("]]>".utf16)
+    private static let gtClose: [UInt16] = [MarkdownUnit.greaterThan]
+
+    private struct Bracket { let offset: Int; let isImage: Bool }
+
     let text: [UInt16]
     let breaks: [Int]
     let fileKind: FileKind
     private(set) var isProtected: [Bool]
     private(set) var runs: [MarkdownDelimiterRun] = []
-    /// Closed `[…]` pairs in the order they close, so inner pairs come first.
     private(set) var bracketPairs: [Range<Int>] = []
-    /// The subset followed by a valid inline destination and optional title.
     private(set) var inlineLinkTexts: [Range<Int>] = []
-    /// An inline link deactivates every earlier link opener still on the stack.
-    /// Image openers can contain links and do not deactivate enclosing links.
-    private var lastLinkEnd = 0
-    private struct Bracket {
-        let offset: Int
-        let isImage: Bool
-    }
-
-    /// MDX JSX elements, from the end of the opening tag to the start of the closing
-    /// one; an element left open runs to the end of the text, as MDX rejects it.
     private(set) var elementSpans: [Range<Int>] = []
+    private var lastLinkEnd = 0
     private var openElements: [Int] = []
-    /// Per backtick or dollar run length: the offset from which no closing run exists.
     private var unclosedRuns: [UInt16: [Int: Int]] = [:]
-    /// Per HTML terminator: the offset from which it does not occur.
     private var missingTerminators: [[UInt16]: Int] = [:]
-    /// Per link title closer: the last search, from where it started to the closer it
-    /// found (`nil`: none follows).
-    var titleClosers: [UInt16: (from: Int, at: Int?)] = [:]
+    private var titleClosers: [UInt16: (from: Int, at: Int?)] = [:]
 
     init(text: [UInt16], breaks: [Int], fileKind: FileKind) {
         self.text = text
@@ -97,57 +72,52 @@ struct MarkdownInlineScan {
     }
 
     mutating func run() {
-        var index = 0
+        var idx = 0
         var openBrackets: [Bracket] = []
-        while index < text.count {
-            switch text[index] {
-            case MarkdownUnit.backslash:
-                let escapes = index + 1 < text.count && MarkdownUnit.isASCIIPunctuation(text[index + 1])
-                index += escapes ? 2 : 1
-            case MarkdownUnit.backtick, MarkdownUnit.dollar:
-                index = skipCodeOrMath(at: index)
-            case MarkdownUnit.lessThan:
-                guard let next = fileKind == .mdx ? skipMDX(at: index) : skipHTML(at: index) else {
-                    protect(after: index, before: text.count)
-                    return
-                }
-                index = next
-            case MarkdownUnit.openBrace where fileKind == .mdx:
-                guard let next = skipMDX(at: index) else {
-                    protect(after: index, before: text.count)
-                    return
-                }
-                index = next
-            case MarkdownUnit.exclamation where index + 1 < text.count && text[index + 1] == MarkdownUnit.openBracket:
-                openBrackets.append(Bracket(offset: index + 1, isImage: true))
-                index += 2
-            case MarkdownUnit.openBracket:
-                openBrackets.append(Bracket(offset: index, isImage: false))
-                index += 1
-            case MarkdownUnit.closeBracket:
-                index = closeBracket(at: index, opener: openBrackets.popLast())
-            case MarkdownUnit.asterisk, MarkdownUnit.underscore, MarkdownUnit.tilde:
-                index = recordDelimiterRun(at: index)
-            default:
-                index += 1
+        while idx < text.count {
+            guard let next = step(at: idx, openBrackets: &openBrackets) else {
+                protect(after: idx, before: text.count)
+                return
             }
+            idx = next
         }
         for opened in openElements {
             elementSpans.append(opened ..< text.count)
         }
     }
 
-    // MARK: - Constructs
+    private mutating func step(at idx: Int, openBrackets: inout [Bracket]) -> Int? {
+        switch text[idx] {
+        case MarkdownUnit.backslash:
+            return idx + (idx + 1 < text.count && MarkdownUnit.isASCIIPunctuation(text[idx + 1]) ? 2 : 1)
+        case MarkdownUnit.backtick, MarkdownUnit.dollar:
+            return skipCodeOrMath(at: idx)
+        case MarkdownUnit.lessThan:
+            return fileKind == .mdx ? skipMDX(at: idx) : skipHTML(at: idx)
+        case MarkdownUnit.openBrace where fileKind == .mdx:
+            return skipMDX(at: idx)
+        case MarkdownUnit.exclamation where idx + 1 < text.count && text[idx + 1] == MarkdownUnit.openBracket:
+            openBrackets.append(Bracket(offset: idx + 1, isImage: true))
+            return idx + 2
+        case MarkdownUnit.openBracket:
+            openBrackets.append(Bracket(offset: idx, isImage: false))
+            return idx + 1
+        case MarkdownUnit.closeBracket:
+            return closeBracket(at: idx, opener: openBrackets.popLast())
+        case MarkdownUnit.asterisk, MarkdownUnit.underscore, MarkdownUnit.tilde:
+            let end = runEnd(from: idx)
+            if let run = MarkdownDelimiterRun(in: text, from: idx, to: end) { runs.append(run) }
+            return end
+        default:
+            return idx + 1
+        }
+    }
 
-    /// A code span or remark-math inline math: a run of `` ` `` or `$` closed by the
-    /// next run of the same length (CommonMark §6.1); an unclosed run is literal.
     private mutating func skipCodeOrMath(at index: Int) -> Int {
         let marker = text[index]
         let openerEnd = runEnd(from: index)
         let length = openerEnd - index
-        if let unclosedFrom = unclosedRuns[marker]?[length], openerEnd >= unclosedFrom {
-            return openerEnd
-        }
+        if let unclosedFrom = unclosedRuns[marker]?[length], openerEnd >= unclosedFrom { return openerEnd }
         var cursor = openerEnd
         while cursor < text.count {
             guard text[cursor] == marker else {
@@ -165,9 +135,6 @@ struct MarkdownInlineScan {
         return openerEnd
     }
 
-    /// Raw HTML or an autolink (CommonMark §6.5–6.6): from `<` to its terminator. A `<`
-    /// that starts no tag, or whose terminator never comes, is literal. An open tag ends
-    /// after its quoted attribute values, which may hold `>` and line endings.
     private mutating func skipHTML(at index: Int) -> Int {
         let next = index + 1
         guard next < text.count else { return next }
@@ -177,16 +144,18 @@ struct MarkdownInlineScan {
         }
         let terminator: [UInt16]
         let searchStart: Int
-        if hasPrefix("!--", at: next) {
-            if hasPrefix(">", at: index + 4) { return index + 5 }
-            if hasPrefix("->", at: index + 4) { return index + 6 }
-            (terminator, searchStart) = (Array("-->".utf16), index + 4)
+        if hasUnits(Self.commentOpen, at: next) {
+            if index + 4 < text.count, text[index + 4] == MarkdownUnit.greaterThan { return index + 5 }
+            if hasUnits(Self.commentShortClose, at: index + 4) { return index + 6 }
+            (terminator, searchStart) = (Self.commentClose, index + 4)
         } else if text[next] == MarkdownUnit.question {
-            (terminator, searchStart) = (Array("?>".utf16), index + 2)
-        } else if hasPrefix("![CDATA[", at: next) {
-            (terminator, searchStart) = (Array("]]>".utf16), index + 9)
-        } else if text[next] == MarkdownUnit.exclamation, startsTagName(at: next + 1) {
-            (terminator, searchStart) = ([MarkdownUnit.greaterThan], next)
+            (terminator, searchStart) = (Self.piClose, index + 2)
+        } else if hasUnits(Self.cdataOpen, at: next) {
+            (terminator, searchStart) = (Self.cdataClose, index + 9)
+        } else if text[next] == MarkdownUnit.exclamation, next + 1 < text.count,
+                  MarkdownUnit.isASCIILetter(text[next + 1])
+        {
+            (terminator, searchStart) = (Self.gtClose, next)
         } else {
             return next
         }
@@ -196,14 +165,10 @@ struct MarkdownInlineScan {
         return end
     }
 
-    /// A JSX tag or `{…}` expression, through the unit that balances it; `nil` when
-    /// nothing does. A `<` before whitespace is the less-than sign.
     private mutating func skipMDX(at index: Int) -> Int? {
         if text[index] == MarkdownUnit.lessThan {
             let next = index + 1 < text.count ? text[index + 1] : MarkdownUnit.lineFeed
-            if MarkdownUnit.isSpaceOrTab(next) || next == MarkdownUnit.lineFeed {
-                return index + 1
-            }
+            if MarkdownUnit.isSpaceOrTab(next) || next == MarkdownUnit.lineFeed { return index + 1 }
         }
         var balance = MarkdownMDXBalance(mode: .markup)
         var cursor = index
@@ -215,39 +180,22 @@ struct MarkdownInlineScan {
         }
         protect(after: index, before: cursor)
         if text[index] == MarkdownUnit.lessThan {
-            recordElementTag(from: index, to: cursor)
+            if text[index + 1] == MarkdownUnit.slash {
+                if let opened = openElements.popLast() { elementSpans.append(opened ..< cursor) }
+            } else if cursor - index < 2 || text[cursor - 2] != MarkdownUnit.slash {
+                openElements.append(index)
+            }
         }
         return cursor
     }
 
-    /// Pairs an opening tag with its closing tag; the element's span runs from the
-    /// start of one to the end of the other, so a line ending next to a tag is inside.
-    private mutating func recordElementTag(from start: Int, to end: Int) {
-        if text[start + 1] == MarkdownUnit.slash {
-            if let opened = openElements.popLast() {
-                elementSpans.append(opened ..< end)
-            }
-        } else if end - start < 2 || text[end - 2] != MarkdownUnit.slash {
-            openElements.append(start)
-        }
-    }
-
-    /// Closes the innermost open `[`. The pair is protected, since a line break in a
-    /// link label changes which definition it matches. Only skip a following resource
-    /// if it parses as one. Ordinary parentheses can contain other inline constructs.
     private mutating func closeBracket(at index: Int, opener: Bracket?) -> Int {
-        guard let opener else { return index + 1 }
-        guard opener.isImage || opener.offset >= lastLinkEnd else { return index + 1 }
+        guard let opener, opener.isImage || opener.offset >= lastLinkEnd else { return index + 1 }
         let label = opener.offset ..< index + 1
         bracketPairs.append(label)
         protect(after: opener.offset, before: index)
         let paren = index + 1
-        if paren < text.count, text[paren] == MarkdownUnit.openParen,
-           let close = resourceEnd(after: paren)
-        {
-            // A definition elsewhere turns [^id](...) into a GFM footnote
-            // followed by ordinary text. That changes both the enclosing
-            // link's eligibility and the delimiters available inside (...).
+        if paren < text.count, text[paren] == MarkdownUnit.openParen, let close = resourceEnd(after: paren) {
             if text[opener.offset + 1] == MarkdownUnit.caret {
                 isProtected = Array(repeating: true, count: breaks.count)
                 return text.count
@@ -260,17 +208,161 @@ struct MarkdownInlineScan {
         return index + 1
     }
 
-    private mutating func recordDelimiterRun(at index: Int) -> Int {
-        let end = runEnd(from: index)
-        if let run = MarkdownDelimiterRun(in: text, from: index, to: end) {
-            runs.append(run)
+    private mutating func protect(after start: Int, before end: Int) {
+        for idx in Self.breakIndices(in: breaks, after: start, before: end) {
+            isProtected[idx] = true
         }
-        return end
     }
 
-    // MARK: - Helpers
+    static func breakIndices(in breaks: [Int], after start: Int, before end: Int) -> Range<Int> {
+        var low = 0
+        var high = breaks.count
+        while low < high {
+            let mid = (low + high) / 2
+            if breaks[mid] <= start { low = mid + 1 } else { high = mid }
+        }
+        var upper = low
+        while upper < breaks.count, breaks[upper] < end {
+            upper += 1
+        }
+        return low ..< upper
+    }
+}
 
-    private func runEnd(from index: Int) -> Int {
+private extension MarkdownInlineScan {
+    mutating func tagOrAutolinkEnd(from start: Int) -> Int? {
+        if MarkdownUnit.isASCIILetter(text[start]), let end = openTagEnd(nameStart: start) { return end }
+        if text[start] == MarkdownUnit.slash, start + 1 < text.count, MarkdownUnit.isASCIILetter(text[start + 1]) {
+            var cursor = start + 2
+            while cursor < text.count, MarkdownParagraphScanner.isTagNameUnit(text[cursor]) {
+                cursor += 1
+            }
+            cursor = skipWhitespace(from: cursor)
+            if cursor < text.count, text[cursor] == MarkdownUnit.greaterThan { return cursor + 1 }
+        }
+        var cursor = start
+        while cursor < text.count, text[cursor] > MarkdownUnit.space, text[cursor] != 0x7F,
+              text[cursor] != MarkdownUnit.lessThan
+        {
+            if text[cursor] == MarkdownUnit.greaterThan {
+                return MarkdownAutolinkMatcher.isAutolink(text[start ..< cursor]) ? cursor + 1 : nil
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    mutating func openTagEnd(nameStart: Int) -> Int? {
+        var cursor = nameStart
+        while cursor < text.count, MarkdownParagraphScanner.isTagNameUnit(text[cursor]) {
+            cursor += 1
+        }
+        while true {
+            let spacesStart = cursor
+            cursor = skipWhitespace(from: cursor)
+            guard cursor < text.count else { return nil }
+            if text[cursor] == MarkdownUnit.greaterThan { return cursor + 1 }
+            if text[cursor] == MarkdownUnit.slash {
+                return cursor + 1 < text.count && text[cursor + 1] == MarkdownUnit.greaterThan ? cursor + 2 : nil
+            }
+            guard cursor > spacesStart, let attrEnd = attributeEnd(at: cursor) else { return nil }
+            cursor = attrEnd
+        }
+    }
+
+    mutating func attributeEnd(at start: Int) -> Int? {
+        let first = text[start]
+        guard MarkdownUnit.isASCIILetter(first) || first == MarkdownUnit.underscore || first == MarkdownUnit.colon
+        else { return nil }
+        var cursor = start + 1
+        while cursor < text.count, MarkdownParagraphScanner.isAttributeNameUnit(text[cursor]) {
+            cursor += 1
+        }
+        var valStart = skipWhitespace(from: cursor)
+        guard valStart < text.count, text[valStart] == MarkdownUnit.equals else { return cursor }
+        valStart = skipWhitespace(from: valStart + 1)
+        guard valStart < text.count else { return nil }
+        let quote = text[valStart]
+        if quote == MarkdownUnit.quote || quote == MarkdownUnit.apostrophe {
+            return firstOccurrence(of: [quote], from: valStart + 1).map { $0 + 1 }
+        }
+        var valEnd = valStart
+        while valEnd < text.count, !MarkdownUnit.isSpaceOrTab(text[valEnd]),
+              text[valEnd] != MarkdownUnit.lineFeed, !MarkdownParagraphScanner.endsUnquotedValue(text[valEnd])
+        {
+            valEnd += 1
+        }
+        return valEnd > valStart ? valEnd : nil
+    }
+
+    mutating func resourceEnd(after paren: Int) -> Int? {
+        var cursor = skipWhitespace(from: paren + 1)
+        guard cursor < text.count else { return nil }
+        if text[cursor] == MarkdownUnit.closeParen { return cursor }
+        guard let destEnd = destinationEnd(from: cursor) else { return nil }
+        cursor = destEnd
+        if cursor < text.count, text[cursor] == MarkdownUnit.closeParen { return cursor }
+        let titleStart = skipWhitespace(from: cursor)
+        guard titleStart > cursor, titleStart < text.count else { return nil }
+        cursor = titleStart
+        let opener = text[cursor]
+        if opener == MarkdownUnit.quote || opener == MarkdownUnit.apostrophe || opener == MarkdownUnit.openParen {
+            let closer = opener == MarkdownUnit.openParen ? MarkdownUnit.closeParen : opener
+            guard let close = titleCloser(closer, from: cursor + 1) else { return nil }
+            cursor = skipWhitespace(from: close + 1)
+        }
+        return cursor < text.count && text[cursor] == MarkdownUnit.closeParen ? cursor : nil
+    }
+
+    func destinationEnd(from start: Int) -> Int? {
+        if text[start] == MarkdownUnit.lessThan { return angleDestinationEnd(from: start) }
+        var cursor = start
+        var depth = 0
+        while cursor < text.count, text[cursor] > MarkdownUnit.space, text[cursor] != 0x7F {
+            let unit = text[cursor]
+            if unit == MarkdownUnit.backslash, cursor + 1 < text.count,
+               MarkdownUnit.isASCIIPunctuation(text[cursor + 1])
+            {
+                cursor += 1
+            } else if unit == MarkdownUnit.openParen {
+                depth += 1
+                if depth > 32 { return nil }
+            } else if unit == MarkdownUnit.closeParen {
+                if depth == 0 { break }
+                depth -= 1
+            }
+            cursor += 1
+        }
+        return depth == 0 && cursor > start ? cursor : nil
+    }
+
+    func angleDestinationEnd(from start: Int) -> Int? {
+        var cursor = start + 1
+        while cursor < text.count {
+            switch text[cursor] {
+            case MarkdownUnit.greaterThan: return cursor + 1
+            case MarkdownUnit.lessThan, MarkdownUnit.lineFeed: return nil
+            case MarkdownUnit.backslash:
+                if cursor + 1 < text.count, text[cursor + 1] != MarkdownUnit.lineFeed { cursor += 1 }
+            default: break
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    mutating func titleCloser(_ closer: UInt16, from start: Int) -> Int? {
+        if let last = titleClosers[closer], last.from <= start, start <= last.at ?? text.count { return last.at }
+        var cursor = start
+        while cursor < text.count, text[cursor] != closer {
+            cursor += text[cursor] == MarkdownUnit.backslash ? 2 : 1
+        }
+        let found = cursor < text.count ? cursor : nil
+        titleClosers[closer] = (start, found)
+        return found
+    }
+
+    func runEnd(from index: Int) -> Int {
         var end = index
         while end < text.count, text[end] == text[index] {
             end += 1
@@ -278,22 +370,15 @@ struct MarkdownInlineScan {
         return end
     }
 
-    private func hasPrefix(_ prefix: String, at index: Int) -> Bool {
-        let units = Array(prefix.utf16)
-        return index + units.count <= text.count && Array(text[index ..< index + units.count]) == units
-    }
-
-    private func startsTagName(at index: Int) -> Bool {
-        index < text.count && MarkdownUnit.isASCIILetter(text[index])
+    func hasUnits(_ target: [UInt16], at index: Int) -> Bool {
+        index + target.count <= text.count && text[index ..< index + target.count].elementsEqual(target)
     }
 
     mutating func firstOccurrence(of terminator: [UInt16], from start: Int) -> Int? {
-        if let missingFrom = missingTerminators[terminator], start >= missingFrom {
-            return nil
-        }
+        if let missingFrom = missingTerminators[terminator], start >= missingFrom { return nil }
         var cursor = start
         while cursor + terminator.count <= text.count {
-            if text[cursor] == terminator[0], Array(text[cursor ..< cursor + terminator.count]) == terminator {
+            if text[cursor] == terminator[0], text[cursor ..< cursor + terminator.count].elementsEqual(terminator) {
                 return cursor
             }
             cursor += 1
@@ -302,29 +387,11 @@ struct MarkdownInlineScan {
         return nil
     }
 
-    /// Marks the line endings strictly between `start` and `end`.
-    private mutating func protect(after start: Int, before end: Int) {
-        for index in Self.breakIndices(in: breaks, after: start, before: end) {
-            isProtected[index] = true
+    func skipWhitespace(from start: Int) -> Int {
+        var cursor = start
+        while cursor < text.count, MarkdownUnit.isSpaceOrTab(text[cursor]) || text[cursor] == MarkdownUnit.lineFeed {
+            cursor += 1
         }
-    }
-
-    /// Indices of the `breaks` offsets strictly between `start` and `end`.
-    static func breakIndices(in breaks: [Int], after start: Int, before end: Int) -> Range<Int> {
-        var low = 0
-        var high = breaks.count
-        while low < high {
-            let middle = (low + high) / 2
-            if breaks[middle] <= start {
-                low = middle + 1
-            } else {
-                high = middle
-            }
-        }
-        var upper = low
-        while upper < breaks.count, breaks[upper] < end {
-            upper += 1
-        }
-        return low ..< upper
+        return cursor
     }
 }

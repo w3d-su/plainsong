@@ -7,21 +7,8 @@ import TreeSitterTSXFixed
 import TreeSitterYAMLFixed
 
 /// Shared Markdown and MDX parser for Mac and iOS source mode.
-///
 /// Ranges are absolute UTF-16 offsets into the `String` passed to that call.
-/// `tokens(in:fileKind:visibleRange:)` adds the expanded viewport's location.
-/// Callers see document coordinates, with that location included in every range.
-/// SwiftTreeSitter 0.10 `Parser.parse(_:)` submits that string as UTF-16LE
-/// (`TSInputEncodingUTF16LE`). `nsRange(for:)` divides that UTF-16LE byte range
-/// by two and returns UTF-16 code units.
-///
-/// One instance owns the mutable tree-sitter parsers. Keep it on a single actor.
-/// `tokens(in:fileKind:)` still skips inline markup above `inlineParsingLimit`
-/// UTF-8 bytes. Visible-range parsing does not. That cutoff is not an iOS
-/// visible-range performance result.
 public final class MarkdownSyntaxParser {
-    /// Full block parsing stays enabled for large documents. Inline sub-parsing is
-    /// deferred until visible-range plumbing lands so 1 MB edits do not saturate CPU.
     public static let inlineParsingLimit = 250_000
     public static let visibleHighlightMinimumLength = 4096
 
@@ -30,418 +17,261 @@ public final class MarkdownSyntaxParser {
     private var cachedTSXParser: Parser?
     private var cachedTSXHighlightQuery: Query?
     private var cachedYAMLParser: Parser?
+    private var cachedBlockSource: String?
+    private var cachedBlockUnits: [UInt16] = []
+    private var cachedBlockTree: MutableTree?
 
     public init() throws {
         markdownParser = Parser()
         inlineParser = Parser()
-
         try markdownParser.setLanguage(Language(language: tree_sitter_markdown()))
         try inlineParser.setLanguage(Language(language: tree_sitter_markdown_inline()))
     }
 
     public func tokens(in source: String, fileKind: FileKind) -> [MarkdownSyntaxToken] {
-        tokens(
-            in: MarkdownParseFragment(source),
-            fileKind: fileKind,
-            parsesInlineMarkup: source.utf8.count <= Self.inlineParsingLimit
-        )
+        analyze(
+            fragment: MarkdownParseFragment(source),
+            request: AnalysisRequest(
+                fileKind: fileKind,
+                parsesInlineMarkup: source.utf8.count <= Self.inlineParsingLimit,
+                collectTokens: true,
+                collectFolds: false,
+                tableParseRange: nil
+            )
+        ).tokens
     }
 
     public func tokens(in source: String, fileKind: FileKind,
                        visibleRange requestedRange: NSRange) -> [MarkdownSyntaxToken]
     {
-        let range = Self.visibleHighlightRange(in: source, requestedRange: requestedRange)
-        return tokens(in: source, fileKind: fileKind, expandedVisibleRange: range)
+        tokens(
+            in: source,
+            fileKind: fileKind,
+            expandedVisibleRange: Self.visibleHighlightRange(in: source, requestedRange: requestedRange)
+        )
     }
 
-    /// Parses coverage the caller already expanded, avoiding a second full-prefix scan.
-    public func tokens(
+    public func tokens(in source: String, fileKind: FileKind,
+                       expandedVisibleRange range: NSRange) -> [MarkdownSyntaxToken]
+    {
+        guard let fragment = MarkdownParseFragment(source: source, range: range) else { return [] }
+        return analyze(
+            fragment: fragment,
+            request: AnalysisRequest(
+                fileKind: fileKind,
+                parsesInlineMarkup: true,
+                collectTokens: true,
+                collectFolds: false,
+                tableParseRange: nil
+            )
+        ).tokens
+    }
+
+    // swiftlint:disable large_tuple
+    public func visibleTokensAndFoldPlan(
         in source: String,
         fileKind: FileKind,
-        expandedVisibleRange range: NSRange
-    ) -> [MarkdownSyntaxToken] {
-        guard let fragment = MarkdownParseFragment(source: source, range: range) else {
-            return []
-        }
-
-        return tokens(in: fragment, fileKind: fileKind, parsesInlineMarkup: true)
-    }
-
-    private func tokens(
-        in fragment: MarkdownParseFragment,
-        fileKind: FileKind,
-        parsesInlineMarkup: Bool
-    ) -> [MarkdownSyntaxToken] {
-        let source = fragment.text
-        guard
-            !source.isEmpty,
-            let tree = markdownParser.parse(source),
-            let root = tree.rootNode
-        else {
-            return []
-        }
-
-        var tokens: [MarkdownSyntaxToken] = []
-        appendBlockTokens(
-            from: root,
-            parsesInlineMarkup: parsesInlineMarkup,
-            frontmatterRangeAtEOF: fragment.frontmatterRangeAtEOF,
-            to: &tokens
-        )
-
-        if fileKind == .mdx {
-            appendMDXTokens(
-                from: root,
-                in: source,
-                canParseTSX: parsesInlineMarkup,
-                to: &tokens
+        visibleRange requestedRange: NSRange,
+        selection: NSRange,
+        linkFoldingEnabled: Bool = false,
+        tableRegionsEnabled: Bool = false
+    ) -> (visibleRange: NSRange, tokens: [MarkdownSyntaxToken], foldPlan: WYSIWYGFoldPlan) {
+        // swiftlint:enable large_tuple
+        let sourceLength = (source as NSString).length
+        guard sourceLength > 0 else {
+            let empty = NSRange(location: 0, length: 0)
+            return (
+                empty,
+                [],
+                WYSIWYGFoldPlan(visibleRange: empty, regions: [], linkFoldingEnabled: linkFoldingEnabled)
             )
         }
+        let parseRange = Self.wysiwygParseRange(
+            in: source, requestedRange: requestedRange.clamped(toLength: sourceLength),
+            tableRegionsEnabled: tableRegionsEnabled
+        )
+        let visibleRange = parseRange.range
+        guard let fragment = MarkdownParseFragment(source: source, range: visibleRange) else {
+            return (
+                visibleRange,
+                [],
+                WYSIWYGFoldPlan(visibleRange: visibleRange, regions: [], linkFoldingEnabled: linkFoldingEnabled)
+            )
+        }
+        let pass = analyze(
+            fragment: fragment,
+            request: AnalysisRequest(
+                fileKind: fileKind,
+                parsesInlineMarkup: true,
+                collectTokens: true,
+                collectFolds: true,
+                tableParseRange: tableRegionsEnabled ? parseRange : nil
+            )
+        )
+        let foldPlan = buildFoldPlan(
+            output: pass,
+            visibleRange: visibleRange, selection: selection.clamped(toLength: sourceLength),
+            linkFoldingEnabled: linkFoldingEnabled
+        )
+        return (visibleRange, pass.tokens, foldPlan)
+    }
 
-        return fragment.documentTokens(tokens)
+    public func foldPlan(
+        in source: String,
+        fileKind: FileKind,
+        visibleRange requestedRange: NSRange,
+        selection: NSRange,
+        tableRegionsEnabled: Bool = false
+    ) -> WYSIWYGFoldPlan {
+        let sourceLength = (source as NSString).length
+        guard sourceLength > 0 else {
+            return WYSIWYGFoldPlan(visibleRange: NSRange(location: 0, length: 0), regions: [])
+        }
+        let parseRange = Self.wysiwygParseRange(
+            in: source, requestedRange: requestedRange.clamped(toLength: sourceLength),
+            tableRegionsEnabled: tableRegionsEnabled
+        )
+        let visibleRange = parseRange.range
+        guard let fragment = MarkdownParseFragment(source: source, range: visibleRange) else {
+            return WYSIWYGFoldPlan(visibleRange: visibleRange, regions: [])
+        }
+        let pass = analyze(
+            fragment: fragment,
+            request: AnalysisRequest(
+                fileKind: fileKind,
+                parsesInlineMarkup: true,
+                collectTokens: false,
+                collectFolds: true,
+                tableParseRange: tableRegionsEnabled ? parseRange : nil
+            )
+        )
+        return buildFoldPlan(
+            output: pass,
+            visibleRange: visibleRange, selection: selection.clamped(toLength: sourceLength),
+            linkFoldingEnabled: false
+        )
+    }
+
+    public static func visibleHighlightRange(in source: String, requestedRange: NSRange) -> NSRange {
+        let nsSource = source as NSString
+        guard nsSource.length > 0 else { return NSRange(location: 0, length: 0) }
+        let clamped = requestedRange.clamped(toLength: nsSource.length)
+        let startLocation = min(max(clamped.location, 0), nsSource.length - 1)
+        let lastLocation = min(max(NSMaxRange(clamped) - 1, startLocation), nsSource.length - 1)
+        let startLine = nsSource.markdownLineRange(containing: startLocation)
+        let endLine = nsSource.markdownLineRange(containing: lastLocation)
+        let start = startLine.location
+        var end = NSMaxRange(endLine)
+        if end - start < visibleHighlightMinimumLength {
+            let seed = min(max(min(nsSource.length, start + visibleHighlightMinimumLength), 0), nsSource.length - 1)
+            end = max(end, NSMaxRange(nsSource.markdownLineRange(containing: seed)))
+        }
+        return MarkdownFenceScanner.contextRange(
+            in: source, expanding: NSRange(location: start, length: max(0, end - start))
+        ).clamped(toLength: nsSource.length)
     }
 
     func tsxResources() -> (parser: Parser, query: Query)? {
-        if let cachedTSXParser, let cachedTSXHighlightQuery {
-            return (cachedTSXParser, cachedTSXHighlightQuery)
-        }
-
+        if let cachedTSXParser, let cachedTSXHighlightQuery { return (cachedTSXParser, cachedTSXHighlightQuery) }
         let parser = Parser()
         let language = Language(language: tree_sitter_tsx())
-        guard
-            (try? parser.setLanguage(language)) != nil,
-            let query = try? Query(
-                language: language,
-                data: Self.tsxHighlightQuerySource.data(using: .utf8) ?? Data()
-            )
-        else {
-            return nil
-        }
-
+        guard (try? parser.setLanguage(language)) != nil,
+              let query = try? Query(language: language, data: Data(Self.tsxHighlightQuerySource.utf8))
+        else { return nil }
         cachedTSXParser = parser
         cachedTSXHighlightQuery = query
         return (parser, query)
     }
 
-    private func yamlParserForHighlighting() -> Parser? {
-        if let cachedYAMLParser {
-            return cachedYAMLParser
-        }
-
+    func yamlParserForHighlighting() -> Parser? {
+        if let cachedYAMLParser { return cachedYAMLParser }
         let parser = Parser()
-        guard (try? parser.setLanguage(Language(language: tree_sitter_yaml()))) != nil else {
-            return nil
-        }
-
+        guard (try? parser.setLanguage(Language(language: tree_sitter_yaml()))) != nil else { return nil }
         cachedYAMLParser = parser
         return parser
     }
-}
 
-extension MarkdownSyntaxParser {
-    /// Expands viewport ranges to whole lines plus lightweight Markdown context.
-    ///
-    /// This intentionally keeps tokenization visible-range-first: callers do not parse
-    /// the full document on the edit path. The only document-wide work here is
-    /// `MarkdownFenceScanner`'s linear line scan (frontmatter and fence state), so
-    /// visible code-block lines keep their Markdown context.
-    public static func visibleHighlightRange(in source: String, requestedRange: NSRange) -> NSRange {
-        let nsSource = source as NSString
-        guard nsSource.length > 0 else {
-            return NSRange(location: 0, length: 0)
+    /// Reuses an identical cached tree in O(1), or applies an incremental `InputEdit`
+    /// when a larger document/fragment changes locally.
+    func parseBlockTree(_ text: String) -> MutableTree? {
+        if let cachedSource = cachedBlockSource, let cachedTree = cachedBlockTree,
+           ExactSourceText.matches(cachedSource, text)
+        {
+            return cachedTree
         }
-
-        let clampedRange = requestedRange.clamped(toLength: nsSource.length)
-        let lineRange = lineRangeCovering(clampedRange, in: nsSource)
-        let start = lineRange.location
-        var end = NSMaxRange(lineRange)
-
-        if end - start < visibleHighlightMinimumLength {
-            let targetEnd = min(nsSource.length, start + visibleHighlightMinimumLength)
-            let seed = min(max(targetEnd, 0), nsSource.length - 1)
-            end = max(end, NSMaxRange(nsSource.markdownLineRange(containing: seed)))
+        let nsText = text as NSString
+        let newLength = nsText.length
+        if newLength >= 2048, let oldTree = cachedBlockTree, !cachedBlockUnits.isEmpty,
+           abs(newLength - cachedBlockUnits.count) <= max(4096, newLength / 2)
+        {
+            var newUnits = [UInt16](repeating: 0, count: newLength)
+            nsText.getCharacters(&newUnits, range: NSRange(location: 0, length: newLength))
+            if let edit = Self.incrementalEdit(from: cachedBlockUnits, to: newUnits) {
+                oldTree.edit(edit)
+                let byteCount = newUnits.count * 2
+                let reparsed = newUnits.withUnsafeBytes { raw in
+                    markdownParser.parse(tree: oldTree) { byteOffset, _ in
+                        guard byteOffset >= 0, byteOffset < byteCount else { return nil }
+                        return Data(bytes: raw.baseAddress! + byteOffset, count: min(16384, byteCount - byteOffset))
+                    }
+                }
+                if let reparsed {
+                    cachedBlockSource = text
+                    cachedBlockUnits = newUnits
+                    cachedBlockTree = reparsed
+                    return reparsed
+                }
+            }
         }
+        guard let tree = markdownParser.parse(text) else { return nil }
+        cachedBlockSource = text
+        cachedBlockTree = tree
+        if newLength >= 2048 {
+            var units = [UInt16](repeating: 0, count: newLength)
+            nsText.getCharacters(&units, range: NSRange(location: 0, length: newLength))
+            cachedBlockUnits = units
+        } else {
+            cachedBlockUnits = []
+        }
+        return tree
+    }
 
-        let context = MarkdownFenceScanner.contextRange(
-            in: source,
-            expanding: NSRange(location: start, length: max(0, end - start))
+    private static func incrementalEdit(from old: [UInt16], to new: [UInt16]) -> InputEdit? {
+        let minLen = min(old.count, new.count)
+        var prefix = 0
+        while prefix < minLen, old[prefix] == new[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < minLen - prefix, old[old.count - 1 - suffix] == new[new.count - 1 - suffix] {
+            suffix += 1
+        }
+        let oldEnd = old.count - suffix
+        let newEnd = new.count - suffix
+        guard prefix > 0 || suffix > 0 else { return nil }
+        let startPt = point(at: prefix, in: old, from: 0, starting: .zero)
+        let oldEndPt = point(at: oldEnd, in: old, from: prefix, starting: startPt)
+        let newEndPt = point(at: newEnd, in: new, from: prefix, starting: startPt)
+        return InputEdit(
+            startByte: prefix * 2, oldEndByte: oldEnd * 2, newEndByte: newEnd * 2,
+            startPoint: startPt, oldEndPoint: oldEndPt, newEndPoint: newEndPt
         )
-        return context.clamped(toLength: nsSource.length)
     }
 
-    private static func lineRangeCovering(_ range: NSRange, in source: NSString) -> NSRange {
-        let fallbackLocation = min(range.location, max(0, source.length - 1))
-        let startLocation = min(max(fallbackLocation, 0), source.length - 1)
-        let lastLocation = min(max(NSMaxRange(range) - 1, startLocation), source.length - 1)
-        let startLine = source.markdownLineRange(containing: startLocation)
-        let endLine = source.markdownLineRange(containing: lastLocation)
-        return NSRange(location: startLine.location, length: NSMaxRange(endLine) - startLine.location)
-    }
-}
-
-extension MarkdownSyntaxParser {
-    func appendBlockTokens(
-        from node: Node,
-        parsesInlineMarkup: Bool,
-        frontmatterRangeAtEOF: NSRange?,
-        to tokens: inout [MarkdownSyntaxToken]
-    ) {
-        let type = node.nodeType ?? ""
-
-        switch type {
-        case "minus_metadata", "plus_metadata":
-            let range = frontmatterRangeAtEOF ?? nsRange(for: node)
-            tokens.append(MarkdownSyntaxToken(kind: .frontmatter, range: range))
-            appendYAMLTokens(from: node, to: &tokens)
-            return
-
-        case "fenced_code_block", "indented_code_block":
-            tokens.append(MarkdownSyntaxToken(kind: .codeBlock, range: nsRange(for: node)))
-            appendCodeBlockChildTokens(from: node, to: &tokens)
-            return
-
-        case "pipe_table":
-            appendTableTokens(from: node, to: &tokens)
-            return
-
-        case "atx_heading", "setext_heading":
-            appendHeadingTokens(from: node, to: &tokens)
-
-        case "list_marker_plus",
-             "list_marker_minus",
-             "list_marker_star",
-             "list_marker_dot",
-             "list_marker_parenthesis",
-             "task_list_marker_checked",
-             "task_list_marker_unchecked":
-            tokens.append(MarkdownSyntaxToken(kind: .listMarker, range: nsRange(for: node)))
-
-        case "block_quote_marker":
-            tokens.append(MarkdownSyntaxToken(kind: .quoteMarker, range: nsRange(for: node)))
-
-        case "inline":
-            if parsesInlineMarkup {
-                appendInlineTokens(from: node, to: &tokens)
-            }
-            return
-
-        default:
-            break
+    private static func point(at target: Int, in units: [UInt16], from start: Int, starting base: Point) -> Point {
+        var row = Int(base.row)
+        var colBytes = Int(base.column)
+        for idx in start ..< target {
+            if units[idx] == 10 { row += 1; colBytes = 0 } else { colBytes += 2 }
         }
-
-        for index in 0 ..< node.childCount {
-            guard let child = node.child(at: index) else {
-                continue
-            }
-            appendBlockTokens(
-                from: child,
-                parsesInlineMarkup: parsesInlineMarkup,
-                frontmatterRangeAtEOF: frontmatterRangeAtEOF,
-                to: &tokens
-            )
-        }
+        return Point(row: row, column: colBytes)
     }
 
-    func appendHeadingTokens(from node: Node, to tokens: inout [MarkdownSyntaxToken]) {
-        let level = headingLevel(from: node)
-
-        for index in 0 ..< node.childCount {
-            guard let child = node.child(at: index) else {
-                continue
-            }
-
-            let type = child.nodeType ?? ""
-            if type.hasPrefix("atx_h") && type.hasSuffix("_marker") || type.hasPrefix("setext_h") {
-                tokens.append(MarkdownSyntaxToken(kind: .headingMarker, range: nsRange(for: child)))
-            }
-        }
-
-        if let content = node.child(byFieldName: "heading_content") {
-            tokens.append(MarkdownSyntaxToken(kind: .headingText(level: level), range: nsRange(for: content)))
-        }
-    }
-
-    func appendCodeBlockChildTokens(from node: Node, to tokens: inout [MarkdownSyntaxToken]) {
-        for index in 0 ..< node.childCount {
-            guard let child = node.child(at: index) else {
-                continue
-            }
-
-            switch child.nodeType {
-            case "fenced_code_block_delimiter":
-                tokens.append(MarkdownSyntaxToken(kind: .codeFenceMarker, range: nsRange(for: child)))
-            case "info_string":
-                tokens.append(MarkdownSyntaxToken(kind: .codeFenceInfo, range: nsRange(for: child)))
-            default:
-                continue
-            }
-        }
-    }
-
-    func appendInlineTokens(from node: Node, to tokens: inout [MarkdownSyntaxToken]) {
-        guard
-            let inlineSource = node.text,
-            !inlineSource.isEmpty,
-            let tree = inlineParser.parse(inlineSource),
-            let root = tree.rootNode
-        else {
-            return
-        }
-
-        let baseLocation = nsRange(for: node).location
-        appendInlineTokens(from: root, baseLocation: baseLocation, to: &tokens)
-    }
-
-    func appendInlineTokens(
-        from node: Node,
-        baseLocation: Int,
-        to tokens: inout [MarkdownSyntaxToken]
-    ) {
-        let kind: MarkdownSyntaxToken.Kind? = switch node.nodeType {
-        case "code_span":
-            .inlineCode
-        case "strong_emphasis":
-            .strong
-        case "emphasis":
-            .emphasis
-        case "link_text", "image_description", "link_label":
-            .linkText
-        case "link_destination", "uri_autolink", "email_autolink":
-            .linkDestination
-        default:
-            nil
-        }
-
-        if let kind {
-            tokens.append(MarkdownSyntaxToken(kind: kind, range: nsRange(for: node, offset: baseLocation)))
-        }
-
-        for index in 0 ..< node.childCount {
-            guard let child = node.child(at: index) else {
-                continue
-            }
-            appendInlineTokens(from: child, baseLocation: baseLocation, to: &tokens)
-        }
-    }
-
-    func appendYAMLTokens(
-        from node: Node,
-        to tokens: inout [MarkdownSyntaxToken]
-    ) {
-        let metadataRange = nsRange(for: node)
-        // A `+++` block holds TOML, where the YAML grammar would read `a = "b: c"` as a key.
-        guard
-            node.nodeType == "minus_metadata",
-            let metadataText = node.text,
-            let yamlRange = frontmatterBody(in: metadataText)
-        else {
-            return
-        }
-
-        let yamlSource = (metadataText as NSString).substring(with: yamlRange)
-        guard
-            let yamlParser = yamlParserForHighlighting(),
-            let tree = yamlParser.parse(yamlSource),
-            let root = tree.rootNode
-        else {
-            return
-        }
-
-        let baseLocation = metadataRange.location + yamlRange.location
-        appendYAMLTokens(from: root, baseLocation: baseLocation, to: &tokens)
-    }
-
-    func appendYAMLTokens(
-        from node: Node,
-        baseLocation: Int,
-        to tokens: inout [MarkdownSyntaxToken]
-    ) {
-        if node.nodeType == "block_mapping_pair", let keyNode = node.child(byFieldName: "key") {
-            tokens.append(MarkdownSyntaxToken(
-                kind: .frontmatterKey,
-                range: nsRange(for: keyNode, offset: baseLocation)
-            ))
-        }
-
-        for index in 0 ..< node.childCount {
-            guard let child = node.child(at: index) else {
-                continue
-            }
-            appendYAMLTokens(from: child, baseLocation: baseLocation, to: &tokens)
-        }
-    }
-
-    func appendTableTokens(from node: Node, to tokens: inout [MarkdownSyntaxToken]) {
-        for index in 0 ..< node.childCount {
-            guard let child = node.child(at: index) else {
-                continue
-            }
-
-            switch child.nodeType {
-            case "pipe_table_header":
-                tokens.append(MarkdownSyntaxToken(kind: .tableHeader, range: nsRange(for: child)))
-                appendTablePipeTokens(from: child, to: &tokens)
-            case "pipe_table_delimiter_row":
-                tokens.append(MarkdownSyntaxToken(kind: .tableDelimiter, range: nsRange(for: child)))
-            case "pipe_table_row":
-                appendTablePipeTokens(from: child, to: &tokens)
-            default:
-                continue
-            }
-        }
-    }
-
-    func appendTablePipeTokens(from row: Node, to tokens: inout [MarkdownSyntaxToken]) {
-        for index in 0 ..< row.childCount {
-            guard let child = row.child(at: index), child.nodeType == "|" else {
-                continue
-            }
-            tokens.append(MarkdownSyntaxToken(kind: .tablePipe, range: nsRange(for: child)))
-        }
-    }
-
-    func headingLevel(from node: Node) -> Int {
-        for index in 0 ..< node.childCount {
-            guard let type = node.child(at: index)?.nodeType else {
-                continue
-            }
-
-            if type.hasPrefix("atx_h"), let level = type.dropFirst(5).first?.wholeNumberValue {
-                return min(max(level, 1), 6)
-            }
-
-            if type == "setext_h1_underline" {
-                return 1
-            }
-
-            if type == "setext_h2_underline" {
-                return 2
-            }
-        }
-
-        return 1
-    }
-
-    /// The UTF-16 range between the opening and closing fence lines. Works on UTF-16
-    /// units because `String` treats CRLF as one `Character`, which hides the line feed.
-    func frontmatterBody(in metadataText: String) -> NSRange? {
-        let text = metadataText as NSString
-        let start = NSMaxRange(text.markdownLineRange(containing: 0))
-        var end = text.markdownLineRange(containing: text.length - 1).location
-        guard end > start else { return nil }
-        if text.character(at: end - 1) == 10 {
-            end -= 1
-        }
-        if end > start, text.character(at: end - 1) == 13 {
-            end -= 1
-        }
-        return NSRange(location: start, length: end - start)
-    }
-
-    func nsRange(for node: Node, offset: Int = 0) -> NSRange {
-        let bytes = node.byteRange
-        let location = Int(bytes.lowerBound / 2) + offset
-        let length = Int((bytes.upperBound - bytes.lowerBound) / 2)
-        return NSRange(location: location, length: length)
+    private static func wysiwygParseRange(
+        in source: String, requestedRange: NSRange, tableRegionsEnabled: Bool
+    ) -> WYSIWYGTableParseRange {
+        let visible = visibleHighlightRange(in: source, requestedRange: requestedRange)
+        return tableRegionsEnabled ? tableParseRange(in: source, expanding: visible) :
+            WYSIWYGTableParseRange(range: visible)
     }
 }

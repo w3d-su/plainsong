@@ -1,20 +1,12 @@
 import Foundation
 
-/// Display stability for expansion and selection.
-///
-/// A unique provider resource id follows a rename inside one root. Without one,
-/// the key is the root-relative UTF-8 path and does not follow a rename.
-/// The same key in another root is not the same selection: callers must also
-/// match `IOSWorkspaceIdentity`. Duplicate resource ids stay distinct by path.
 public struct WorkspaceNodeStabilityKey: Hashable, Sendable {
     public let bytes: [UInt8]
-
     public init(bytes: [UInt8]) {
         self.bytes = bytes
     }
 }
 
-/// UI state bound to one root generation. Node UUIDs are not this identity.
 public struct WorkspaceExpansionState: Equatable, Sendable {
     public let workspaceID: IOSWorkspaceIdentity
     public let accessGeneration: UInt64
@@ -41,7 +33,7 @@ public struct WorkspacePortableNode: Equatable, Sendable {
     public let kind: IOSWorkspaceEntry.Kind?
     public let availability: IOSFileAvailability?
     public let resourceID: IOSWorkspaceResourceIdentity?
-    public let children: [WorkspacePortableNode]
+    public let children: [Self]
 
     public init(
         stabilityKey: WorkspaceNodeStabilityKey?,
@@ -50,7 +42,7 @@ public struct WorkspacePortableNode: Equatable, Sendable {
         kind: IOSWorkspaceEntry.Kind?,
         availability: IOSFileAvailability?,
         resourceID: IOSWorkspaceResourceIdentity?,
-        children: [WorkspacePortableNode]
+        children: [Self]
     ) {
         self.stabilityKey = stabilityKey
         self.entryID = entryID
@@ -71,6 +63,7 @@ public struct WorkspacePortableTree: Equatable, Sendable {
     public let accessGeneration: UInt64
     public let requestID: UUID
     public let root: WorkspacePortableNode
+    private let nodesByKey: [WorkspaceNodeStabilityKey: WorkspacePortableNode]
 
     public init(
         workspaceID: IOSWorkspaceIdentity,
@@ -82,137 +75,165 @@ public struct WorkspacePortableTree: Equatable, Sendable {
         self.accessGeneration = accessGeneration
         self.requestID = requestID
         self.root = root
+        var index: [WorkspaceNodeStabilityKey: WorkspacePortableNode] = [:]
+        Self.indexNodes(root, into: &index)
+        nodesByKey = index
+    }
+
+    fileprivate init(
+        workspaceID: IOSWorkspaceIdentity,
+        accessGeneration: UInt64,
+        requestID: UUID,
+        root: WorkspacePortableNode,
+        nodesByKey: [WorkspaceNodeStabilityKey: WorkspacePortableNode]
+    ) {
+        self.workspaceID = workspaceID
+        self.accessGeneration = accessGeneration
+        self.requestID = requestID
+        self.root = root
+        self.nodesByKey = nodesByKey
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.workspaceID == rhs.workspaceID
+            && lhs.accessGeneration == rhs.accessGeneration
+            && lhs.requestID == rhs.requestID
+            && lhs.root == rhs.root
     }
 
     public func node(stabilityKey: WorkspaceNodeStabilityKey) -> WorkspacePortableNode? {
-        root.first(stabilityKey: stabilityKey)
+        nodesByKey[stabilityKey]
     }
 
     public func stabilityKeys() -> Set<WorkspaceNodeStabilityKey> {
-        var keys: Set<WorkspaceNodeStabilityKey> = []
-        root.collectStabilityKeys(into: &keys)
-        return keys
+        Set(nodesByKey.keys)
+    }
+
+    private static func indexNodes(
+        _ node: WorkspacePortableNode,
+        into index: inout [WorkspaceNodeStabilityKey: WorkspacePortableNode]
+    ) {
+        if let key = node.stabilityKey, index[key] == nil { index[key] = node }
+        for child in node.children {
+            indexNodes(child, into: &index)
+        }
     }
 }
 
 public enum WorkspaceSnapshotApplication: Equatable, Sendable {
-    /// A current snapshot for this root, or a different root with empty UI state.
     case applied(WorkspacePortableTree, WorkspaceExpansionState)
-    /// `snapshot` is older than the UI state's generation. The tree is unchanged.
     case rejectedStaleGeneration(WorkspaceExpansionState)
 }
 
 public enum WorkspaceSnapshotReconciler {
+    private struct Draft {
+        let entry: IOSWorkspaceEntry
+        let path: WorkspaceRelativePath
+        let material: [UInt8]
+        let sortKey: WorkspacePathOrder.SiblingKey
+        let children: [Self]
+    }
+
     public static func reconcile(
         previous: WorkspaceExpansionState?,
         snapshot: IOSWorkspaceSnapshot
     ) -> WorkspaceSnapshotApplication {
-        if let previous,
-           previous.workspaceID == snapshot.workspaceID,
+        if let previous, previous.workspaceID == snapshot.workspaceID,
            snapshot.accessGeneration < previous.accessGeneration
         {
             return .rejectedStaleGeneration(previous)
         }
-
         let tree = makeTree(snapshot)
         guard let previous, previous.workspaceID == snapshot.workspaceID else {
-            return .applied(tree, emptyState(for: snapshot))
+            return .applied(tree, WorkspaceExpansionState(
+                workspaceID: snapshot.workspaceID, accessGeneration: snapshot.accessGeneration,
+                expandedKeys: [], selectedKey: nil
+            ))
         }
-
-        let keys = tree.stabilityKeys()
-        let state = WorkspaceExpansionState(
+        return .applied(tree, WorkspaceExpansionState(
             workspaceID: snapshot.workspaceID,
             accessGeneration: snapshot.accessGeneration,
-            expandedKeys: previous.expandedKeys.intersection(keys),
-            selectedKey: previous.selectedKey.flatMap { keys.contains($0) ? $0 : nil }
-        )
-        return .applied(tree, state)
-    }
-
-    private static func emptyState(for snapshot: IOSWorkspaceSnapshot) -> WorkspaceExpansionState {
-        WorkspaceExpansionState(
-            workspaceID: snapshot.workspaceID,
-            accessGeneration: snapshot.accessGeneration,
-            expandedKeys: [],
-            selectedKey: nil
-        )
+            expandedKeys: previous.expandedKeys.filter { tree.node(stabilityKey: $0) != nil },
+            selectedKey: previous.selectedKey.flatMap { tree.node(stabilityKey: $0) != nil ? $0 : nil }
+        ))
     }
 
     private static func makeTree(_ snapshot: IOSWorkspaceSnapshot) -> WorkspacePortableTree {
-        let drafts = validate(snapshot.entries, snapshot: snapshot)
-        let keyed = assignKeys(drafts, counts: materialCounts(drafts))
+        var counts: [[UInt8]: Int] = [:]
+        var seenPaths: Set<WorkspacePathByteKey> = []
+        let drafts = validate(
+            snapshot.entries, parentPath: "", snapshot: snapshot, counts: &counts, seenPaths: &seenPaths
+        )
+        var index: [WorkspaceNodeStabilityKey: WorkspacePortableNode] = [:]
         let root = WorkspacePortableNode(
-            stabilityKey: nil,
-            entryID: nil,
-            location: .root,
-            kind: nil,
-            availability: nil,
-            resourceID: nil,
-            children: nodes(from: keyed)
+            stabilityKey: nil, entryID: nil, location: .root, kind: nil, availability: nil, resourceID: nil,
+            children: buildNodes(from: drafts, counts: counts, index: &index)
         )
         return WorkspacePortableTree(
-            workspaceID: snapshot.workspaceID,
-            accessGeneration: snapshot.accessGeneration,
-            requestID: snapshot.requestID,
-            root: root
+            workspaceID: snapshot.workspaceID, accessGeneration: snapshot.accessGeneration,
+            requestID: snapshot.requestID, root: root, nodesByKey: index
         )
     }
 
     private static func validate(
         _ entries: [IOSWorkspaceEntry],
-        snapshot: IOSWorkspaceSnapshot
-    ) -> [PathDraft] {
-        var drafts: [PathDraft] = []
+        parentPath: String,
+        snapshot: IOSWorkspaceSnapshot,
+        counts: inout [[UInt8]: Int],
+        seenPaths: inout Set<WorkspacePathByteKey>
+    ) -> [Draft] {
+        var drafts: [Draft] = []
+        drafts.reserveCapacity(entries.count)
+        let prefixBytes = parentPath.isEmpty ? [] : Array(parentPath.utf8) + [0x2F]
         for entry in entries {
             guard entry.location.workspaceID == snapshot.workspaceID,
                   entry.location.accessGeneration == snapshot.accessGeneration,
                   let path = WorkspaceRelativePath(spelling: entry.location.relativePath)
-            else {
+            else { continue }
+            let pathBytes = path.byteKey.bytes
+            if !prefixBytes.isEmpty, !(pathBytes.count > prefixBytes.count && pathBytes.starts(with: prefixBytes)) {
                 continue
             }
-            drafts.append(
-                PathDraft(
-                    entry: entry,
-                    path: path,
-                    children: validate(entry.children, snapshot: snapshot)
+            guard seenPaths.insert(path.byteKey).inserted else { continue }
+            let material: [UInt8] = entry.location.resourceID.map { [1] + $0.rawValue } ?? ([0] + pathBytes)
+            counts[material, default: 0] += 1
+            let leaf = path.spelling.lastPathSeparatorIndex.map {
+                String(path.spelling[path.spelling.index(after: $0)...])
+            } ?? path.spelling
+            let children = entry.kind == .directory
+                ? validate(
+                    entry.children, parentPath: path.spelling, snapshot: snapshot,
+                    counts: &counts, seenPaths: &seenPaths
                 )
-            )
+                : []
+            drafts.append(Draft(
+                entry: entry, path: path, material: material,
+                sortKey: WorkspacePathOrder.SiblingKey(path.spelling, siblingName: leaf, parent: parentPath),
+                children: children
+            ))
         }
         return drafts
     }
 
-    private static func materialCounts(_ drafts: [PathDraft]) -> [[UInt8]: Int] {
-        var counts: [[UInt8]: Int] = [:]
-        func walk(_ drafts: [PathDraft]) {
-            for draft in drafts {
-                counts[rawMaterial(of: draft), default: 0] += 1
-                walk(draft.children)
-            }
-        }
-        walk(drafts)
-        return counts
-    }
-
-    private static func assignKeys(
-        _ drafts: [PathDraft],
-        counts: [[UInt8]: Int]
-    ) -> [KeyedDraft] {
-        drafts.map { draft in
-            let material = rawMaterial(of: draft)
-            let isDuplicate = counts[material, default: 0] > 1
-            // Variant tags and length-delimited fields keep arbitrary provider
-            // bytes distinct from a duplicate's resource-plus-path encoding.
+    private static func buildNodes(
+        from drafts: [Draft],
+        counts: [[UInt8]: Int],
+        index: inout [WorkspaceNodeStabilityKey: WorkspacePortableNode]
+    ) -> [WorkspacePortableNode] {
+        drafts.sorted { $0.sortKey.isBefore($1.sortKey) }.map { draft in
+            let isDuplicate = counts[draft.material, default: 0] > 1
             var bytes: [UInt8] = [isDuplicate ? 1 : 0]
-            appendField(material, to: &bytes)
-            if isDuplicate {
-                appendField(draft.path.byteKey.bytes, to: &bytes)
-            }
-            return KeyedDraft(
-                entry: draft.entry,
-                path: draft.path,
-                stabilityKey: WorkspaceNodeStabilityKey(bytes: bytes),
-                children: assignKeys(draft.children, counts: counts)
+            appendField(draft.material, to: &bytes)
+            if isDuplicate { appendField(draft.path.byteKey.bytes, to: &bytes) }
+            let key = WorkspaceNodeStabilityKey(bytes: bytes)
+            let node = WorkspacePortableNode(
+                stabilityKey: key, entryID: draft.entry.id, location: .relative(draft.path),
+                kind: draft.entry.kind, availability: draft.entry.availability,
+                resourceID: draft.entry.location.resourceID,
+                children: buildNodes(from: draft.children, counts: counts, index: &index)
             )
+            index[key] = node
+            return node
         }
     }
 
@@ -222,70 +243,5 @@ public enum WorkspaceSnapshotReconciler {
             bytes.append(UInt8(truncatingIfNeeded: length >> shift))
         }
         bytes.append(contentsOf: field)
-    }
-
-    private static func rawMaterial(of draft: PathDraft) -> [UInt8] {
-        if let resourceID = draft.entry.location.resourceID {
-            var bytes: [UInt8] = [1]
-            bytes.append(contentsOf: resourceID.rawValue)
-            return bytes
-        }
-        var bytes: [UInt8] = [0]
-        bytes.append(contentsOf: draft.path.byteKey.bytes)
-        return bytes
-    }
-
-    private static func nodes(from drafts: [KeyedDraft]) -> [WorkspacePortableNode] {
-        drafts
-            .sorted { lhs, rhs in
-                WorkspacePathOrder.isBefore(lhs.path.spelling, rhs.path.spelling)
-            }
-            .map { draft in
-                WorkspacePortableNode(
-                    stabilityKey: draft.stabilityKey,
-                    entryID: draft.entry.id,
-                    location: .relative(draft.path),
-                    kind: draft.entry.kind,
-                    availability: draft.entry.availability,
-                    resourceID: draft.entry.location.resourceID,
-                    children: nodes(from: draft.children)
-                )
-            }
-    }
-}
-
-private struct PathDraft {
-    let entry: IOSWorkspaceEntry
-    let path: WorkspaceRelativePath
-    let children: [PathDraft]
-}
-
-private struct KeyedDraft {
-    let entry: IOSWorkspaceEntry
-    let path: WorkspaceRelativePath
-    let stabilityKey: WorkspaceNodeStabilityKey
-    let children: [KeyedDraft]
-}
-
-private extension WorkspacePortableNode {
-    func first(stabilityKey: WorkspaceNodeStabilityKey) -> WorkspacePortableNode? {
-        if self.stabilityKey == stabilityKey {
-            return self
-        }
-        for child in children {
-            if let found = child.first(stabilityKey: stabilityKey) {
-                return found
-            }
-        }
-        return nil
-    }
-
-    func collectStabilityKeys(into keys: inout Set<WorkspaceNodeStabilityKey>) {
-        if let stabilityKey {
-            keys.insert(stabilityKey)
-        }
-        for child in children {
-            child.collectStabilityKeys(into: &keys)
-        }
     }
 }

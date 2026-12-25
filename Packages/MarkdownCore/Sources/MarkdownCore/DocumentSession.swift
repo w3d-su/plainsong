@@ -1,11 +1,90 @@
 import Combine
 import Foundation
 
+/// The kind of file a document session edits. Drives editor grammar selection
+/// and the preview pipeline variant (project-reference.md §6.2, §7.2).
+public enum FileKind: String, CaseIterable, Codable, Sendable {
+    case markdown
+    case mdx
+
+    public static let markdownExtensions: Set<String> = ["md", "markdown"]
+    public static let mdxExtensions: Set<String> = ["mdx"]
+
+    public init?(fileExtension: String) {
+        let ext = fileExtension.lowercased()
+        if Self.markdownExtensions.contains(ext) {
+            self = .markdown
+        } else if Self.mdxExtensions.contains(ext) {
+            self = .mdx
+        } else {
+            return nil
+        }
+    }
+
+    public init?(url: URL) {
+        self.init(fileExtension: url.pathExtension)
+    }
+}
+
+public extension NSRange {
+    func fits(inUTF16Length limit: Int) -> Bool {
+        location != NSNotFound && location >= 0 && location <= limit && length >= 0 && length <= limit - location
+    }
+
+    func clipped(toUTF16Length limit: Int) -> NSRange {
+        guard location != NSNotFound else { return NSRange(location: 0, length: 0) }
+        let start = min(max(0, location), max(0, limit))
+        guard length > 0, start < limit else { return NSRange(location: start, length: 0) }
+        let available = location < 0 ? max(0, length + location) : length
+        return NSRange(location: start, length: min(available, limit - start))
+    }
+}
+
+/// Immutable document state for downstream packages that should not mutate a session.
+public struct DocumentSnapshot: Sendable, Equatable {
+    public let text: String
+    public let version: Int
+    public let fileKind: FileKind
+    public let fileURL: URL?
+    public let isDirty: Bool
+    public let availableStatistics: TextStatistics?
+    public var statistics: TextStatistics {
+        availableStatistics ?? TextStatistics(text: text)
+    }
+
+    public init(
+        text: String,
+        version: Int,
+        fileKind: FileKind,
+        fileURL: URL?,
+        isDirty: Bool,
+        statistics: TextStatistics?
+    ) {
+        self.text = text
+        self.version = version
+        self.fileKind = fileKind
+        self.fileURL = fileURL
+        self.isDirty = isDirty
+        availableStatistics = statistics
+    }
+}
+
+/// Renderable document state delivered on the preview-only text channel.
+public struct DocumentTextChange: Sendable, Equatable {
+    public let text: String
+    public let version: Int
+    public let fileKind: FileKind
+    public let fileURL: URL?
+
+    public init(text: String, version: Int, fileKind: FileKind, fileURL: URL?) {
+        self.text = text
+        self.version = version
+        self.fileKind = fileKind
+        self.fileURL = fileURL
+    }
+}
+
 /// A full-source transition prepared away from the main actor.
-///
-/// The destination source, literal equality result, and statistics stay together so a
-/// caller cannot accidentally apply metadata computed for different text. A session
-/// accepts the transition only while it is still at `sourceRevision`.
 public struct DocumentSessionTextTransition: Sendable {
     fileprivate let sourceRevision: Int
     fileprivate let destinationText: String
@@ -16,11 +95,7 @@ public struct DocumentSessionTextTransition: Sendable {
         destinationDiffers
     }
 
-    public init(
-        sourceText: String,
-        sourceRevision: Int,
-        destinationText: String
-    ) {
+    public init(sourceText: String, sourceRevision: Int, destinationText: String) {
         self.sourceRevision = sourceRevision
         self.destinationText = destinationText
         destinationDiffers = !ExactSourceText.matches(sourceText, destinationText)
@@ -31,49 +106,29 @@ public struct DocumentSessionTextTransition: Sendable {
 /// Main-actor document model for one editable Markdown or MDX file.
 @MainActor
 public final class DocumentSession: ObservableObject {
-    /// Deliberately NOT `@Published`: `text` and `version` change on every keystroke,
-    /// and publishing them re-rendered the whole window per key press (visible in
-    /// Time Profiler as SwiftUI DynamicBody work inside `keyDown`). The editor is the
-    /// source of truth while typing; UI-relevant state below stays published and
-    /// changes rarely. M2's preview should consume text via its own debounced
-    /// subscription, not via objectWillChange.
     public private(set) var text: String
     public private(set) var version: Int
-
     @Published public private(set) var fileURL: URL?
     @Published public private(set) var fileKind: FileKind
     @Published public private(set) var isDirty: Bool
-    /// Nil while a newly opened file is being counted. Views should read this value.
     @Published public private(set) var availableStatistics: TextStatistics?
-
-    /// Callers that require counts synchronously can still obtain them during opening.
     public var statistics: TextStatistics {
         availableStatistics ?? TextStatistics(text: text)
     }
 
     private(set) var statisticsTask: Task<Void, Never>?
-
     public private(set) var savedText: String?
     private var textChangeContinuations: [UUID: AsyncStream<DocumentTextChange>.Continuation] = [:]
 
     public var snapshot: DocumentSnapshot {
         DocumentSnapshot(
-            text: text,
-            version: version,
-            fileKind: fileKind,
-            fileURL: fileURL,
-            isDirty: isDirty,
-            statistics: availableStatistics
+            text: text, version: version, fileKind: fileKind,
+            fileURL: fileURL, isDirty: isDirty, statistics: availableStatistics
         )
     }
 
     public var currentTextChange: DocumentTextChange {
-        DocumentTextChange(
-            text: text,
-            version: version,
-            fileKind: fileKind,
-            fileURL: fileURL
-        )
+        DocumentTextChange(text: text, version: version, fileKind: fileKind, fileURL: fileURL)
     }
 
     public convenience init(
@@ -85,8 +140,6 @@ public final class DocumentSession: ObservableObject {
         self.init(text: text, url: url, fileKind: fileKind, isDirty: isDirty, statistics: TextStatistics(text: text))
     }
 
-    /// Small documents have immediate counts. Opening a large document installs the editable
-    /// source first. The worker belongs to this session, including across window switches.
     public convenience init(
         opening text: String,
         url: URL,
@@ -101,10 +154,9 @@ public final class DocumentSession: ObservableObject {
         scheduleStatisticsCount(debounced: false, onReady: onStatisticsReady)
     }
 
-    /// Count the most recent edit after a typing pause. The work follows this session
-    /// through window switches and URL changes. Only a source change invalidates it.
-    /// `onReady` runs after the counts are applied, and not when a newer change cancels them.
-    public func scheduleStatisticsRefreshAfterEdit(onReady: (@MainActor @Sendable (DocumentSession) -> Void)? = nil) {
+    public func scheduleStatisticsRefreshAfterEdit(
+        onReady: (@MainActor @Sendable (DocumentSession) -> Void)? = nil
+    ) {
         scheduleStatisticsCount(debounced: true, onReady: onReady)
     }
 
@@ -120,7 +172,6 @@ public final class DocumentSession: ObservableObject {
             }
             guard let counts = TextStatistics.countUnlessCancelled(source) else { return }
             await MainActor.run { [weak self] in
-                // A distinct name keeps the Xcode 16.4 compiler and SwiftFormat's redundantSelf rule agreed.
                 guard !Task.isCancelled, let session = self else { return }
                 session.statisticsTask = nil
                 session.applyStatistics(counts)
@@ -131,8 +182,6 @@ public final class DocumentSession: ObservableObject {
 
     deinit {
         statisticsTask?.cancel()
-        // A continuation that is dropped without `finish()` leaves its consumer suspended
-        // in `for await` forever, because the consumer's iterator keeps the stream alive.
         for continuation in textChangeContinuations.values {
             continuation.finish()
         }
@@ -148,55 +197,29 @@ public final class DocumentSession: ObservableObject {
         savedText = isDirty ? nil : text
     }
 
-    /// Explicit preview channel for high-frequency text/version changes.
-    ///
-    /// Consumers should debounce this stream themselves (M2 uses ~150 ms) and drop
-    /// stale renders by `version`. This deliberately does not call `objectWillChange`.
     public func textChanges(includeCurrent: Bool = true) -> AsyncStream<DocumentTextChange> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let id = UUID()
             textChangeContinuations[id] = continuation
-
-            if includeCurrent {
-                continuation.yield(currentTextChange)
-            }
-
+            if includeCurrent { continuation.yield(currentTextChange) }
             continuation.onTermination = { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.textChangeContinuations[id] = nil
-                }
+                Task { @MainActor [weak self] in self?.textChangeContinuations[id] = nil }
             }
         }
     }
 
-    /// Applies editor text replacement. Literally identical text is a no-op to avoid false versions.
     public func replaceText(_ newText: String, refreshStatistics: Bool = true) {
-        guard !ExactSourceText.matches(newText, text) else {
-            return
-        }
-
+        guard !ExactSourceText.matches(newText, text) else { return }
         cancelStatisticsTask()
         text = newText
-        if refreshStatistics {
-            self.refreshStatistics()
-        }
-        // Dedupe the assignment: `isDirty` is @Published, and republishing the same
-        // value on every keystroke would re-render observers needlessly.
+        if refreshStatistics { self.refreshStatistics() }
         let newIsDirty = savedText.map { !ExactSourceText.matches($0, newText) } ?? true
-        if isDirty != newIsDirty {
-            isDirty = newIsDirty
-        }
+        if isDirty != newIsDirty { isDirty = newIsDirty }
         version += 1
         emitTextChange()
     }
 
-    /// Applies a literal source mutation already authorized by the App-owned editor
-    /// revision fence. Authorization does not weaken the session invariants: an exact
-    /// no-op stays a no-op, and returning to the persisted baseline becomes clean.
-    public func replaceTextFromAuthorizedEditor(
-        _ newText: String,
-        refreshStatistics: Bool = true
-    ) {
+    public func replaceTextFromAuthorizedEditor(_ newText: String, refreshStatistics: Bool = true) {
         replaceText(newText, refreshStatistics: refreshStatistics)
     }
 
@@ -204,61 +227,36 @@ public final class DocumentSession: ObservableObject {
         applyStatistics(TextStatistics(text: text))
     }
 
-    /// Applies statistics computed elsewhere (e.g. on a background task — counting a
-    /// large document is O(n) and must stay off the typing hot path).
     public func applyStatistics(_ newStatistics: TextStatistics) {
         cancelStatisticsTask()
-        if availableStatistics != newStatistics {
-            availableStatistics = newStatistics
-        }
+        if availableStatistics != newStatistics { availableStatistics = newStatistics }
     }
 
-    /// Marks the provided text and URL as persisted.
     public func markSaved(text savedText: String, url savedURL: URL?) {
-        let savedFileKind = savedURL.flatMap(FileKind.init(url:)) ?? fileKind
         applyState(
             text: savedText,
             url: savedURL,
-            fileKind: savedFileKind,
+            fileKind: savedURL.flatMap(FileKind.init(url:)) ?? fileKind,
             isDirty: false
         )
         self.savedText = savedText
     }
 
-    /// Replaces the persisted-text baseline without changing the editor's current text.
-    ///
-    /// External-change arbitration uses this after proving a newer disk version: the editor
-    /// keeps the user's local bytes, while subsequent edits become clean only when they exactly
-    /// match the newly observed disk bytes.
     public func rebaseSavedText(to newSavedText: String) {
         savedText = newSavedText
         let newIsDirty = !ExactSourceText.matches(newSavedText, text)
-        if isDirty != newIsDirty {
-            isDirty = newIsDirty
-        }
+        if isDirty != newIsDirty { isDirty = newIsDirty }
     }
 
-    /// A provider finished a write without confirming which bytes are durable.
     public func invalidateSavedText() {
         savedText = nil
         if !isDirty { isDirty = true }
     }
 
-    /// Retargets the session after an authority-safe filesystem relocation.
-    ///
-    /// Relocation changes only the document identity presented to consumers. The current
-    /// source and persisted baseline stay intact, so an already-dirty session remains dirty
-    /// and a clean session remains clean while Markdown/MDX presentation follows the new name.
     public func relocate(to newURL: URL) {
-        applyState(
-            text: text,
-            url: newURL,
-            fileKind: FileKind(url: newURL) ?? fileKind,
-            isDirty: isDirty
-        )
+        applyState(text: text, url: newURL, fileKind: FileKind(url: newURL) ?? fileKind, isDirty: isDirty)
     }
 
-    /// Replaces the full session state when opening or restoring a document.
     public func reset(
         text newText: String,
         url newURL: URL?,
@@ -267,17 +265,12 @@ public final class DocumentSession: ObservableObject {
         statistics precomputedStatistics: TextStatistics? = nil
     ) {
         applyState(
-            text: newText,
-            url: newURL,
-            fileKind: newFileKind,
-            isDirty: newIsDirty,
-            statistics: precomputedStatistics
+            text: newText, url: newURL, fileKind: newFileKind,
+            isDirty: newIsDirty, statistics: precomputedStatistics
         )
         savedText = newIsDirty ? nil : newText
     }
 
-    /// Applies a transition whose literal comparison and statistics were computed away
-    /// from the main actor. Returns `false` if the session changed after preparation.
     @discardableResult
     public func reset(
         precomputedTextTransition transition: DocumentSessionTextTransition,
@@ -287,11 +280,8 @@ public final class DocumentSession: ObservableObject {
     ) -> Bool {
         guard version == transition.sourceRevision else { return false }
         applyState(
-            text: transition.destinationText,
-            url: newURL,
-            fileKind: newFileKind,
-            isDirty: newIsDirty,
-            statistics: transition.destinationStatistics,
+            text: transition.destinationText, url: newURL, fileKind: newFileKind,
+            isDirty: newIsDirty, statistics: transition.destinationStatistics,
             knownTextChanged: transition.destinationDiffers
         )
         savedText = newIsDirty ? nil : transition.destinationText
@@ -308,36 +298,21 @@ public final class DocumentSession: ObservableObject {
     ) {
         let textChanged = knownTextChanged ?? !ExactSourceText.matches(text, newText)
         let renderableStateChanged = textChanged || fileURL != newURL || fileKind != newFileKind
-        if renderableStateChanged {
-            version += 1
-        }
-
+        if renderableStateChanged { version += 1 }
         if textChanged {
             let counts = precomputedStatistics ?? TextStatistics(text: newText)
-            // A full reload must still invalidate observers when its text changes but
-            // all published metadata (including counts) would otherwise stay equal.
             if availableStatistics == counts, fileURL == newURL, fileKind == newFileKind, isDirty == newIsDirty {
                 objectWillChange.send()
             }
             text = newText
             applyStatistics(counts)
+        } else if let precomputedStatistics, availableStatistics == nil {
+            applyStatistics(precomputedStatistics)
         }
-
-        if fileURL != newURL {
-            fileURL = newURL
-        }
-
-        if fileKind != newFileKind {
-            fileKind = newFileKind
-        }
-
-        if isDirty != newIsDirty {
-            isDirty = newIsDirty
-        }
-
-        if renderableStateChanged {
-            emitTextChange()
-        }
+        if fileURL != newURL { fileURL = newURL }
+        if fileKind != newFileKind { fileKind = newFileKind }
+        if isDirty != newIsDirty { isDirty = newIsDirty }
+        if renderableStateChanged { emitTextChange() }
     }
 
     private func cancelStatisticsTask() {

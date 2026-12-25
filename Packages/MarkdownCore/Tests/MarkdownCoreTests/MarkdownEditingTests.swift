@@ -440,6 +440,40 @@ final class MarkdownEditingTests: XCTestCase {
         XCTAssertFalse(MarkdownEditing.shouldHandleBehavior(hasMarkedText: true))
         XCTAssertTrue(MarkdownEditing.shouldHandleBehavior(hasMarkedText: false))
     }
+
+    func testBug09Bug11Bug12Bug15AndBug18EditingRegressions() {
+        // BUG-09: unquoting `> ` with caret at start of line 2 must not jump onto line 1.
+        assertEdit(.format(.quote), from: "line1\n<caret>> quoted", to: "line1\n<caret>quoted")
+        // BUG-09: multi-span selection `**a** and **b**` wraps rather than unwrapping into malformed text.
+        assertEdit(.format(.bold), from: "[[**a** and **b**]]", to: "**[[**a** and **b**]]**")
+        // BUG-09: italic toggle on `**bold**` wraps instead of turning bold into `*bold*`.
+        assertEdit(.format(.italic), from: "**[[bold]]**", to: "***[[bold]]***")
+        // BUG-09: heading recognizes `#\t` and handles multi-line selections.
+        assertEdit(.format(.paragraph), from: "#\tTitle<caret>", to: "Title<caret>")
+        assertEdit(.format(.heading(level: 2)), from: "[[one\ntwo]]", to: "[[## one\n## two]]")
+        // BUG-09: code fence preserves CRLF line endings.
+        assertEdit(.format(.codeFence), from: "a\r\n[[code]]\r\nb", to: "a\r\n```\r\n[[code]]\r\n```\r\nb")
+        // BUG-09: display math refuses selection containing `$$`.
+        XCTAssertNil(MarkdownEditing.apply(
+            .format(.insertDisplayMath), to: "a $$ b", selection: NSRange(location: 0, length: 6)
+        ))
+        // BUG-11: line(containing:) landing on `\n` of CRLF returns the preceding line, not an empty phantom line.
+        let crlfLine = MarkdownTextEditingSupport.line(containing: 2, in: "ab\r\ncd" as NSString)
+        let crlfMidLine = MarkdownTextEditingSupport.line(containing: 3, in: "ab\r\ncd" as NSString)
+        XCTAssertEqual(crlfMidLine.text, crlfLine.text)
+        XCTAssertEqual(crlfMidLine.range, NSRange(location: 0, length: 2))
+        // BUG-12: proper East Asian width (em-dash = 1, CJK = 2, ZWJ emoji = 2) & code-fence guard.
+        XCTAssertEqual(TableEditing.displayWidth(of: "—"), 1)
+        XCTAssertEqual(TableEditing.displayWidth(of: "茶"), 2)
+        XCTAssertEqual(TableEditing.displayWidth(of: "👨‍👩‍👧‍👦"), 2)
+        let fencedTable = "```md\n|a|b|\n|---|---|\n|1|2|\n```"
+        XCTAssertNil(MarkdownEditing.apply(.formatTable, to: fencedTable, selection: NSRange(location: 8, length: 0)))
+        // BUG-15: blockquoted checkbox toggle & tab-width list outdent.
+        assertEdit(.toggleCheckbox, from: "> - [ ] quoted task<caret>", to: "> - [x] quoted task<caret>")
+        assertEdit(.insertTab(backwards: true), from: "\t\t- item<caret>", to: "\t- item<caret>")
+        // BUG-18: link unwrap rejects control chars in destination.
+        XCTAssertNil(MarkdownLinkSelection.label(in: "[a](b\u{0001}c)"))
+    }
 }
 
 private extension MarkdownEditingTests {

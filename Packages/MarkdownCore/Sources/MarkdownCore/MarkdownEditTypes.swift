@@ -1,5 +1,7 @@
 import Foundation
 
+private typealias Edit = MarkdownTextEditingSupport
+
 public struct MarkdownEditResult: Equatable, Sendable {
     public let replacementRange: NSRange
     public let replacementString: String
@@ -13,17 +15,9 @@ public struct MarkdownEditResult: Equatable, Sendable {
 }
 
 public enum MarkdownFormattingCommand: Equatable, Sendable {
-    case bold
-    case italic
-    case strikethrough
-    case inlineCode
-    case link
+    case bold, italic, strikethrough, inlineCode, link
     case heading(level: Int)
-    case paragraph
-    case quote
-    case codeFence
-    case insertInlineMath
-    case insertDisplayMath
+    case paragraph, quote, codeFence, insertInlineMath, insertDisplayMath
 }
 
 public enum MarkdownEditCommand: Equatable, Sendable {
@@ -54,18 +48,13 @@ public enum MarkdownEditing {
     }
 
     public static func apply(
-        _ command: MarkdownEditCommand,
-        to text: String,
-        selection: NSRange,
-        fileKind: FileKind = .markdown
+        _ command: MarkdownEditCommand, to text: String, selection: NSRange, fileKind: FileKind = .markdown
     ) -> MarkdownEditResult? {
         apply(command, source: .text(text), selection: selection, fileKind: fileKind)
     }
 
     public static func apply(
-        _ command: MarkdownEditCommand,
-        in storage: NSMutableAttributedString,
-        selection: NSRange,
+        _ command: MarkdownEditCommand, in storage: NSMutableAttributedString, selection: NSRange,
         fileKind: FileKind = .markdown
     ) -> MarkdownEditResult? {
         apply(command, source: .storage(storage), selection: selection, fileKind: fileKind)
@@ -119,13 +108,246 @@ private enum EditingSource {
 
     func contains(_ selection: NSRange) -> Bool {
         switch self {
-        case let .storage(storage):
-            return selection.fits(inUTF16Length: storage.length)
+        case let .storage(storage): return selection.fits(inUTF16Length: storage.length)
         case let .text(text):
-            let withinMinimumLength = text.utf8.withContiguousStorageIfAvailable {
-                selection.fits(inUTF16Length: $0.count / 3)
-            } == true
-            return withinMinimumLength || selection.fits(inUTF16Length: text.utf16.count)
+            let fast = text.utf8
+                .withContiguousStorageIfAvailable { selection.fits(inUTF16Length: $0.count / 3) } == true
+            return fast || selection.fits(inUTF16Length: text.utf16.count)
         }
+    }
+}
+
+struct MarkdownLine {
+    let range: NSRange
+    let fullRange: NSRange
+    let text: String
+
+    var endLocation: Int {
+        range.location + range.length
+    }
+
+    var fullEndLocation: Int {
+        fullRange.location + fullRange.length
+    }
+
+    var terminatorRange: NSRange {
+        NSRange(location: endLocation, length: fullEndLocation - endLocation)
+    }
+}
+
+enum MarkdownTextEditingSupport {
+    static func line(containing location: Int, in text: String) -> MarkdownLine {
+        line(containing: location, in: text as NSString)
+    }
+
+    static func line(containing location: Int, in storage: NSString) -> MarkdownLine {
+        let length = storage.length
+        var probe = min(max(location, 0), length)
+        // Step back over `\r` when landing on the `\n` half of a CRLF pair (BUG-11).
+        if probe > 0, probe < length, storage.character(at: probe) == 10, storage.character(at: probe - 1) == 13 {
+            probe -= 1
+        }
+        let start = lineStart(before: probe, in: storage)
+        var lineEnd = probe
+        while lineEnd < length, !isNewline(storage.character(at: lineEnd)) {
+            lineEnd += 1
+        }
+        var fullEnd = lineEnd
+        if fullEnd < length {
+            let isCRLF = storage.character(at: fullEnd) == 13 && fullEnd + 1 < length
+                && storage.character(at: fullEnd + 1) == 10
+            fullEnd += isCRLF ? 2 : 1
+        }
+        let range = NSRange(location: start, length: lineEnd - start)
+        return MarkdownLine(
+            range: range, fullRange: NSRange(location: start, length: fullEnd - start),
+            text: storage.substring(with: range)
+        )
+    }
+
+    static func lineStart(before location: Int, in storage: NSString) -> Int {
+        var start = location
+        while start > 0, !isNewline(storage.character(at: start - 1)) {
+            start -= 1
+        }
+        return start
+    }
+
+    static func line(before start: Int, in storage: NSString) -> MarkdownLine? {
+        start > 0 ? line(containing: start - 1, in: storage) : nil
+    }
+
+    static func lines(overlapping selection: NSRange, in text: String) -> [MarkdownLine] {
+        lines(overlapping: selection, in: text as NSString)
+    }
+
+    static func lines(overlapping selection: NSRange, in storage: NSString) -> [MarkdownLine] {
+        let length = storage.length
+        let start = min(max(selection.location, 0), length)
+        let end = start + min(max(selection.length, 0), length - start)
+        var result: [MarkdownLine] = []
+        var cursor = start
+        repeat {
+            let nextLine = line(containing: cursor, in: storage)
+            result.append(nextLine)
+            let nextCursor = nextLine.fullEndLocation
+            guard nextCursor > cursor else { break }
+            cursor = nextCursor
+        } while cursor < end
+        return result
+    }
+
+    static func substring(_ range: NSRange, in text: String) -> String {
+        (text as NSString).substring(with: range)
+    }
+
+    static func lineTerminator(after line: MarkdownLine, in text: String) -> String {
+        substring(line.terminatorRange, in: text)
+    }
+
+    static func insertedLineTerminator(on line: MarkdownLine, in text: String) -> String {
+        let storage = text as NSString
+        if line.terminatorRange.length > 0 { return storage.substring(with: line.terminatorRange) }
+        let start = line.range.location
+        guard start > 0 else { return "\n" }
+        switch storage.character(at: start - 1) {
+        case 10: return start > 1 && storage.character(at: start - 2) == 13 ? "\r\n" : "\n"
+        case 13: return "\r"
+        default: return "\n"
+        }
+    }
+
+    static func replacementRange(covering lines: [MarkdownLine]) -> NSRange? {
+        guard let first = lines.first, let last = lines.last else { return nil }
+        return NSRange(location: first.range.location, length: last.endLocation - first.range.location)
+    }
+
+    static func joinedLineText(_ lines: [MarkdownLine], in text: String,
+                               transform: (MarkdownLine) -> String) -> String
+    {
+        let storage = text as NSString
+        var output = ""
+        for (idx, line) in lines.enumerated() {
+            output += transform(line)
+            if idx < lines.count - 1 { output += storage.substring(with: line.terminatorRange) }
+        }
+        return output
+    }
+
+    static func hasString(_ candidate: String, at location: Int, in storage: NSString) -> Bool {
+        let length = (candidate as NSString).length
+        guard location >= 0, location + length <= storage.length else { return false }
+        let range = NSRange(location: location, length: length)
+        return storage.compare(candidate, options: .literal, range: range) == .orderedSame
+    }
+
+    static func replacement(range: NSRange, string: String, selection: NSRange) -> MarkdownEditResult {
+        MarkdownEditResult(replacementRange: range, replacementString: string, newSelection: selection)
+    }
+
+    static func utf16Length(_ string: String) -> Int {
+        (string as NSString).length
+    }
+
+    static func clamped(_ range: NSRange, to text: String) -> NSRange {
+        let length = (text as NSString).length
+        let location = min(max(range.location, 0), length)
+        return NSRange(location: location, length: min(max(range.length, 0), length - location))
+    }
+
+    static func leadingWhitespaceLength(in line: String) -> Int {
+        var length = 0
+        for unit in line.utf16 {
+            if unit == 32 || unit == 9 { length += 1 } else { break }
+        }
+        return length
+    }
+
+    static func trimSpaces(_ string: String) -> String {
+        string.trimmingCharacters(in: .whitespaces)
+    }
+
+    static func isBlank(_ string: String) -> Bool {
+        string.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private static func isNewline(_ unit: unichar) -> Bool {
+        unit == 10 || unit == 13
+    }
+}
+
+enum AutoPairing {
+    static func handleTyping(
+        _ input: String, in storage: @autoclosure () -> NSString, selection: NSRange, fileKind: FileKind
+    ) -> MarkdownEditResult? {
+        guard Edit.utf16Length(input) == 1, input != "*" || selection.length > 0 else { return nil }
+        if selection.length == 0, isClosing(input, fileKind: fileKind) {
+            let source = storage()
+            if selection.location < source.length, source.character(at: selection.location) == input.utf16.first {
+                return Edit.replacement(
+                    range: selection, string: "", selection: NSRange(location: selection.location + 1, length: 0)
+                )
+            }
+        }
+        guard let pair = pair(for: input, fileKind: fileKind) else { return nil }
+        if input == "`", selection.length == 0, selection.location >= 2 {
+            let source = storage()
+            let tick = input.utf16.first
+            if source.character(at: selection.location - 1) == tick,
+               source.character(at: selection.location - 2) == tick
+            { return nil }
+        }
+        let selected = selection.length > 0 ? storage().substring(with: selection) : ""
+        return Edit.replacement(
+            range: selection, string: pair.open + selected + pair.close,
+            selection: NSRange(location: selection.location + 1, length: selection.length)
+        )
+    }
+
+    private static func pair(for input: String, fileKind: FileKind) -> (open: String, close: String)? {
+        switch input {
+        case "*": ("*", "*")
+        case "_": ("_", "_")
+        case "`": ("`", "`")
+        case "(": ("(", ")")
+        case "[": ("[", "]")
+        case "{": ("{", "}")
+        case "\"": ("\"", "\"")
+        case "<" where fileKind == .mdx: ("<", ">")
+        default: nil
+        }
+    }
+
+    private static func isClosing(_ input: String, fileKind: FileKind) -> Bool {
+        switch input {
+        case "_", "`", ")", "]", "}", "\"": true
+        case ">": fileKind == .mdx
+        default: false
+        }
+    }
+}
+
+enum CodeFenceEditing {
+    static func handleEnter(in text: String, selection: NSRange) -> MarkdownEditResult? {
+        guard selection.length == 0 else { return nil }
+        let storage = text as NSString
+        let line = Edit.line(containing: selection.location, in: storage)
+        let before = storage.substring(with: NSRange(
+            location: line.range.location, length: selection.location - line.range.location
+        ))
+        let after = storage.substring(with: NSRange(
+            location: selection.location, length: line.endLocation - selection.location
+        ))
+        let indent = (line.text as NSString).substring(with: NSRange(
+            location: 0, length: Edit.leadingWhitespaceLength(in: line.text)
+        ))
+        guard Edit.trimSpaces(before) == "```", Edit.isBlank(after),
+              MarkdownFenceScanner.openFence(in: text, before: line.range.location, indentation: .anyWhitespace) == nil
+        else { return nil }
+
+        let newline = Edit.insertedLineTerminator(on: line, in: text)
+        let replacement = "\(newline)\(indent)\(newline)\(indent)```"
+        let caret = selection.location + Edit.utf16Length(newline) + Edit.utf16Length(indent)
+        return Edit.replacement(range: selection, string: replacement, selection: NSRange(location: caret, length: 0))
     }
 }

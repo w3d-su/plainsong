@@ -254,11 +254,30 @@ final class WorkspacePureTreeTests: XCTestCase {
     func testAbsoluteSnapshotPathIsNotLaunderedIntoRootChild() {
         let tree = showAll([
             row("/etc/a.md", kind: .markdown, identity: "hostile"),
+            row("/a.md", kind: .markdown, identity: "hostile-root"),
+            row("etc", kind: .directory, identity: "etc-dir"),
+            row("../secret.md", kind: .markdown, identity: "escape"),
+            row("etc/../secret.md", kind: .markdown, identity: "mid-escape"),
+            row("", kind: .directory, identity: "empty-dir"),
             row("notes.md", kind: .markdown, identity: "notes"),
         ])
 
-        XCTAssertEqual(tree.root.children.map(\.relativePath), ["notes.md"])
-        XCTAssertFalse(tree.root.children.contains { $0.relativePath == "etc/a.md" })
+        XCTAssertEqual(tree.root.children.map(\.relativePath), ["etc", "notes.md"])
+        XCTAssertEqual(tree.node(id: "etc-dir")?.children, [])
+    }
+
+    func testReservedIdentityDoesNotShadowRootOrFallbackAndOrphansDoNotDisambiguate() {
+        let tree = showAll([
+            row("real.md", kind: .markdown, identity: "__workspace_root__"),
+            row("other.md", kind: .markdown, identity: nil),
+            row("visible.md", kind: .markdown, identity: "dup-id"),
+            row("missing-parent/orphan.md", kind: .markdown, identity: "dup-id"),
+        ])
+
+        XCTAssertEqual(tree.node(id: "__workspace_root__")?.relativePath, "")
+        XCTAssertEqual(tree.root.children.count, 3)
+        XCTAssertEqual(tree.node(id: "dup-id")?.relativePath, "visible.md")
+        XCTAssertEqual(Set(tree.root.children.map(\.id)).count, 3)
     }
 
     private func showAll(_ entries: [WorkspacePureEntry]) -> WorkspacePureTree {

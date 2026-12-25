@@ -1,9 +1,5 @@
 import Foundation
 
-/// One flat snapshot row. `sidecarIndex` is an opaque adapter slot.
-///
-/// Negative indexes belong to synthetic nodes such as the root. The pure tree
-/// never interprets the slot as a filesystem identity.
 public struct WorkspacePureEntry: Equatable, Sendable {
     public let relativePath: String
     public let kind: WorkspaceFileKind
@@ -37,7 +33,7 @@ public struct WorkspacePureNode: Equatable, Sendable {
     public let kind: WorkspaceFileKind
     public let contentModificationDate: Date?
     public let sidecarIndex: Int
-    public var children: [WorkspacePureNode]
+    public var children: [Self]
 
     public init(
         id: String,
@@ -46,7 +42,7 @@ public struct WorkspacePureNode: Equatable, Sendable {
         kind: WorkspaceFileKind,
         contentModificationDate: Date?,
         sidecarIndex: Int,
-        children: [WorkspacePureNode] = []
+        children: [Self] = []
     ) {
         self.id = id
         self.name = name
@@ -62,7 +58,6 @@ public struct WorkspacePureNode: Equatable, Sendable {
 public struct WorkspacePureTree: Equatable, Sendable {
     public struct Options: Equatable, Sendable {
         public let showAllFiles: Bool
-
         public init(showAllFiles: Bool) {
             self.showAllFiles = showAllFiles
         }
@@ -73,6 +68,7 @@ public struct WorkspacePureTree: Equatable, Sendable {
     public private(set) var root: WorkspacePureNode
     public private(set) var expandedNodeIDs: Set<String>
     public private(set) var selectedNodeID: String?
+    private let nodesByID: [String: WorkspacePureNode]
 
     public init(
         root: WorkspacePureNode,
@@ -82,6 +78,27 @@ public struct WorkspacePureTree: Equatable, Sendable {
         self.root = root
         self.expandedNodeIDs = expandedNodeIDs
         self.selectedNodeID = selectedNodeID
+        var index: [String: WorkspacePureNode] = [:]
+        Self.indexNodes(root, into: &index)
+        nodesByID = index
+    }
+
+    private init(
+        root: WorkspacePureNode,
+        expandedNodeIDs: Set<String>,
+        selectedNodeID: String?,
+        nodesByID: [String: WorkspacePureNode]
+    ) {
+        self.root = root
+        self.expandedNodeIDs = expandedNodeIDs
+        self.selectedNodeID = selectedNodeID
+        self.nodesByID = nodesByID
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.root == rhs.root
+            && lhs.expandedNodeIDs == rhs.expandedNodeIDs
+            && lhs.selectedNodeID == rhs.selectedNodeID
     }
 
     public static func reconcile(
@@ -89,27 +106,21 @@ public struct WorkspacePureTree: Equatable, Sendable {
         previousSelectedNodeID: String?,
         entries: [WorkspacePureEntry],
         options: Options
-    ) -> WorkspacePureTree {
-        let root = WorkspacePureTreeBuilder(entries: entries, options: options).build()
-        if previousExpandedNodeIDs.isEmpty, previousSelectedNodeID == nil {
-            return WorkspacePureTree(root: root)
+    ) -> Self {
+        let built = PureTreeBuilder(entries: entries, options: options).build()
+        guard !previousExpandedNodeIDs.isEmpty || previousSelectedNodeID != nil else {
+            return Self(root: built.root, expandedNodeIDs: [], selectedNodeID: nil, nodesByID: built.index)
         }
-        let currentIDs = root.nodeIDs()
-        let expanded = previousExpandedNodeIDs.intersection(currentIDs)
-        let selected = previousSelectedNodeID.flatMap { currentIDs.contains($0) ? $0 : nil }
-        return WorkspacePureTree(
-            root: root,
-            expandedNodeIDs: expanded,
-            selectedNodeID: selected
+        return Self(
+            root: built.root,
+            expandedNodeIDs: previousExpandedNodeIDs.filter { built.index[$0] != nil },
+            selectedNodeID: previousSelectedNodeID.flatMap { built.index[$0] != nil ? $0 : nil },
+            nodesByID: built.index
         )
     }
 
     public mutating func setExpanded(_ isExpanded: Bool, for nodeID: String) {
-        if isExpanded {
-            expandedNodeIDs.insert(nodeID)
-        } else {
-            expandedNodeIDs.remove(nodeID)
-        }
+        if isExpanded { expandedNodeIDs.insert(nodeID) } else { expandedNodeIDs.remove(nodeID) }
     }
 
     public func isExpanded(_ nodeID: String) -> Bool {
@@ -121,178 +132,159 @@ public struct WorkspacePureTree: Equatable, Sendable {
     }
 
     public func node(id nodeID: String) -> WorkspacePureNode? {
-        root.firstNode(id: nodeID)
+        nodesByID[nodeID]
+    }
+
+    private static func indexNodes(_ node: WorkspacePureNode, into index: inout [String: WorkspacePureNode]) {
+        if index[node.id] == nil { index[node.id] = node }
+        for child in node.children {
+            indexNodes(child, into: &index)
+        }
     }
 }
 
-private struct WorkspacePureTreeBuilder {
+private struct PureTreeBuilder {
     private struct Child {
         let entry: WorkspacePureEntry
-        let parentPath: WorkspacePathByteKey
+        let parentKey: WorkspacePathByteKey
+        let normalizedKey: WorkspacePathByteKey
         let name: String
+        let preferredID: String
         let sortKey: WorkspacePathOrder.SiblingKey
         let sortPriority: Int
-    }
-
-    private struct PathParts {
-        let parent: String
-        let name: String
-
-        init(_ path: String) {
-            guard path.containsPathSeparator else {
-                parent = ""
-                name = path
-                return
-            }
-            let components = path.splitOnPathSeparator()
-            parent = components.dropLast().joined(separator: "/")
-            name = components.last.map(String.init) ?? path
-        }
     }
 
     let entries: [WorkspacePureEntry]
     let options: WorkspacePureTree.Options
 
-    func build() -> WorkspacePureNode {
-        let visible = visibleEntries()
-        var seenNodeIDs = Set<String>(minimumCapacity: visible.count)
-        var duplicateNodeIDs: Set<String> = []
-        for child in visible {
-            let preferredID = child.entry.preferredNodeID
-            if !seenNodeIDs.insert(preferredID).inserted {
-                duplicateNodeIDs.insert(preferredID)
-            }
-        }
-        let entriesByParent = Dictionary(grouping: visible, by: \.parentPath)
+    func build() -> (root: WorkspacePureNode, index: [String: WorkspacePureNode]) {
+        let byParent = Dictionary(grouping: collectVisible(), by: \.parentKey)
+        let rootKey = WorkspacePathByteKey("")
+        var visited: Set<WorkspacePathByteKey> = [rootKey]
+        var seenIDs: Set<String> = []
+        var duplicateIDs: Set<String> = []
+        collectReachableIDs(from: rootKey, byParent: byParent, visited: &visited, seen: &seenIDs, dupes: &duplicateIDs)
+
+        var index = [String: WorkspacePureNode](minimumCapacity: seenIDs.count + 1)
+        var buildVisited: Set<WorkspacePathByteKey> = [rootKey]
         let children = buildChildren(
-            parentPath: WorkspacePathByteKey(""),
-            entriesByParent: entriesByParent,
-            duplicateNodeIDs: duplicateNodeIDs
+            parentKey: rootKey, byParent: byParent, duplicateIDs: duplicateIDs, visited: &buildVisited, index: &index
         )
-        return WorkspacePureNode(
-            id: WorkspaceDisplayNodeID.root,
-            name: "",
-            relativePath: "",
-            kind: .directory,
-            contentModificationDate: nil,
-            sidecarIndex: WorkspacePureTree.rootSidecarIndex,
-            children: children
+        let root = WorkspacePureNode(
+            id: WorkspaceDisplayNodeID.root, name: "", relativePath: "", kind: .directory,
+            contentModificationDate: nil, sidecarIndex: WorkspacePureTree.rootSidecarIndex, children: children
         )
+        index[root.id] = root
+        return (root, index)
     }
 
-    private func visibleEntries() -> [Child] {
-        var directoryPaths: Set<WorkspacePathByteKey> = []
-        var visible = entries.compactMap { entry -> Child? in
-            guard options.showAllFiles || (entry.kind != .directory && entry.kind.isVisibleByDefault)
-            else { return nil }
-            let parts = PathParts(entry.relativePath)
-            let child = makeChild(entry, parts: parts)
-            if !options.showAllFiles, !parts.parent.isEmpty,
-               directoryPaths.insert(child.parentPath).inserted
-            {
-                var ancestor = parts.parent[...]
-                while let separator = ancestor.lastPathSeparatorIndex {
-                    ancestor = ancestor[..<separator]
-                    let ancestorPath = WorkspacePathByteKey(String(ancestor))
-                    guard directoryPaths.insert(ancestorPath).inserted else { break }
-                }
+    private func collectVisible() -> [Child] {
+        var neededDirs: Set<WorkspacePathByteKey> = []
+        var deferredDirs: [WorkspacePureEntry] = []
+        var visible: [Child] = []
+        visible.reserveCapacity(entries.count)
+        for entry in entries {
+            guard WorkspaceRelativePath.rejection(for: entry.relativePath, allowingRedundantSeparators: true) == nil
+            else { continue }
+            if !options.showAllFiles, entry.kind == .directory {
+                deferredDirs.append(entry)
+                continue
             }
-            return child
+            guard options.showAllFiles || entry.kind.isVisibleByDefault, let child = makeChild(entry) else { continue }
+            visible.append(child)
+            if !options.showAllFiles, !child.parentKey.bytes.isEmpty {
+                addAncestors(of: entry.relativePath, into: &neededDirs)
+            }
         }
-        guard !directoryPaths.isEmpty else { return visible }
-        for entry in entries where entry.kind == .directory {
-            guard directoryPaths.contains(WorkspacePathByteKey(entry.relativePath)) else { continue }
-            visible.append(makeChild(entry, parts: PathParts(entry.relativePath)))
+        guard !neededDirs.isEmpty else { return visible }
+        for entry in deferredDirs {
+            let parts = entry.relativePath.splitOnPathSeparator()
+            let key = WorkspacePathByteKey(parts.joined(separator: "/"))
+            guard neededDirs.contains(key), let child = makeChild(entry, parts: parts) else { continue }
+            visible.append(child)
         }
         return visible
     }
 
-    private func makeChild(_ entry: WorkspacePureEntry, parts: PathParts) -> Child {
-        Child(
+    private func addAncestors(of path: String, into dirs: inout Set<WorkspacePathByteKey>) {
+        let parts = path.splitOnPathSeparator()
+        guard parts.count > 1 else { return }
+        var prefix = parts.dropLast().joined(separator: "/")
+        while !prefix.isEmpty, dirs.insert(WorkspacePathByteKey(prefix)).inserted {
+            guard let sep = prefix.lastPathSeparatorIndex else { break }
+            prefix = String(prefix[..<sep])
+        }
+    }
+
+    private func makeChild(_ entry: WorkspacePureEntry, parts: [Substring]? = nil) -> Child? {
+        let components = parts ?? entry.relativePath.splitOnPathSeparator()
+        guard let leaf = components.last else { return nil }
+        let parent = components.count > 1 ? components.dropLast().joined(separator: "/") : ""
+        let name = String(leaf)
+        let priority = if options.showAllFiles {
+            0
+        } else {
+            switch entry.kind {
+            case .markdown, .mdx: 0
+            case .image: 1
+            case .directory: 2
+            case .other: 3
+            }
+        }
+        return Child(
             entry: entry,
-            parentPath: WorkspacePathByteKey(parts.parent),
-            name: parts.name,
-            sortKey: WorkspacePathOrder.SiblingKey(entry.relativePath, siblingName: parts.name, parent: parts.parent),
-            sortPriority: options.showAllFiles ? 0 : defaultFilterSortPriority(entry.kind)
+            parentKey: WorkspacePathByteKey(parent),
+            normalizedKey: WorkspacePathByteKey(parent.isEmpty ? name : "\(parent)/\(name)"),
+            name: name,
+            preferredID: entry.preferredNodeID,
+            sortKey: WorkspacePathOrder.SiblingKey(entry.relativePath, siblingName: name, parent: parent),
+            sortPriority: priority
         )
     }
 
-    private func buildChildren(
-        parentPath: WorkspacePathByteKey,
-        entriesByParent: [WorkspacePathByteKey: [Child]],
-        duplicateNodeIDs: Set<String>
-    ) -> [WorkspacePureNode] {
-        (entriesByParent[parentPath] ?? [])
-            .sorted { first, second in
-                if first.sortPriority != second.sortPriority {
-                    return first.sortPriority < second.sortPriority
-                }
-                return first.sortKey.isBefore(second.sortKey)
-            }
-            .map { child in
-                let entry = child.entry
-                let preferredID = entry.preferredNodeID
-                let nodeID = duplicateNodeIDs.contains(preferredID)
-                    ? WorkspaceDisplayNodeID.disambiguated(
-                        preferredID,
-                        relativePath: entry.relativePath
-                    )
-                    : preferredID
-                return WorkspacePureNode(
-                    id: nodeID,
-                    name: child.name,
-                    relativePath: entry.relativePath,
-                    kind: entry.kind,
-                    contentModificationDate: entry.contentModificationDate,
-                    sidecarIndex: entry.sidecarIndex,
-                    children: entry.kind == .directory
-                        ? buildChildren(
-                            parentPath: WorkspacePathByteKey(entry.relativePath),
-                            entriesByParent: entriesByParent,
-                            duplicateNodeIDs: duplicateNodeIDs
-                        )
-                        : []
+    private func collectReachableIDs(
+        from parentKey: WorkspacePathByteKey,
+        byParent: [WorkspacePathByteKey: [Child]],
+        visited: inout Set<WorkspacePathByteKey>,
+        seen: inout Set<String>,
+        dupes: inout Set<String>
+    ) {
+        for child in byParent[parentKey] ?? [] {
+            if !seen.insert(child.preferredID).inserted { dupes.insert(child.preferredID) }
+            if child.entry.kind == .directory, visited.insert(child.normalizedKey).inserted {
+                collectReachableIDs(
+                    from: child.normalizedKey, byParent: byParent, visited: &visited, seen: &seen, dupes: &dupes
                 )
             }
-    }
-
-    private func defaultFilterSortPriority(_ kind: WorkspaceFileKind) -> Int {
-        switch kind {
-        case .markdown, .mdx:
-            0
-        case .image:
-            1
-        case .directory:
-            2
-        case .other:
-            3
-        }
-    }
-}
-
-private extension WorkspacePureNode {
-    func nodeIDs() -> Set<String> {
-        var ids: Set<String> = []
-        collectNodeIDs(into: &ids)
-        return ids
-    }
-
-    func collectNodeIDs(into ids: inout Set<String>) {
-        ids.insert(id)
-        for child in children {
-            child.collectNodeIDs(into: &ids)
         }
     }
 
-    func firstNode(id nodeID: String) -> WorkspacePureNode? {
-        if id == nodeID {
-            return self
+    private func buildChildren(
+        parentKey: WorkspacePathByteKey,
+        byParent: [WorkspacePathByteKey: [Child]],
+        duplicateIDs: Set<String>,
+        visited: inout Set<WorkspacePathByteKey>,
+        index: inout [String: WorkspacePureNode]
+    ) -> [WorkspacePureNode] {
+        (byParent[parentKey] ?? []).sorted {
+            $0.sortPriority != $1.sortPriority ? $0.sortPriority < $1.sortPriority : $0.sortKey.isBefore($1.sortKey)
+        }.map { child in
+            let nodeID = duplicateIDs.contains(child.preferredID)
+                ? WorkspaceDisplayNodeID.disambiguated(child.preferredID, relativePath: child.entry.relativePath)
+                : child.preferredID
+            let nested = child.entry.kind == .directory && visited.insert(child.normalizedKey).inserted
+                ? buildChildren(
+                    parentKey: child.normalizedKey, byParent: byParent, duplicateIDs: duplicateIDs,
+                    visited: &visited, index: &index
+                )
+                : []
+            let node = WorkspacePureNode(
+                id: nodeID, name: child.name, relativePath: child.entry.relativePath, kind: child.entry.kind,
+                contentModificationDate: child.entry.contentModificationDate,
+                sidecarIndex: child.entry.sidecarIndex, children: nested
+            )
+            if index[nodeID] == nil { index[nodeID] = node }
+            return node
         }
-        for child in children {
-            if let found = child.firstNode(id: nodeID) {
-                return found
-            }
-        }
-        return nil
     }
 }
