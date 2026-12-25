@@ -126,15 +126,15 @@ function generateDocument(next: () => number, kind: PreviewFileKind, seed: numbe
   const count = 4 + Math.floor(next() * 14);
   for (let index = 0; index < count; index += 1) {
     if (withDefinitions && next() < 0.15) {
-      blocks.push(definitionBlocks[Math.floor(next() * definitionBlocks.length)]);
+      blocks.push(definitionBlocks[Math.floor(next() * definitionBlocks.length)]!);
     } else {
-      blocks.push(pool[Math.floor(next() * pool.length)]);
+      blocks.push(pool[Math.floor(next() * pool.length)]!);
     }
   }
   const separators = ["\n\n", "\n\n", "\n\n", "\n", "\n\n\n", "\n  \n"];
-  let text = blocks[0];
+  let text = blocks[0]!;
   for (const block of blocks.slice(1)) {
-    text += separators[Math.floor(next() * separators.length)] + block;
+    text += separators[Math.floor(next() * separators.length)]! + block;
   }
   if (next() < 0.7) text += "\n";
   if (next() < 0.1) text = text.replace(/\n/gu, "\r\n");

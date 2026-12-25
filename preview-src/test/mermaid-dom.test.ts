@@ -1,13 +1,11 @@
-import { MERMAID_SECURE_KEYS } from "../src/mermaid-renderer";
 import { describe, expect, it, vi } from "vitest";
+import { patchPreviewRoot } from "../src/dom-patch";
 import {
-  patchPreviewRoot,
-  rerenderVisibleMermaidBlocks,
-} from "../src/mermaid-dom";
-import {
+  MERMAID_SECURE_KEYS,
   type MermaidInitialization,
   MermaidRenderCoordinator,
-} from "../src/mermaid-renderer";
+  rerenderVisibleMermaidBlocks,
+} from "../src/mermaid";
 
 const SOURCES = {
   first: "flowchart TD\nA --> B",
@@ -73,7 +71,7 @@ describe("Mermaid preview DOM patching", () => {
 
     expect(render).toHaveBeenCalledTimes(1);
     expect(mermaidSVGs(liveRoot)[0]).toBe(originalSVG);
-    expect(liveRoot.contains(originalSVG)).toBe(true);
+    expect(liveRoot.contains(originalSVG!)).toBe(true);
   });
 
   it("re-renders only one edited diagram among three", async () => {
@@ -107,10 +105,10 @@ describe("Mermaid preview DOM patching", () => {
     expect(patchedSVGs[0]).toBe(originalSVGs[0]);
     expect(patchedSVGs[1]).not.toBe(originalSVGs[1]);
     expect(patchedSVGs[2]).toBe(originalSVGs[2]);
-    expect(liveRoot.contains(originalSVGs[1])).toBe(false);
+    expect(liveRoot.contains(originalSVGs[1]!)).toBe(false);
   });
 
-  it("keeps equal-source diagrams distinct by ordinal", async () => {
+  it("keeps equal-source diagrams distinct by ordinal while reusing canonical render cache", async () => {
     const { coordinator, render } = makeRenderer();
     const liveRoot = previewRoot([]);
 
@@ -123,7 +121,7 @@ describe("Mermaid preview DOM patching", () => {
       (svg) => svg.dataset.renderId,
     );
 
-    expect(render).toHaveBeenCalledTimes(2);
+    expect(render).toHaveBeenCalledTimes(1);
     expect(new Set(renderedIDs).size).toBe(2);
   });
 
@@ -238,7 +236,7 @@ describe("Mermaid preview DOM patching", () => {
     expect(mermaidSVGs(liveRoot)).toHaveLength(1);
   });
 
-  it("invalidates shifted ordinals when a diagram is inserted above", async () => {
+  it("updates shifted ordinals with unique IDs from canonical cache when a diagram is inserted above", async () => {
     const { coordinator, render } = makeRenderer();
     const liveRoot = previewRoot([]);
     const initialSources = [SOURCES.first, SOURCES.second, SOURCES.third];
@@ -261,10 +259,9 @@ describe("Mermaid preview DOM patching", () => {
       coordinator,
     );
 
-    expect(render.mock.calls.map(([, source]) => source)).toEqual(
-      insertedSources,
-    );
+    expect(render.mock.calls.map(([, source]) => source)).toEqual([insertedSources[0]]);
     expect(originalSVGs.every((svg) => !liveRoot.contains(svg))).toBe(true);
+    expect(new Set(mermaidSVGs(liveRoot).map((svg) => svg.dataset.renderId)).size).toBe(4);
   });
 
   it("keeps the previous SVG visible but pending until an edit resolves", async () => {
@@ -302,7 +299,7 @@ describe("Mermaid preview DOM patching", () => {
     expect(pendingWrapper?.classList.contains("mermaid-pending")).toBe(true);
     expect(pendingWrapper?.dataset.mermaidSource).toBe(editedSource);
     expect(pendingWrapper?.firstElementChild).toBe(originalSVG);
-    expect(originalSVG.dataset.source).toBe(encodeURIComponent(SOURCES.first));
+    expect(originalSVG!.dataset.source).toBe(encodeURIComponent(SOURCES.first));
 
     const overlappingEdit = patchPreviewRoot(
       liveRoot,
@@ -324,9 +321,9 @@ describe("Mermaid preview DOM patching", () => {
     });
     await Promise.all([firstEdit, overlappingEdit]);
 
-    expect(liveRoot.contains(originalSVG)).toBe(false);
+    expect(liveRoot.contains(originalSVG!)).toBe(false);
     expect(pendingWrapper?.classList.contains("mermaid-pending")).toBe(false);
-    expect(mermaidSVGs(liveRoot)[0].dataset.source).toBe(
+    expect(mermaidSVGs(liveRoot)[0]!.dataset.source).toBe(
       encodeURIComponent(editedSource),
     );
   });

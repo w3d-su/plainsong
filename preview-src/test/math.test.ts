@@ -1,10 +1,8 @@
-import { VFile } from "vfile";
 import katex from "katex";
 import { describe, expect, it, vi } from "vitest";
 import mathFixture from "../../Fixtures/math.md?raw";
 import mathEdgeCases from "../../Fixtures/math-edge-cases.md?raw";
-import { rehypeMathDiagnostics } from "../src/math";
-import type { TreeNode } from "../src/mdx-placeholders";
+import { formatMathErrorHint } from "../src/math";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 
 describe("math preview", () => {
@@ -164,49 +162,10 @@ describe("math preview", () => {
     }
   });
 
-  it("pairs unplaced diagnostics with their own formula, once each", () => {
-    const errorA = new Error("KaTeX parse error: Alpha broke");
-    const errorB = new Error("KaTeX parse error: Beta broke");
-    const wrapper = (index: number, error: Error | undefined): TreeNode => ({
-      type: "element",
-      tagName: "span",
-      properties: { className: ["plainsong-math-inline"], dataMathIndex: String(index) },
-      children: [
-        {
-          type: "element",
-          tagName: "span",
-          properties: { className: ["katex-error"], title: String(error ?? "unknown") },
-          children: [{ type: "text", value: "src" }],
-        },
-      ],
-    });
-    const tree: TreeNode = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "p",
-          properties: {},
-          children: [wrapper(0, errorB), wrapper(1, errorA), wrapper(2, undefined)],
-        },
-      ],
-    };
-    const file = new VFile();
-    for (const cause of [errorA, errorB]) {
-      file.message("Could not render math with KaTeX", { cause, source: "rehype-katex" });
-    }
-
-    rehypeMathDiagnostics()(tree, file);
-
-    const hints = (tree.children?.[0].children ?? []).map((node) => {
-      const hint = node.children?.at(-1);
-      return hint?.properties?.className ? hint.children?.[0].value : undefined;
-    });
-    expect(hints).toEqual([
-      "KaTeX: Beta broke",
-      "KaTeX: Alpha broke",
-      "KaTeX could not render this formula",
-    ]);
+  it("formats direct KaTeX diagnostics cleanly for each failing formula", () => {
+    expect(formatMathErrorHint(new Error("KaTeX parse error: Alpha broke at position 3: foo"))).toBe("KaTeX: Alpha broke");
+    expect(formatMathErrorHint(new Error("KaTeX parse error: Beta broke"))).toBe("KaTeX: Beta broke");
+    expect(formatMathErrorHint(undefined)).toBe("KaTeX could not render this formula");
   });
 
   it("rejects untrusted KaTeX directives", async () => {

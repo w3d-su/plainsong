@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import kitchenSink from "../../Fixtures/kitchen-sink.md?raw";
 import kitchenSinkMdx from "../../Fixtures/kitchen-sink.mdx?raw";
 import mdxSyntaxError from "../../Fixtures/mdx-syntax-error.mdx?raw";
-import { mdxErrorBannerHtml } from "../src/mdx-error";
-import { rewriteImageSources } from "../src/image-rewrite";
+import { mdxErrorDetails } from "../src/mdx";
+import { rewriteImageSources } from "../src/images";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 
 describe("markdown preview pipeline", () => {
@@ -105,7 +105,7 @@ describe("mdx preview pipeline", () => {
     expect(div.dataset.line).toBe("3");
     expect(div.querySelector("input")!.hasAttribute("data-task-checkbox")).toBe(false);
     expect(div.querySelector("span")!.hasAttribute("data-line")).toBe(false);
-    expect(root.querySelector("math")!.getAttributeNames()).toEqual(["alttext"]);
+    expect(root.querySelector("math")).toBeNull();
     expect(root.querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
     // The generated task checkbox still carries its marker.
     expect(root.querySelector("li input")!.getAttribute("data-task-checkbox")).toBe("true");
@@ -260,7 +260,8 @@ Inline <Badge tone="success">Ready</Badge> and {readingTime}.
     try {
       await renderMdx(mdxSyntaxError);
     } catch (error) {
-      banner = mdxErrorBannerHtml(error);
+      const d = mdxErrorDetails(error);
+      banner = `<aside class="mdx-error-banner"><strong>MDX syntax error on line ${d.line}</strong><span>${d.message}</span></aside>`;
     }
 
     expect(banner).toContain("MDX syntax error on line");

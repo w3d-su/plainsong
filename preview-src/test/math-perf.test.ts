@@ -23,7 +23,7 @@ describe("math preview performance (informational)", () => {
         await render(fixture);
         samples.push(performance.now() - start);
       }
-      const median = [...samples].sort((a, b) => a - b)[1];
+      const median = [...samples].sort((a, b) => a - b)[1]!;
       console.log(
         `MATH PERF ${name} ${distinct ? "distinct" : "100KB"} median ${median.toFixed(3)} ms samples [${samples
           .map((s) => s.toFixed(3))

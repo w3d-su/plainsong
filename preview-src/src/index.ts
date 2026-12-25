@@ -1,74 +1,47 @@
-import {
-  type BridgeMessage,
-  PROTOCOL_VERSION,
-  postBridgeMessage,
-} from "./bridge";
-import {
-  collectPreviewStyleText,
-  decodeExportImageDataURI,
-  handleExportHTML,
-  resetExportHTMLSession,
-} from "./export-html";
-import {
-  highlightCodeBlocks,
-  registerHighlightLanguages,
-} from "./code-highlight";
-import { rewriteImageSources } from "./image-rewrite";
-import { scrollPreviewAnchor } from "./heading-anchors";
-import { patchMarkdownSegments } from "./markdown-dom";
-import {
-  patchPreviewRoot,
-  rerenderVisibleMermaidBlocks,
-} from "./mermaid-dom";
-import { LazyMermaid, loadMermaidScript } from "./mermaid-loader";
-import { MermaidRenderCoordinator } from "./mermaid-renderer";
-import { previewLineBreaks } from "./line-breaks";
-import { mdxErrorDetails } from "./mdx-error";
-import { PreviewMathSlots } from "./math-fragments";
+import { type BridgeMessage, PROTOCOL_VERSION, postBridgeMessage } from "./bridge";
+import { highlightCodeBlocks, registerHighlightLanguages } from "./code-highlight";
+import { patchMarkdownSegments, patchPreviewRoot } from "./dom-patch";
+import { collectPreviewStyleText, decodeExportImageDataURI, handleExportHTML, resetExportHTMLSession } from "./export-html";
+import { measureExportPDFSpans } from "./export-pdf-measure";
+import { rewriteImageSources } from "./images";
+import { hydrateMathSlots, PreviewMathSlots } from "./math";
+import { mdxErrorDetails } from "./mdx";
+import { LazyMermaid, loadMermaidScript, MermaidRenderCoordinator, rerenderVisibleMermaidBlocks } from "./mermaid";
+import { previewLineBreaks, scrollPreviewAnchor } from "./pipeline";
 import { PreviewScrollIndex } from "./scroll-index";
 import { type MarkdownDOMSegment, type PreviewRender, SegmentedRenderer } from "./segmented-render";
 
 export { PROTOCOL_VERSION } from "./bridge";
 
-// Injected from the exact bundle.css inputs by build.mjs.
-declare const __PLAINSONG_BUNDLED_CSS__: string;
+declare const __PLAINSONG_BASE_CSS__: string;
+declare const __PLAINSONG_KATEX_CSS__: string;
 
 type ScrollOwner = "editor" | "preview" | "none";
 
 const previewRoot = requirePreviewRoot();
 const scrollIndex = new PreviewScrollIndex(previewRoot);
-// Rendered HTML is parsed here, where nothing loads: an <img> parsed into the live
-// document starts fetching before rewriteImageSources can strip a remote src, which
-// sent requests even with Allow Remote Images off. Nodes morphdom moves into the live
-// tree are adopted with their rewritten sources.
 const parsingDocument = document.implementation.createHTMLDocument("");
+const scrollAnchorOffset = 12;
 
-// Drop-ordering key. Monotonic across document switches, unlike `version` which
-// resets per document — using `version` here stranded the preview on the previous
-// file after editing it then switching to a freshly opened (lower-version) file.
 let latestRenderID = -1;
-// Document version of the currently displayed render; only used for checkbox writeback.
 let currentRenderedVersion = -1;
 let currentRenderedID = -1;
 let currentBaseDir: string | null = null;
 let currentAssetRootID = "";
 let currentAllowRemoteImages = false;
-let scrollOwner: ScrollOwner = "none";
-let scrollOwnerTimer: number | undefined;
+
+let claimedScrollOwner: ScrollOwner = "none";
+let scrollOwnerDeadline = 0;
+let smoothScrollTarget: { top: number; deadline: number } | undefined;
 let scrollFrame: number | undefined;
-// Keep the actual scroll position as well as its mapped source position. The inverse
-// mapping can lose a fraction of a pixel (or clamp beyond the first/last anchor).
-// Reflow applies only the change in anchor geometry, preserving that residual.
 let scrollAnchor: { position: number; top: number; offset: number } | undefined;
 let layoutWidth: number | undefined;
-const scrollAnchorOffset = 12;
 
-// Reuses the HTML of unchanged segments between renders (segmented-render.ts). Its cache holds
-// the last rendered document only, so a change of file kind starts a new one rather than
-// keeping the other kind's last document alive.
 let renderer: SegmentedRenderer | undefined;
 let displayedSegments: MarkdownDOMSegment[] | undefined;
 let displayedAllowRemoteImages = false;
+let activeMermaidWork: Promise<void> = Promise.resolve();
+
 const mermaid = new LazyMermaid(() => loadMermaidScript(document));
 const mermaidRenderer = new MermaidRenderCoordinator(mermaid.render, mermaid.initialize);
 const systemColorScheme: Pick<MediaQueryList, "matches"> & Partial<Pick<MediaQueryList, "addEventListener">> =
@@ -77,41 +50,22 @@ const systemColorScheme: Pick<MediaQueryList, "matches"> & Partial<Pick<MediaQue
 registerHighlightLanguages();
 initializeMermaid("system");
 
-window.PlainsongBridge = {
-  receive(message: BridgeMessage) {
-    void receive(message);
-  },
-};
+window.PlainsongBridge = { receive(message: BridgeMessage) { void receive(message); } };
+window.PlainsongPreview = { PROTOCOL_VERSION, measureExportPDFSpans: () => measureExportPDFSpans(document) };
 
-window.PlainsongPreview = {
-  PROTOCOL_VERSION,
-};
+window.addEventListener("scroll", () => {
+  if (scrollFrame !== undefined) return;
+  scrollFrame = window.requestAnimationFrame(() => { scrollFrame = undefined; handlePreviewScroll(); });
+}, { passive: true });
 
-window.addEventListener(
-  "scroll",
-  () => {
-    if (scrollFrame !== undefined) return;
-
-    scrollFrame = window.requestAnimationFrame(() => {
-      scrollFrame = undefined;
-      handlePreviewScroll();
-    });
-  },
-  { passive: true },
-);
-
-// Resize callbacks run after layout and before paint, so the re-anchored scroll
-// position is what the next frame shows. (jsdom has no ResizeObserver.)
 if (typeof ResizeObserver !== "undefined") {
   new ResizeObserver(([entry]) => {
-    const width = entry.contentRect.width;
-    if (width === layoutWidth) return;
+    const width = entry?.contentRect.width;
+    if (width === undefined || width === layoutWidth) return;
     const isReflow = layoutWidth !== undefined;
     layoutWidth = width;
-    if (!isReflow || scrollAnchor === undefined) return;
+    if (!isReflow || !scrollAnchor) return;
     const top = scrollIndex.topForLine(scrollAnchor.position);
-    // A width notification alone does not prove that the anchored content reflowed.
-    // In particular, never round-trip an unchanged layout through window.scrollTo.
     if (top === undefined || top === scrollAnchor.top) return;
     scrollAnchor.top = top;
     const target = Math.max(0, top + scrollAnchor.offset);
@@ -122,10 +76,7 @@ if (typeof ResizeObserver !== "undefined") {
 previewRoot.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
-
-  const checkbox = target.closest<HTMLInputElement>(
-    'input[data-task-checkbox="true"]',
-  );
+  const checkbox = target.closest<HTMLInputElement>('input[data-task-checkbox="true"]');
   if (checkbox) {
     const line = sourceLineForElement(checkbox);
     if (line !== undefined) {
@@ -136,66 +87,43 @@ previewRoot.addEventListener("click", (event) => {
     }
     return;
   }
-
-  const link = target.closest<HTMLAnchorElement>("a[href]");
+  const link = target.closest("a[href], a[xlink\\:href]"); // BUG-01
   if (!link) return;
-
   event.preventDefault();
-  const href = link.getAttribute("href") ?? "";
-  if (href.startsWith("#")) {
-    setScrollOwner("preview");
-    scrollPreviewAnchor(previewRoot, href);
-    return;
-  }
-  postBridgeMessage({
-    name: "linkClicked",
-    payload: { href },
-  });
+  const href = link.getAttribute("href") ?? link.getAttribute("xlink:href") ?? "";
+  if (href.startsWith("#")) { setScrollOwner("preview"); scrollPreviewAnchor(previewRoot, href); return; }
+  postBridgeMessage({ name: "linkClicked", payload: { href } });
 });
 
-postBridgeMessage({
-  name: "ready",
-  payload: { protocolVersion: PROTOCOL_VERSION },
-});
+postBridgeMessage({ name: "ready", payload: { protocolVersion: PROTOCOL_VERSION } });
 
 systemColorScheme.addEventListener?.("change", () => {
   if (initializeMermaid(document.documentElement.dataset.theme ?? "system")) {
-    void rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer);
+    activeMermaidWork = activeMermaidWork.then(() => rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer));
   }
 });
 
 async function receive(message: BridgeMessage): Promise<void> {
   switch (message.name) {
-    case "render":
-      await render(message.payload);
-      break;
-    case "scrollToLine":
-      scrollToLine(message.payload.line, message.payload.animated);
-      break;
+    case "render": await render(message.payload); break;
+    case "scrollToLine": scrollToLine(message.payload.line, message.payload.animated); break;
     case "setTheme": {
-      const themeChanged = applyPreviewSettings(
-        message.payload.theme,
-        message.payload.allowRemoteImages,
-      );
+      const themeChanged = applyPreviewSettings(message.payload.theme, message.payload.allowRemoteImages);
       rewriteImageSources(previewRoot, currentBaseDir, currentAllowRemoteImages, currentAssetRootID);
       displayedAllowRemoteImages = currentAllowRemoteImages;
       if (themeChanged) {
-        await rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer);
+        const work = rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer);
+        activeMermaidWork = activeMermaidWork.then(() => work, () => work);
+        await work;
       }
       break;
     }
-    case "exportHTML":
+    case "exportHTML": {
+      const bundledCSS = exportBundledCSS();
       await handleExportHTML(message.payload, {
-        previewRoot,
-        latestRenderID,
-        documentTheme: document.documentElement.dataset.theme ?? "system",
-        bundledStyleText: __PLAINSONG_BUNDLED_CSS__,
-        collectStyleText: () => collectPreviewStyleText(document, __PLAINSONG_BUNDLED_CSS__),
-        waitForFonts: async () => {
-          if (document.fonts?.ready) {
-            await document.fonts.ready;
-          }
-        },
+        previewRoot, latestRenderID, documentTheme: document.documentElement.dataset.theme ?? "system",
+        bundledStyleText: bundledCSS, collectStyleText: () => collectPreviewStyleText(document, bundledCSS),
+        waitForFonts: async () => { if (document.fonts?.ready) await document.fonts.ready; },
         decodeImage: decodeExportImageDataURI,
         postResult: (payload) => {
           if (payload.state.kind === "ready") displayedSegments = undefined;
@@ -203,21 +131,22 @@ async function receive(message: BridgeMessage): Promise<void> {
         },
       });
       break;
-    case "ready":
-    case "renderComplete":
-    case "previewScrolled":
-    case "linkClicked":
-    case "checkboxToggled":
-    case "exportHTMLResult":
-      break;
+    }
   }
 }
 
-async function render(payload: Extract<BridgeMessage, { name: "render" }>["payload"]) {
+function exportBundledCSS(): string {
+  const base = typeof __PLAINSONG_BASE_CSS__ === "string" ? __PLAINSONG_BASE_CSS__ : "";
+  const katex = typeof __PLAINSONG_KATEX_CSS__ === "string" ? __PLAINSONG_KATEX_CSS__ : "";
+  return !katex || !previewRoot.querySelector(".katex") ? base : base ? `${base}\n${katex}` : katex;
+}
+
+async function render(payload: Extract<BridgeMessage, { name: "render" }>["payload"]): Promise<void> {
   if (payload.renderID < latestRenderID) return;
   resetExportHTMLSession();
   latestRenderID = payload.renderID;
-  applyPreviewSettings(payload.theme, payload.allowRemoteImages);
+  const previousAllowRemote = currentAllowRemoteImages;
+  const themeChanged = applyPreviewSettings(payload.theme, payload.allowRemoteImages);
 
   let next: PreviewRender;
   const slots = new PreviewMathSlots();
@@ -225,74 +154,94 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
     const lineBreaks = previewLineBreaks(payload.lineBreaks);
     if (renderer?.fileKind !== payload.fileKind || renderer.lineBreaks !== lineBreaks) {
       renderer = new SegmentedRenderer(payload.fileKind, undefined, lineBreaks);
+      displayedSegments = undefined;
+      scrollAnchor = undefined;
     }
     next = await renderer.renderPreview(payload.text, slots);
   } catch (error) {
-    if (payload.fileKind !== "mdx") throw error;
     if (payload.renderID < latestRenderID) return;
-
-    showMdxErrorBanner(error);
-    postBridgeMessage({
+    if (currentAllowRemoteImages !== previousAllowRemote) { // BUG-08
+      rewriteImageSources(previewRoot, currentBaseDir, currentAllowRemoteImages, currentAssetRootID);
+      displayedAllowRemoteImages = currentAllowRemoteImages;
+    }
+    if (themeChanged) {
+      const work = rerenderVisibleMermaidBlocks(previewRoot, mermaidRenderer);
+      activeMermaidWork = activeMermaidWork.then(() => work, () => work);
+      await work;
+    }
+    if (payload.fileKind === "mdx") showMdxErrorBanner(error);
+    postBridgeMessage({ // BUG-09: never drop renderComplete
       name: "renderComplete",
-      payload: {
-        renderID: payload.renderID,
-        version: payload.version,
-        blockCount: previewRoot.querySelectorAll("[data-line]").length,
-      },
+      payload: { renderID: payload.renderID, version: payload.version, blockCount: previewRoot.childElementCount },
     });
     return;
   }
 
   if (payload.renderID < latestRenderID) return;
 
-  // Not `payload.allowRemoteImages`: a `setTheme` received while the pipeline was suspended
-  // carries the newer setting.
-  const parse = (html: string) => {
-    const nextRoot = parsingDocument.createElement("main");
-    nextRoot.id = "preview-root";
-    nextRoot.innerHTML = html;
-    rewriteImageSources(nextRoot, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
-    return nextRoot;
+  const parse = (html: string): HTMLElement => {
+    const root = parsingDocument.createElement("main");
+    root.id = "preview-root";
+    root.innerHTML = html;
+    rewriteImageSources(root, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
+    return root;
   };
 
+  const documentSwitched = currentBaseDir !== payload.baseDir || currentAssetRootID !== payload.assetRootID;
+  if (documentSwitched) scrollAnchor = undefined; // BUG-07
   clearMdxErrorBanner();
-  const patched = displayedSegments && next.segments && currentBaseDir === payload.baseDir &&
-    currentAssetRootID === payload.assetRootID && displayedAllowRemoteImages === currentAllowRemoteImages &&
-    patchMarkdownSegments(previewRoot, displayedSegments, next.segments, parse);
-  let mermaidPatch: Promise<void> | undefined;
-  if (next.segments && !previewRoot.hasChildNodes()) {
-    const template = parsingDocument.createElement("template");
-    template.innerHTML = next.html;
-    rewriteImageSources(template.content, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
-    highlightCodeBlocks(template.content);
-    previewRoot.appendChild(template.content);
+
+  const canPatch = Boolean(
+    displayedSegments && next.segments && !documentSwitched &&
+    displayedAllowRemoteImages === currentAllowRemoteImages && !themeChanged,
+  );
+  const seg = canPatch
+    ? scrollIndex.withoutMutationTracking(() =>
+        patchMarkdownSegments(
+          previewRoot, displayedSegments!, next.segments!, parse, mermaidRenderer, slots,
+          (stopLine, delta, hasMath) => scrollIndex.shiftCachedSuffixLines(stopLine, delta, hasMath),
+        ),
+      )
+    : undefined;
+
+  let mermaidPatch = seg?.mermaidPatch;
+  if (seg?.patched) {
+    if (seg.suffixDelta !== 0 && scrollAnchor) scrollAnchor.position = Math.max(1, scrollAnchor.position + seg.suffixDelta);
+    scrollIndex.applyIncrementalPatch(seg.oldStartLine, seg.oldStopLine, seg.insertedElements, seg.changedNodes, seg.suffixDelta);
+  } else if (next.segments && !previewRoot.hasChildNodes() && !next.hasMermaid) {
+    const tpl = parsingDocument.createElement("template");
+    tpl.innerHTML = next.html;
+    rewriteImageSources(tpl.content, payload.baseDir, currentAllowRemoteImages, payload.assetRootID);
+    hydrateMathSlots(tpl.content, slots);
+    highlightCodeBlocks(tpl.content);
+    previewRoot.appendChild(tpl.content);
   } else {
-    if (!patched) mermaidPatch = patchPreviewRoot(previewRoot, parse(next.html), mermaidRenderer, slots);
+    mermaidPatch = patchPreviewRoot(previewRoot, parse(next.html), mermaidRenderer, slots);
     highlightCodeBlocks(previewRoot);
   }
+
   displayedSegments = next.segments;
   displayedAllowRemoteImages = currentAllowRemoteImages;
-  // The checkbox provenance changes with the DOM, before asynchronous diagrams settle.
   currentRenderedID = payload.renderID;
   currentRenderedVersion = payload.version;
   currentBaseDir = payload.baseDir;
   currentAssetRootID = payload.assetRootID;
-  await mermaidPatch;
+
+  if (mermaidPatch) {
+    activeMermaidWork = activeMermaidWork.then(() => mermaidPatch, () => mermaidPatch);
+    await mermaidPatch;
+  }
+  await activeMermaidWork; // BUG-16
   if (payload.renderID < latestRenderID) return;
 
   postBridgeMessage({
     name: "renderComplete",
-    payload: {
-      renderID: payload.renderID,
-      version: payload.version,
-      blockCount: previewRoot.querySelectorAll("[data-line]").length,
-    },
+    payload: { renderID: payload.renderID, version: payload.version, blockCount: previewRoot.childElementCount },
   });
 }
 
 function showMdxErrorBanner(error: unknown): void {
   previewRoot.classList.add("preview-stale");
-
   const details = mdxErrorDetails(error);
   let banner = previewRoot.querySelector<HTMLElement>(".mdx-error-banner");
   if (!banner) {
@@ -301,15 +250,11 @@ function showMdxErrorBanner(error: unknown): void {
     banner.setAttribute("role", "status");
     previewRoot.prepend(banner);
   }
-
   const title = document.createElement("strong");
-  title.textContent =
-    details.line === undefined ? "MDX syntax error" : `MDX syntax error on line ${details.line}`;
-
-  const message = document.createElement("span");
-  message.textContent = details.message;
-
-  banner.replaceChildren(title, message);
+  title.textContent = details.line === undefined ? "MDX syntax error" : `MDX syntax error on line ${details.line}`;
+  const msg = document.createElement("span");
+  msg.textContent = details.message;
+  banner.replaceChildren(title, msg);
 }
 
 function clearMdxErrorBanner(): void {
@@ -318,57 +263,39 @@ function clearMdxErrorBanner(): void {
 }
 
 function scrollToLine(line: number, animated: boolean): void {
-  const targetTop = scrollIndex.topForLine(line);
-  if (targetTop === undefined) return;
-  const target = Math.max(0, targetTop - scrollAnchorOffset);
-  // Use the destination even for smooth scrolling, whose current scrollY still
-  // belongs to the beginning of the animation.
-  scrollAnchor = { position: line, top: targetTop, offset: target - targetTop };
+  const top = scrollIndex.topForLine(line);
+  if (top === undefined) return;
+  const target = Math.max(0, top - scrollAnchorOffset);
+  scrollAnchor = { position: line, top, offset: target - top };
   placeScrollTop(target, animated);
 }
 
 function placeScrollTop(top: number, animated: boolean): void {
-  // Programmatic scrolling is never reported back to the editor.
-  setScrollOwner("editor");
-  window.scrollTo({
-    top,
-    behavior: animated ? "smooth" : "auto",
-  });
+  setScrollOwner("editor", animated ? 600 : 100);
+  smoothScrollTarget = animated ? { top, deadline: nowMs() + 600 } : undefined;
+  window.scrollTo({ top, behavior: animated ? "smooth" : "auto" });
 }
 
 function handlePreviewScroll(): void {
-  if (scrollOwner === "editor") return;
-
-  const position = scrollIndex.positionAtTop(window.scrollY + scrollAnchorOffset);
-  const top = position === undefined ? undefined : scrollIndex.topForLine(position);
-  scrollAnchor = position === undefined || top === undefined ? undefined : { position, top, offset: window.scrollY - top };
-  // The first anchor sits below the page padding, and may not be source line 1 (front
-  // matter, leading blank lines), but a preview at its start shows the document start.
-  const atStart = window.scrollY <= 0 && scrollIndex.hasRenderedAnchors;
-  const topVisibleLine = atStart ? 1 : scrollIndex.lineAtTop(window.scrollY + 16);
-  if (topVisibleLine === undefined) return;
-
-  setScrollOwner("preview");
-  postBridgeMessage({
-    name: "previewScrolled",
-    payload: { topVisibleLine },
-  });
-}
-
-function setScrollOwner(owner: ScrollOwner): void {
-  scrollOwner = owner;
-  if (scrollOwnerTimer !== undefined) {
-    window.clearTimeout(scrollOwnerTimer);
+  if (smoothScrollTarget) {
+    if (Math.abs(window.scrollY - smoothScrollTarget.top) <= 2 || nowMs() >= smoothScrollTarget.deadline) smoothScrollTarget = undefined;
+    else return;
   }
-  scrollOwnerTimer = window.setTimeout(() => {
-    scrollOwner = "none";
-    scrollOwnerTimer = undefined;
-  }, 100);
+  if (nowMs() < scrollOwnerDeadline && claimedScrollOwner === "editor") return;
+  const pos = scrollIndex.positionAtTop(window.scrollY + scrollAnchorOffset);
+  const top = pos === undefined ? undefined : scrollIndex.topForLine(pos);
+  scrollAnchor = pos === undefined || top === undefined ? undefined : { position: pos, top, offset: window.scrollY - top };
+  const topVisibleLine = window.scrollY <= 0 && scrollIndex.hasRenderedAnchors ? 1 : scrollIndex.lineAtTop(window.scrollY + 16);
+  if (topVisibleLine === undefined) return;
+  setScrollOwner("preview");
+  postBridgeMessage({ name: "previewScrolled", payload: { topVisibleLine } });
 }
 
-function sourceLineForElement(element: Element): number | undefined {
-  const lineElement = element.closest<HTMLElement>("[data-line]");
-  const line = Number.parseInt(lineElement?.dataset.line ?? "", 10);
+const nowMs = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
+const setScrollOwner = (owner: ScrollOwner, durationMs = 100): void => { claimedScrollOwner = owner; scrollOwnerDeadline = nowMs() + durationMs; };
+
+function sourceLineForElement(el: Element): number | undefined {
+  const line = Number.parseInt(el.closest<HTMLElement>("[data-line]")?.dataset.line ?? "", 10);
   return Number.isFinite(line) ? line : undefined;
 }
 
@@ -380,15 +307,10 @@ function applyPreviewSettings(theme: string, allowRemoteImages: boolean): boolea
 
 function requirePreviewRoot(): HTMLElement {
   const root = document.getElementById("preview-root");
-  if (!root) {
-    throw new Error("Missing preview root");
-  }
+  if (!root) throw new Error("Missing preview root");
   return root;
 }
 
 function initializeMermaid(theme: string): boolean {
-  // "system" (the default) follows the appearance, as the stylesheet does.
-  return mermaidRenderer.initializeTheme(
-    theme === "dark" || theme === "light" ? theme : systemColorScheme.matches ? "dark" : "light",
-  );
+  return mermaidRenderer.initializeTheme(theme === "dark" || theme === "light" ? theme : systemColorScheme.matches ? "dark" : "light");
 }

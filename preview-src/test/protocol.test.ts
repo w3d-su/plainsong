@@ -12,7 +12,7 @@ describe("bridge protocol", () => {
   it("keeps message names in Swift bridge order", () => {
     const body = /public enum BridgeMessageName\b[^{]*\{([^}]+)\}/.exec(swift);
     expect(body).toBeTruthy();
-    const names = body![1].split("\n").map(line => line.trim())
+    const names = body![1]!.split("\n").map(line => line.trim())
       .filter(line => line && !line.startsWith("//"))
       .map(line => {
         const entry = /^case (\w+)(?:\s*=\s*"([^"]+)")?$/.exec(line);

@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import kitchenSink from "../../Fixtures/kitchen-sink.md?raw";
 import kitchenSinkMdx from "../../Fixtures/kitchen-sink.mdx?raw";
-import { previewLineBreaks } from "../src/line-breaks";
-import { renderMarkdown, renderMdx } from "../src/pipeline";
+import { previewLineBreaks, renderMarkdown, renderMdx } from "../src/pipeline";
 import { SegmentedRenderer } from "../src/segmented-render";
 import { expectEquivalent, finest } from "./segmented-render-helpers";
 

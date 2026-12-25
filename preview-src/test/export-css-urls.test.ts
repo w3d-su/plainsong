@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExportHTMLResultPayload } from "../src/bridge";
-import { rewriteCSSURLs } from "../src/export-css-urls";
+import { rewriteCSSURLs } from "../src/css-sanitize";
 import {
   buildStaticExportHTML,
   handleExportHTML,

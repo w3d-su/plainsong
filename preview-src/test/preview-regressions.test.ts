@@ -46,10 +46,10 @@ describe("preview review regressions", () => {
     await render(1, "[jump](#target) [again](#target-1) [中文](#%E4%B8%AD%E6%96%87) [bad](#%ZZ)\n\n# Target\n\n# Target\n\n# 中文");
     for (const [index, slug] of [[0, "target"], [1, "target-1"], [2, "中文"]] as const) {
       const target = document.getElementById("plainsong-heading-" + slug)!;
-      document.querySelectorAll<HTMLAnchorElement>("a")[index].click();
+      document.querySelectorAll<HTMLAnchorElement>("a")[index]!.click();
       expect(scrollIntoView.mock.instances.at(-1)).toBe(target);
     }
-    document.querySelectorAll<HTMLAnchorElement>("a")[3].click();
+    document.querySelectorAll<HTMLAnchorElement>("a")[3]!.click();
     expect(messages.filter((message) => message.name === "linkClicked")).toEqual([]);
     expect(scrollIntoView).toHaveBeenCalledTimes(3);
   });

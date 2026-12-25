@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   MERMAID_RENDER_CACHE_CAPACITY,
   MermaidRenderCoordinator,
-} from "../src/mermaid-renderer";
+} from "../src/mermaid";
 
 function legacyDjb2Hash(value: string): string {
   let hash = 5381;
@@ -53,11 +53,11 @@ describe("Mermaid render coordination", () => {
       "flowchart TD\nvFQWu8i_7BNT",
     ];
 
-    expect(legacyDjb2Hash(collidingSources[0])).toBe(
-      legacyDjb2Hash(collidingSources[1]),
+    expect(legacyDjb2Hash(collidingSources[0]!)).toBe(
+      legacyDjb2Hash(collidingSources[1]!),
     );
-    await coordinator.render(coordinator.descriptor(collidingSources[0], 0));
-    await coordinator.render(coordinator.descriptor(collidingSources[1], 0));
+    await coordinator.render(coordinator.descriptor(collidingSources[0]!, 0));
+    await coordinator.render(coordinator.descriptor(collidingSources[1]!, 0));
 
     expect(render.mock.calls.map(([, source]) => source)).toEqual(
       collidingSources,

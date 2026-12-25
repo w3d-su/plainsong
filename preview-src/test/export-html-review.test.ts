@@ -5,7 +5,7 @@ import {
   buildStaticExportHTML, collectImageResources, collectPreviewStyleText,
   handleExportHTML, resetExportHTMLSession, sanitizeStaticClone,
 } from "../src/export-html";
-import { imageSourcePolicy, isAllowedDataImageSource } from "../src/image-policy";
+import { imageSourcePolicy, isAllowedDataImageSource } from "../src/images";
 import { renderMdx } from "../src/pipeline";
 
 afterEach(() => { resetExportHTMLSession(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

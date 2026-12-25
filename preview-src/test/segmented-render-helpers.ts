@@ -1,5 +1,5 @@
 import type { PreviewFileKind } from "../src/bridge";
-import type { PreviewLineBreaks } from "../src/line-breaks";
+import type { PreviewLineBreaks } from "../src/bridge";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 import type { SegmentedRenderer, SegmentLimits } from "../src/segmented-render";
 

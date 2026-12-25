@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import perf100 from "../../Fixtures/perf-100kb.md?raw";
 import type { BridgeMessage, RenderPayload } from "../src/bridge";
-import { patchMarkdownSegments } from "../src/markdown-dom";
+import { patchMarkdownSegments } from "../src/dom-patch";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 import { SegmentedRenderer } from "../src/segmented-render";
 import { finest } from "./segmented-render-helpers";
@@ -89,7 +89,7 @@ describe("segmented preview rendering through the bridge", () => {
     const root = parse(initial.html);
     const edited = source.replace("one", "one\nline").replace("two", "two\nmore\nlines");
     const next = await renderer.renderPreview(edited);
-    expect(patchMarkdownSegments(root, initial.segments!, next.segments!, parse)).toBe(true);
+    expect(patchMarkdownSegments(root, initial.segments!, next.segments!, parse).patched).toBe(true);
     expect(root.innerHTML).toBe(parse(await renderMarkdown(edited)).innerHTML);
   });
 
@@ -179,7 +179,8 @@ describe("segmented preview rendering through the bridge", () => {
   });
 
   it("restores the preview after export finalizes or a root child goes missing", async () => {
-    vi.stubGlobal("__PLAINSONG_BUNDLED_CSS__", "");
+    vi.stubGlobal("__PLAINSONG_BASE_CSS__", "");
+    vi.stubGlobal("__PLAINSONG_KATEX_CSS__", "");
     await render(1, prose);
     const root = document.getElementById("preview-root")!;
     for (const phase of ["discovery", "finalization"] as const) {
@@ -299,7 +300,7 @@ describe("segmented preview rendering through the bridge", () => {
     const edited = `Inserted paragraph.\n\nSecond line.\n\n${perf100}`;
     await render(2, edited);
 
-    document.querySelectorAll<HTMLInputElement>('input[data-task-checkbox="true"]')[10].click();
+    document.querySelectorAll<HTMLInputElement>('input[data-task-checkbox="true"]')[10]!.click();
     const toggle = messages.filter((message) => message.name === "checkboxToggled").at(-1);
     const taskLines = edited.split("\n").flatMap((source, index) => (/^- \[[ x]\] /u.test(source) ? [index + 1] : []));
     expect(toggle?.name === "checkboxToggled" ? toggle.payload.line : undefined).toBe(taskLines[10]);

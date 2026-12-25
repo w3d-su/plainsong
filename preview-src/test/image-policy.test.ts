@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { imageSourcePolicy } from "../src/image-policy";
+import { imageSourcePolicy } from "../src/images";
 
 describe("preview image source policy", () => {
   it("rewrites workspace-relative images through asset URLs", () => {
