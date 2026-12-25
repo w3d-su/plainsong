@@ -164,22 +164,22 @@ final class PreviewRenderDispatchTests: XCTestCase {
         XCTAssertEqual(harness.sentRenderIDs.count, 2, "A new version renders")
         harness.complete(harness.sentRenderIDs[1])
 
+        // BUG-14: setTheme updates live DOM & submission key, so repeating the same session change does not re-render.
         harness.controller.setTheme("dark")
         harness.controller.render(session.currentTextChange, for: session)
-        XCTAssertEqual(harness.sentRenderIDs.count, 3, "A changed presentation renders")
-        harness.complete(harness.sentRenderIDs[2])
+        XCTAssertEqual(harness.sentRenderIDs.count, 2, "setTheme already applied to DOM; no duplicate render")
 
         let reopened = DocumentSession(text: "# Post")
         reopened.replaceText("# Post edited")
         XCTAssertEqual(reopened.version, session.version)
         harness.controller.render(reopened.currentTextChange, for: reopened)
-        XCTAssertEqual(harness.sentRenderIDs.count, 4, "Another session never matches")
-        harness.complete(harness.sentRenderIDs[3])
+        XCTAssertEqual(harness.sentRenderIDs.count, 3, "Another session never matches")
+        harness.complete(harness.sentRenderIDs[2])
 
         _ = harness.controller.renderForTesting(reopened.currentTextChange)
-        harness.complete(harness.sentRenderIDs[4])
+        harness.complete(harness.sentRenderIDs[3])
         harness.controller.render(reopened.currentTextChange, for: reopened)
-        XCTAssertEqual(harness.sentRenderIDs.count, 6, "A session-less render clears the record")
+        XCTAssertEqual(harness.sentRenderIDs.count, 5, "A session-less render clears the record")
     }
 
     func testWebContentTerminationKeepsTheNewestPendingRenderAndClearsDuplicates() {
