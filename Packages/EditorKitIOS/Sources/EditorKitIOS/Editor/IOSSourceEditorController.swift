@@ -5,30 +5,20 @@ import UIKit
 /// Native UITextView writer. Authoring and image mutations enter only through `apply`.
 @MainActor
 public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, UITextViewDelegate {
-    public let textView: IOSMarkdownTextView
+    public let textView = IOSMarkdownTextView()
     public private(set) var isContentVisible = true
     public var theme: IOSEditorTheme {
         didSet { applyThemeChrome() }
     }
 
-    /// `.unspecified` follows the host. Light and dark are explicit so dynamic
-    /// colors cannot inherit the opposite system appearance.
-    var forcedInterfaceStyle: UIUserInterfaceStyle = .unspecified
-
-    /// Line numbers are presentation only. Source, selection, and statistics ignore them.
     public var showsLineNumbers = true {
-        didSet {
-            guard showsLineNumbers != oldValue else { return }
-            applyLineNumberChrome()
-        }
+        didSet { if showsLineNumbers != oldValue { applyLineNumberChrome() } }
     }
 
-    /// Top visible source line after a real scroll. Typewriter sync listens; the editor does not.
     public var onViewportLine: ((Int) -> Void)?
-    /// Diagnostics only: the document version whose visible-range highlight was just
-    /// painted. Nil outside a measurement.
     public var onHighlightApplied: ((Int) -> Void)?
 
+    var forcedInterfaceStyle: UIUserInterfaceStyle = .unspecified
     let scheduler: IOSHighlightScheduler
     let syntaxTokenizer: (any MarkdownSyntaxTokenizing)?
     var installation: IOSSourceEditorDocumentBinding?
@@ -45,12 +35,14 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
     var presentationGeneration: UInt64 = 0
     var presentationFloor: UInt64 = 0
     var lastSelectionViewport = NSRange(location: NSNotFound, length: 0)
+    var coveredHighlightWindow: NSRange?
     var beforeNativeMutation: (@MainActor (IOSSourceEditorController) -> Void)?
     var needsBaseStyle = false
     var needsLineNumberChrome = false
     var lineIndex = IOSSourceLineIndex(text: "")
     var gutterDigits: Int?
     var lastViewportLine: Int?
+    let cacheTrimmer = IOSTextElementCacheTrimmer()
 
     public convenience init(
         syntaxTokenizer: (any MarkdownSyntaxTokenizing)? = nil,
@@ -59,9 +51,7 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
         self.init(
             syntaxTokenizer: syntaxTokenizer,
             theme: theme,
-            debounce: { @Sendable in
-                await IOSHighlightScheduler.productionDebounce()
-            }
+            debounce: { @Sendable in await IOSHighlightScheduler.productionDebounce() }
         )
     }
 
@@ -70,15 +60,12 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
         theme: IOSEditorTheme,
         debounce: @escaping IOSHighlightScheduler.Debounce
     ) {
-        textView = IOSMarkdownTextView()
         self.syntaxTokenizer = syntaxTokenizer
         self.theme = theme
         scheduler = IOSHighlightScheduler(debounce: debounce)
         super.init()
         textView.editor = self
         textView.delegate = self
-        // Every storage edit (typing, marked text, autocorrect, undo, programmatic
-        // replacement) updates the line index here, from the edit TextKit reports.
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(textStorageDidProcessEditing(_:)),
@@ -125,12 +112,7 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
     }
 
     public func detach(expected identity: IOSDocumentIdentity, bindingID: UUID) {
-        guard let installation,
-              installation.identity == identity,
-              installation.bindingID == bindingID
-        else {
-            return
-        }
+        guard let installation, installation.identity == identity, installation.bindingID == bindingID else { return }
         fenceInstallation()
         self.installation = nil
         isCommandFocused = false
@@ -138,48 +120,28 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
     }
 
     public func updateAccess(
-        for identity: IOSDocumentIdentity,
-        bindingID: UUID,
-        generation: UInt64,
-        canWrite: Bool
+        for identity: IOSDocumentIdentity, bindingID: UUID, generation: UInt64, canWrite: Bool
     ) {
-        guard var installation,
-              installation.identity == identity,
-              installation.bindingID == bindingID
-        else {
-            return
-        }
-        installation = IOSSourceEditorDocumentBinding(
-            bindingID: installation.bindingID,
-            identity: installation.identity,
-            session: installation.session,
-            accessGeneration: generation,
-            canWrite: canWrite
+        guard let installation, installation.identity == identity, installation.bindingID == bindingID else { return }
+        self.installation = IOSSourceEditorDocumentBinding(
+            bindingID: installation.bindingID, identity: installation.identity,
+            session: installation.session, accessGeneration: generation, canWrite: canWrite
         )
-        self.installation = installation
         emitSnapshot()
     }
 
-    public func updateCommandFocus(
-        for identity: IOSDocumentIdentity,
-        bindingID: UUID,
-        isFocused: Bool
-    ) {
-        guard let installation,
-              installation.identity == identity,
-              installation.bindingID == bindingID
-        else {
-            return
-        }
-        guard isCommandFocused != isFocused else { return }
+    public func updateCommandFocus(for identity: IOSDocumentIdentity, bindingID: UUID, isFocused: Bool) {
+        guard let installation, installation.identity == identity, installation.bindingID == bindingID,
+              isCommandFocused != isFocused
+        else { return }
         isCommandFocused = isFocused
         emitSnapshot()
     }
 
-    public func observe(
-        _ handler: @escaping @MainActor (IOSSourceEditorEvent) -> Void
-    ) -> any IOSObservation {
-        let observation = IOSSourceEditorObservation(handler: handler)
+    public func observe(_ handler: @escaping @MainActor (IOSSourceEditorEvent) -> Void) -> any IOSObservation {
+        let observation = IOSSourceEditorObservation(handler: handler) { [weak self] cancelled in
+            self?.observations.removeAll { $0 === cancelled }
+        }
         observations.append(observation)
         return observation
     }
@@ -196,26 +158,114 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
         }
     }
 
-    /// SwiftUI `updateUIView` must not push text back into the native view.
     public func acceptInterfaceUpdate() {}
 
-    func plainText() -> String {
-        textView.textStorage.string
+    public func applyInterfaceStyle(_ style: UIUserInterfaceStyle) {
+        guard forcedInterfaceStyle != style else { return }
+        forcedInterfaceStyle = style
+        textView.installInterfaceStyle(style)
+        textView.updateTraitsIfNeeded()
+        applyThemeChrome()
     }
 
-    func noteViewportChanged() {
+    public func topVisibleSourceLine() -> Int {
+        let range = IOSViewport.visibleUTF16Range(in: textView)
+        return lineIndex.oneBasedLine(containingUTF16Offset: range.location == NSNotFound ? 0 : range.location)
+    }
+
+    public func scrollToSourceLine(_ line: Int) {
+        guard isHostAlive, textView.isTextKit2 else { return }
+        let offset = lineIndex.utf16Offset(forOneBasedLine: min(max(line, 1), max(lineIndex.lineCount, 1)))
+        guard let fragmentY = textView.contentY(forUTF16Offset: offset) else { return }
+        let target = Self.scrollTarget(
+            fragmentY: fragmentY, containerInsetTop: textView.textContainerInset.top,
+            adjustedInset: textView.adjustedContentInset,
+            contentHeight: textView.contentSize.height, boundsHeight: textView.bounds.height
+        )
+        if abs(textView.contentOffset.y - target) > 0.5 {
+            textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: target), animated: false)
+        }
+    }
+
+    nonisolated static func scrollTarget(
+        fragmentY: CGFloat, containerInsetTop: CGFloat, adjustedInset: UIEdgeInsets,
+        contentHeight: CGFloat, boundsHeight: CGFloat
+    ) -> CGFloat {
+        let minimum = -adjustedInset.top
+        let maximum = max(minimum, contentHeight - boundsHeight + adjustedInset.bottom)
+        return fragmentY > 0 ? min(max(minimum, fragmentY + containerInsetTop - adjustedInset.top), maximum) : minimum
+    }
+}
+
+extension IOSSourceEditorController {
+    // MARK: - UITextViewDelegate
+
+    public func textViewDidChange(_ textView: UITextView) {
+        guard textView === self.textView, !isReconciling, !isMutating else { return }
+        noteMarkedText(textView.markedTextRange != nil)
+        applyLineNumberChrome()
+        publishCurrentText()
+        coveredHighlightWindow = nil
+        scheduleHighlight()
+        emitSnapshot()
+        noteViewportLine()
+    }
+
+    public func textViewDidChangeSelection(_ textView: UITextView) {
+        guard textView === self.textView else { return }
+        noteMarkedText(textView.markedTextRange != nil)
+        let range = textView.selectedRange
+        if isMutating || isReconciling || isAdjustingSelection {
+            lastSelection = range
+            return
+        }
+        self.textView.lineNumberGutter.setNeedsDisplay()
+        guard range != lastSelection else { return }
+        lastSelection = range
+        selectionGeneration &+= 1
+        emitSnapshot()
+    }
+
+    public func textView(
+        _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
+    ) -> Bool {
+        guard textView === self.textView else { return false }
+        return (isMutating || isReconciling) ? true : !consumeReplacement(text, range: range)
+    }
+
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === textView, textView.viewportOverride == nil, !isReconciling else { return }
+        textView.lineNumberGutter.setNeedsDisplay()
+        noteViewportLine()
+        let viewport = IOSViewport.visibleUTF16Range(in: textView)
+        guard viewport != lastSelectionViewport else { return }
+        lastSelectionViewport = viewport
+        cacheTrimmer.visibleRangeDidChange(viewport, in: textView) { [weak self] in
+            guard let self else { return false }
+            return isHostAlive && !isMutating && !isReconciling
+        }
+        if let covered = coveredHighlightWindow, IOSViewport.contains(covered, viewport) { return }
         scheduleHighlight()
     }
 
-    private func installInitialText(_ text: String) {
-        isReconciling = true
-        defer {
-            isReconciling = false
-            rebuildLineIndex()
+    // MARK: - Internal Helpers
+
+    func noteMarkedText(_ marked: Bool) {
+        let ended = hadMarkedText && !marked
+        hadMarkedText = marked
+        guard ended else { return }
+        countStatisticsAfterComposition()
+        if needsBaseStyle {
+            applyBaseTextStyle()
+            raisePresentationFloor()
         }
-        guard !ExactSourceText.matches(plainText(), text) else { return }
-        replaceBufferClearingPresentation(text)
-        textView.selectedRange = NSRange(location: 0, length: 0)
+        if needsLineNumberChrome { applyLineNumberChrome() }
+        scheduleHighlight()
+    }
+
+    func noteViewportChanged() {
+        coveredHighlightWindow = nil
+        scheduleHighlight()
     }
 
     func currentRevision(_ installation: IOSSourceEditorDocumentBinding) -> IOSDocumentRevision {
@@ -223,110 +273,94 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
     }
 
     func emitSnapshot() {
-        guard let snapshot = captureSnapshot() else { return }
-        emit(.snapshotChanged(snapshot))
+        if let snapshot = captureSnapshot() { emit(.snapshotChanged(snapshot)) }
     }
 
     func emit(_ event: IOSSourceEditorEvent) {
-        observations.forEach { $0.emit(event) }
+        for observation in observations {
+            observation.emit(event)
+        }
     }
 
-    /// Plain paragraphs and new typing use the theme. Syntax paint runs after
-    /// this and only restyles token ranges. Source, undo, and marked text stay.
+    func resolvedAppearanceColor(_ color: UIColor) -> UIColor {
+        guard forcedInterfaceStyle != .unspecified else { return color }
+        let traits = textView.traitCollection.modifyingTraits { $0.userInterfaceStyle = forcedInterfaceStyle }
+        var baked = color
+        traits.performAsCurrent { baked = Self.staticColor(color.resolvedColor(with: traits)) }
+        return baked
+    }
+
+    private static func staticColor(_ color: UIColor) -> UIColor {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        if color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+            return UIColor(red: red, green: green, blue: blue, alpha: alpha)
+        }
+        var white: CGFloat = 0
+        if color.getWhite(&white, alpha: &alpha) { return UIColor(white: white, alpha: alpha) }
+        return UIColor(cgColor: color.cgColor)
+    }
+
+    func applyThemeChrome() {
+        textView.backgroundColor = resolvedAppearanceColor(theme.background)
+        applyLineNumberChrome()
+        coveredHighlightWindow = nil
+        if textView.markedTextRange != nil {
+            needsBaseStyle = true
+            raisePresentationFloor()
+            return
+        }
+        applyBaseTextStyle()
+        raisePresentationFloor()
+        scheduleHighlight()
+    }
+
     func applyBaseTextStyle() {
         needsBaseStyle = false
         isReconciling = true
         textView.suppressesUndoRegistration = true
-        let selectedRange = textView.selectedRange
-        let contentOffset = textView.contentOffset
+        let selected = textView.selectedRange, offset = textView.contentOffset
         defer {
-            if textView.selectedRange != selectedRange {
-                textView.selectedRange = selectedRange
-            }
-            if textView.contentOffset != contentOffset {
-                textView.contentOffset = contentOffset
-            }
+            if textView.selectedRange != selected { textView.selectedRange = selected }
+            if textView.contentOffset != offset { textView.contentOffset = offset }
             textView.suppressesUndoRegistration = false
             isReconciling = false
         }
         let storage = textView.textStorage
-        let full = NSRange(location: 0, length: storage.length)
-        if full.length > 0 {
-            var plainRanges: [NSRange] = []
-            storage.enumerateAttribute(IOSSyntaxAttribute.key, in: full) { value, range, _ in
-                guard value == nil else { return }
-                plainRanges.append(range)
-            }
-            storage.beginEditing()
-            for range in plainRanges {
-                storage.addAttributes(
-                    [
-                        .font: theme.baseFont,
-                        .foregroundColor: resolvedAppearanceColor(theme.baseColor),
-                    ],
-                    range: range
-                )
-            }
-            storage.endEditing()
-        }
         let baseColor = resolvedAppearanceColor(theme.baseColor)
+        if storage.length > 0 {
+            var plain: [NSRange] = []
+            let fullRange = NSRange(location: 0, length: storage.length)
+            storage.enumerateAttribute(IOSSyntaxAttribute.key, in: fullRange) { value, range, _ in
+                if value == nil { plain.append(range) }
+            }
+            if !plain.isEmpty {
+                storage.beginEditing()
+                for range in plain {
+                    storage.addAttributes([.font: theme.baseFont, .foregroundColor: baseColor], range: range)
+                }
+                storage.endEditing()
+            }
+        }
         textView.font = theme.baseFont
         textView.textColor = baseColor
-        var typing = textView.typingAttributes
-        typing[.font] = theme.baseFont
-        typing[.foregroundColor] = baseColor
-        textView.typingAttributes = typing
+        textView.typingAttributes[.font] = theme.baseFont
+        textView.typingAttributes[.foregroundColor] = baseColor
     }
 
-    func currentLineNumberLabels() -> [IOSLineNumberLabel] {
-        guard showsLineNumbers else { return [] }
-        return IOSLineNumberLayout.labels(in: textView, lineIndex: lineIndex, selection: textView.selectedRange)
+    func scheduleStatisticsRefresh(for session: DocumentSession) {
+        if textView.markedTextRange != nil { hasUncountedComposition = true } else { countStatistics(of: session) }
     }
 
-    /// Lays out before reading, for tests and for the gutter's first paint.
-    func lineNumberLabels() -> [IOSLineNumberLabel] {
-        textView.layoutIfNeeded()
-        return currentLineNumberLabels()
+    func countStatisticsAfterComposition() {
+        if hasUncountedComposition, let session = installation?.session { countStatistics(of: session) }
     }
 
-    public func topVisibleSourceLine() -> Int {
-        let range = IOSViewport.visibleUTF16Range(in: textView)
-        let location = range.location == NSNotFound ? 0 : range.location
-        return lineIndex.oneBasedLine(containingUTF16Offset: location)
-    }
-
-    /// Scrolls the source line to the top of the viewport. Used by typewriter sync.
-    public func scrollToSourceLine(_ line: Int) {
-        guard isHostAlive, textView.isTextKit2 else { return }
-        let clamped = min(max(line, 1), max(lineIndex.lineCount, 1))
-        let offset = lineIndex.utf16Offset(forOneBasedLine: clamped)
-        guard let fragmentY = textView.contentY(forUTF16Offset: offset) else { return }
-        // Fragment frames are in text-container coordinates; the content offset that puts
-        // the line at the top of the visible area adds the container inset and starts at
-        // the negative top inset (under the navigation bar), like the gutter.
-        let target = Self.scrollTarget(
-            fragmentY: fragmentY,
-            containerInsetTop: textView.textContainerInset.top,
-            adjustedInset: textView.adjustedContentInset,
-            contentHeight: textView.contentSize.height,
-            boundsHeight: textView.bounds.height
-        )
-        guard abs(textView.contentOffset.y - target) > 0.5 else { return }
-        textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: target), animated: false)
-    }
-
-    nonisolated static func scrollTarget(
-        fragmentY: CGFloat,
-        containerInsetTop: CGFloat,
-        adjustedInset: UIEdgeInsets,
-        contentHeight: CGFloat,
-        boundsHeight: CGFloat
-    ) -> CGFloat {
-        let minimum = -adjustedInset.top
-        let maximum = max(minimum, contentHeight - boundsHeight + adjustedInset.bottom)
-        // The first line scrolls to the very top, keeping the container inset above it.
-        guard fragmentY > 0 else { return minimum }
-        return min(max(minimum, fragmentY + containerInsetTop - adjustedInset.top), maximum)
+    private func countStatistics(of session: DocumentSession) {
+        hasUncountedComposition = false
+        session.scheduleStatisticsRefreshAfterEdit { [weak self] counted in
+            guard let self, installation?.session === counted else { return }
+            emitSnapshot()
+        }
     }
 
     func noteViewportLine() {
@@ -336,48 +370,17 @@ public final class IOSSourceEditorController: NSObject, IOSSourceEditorBinding, 
         onViewportLine?(line)
     }
 
-    /// Applies the storage's processed edit to the line index. `editedRange` is in post-edit
-    /// coordinates and covers every change in the batch, so the pre-edit range is the same
-    /// location with `changeInLength` removed. A failed or mismatched update rebuilds.
-    @objc func textStorageDidProcessEditing(_ notification: Notification) {
-        let storage = textView.textStorage
-        guard notification.object as AnyObject === storage,
-              storage.editedMask.contains(.editedCharacters)
-        else { return }
-        let edited = storage.editedRange
-        let previousLength = edited.length - storage.changeInLength
-        let source = storage.string as NSString
-        guard edited.location != NSNotFound, previousLength >= 0, NSMaxRange(edited) <= source.length else {
-            lineIndex = IOSSourceLineIndex(utf16: source)
-            return
+    func installInitialText(_ text: String) {
+        isReconciling = true
+        defer {
+            isReconciling = false
+            rebuildLineIndex()
         }
-        let applied = lineIndex.replaceCharacters(
-            in: NSRange(location: edited.location, length: previousLength),
-            with: source.substring(with: edited)
+        guard !ExactSourceText.matches(storage: textView.textStorage.mutableString, source: text) else { return }
+        IOSNativeTextMutation.replaceBufferWithoutUndo(text, in: textView)
+        IOSHighlightPresenter.clearOwnedAttributes(
+            in: NSRange(location: 0, length: textView.textStorage.length), of: textView, theme: theme
         )
-        if !applied || lineIndex.textUTF16Count != source.length {
-            lineIndex = IOSSourceLineIndex(utf16: source)
-        }
-    }
-
-    func rebuildLineIndex() {
-        lineIndex = IOSSourceLineIndex(text: plainText())
-        applyLineNumberChrome()
-    }
-
-    func applyLineNumberChrome() {
-        guard !defersLineNumberChromeForComposition() else { return }
-        let metrics = showsLineNumbers
-            ? IOSLineNumberLayout.width(lineCount: lineIndex.lineCount, font: theme.baseFont, digits: gutterDigits)
-            : (width: CGFloat(0), digits: gutterDigits ?? IOSLineNumberDigits.minimum)
-        if showsLineNumbers {
-            gutterDigits = metrics.digits
-        }
-        isAdjustingSelection = true
-        defer { isAdjustingSelection = false }
-        textView.applyLineNumberGutter(
-            width: metrics.width,
-            background: resolvedAppearanceColor(theme.background)
-        )
+        textView.selectedRange = NSRange(location: 0, length: 0)
     }
 }

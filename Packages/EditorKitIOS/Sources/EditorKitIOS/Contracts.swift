@@ -11,32 +11,17 @@ public struct IOSSourceEditorSnapshot: Sendable {
     public let accessGeneration: UInt64
     public let hasMarkedText: Bool
     public let canWrite: Bool
-    /// Scene command ownership; an owned authoring form may retain this route.
-    /// This is not simply UITextView.isFirstResponder.
     public let isFocused: Bool
 
     public init(
-        bindingID: UUID,
-        revision: IOSDocumentRevision,
-        document: DocumentSnapshot,
-        selection: NSRange,
-        visibleRange: NSRange,
-        selectionGeneration: UInt64,
-        accessGeneration: UInt64,
-        hasMarkedText: Bool,
-        canWrite: Bool,
-        isFocused: Bool
+        bindingID: UUID, revision: IOSDocumentRevision, document: DocumentSnapshot,
+        selection: NSRange, visibleRange: NSRange, selectionGeneration: UInt64,
+        accessGeneration: UInt64, hasMarkedText: Bool, canWrite: Bool, isFocused: Bool
     ) {
-        self.bindingID = bindingID
-        self.revision = revision
-        self.document = document
-        self.selection = selection
-        self.visibleRange = visibleRange
-        self.selectionGeneration = selectionGeneration
-        self.accessGeneration = accessGeneration
-        self.hasMarkedText = hasMarkedText
-        self.canWrite = canWrite
-        self.isFocused = isFocused
+        self.bindingID = bindingID; self.revision = revision; self.document = document
+        self.selection = selection; self.visibleRange = visibleRange
+        self.selectionGeneration = selectionGeneration; self.accessGeneration = accessGeneration
+        self.hasMarkedText = hasMarkedText; self.canWrite = canWrite; self.isFocused = isFocused
     }
 }
 
@@ -49,19 +34,12 @@ public struct IOSAuthorizedEdit: Sendable {
     public let undoActionName: String
 
     public init(
-        bindingID: UUID,
-        baseRevision: IOSDocumentRevision,
-        selectionGeneration: UInt64,
-        accessGeneration: UInt64,
-        result: MarkdownEditResult,
-        undoActionName: String
+        bindingID: UUID, baseRevision: IOSDocumentRevision, selectionGeneration: UInt64,
+        accessGeneration: UInt64, result: MarkdownEditResult, undoActionName: String
     ) {
-        self.bindingID = bindingID
-        self.baseRevision = baseRevision
-        self.selectionGeneration = selectionGeneration
-        self.accessGeneration = accessGeneration
-        self.result = result
-        self.undoActionName = undoActionName
+        self.bindingID = bindingID; self.baseRevision = baseRevision
+        self.selectionGeneration = selectionGeneration; self.accessGeneration = accessGeneration
+        self.result = result; self.undoActionName = undoActionName
     }
 }
 
@@ -71,17 +49,8 @@ public enum IOSEditOutcome: Equatable, Sendable {
 }
 
 public enum IOSEditRefusal: Error, Equatable, Sendable {
-    case bindingChanged
-    case documentChanged
-    case sourceChanged
-    case selectionChanged
-    case accessChanged
-    case markedText
-    case readOnly
-    case invalidRange
-    case busy
-    case notFocused
-    case unavailable
+    case bindingChanged, documentChanged, sourceChanged, selectionChanged, accessChanged
+    case markedText, readOnly, invalidRange, busy, notFocused, unavailable
 }
 
 @MainActor
@@ -93,7 +62,6 @@ public protocol IOSSourceEditorControlling: AnyObject {
     func redo()
 }
 
-/// Binds the exact stored session; only the native editor publishes source writes.
 @MainActor
 public struct IOSSourceEditorDocumentBinding {
     public let bindingID: UUID
@@ -103,17 +71,11 @@ public struct IOSSourceEditorDocumentBinding {
     public let canWrite: Bool
 
     public init(
-        bindingID: UUID,
-        identity: IOSDocumentIdentity,
-        session: DocumentSession,
-        accessGeneration: UInt64,
-        canWrite: Bool
+        bindingID: UUID, identity: IOSDocumentIdentity, session: DocumentSession,
+        accessGeneration: UInt64, canWrite: Bool
     ) {
-        self.bindingID = bindingID
-        self.identity = identity
-        self.session = session
-        self.accessGeneration = accessGeneration
-        self.canWrite = canWrite
+        self.bindingID = bindingID; self.identity = identity; self.session = session
+        self.accessGeneration = accessGeneration; self.canWrite = canWrite
     }
 }
 
@@ -124,14 +86,35 @@ public enum IOSSourceEditorEvent: Sendable {
 
 @MainActor
 public protocol IOSSourceEditorBinding: IOSSourceEditorControlling {
-    /// Attaching or replacing a binding fences all work from the old installation.
     func attach(_ binding: IOSSourceEditorDocumentBinding)
     func detach(expected identity: IOSDocumentIdentity, bindingID: UUID)
     func updateAccess(for identity: IOSDocumentIdentity, bindingID: UUID, generation: UInt64, canWrite: Bool)
-    /// Changes command ownership only for the expected installed binding.
     func updateCommandFocus(for identity: IOSDocumentIdentity, bindingID: UUID, isFocused: Bool)
-    /// No user edit/Undo; marked text or a busy native writer returns deferred.
     func installExternalReload(_ proposal: IOSDocumentReloadProposal) -> IOSDocumentReloadOutcome
-    /// Immutable events on main. Subscriber owns/cancels the observation token.
     func observe(_ handler: @escaping @MainActor (IOSSourceEditorEvent) -> Void) -> any IOSObservation
+}
+
+@MainActor
+final class IOSSourceEditorObservation: IOSObservation {
+    private var handler: (@MainActor (IOSSourceEditorEvent) -> Void)?
+    private var onCancel: (@MainActor (IOSSourceEditorObservation) -> Void)?
+
+    init(
+        handler: @escaping @MainActor (IOSSourceEditorEvent) -> Void,
+        onCancel: @escaping @MainActor (IOSSourceEditorObservation) -> Void
+    ) {
+        self.handler = handler
+        self.onCancel = onCancel
+    }
+
+    func cancel() {
+        handler = nil
+        let cleanup = onCancel
+        onCancel = nil
+        cleanup?(self)
+    }
+
+    func emit(_ event: IOSSourceEditorEvent) {
+        handler?(event)
+    }
 }
