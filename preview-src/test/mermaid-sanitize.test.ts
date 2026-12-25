@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { applyMermaidBlockOutcome, markMermaidWrapperPending, MERMAID_SECURE_KEYS } from "../src/mermaid-renderer";
-import { sanitizedMermaidCSS, sanitizedMermaidNodes } from "../src/mermaid-sanitize";
+import {
+  applyMermaidBlockOutcome,
+  markMermaidWrapperPending,
+  MERMAID_SECURE_KEYS,
+  sanitizedMermaidCSS,
+  sanitizedMermaidNodes,
+} from "../src/mermaid";
 
 function sanitized(svg: string): HTMLElement {
   const host = document.createElement("div");

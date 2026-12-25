@@ -54,7 +54,7 @@ describe("checkbox DOM provenance", () => {
         await waitForRender(renderID);
         const boxes = document.querySelectorAll<HTMLInputElement>("input[data-task-checkbox]");
         expect(boxes.length).toBe(task.includes("\n") ? 2 : 1);
-        boxes[boxes.length - 1].click();
+        boxes[boxes.length - 1]!.click();
         expect(messages.filter((message) => message.name === "checkboxToggled").at(-1)?.payload).toEqual({
           renderID, version: 0, line: task.includes("\n") ? 4 : 3, checked: !task.includes("[x]"),
         });

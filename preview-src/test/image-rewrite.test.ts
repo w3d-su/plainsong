@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rewriteImageSources } from "../src/image-rewrite";
+import { rewriteImageSources } from "../src/images";
 
 class FakeImage {
   dataset: Record<string, string> = {};
@@ -61,8 +61,7 @@ describe("preview image source rewriting", () => {
 });
 
 import { test as reviewTest, expect as reviewExpect } from "vitest";
-import { rewriteImageSources as rewriteForReview } from "../src/image-rewrite";
-import { imageSourcePolicy as policyForReview } from "../src/image-policy";
+import { imageSourcePolicy as policyForReview, rewriteImageSources as rewriteForReview } from "../src/images";
 
 reviewTest("drops picture sources and srcset candidates that bypass the image policy", () => {
   const root = document.createElement("main");
@@ -80,7 +79,7 @@ reviewTest("keeps authority-unsafe first segments inside the asset URL", () => {
     ["[slug]/cover.png", "%5Bslug%5D"],
     ["screenshot@2x.png", "screenshot%402x.png"],
     ["./foo:80/a.png", "foo%3A80"],
-  ]) {
+  ] as const) {
     const policy = policyForReview(source, null, false, "root-1");
     reviewExpect(policy.action).toBe("rewrite");
     if (policy.action !== "rewrite") continue;

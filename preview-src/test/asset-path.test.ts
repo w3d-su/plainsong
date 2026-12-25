@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assetURLPath, workspaceRelativeAssetPath } from "../src/asset-path";
+import { assetURLPath, workspaceRelativeAssetPath } from "../src/images";
 
 describe("workspace asset paths", () => {
   it("joins image sources against the workspace-relative base directory", () => {

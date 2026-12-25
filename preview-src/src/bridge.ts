@@ -1,5 +1,3 @@
-import type { PreviewLineBreaks } from "./line-breaks";
-
 export const PROTOCOL_VERSION = 9;
 
 export const MESSAGE_NAMES = [
@@ -17,16 +15,12 @@ export const MESSAGE_NAMES = [
 
 export type BridgeMessageName = (typeof MESSAGE_NAMES)[number];
 export type PreviewFileKind = "md" | "mdx";
+export type PreviewLineBreaks = "standard" | "preserve";
 
-export interface ReadyPayload {
-  protocolVersion: number;
-}
+export interface ReadyPayload { protocolVersion: number }
 
 export interface RenderPayload {
-  // Globally monotonic render-request id (stale-drop key); ordered across
-  // document switches. `version` resets per document and must not drive dropping.
   renderID: number;
-  // Document version, used only for checkbox writeback round-tripping.
   version: number;
   fileKind: PreviewFileKind;
   text: string;
@@ -34,57 +28,27 @@ export interface RenderPayload {
   assetRootID: string;
   theme: string;
   allowRemoteImages: boolean;
-  // v9: how a single line ending inside a paragraph shows (`line-breaks.ts`).
   lineBreaks: PreviewLineBreaks;
 }
 
-export interface RenderCompletePayload {
-  renderID: number;
-  version: number;
-  blockCount: number;
-}
-
-export interface ScrollToLinePayload {
-  line: number;
-  animated: boolean;
-}
-
-export interface PreviewScrolledPayload {
-  topVisibleLine: number;
-}
-
-export interface LinkClickedPayload {
-  href: string;
-}
-
-export interface CheckboxToggledPayload {
-  renderID: number;
-  line: number;
-  checked: boolean;
-  version: number;
-}
-
-export interface SetThemePayload {
-  theme: string;
-  allowRemoteImages: boolean;
-}
+export interface RenderCompletePayload { renderID: number; version: number; blockCount: number }
+export interface ScrollToLinePayload { line: number; animated: boolean }
+export interface PreviewScrolledPayload { topVisibleLine: number }
+export interface LinkClickedPayload { href: string }
+export interface CheckboxToggledPayload { renderID: number; line: number; checked: boolean; version: number }
+export interface SetThemePayload { theme: string; allowRemoteImages: boolean }
 
 export type ExportHTMLPhase = "discovery" | "finalization";
 export type ExportResourceKind = "image" | "font";
 export type ExportResourceAction = "embed" | "omit";
 
-export interface ExportResourceDescriptor {
-  resourceID: string;
-  kind: ExportResourceKind;
-  src: string;
-}
+export interface ExportResourceDescriptor { resourceID: string; kind: ExportResourceKind; src: string }
 
 export interface ExportResourceOutcome {
   resourceID: string;
   kind: ExportResourceKind;
   action: ExportResourceAction;
   dataURI?: string | null;
-  // v8: a repeated accepted resource names the earlier outcome that carries its bytes.
   dataURIFrom?: string | null;
   reason?: string | null;
 }
@@ -122,19 +86,12 @@ export type BridgeMessage =
 
 declare global {
   interface Window {
-    PlainsongBridge: {
-      receive(message: BridgeMessage): void;
-    };
+    PlainsongBridge: { receive(message: BridgeMessage): void };
     PlainsongPreview: {
       PROTOCOL_VERSION: number;
+      measureExportPDFSpans?: () => string;
     };
-    webkit?: {
-      messageHandlers?: {
-        bridge?: {
-          postMessage(message: BridgeMessage): void;
-        };
-      };
-    };
+    webkit?: { messageHandlers?: { bridge?: { postMessage(message: BridgeMessage): void } } };
   }
 }
 

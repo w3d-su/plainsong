@@ -1,13 +1,14 @@
-import { MERMAID_SECURE_KEYS } from "../src/mermaid-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BridgeMessage, RenderPayload } from "../src/bridge";
 import {
   LazyMermaid,
   loadMermaidScript,
   MERMAID_SCRIPT_SOURCE,
+  MERMAID_SECURE_KEYS,
   type MermaidAPI,
-} from "../src/mermaid-loader";
-import type { MermaidInitialization, MermaidRenderResult } from "../src/mermaid-renderer";
+  type MermaidInitialization,
+  type MermaidRenderResult,
+} from "../src/mermaid";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BridgeMessage, RenderPayload } from "../src/bridge";
 
 function fakeMermaid() {
   return {
@@ -47,8 +48,8 @@ describe("LazyMermaid", () => {
     await expect(mermaid.render("d1", "flowchart TD")).resolves.toEqual({ svg: '<svg id="d1"></svg>' });
     expect(load).toHaveBeenCalledTimes(1);
     expect(api.initialize.mock.calls).toEqual([[dark]]);
-    expect(api.initialize.mock.invocationCallOrder[0])
-      .toBeLessThan(api.render.mock.invocationCallOrder[0]);
+    expect(api.initialize.mock.invocationCallOrder[0]!)
+      .toBeLessThan(api.render.mock.invocationCallOrder[0]!);
 
     mermaid.initialize(light);
     expect(api.initialize.mock.calls.at(-1)).toEqual([light]);
@@ -97,22 +98,22 @@ describe("loadMermaidScript", () => {
     const loaded = loadMermaidScript(document);
     const [script] = mermaidScripts();
     expect(script).toBeDefined();
-    expect(script.type).toBe("");
+    expect(script!.type).toBe("");
 
     const api = fakeMermaid();
     window.PlainsongMermaid = { default: api };
-    script.dispatchEvent(new Event("load"));
+    script!.dispatchEvent(new Event("load"));
 
     await expect(loaded).resolves.toBe(api);
   });
 
   it("rejects and removes the script when it fails to load or define Mermaid", async () => {
     const failed = loadMermaidScript(document);
-    mermaidScripts()[0].dispatchEvent(new Event("error"));
+    mermaidScripts()[0]!.dispatchEvent(new Event("error"));
     await expect(failed).rejects.toThrow("Mermaid failed to load");
 
     const empty = loadMermaidScript(document);
-    mermaidScripts()[0].dispatchEvent(new Event("load"));
+    mermaidScripts()[0]!.dispatchEvent(new Event("load"));
     await expect(empty).rejects.toThrow("Mermaid failed to load");
     expect(mermaidScripts()).toHaveLength(0);
   });
@@ -157,7 +158,7 @@ describe("preview entry", () => {
 
     const api = fakeMermaid();
     window.PlainsongMermaid = { default: api };
-    mermaidScripts()[0].dispatchEvent(new Event("load"));
+    mermaidScripts()[0]!.dispatchEvent(new Event("load"));
 
     await vi.waitFor(() => expect(completed(1)).toBe(true));
     expect(api.initialize.mock.calls).toEqual([[dark]]);

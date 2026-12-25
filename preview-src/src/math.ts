@@ -1,305 +1,260 @@
+import katex from "katex";
 import type { VFile } from "vfile";
-import type { VFileMessage } from "vfile-message";
-import type { TreeNode } from "./mdx-placeholders";
-import { MathFragments } from "./math-fragments";
-import {
-  holeMarker,
-  requireWholeDocument,
-  type SegmentHoleOptions,
-} from "./segment-holes";
+import { escapeHtml, type TreeNode } from "./mdx";
 
-const mathBlockClass = "plainsong-math-block";
-const mathInlineClass = "plainsong-math-inline";
-const mathErrorHintClass = "math-error-hint";
-const mathErrorHintLimit = 140;
-const mathIndexAttribute = "dataMathIndex";
+export interface SegmentHoleOptions { holes: boolean }
+export type HoleKind = "L" | "M" | "H";
+export type MathRenderCache = Map<string, string>;
 
-interface MathProvenance {
-  index: number;
-  offset: number | undefined;
+export const holeMarker = (kind: HoleKind, value: number): string => `\u0000${kind}${value}\u0000`;
+export const splitHoles = (html: string): string[] => html.split(/&#x0;([LMH])(\d+)&#x0;/u);
+export const createMathCache = (): MathRenderCache => new Map();
+
+export class WholeDocumentRequired extends Error {
+  constructor(reason: string) { super(`whole-document render required: ${reason}`); }
 }
 
-interface MathFileData extends Record<string, unknown> {
-  mathProvenance?: MathProvenance[];
+export function requireWholeDocument(file: VFile, options: SegmentHoleOptions | undefined, reason: string): void {
+  if (options?.holes) throw new WholeDocumentRequired(reason);
+  file.data.requiresWhole = true;
 }
 
-// rehype-katex replaces the whole `pre`/`code` for math, dropping the source
-// position that scroll sync needs. Wrap every math node before KaTeX runs:
-// `pre > code.{language-math, math-display}` gets a `div.plainsong-math-block`
-// (data-line/data-line-end kept from the source position) and inline
-// `code.math-inline` gets a `span.plainsong-math-inline`. Each wrapper carries
-// a `data-math-index` so post-KaTeX diagnostics can pair VFile messages back to
-// their formula — required for parse errors such as unknown commands, which
-// rehype-katex re-renders as normal (red) KaTeX markup without any
-// `.katex-error` element to find.
-//
-// `$$` flow math gives its `code` no position (only the `pre` has one); the
-// pre's position is copied onto the code so the VFile message's `place` is set.
-export function rehypeMathBlocks(options?: SegmentHoleOptions) {
-  return (tree: TreeNode, file: VFile) => {
-    const provenance: MathProvenance[] = [];
-    const fragments = file.data.hasAuthoredHTML ? undefined : new MathFragments();
-    wrapMathNodes(tree, provenance, options?.holes ?? false, file, fragments);
-    file.data.mathHTML = fragments?.html ?? [];
-    (file.data as MathFileData).mathProvenance = provenance;
-  };
-}
-
-// Localize KaTeX failures: each rehype-katex VFile message pairs with the math
-// wrapper at its `place` position. The hint is a text node (not hover-only, not
-// color-only) while the rendered output keeps the full selectable source. A
-// message without a resolvable place falls back to the remaining unhinted
-// `.katex-error` elements.
-export function rehypeMathDiagnostics(options?: SegmentHoleOptions) {
-  return (tree: TreeNode, file: VFile) => {
-    const messages = file.messages.filter((message) => message.source === "rehype-katex");
-    if (messages.length === 0) return;
-
-    const provenance = (file.data as MathFileData).mathProvenance ?? [];
-    const wrappers = collectMathWrappers(tree);
-    const hinted = new Set<number>();
-    const orphans: VFileMessage[] = [];
-
-    for (const message of messages) {
-      const wrapper = wrapperFor(message, provenance, wrappers);
-      if (wrapper === undefined) {
-        orphans.push(message);
-        continue;
-      }
-      if (!hinted.has(wrapper.index)) {
-        appendHint(wrapper.node, mathErrorHint(message));
-        hinted.add(wrapper.index);
-      }
-    }
-
-    // Orphans pair with unhinted errors anywhere in the document, in order.
-    if (orphans.length > 0) requireWholeDocument(file, options, "unplaced KaTeX message");
-    annotateOrphanErrors(tree, orphans, hinted);
-  };
-}
-
-interface MathWrapper {
-  index: number;
-  node: TreeNode;
-}
-
-function wrapMathNodes(
-  parent: TreeNode, provenance: MathProvenance[], holes: boolean, file: VFile, fragments?: MathFragments,
-): void {
-  const children = parent.children;
-  if (!children) return;
-
-  for (let index = 0; index < children.length; index += 1) {
-    const child = children[index];
-    const code = displayMathCode(child);
-    if (code) {
-      // `$$` flow math leaves the inner `code` unpositioned; copy the `pre`
-      // position so rehype-katex's `place: element.position` still resolves.
-      if (!code.position && child.position) {
-        code.position = child.position;
-      }
-      children[index] = wrapNode(child, "div", mathBlockClass, provenance, {
-        withEndLine: true,
-        holes,
-      });
-      fragments?.render(children[index], code, true, file);
-      continue;
-    }
-    if (isInlineMathCode(child)) {
-      children[index] = wrapNode(child, "span", mathInlineClass, provenance, {
-        withEndLine: false,
-        holes,
-      });
-      fragments?.render(children[index], child, false, file);
-      continue;
-    }
-    wrapMathNodes(child, provenance, holes, file, fragments);
+declare module "vfile" {
+  interface DataMap {
+    requiresWhole?: boolean;
+    nextSegmentLine?: number;
+    hasBlocks?: boolean;
+    rootNodeCount?: number;
+    hasMermaid?: boolean;
+    hasEsm?: boolean;
+    importsBindings?: boolean;
+    headingSlugs?: string[];
+    mathHTML?: string[];
+    mathCount?: number;
+    mathCache?: MathRenderCache;
   }
 }
 
-function wrapNode(
-  node: TreeNode,
-  tagName: string,
-  className: string,
-  provenance: MathProvenance[],
-  options: { withEndLine: boolean; holes: boolean },
-): TreeNode {
-  const index = provenance.length;
-  provenance.push({ index, offset: node.position?.start?.offset });
+export const katexRenderOptions = {
+  trust: false,
+  output: "htmlAndMathml",
+  strict: "ignore",
+  maxExpand: 1000,
+  maxSize: 20,
+} as const;
 
-  const properties: Record<string, unknown> = {
-    className: [className],
-    [mathIndexAttribute]: String(index),
+const mathCacheLimit = 512;
+
+/** Direct `katex.renderToString` + 512-entry LRU — skips rehype-katex's 7.2x parse5 round-trip
+ * while normalizing SVG/entity serialization to match `rehype-stringify` byte-for-byte. */
+export function renderKatexFormula(source: string, displayMode: boolean, cache?: MathRenderCache): string {
+  const key = (displayMode ? "D:" : "I:") + source;
+  const cached = cache?.get(key);
+  if (cached !== undefined) {
+    cache!.delete(key);
+    cache!.set(key, cached);
+    return cached;
+  }
+  try {
+    const html = normalizeKatexHTML(
+      katex.renderToString(source, { ...katexRenderOptions, displayMode, throwOnError: true }),
+    );
+    if (cache) {
+      cache.set(key, html);
+      if (cache.size > mathCacheLimit) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+    }
+    return html;
+  } catch (error) {
+    let fallback: string;
+    try {
+      fallback = normalizeKatexHTML(
+        katex.renderToString(source, { ...katexRenderOptions, displayMode, throwOnError: false }),
+      );
+    } catch {
+      fallback = `<span class="katex-error" style="color:#cc0000" title="${escapeHtml(String(error))}">${escapeHtml(source)}</span>`;
+    }
+    return `${fallback}<span class="math-error-hint" role="note">${escapeHtml(formatMathErrorHint(error))}</span>`;
+  }
+}
+
+function normalizeKatexHTML(html: string): string {
+  let out = html;
+  if (out.includes("/>")) out = out.replace(/<path([^>]*)\/>/gu, "<path$1></path>");
+  if (out.includes("&amp;")) out = out.replace(/&amp;/gu, "&#x26;");
+  if (out.includes("&lt;")) out = out.replace(/&lt;/gu, "&#x3C;");
+  return out;
+}
+
+export function formatMathErrorHint(error: unknown): string {
+  const raw = error instanceof Error ? error.message.replace(/^KaTeX parse error:\s*/u, "") : undefined;
+  const desc = raw?.replace(/ at position \d+:[\s\S]*$/u, "").replace(/\u0332/gu, "").trim();
+  if (!desc) return "KaTeX could not render this formula";
+  return `KaTeX: ${desc.length <= 140 ? desc : `${desc.slice(0, 139)}…`}`;
+}
+
+export class MathFragmentTable {
+  readonly html: string[] = [];
+  private readonly byKey = new Map<string, number>();
+  constructor(private readonly cache?: MathRenderCache) {}
+  add(source: string, displayMode: boolean): number {
+    const key = (displayMode ? "D:" : "I:") + source;
+    let index = this.byKey.get(key);
+    if (index === undefined) {
+      index = this.html.length;
+      this.html.push(renderKatexFormula(source, displayMode, this.cache));
+      this.byKey.set(key, index);
+    }
+    return index;
+  }
+}
+
+export class PreviewMathSlots {
+  readonly html: string[] = [];
+  private readonly byHTML = new Map<string, number>();
+  slot(html: string): string {
+    let index = this.byHTML.get(html);
+    if (index === undefined) {
+      index = this.html.length;
+      this.html.push(html);
+      this.byHTML.set(html, index);
+    }
+    return `<span data-plainsong-math-slot="${index}"></span>`;
+  }
+}
+
+export function expandMath(html: string, fragments: readonly string[], slots?: PreviewMathSlots): string {
+  if (!fragments.length) return html;
+  return html.replace(/<span data-plainsong-math-slot="(\d+)"><\/span>/gu, (_, idx: string) => {
+    const fragment = fragments[Number(idx)] ?? "";
+    return slots ? slots.slot(fragment) : fragment;
+  });
+}
+
+export function rehypeMathBlocks(options?: SegmentHoleOptions) {
+  const holes = options?.holes ?? false;
+  return (tree: TreeNode, file: VFile) => {
+    const table = new MathFragmentTable(file.data.mathCache);
+    let count = 0;
+    const visit = (parent: TreeNode): void => {
+      const children = parent.children;
+      if (!children) return;
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i]!;
+        const display = displayMathCode(child);
+        if (display) {
+          children[i] = makeMathWrapper(child, extractText(display), true, count++, holes, table);
+        } else if (isInlineMathCode(child)) {
+          children[i] = makeMathWrapper(child, extractText(child), false, count++, holes, table);
+        } else {
+          visit(child);
+        }
+      }
+    };
+    visit(tree);
+    file.data.mathHTML = table.html;
+    file.data.mathCount = count;
   };
-  const startLine = node.position?.start?.line;
-  const endLine = node.position?.end?.line;
-  const line = (value: number) => (options.holes ? holeMarker("L", value) : String(value));
-  if (startLine !== undefined) properties.dataLine = line(startLine);
-  if (options.withEndLine && endLine !== undefined) properties.dataLineEnd = line(endLine);
+}
 
+function makeMathWrapper(
+  node: TreeNode, source: string, display: boolean, ordinal: number, holes: boolean, table: MathFragmentTable,
+): TreeNode {
+  const properties: Record<string, unknown> = {
+    className: [display ? "plainsong-math-block" : "plainsong-math-inline"],
+    dataMathIndex: holes ? holeMarker("M", ordinal) : String(ordinal),
+  };
+  const line = (v: number) => (holes ? holeMarker("L", v) : String(v));
+  if (node.position?.start?.line !== undefined) properties.dataLine = line(node.position.start.line);
+  if (display && node.position?.end?.line !== undefined) properties.dataLineEnd = line(node.position.end.line);
   return {
     type: "element",
-    tagName,
+    tagName: display ? "div" : "span",
     properties,
     position: node.position,
-    children: [node],
+    children: [{ type: "element", tagName: "span", properties: { dataPlainsongMathSlot: String(table.add(source, display)) }, children: [] }],
   };
 }
 
 function displayMathCode(node: TreeNode): TreeNode | undefined {
   if (node.type !== "element" || node.tagName !== "pre") return undefined;
-  const content = (node.children ?? []).filter(
-    (child) => child.type !== "text" || (child.value ?? "").trim() !== "",
-  );
-  if (content.length !== 1) return undefined;
-  const code = content[0];
-  if (code.type !== "element" || code.tagName !== "code") return undefined;
-  const classes = Array.isArray(code.properties?.className) ? code.properties.className : [];
-  return classes.includes("language-math") || classes.includes("math-display") ? code : undefined;
+  const content = (node.children ?? []).filter((c) => c.type !== "text" || (c.value ?? "").trim() !== "");
+  const code = content.length === 1 ? content[0] : undefined;
+  if (code?.type !== "element" || code.tagName !== "code") return undefined;
+  const cls = Array.isArray(code.properties?.className) ? code.properties.className : [];
+  return cls.includes("language-math") || cls.includes("math-display") ? code : undefined;
 }
 
 function isInlineMathCode(node: TreeNode): boolean {
-  if (node.type !== "element" || node.tagName !== "code") return false;
-  const classes = Array.isArray(node.properties?.className) ? node.properties.className : [];
-  return classes.includes("math-inline");
+  return node.type === "element" && node.tagName === "code" &&
+    Array.isArray(node.properties?.className) && node.properties.className.includes("math-inline");
 }
 
-function collectMathWrappers(tree: TreeNode): Map<number, TreeNode> {
-  const wrappers = new Map<number, TreeNode>();
-  visitNodes(tree, (node) => {
-    const index = mathIndexOf(node);
-    if (index !== undefined) wrappers.set(index, node);
-  });
-  return wrappers;
+function extractText(node: TreeNode): string {
+  return node.type === "text" ? node.value ?? "" : (node.children ?? []).map(extractText).join("");
 }
 
-function mathIndexOf(node: TreeNode): number | undefined {
-  if (node.type !== "element") return undefined;
-  const raw = node.properties?.[mathIndexAttribute];
-  if (raw === undefined) return undefined;
-  const index = Number(raw);
-  return Number.isInteger(index) ? index : undefined;
-}
+const liveMath = new WeakMap<Element, string>();
 
-function wrapperFor(
-  message: VFileMessage,
-  provenance: MathProvenance[],
-  wrappers: Map<number, TreeNode>,
-): MathWrapper | undefined {
-  const offset = messageOffset(message);
-  const entry = offset === undefined
-    ? undefined
-    : provenance.find((candidate) => candidate.offset === offset);
-  if (entry === undefined) return undefined;
-  const node = wrappers.get(entry.index);
-  return node === undefined ? undefined : { index: entry.index, node };
-}
-
-function messageOffset(message: VFileMessage): number | undefined {
-  const place = message.place as
-    | { start?: { offset?: number }; offset?: number }
-    | undefined;
-  return place?.start?.offset ?? place?.offset;
-}
-
-// Fallback for messages whose place could not be resolved: pair them, in
-// order, with `.katex-error` descendants of still-unhinted math wrappers. Each
-// message is consumed once; a wrapper gets at most one hint, attached to the
-// wrapper itself; errors left after the messages run out get a generic hint.
-function annotateOrphanErrors(
-  tree: TreeNode,
-  messages: VFileMessage[],
-  hinted: Set<number>,
-): void {
-  if (messages.length === 0) return;
-  annotateOrphanErrorsIn(tree, [...messages], hinted, undefined);
-}
-
-function annotateOrphanErrorsIn(
-  node: TreeNode,
-  remaining: VFileMessage[],
-  hinted: Set<number>,
-  enclosing: MathWrapper | undefined,
-): void {
-  const children = node.children;
-  if (!children) return;
-
-  const index = mathIndexOf(node);
-  const wrapper = index === undefined ? enclosing : { index, node };
-  if (wrapper !== undefined && hinted.has(wrapper.index)) return;
-
-  for (const child of children) {
-    if (isKatexError(child)) {
-      appendHint(wrapper?.node ?? node, mathErrorHint(takeMessage(child, remaining)));
-      if (wrapper !== undefined) {
-        hinted.add(wrapper.index);
-        return;
-      }
-      continue;
+export function hydrateMathSlots(root: ParentNode, slots?: PreviewMathSlots): void {
+  if (!slots?.html.length) return;
+  const templates = new Map<string, HTMLTemplateElement>();
+  for (const slot of Array.from(root.querySelectorAll<HTMLElement>("[data-plainsong-math-slot]"))) {
+    const wrapper = slot.parentElement;
+    const html = slots.html[Number(slot.dataset.plainsongMathSlot)];
+    if (!wrapper || html === undefined) { slot.remove(); continue; }
+    let tpl = templates.get(html);
+    if (!tpl) {
+      tpl = document.createElement("template");
+      tpl.innerHTML = html;
+      templates.set(html, tpl);
     }
-    annotateOrphanErrorsIn(child, remaining, hinted, wrapper);
+    wrapper.replaceChildren(tpl.content.cloneNode(true));
+    liveMath.set(wrapper, html);
   }
 }
 
-function takeMessage(element: TreeNode, remaining: VFileMessage[]): VFileMessage | undefined {
-  const message = matchMessage(element, remaining) ?? remaining[0];
-  if (message !== undefined) remaining.splice(remaining.indexOf(message), 1);
-  return message;
-}
+export class MathDOMPatch {
+  private readonly nextMath = new WeakMap<Element, string>();
+  private readonly changed = new Map<Element, string>();
 
-function appendHint(wrapper: TreeNode, hint: TreeNode): void {
-  wrapper.children = [...(wrapper.children ?? []), hint];
-}
-
-function isKatexError(node: TreeNode): boolean {
-  if (node.type !== "element") return false;
-  const classes = Array.isArray(node.properties?.className) ? node.properties.className : [];
-  return classes.includes("katex-error");
-}
-
-function matchMessage(element: TreeNode, messages: VFileMessage[]): VFileMessage | undefined {
-  const title = String(element.properties?.title ?? "");
-  return (
-    messages.find((message) => String(message.cause) === title) ??
-    messages.find((message) => title.includes(String(message.cause)))
-  );
-}
-
-// KaTeX appends ` at position N: <source with U+0332 underlines>` (plus a
-// trailing newline-underline for fences) to parse errors; keep only the description.
-function hintDescription(detail: string): string {
-  return detail
-    .replace(/ at position \d+:[\s\S]*$/u, "")
-    .replace(/̲/gu, "")
-    .trim();
-}
-
-function mathErrorHint(message: VFileMessage | undefined): TreeNode {
-  const cause = message?.cause;
-  const detail =
-    cause instanceof Error
-      ? cause.message.replace(/^KaTeX parse error:\s*/u, "")
-      : undefined;
-  const description = detail === undefined ? undefined : hintDescription(detail);
-  const text = description
-    ? `KaTeX: ${truncate(description, mathErrorHintLimit)}`
-    : "KaTeX could not render this formula";
-  return {
-    type: "element",
-    tagName: "span",
-    properties: { className: [mathErrorHintClass], role: "note" },
-    children: [{ type: "text", value: text }],
-  };
-}
-
-function visitNodes(node: TreeNode, visitor: (node: TreeNode) => void): void {
-  visitor(node);
-  for (const child of node.children ?? []) {
-    visitNodes(child, visitor);
+  constructor(root: ParentNode, slots?: PreviewMathSlots) {
+    if (!slots?.html.length) return;
+    for (const slot of root.querySelectorAll<HTMLElement>("[data-plainsong-math-slot]")) {
+      const wrapper = slot.parentElement;
+      const html = slots.html[Number(slot.dataset.plainsongMathSlot)];
+      if (wrapper && html !== undefined) this.nextMath.set(wrapper, html);
+      slot.remove();
+    }
   }
-}
 
-function truncate(value: string, limit: number): string {
-  if (value.length <= limit) return value;
-  return `${value.slice(0, Math.max(0, limit - 1))}…`;
+  updateChildren(live: Element, next: Element): boolean {
+    const html = this.nextMath.get(next);
+    if (html === undefined) { liveMath.delete(live); return true; }
+    if (liveMath.get(live) !== html) this.changed.set(live, html);
+    return false;
+  }
+
+  added(node: Node): void {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const html = this.nextMath.get(node as Element);
+    if (html !== undefined) this.changed.set(node as Element, html);
+  }
+
+  finish(): void {
+    if (!this.changed.size) return;
+    const templates = new Map<string, HTMLTemplateElement>();
+    for (const [el, html] of this.changed) {
+      let tpl = templates.get(html);
+      if (!tpl) {
+        tpl = document.createElement("template");
+        tpl.innerHTML = html;
+        templates.set(html, tpl);
+      }
+      el.replaceChildren(tpl.content.cloneNode(true));
+      liveMath.set(el, html);
+    }
+  }
 }

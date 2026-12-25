@@ -1,90 +1,106 @@
-import rehypeKatex from "rehype-katex";
+import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { mathFromMarkdown } from "mdast-util-math";
+import { mdxFromMarkdown } from "mdast-util-mdx";
+import { frontmatter } from "micromark-extension-frontmatter";
+import { gfm } from "micromark-extension-gfm";
+import { math } from "micromark-extension-math";
+import { mdxjs } from "micromark-extension-mdxjs";
 import rehypeSanitize from "rehype-sanitize";
 import rehypeStringify from "rehype-stringify";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
-import { unified } from "unified";
+import { type Data, type Processor, unified } from "unified";
 import type { VFile } from "vfile";
-import type { PreviewFileKind } from "./bridge";
-import { remarkClosedFrontmatter } from "./frontmatter";
+import type { PreviewFileKind, PreviewLineBreaks } from "./bridge";
 import {
-  type HeadingSlugFileData,
-  rehypeHeadingAnchors,
-} from "./heading-anchors";
-import {
-  rehypeMathBlocks,
-  rehypeMathDiagnostics,
-} from "./math";
-import { expandMath, katexRenderOptions, type PreviewMathSlots } from "./math-fragments";
-import {
-  mdxSanitizeSchema,
-  remarkMdxPlaceholders,
-  type TreeNode,
-} from "./mdx-placeholders";
-import { type PreviewLineBreaks, remarkLineBreaks } from "./line-breaks";
-import { closerForOpenNode, type SegmentCloser } from "./segment-closers";
-import {
+  expandMath,
   holeMarker,
+  type MathRenderCache,
+  type PreviewMathSlots,
+  rehypeMathBlocks,
   requireWholeDocument,
   type SegmentHoleOptions,
   splitHoles,
-  type WholeDocumentFileData,
-} from "./segment-holes";
+} from "./math";
+import { mdxSanitizeSchema, remarkMdxPlaceholders, type TreeNode } from "./mdx";
+import { tryFastMarkdownSegment } from "./fast-markdown";
+import { closerForOpenNode, type SegmentCloser } from "./segmented-render";
+
+export const headingIDPrefix = "plainsong-heading-";
+const segmentSentinel = "plainsongsegmentsentinel";
 
 const blockTags = new Set([
-  "address",
-  "article",
-  "aside",
-  "blockquote",
-  "dd",
-  "details",
-  "div",
-  "dl",
-  "dt",
-  "figcaption",
-  "figure",
-  "footer",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "header",
-  "hr",
-  "li",
-  "main",
-  "ol",
-  "p",
-  "pre",
-  "section",
-  "table",
-  "tbody",
-  "td",
-  "th",
-  "thead",
-  "tr",
-  "ul",
+  "address", "article", "aside", "blockquote", "dd", "details", "div", "dl", "dt",
+  "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+  "hr", "li", "main", "ol", "p", "pre", "section", "table", "tbody", "td", "th",
+  "thead", "tr", "ul",
 ]);
+const droppedMdxTags = new Set(["base", "embed", "iframe", "link", "meta", "object", "path", "script", "style", "svg"]);
 
-const scriptLikeTags = new Set([
-  "base",
-  "embed",
-  "iframe",
-  "link",
-  "meta",
-  "object",
-  "script",
-  "style",
-]);
+export function hasClosedFrontmatter(document: string): boolean {
+  return closedFrontmatterEnd(document) !== undefined;
+}
 
-const sourceSvgTags = new Set([
-  "path",
-  "svg",
-]);
+/** Zero-copy closed YAML frontmatter scanner matching micromark-extension-frontmatter (CRLF/CR/LF/EOF). */
+export function closedFrontmatterEnd(doc: string): number | undefined {
+  const open = /^\uFEFF?---[ \t]*(?:\r\n|\r|\n)/.exec(doc);
+  if (!open) return undefined;
+  let pos = open[0].length;
+  while (pos < doc.length) {
+    const nl = doc.indexOf("\n", pos);
+    const cr = doc.indexOf("\r", pos);
+    const end = nl === -1 ? (cr === -1 ? doc.length : cr) : cr === -1 ? nl : Math.min(nl, cr);
+    const next = end >= doc.length ? doc.length : doc.charCodeAt(end) === 0x0d && doc.charCodeAt(end + 1) === 0x0a ? end + 2 : end + 1;
+    if (/^---[ \t]*$/.test(doc.slice(pos, end))) return next;
+    pos = next;
+  }
+  return undefined;
+}
+
+export const previewLineBreaks = (value: unknown): PreviewLineBreaks => (value === "preserve" ? "preserve" : "standard");
+
+export class HeadingSlugAllocator {
+  private readonly used = new Set<string>();
+  next(base: string): string {
+    let slug = base;
+    let suffix = 0;
+    while (this.used.has(slug)) slug = `${base}-${++suffix}`;
+    this.used.add(slug);
+    return slug;
+  }
+}
+
+export const headingSlug = (text: string): string =>
+  text.toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "").replace(/[\s_-]+/gu, "-").replace(/^-+|-+$/gu, "");
+
+export function scrollPreviewAnchor(root: HTMLElement, href: string): boolean {
+  if (!href.startsWith("#")) return false;
+  let anchor: string;
+  try { anchor = decodeURIComponent(href.slice(1)); } catch { return true; }
+  if (!anchor) { window.scrollTo({ top: 0, behavior: "auto" }); return true; }
+  for (const id of [anchor, headingIDPrefix + anchor, "user-content-" + anchor]) {
+    const target = root.ownerDocument.getElementById(id);
+    if (target && root.contains(target)) { target.scrollIntoView({ block: "start", behavior: "auto" }); return true; }
+  }
+  return true;
+}
+
+export interface RenderedSegment {
+  pieces: string[];
+  hasBlocks: boolean;
+  rootNodeCount?: number;
+  headingSlugs: string[];
+  mathCount: number;
+  mathHTML: string[];
+  hasMermaid: boolean;
+  hasEsm: boolean;
+  importsBindings: boolean;
+}
+
+export class SegmentBoundaryOpen extends Error {
+  constructor(readonly closer?: SegmentCloser) { super("segment boundary inside an open construct"); }
+}
 
 export async function renderMarkdown(markdown: string, lineBreaks: PreviewLineBreaks = "standard"): Promise<string> {
   return (await renderWholeDocument("md", markdown, undefined, lineBreaks)).html;
@@ -94,320 +110,237 @@ export async function renderMdx(markdown: string, lineBreaks: PreviewLineBreaks 
   return (await renderWholeDocument("mdx", markdown, undefined, lineBreaks)).html;
 }
 
-/** A whole-document render. `requiresWhole`: the document has a construct a segmented render
- * cannot reproduce (a definition, an unplaced KaTeX message). */
 export async function renderWholeDocument(
-  fileKind: PreviewFileKind,
-  text: string,
-  slots?: PreviewMathSlots,
-  lineBreaks: PreviewLineBreaks = "standard",
+  fileKind: PreviewFileKind, text: string, slots?: PreviewMathSlots,
+  lineBreaks: PreviewLineBreaks = "standard", mathCache?: MathRenderCache,
 ): Promise<{ html: string; requiresWhole: boolean }> {
-  const processors = pipelines(lineBreaks);
-  const file = await (fileKind === "md" ? processors.markdown : processors.mdx).process(text);
-  return {
-    html: expandMath(String(file), file.data.mathHTML ?? [], slots),
-    requiresWhole: (file.data as WholeDocumentFileData).requiresWhole ?? false,
-  };
-}
-
-/** One segment's HTML with assembly holes (segmented-render.ts). */
-export interface RenderedSegment {
-  /** `splitHoles` output: text, then kind/value/text triples. */
-  pieces: string[];
-  /** remark-rehype made at least one root node, even if the MDX pipeline then dropped all of
-   * them. The whole render joins root nodes with newlines before any are dropped. */
-  hasBlocks: boolean;
-  rootNodeCount?: number;
-  /** Base slugs of the generated heading IDs, in order. */
-  headingSlugs: string[];
-  /** Math wrappers (`data-math-index` values) in the segment. */
-  mathCount: number;
-  mathHTML: string[];
-  /** MDX: the segment has ESM. Each ESM block is parsed after `var <earlier imports>`,
-   * so whether it parses depends on the imports of earlier segments. */
-  hasEsm: boolean;
-  /** MDX: the segment's ESM imports a binding. */
-  importsBindings: boolean;
-}
-
-/** Thrown when a construct in the segment is still open where the next one starts.
- * `closer` says how the construct ends, when it is one that can be found by text. */
-export class SegmentBoundaryOpen extends Error {
-  constructor(readonly closer?: SegmentCloser) {
-    super("segment boundary inside an open construct");
+  if (fileKind === "md") {
+    const fast = tryFastMarkdownSegment(text, lineBreaks, mathCache);
+    if (fast) {
+      const slugs = new HeadingSlugAllocator();
+      const ids = fast.headingSlugs.map((base) => headingIDPrefix + slugs.next(base));
+      const { pieces, mathHTML } = fast;
+      const out: string[] = [expandMath(pieces[0]!, mathHTML, slots)];
+      for (let i = 1; i < pieces.length; i += 3) {
+        const kind = pieces[i];
+        const v = Number(pieces[i + 1]);
+        out.push(kind === "H" ? (ids[v] ?? "") : String(v));
+        out.push(expandMath(pieces[i + 2]!, mathHTML, slots));
+      }
+      return { html: out.join(""), requiresWhole: false };
+    }
   }
+  const p = pipelines(lineBreaks);
+  const file = (fileKind === "md" ? p.markdown : p.mdx).processSync({ value: text, data: { mathCache } });
+  return { html: expandMath(String(file), file.data.mathHTML ?? [], slots), requiresWhole: file.data.requiresWhole ?? false };
 }
 
-/**
- * Renders `text` in segment mode. When another segment follows, pass the segment-relative
- * line it starts on: the text is parsed with a sentinel paragraph on that line, which must
- * come back as a top-level paragraph of its own, proving that nothing was left open.
- * The line is one more than the number of line feeds in `text`.
- * Throws `SegmentBoundaryOpen`, `WholeDocumentRequired`, or a parse error.
- */
 export function renderSegment(
-  fileKind: PreviewFileKind,
-  text: string,
-  nextSegmentLine?: number,
-  lineBreaks: PreviewLineBreaks = "standard",
+  fileKind: PreviewFileKind, text: string, nextSegmentLine?: number,
+  lineBreaks: PreviewLineBreaks = "standard", mathCache?: MathRenderCache,
 ): RenderedSegment {
-  const data: SegmentFileData = { nextSegmentLine };
-  const processors = pipelines(lineBreaks);
-  const processor = fileKind === "md" ? processors.markdownSegment : processors.mdxSegment;
-  const file = processor.processSync({
+  const p = pipelines(lineBreaks);
+  const file = (fileKind === "md" ? p.markdownSegment : p.mdxSegment).processSync({
     value: nextSegmentLine === undefined ? text : text + segmentSentinel,
-    data,
+    data: { nextSegmentLine, mathCache },
   });
-  const fileData = file.data as SegmentFileData & HeadingSlugFileData & { mathProvenance?: unknown[] };
-  const html = String(file);
-  const mathCount = fileData.mathProvenance?.length ?? 0;
   return {
-    pieces: splitHoles(html),
-    hasBlocks: fileData.hasBlocks ?? false,
-    rootNodeCount: fileKind === "md" && !mathCount && !fileData.hasMermaid
-      ? fileData.rootNodeCount : undefined,
-    headingSlugs: fileData.headingSlugs ?? [],
-    mathCount,
+    pieces: splitHoles(String(file)),
+    hasBlocks: file.data.hasBlocks ?? false,
+    rootNodeCount: file.data.rootNodeCount,
+    headingSlugs: file.data.headingSlugs ?? [],
+    mathCount: file.data.mathCount ?? 0,
     mathHTML: file.data.mathHTML ?? [],
-    hasEsm: fileData.hasEsm ?? false,
-    importsBindings: fileData.importsBindings ?? false,
+    hasMermaid: file.data.hasMermaid ?? false,
+    hasEsm: file.data.hasEsm ?? false,
+    importsBindings: file.data.importsBindings ?? false,
   };
-}
-
-const segmentSentinel = "plainsongsegmentsentinel";
-
-interface EsmNode {
-  data?: { estree?: { body?: Array<{ type: string; specifiers?: unknown[] }> } };
-}
-
-interface SegmentFileData extends Record<string, unknown> {
-  nextSegmentLine?: number;
-  hasBlocks?: boolean;
-  rootNodeCount?: number;
-  hasMermaid?: boolean;
-  hasEsm?: boolean;
-  importsBindings?: boolean;
 }
 
 type PipelineSet = ReturnType<typeof createPipelineSet>;
+const pipelineSets: Partial<Record<PreviewLineBreaks, PipelineSet>> = {};
+const pipelines = (lb: PreviewLineBreaks): PipelineSet => (pipelineSets[lb] ??= createPipelineSet(lb));
 
-function createPipelineSet(lineBreaks: PreviewLineBreaks) {
+function createPipelineSet(lb: PreviewLineBreaks) {
   return {
-    markdown: createMarkdownProcessor({ holes: false }, lineBreaks),
-    markdownSegment: createMarkdownProcessor({ holes: true }, lineBreaks),
-    mdx: createMdxProcessor({ holes: false }, lineBreaks),
-    mdxSegment: createMdxProcessor({ holes: true }, lineBreaks),
+    markdown: createProcessor("md", { holes: false }, lb),
+    markdownSegment: createProcessor("md", { holes: true }, lb),
+    mdx: createProcessor("mdx", { holes: false }, lb),
+    mdxSegment: createProcessor("mdx", { holes: true }, lb),
   };
 }
 
-/** The `preserve` pipelines are made the first time a render asks for them. */
-const pipelineSets: Partial<Record<PreviewLineBreaks, PipelineSet>> = {
-  standard: createPipelineSet("standard"),
-};
-
-function pipelines(lineBreaks: PreviewLineBreaks): PipelineSet {
-  return (pipelineSets[lineBreaks] ??= createPipelineSet(lineBreaks));
+function createProcessor(fileKind: PreviewFileKind, options: SegmentHoleOptions, lineBreaks: PreviewLineBreaks) {
+  const p = unified().use(remarkParse);
+  if (fileKind === "mdx") p.use(remarkMdxParseOnly);
+  p.use(remarkGfmAndMathParseOnly).use(remarkClosedFrontmatter).use(stripFrontmatter).use(remarkSegmentBoundary, options);
+  if (lineBreaks === "preserve") p.use(remarkLineBreaks);
+  if (fileKind === "mdx") p.use(remarkMdxPlaceholders);
+  p.use(remarkRehype).use(rehypeRecordHasBlocks, options);
+  if (fileKind === "mdx") p.use(rehypeDropUnsafeElements).use(rehypeSanitize, mdxSanitizeSchema);
+  return p.use(rehypeHeadingAnchors, options).use(rehypeMathBlocks, options).use(rehypeSourceLinesAndCount, options).use(rehypeStringify);
 }
 
-function createMarkdownProcessor(options: SegmentHoleOptions, lineBreaks: PreviewLineBreaks) {
-  return unified()
-    .use(remarkParse)
-    .use(remarkGfm)
-    .use(remarkClosedFrontmatter)
-    .use(stripFrontmatter)
-    .use(remarkMath)
-    .use(remarkSegmentBoundary, options)
-    .use(remarkLineBreaks, lineBreaks)
-    .use(remarkRehype)
-    .use(rehypeSegmentBlocks, options)
-    .use(rehypeHeadingAnchors, options)
-    // Wrap display math before KaTeX consumes the positioned pre/code nodes;
-    // diagnostics append after KaTeX so VFile messages exist.
-    .use(rehypeMathBlocks, options)
-    .use(rehypeKatex, katexRenderOptions)
-    .use(rehypeMathDiagnostics, options)
-    .use(rehypeSourceLines, options)
-    .use(rehypeStringify);
+function remarkMdxParseOnly(this: Processor) {
+  const data = this.data();
+  (data.micromarkExtensions ??= []).push(mdxjs());
+  (data.fromMarkdownExtensions ??= []).push(mdxFromMarkdown());
 }
 
-function createMdxProcessor(options: SegmentHoleOptions, lineBreaks: PreviewLineBreaks) {
-  return unified()
-    .use(remarkParse)
-    .use(remarkMdx)
-    .use(remarkGfm)
-    .use(remarkClosedFrontmatter)
-    .use(stripFrontmatter)
-    .use(remarkMath)
-    .use(remarkSegmentBoundary, options)
-    // Before the placeholders, so it sees only authored text.
-    .use(remarkLineBreaks, lineBreaks)
-    .use(remarkMdxPlaceholders)
-    .use(remarkRehype)
-    .use(rehypeSegmentBlocks, options)
-    .use(rehypeDropSourceSvgElements)
-    .use(rehypeDropScriptLikeElements)
-    .use(rehypeSanitize, mdxSanitizeSchema)
-    .use(rehypeHeadingAnchors, options)
-    // Sanitize user content before trusted KaTeX adds layout styles and generated SVG.
-    .use(rehypeMathBlocks, options)
-    .use(rehypeKatex, katexRenderOptions)
-    .use(rehypeMathDiagnostics, options)
-    .use(rehypeSourceLines, options)
-    .use(rehypeStringify);
+function remarkGfmAndMathParseOnly(this: Processor) {
+  const data = this.data();
+  (data.micromarkExtensions ??= []).push(gfm(), math());
+  (data.fromMarkdownExtensions ??= []).push(gfmFromMarkdown(), mathFromMarkdown());
 }
 
-/** Finds definitions, which resolve references in every other segment: segment mode refuses
- * them and whole mode records them (`requireWholeDocument`). Segment mode also checks and
- * removes the sentinel and records the segment's ESM. */
-function remarkSegmentBoundary(options: SegmentHoleOptions) {
-  return (tree: TreeNode, file: VFile) => {
-    const data = file.data as SegmentFileData;
-    if (!options.holes) {
-      // Every definition has `]:` after its label.
-      if (String(file.value).includes("]:") && hasDefinition(tree)) requireWholeDocument(file, options, "definition");
-      return;
-    }
-    const line = data.nextSegmentLine;
-    if (line !== undefined) {
-      const sentinel = tree.children?.at(-1);
-      const text = sentinel?.children?.length === 1 ? sentinel.children[0] : undefined;
-      if (
-        sentinel?.type !== "paragraph" ||
-        text?.type !== "text" ||
-        text.value !== segmentSentinel ||
-        sentinel.position?.start?.line !== line ||
-        sentinel.position.start.column !== 1
-      ) {
-        // The last top-level node holds the sentinel: it is the construct still open.
-        const open = tree.children?.at(-1);
-        throw new SegmentBoundaryOpen(
-          open && closerForOpenNode(open.type, String(file.value), open.position?.start?.offset),
-        );
-      }
-      tree.children?.pop();
-    }
-    visitTree(tree, (node) => {
-      if (isDefinition(node)) requireWholeDocument(file, options, node.type);
-      if (node.type === "mdxjsEsm") {
-        data.hasEsm = true;
-        const body = (node as EsmNode).data?.estree?.body ?? [];
-        if (body.some((statement) => statement.type === "ImportDeclaration" && (statement.specifiers?.length ?? 0) > 0)) {
-          data.importsBindings = true;
-        }
-      }
-    });
-  };
-}
+type MicromarkExt = NonNullable<Data["micromarkExtensions"]>[number];
 
-function isDefinition(node: TreeNode): boolean {
-  return node.type === "definition" || node.type === "footnoteDefinition";
-}
-
-function hasDefinition(node: TreeNode): boolean {
-  return isDefinition(node) || (node.children ?? []).some(hasDefinition);
-}
-
-/** Segment mode only: whether remark-rehype made any root node. The MDX pipeline may drop
- * them all (sanitizing, script-like and source SVG elements) after the root's nodes have
- * been joined with newlines, so assembly cannot tell from the HTML alone. */
-function rehypeSegmentBlocks(options: SegmentHoleOptions) {
-  if (!options.holes) return;
-  return (tree: TreeNode, file: VFile) => {
-    const data = file.data as SegmentFileData;
-    const children = tree.children ?? [];
-    data.hasBlocks = children.length > 0;
-    if (children.length === 0 || (children.length % 2 === 1 && children.every((node, index) => index % 2 === 0
-      ? node.type === "element" : node.type === "text" && node.value === "\n"))) {
-      data.rootNodeCount = children.length;
-    }
-  };
+export function remarkClosedFrontmatter(this: Processor) {
+  const data = this.data();
+  const ext = frontmatter(["yaml"]);
+  let closed = false;
+  const flow: NonNullable<MicromarkExt["flow"]> = {};
+  for (const [code, constructs] of Object.entries(ext.flow ?? {})) {
+    flow[code] = [constructs ?? []].flat().map((c) => ({
+      ...c,
+      tokenize(effects, ok, nok) { return closed ? c.tokenize.call(this, effects, ok, nok) : nok; },
+    }));
+  }
+  (data.micromarkExtensions ??= []).push({ ...ext, flow });
+  (data.fromMarkdownExtensions ??= []).push(frontmatterFromMarkdown(["yaml"]));
+  const parse = this.parser!;
+  this.parser = (document, file) => { closed = hasClosedFrontmatter(document); return parse(document, file); };
 }
 
 function stripFrontmatter() {
   return (tree: TreeNode) => {
-    if (!tree.children) return;
-
-    tree.children = tree.children.filter(
-      (child) => child.type !== "yaml" && child.type !== "toml",
-    );
+    if (tree.children) tree.children = tree.children.filter((c) => c.type !== "yaml" && c.type !== "toml");
   };
 }
 
-function rehypeSourceLines(options: SegmentHoleOptions) {
+function remarkLineBreaks() {
+  const re = /\r\n|\r|\n/;
+  const split = (parent: TreeNode): void => {
+    const children = parent.children;
+    if (!children) return;
+    let out: TreeNode[] | undefined;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i]!;
+      if (child.type === "text" && child.value !== undefined && re.test(child.value)) {
+        out ??= children.slice(0, i);
+        const parts = child.value.split(re);
+        for (let j = 0; j < parts.length; j += 1) {
+          if (j > 0) out.push({ type: "break" });
+          if (parts[j]) out.push({ type: "text", value: parts[j] });
+        }
+        continue;
+      }
+      const name = (child as { name?: string | null }).name;
+      if (!((child.type === "mdxJsxFlowElement" || child.type === "mdxJsxTextElement") && (name === "pre" || name === "code"))) {
+        split(child);
+      }
+      out?.push(child);
+    }
+    if (out) parent.children = out;
+  };
+  return (tree: TreeNode) => { split(tree); };
+}
+
+interface EsmNode { data?: { estree?: { body?: Array<{ type: string; specifiers?: unknown[] }> } } }
+
+function remarkSegmentBoundary(options: SegmentHoleOptions) {
   return (tree: TreeNode, file: VFile) => {
+    if (!options.holes) {
+      if (String(file.value).includes("]:") && hasDefinition(tree)) requireWholeDocument(file, options, "definition");
+      return;
+    }
+    const line = file.data.nextSegmentLine;
+    if (line !== undefined) {
+      const sentinel = tree.children?.at(-1);
+      const text = sentinel?.children?.length === 1 ? sentinel.children[0] : undefined;
+      if (sentinel?.type !== "paragraph" || text?.type !== "text" || text.value !== segmentSentinel ||
+        sentinel.position?.start?.line !== line || sentinel.position.start.column !== 1) {
+        const open = tree.children?.at(-1);
+        throw new SegmentBoundaryOpen(open && closerForOpenNode(open.type, String(file.value), open.position?.start?.offset));
+      }
+      tree.children?.pop();
+    }
     visitTree(tree, (node) => {
-      if (node.type !== "element" || !node.tagName) return;
-      const classes = node.properties?.className;
-      if (options.holes && node.tagName === "code" && Array.isArray(classes) && classes.includes("language-mermaid")) {
-        (file.data as SegmentFileData).hasMermaid = true;
-      }
-
-      const line = node.position?.start?.line;
-      if (line && blockTags.has(node.tagName)) {
-        node.properties = node.properties ?? {};
-        node.properties.dataLine = options.holes ? holeMarker("L", line) : String(line);
-      }
-
-      // Only rehypeMathBlocks writes this attribute (sanitizing drops a user's).
-      const mathIndex = node.properties?.dataMathIndex;
-      if (options.holes && typeof mathIndex === "string") {
-        node.properties!.dataMathIndex = holeMarker("M", Number(mathIndex));
-      }
-
-      // Only the checkbox of a task list item writes back; an `<input>` authored in MDX
-      // is not a task marker in the source.
-      const checkbox = taskListCheckbox(node);
-      if (checkbox?.properties) {
-        delete checkbox.properties.disabled;
-        checkbox.properties.dataTaskCheckbox = "true";
+      if (node.type === "definition" || node.type === "footnoteDefinition") requireWholeDocument(file, options, node.type);
+      if (node.type === "mdxjsEsm") {
+        file.data.hasEsm = true;
+        const body = (node as EsmNode).data?.estree?.body ?? [];
+        if (body.some((s) => s.type === "ImportDeclaration" && (s.specifiers?.length ?? 0) > 0)) file.data.importsBindings = true;
       }
     });
   };
 }
 
-/** The checkbox remark-gfm put first in a task list item (inside its paragraph when loose). */
+const hasDefinition = (n: TreeNode): boolean =>
+  n.type === "definition" || n.type === "footnoteDefinition" || (n.children ?? []).some(hasDefinition);
+
+function rehypeRecordHasBlocks(options: SegmentHoleOptions) {
+  if (!options.holes) return;
+  return (tree: TreeNode, file: VFile) => { file.data.hasBlocks = (tree.children?.length ?? 0) > 0; };
+}
+
+function rehypeDropUnsafeElements() {
+  const prune = (n: TreeNode): void => {
+    if (!n.children) return;
+    n.children = n.children.filter((c) => c.type !== "element" || !c.tagName || !droppedMdxTags.has(c.tagName.toLowerCase()));
+    for (const c of n.children) prune(c);
+  };
+  return (tree: TreeNode) => { prune(tree); };
+}
+
+function rehypeHeadingAnchors(options?: SegmentHoleOptions) {
+  return (tree: TreeNode, file: VFile) => {
+    const slugs = new HeadingSlugAllocator();
+    const segmentSlugs: string[] = [];
+    visitTree(tree, (node) => {
+      if (node.type === "element" && /^h[1-6]$/u.test(node.tagName ?? "") && !node.properties?.id) {
+        const base = headingSlug(textContent(node)) || "section";
+        node.properties ??= {};
+        if (options?.holes) { node.properties.id = holeMarker("H", segmentSlugs.length); segmentSlugs.push(base); }
+        else node.properties.id = headingIDPrefix + slugs.next(base);
+      }
+    });
+    if (options?.holes) file.data.headingSlugs = segmentSlugs;
+  };
+}
+
+function rehypeSourceLinesAndCount(options: SegmentHoleOptions) {
+  return (tree: TreeNode, file: VFile) => {
+    if (options.holes) {
+      const ch = tree.children ?? [];
+      if (ch.length === 0 || (ch.every((n) => n.type === "element" || (n.type === "text" && n.value === "\n")) &&
+        ch[0]?.type === "element" && ch[ch.length - 1]?.type === "element")) {
+        file.data.rootNodeCount = ch.length;
+      }
+    }
+    visitTree(tree, (node) => {
+      if (node.type !== "element" || !node.tagName) return;
+      const cls = node.properties?.className;
+      if (options.holes && node.tagName === "code" && Array.isArray(cls) &&
+        (cls.includes("language-mermaid") || cls.includes("lang-mermaid"))) {
+        file.data.hasMermaid = true;
+      }
+      const line = node.position?.start?.line;
+      if (line && blockTags.has(node.tagName) && node.properties?.dataLine === undefined) {
+        (node.properties ??= {}).dataLine = options.holes ? holeMarker("L", line) : String(line);
+      }
+      const cb = taskListCheckbox(node);
+      if (cb?.properties) { delete cb.properties.disabled; cb.properties.dataTaskCheckbox = "true"; }
+    });
+  };
+}
+
 function taskListCheckbox(node: TreeNode): TreeNode | undefined {
-  const classes = node.properties?.className;
-  if (node.tagName !== "li" || !Array.isArray(classes) || !classes.includes("task-list-item")) {
-    return undefined;
-  }
-  const isCheckbox = (child: TreeNode | undefined) =>
-    child?.tagName === "input" && child.properties?.type === "checkbox";
-  const first = node.children?.find((child) => child.type === "element");
-  if (isCheckbox(first)) return first;
-  const nested = first?.tagName === "p" ? first.children?.[0] : undefined;
-  return isCheckbox(nested) ? nested : undefined;
+  if (node.tagName !== "li" || !Array.isArray(node.properties?.className) || !node.properties.className.includes("task-list-item")) return undefined;
+  const isBox = (c: TreeNode | undefined) => c?.tagName === "input" && c.properties?.type === "checkbox";
+  const first = node.children?.find((c) => c.type === "element");
+  return isBox(first) ? first : isBox(first?.tagName === "p" ? first.children?.[0] : undefined) ? first!.children![0] : undefined;
 }
 
-function rehypeDropScriptLikeElements() {
-  return (tree: TreeNode) => {
-    dropChildrenByTagName(tree, scriptLikeTags);
-  };
-}
-
-function rehypeDropSourceSvgElements() {
-  return (tree: TreeNode) => {
-    dropChildrenByTagName(tree, sourceSvgTags);
-  };
-}
-
-function dropChildrenByTagName(node: TreeNode, tagNames: Set<string>): void {
-  if (!node.children) return;
-
-  node.children = node.children.filter((child) => {
-    if (child.type !== "element" || !child.tagName) return true;
-    return !tagNames.has(child.tagName.toLowerCase());
-  });
-
-  for (const child of node.children) {
-    dropChildrenByTagName(child, tagNames);
-  }
-}
-
-function visitTree(node: TreeNode, visitor: (node: TreeNode) => void): void {
-  visitor(node);
-
-  for (const child of node.children ?? []) {
-    visitTree(child, visitor);
-  }
-}
+const textContent = (n: TreeNode): string => (n.type === "text" ? n.value ?? "" : (n.children ?? []).map(textContent).join(""));
+function visitTree(n: TreeNode, fn: (n: TreeNode) => void): void { fn(n); for (const c of n.children ?? []) visitTree(c, fn); }

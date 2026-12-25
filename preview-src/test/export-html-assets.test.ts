@@ -1,26 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { ExportResourceOutcome } from "../src/bridge";
 import {
-  EXPORT_IMAGE_SIZE_LIMIT_REASON,
-  collectFontResources,
-  embedFontSources,
-  utf8ByteLength,
-} from "../src/export-html-assets";
-import {
-  EXPORT_CSP,
-  MAXIMUM_EXPORT_HTML_UTF8_BYTES,
-  buildStaticExportHTML,
-  handleExportHTML,
-  resetExportHTMLSession,
-  sanitizeStaticClone,
-} from "../src/export-html";
-import {
   applySerializedImageBudget,
+  buildStaticExportHTML,
+  collectFontResources,
   collectImageResources,
   decodeImageCandidates,
   detachExportImages,
-} from "../src/export-html-images";
-import { resolveResourceOutcomes } from "../src/export-html-outcomes";
+  embedFontSources,
+  EXPORT_CSP,
+  EXPORT_IMAGE_SIZE_LIMIT_REASON,
+  handleExportHTML,
+  MAXIMUM_EXPORT_HTML_UTF8_BYTES,
+  resetExportHTMLSession,
+  resolveResourceOutcomes,
+  sanitizeStaticClone,
+  utf8ByteLength,
+} from "../src/export-html";
 
 function detachedSlots(root: HTMLElement, outcomes: ExportResourceOutcome[]) {
   const images = Array.from(root.querySelectorAll("img"));

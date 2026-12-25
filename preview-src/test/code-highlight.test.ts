@@ -36,18 +36,18 @@ describe("code fence highlighting", () => {
     await render(1, fence("function greet(name) {\n  return `Hello, ${name}`;\n}"));
     const [code] = codes();
     expect(highlightElement).toHaveBeenCalledWith(code);
-    expect(code.className).toMatch(/\blanguage-\w+/);
-    expect(code.querySelector("[class^=hljs-]")).not.toBeNull();
+    expect(code!.className).toMatch(/\blanguage-\w+/);
+    expect(code!.querySelector("[class^=hljs-]")).not.toBeNull();
   });
 
   it("auto-detects at the threshold and renders plain text one char past it", async () => {
     await render(1, fence("W".repeat(maxLength - 1)) + "\n\n" + fence("W".repeat(maxLength)));
     const [atLimit, pastLimit] = codes();
-    expect(atLimit.textContent).toHaveLength(maxLength);
-    expect(pastLimit.textContent).toHaveLength(maxLength + 1);
+    expect(atLimit!.textContent).toHaveLength(maxLength);
+    expect(pastLimit!.textContent).toHaveLength(maxLength + 1);
     expect(highlightElement.mock.calls.map(([element]) => element)).toEqual([atLimit]);
-    expect(pastLimit.className).toBe("hljs");
-    expect(pastLimit.dataset.highlighted).toBe("yes");
+    expect(pastLimit!.className).toBe("hljs");
+    expect(pastLimit!.dataset.highlighted).toBe("yes");
   });
 
   it("skips auto-detection for a large bare fence and keeps that DOM across renders", { timeout: 10_000 }, async () => {
@@ -58,9 +58,9 @@ describe("code fence highlighting", () => {
     expect(performance.now() - start).toBeLessThan(5_000);
     const [code] = codes();
     expect(highlightElement).not.toHaveBeenCalled();
-    expect(code.textContent).toBe(body + "\n");
-    expect(code.children).toHaveLength(0);
-    expect(code.className).toBe("hljs");
+    expect(code!.textContent).toBe(body + "\n");
+    expect(code!.children).toHaveLength(0);
+    expect(code!.className).toBe("hljs");
 
     await render(2, fence(body) + "\n\nEdit");
     expect(codes()[0]).toBe(code);
@@ -70,25 +70,25 @@ describe("code fence highlighting", () => {
   it("still highlights a large fence with an explicit language", async () => {
     await render(1, fence("let answer = 42;\n".repeat(400), "swift"));
     const [code] = codes();
-    expect(code.textContent!.length).toBeGreaterThan(maxLength);
+    expect(code!.textContent!.length).toBeGreaterThan(maxLength);
     expect(highlightElement).toHaveBeenCalledWith(code);
-    expect(code.querySelector(".hljs-keyword")).not.toBeNull();
+    expect(code!.querySelector(".hljs-keyword")).not.toBeNull();
   });
 
   it("keeps an auto-detected bare fence across renders", async () => {
     const body = "function greet(name) {\n  return `Hello, ${name}`;\n}";
     await render(1, fence(body));
     const [code] = codes();
-    const token = code.querySelector("[class^=hljs-]");
-    expect(code.className).toMatch(/\blanguage-\w+/);
+    const token = code!.querySelector("[class^=hljs-]");
+    expect(code!.className).toMatch(/\blanguage-\w+/);
 
     await render(2, fence(body) + "\n\nEdit");
-    expect(codes()[0].querySelector("[class^=hljs-]")).toBe(token);
+    expect(codes()[0]!.querySelector("[class^=hljs-]")).toBe(token);
     expect(highlightElement).toHaveBeenCalledTimes(1);
 
     // An explicit language added to the same text still re-renders the block.
     await render(3, fence(body, "swift"));
-    expect(codes()[0].classList.contains("language-swift")).toBe(true);
+    expect(codes()[0]!.classList.contains("language-swift")).toBe(true);
     expect(highlightElement).toHaveBeenCalledTimes(2);
   });
 
