@@ -1,0 +1,284 @@
+import Foundation
+import MarkdownCore
+import SwiftTreeSitter
+
+extension MarkdownSyntaxParser {
+    struct AnalysisOutput {
+        var tokens: [MarkdownSyntaxToken] = []
+        var candidates: [WYSIWYGFoldCandidate] = []
+        var imageRegions: [MarkdownInlineImageRegion] = []
+        var tableRegions: [WYSIWYGTableRegion] = []
+    }
+
+    struct PassContext {
+        let nsFragment: NSString
+        let base: Int
+        let isMDX: Bool
+        let parsesInline: Bool
+        let collectTokens: Bool
+        let collectFolds: Bool
+        let frontmatterRangeAtEOF: NSRange?
+        let tableParseRange: WYSIWYGTableParseRange?
+    }
+
+    struct PassAccumulator {
+        var tokens: [MarkdownSyntaxToken] = []
+        var candidates: [WYSIWYGFoldCandidate] = []
+        var seenCandidates: Set<WYSIWYGFoldCandidate> = []
+        var imageRegions: [MarkdownInlineImageRegion] = []
+        var tableRegions: [WYSIWYGTableRegion] = []
+        var mdxHTMLBlocks: [NSRange] = []
+        var mdxInlineHTMLs: [NSRange] = []
+    }
+
+    func analyze(
+        fragment: MarkdownParseFragment,
+        fileKind: FileKind,
+        parsesInlineMarkup: Bool,
+        collectTokens: Bool,
+        collectFolds: Bool,
+        tableParseRange: WYSIWYGTableParseRange?
+    ) -> AnalysisOutput {
+        guard !fragment.text.isEmpty, let tree = parseBlockTree(fragment.text), let root = tree.rootNode else {
+            return AnalysisOutput()
+        }
+        let nsFragment = fragment.text as NSString
+        let ctx = PassContext(
+            nsFragment: nsFragment, base: fragment.base, isMDX: fileKind == .mdx,
+            parsesInline: parsesInlineMarkup, collectTokens: collectTokens, collectFolds: collectFolds,
+            frontmatterRangeAtEOF: fragment.frontmatterRangeAtEOF, tableParseRange: tableParseRange
+        )
+        var acc = PassAccumulator()
+        visitBlock(root, ctx: ctx, isNested: false, skipFolds: false, acc: &acc)
+        if collectTokens, ctx.isMDX {
+            appendMDXTokens(
+                in: nsFragment, htmlBlocks: acc.mdxHTMLBlocks, inlineHTMLs: acc.mdxInlineHTMLs,
+                canParseTSX: parsesInlineMarkup, to: &acc.tokens
+            )
+        }
+        return AnalysisOutput(
+            tokens: collectTokens ? fragment.documentTokens(acc.tokens) : [],
+            candidates: acc.candidates,
+            imageRegions: acc.imageRegions,
+            tableRegions: acc.tableRegions
+        )
+    }
+
+    private func visitBlock(
+        _ node: Node, ctx: PassContext, isNested: Bool, skipFolds: Bool, acc: inout PassAccumulator
+    ) {
+        let type = node.nodeType ?? ""
+        switch type {
+        case "minus_metadata", "plus_metadata":
+            if ctx.collectTokens {
+                let range = ctx.frontmatterRangeAtEOF ?? nsRange(for: node)
+                acc.tokens.append(MarkdownSyntaxToken(kind: .frontmatter, range: range))
+                appendYAMLTokens(from: node, nsFragment: ctx.nsFragment, to: &acc.tokens)
+            }
+            return
+        case "fenced_code_block", "indented_code_block":
+            if ctx.collectTokens {
+                acc.tokens.append(MarkdownSyntaxToken(kind: .codeBlock, range: nsRange(for: node)))
+                for idx in 0 ..< node.childCount {
+                    guard let child = node.child(at: idx) else { continue }
+                    if child.nodeType == "fenced_code_block_delimiter" {
+                        acc.tokens.append(MarkdownSyntaxToken(kind: .codeFenceMarker, range: nsRange(for: child)))
+                    } else if child.nodeType == "info_string" {
+                        acc.tokens.append(MarkdownSyntaxToken(kind: .codeFenceInfo, range: nsRange(for: child)))
+                    }
+                }
+            }
+            return
+        case "html_block":
+            if ctx.collectTokens, ctx.isMDX, ctx.parsesInline { acc.mdxHTMLBlocks.append(nsRange(for: node)) }
+            return
+        case "pipe_table":
+            if ctx.collectTokens { appendTableTokens(from: node, to: &acc.tokens) }
+            if let tpr = ctx.tableParseRange {
+                acc.tableRegions.append(tableRegion(from: node, fragment: ctx.nsFragment, parseRange: tpr, base: ctx.base, isNested: isNested))
+            }
+            if ctx.collectFolds {
+                for idx in 0 ..< node.childCount {
+                    if let child = node.child(at: idx) {
+                        visitTableFolds(child, ctx: ctx, skipFolds: skipFolds, acc: &acc)
+                    }
+                }
+            }
+            return
+        case "atx_heading", "setext_heading":
+            if ctx.collectTokens { appendHeadingTokens(from: node, to: &acc.tokens) }
+            if ctx.collectFolds, !skipFolds,
+               let cand = headingCandidate(from: node, storage: ctx.nsFragment, baseLocation: ctx.base),
+               acc.seenCandidates.insert(cand).inserted
+            { acc.candidates.append(cand) }
+        case "list_marker_plus", "list_marker_minus", "list_marker_star", "list_marker_dot",
+             "list_marker_parenthesis", "task_list_marker_checked", "task_list_marker_unchecked":
+            if ctx.collectTokens { acc.tokens.append(MarkdownSyntaxToken(kind: .listMarker, range: nsRange(for: node))) }
+        case "block_quote_marker":
+            if ctx.collectTokens { acc.tokens.append(MarkdownSyntaxToken(kind: .quoteMarker, range: nsRange(for: node))) }
+        case "inline":
+            visitInlineNode(node, ctx: ctx, skipFolds: skipFolds, acc: &acc)
+            return
+        default: break
+        }
+        let nextSkipFolds = skipFolds || (type == "paragraph" && ctx.isMDX && isMDXESMBlock(node, storage: ctx.nsFragment))
+        let childNested = isNested || !(type == "document" || type == "section")
+        for idx in 0 ..< node.childCount {
+            if let child = node.child(at: idx) {
+                visitBlock(child, ctx: ctx, isNested: childNested, skipFolds: nextSkipFolds, acc: &acc)
+            }
+        }
+    }
+
+    private func visitTableFolds(_ node: Node, ctx: PassContext, skipFolds: Bool, acc: inout PassAccumulator) {
+        if node.nodeType == "inline" {
+            visitInlineNode(node, ctx: ctx, skipFolds: skipFolds, tokensDisabled: true, acc: &acc)
+            return
+        }
+        for idx in 0 ..< node.childCount {
+            if let child = node.child(at: idx) { visitTableFolds(child, ctx: ctx, skipFolds: skipFolds, acc: &acc) }
+        }
+    }
+
+    /// Single `inlineParser.parse` call per inline node extracts source tokens, MDX inline HTML,
+    /// WYSIWYG fold candidates, and inline image regions together.
+    private func visitInlineNode(
+        _ node: Node, ctx: PassContext, skipFolds: Bool, tokensDisabled: Bool = false, acc: inout PassAccumulator
+    ) {
+        let wantTokens = ctx.collectTokens && ctx.parsesInline && !tokensDisabled
+        let wantFolds = ctx.collectFolds && !skipFolds
+        guard wantTokens || wantFolds else { return }
+        let localRange = nsRange(for: node)
+        guard localRange.length > 0, NSMaxRange(localRange) <= ctx.nsFragment.length else { return }
+        let inlineSource = ctx.nsFragment.substring(with: localRange)
+        guard let tree = inlineParser.parse(inlineSource), let root = tree.rootNode else { return }
+        let inlineNS = inlineSource as NSString
+        visitInlineAST(
+            root, inlineSource: inlineSource, inlineNS: inlineNS,
+            localBase: localRange.location, docBase: ctx.base + localRange.location,
+            wantTokens: wantTokens, wantMDXHTML: wantTokens && ctx.isMDX, wantFolds: wantFolds, acc: &acc
+        )
+    }
+
+    private func visitInlineAST(
+        _ node: Node, inlineSource: String, inlineNS: NSString,
+        localBase: Int, docBase: Int,
+        wantTokens: Bool, wantMDXHTML: Bool, wantFolds: Bool, acc: inout PassAccumulator
+    ) {
+        let type = node.nodeType
+        if wantTokens {
+            let kind: MarkdownSyntaxToken.Kind? = switch type {
+            case "code_span": .inlineCode
+            case "strong_emphasis": .strong
+            case "emphasis": .emphasis
+            case "link_text", "image_description", "link_label": .linkText
+            case "link_destination", "uri_autolink", "email_autolink": .linkDestination
+            default: nil
+            }
+            if let kind { acc.tokens.append(MarkdownSyntaxToken(kind: kind, range: nsRange(for: node, offset: localBase))) }
+        }
+        if wantMDXHTML, type == "html_inline" || type == "html_tag" {
+            acc.mdxInlineHTMLs.append(nsRange(for: node, offset: localBase))
+        }
+        if wantFolds {
+            if let cand = inlineCandidate(from: node, inlineNS: inlineNS, baseLocation: docBase),
+               acc.seenCandidates.insert(cand).inserted
+            { acc.candidates.append(cand) }
+            if let img = inlineImageRegion(from: node, inlineSource: inlineSource, baseLocation: docBase) {
+                acc.imageRegions.append(img)
+            }
+        }
+        let childMDX = wantMDXHTML && !(type == "html_inline" || type == "html_tag")
+        for idx in 0 ..< node.childCount {
+            if let child = node.child(at: idx) {
+                visitInlineAST(
+                    child, inlineSource: inlineSource, inlineNS: inlineNS,
+                    localBase: localBase, docBase: docBase,
+                    wantTokens: wantTokens, wantMDXHTML: childMDX, wantFolds: wantFolds, acc: &acc
+                )
+            }
+        }
+    }
+
+    private func appendHeadingTokens(from node: Node, to tokens: inout [MarkdownSyntaxToken]) {
+        let level = headingLevel(from: node)
+        for idx in 0 ..< node.childCount {
+            guard let child = node.child(at: idx), let t = child.nodeType else { continue }
+            if (t.hasPrefix("atx_h") && t.hasSuffix("_marker")) || t.hasPrefix("setext_h") {
+                tokens.append(MarkdownSyntaxToken(kind: .headingMarker, range: nsRange(for: child)))
+            }
+        }
+        if let content = node.child(byFieldName: "heading_content") {
+            tokens.append(MarkdownSyntaxToken(kind: .headingText(level: level), range: nsRange(for: content)))
+        }
+    }
+
+    private func appendYAMLTokens(from node: Node, nsFragment: NSString, to tokens: inout [MarkdownSyntaxToken]) {
+        let metaRange = nsRange(for: node)
+        guard node.nodeType == "minus_metadata", NSMaxRange(metaRange) <= nsFragment.length else { return }
+        let metaText = nsFragment.substring(with: metaRange)
+        guard let yamlRange = frontmatterBody(in: metaText),
+              let yamlParser = yamlParserForHighlighting(),
+              let tree = yamlParser.parse((metaText as NSString).substring(with: yamlRange)),
+              let root = tree.rootNode else { return }
+        collectYAMLKeys(from: root, baseLocation: metaRange.location + yamlRange.location, to: &tokens)
+    }
+
+    private func collectYAMLKeys(from node: Node, baseLocation: Int, to tokens: inout [MarkdownSyntaxToken]) {
+        if node.nodeType == "block_mapping_pair", let keyNode = node.child(byFieldName: "key") {
+            tokens.append(MarkdownSyntaxToken(kind: .frontmatterKey, range: nsRange(for: keyNode, offset: baseLocation)))
+        }
+        for idx in 0 ..< node.childCount {
+            if let child = node.child(at: idx) { collectYAMLKeys(from: child, baseLocation: baseLocation, to: &tokens) }
+        }
+    }
+
+    private func appendTableTokens(from node: Node, to tokens: inout [MarkdownSyntaxToken]) {
+        for idx in 0 ..< node.childCount {
+            guard let child = node.child(at: idx) else { continue }
+            switch child.nodeType {
+            case "pipe_table_header":
+                tokens.append(MarkdownSyntaxToken(kind: .tableHeader, range: nsRange(for: child)))
+                appendTablePipeTokens(from: child, to: &tokens)
+            case "pipe_table_delimiter_row":
+                tokens.append(MarkdownSyntaxToken(kind: .tableDelimiter, range: nsRange(for: child)))
+            case "pipe_table_row":
+                appendTablePipeTokens(from: child, to: &tokens)
+            default: continue
+            }
+        }
+    }
+
+    private func appendTablePipeTokens(from row: Node, to tokens: inout [MarkdownSyntaxToken]) {
+        for idx in 0 ..< row.childCount {
+            if let child = row.child(at: idx), child.nodeType == "|" {
+                tokens.append(MarkdownSyntaxToken(kind: .tablePipe, range: nsRange(for: child)))
+            }
+        }
+    }
+
+    func headingLevel(from node: Node) -> Int {
+        for idx in 0 ..< node.childCount {
+            guard let t = node.child(at: idx)?.nodeType else { continue }
+            if t.hasPrefix("atx_h"), let level = t.dropFirst(5).first?.wholeNumberValue { return min(max(level, 1), 6) }
+            if t == "setext_h1_underline" { return 1 }
+            if t == "setext_h2_underline" { return 2 }
+        }
+        return 1
+    }
+
+    func frontmatterBody(in metadataText: String) -> NSRange? {
+        let text = metadataText as NSString
+        let start = NSMaxRange(text.markdownLineRange(containing: 0))
+        var end = text.markdownLineRange(containing: text.length - 1).location
+        guard end > start else { return nil }
+        if text.character(at: end - 1) == 10 { end -= 1 }
+        if end > start, text.character(at: end - 1) == 13 { end -= 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    func nsRange(for node: Node, offset: Int = 0) -> NSRange {
+        let bytes = node.byteRange
+        return NSRange(location: Int(bytes.lowerBound / 2) + offset, length: Int((bytes.upperBound - bytes.lowerBound) / 2))
+    }
+}
