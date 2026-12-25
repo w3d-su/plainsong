@@ -209,6 +209,16 @@ extension WorkspaceAnchoredFileSystem {
         return entry
     }
 
+    private struct TargetInspectionContext {
+        let location: WorkspaceFileSystemLocation
+        let chain: DirectoryDescriptorChain
+        let parent: Int32
+        let leaf: String
+        let canonicalParentURL: URL
+        let isCaseSensitive: Bool
+        let hooks: Hooks
+    }
+
     /// Inspects the writer's exact target namespace in O(1) without directory listing, supporting
     /// `O_SEARCH` single-file Powerbox grants and avoiding locale-sensitive comparisons.
     static func inspectFileTarget(
@@ -217,61 +227,85 @@ extension WorkspaceAnchoredFileSystem {
     ) throws -> WorkspaceNoFollowFileTargetInspection {
         try withAnchoredParent(at: location, hooks: hooks) { chain, parent, leaf in
             try checkCancellation()
-            let canonicalParentURL = try WorkspaceFileSystemRootAuthority.descriptorURL(parent, isDirectory: true)
-            let isCaseSensitive = try directoryIsCaseSensitive(parent)
+            let context = try TargetInspectionContext(
+                location: location,
+                chain: chain,
+                parent: parent,
+                leaf: leaf,
+                canonicalParentURL: WorkspaceFileSystemRootAuthority.descriptorURL(parent, isDirectory: true),
+                isCaseSensitive: directoryIsCaseSensitive(parent),
+                hooks: hooks
+            )
             let entry: DirectoryEntryIdentity
             do {
                 entry = try directoryEntryIdentity(parentDescriptor: parent, component: leaf)
             } catch WorkspaceAnchoredFileSystemError.missing {
-                try chain.validateNamespace()
-                hooks.emit(.namespaceValidated)
-                try validateMissingName(parentDescriptor: parent, leaf: leaf)
-                hooks.emit(.postflight)
-                try checkCancellation()
-                try validateMissingName(parentDescriptor: parent, leaf: leaf)
-                try chain.validateNamespace()
-                let finalParentURL = try revalidatedParentURL(parent, expected: canonicalParentURL)
-                let relPath = try location.rootAuthority.relativePath(
-                    forCanonicalDescriptorParentURL: finalParentURL, leaf: leaf
-                )
-                return try WorkspaceNoFollowFileTargetInspection(
-                    state: .missing,
-                    canonicalLocation: location.rootAuthority.location(relativePath: relPath),
-                    parentIsCaseSensitive: isCaseSensitive
-                )
+                return try inspectMissingFileTarget(context)
             }
-            guard entry.isRegularFile else {
-                throw entry.fileType == S_IFLNK
-                    ? WorkspaceAnchoredFileSystemError.symbolicLink
-                    : WorkspaceAnchoredFileSystemError.notRegularFile
-            }
-            let canonicalLeaf = try canonicalLeafName(parentDescriptor: parent, requestedLeaf: leaf, expected: entry)
-            hooks.emit(.fileOpened)
-            try chain.validateNamespace()
-            hooks.emit(.namespaceValidated)
-            try validateNameStillReferencesEntry(parentDescriptor: parent, leaf: leaf, entry: entry)
-            try validateNameStillReferencesEntry(parentDescriptor: parent, leaf: canonicalLeaf, entry: entry)
-            hooks.emit(.postflight)
-            try checkCancellation()
-            let finalEntry = try existingDirectoryEntry(parentDescriptor: parent, leaf: leaf)
-            guard finalEntry == entry else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
-            let finalLeaf = try canonicalLeafName(parentDescriptor: parent, requestedLeaf: leaf, expected: finalEntry)
-            guard finalLeaf.utf8.elementsEqual(canonicalLeaf.utf8) else {
-                throw WorkspaceAnchoredFileSystemError.namespaceChanged
-            }
-            try chain.validateNamespace()
-            try validateNameStillReferencesEntry(parentDescriptor: parent, leaf: leaf, entry: finalEntry)
-            try validateNameStillReferencesEntry(parentDescriptor: parent, leaf: finalLeaf, entry: finalEntry)
-            let finalParentURL = try revalidatedParentURL(parent, expected: canonicalParentURL)
-            let relPath = try location.rootAuthority.relativePath(
-                forCanonicalDescriptorParentURL: finalParentURL, leaf: finalLeaf
-            )
-            return try WorkspaceNoFollowFileTargetInspection(
-                state: .regular(finalEntry.identity),
-                canonicalLocation: location.rootAuthority.location(relativePath: relPath),
-                parentIsCaseSensitive: isCaseSensitive
-            )
+            return try inspectExistingFileTarget(context, entry: entry)
         }
+    }
+
+    private static func inspectMissingFileTarget(
+        _ context: TargetInspectionContext
+    ) throws -> WorkspaceNoFollowFileTargetInspection {
+        try context.chain.validateNamespace()
+        context.hooks.emit(.namespaceValidated)
+        try validateMissingName(parentDescriptor: context.parent, leaf: context.leaf)
+        context.hooks.emit(.postflight)
+        try checkCancellation()
+        try validateMissingName(parentDescriptor: context.parent, leaf: context.leaf)
+        try context.chain.validateNamespace()
+        let finalParentURL = try revalidatedParentURL(context.parent, expected: context.canonicalParentURL)
+        let relPath = try context.location.rootAuthority.relativePath(
+            forCanonicalDescriptorParentURL: finalParentURL, leaf: context.leaf
+        )
+        return try WorkspaceNoFollowFileTargetInspection(
+            state: .missing,
+            canonicalLocation: context.location.rootAuthority.location(relativePath: relPath),
+            parentIsCaseSensitive: context.isCaseSensitive
+        )
+    }
+
+    private static func inspectExistingFileTarget(
+        _ context: TargetInspectionContext,
+        entry: DirectoryEntryIdentity
+    ) throws -> WorkspaceNoFollowFileTargetInspection {
+        guard entry.isRegularFile else {
+            throw entry.fileType == S_IFLNK
+                ? WorkspaceAnchoredFileSystemError.symbolicLink
+                : WorkspaceAnchoredFileSystemError.notRegularFile
+        }
+        let canonicalLeaf = try canonicalLeafName(
+            parentDescriptor: context.parent, requestedLeaf: context.leaf, expected: entry
+        )
+        context.hooks.emit(.fileOpened)
+        try context.chain.validateNamespace()
+        context.hooks.emit(.namespaceValidated)
+        try validateNameStillReferencesEntry(parentDescriptor: context.parent, leaf: context.leaf, entry: entry)
+        try validateNameStillReferencesEntry(parentDescriptor: context.parent, leaf: canonicalLeaf, entry: entry)
+        context.hooks.emit(.postflight)
+        try checkCancellation()
+        let finalEntry = try existingDirectoryEntry(parentDescriptor: context.parent, leaf: context.leaf)
+        guard finalEntry == entry else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
+        let finalLeaf = try canonicalLeafName(
+            parentDescriptor: context.parent, requestedLeaf: context.leaf, expected: finalEntry
+        )
+        guard finalLeaf.utf8.elementsEqual(canonicalLeaf.utf8) else {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+        }
+        try context.chain.validateNamespace()
+        try validateNameStillReferencesEntry(parentDescriptor: context.parent, leaf: context.leaf, entry: finalEntry)
+        try validateNameStillReferencesEntry(parentDescriptor: context.parent, leaf: finalLeaf, entry: finalEntry)
+        let finalParentURL = try revalidatedParentURL(context.parent, expected: context.canonicalParentURL)
+        let relPath = try context.location.rootAuthority.relativePath(
+            forCanonicalDescriptorParentURL: finalParentURL, leaf: finalLeaf
+        )
+        return try WorkspaceNoFollowFileTargetInspection(
+            state: .regular(finalEntry.identity),
+            canonicalLocation: context.location.rootAuthority.location(relativePath: relPath),
+            parentIsCaseSensitive: context.isCaseSensitive
+        )
     }
 
     private static func revalidatedParentURL(_ parent: Int32, expected: URL) throws -> URL {

@@ -208,7 +208,12 @@ enum WorkspaceDirectoryCloneSourceSupport {
             0
         ) }
         guard readCount == count else { throw WorkspaceAnchoredFileSystemError.unreadable }
-        let names = buffer.map { UInt8(bitPattern: $0) }.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+        let names = try buffer.map { UInt8(bitPattern: $0) }.split(separator: 0).map { slice -> String in
+            guard let name = String(bytes: slice, encoding: .utf8) else {
+                throw WorkspaceAnchoredFileSystemError.unreadable
+            }
+            return name
+        }
         guard names.allSatisfy(allowedXattrs.contains) else { throw WorkspaceAnchoredFileSystemError.unreadable }
 
         var attributes: [String: WorkspaceDirectoryExtendedAttributeValue] = [:]

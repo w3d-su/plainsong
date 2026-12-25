@@ -231,6 +231,11 @@ private extension WorkspaceImageThumbnailProvider {
         }
     }
 
+    private enum ResolvedSource {
+        case resolved(fileURL: URL, workspaceRelativePath: String)
+        case early(WorkspaceImageThumbnailOutcome)
+    }
+
     nonisolated static func resolveAndPreflight(
         rootURL: URL,
         documentDirectoryRelativePath: String,
@@ -238,22 +243,15 @@ private extension WorkspaceImageThumbnailProvider {
         maxPixelSize: Int
     ) -> PreflightResult {
         let resolved: (fileURL: URL, workspaceRelativePath: String)
-        do {
-            resolved = try WorkspaceRootContainment.containedURL(
-                rootURL: rootURL,
-                baseDirectoryRelativePath: documentDirectoryRelativePath,
-                sourcePath: source
-            )
-        } catch WorkspaceRootContainmentError.absolutePath,
-            WorkspaceRootContainmentError.traversal,
-            WorkspaceRootContainmentError.symlinkEscape,
-            WorkspaceRootContainmentError.fileOutsideRoot
-        {
-            return .early(.stayRaw(.outsideWorkspace))
-        } catch WorkspaceRootContainmentError.emptyRelativePath {
-            return .early(.stayRaw(.emptySource))
-        } catch {
-            return .early(.stayRaw(.unresolvedWorkspacePath))
+        switch resolveContainedSource(
+            rootURL: rootURL,
+            documentDirectoryRelativePath: documentDirectoryRelativePath,
+            source: source
+        ) {
+        case let .resolved(fileURL, workspaceRelativePath):
+            resolved = (fileURL, workspaceRelativePath)
+        case let .early(outcome):
+            return .early(outcome)
         }
 
         var st = stat()
@@ -263,11 +261,10 @@ private extension WorkspaceImageThumbnailProvider {
         else {
             return .early(.failed(.missingFile))
         }
-        let fileSize = Int64(st.st_size)
         let workspaceSource = MarkdownImageWorkspaceSource(
             source: source,
             resolvedWorkspaceRelativePath: resolved.workspaceRelativePath,
-            fileByteCount: fileSize,
+            fileByteCount: Int64(st.st_size),
             isInsideWorkspaceRoot: true,
             hasDirectoryScope: true
         )
@@ -292,6 +289,30 @@ private extension WorkspaceImageThumbnailProvider {
             maxPixelSize: maxPixelSize
         )
         return .eligible(request, cacheKey)
+    }
+
+    private nonisolated static func resolveContainedSource(
+        rootURL: URL,
+        documentDirectoryRelativePath: String,
+        source: String
+    ) -> ResolvedSource {
+        do {
+            let contained = try WorkspaceRootContainment.containedURL(
+                rootURL: rootURL,
+                baseDirectoryRelativePath: documentDirectoryRelativePath,
+                sourcePath: source
+            )
+            return .resolved(fileURL: contained.fileURL, workspaceRelativePath: contained.workspaceRelativePath)
+        } catch let error as WorkspaceRootContainmentError {
+            switch error {
+            case .absolutePath, .traversal, .symlinkEscape, .fileOutsideRoot:
+                return .early(.stayRaw(.outsideWorkspace))
+            case .emptyRelativePath:
+                return .early(.stayRaw(.emptySource))
+            }
+        } catch {
+            return .early(.stayRaw(.unresolvedWorkspacePath))
+        }
     }
 
     nonisolated static func readAndDecode(

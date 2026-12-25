@@ -99,12 +99,6 @@ struct ExportArtifactResidueClassifier {
     }
 }
 
-struct ExportArtifactScaffolding {
-    enum Obs { case absent, identity(WorkspaceFileSystemIdentity), unobservable }
-    let path: String
-    let before: Obs
-}
-
 extension ExportArtifactWriter {
     static func inspect(
         _ sel: ExportArtifactSelection,
@@ -370,87 +364,5 @@ extension ExportArtifactWriter {
               let spelling = String(bytes: attrs.path, encoding: .utf8)
         else { return nil }
         return WorkspaceRootContainment.normalizedDirectoryPath(spelling)
-    }
-
-    static func pathLies(_ path: String, inside dir: String, caseSensitive: Bool) -> Bool {
-        func key(_ comp: Substring) -> String {
-            let norm = String(comp).precomposedStringWithCanonicalMapping
-            return caseSensitive
-                ? norm
-                : norm.folding(options: [.caseInsensitive], locale: nil).precomposedStringWithCanonicalMapping
-        }
-        let pc = path.splitOnPathSeparator(omittingEmptySubsequences: true).map(key)
-        let dc = dir.splitOnPathSeparator(omittingEmptySubsequences: true).map(key)
-        return pc.count >= dc.count && zip(pc, dc).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
-    }
-
-    static func pathLiesStrictly(_ path: String, inside ancestor: String) -> Bool {
-        let pc = path.splitOnPathSeparator(omittingEmptySubsequences: true)
-        let ac = ancestor.splitOnPathSeparator(omittingEmptySubsequences: true)
-        return pc.count > ac.count && zip(pc, ac).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
-    }
-
-    static func removeStagingDirectory(_ dir: ExportArtifactStagingDirectory,
-                                       hooks: ExportArtifactWriterHooks) -> Bool
-    {
-        switch hooks.noFollowStatus(dir.path, step: .proveRemoved) {
-        case let .failure(fail): return fail.code == ENOENT
-        case let .success(st):
-            guard (st.st_mode & S_IFMT) == S_IFDIR, DarwinFS.identity(from: st) == dir.identity else { return false }
-        }
-        guard case .success = hooks.perform(.removeStagingDirectory, .rmdir, path: dir.path, {
-            dir.path
-                .withCStringPreservingErrno { Darwin.unlinkat(AT_FDCWD, $0, AT_REMOVEDIR | AT_SYMLINK_NOFOLLOW_ANY) }
-        }) else { return false }
-        if case let .failure(fail) = hooks.noFollowStatus(dir.path, step: .proveRemoved) { return fail.code == ENOENT }
-        return false
-    }
-
-    static func observeFoundationScaffolding(
-        _ sel: ExportArtifactSelection, appPrivateRoot: URL?, hooks: ExportArtifactWriterHooks
-    ) -> [ExportArtifactScaffolding] {
-        var paths = ["\(sel.parentPath)/.TemporaryItems", "\(sel.parentPath)/.TemporaryItems/folders.\(getuid())"]
-        if let appPrivateRoot, let rootPath = try? WorkspaceLiteralFileURL.absolutePath(of: appPrivateRoot),
-           pathLiesStrictly(rootPath, inside: sel.parentPath)
-        {
-            let comps = rootPath.splitOnPathSeparator()
-            let pCount = sel.parentPath.splitOnPathSeparator().count
-            for count in (pCount + 1) ... comps.count {
-                paths.append("/" + comps.prefix(count).joined(separator: "/"))
-            }
-        }
-        return paths.map { path in
-            let obs: ExportArtifactScaffolding.Obs = switch hooks.noFollowStatus(
-                path,
-                step: .inspectFoundationScaffolding
-            ) {
-            case let .success(st): .identity(DarwinFS.identity(from: st))
-            case let .failure(fail) where fail.code == ENOENT: .absent
-            case .failure: .unobservable
-            }
-            return ExportArtifactScaffolding(path: path, before: obs)
-        }
-    }
-
-    static func unprovenFoundationScaffolding(
-        _ observations: [ExportArtifactScaffolding],
-        result: Result<ExportArtifactStagingDirectory, ExportArtifactStagingRefusal>,
-        hooks: ExportArtifactWriterHooks
-    ) -> [URL] {
-        let returnedPath: String? = switch result {
-        case let .success(dir): dir.path
-        case let .failure(ref): ref.removableDirectory?.path ?? ref.reportedURL?.path(percentEncoded: false)
-        }
-        return observations.compactMap { obs in
-            switch hooks.noFollowStatus(obs.path, step: .inspectFoundationScaffolding) {
-            case let .success(st):
-                if case let .identity(before) = obs.before, DarwinFS.identity(from: st) == before { return nil }
-            case let .failure(fail):
-                guard fail.code != ENOENT else { return nil }
-                if case .unobservable = obs.before,
-                   returnedPath.map({ pathLies($0, inside: obs.path, caseSensitive: true) }) != true { return nil }
-            }
-            return WorkspaceLiteralFileURL.fileURL(path: obs.path, isDirectory: true)
-        }
     }
 }

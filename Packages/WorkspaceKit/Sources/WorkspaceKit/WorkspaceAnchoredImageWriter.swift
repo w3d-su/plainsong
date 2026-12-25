@@ -156,57 +156,18 @@ public enum WorkspaceAnchoredImageWriter {
                 return try WorkspaceAnchoredFileSystem.withAnchoredParent(
                     at: probeLocation, hooks: .production
                 ) { chain, parentFD, _ in
-                    try chain.validateNamespace()
-                    let tempName = ".plainsong-img-\(UUID().uuidString.lowercased()).tmp"
-                    let tempRaw = tempName.withCStringPreservingErrno {
-                        Darwin.openat(parentFD, $0, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o644))
-                    }
-                    guard let tempFD = OwnedFD(taking: tempRaw) else {
-                        throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: errno, otherwise: .unreadable)
-                    }
-                    var published = false
-                    defer {
-                        if !published {
-                            _ = tempName.withCStringPreservingErrno { Darwin.unlinkat(parentFD, $0, 0) }
-                        }
-                    }
-
-                    try DarwinFS.writeAllBytes(data, descriptor: tempFD.rawValue)
-                    guard DarwinFS.syncDescriptor(tempFD.rawValue) == 0 else {
-                        throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: errno, otherwise: .durabilityFailed)
-                    }
-                    let stagedMeta = try WorkspaceAnchoredFileSystem.regularFileMetadata(descriptor: tempFD.rawValue)
-                    guard stagedMeta.byteCount == Int64(data.count) else {
-                        throw WorkspaceAnchoredFileSystemError.unstable
-                    }
-
-                    try chain.validateNamespace()
-                    let chosenName = try publishExclusive(
-                        tempName: tempName,
-                        preferredName: sanitized,
-                        allowUniqueSuffix: allowUniqueSuffix,
-                        parentFD: parentFD
-                    )
-                    published = true
-                    try WorkspaceAnchoredFileSystem.syncDirectory(parentFD)
-                    try chain.validateNamespace()
-
-                    let finalEntry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
-                        parentDescriptor: parentFD, component: chosenName
-                    )
-                    guard finalEntry.isRegularFile, finalEntry.identity == stagedMeta.identity else {
-                        throw WorkspaceAnchoredFileSystemError.namespaceChanged
-                    }
-                    let finalRel = normalizedDir.isEmpty ? chosenName : "\(normalizedDir)/\(chosenName)"
-                    let finalLoc = try rootAuthority.location(relativePath: finalRel)
-                    return WorkspacePublishedImageAsset(
-                        location: finalLoc,
-                        proof: WorkspaceAnchoredImageProof(
-                            identity: stagedMeta.identity,
-                            byteCount: stagedMeta.byteCount,
-                            sha256Digest: digest
+                    try stageAndPublish(
+                        StagePublishRequest(
+                            data: data,
+                            digest: digest,
+                            sanitizedName: sanitized,
+                            normalizedDir: normalizedDir,
+                            allowUniqueSuffix: allowUniqueSuffix,
+                            createdDirs: createdDirs,
+                            rootAuthority: rootAuthority
                         ),
-                        createdDirectoryRelativePaths: createdDirs
+                        chain: chain,
+                        parentFD: parentFD
                     )
                 }
             }
@@ -294,8 +255,79 @@ public enum WorkspaceAnchoredImageWriter {
             )
         }
     }
+}
 
-    private static func publishExclusive(
+private extension WorkspaceAnchoredImageWriter {
+    struct StagePublishRequest {
+        let data: Data
+        let digest: String
+        let sanitizedName: String
+        let normalizedDir: String
+        let allowUniqueSuffix: Bool
+        let createdDirs: [String]
+        let rootAuthority: WorkspaceFileSystemRootAuthority
+    }
+
+    static func stageAndPublish(
+        _ request: StagePublishRequest,
+        chain: WorkspaceAnchoredDirectoryChain,
+        parentFD: Int32
+    ) throws -> WorkspacePublishedImageAsset {
+        try chain.validateNamespace()
+        let tempName = ".plainsong-img-\(UUID().uuidString.lowercased()).tmp"
+        let tempRaw = tempName.withCStringPreservingErrno {
+            Darwin.openat(parentFD, $0, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o644))
+        }
+        guard let tempFD = OwnedFD(taking: tempRaw) else {
+            throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: errno, otherwise: .unreadable)
+        }
+        var published = false
+        defer {
+            if !published {
+                _ = tempName.withCStringPreservingErrno { Darwin.unlinkat(parentFD, $0, 0) }
+            }
+        }
+
+        try DarwinFS.writeAllBytes(request.data, descriptor: tempFD.rawValue)
+        guard DarwinFS.syncDescriptor(tempFD.rawValue) == 0 else {
+            throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: errno, otherwise: .durabilityFailed)
+        }
+        let stagedMeta = try WorkspaceAnchoredFileSystem.regularFileMetadata(descriptor: tempFD.rawValue)
+        guard stagedMeta.byteCount == Int64(request.data.count) else {
+            throw WorkspaceAnchoredFileSystemError.unstable
+        }
+
+        try chain.validateNamespace()
+        let chosenName = try publishExclusive(
+            tempName: tempName,
+            preferredName: request.sanitizedName,
+            allowUniqueSuffix: request.allowUniqueSuffix,
+            parentFD: parentFD
+        )
+        published = true
+        try WorkspaceAnchoredFileSystem.syncDirectory(parentFD)
+        try chain.validateNamespace()
+
+        let finalEntry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
+            parentDescriptor: parentFD, component: chosenName
+        )
+        guard finalEntry.isRegularFile, finalEntry.identity == stagedMeta.identity else {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+        }
+        let finalRel = request.normalizedDir.isEmpty ? chosenName : "\(request.normalizedDir)/\(chosenName)"
+        let finalLoc = try request.rootAuthority.location(relativePath: finalRel)
+        return WorkspacePublishedImageAsset(
+            location: finalLoc,
+            proof: WorkspaceAnchoredImageProof(
+                identity: stagedMeta.identity,
+                byteCount: stagedMeta.byteCount,
+                sha256Digest: request.digest
+            ),
+            createdDirectoryRelativePaths: request.createdDirs
+        )
+    }
+
+    static func publishExclusive(
         tempName: String,
         preferredName: String,
         allowUniqueSuffix: Bool,
@@ -327,7 +359,7 @@ public enum WorkspaceAnchoredImageWriter {
         throw WorkspaceImageAssetStoreError.couldNotCreateAssetFile(preferredName)
     }
 
-    private static func removeEmptyDirectories(
+    static func removeEmptyDirectories(
         _ relativePaths: [String],
         under rootAuthority: WorkspaceFileSystemRootAuthority
     ) {
@@ -343,7 +375,7 @@ public enum WorkspaceAnchoredImageWriter {
         }
     }
 
-    private static func dupDirectory(_ fd: Int32) throws -> OwnedFD {
+    static func dupDirectory(_ fd: Int32) throws -> OwnedFD {
         let duplicated = Darwin.fcntl(fd, F_DUPFD_CLOEXEC, 0)
         guard let owned = OwnedFD(taking: duplicated) else {
             throw WorkspaceAnchoredFileSystemError.unreadable
@@ -351,7 +383,7 @@ public enum WorkspaceAnchoredImageWriter {
         return owned
     }
 
-    private static func sanitizeFilename(_ raw: String) -> String {
+    static func sanitizeFilename(_ raw: String) -> String {
         let leaf = raw.splitOnPathSeparator(omittingEmptySubsequences: true).last.map(String.init) ?? ""
         let cleaned = leaf.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return "image.png" }

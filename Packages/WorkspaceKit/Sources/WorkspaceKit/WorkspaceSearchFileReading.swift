@@ -137,53 +137,66 @@ public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
         let byteCap = max(0, maximumByteCount)
         do {
             if eventHandler == nil {
-                for attempt in 0 ..< retryLimit {
-                    do {
-                        let result = try WorkspaceAnchoredFileSystem.fastReadOnly(
-                            rootAuthority: location.rootAuthority,
-                            relativePath: location.relativePath,
-                            maximumByteCount: byteCap
-                        )
-                        return WorkspaceSearchFileReadResult(
-                            data: result.data,
-                            fileAuthority: WorkspaceSearchFileAuthority(
-                                location: location,
-                                identity: result.metadata.identity
-                            )
-                        )
-                    } catch WorkspaceAnchoredFileSystemError.unstable where attempt + 1 < retryLimit {
-                        continue
-                    }
-                }
-                throw WorkspaceAnchoredFileSystemError.unstable
+                return try readFileFastPath(at: location, byteCap: byteCap)
             }
-
-            return try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-                for attempt in 0 ..< retryLimit {
-                    do {
-                        let result = try WorkspaceAnchoredFileSystem.read(
-                            location,
-                            maximumByteCount: byteCap,
-                            hooks: .init(eventHandler: {
-                                emit($0, attempt: attempt, locationPath: location.relativePath)
-                            })
-                        )
-                        return WorkspaceSearchFileReadResult(
-                            data: result.data,
-                            fileAuthority: WorkspaceSearchFileAuthority(
-                                location: location,
-                                identity: result.metadata.identity
-                            )
-                        )
-                    } catch WorkspaceAnchoredFileSystemError.unstable where attempt + 1 < retryLimit {
-                        eventHandler?(.retry(attempt, location.relativePath))
-                        continue
-                    }
-                }
-                throw WorkspaceAnchoredFileSystemError.unstable
-            }
+            return try readFileInstrumented(at: location, byteCap: byteCap)
         } catch {
             throw Self.searchError(from: error)
+        }
+    }
+
+    private func readFileFastPath(
+        at location: WorkspaceFileSystemLocation,
+        byteCap: Int
+    ) throws -> WorkspaceSearchFileReadResult {
+        for attempt in 0 ..< retryLimit {
+            do {
+                let result = try WorkspaceAnchoredFileSystem.fastReadOnly(
+                    rootAuthority: location.rootAuthority,
+                    relativePath: location.relativePath,
+                    maximumByteCount: byteCap
+                )
+                return WorkspaceSearchFileReadResult(
+                    data: result.data,
+                    fileAuthority: WorkspaceSearchFileAuthority(
+                        location: location,
+                        identity: result.metadata.identity
+                    )
+                )
+            } catch WorkspaceAnchoredFileSystemError.unstable where attempt + 1 < retryLimit {
+                continue
+            }
+        }
+        throw WorkspaceAnchoredFileSystemError.unstable
+    }
+
+    private func readFileInstrumented(
+        at location: WorkspaceFileSystemLocation,
+        byteCap: Int
+    ) throws -> WorkspaceSearchFileReadResult {
+        try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
+            for attempt in 0 ..< retryLimit {
+                do {
+                    let result = try WorkspaceAnchoredFileSystem.read(
+                        location,
+                        maximumByteCount: byteCap,
+                        hooks: .init(eventHandler: {
+                            emit($0, attempt: attempt, locationPath: location.relativePath)
+                        })
+                    )
+                    return WorkspaceSearchFileReadResult(
+                        data: result.data,
+                        fileAuthority: WorkspaceSearchFileAuthority(
+                            location: location,
+                            identity: result.metadata.identity
+                        )
+                    )
+                } catch WorkspaceAnchoredFileSystemError.unstable where attempt + 1 < retryLimit {
+                    eventHandler?(.retry(attempt, location.relativePath))
+                    continue
+                }
+            }
+            throw WorkspaceAnchoredFileSystemError.unstable
         }
     }
 }

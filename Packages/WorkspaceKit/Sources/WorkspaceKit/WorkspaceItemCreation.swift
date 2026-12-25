@@ -1,109 +1,6 @@
 import Darwin
 import Foundation
 
-public enum WorkspaceItemCreationRecoveryState: Sendable, Equatable {
-    case none, unknown
-    case retained(WorkspaceFileSystemLocation)
-    case removalIndeterminate(WorkspaceFileSystemLocation)
-
-    public var location: WorkspaceFileSystemLocation? {
-        switch self {
-        case .none, .unknown: nil
-        case let .retained(loc), let .removalIndeterminate(loc): loc
-        }
-    }
-}
-
-public struct WorkspaceCreatedItem: Sendable, Equatable {
-    public let location: WorkspaceFileSystemLocation
-    public let expectation: WorkspaceItemMutationExpectation
-
-    public init(location: WorkspaceFileSystemLocation, expectation: WorkspaceItemMutationExpectation) {
-        self.location = location
-        self.expectation = expectation
-    }
-}
-
-public struct WorkspaceIndeterminateItemCreation: Sendable, Equatable {
-    public let destination: WorkspaceFileSystemLocation
-    public let reason: WorkspaceItemMutationFailure
-    public let recoveryState: WorkspaceItemCreationRecoveryState
-    public let createdExpectation: WorkspaceItemMutationExpectation?
-    public let recoveryExpectation: WorkspaceItemMutationExpectation?
-    public let publicationSource: WorkspaceFileSystemLocation?
-    public let actualPublishedExpectation: WorkspaceItemMutationExpectation?
-
-    public init(
-        destination: WorkspaceFileSystemLocation,
-        reason: WorkspaceItemMutationFailure,
-        recoveryState: WorkspaceItemCreationRecoveryState,
-        createdExpectation: WorkspaceItemMutationExpectation? = nil,
-        recoveryExpectation: WorkspaceItemMutationExpectation? = nil,
-        publicationSource: WorkspaceFileSystemLocation? = nil,
-        actualPublishedExpectation: WorkspaceItemMutationExpectation? = nil
-    ) {
-        self.destination = destination; self.reason = reason; self.recoveryState = recoveryState
-        self.createdExpectation = createdExpectation; self.recoveryExpectation = recoveryExpectation
-        self.publicationSource = publicationSource; self.actualPublishedExpectation = actualPublishedExpectation
-    }
-}
-
-public enum WorkspaceItemCreationOutcome: Sendable, Equatable {
-    case notCreated(WorkspaceItemMutationFailure)
-    case createdAndDurable(WorkspaceCreatedItem)
-    case creationStateIndeterminate(WorkspaceIndeterminateItemCreation)
-}
-
-public enum WorkspaceItemCreationPlanKind: Sendable, Equatable { case file, folder }
-
-public struct WorkspaceItemCreationPlan: Sendable, Equatable {
-    public let kind: WorkspaceItemCreationPlanKind
-    public let destination: WorkspaceFileSystemLocation
-    public let parentExpectation: WorkspaceItemMutationExpectation
-    public let stagingLocation: WorkspaceFileSystemLocation?
-}
-
-public struct WorkspacePreparedItemCreationArtifact: Sendable, Equatable {
-    public let location: WorkspaceFileSystemLocation
-    public let expectation: WorkspaceItemMutationExpectation
-
-    public init(location: WorkspaceFileSystemLocation, expectation: WorkspaceItemMutationExpectation) {
-        self.location = location
-        self.expectation = expectation
-    }
-}
-
-enum WorkspaceItemCreationEvent: Equatable {
-    case willCreate, didCreateName, didCreate, willSyncParent, postflight
-    case willUnlinkDirectorySource(Int32, URL)
-    case willRemoveVerifiedDirectorySource(Int32, URL)
-    case willCloneDirectorySource(Int32)
-}
-
-enum WorkspaceItemCreationInjectedCall: Hashable { case createDirectory, syncCreatedDirectory, syncParent }
-
-struct WorkspaceItemCreationHooks {
-    static let production = WorkspaceItemCreationHooks()
-    let eventHandler: (@Sendable (WorkspaceItemCreationEvent) -> Void)?
-    let injectedFailure: (@Sendable (WorkspaceItemCreationInjectedCall) -> WorkspaceItemMutationFailure?)?
-
-    init(
-        eventHandler: (@Sendable (WorkspaceItemCreationEvent) -> Void)? = nil,
-        injectedFailure: (@Sendable (WorkspaceItemCreationInjectedCall) -> WorkspaceItemMutationFailure?)? = nil
-    ) {
-        self.eventHandler = eventHandler
-        self.injectedFailure = injectedFailure
-    }
-
-    func emit(_ event: WorkspaceItemCreationEvent) {
-        eventHandler?(event)
-    }
-
-    func check(_ call: WorkspaceItemCreationInjectedCall) throws {
-        if let failure = injectedFailure?(call) { throw failure }
-    }
-}
-
 public enum WorkspaceAnchoredItemCreator {
     static func makeStagingLocation(
         rootAuthority: WorkspaceFileSystemRootAuthority,
@@ -116,9 +13,9 @@ public enum WorkspaceAnchoredItemCreator {
             guard try WorkspaceNoFollowItemInspector.inspectParent(of: loc) == rootExpectation else {
                 throw WorkspaceItemMutationFailure.destinationChanged
             }
-            do { _ = try WorkspaceNoFollowItemInspector.inspectExact(at: loc) } catch WorkspaceAnchoredFileSystemError
-                .missing
-            {
+            do {
+                _ = try WorkspaceNoFollowItemInspector.inspectExact(at: loc)
+            } catch WorkspaceAnchoredFileSystemError.missing {
                 return loc
             }
         }
@@ -166,12 +63,16 @@ public enum WorkspaceAnchoredItemCreator {
         switch prepareFileArtifact(at: staging, destination: plan.destination, hooks: hooks) {
         case let .failed(outcome): return outcome
         case let .prepared(prepared):
-            return publish(
-                prepared, using: plan, recordingCreatedArtifact: recordingCreatedArtifact,
-                mutationHooks: filePublicationHooks(hooks), preparingCommit: { _ in () },
-                terminalValidation: { hooks.emit(.postflight); try validatePublishedFile(prepared.artifact, plan: plan)
+            let spec = PublicationSpec(
+                recordingCreatedArtifact: recordingCreatedArtifact,
+                mutationHooks: filePublicationHooks(hooks),
+                preparingCommit: { _ in () },
+                terminalValidation: {
+                    hooks.emit(.postflight)
+                    try validatePublishedFile(prepared.artifact, plan: plan)
                 }
             )
+            return publish(prepared, using: plan, spec: spec)
         }
     }
 
@@ -184,16 +85,21 @@ public enum WorkspaceAnchoredItemCreator {
         switch prepareDirectoryArtifact(at: staging, destination: plan.destination, hooks: hooks) {
         case let .failed(outcome): return outcome
         case let .prepared(prepared):
-            return publish(
-                prepared, using: plan, recordingCreatedArtifact: recordingCreatedArtifact,
-                mutationHooks: directoryPublicationHooks(hooks), preparingCommit: { _ in hooks.emit(.didCreate) },
-                terminalValidation: { hooks.emit(.postflight); try validatePublishedDirectory(prepared, plan: plan) }
+            let spec = PublicationSpec(
+                recordingCreatedArtifact: recordingCreatedArtifact,
+                mutationHooks: directoryPublicationHooks(hooks),
+                preparingCommit: { _ in hooks.emit(.didCreate) },
+                terminalValidation: {
+                    hooks.emit(.postflight)
+                    try validatePublishedDirectory(prepared, plan: plan)
+                }
             )
+            return publish(prepared, using: plan, spec: spec)
         }
     }
 }
 
-private extension WorkspaceAnchoredItemCreator {
+extension WorkspaceAnchoredItemCreator {
     struct PreparedArtifact {
         let artifact: WorkspacePreparedItemCreationArtifact
         let directoryPolicy: WorkspaceDirectoryClonePolicy?
@@ -201,9 +107,17 @@ private extension WorkspaceAnchoredItemCreator {
 
     enum StagingPreparation { case prepared(PreparedArtifact), failed(WorkspaceItemCreationOutcome) }
 
-    static func validStagingLocation(for plan: WorkspaceItemCreationPlan,
-                                     kind: WorkspaceItemCreationPlanKind) -> WorkspaceFileSystemLocation?
-    {
+    private struct PublicationSpec<Prepared> {
+        let recordingCreatedArtifact: (WorkspacePreparedItemCreationArtifact) throws -> Void
+        let mutationHooks: WorkspaceItemMutationHooks
+        let preparingCommit: (WorkspaceItemRelocation) throws -> Prepared
+        let terminalValidation: () throws -> Void
+    }
+
+    private static func validStagingLocation(
+        for plan: WorkspaceItemCreationPlan,
+        kind: WorkspaceItemCreationPlanKind
+    ) -> WorkspaceFileSystemLocation? {
         guard plan.kind == kind, let staging = plan.stagingLocation,
               staging.rootAuthority == plan.destination.rootAuthority, staging != plan.destination,
               !staging.relativePath.isEmpty, !staging.relativePath.containsPathSeparator,
@@ -212,215 +126,35 @@ private extension WorkspaceAnchoredItemCreator {
         return staging
     }
 
-    static func prepareFileArtifact(
-        at staging: WorkspaceFileSystemLocation,
-        destination: WorkspaceFileSystemLocation,
-        hooks: WorkspaceAnchoredFileSystem.Hooks
-    ) -> StagingPreparation {
-        do {
-            return try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: staging) {
-                try WorkspaceAnchoredFileSystem.withAnchoredParent(at: staging, hooks: hooks) { chain, parent, leaf in
-                    let rootExp = staging.rootAuthority.directoryMutationExpectation
-                    try WorkspaceAnchoredFileSystem.validateDirectoryMutationExpectation(
-                        parentDescriptor: parent,
-                        expectation: rootExp
-                    )
-                    do { try WorkspaceAnchoredFileSystem.validateMissingName(parentDescriptor: parent, leaf: leaf)
-                    } catch WorkspaceAnchoredFileSystemError.changedIdentity {
-                        return .failed(.notCreated(.destinationExists))
-                    }
-                    try chain.validateNamespace()
-                    try WorkspaceAnchoredFileSystem.checkCancellation()
-
-                    let raw = leaf.withCStringPreservingErrno {
-                        Darwin.openat(parent, $0, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW_ANY, mode_t(0o666))
-                    }
-                    guard let fd = OwnedFD(taking: raw) else { return .failed(.notCreated(containedFailure(errno))) }
-
-                    let metadata: WorkspaceCoherentFileMetadata
-                    do { metadata = try WorkspaceAnchoredFileSystem.regularFileMetadata(descriptor: fd.rawValue)
-                    } catch {
-                        return .failed(indeterminateStaging(
-                            destination: destination,
-                            staging: staging,
-                            reason: creationFailure(for: error),
-                            artifact: nil
-                        ))
-                    }
-                    let artifact = WorkspacePreparedItemCreationArtifact(
-                        location: staging, expectation: .init(identity: metadata.identity, kind: .regularFile)
-                    )
-                    do {
-                        try chain.validateNamespace()
-                        try WorkspaceAnchoredFileSystem.validateNameStillReferencesDescriptor(
-                            parentDescriptor: parent,
-                            leaf: leaf,
-                            metadata: metadata
-                        )
-                        guard DarwinFS.syncDescriptor(fd.rawValue) == 0
-                        else { throw WorkspaceAnchoredFileSystemError.durabilityFailed }
-                        try hooks.check(.syncCommittedDirectory)
-                        try WorkspaceAnchoredFileSystem.syncDirectory(parent)
-                        try WorkspaceAnchoredFileSystem.validateDirectoryMutationExpectation(
-                            parentDescriptor: parent,
-                            expectation: rootExp
-                        )
-                        try WorkspaceAnchoredFileSystem.validateNameStillReferencesDescriptor(
-                            parentDescriptor: parent,
-                            leaf: leaf,
-                            metadata: metadata
-                        )
-                        try chain.validateNamespace()
-                        guard try WorkspaceNoFollowItemInspector.inspectExact(at: staging) == artifact.expectation
-                        else {
-                            throw WorkspaceAnchoredFileSystemError.namespaceChanged
-                        }
-                    } catch {
-                        return .failed(indeterminateStaging(
-                            destination: destination,
-                            staging: staging,
-                            reason: creationFailure(for: error),
-                            artifact: artifact
-                        ))
-                    }
-                    return .prepared(.init(artifact: artifact, directoryPolicy: nil))
-                }
-            }
-        } catch {
-            return .failed(.notCreated(creationFailure(for: error)))
-        }
-    }
-
-    static func prepareDirectoryArtifact(
-        at staging: WorkspaceFileSystemLocation,
-        destination: WorkspaceFileSystemLocation,
-        hooks: WorkspaceItemCreationHooks
-    ) -> StagingPreparation {
-        do {
-            return try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: staging) {
-                try WorkspaceAnchoredFileSystem
-                    .withAnchoredParent(at: staging, hooks: .production) { chain, parent, leaf in
-                        let rootExp = staging.rootAuthority.directoryMutationExpectation
-                        try WorkspaceAnchoredFileSystem.validateDirectoryMutationExpectation(
-                            parentDescriptor: parent,
-                            expectation: rootExp
-                        )
-                        do { try WorkspaceAnchoredFileSystem.validateMissingName(parentDescriptor: parent, leaf: leaf)
-                        } catch WorkspaceAnchoredFileSystemError.changedIdentity {
-                            return .failed(.notCreated(.destinationExists))
-                        }
-                        try hooks.check(.createDirectory)
-                        try chain.validateNamespace()
-                        try WorkspaceAnchoredFileSystem.checkCancellation()
-
-                        let cloneResult: WorkspaceDirectoryCloneResult
-                        do { cloneResult = try cloneEmptyDirectory(to: staging, hooks: hooks) } catch {
-                            return .failed(.notCreated(creationFailure(for: error)))
-                        }
-                        let fd: OwnedFD
-                        do { fd = try openContainedDirectory(at: staging) } catch {
-                            return .failed(indeterminateStaging(
-                                destination: destination,
-                                staging: staging,
-                                reason: creationFailure(for: error),
-                                artifact: nil
-                            ))
-                        }
-                        let artifact: WorkspacePreparedItemCreationArtifact
-                        let policy: WorkspaceDirectoryClonePolicy
-                        do {
-                            let identity = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(fd.rawValue)
-                            artifact = WorkspacePreparedItemCreationArtifact(
-                                location: staging,
-                                expectation: .init(identity: identity, kind: .directory)
-                            )
-                            policy = try WorkspaceDirectoryCloneSourceSupport
-                                .captureCreatedDirectoryPolicy(descriptor: fd.rawValue)
-                        } catch {
-                            return .failed(indeterminateStaging(
-                                destination: destination,
-                                staging: staging,
-                                reason: creationFailure(for: error),
-                                artifact: nil
-                            ))
-                        }
-                        guard cloneResult.sourceRemainedExact else {
-                            return .failed(indeterminateStaging(
-                                destination: destination,
-                                staging: staging,
-                                reason: .namespaceChanged,
-                                artifact: artifact
-                            ))
-                        }
-                        do {
-                            try validateStagedDir(
-                                fd.rawValue,
-                                artifact: artifact,
-                                policy: policy,
-                                chain: chain,
-                                parent: parent,
-                                leaf: leaf,
-                                rootExp: rootExp
-                            )
-                            try hooks.check(.syncCreatedDirectory)
-                            guard DarwinFS.syncDescriptor(fd.rawValue) == 0
-                            else { throw WorkspaceItemMutationFailure.durabilityFailed }
-                            hooks.emit(.willSyncParent)
-                            try hooks.check(.syncParent)
-                            try WorkspaceAnchoredFileSystem.syncDirectory(parent)
-                            try validateStagedDir(
-                                fd.rawValue,
-                                artifact: artifact,
-                                policy: policy,
-                                chain: chain,
-                                parent: parent,
-                                leaf: leaf,
-                                rootExp: rootExp
-                            )
-                        } catch {
-                            return .failed(indeterminateStaging(
-                                destination: destination,
-                                staging: staging,
-                                reason: creationFailure(for: error),
-                                artifact: artifact
-                            ))
-                        }
-                        return .prepared(.init(artifact: artifact, directoryPolicy: policy))
-                    }
-            }
-        } catch {
-            return .failed(.notCreated(creationFailure(for: error)))
-        }
-    }
-
-    static func publish(
+    private static func publish(
         _ prepared: PreparedArtifact,
         using plan: WorkspaceItemCreationPlan,
-        recordingCreatedArtifact: (WorkspacePreparedItemCreationArtifact) throws -> Void,
-        mutationHooks: WorkspaceItemMutationHooks,
-        preparingCommit: (WorkspaceItemRelocation) throws -> some Any,
-        terminalValidation: () throws -> Void
+        spec: PublicationSpec<some Any>
     ) -> WorkspaceItemCreationOutcome {
-        do { try recordingCreatedArtifact(prepared.artifact) } catch {
+        do { try spec.recordingCreatedArtifact(prepared.artifact) } catch {
             return indeterminatePrepared(prepared.artifact, plan: plan, reason: .commitPreparationFailed, actual: nil)
         }
         let outcome = WorkspaceAnchoredItemMutator.relocate(
             prepared.artifact.location, to: plan.destination, expecting: prepared.artifact.expectation,
             sourceParentExpectation: prepared.artifact.location.rootAuthority.directoryMutationExpectation,
-            destinationParentExpectation: plan.parentExpectation, preparingCommit: preparingCommit, hooks: mutationHooks
+            destinationParentExpectation: plan.parentExpectation,
+            preparingCommit: spec.preparingCommit,
+            hooks: spec.mutationHooks
         )
         switch outcome {
         case let .notMoved(reason):
             return indeterminatePrepared(prepared.artifact, plan: plan, reason: reason, actual: nil)
         case let .movedButIndeterminate(indet):
-            let proven = indet
-                .actualMovedExpectation ??
-                ((try? WorkspaceNoFollowItemInspector.inspectExact(at: plan.destination)) == prepared.artifact
-                    .expectation ? prepared.artifact.expectation : nil)
+            let proven = indet.actualMovedExpectation ?? (
+                (try? WorkspaceNoFollowItemInspector.inspectExact(at: plan.destination)) == prepared.artifact
+                    .expectation
+                    ? prepared.artifact.expectation
+                    : nil
+            )
             return indeterminatePrepared(prepared.artifact, plan: plan, reason: indet.reason, actual: proven)
         case .movedAndDurable:
             do {
-                try terminalValidation()
+                try spec.terminalValidation()
                 return .createdAndDurable(.init(location: plan.destination, expectation: prepared.artifact.expectation))
             } catch {
                 return indeterminatePrepared(
@@ -433,26 +167,7 @@ private extension WorkspaceAnchoredItemCreator {
         }
     }
 
-    static func validateStagedDir(
-        _ fd: Int32, artifact: WorkspacePreparedItemCreationArtifact, policy: WorkspaceDirectoryClonePolicy,
-        chain: WorkspaceAnchoredFileSystem.DirectoryDescriptorChain, parent: Int32, leaf: String,
-        rootExp: WorkspaceItemMutationExpectation
-    ) throws {
-        try chain.validateNamespace()
-        try WorkspaceAnchoredFileSystem.validateDirectoryMutationExpectation(
-            parentDescriptor: parent,
-            expectation: rootExp
-        )
-        guard try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(fd) == artifact.expectation.identity else {
-            throw WorkspaceAnchoredFileSystemError.namespaceChanged
-        }
-        try WorkspaceDirectoryCloneSourceSupport.validateCreatedDirectory(descriptor: fd, expecting: policy)
-        guard let entry = try WorkspaceAnchoredFileSystem.exactDirectoryEntry(parentDescriptor: parent, leaf: leaf),
-              entry.mutationExpectation == artifact.expectation
-        else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
-    }
-
-    static func validatePublishedFile(
+    private static func validatePublishedFile(
         _ artifact: WorkspacePreparedItemCreationArtifact,
         plan: WorkspaceItemCreationPlan
     ) throws {
@@ -462,18 +177,22 @@ private extension WorkspaceAnchoredItemCreator {
         else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
     }
 
-    static func validatePublishedDirectory(_ prepared: PreparedArtifact, plan: WorkspaceItemCreationPlan) throws {
+    private static func validatePublishedDirectory(
+        _ prepared: PreparedArtifact,
+        plan: WorkspaceItemCreationPlan
+    ) throws {
         guard let policy = prepared.directoryPolicy else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
         try validatePublishedFile(prepared.artifact, plan: plan)
         let fd = try openContainedDirectory(at: plan.destination)
-        guard try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(fd.rawValue) == prepared.artifact.expectation
-            .identity
+        guard try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(fd.rawValue)
+            == prepared.artifact.expectation.identity
         else {
             throw WorkspaceAnchoredFileSystemError.namespaceChanged
         }
         let published = try WorkspaceDirectoryCloneSourceSupport.captureCreatedDirectoryPolicy(descriptor: fd.rawValue)
-        guard published.extendedAttributes == policy.extendedAttributes
-        else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
+        guard published.extendedAttributes == policy.extendedAttributes else {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+        }
         try validatePublishedFile(prepared.artifact, plan: plan)
     }
 
@@ -488,7 +207,7 @@ private extension WorkspaceAnchoredItemCreator {
         ))
     }
 
-    static func indeterminatePrepared(
+    private static func indeterminatePrepared(
         _ artifact: WorkspacePreparedItemCreationArtifact, plan: WorkspaceItemCreationPlan,
         reason: WorkspaceItemMutationFailure, actual: WorkspaceItemMutationExpectation?
     ) -> WorkspaceItemCreationOutcome {
@@ -500,57 +219,20 @@ private extension WorkspaceAnchoredItemCreator {
         ))
     }
 
-    static func stagingState(
+    private static func stagingState(
         at loc: WorkspaceFileSystemLocation, expecting exp: WorkspaceItemMutationExpectation?
     ) -> (WorkspaceItemCreationRecoveryState, WorkspaceItemMutationExpectation?) {
         do {
             let actual = try WorkspaceNoFollowItemInspector.inspectExact(at: loc)
             return actual == exp ? (.retained(loc), exp) : (.unknown, nil)
-        } catch WorkspaceAnchoredFileSystemError.missing { return (.none, nil) } catch { return (.unknown, nil) }
-    }
-
-    static func cloneEmptyDirectory(to destination: WorkspaceFileSystemLocation,
-                                    hooks: WorkspaceItemCreationHooks) throws -> WorkspaceDirectoryCloneResult
-    {
-        let device = destination.rootAuthority.physicalIdentity.device
-        return try WorkspaceDirectoryCloneSourceRegistry.shared.withSource(
-            for: device,
-            create: { try WorkspaceDirectoryCloneSourceSupport.makeUnlinkedSource(
-                appropriateFor: destination,
-                hooks: hooks
-            ) },
-            validate: { try WorkspaceDirectoryCloneSourceSupport.validateUnlinkedSource($0, expectedDevice: device) }
-        ) { source in
-            try destination.rootAuthority.withRetainedRootDescriptor { rootFD in
-                var st = stat()
-                guard Darwin.fstat(rootFD, &st) == 0 else { throw WorkspaceItemMutationFailure.unreadable }
-                guard DarwinFS.deviceID(st.st_dev) == device else { throw WorkspaceItemMutationFailure.crossDevice }
-                hooks.emit(.willCloneDirectorySource(source.descriptor))
-                try WorkspaceDirectoryCloneSourceSupport.validateUnlinkedSource(source, expectedDevice: device)
-                let res = destination.relativePath.withCStringPreservingErrno {
-                    Darwin.fclonefileat(source.descriptor, rootFD, $0, UInt32(CLONE_NOFOLLOW_ANY | CLONE_NOOWNERCOPY))
-                }
-                guard res == 0 else { throw containedFailure(errno) }
-            }
-            let exact = (try? WorkspaceDirectoryCloneSourceSupport.validateUnlinkedSource(
-                source,
-                expectedDevice: device
-            )) != nil
-            return WorkspaceDirectoryCloneResult(sourceRemainedExact: exact)
+        } catch WorkspaceAnchoredFileSystemError.missing {
+            return (.none, nil)
+        } catch {
+            return (.unknown, nil)
         }
     }
 
-    static func openContainedDirectory(at location: WorkspaceFileSystemLocation) throws -> OwnedFD {
-        try location.rootAuthority.withRetainedRootDescriptor { rootFD in
-            let raw = location.relativePath.withCStringPreservingErrno {
-                Darwin.openat(rootFD, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
-            }
-            guard let fd = OwnedFD(taking: raw) else { throw containedFailure(errno) }
-            return fd
-        }
-    }
-
-    static func filePublicationHooks(_ hooks: WorkspaceAnchoredFileSystem.Hooks) -> WorkspaceItemMutationHooks {
+    private static func filePublicationHooks(_ hooks: WorkspaceAnchoredFileSystem.Hooks) -> WorkspaceItemMutationHooks {
         WorkspaceItemMutationHooks(
             eventHandler: {
                 if $0 == .willRename { hooks.emit(.willCommit(.exclusiveCreate)) }
@@ -570,7 +252,7 @@ private extension WorkspaceAnchoredItemCreator {
         )
     }
 
-    static func directoryPublicationHooks(_ hooks: WorkspaceItemCreationHooks) -> WorkspaceItemMutationHooks {
+    private static func directoryPublicationHooks(_ hooks: WorkspaceItemCreationHooks) -> WorkspaceItemMutationHooks {
         WorkspaceItemMutationHooks(eventHandler: {
             switch $0 {
             case .willRename: hooks.emit(.willCreate)
@@ -591,9 +273,9 @@ private extension WorkspaceAnchoredItemCreator {
     }
 
     static func creationFailure(for error: Error) -> WorkspaceItemMutationFailure {
-        if let f = error as? WorkspaceItemMutationFailure { return f }
-        guard let a = error as? WorkspaceAnchoredFileSystemError else { return .unreadable }
-        return switch a {
+        if let failure = error as? WorkspaceItemMutationFailure { return failure }
+        guard let anchored = error as? WorkspaceAnchoredFileSystemError else { return .unreadable }
+        return switch anchored {
         case .missing, .symbolicLink, .notRegularFile, .namespaceChanged, .unstable: .destinationChanged
         case .changedIdentity: .destinationExists
         case .durabilityFailed: .durabilityFailed

@@ -212,6 +212,7 @@ public struct WorkspaceFileOperations: @unchecked Sendable {
         ) { _ in () }
     }
 
+    // swiftlint:disable:next function_parameter_count
     public func move<Prepared>(
         _ source: WorkspaceFileSystemLocation,
         to destination: WorkspaceFileSystemLocation,

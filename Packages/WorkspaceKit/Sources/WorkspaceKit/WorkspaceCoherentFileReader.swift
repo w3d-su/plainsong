@@ -136,35 +136,49 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         at location: WorkspaceFileSystemLocation,
         attempt: Int
     ) -> ReadAttemptOutcome {
-        let hooks: WorkspaceAnchoredFileSystem.Hooks = eventHandler.map { handler in
-            .init(eventHandler: { event in
-                switch event {
-                case .rootAnchored: handler(.rootAnchored(attempt))
-                case let .componentOpened(comp): handler(.componentOpened(attempt, comp))
-                case .parentAnchored: handler(.parentAnchored(attempt))
-                case .fileOpened: handler(.opened(attempt))
-                case let .readChunk(chunk, _, _): handler(.readChunk(attempt, chunk))
-                case .bytesRead: handler(.bytesRead(attempt))
-                case .postflight: handler(.postflight(attempt))
-                default: break
-                }
-            })
-        } ?? .production
+        let hooks = anchoredHooks(for: attempt)
         do {
             return try .success(WorkspaceAnchoredFileSystem.read(location, maximumByteCount: nil, hooks: hooks))
         } catch let error as WorkspaceAnchoredFileSystemError {
-            let outcome: WorkspaceCoherentFileReadOutcome = switch error {
-            case .missing: .missing
-            case .symbolicLink: .symbolicLink
-            case .notRegularFile: .notRegularFile
-            case .changedIdentity, .namespaceChanged: .namespaceChanged
-            case .changedContent, .unstable: .unstable
-            case .cancelled: { eventHandler?(.cancelled); return .cancelled }()
-            default: .unreadable
-            }
-            return .failure(outcome)
+            return .failure(mapReadError(error))
         } catch {
             return .failure(.unreadable)
+        }
+    }
+
+    private func anchoredHooks(for attempt: Int) -> WorkspaceAnchoredFileSystem.Hooks {
+        guard let handler = eventHandler else { return .production }
+        return .init(eventHandler: { event in
+            switch event {
+            case .rootAnchored: handler(.rootAnchored(attempt))
+            case let .componentOpened(comp): handler(.componentOpened(attempt, comp))
+            case .parentAnchored: handler(.parentAnchored(attempt))
+            case .fileOpened: handler(.opened(attempt))
+            case let .readChunk(chunk, _, _): handler(.readChunk(attempt, chunk))
+            case .bytesRead: handler(.bytesRead(attempt))
+            case .postflight: handler(.postflight(attempt))
+            default: break
+            }
+        })
+    }
+
+    private func mapReadError(_ error: WorkspaceAnchoredFileSystemError) -> WorkspaceCoherentFileReadOutcome {
+        switch error {
+        case .missing:
+            return .missing
+        case .symbolicLink:
+            return .symbolicLink
+        case .notRegularFile:
+            return .notRegularFile
+        case .changedIdentity, .namespaceChanged:
+            return .namespaceChanged
+        case .changedContent, .unstable:
+            return .unstable
+        case .cancelled:
+            eventHandler?(.cancelled)
+            return .cancelled
+        default:
+            return .unreadable
         }
     }
 

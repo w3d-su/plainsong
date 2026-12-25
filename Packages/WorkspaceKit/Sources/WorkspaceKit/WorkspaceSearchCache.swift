@@ -75,159 +75,6 @@ final class WorkspaceSearchCache: @unchecked Sendable {
     }
 }
 
-/// Fast raw UTF-8 validator and needle pre-filter avoiding `String` / `NSString` decoding on non-matching files.
-struct RawUTF8Prefilter: Sendable {
-    struct UTF8Scan: Sendable {
-        let isValid: Bool
-        let hasSpecialFoldToASCII: Bool
-    }
-
-    private enum Mode: Sendable {
-        case exactASCIIBytes([UInt8])
-        case asciiCaseInsensitive([UInt8])
-        case mustDecode
-    }
-
-    private let mode: Mode
-
-    init(query: TextSearchQuery) {
-        let utf8 = Array(query.pattern.utf8)
-        guard !utf8.isEmpty, !utf8.contains(where: { $0 >= 0x80 }) else {
-            mode = .mustDecode
-            return
-        }
-        let isCaseSensitive: Bool = switch query.caseSensitivity {
-        case .sensitive: true
-        case .insensitive: false
-        case .smart: utf8.contains { $0 >= 0x41 && $0 <= 0x5A }
-        }
-        mode = isCaseSensitive
-            ? .exactASCIIBytes(utf8)
-            : .asciiCaseInsensitive(utf8.map { ($0 >= 0x41 && $0 <= 0x5A) ? ($0 | 0x20) : $0 })
-    }
-
-    func mightMatch(_ data: Data, hasSpecialFoldToASCII: Bool) -> Bool {
-        switch mode {
-        case .mustDecode:
-            return true
-        case let .exactASCIIBytes(needle):
-            return containsExactBytes(needle, in: data)
-        case let .asciiCaseInsensitive(lowerNeedle):
-            guard !hasSpecialFoldToASCII else { return true }
-            return containsASCIICaseInsensitive(lowerNeedle, in: data)
-        }
-    }
-
-    private func containsExactBytes(_ needle: [UInt8], in data: Data) -> Bool {
-        guard data.count >= needle.count else { return false }
-        return data.withUnsafeBytes { haystack in
-            needle.withUnsafeBytes { target in
-                guard let hayBase = haystack.baseAddress, let targetBase = target.baseAddress else { return false }
-                return Darwin.memmem(hayBase, haystack.count, targetBase, target.count) != nil
-            }
-        }
-    }
-
-    private func containsASCIICaseInsensitive(_ lowerNeedle: [UInt8], in data: Data) -> Bool {
-        let needleCount = lowerNeedle.count
-        guard data.count >= needleCount else { return false }
-        let firstLower = lowerNeedle[0]
-        let firstUpper = (firstLower >= 0x61 && firstLower <= 0x7A) ? (firstLower & ~0x20) : firstLower
-        return data.withUnsafeBytes { raw in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            let limit = bytes.count - needleCount
-            for idx in 0 ... limit where bytes[idx] == firstLower || bytes[idx] == firstUpper {
-                if matchesRemainingCaseInsensitive(bytes, at: idx, lowerNeedle: lowerNeedle) {
-                    return true
-                }
-            }
-            return false
-        }
-    }
-
-    private func matchesRemainingCaseInsensitive(
-        _ bytes: UnsafeBufferPointer<UInt8>,
-        at start: Int,
-        lowerNeedle: [UInt8]
-    ) -> Bool {
-        for offset in 1 ..< lowerNeedle.count {
-            var ch = bytes[start + offset]
-            if ch >= 0x41, ch <= 0x5A { ch |= 0x20 }
-            if ch != lowerNeedle[offset] { return false }
-        }
-        return true
-    }
-
-    /// Validates RFC 3629 UTF-8 with an 8-byte ASCII fast path and detects ASCII-folding Unicode scalars.
-    static func scanUTF8(_ data: Data) -> UTF8Scan {
-        data.withUnsafeBytes { raw in
-            let count = raw.count
-            guard count > 0, let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                return UTF8Scan(isValid: true, hasSpecialFoldToASCII: false)
-            }
-            var hasSpecial = false
-            var index = 0
-            while index < count {
-                index = advanceASCIIWords(raw, from: index, count: count)
-                guard index < count else { break }
-                guard let step = consumeUTF8Scalar(base, at: index, count: count) else {
-                    return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false)
-                }
-                if step.specialFold { hasSpecial = true }
-                index += step.length
-            }
-            return UTF8Scan(isValid: true, hasSpecialFoldToASCII: hasSpecial)
-        }
-    }
-
-    private static func advanceASCIIWords(_ raw: UnsafeRawBufferPointer, from start: Int, count: Int) -> Int {
-        var index = start
-        while index + 8 <= count {
-            let word = raw.loadUnaligned(fromByteOffset: index, as: UInt64.self)
-            if (word & 0x8080_8080_8080_8080) != 0 { break }
-            index += 8
-        }
-        return index
-    }
-
-    private static func consumeUTF8Scalar(
-        _ base: UnsafePointer<UInt8>,
-        at index: Int,
-        count: Int
-    ) -> (length: Int, specialFold: Bool)? {
-        let lead = base[index]
-        if lead < 0x80 { return (1, false) }
-        if lead >= 0xC2, lead <= 0xDF {
-            guard index + 1 < count, (base[index + 1] & 0xC0) == 0x80 else { return nil }
-            let next = base[index + 1]
-            let special = (lead == 0xC3 && next == 0x9F)
-                || (lead == 0xC4 && (next == 0xB0 || next == 0xB1))
-                || (lead == 0xC5 && next == 0xBF)
-            return (2, special)
-        }
-        if lead >= 0xE0, lead <= 0xEF {
-            guard index + 2 < count else { return nil }
-            let byte1 = base[index + 1]
-            let byte2 = base[index + 2]
-            guard (byte1 & 0xC0) == 0x80, (byte2 & 0xC0) == 0x80 else { return nil }
-            if (lead == 0xE0 && byte1 < 0xA0) || (lead == 0xED && byte1 >= 0xA0) { return nil }
-            let special = (lead == 0xE2 && byte1 == 0x84 && byte2 == 0xAA)
-                || (lead == 0xE1 && byte1 == 0xBA && byte2 == 0x9E)
-            return (3, special)
-        }
-        if lead >= 0xF0, lead <= 0xF4 {
-            guard index + 3 < count else { return nil }
-            let byte1 = base[index + 1]
-            let byte2 = base[index + 2]
-            let byte3 = base[index + 3]
-            guard (byte1 & 0xC0) == 0x80, (byte2 & 0xC0) == 0x80, (byte3 & 0xC0) == 0x80 else { return nil }
-            if (lead == 0xF0 && byte1 < 0x90) || (lead == 0xF4 && byte1 >= 0x90) { return nil }
-            return (4, false)
-        }
-        return nil
-    }
-}
-
 /// Read-only runtime parameters shared across every worker in one `WorkspaceSearchPipeline.execute` run.
 struct SearchRunConfig: Sendable {
     let request: WorkspaceSearchRequest
@@ -278,8 +125,18 @@ struct SearchRunConfig: Sendable {
         }
         return try await readDisk(candidate: candidate, planIndex: planIndex)
     }
+}
 
-    private func readOverlay(
+private extension SearchRunConfig {
+    struct DiskPayload {
+        let data: Data
+        let utf8Scan: RawUTF8Prefilter.UTF8Scan
+        let candidate: WorkspaceSearchCandidate
+        let planIndex: Int
+        let diskBytes: Int?
+    }
+
+    func readOverlay(
         candidate: WorkspaceSearchCandidate,
         overlay: WorkspaceSearchOverlay,
         location: WorkspaceFileSystemLocation,
@@ -323,62 +180,77 @@ struct SearchRunConfig: Sendable {
         }
     }
 
-    private func readDisk(
-        candidate: WorkspaceSearchCandidate,
-        planIndex: Int
-    ) async throws -> SearchWorkerOutcome {
+    func readDisk(candidate: WorkspaceSearchCandidate, planIndex: Int) async throws -> SearchWorkerOutcome {
         let pathKey = WorkspacePathByteKey(candidate.relativePath)
         if let cache, let planKey, let cached = cache.lookupFile(pathKey: pathKey, planKey: planKey) {
             return evaluateDiskBytes(
-                cached.data,
-                utf8Scan: cached.utf8Scan,
-                candidate: candidate,
-                planIndex: planIndex,
+                DiskPayload(
+                    data: cached.data, utf8Scan: cached.utf8Scan,
+                    candidate: candidate, planIndex: planIndex, diskBytes: nil
+                ),
                 fileAuthority: { [rootAuthority = request.rootAuthority] in
                     (try? rootAuthority.location(relativePath: candidate.relativePath))
                         .map { WorkspaceSearchFileAuthority(location: $0, identity: cached.identity) }
-                },
-                diskBytes: nil
+                }
             )
         }
-
         let readLimit = fileSizeLimit < Int.max ? fileSizeLimit + 1 : fileSizeLimit
-        let data: Data
-        let authorityProvider: () -> WorkspaceSearchFileAuthority?
-
         if cache != nil {
-            // Fast 3-syscall production disk read directly via retained root FD (zero URL allocation on misses).
-            let result: WorkspaceAnchoredFileSystem.ReadResult
-            do {
-                result = try readFastWithRetries(relativePath: candidate.relativePath, maximumByteCount: readLimit)
-            } catch let error as CancellationError {
-                throw error
-            } catch {
-                return .skipped(planIndex, candidate.relativePath, Self.skipReason(for: error), diskBytes: 0)
-            }
-            data = result.data
-            let identity = result.metadata.identity
-            authorityProvider = { [rootAuthority = request.rootAuthority] in
+            return try readDiskFastPath(
+                candidate: candidate, pathKey: pathKey, planIndex: planIndex, readLimit: readLimit
+            )
+        }
+        return try await readDiskWithReader(candidate: candidate, planIndex: planIndex, readLimit: readLimit)
+    }
+
+    /// Fast 3-syscall production disk read directly via retained root FD (zero URL allocation on misses).
+    func readDiskFastPath(
+        candidate: WorkspaceSearchCandidate,
+        pathKey: WorkspacePathByteKey,
+        planIndex: Int,
+        readLimit: Int
+    ) throws -> SearchWorkerOutcome {
+        let result: WorkspaceAnchoredFileSystem.ReadResult
+        do {
+            result = try readFastWithRetries(relativePath: candidate.relativePath, maximumByteCount: readLimit)
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            return .skipped(planIndex, candidate.relativePath, Self.skipReason(for: error), diskBytes: 0)
+        }
+        let data = result.data
+        let identity = result.metadata.identity
+        guard data.count <= fileSizeLimit else {
+            return .skipped(
+                planIndex, candidate.relativePath, .oversized(byteCount: data.count), diskBytes: data.count
+            )
+        }
+        let utf8Scan = RawUTF8Prefilter.scanUTF8(data)
+        if let cache, let planKey {
+            cache.storeFile(
+                .init(data: data, identity: identity, utf8Scan: utf8Scan), pathKey: pathKey, planKey: planKey
+            )
+        }
+        return evaluateDiskBytes(
+            DiskPayload(
+                data: data,
+                utf8Scan: utf8Scan,
+                candidate: candidate,
+                planIndex: planIndex,
+                diskBytes: data.count
+            ),
+            fileAuthority: { [rootAuthority = request.rootAuthority] in
                 (try? rootAuthority.location(relativePath: candidate.relativePath))
                     .map { WorkspaceSearchFileAuthority(location: $0, identity: identity) }
             }
-            guard data.count <= fileSizeLimit else {
-                return .skipped(
-                    planIndex, candidate.relativePath, .oversized(byteCount: data.count), diskBytes: data.count
-                )
-            }
-            let utf8Scan = RawUTF8Prefilter.scanUTF8(data)
-            if let cache, let planKey {
-                cache.storeFile(
-                    .init(data: data, identity: identity, utf8Scan: utf8Scan), pathKey: pathKey, planKey: planKey
-                )
-            }
-            return evaluateDiskBytes(
-                data, utf8Scan: utf8Scan, candidate: candidate, planIndex: planIndex,
-                fileAuthority: authorityProvider, diskBytes: data.count
-            )
-        }
+        )
+    }
 
+    func readDiskWithReader(
+        candidate: WorkspaceSearchCandidate,
+        planIndex: Int,
+        readLimit: Int
+    ) async throws -> SearchWorkerOutcome {
         let location: WorkspaceFileSystemLocation
         do {
             location = try request.rootAuthority.location(relativePath: candidate.relativePath)
@@ -394,7 +266,7 @@ struct SearchRunConfig: Sendable {
         } catch {
             return .skipped(planIndex, candidate.relativePath, Self.skipReason(for: error), diskBytes: 0)
         }
-        data = readResult.data
+        let data = readResult.data
         guard data.count <= fileSizeLimit else {
             return .skipped(
                 planIndex, candidate.relativePath, .oversized(byteCount: data.count), diskBytes: data.count
@@ -402,12 +274,18 @@ struct SearchRunConfig: Sendable {
         }
         let utf8Scan = RawUTF8Prefilter.scanUTF8(data)
         return evaluateDiskBytes(
-            data, utf8Scan: utf8Scan, candidate: candidate, planIndex: planIndex,
-            fileAuthority: { readResult.fileAuthority }, diskBytes: data.count
+            DiskPayload(
+                data: data,
+                utf8Scan: utf8Scan,
+                candidate: candidate,
+                planIndex: planIndex,
+                diskBytes: data.count
+            ),
+            fileAuthority: { readResult.fileAuthority }
         )
     }
 
-    private func readFastWithRetries(
+    func readFastWithRetries(
         relativePath: String,
         maximumByteCount: Int
     ) throws -> WorkspaceAnchoredFileSystem.ReadResult {
@@ -435,46 +313,44 @@ struct SearchRunConfig: Sendable {
         throw WorkspaceSearchFileReadError.unreadable
     }
 
-    private func evaluateDiskBytes(
-        _ data: Data,
-        utf8Scan: RawUTF8Prefilter.UTF8Scan,
-        candidate: WorkspaceSearchCandidate,
-        planIndex: Int,
-        fileAuthority: () -> WorkspaceSearchFileAuthority?,
-        diskBytes: Int?
+    func evaluateDiskBytes(
+        _ disk: DiskPayload,
+        fileAuthority: () -> WorkspaceSearchFileAuthority?
     ) -> SearchWorkerOutcome {
-        guard utf8Scan.isValid else {
-            return .skipped(planIndex, candidate.relativePath, .invalidUTF8, diskBytes: diskBytes)
+        guard disk.utf8Scan.isValid else {
+            return .skipped(disk.planIndex, disk.candidate.relativePath, .invalidUTF8, diskBytes: disk.diskBytes)
         }
-        if accountingOnly.isSet { return .noMatch(planIndex, diskBytes: diskBytes) }
+        if accountingOnly.isSet { return .noMatch(disk.planIndex, diskBytes: disk.diskBytes) }
         if runMatchingInWorker {
-            guard prefilter.mightMatch(data, hasSpecialFoldToASCII: utf8Scan.hasSpecialFoldToASCII) else {
-                return .noMatch(planIndex, diskBytes: diskBytes)
+            guard prefilter.mightMatch(disk.data, hasSpecialFoldToASCII: disk.utf8Scan.hasSpecialFoldToASCII) else {
+                return .noMatch(disk.planIndex, diskBytes: disk.diskBytes)
             }
-            guard let text = String(bytes: data, encoding: .utf8) else {
-                return .skipped(planIndex, candidate.relativePath, .invalidUTF8, diskBytes: diskBytes)
+            guard let text = String(bytes: disk.data, encoding: .utf8) else {
+                return .skipped(disk.planIndex, disk.candidate.relativePath, .invalidUTF8, diskBytes: disk.diskBytes)
             }
             let matches = TextSearchEngine.matches(in: text, query: request.query, limit: perFileMatcherLimit)
-            let fingerprint = matches.isEmpty ? nil : WorkspaceSearchContentFingerprint(utf8Data: data)
+            let fingerprint = matches.isEmpty ? nil : WorkspaceSearchContentFingerprint(utf8Data: disk.data)
             let authority = matches.isEmpty ? nil : fileAuthority()
             return SearchWorkerOutcome(
-                planIndex: planIndex,
+                planIndex: disk.planIndex,
                 payload: .matched(
-                    relativePath: candidate.relativePath,
+                    relativePath: disk.candidate.relativePath,
                     matches: matches,
                     fingerprint: fingerprint,
                     fileAuthority: authority
                 ),
-                diskReadByteCount: diskBytes
+                diskReadByteCount: disk.diskBytes
             )
         }
-        guard let text = String(bytes: data, encoding: .utf8) else {
-            return .skipped(planIndex, candidate.relativePath, .invalidUTF8, diskBytes: diskBytes)
+        guard let text = String(bytes: disk.data, encoding: .utf8) else {
+            return .skipped(disk.planIndex, disk.candidate.relativePath, .invalidUTF8, diskBytes: disk.diskBytes)
         }
         return SearchWorkerOutcome(
-            planIndex: planIndex,
-            payload: .deferredText(text: text, relativePath: candidate.relativePath, fileAuthority: fileAuthority()),
-            diskReadByteCount: diskBytes
+            planIndex: disk.planIndex,
+            payload: .deferredText(
+                text: text, relativePath: disk.candidate.relativePath, fileAuthority: fileAuthority()
+            ),
+            diskReadByteCount: disk.diskBytes
         )
     }
 
@@ -498,51 +374,4 @@ struct SearchRunConfig: Sendable {
         }
         return .unreadable
     }
-}
-
-final class SearchAtomicFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var flag = false
-    func set() {
-        lock.withLock { flag = true }
-    }
-
-    var isSet: Bool {
-        lock.withLock { flag }
-    }
-}
-
-struct SearchWorkerOutcome: Sendable {
-    let planIndex: Int
-    let payload: SearchWorkerPayload
-    let diskReadByteCount: Int?
-
-    static func skipped(
-        _ planIndex: Int,
-        _ relativePath: String,
-        _ reason: WorkspaceSearchSkipReason,
-        diskBytes: Int?
-    ) -> SearchWorkerOutcome {
-        SearchWorkerOutcome(
-            planIndex: planIndex,
-            payload: .skipped(WorkspaceSearchSkippedFile(relativePath: relativePath, reason: reason)),
-            diskReadByteCount: diskBytes
-        )
-    }
-
-    static func noMatch(_ planIndex: Int, diskBytes: Int?) -> SearchWorkerOutcome {
-        SearchWorkerOutcome(planIndex: planIndex, payload: .noMatch, diskReadByteCount: diskBytes)
-    }
-}
-
-enum SearchWorkerPayload: Sendable {
-    case skipped(WorkspaceSearchSkippedFile)
-    case noMatch
-    case matched(
-        relativePath: String,
-        matches: [TextSearchMatch],
-        fingerprint: WorkspaceSearchContentFingerprint?,
-        fileAuthority: WorkspaceSearchFileAuthority?
-    )
-    case deferredText(text: String, relativePath: String, fileAuthority: WorkspaceSearchFileAuthority?)
 }

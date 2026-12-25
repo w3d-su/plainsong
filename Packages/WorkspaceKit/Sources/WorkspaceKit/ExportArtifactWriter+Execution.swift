@@ -32,15 +32,6 @@ private enum ExportArtifactPublication {
     case notPublished(ExportArtifactFailure), verified(stat), reversed, unverified
 }
 
-private struct ExportArtifactCleanup {
-    let residue: ExportArtifactResidue
-    let stagingURL: URL?
-    let directoryURL: URL?
-    var isClean: Bool {
-        residue == .none && directoryURL == nil
-    }
-}
-
 extension ExportArtifactWriter {
     static func performWrite(
         _ plan: ExportArtifactWritePlan,
@@ -296,52 +287,6 @@ extension ExportArtifactWriter {
         return DarwinFS.isRegularFile(st) && DarwinFS.identity(from: st) == id
     }
 
-    private static func refusalOutcome(
-        _ refusal: ExportArtifactStagingRefusal, selection: ExportArtifactSelection,
-        unproven: [URL], hooks: ExportArtifactWriterHooks
-    ) -> ExportArtifactWriteOutcome {
-        let dirURL: URL? = if let reported = refusal.reportedURL {
-            reported
-        } else if let rem = refusal.removableDirectory, !removeStagingDirectory(rem, hooks: hooks) {
-            rem.url
-        } else {
-            nil
-        }
-        guard dirURL != nil || !unproven.isEmpty else { return .notCommitted(refusal.failure) }
-        return .indeterminate(.init(
-            reason: .cleanupFailed, selectedURL: selection.destinationURL, destinationState: .provenUnchanged,
-            residue: .none, stagingURL: nil, itemReplacementDirectoryURL: dirURL,
-            unprovenDirectoryURLs: unproven, residueIsInPurgeableTemporaryFolder: false
-        ))
-    }
-
-    private static func abandon(
-        _ op: ExportArtifactOperation, failure: ExportArtifactFailure, entry: ExportArtifactStagedEntry
-    ) -> ExportArtifactWriteOutcome {
-        let residue: ExportArtifactResidue
-        let stagingURL: URL?
-        switch entry {
-        case .none:
-            residue = .none; stagingURL = nil
-        case let .file(staged):
-            residue = removeEntry(
-                staged.path, expected: staged.identity, step: .unlinkStaged,
-                classifier: op.classifier(writer: staged.identity), hooks: op.hooks
-            )
-            stagingURL = staged.url
-        case let .unproven(path):
-            let url = WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
-            return indeterminate(
-                op, reason: .cleanupFailed, state: .provenUnchanged,
-                cleanUp(op, residue: .removalIndeterminate(url), stagingURL: url)
-            )
-        }
-        let cleanup = cleanUp(op, residue: residue, stagingURL: stagingURL)
-        return cleanup.isClean
-            ? .notCommitted(failure)
-            : indeterminate(op, reason: .cleanupFailed, state: .provenUnchanged, cleanup)
-    }
-
     private static func finish(
         _ op: ExportArtifactOperation, publication: ExportArtifactPublication, staged: ExportArtifactStagedFile
     ) -> ExportArtifactWriteOutcome {
@@ -371,57 +316,5 @@ extension ExportArtifactWriter {
                 cleanUp(op, residue: res, stagingURL: staged.url)
             )
         }
-    }
-
-    private static func removeEntry(
-        _ path: String, expected: WorkspaceFileSystemIdentity, step: ExportArtifactWriterStep,
-        classifier: ExportArtifactResidueClassifier, hooks: ExportArtifactWriterHooks
-    ) -> ExportArtifactResidue {
-        let url = WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
-        switch hooks.noFollowStatus(path, step: .proveRemoved) {
-        case let .failure(fail) where fail.code == ENOENT: return .none
-        case .failure: return .removalIndeterminate(url)
-        case let .success(st):
-            guard DarwinFS.isRegularFile(st), DarwinFS.identity(from: st) == expected else {
-                return classifier.residue(url, status: st)
-            }
-        }
-        guard case .success = hooks.perform(step, .unlink, path: path, {
-            path.withCStringPreservingErrno { Darwin.unlinkat(AT_FDCWD, $0, AT_SYMLINK_NOFOLLOW_ANY) }
-        }) else { return .retained(url, holding: classifier.contents(of: expected)) }
-        return observeResidue(path, classifier: classifier, hooks: hooks)
-    }
-
-    private static func observeResidue(
-        _ path: String, classifier: ExportArtifactResidueClassifier, hooks: ExportArtifactWriterHooks
-    ) -> ExportArtifactResidue {
-        let url = WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
-        switch hooks.noFollowStatus(path, step: .proveRemoved) {
-        case let .failure(fail) where fail.code == ENOENT: return .none
-        case .failure: return .removalIndeterminate(url)
-        case let .success(st): return classifier.residue(url, status: st)
-        }
-    }
-
-    private static func cleanUp(
-        _ op: ExportArtifactOperation, residue: ExportArtifactResidue, stagingURL: URL?
-    ) -> ExportArtifactCleanup {
-        let removed = residue == .none && removeStagingDirectory(op.directory, hooks: op.hooks)
-        return .init(
-            residue: residue,
-            stagingURL: residue == .none ? nil : stagingURL,
-            directoryURL: removed ? nil : op.directory.url
-        )
-    }
-
-    private static func indeterminate(
-        _ op: ExportArtifactOperation, reason: WorkspaceAnchoredFileSystemError,
-        state: ExportArtifactDestinationState, _ cleanup: ExportArtifactCleanup
-    ) -> ExportArtifactWriteOutcome {
-        .indeterminate(.init(
-            reason: reason, selectedURL: op.selection.destinationURL, destinationState: state,
-            residue: cleanup.residue, stagingURL: cleanup.stagingURL, itemReplacementDirectoryURL: cleanup.directoryURL,
-            unprovenDirectoryURLs: [], residueIsInPurgeableTemporaryFolder: cleanup.residue != .none
-        ))
     }
 }

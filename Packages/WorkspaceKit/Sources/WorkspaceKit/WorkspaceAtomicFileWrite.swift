@@ -2,121 +2,6 @@ import Darwin
 import Foundation
 
 extension WorkspaceAnchoredFileSystem {
-    enum WriteSource {
-        case text(String)
-        case bytes(Data)
-        case prepared(WorkspacePreparedMarkdownSave)
-
-        func snapshot() -> (Data, String) {
-            switch self {
-            case let .text(text):
-                let bytes = Data(text.utf8)
-                return (bytes, SHA256Hex.digest(of: bytes))
-            case let .bytes(data):
-                let bytes = data.withUnsafeBytes { Data($0) }
-                return (bytes, SHA256Hex.digest(of: bytes))
-            case let .prepared(save):
-                return (save.bytes, save.digest)
-            }
-        }
-
-        func originalContent(matching digest: String) -> OriginalContent {
-            if case let .prepared(save) = self, let previous = save.previous, previous.sha256Digest == digest {
-                return .text(previous)
-            }
-            return .digest(digest)
-        }
-    }
-
-    enum WriteTarget {
-        case existing(
-            descriptor: Int32,
-            metadata: WorkspaceCoherentFileMetadata,
-            permissions: mode_t,
-            expectedContent: OriginalContent?
-        )
-        case missing
-    }
-
-    struct WriteStaging {
-        let chain: DirectoryDescriptorChain
-        let descriptor: Int32
-        let anchor: WorkspaceFileSystemLocation
-        let isSeparateDirectory: Bool
-
-        static func sibling(
-            of location: WorkspaceFileSystemLocation,
-            chain: DirectoryDescriptorChain,
-            parentDescriptor: Int32
-        ) -> WriteStaging {
-            WriteStaging(chain: chain, descriptor: parentDescriptor, anchor: location, isSeparateDirectory: false)
-        }
-
-        func location(named name: String) -> WorkspaceFileSystemLocation? {
-            anchor.sibling(named: name)
-        }
-
-        func validateNamespace(destination chain: DirectoryDescriptorChain) throws {
-            try chain.validateNamespace()
-            if isSeparateDirectory { try self.chain.validateNamespace() }
-        }
-    }
-
-    struct PreparedWrite {
-        let descriptor: Int32
-        let name: String
-        let location: WorkspaceFileSystemLocation
-        let metadata: WorkspaceCoherentFileMetadata
-        let expectedByteCount: Int64
-        let expectedSHA256Digest: String
-        let expectedBytes: Data
-    }
-
-    struct TemporaryPreparationError: Error {
-        let reason: WorkspaceAnchoredFileSystemError
-        let name: String
-        let location: WorkspaceFileSystemLocation
-        let descriptor: Int32
-        let expectedIdentity: WorkspaceFileSystemIdentity?
-        let expectedByteCount: Int64
-        let expectedSHA256Digest: String
-    }
-
-    struct WriteCommitContext {
-        let prepared: PreparedWrite
-        let staging: WriteStaging
-        let location: WorkspaceFileSystemLocation
-        let chain: DirectoryDescriptorChain
-        let parentDescriptor: Int32
-        let leaf: String
-        let hooks: Hooks
-
-        var artifactRemovalContext: ArtifactRemovalContext {
-            ArtifactRemovalContext(chain: staging.chain, parentDescriptor: staging.descriptor, hooks: hooks)
-        }
-
-        var destinationRemovalContext: ArtifactRemovalContext {
-            ArtifactRemovalContext(chain: chain, parentDescriptor: parentDescriptor, hooks: hooks)
-        }
-
-        func validateNamespaces() throws {
-            try staging.validateNamespace(destination: chain)
-        }
-
-        func swapStagedNameWithLeaf() -> Int32 {
-            WorkspaceAnchoredFileSystem.secureRename(
-                from: staging.descriptor, prepared.name, to: parentDescriptor, leaf, flags: UInt32(RENAME_SWAP)
-            )
-        }
-    }
-
-    struct ExistingWriteContext {
-        let originalDescriptor: Int32
-        let originalMetadata: WorkspaceCoherentFileMetadata
-        let expectedContent: OriginalContent?
-        let commit: WriteCommitContext
-    }
-
     private struct SiblingStagingRefused: Error {}
 
     static func write(
@@ -132,52 +17,51 @@ extension WorkspaceAnchoredFileSystem {
                     try validateDirectoryMutationExpectation(parentDescriptor: parent, expectation: parentExpectation)
                     try chain.validateNamespace()
                 }
-                return try performWrite(
-                    source, to: location, expectation: expectation,
-                    chain: chain, parentDescriptor: parent, leaf: leaf, hooks: hooks
+                let request = AnchoredWriteRequest(
+                    source: source,
+                    location: location,
+                    expectation: expectation,
+                    chain: chain,
+                    parentDescriptor: parent,
+                    leaf: leaf,
+                    hooks: hooks
                 )
+                return try performWrite(request)
             }
         } catch {
             return notCommitted(reason: normalizedError(error), artifactState: .none)
         }
     }
 
-    private static func performWrite(
-        _ source: WriteSource,
-        to location: WorkspaceFileSystemLocation,
-        expectation: WorkspaceNoFollowFileWriteExpectation,
-        chain: DirectoryDescriptorChain,
-        parentDescriptor: Int32,
-        leaf: String,
-        hooks: Hooks
-    ) throws -> WorkspaceFileWriteOutcome {
+    private static func performWrite(_ request: AnchoredWriteRequest) throws -> WorkspaceFileWriteOutcome {
         let target: WriteTarget
         do {
             target = try openWriteTarget(
-                parentDescriptor: parentDescriptor, leaf: leaf, expectation: expectation, source: source
+                parentDescriptor: request.parentDescriptor,
+                leaf: request.leaf,
+                expectation: request.expectation,
+                source: request.source
             )
         } catch {
             return notCommitted(reason: normalizedError(error), artifactState: .none)
         }
         defer { if case let .existing(fd, _, _, _) = target { Darwin.close(fd) } }
-        if let refusal = volumeRefusal(for: target, parentDescriptor: parentDescriptor, hooks: hooks) {
+        if let refusal = volumeRefusal(for: target, parentDescriptor: request.parentDescriptor, hooks: request.hooks) {
             return notCommitted(reason: refusal, artifactState: .none)
         }
         do {
-            return try performStagedWrite(
-                source, target: target,
-                staging: .sibling(of: location, chain: chain, parentDescriptor: parentDescriptor),
-                location: location, chain: chain, parentDescriptor: parentDescriptor, leaf: leaf, hooks: hooks
+            let siblingStaging = WriteStaging.sibling(
+                of: request.location, chain: request.chain, parentDescriptor: request.parentDescriptor
             )
+            return try performStagedWrite(request, target: target, staging: siblingStaging)
         } catch is SiblingStagingRefused {
             do {
-                return try withSeparateStaging(for: location, parentDescriptor: parentDescriptor,
-                                               hooks: hooks)
-                { staging in
-                    try performStagedWrite(
-                        source, target: target, staging: staging,
-                        location: location, chain: chain, parentDescriptor: parentDescriptor, leaf: leaf, hooks: hooks
-                    )
+                return try withSeparateStaging(
+                    for: request.location,
+                    parentDescriptor: request.parentDescriptor,
+                    hooks: request.hooks
+                ) { staging in
+                    try performStagedWrite(request, target: target, staging: staging)
                 }
             } catch {
                 return notCommitted(reason: normalizedError(error), artifactState: .none)
@@ -186,37 +70,31 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     private static func performStagedWrite(
-        _ source: WriteSource,
+        _ request: AnchoredWriteRequest,
         target: WriteTarget,
-        staging: WriteStaging,
-        location: WorkspaceFileSystemLocation,
-        chain: DirectoryDescriptorChain,
-        parentDescriptor: Int32,
-        leaf: String,
-        hooks: Hooks
+        staging: WriteStaging
     ) throws -> WorkspaceFileWriteOutcome {
         let removalContext = ArtifactRemovalContext(
-            chain: staging.chain,
-            parentDescriptor: staging.descriptor,
-            hooks: hooks
+            chain: staging.chain, parentDescriptor: staging.descriptor, hooks: request.hooks
         )
         let postCleanup = PostCleanupDestinationContext(
-            target: target, location: location, chain: chain, parentDescriptor: parentDescriptor, leaf: leaf
+            target: target, location: request.location, chain: request.chain,
+            parentDescriptor: request.parentDescriptor, leaf: request.leaf
         )
         let prepared: PreparedWrite
         do {
-            prepared = try prepareTemporaryWrite(source, target: target, staging: staging, hooks: hooks)
+            prepared = try prepareTemporaryWrite(request.source, target: target, staging: staging, hooks: request.hooks)
         } catch let refusal as SiblingStagingRefused {
             throw refusal
         } catch let error as TemporaryPreparationError {
             defer { Darwin.close(error.descriptor) }
-            let state = removeArtifact(
-                named: error.name, location: error.location, expectedIdentity: error.expectedIdentity,
-                borrowedDescriptor: error.descriptor, context: removalContext, unlinkCall: .cleanupTemporary
+            let artifact = ArtifactRemovalTarget(
+                name: error.name, location: error.location,
+                expectedIdentity: error.expectedIdentity, borrowedDescriptor: error.descriptor
             )
-            return postCleanupOutcome(
-                reason: error.reason, artifactState: state, prepared: PreparedRecoveryMaterial(error),
-                context: postCleanup
+            return cleanupStagedFailure(
+                artifact: artifact, reason: error.reason, prepared: PreparedRecoveryMaterial(error),
+                removalContext: removalContext, postCleanup: postCleanup
             )
         } catch {
             return notCommitted(reason: normalizedError(error), artifactState: .none)
@@ -224,39 +102,76 @@ extension WorkspaceAnchoredFileSystem {
         defer { Darwin.close(prepared.descriptor) }
 
         do {
-            try staging.validateNamespace(destination: chain)
-            hooks.emit(.namespaceValidated)
-            try validatePreparedWrite(prepared, parentDescriptor: staging.descriptor, hooks: hooks)
-            switch target {
-            case let .existing(_, metadata, _, _):
-                try validateNameStillReferencesDescriptor(
-                    parentDescriptor: parentDescriptor,
-                    leaf: leaf,
-                    metadata: metadata
-                )
-            case .missing:
-                try validateMissingName(parentDescriptor: parentDescriptor, leaf: leaf)
-            }
-            try checkCancellation()
+            try validateBeforeCommit(prepared, request: request, target: target, staging: staging)
         } catch {
-            let state = removeArtifact(
-                named: prepared.name, location: prepared.location, expectedIdentity: prepared.metadata.identity,
-                borrowedDescriptor: prepared.descriptor, context: removalContext, unlinkCall: .cleanupTemporary
+            let artifact = ArtifactRemovalTarget(
+                name: prepared.name, location: prepared.location,
+                expectedIdentity: prepared.metadata.identity, borrowedDescriptor: prepared.descriptor
             )
-            return postCleanupOutcome(
-                reason: normalizedError(error), artifactState: state, prepared: PreparedRecoveryMaterial(prepared),
-                context: postCleanup
+            return cleanupStagedFailure(
+                artifact: artifact, reason: normalizedError(error), prepared: PreparedRecoveryMaterial(prepared),
+                removalContext: removalContext, postCleanup: postCleanup
             )
         }
 
+        return commitPreparedWrite(prepared, request: request, target: target, staging: staging)
+    }
+
+    private static func cleanupStagedFailure(
+        artifact: ArtifactRemovalTarget,
+        reason: WorkspaceAnchoredFileSystemError,
+        prepared: PreparedRecoveryMaterial,
+        removalContext: ArtifactRemovalContext,
+        postCleanup: PostCleanupDestinationContext
+    ) -> WorkspaceFileWriteOutcome {
+        let state = removeArtifact(artifact, context: removalContext, unlinkCall: .cleanupTemporary)
+        return postCleanupOutcome(reason: reason, artifactState: state, prepared: prepared, context: postCleanup)
+    }
+
+    private static func validateBeforeCommit(
+        _ prepared: PreparedWrite,
+        request: AnchoredWriteRequest,
+        target: WriteTarget,
+        staging: WriteStaging
+    ) throws {
+        try staging.validateNamespace(destination: request.chain)
+        request.hooks.emit(.namespaceValidated)
+        try validatePreparedWrite(prepared, parentDescriptor: staging.descriptor, hooks: request.hooks)
+        switch target {
+        case let .existing(_, metadata, _, _):
+            try validateNameStillReferencesDescriptor(
+                parentDescriptor: request.parentDescriptor,
+                leaf: request.leaf,
+                metadata: metadata
+            )
+        case .missing:
+            try validateMissingName(parentDescriptor: request.parentDescriptor, leaf: request.leaf)
+        }
+        try checkCancellation()
+    }
+
+    private static func commitPreparedWrite(
+        _ prepared: PreparedWrite,
+        request: AnchoredWriteRequest,
+        target: WriteTarget,
+        staging: WriteStaging
+    ) -> WorkspaceFileWriteOutcome {
         let commit = WriteCommitContext(
-            prepared: prepared, staging: staging, location: location,
-            chain: chain, parentDescriptor: parentDescriptor, leaf: leaf, hooks: hooks
+            prepared: prepared,
+            staging: staging,
+            location: request.location,
+            chain: request.chain,
+            parentDescriptor: request.parentDescriptor,
+            leaf: request.leaf,
+            hooks: request.hooks
         )
         switch target {
         case let .existing(fd, metadata, _, expectedContent):
             return commitExistingWrite(ExistingWriteContext(
-                originalDescriptor: fd, originalMetadata: metadata, expectedContent: expectedContent, commit: commit
+                originalDescriptor: fd,
+                originalMetadata: metadata,
+                expectedContent: expectedContent,
+                commit: commit
             ))
         case .missing:
             return commitMissingWrite(commit)
@@ -366,6 +281,16 @@ extension WorkspaceAnchoredFileSystem {
         staging: WriteStaging,
         hooks: Hooks
     ) throws -> PreparedWrite {
+        let created = try createTemporaryFile(source, target: target, staging: staging, hooks: hooks)
+        return try populateTemporaryFile(created, target: target, hooks: hooks)
+    }
+
+    private static func createTemporaryFile(
+        _ source: WriteSource,
+        target: WriteTarget,
+        staging: WriteStaging,
+        hooks: Hooks
+    ) throws -> CreatedTemporaryFile {
         let name = ".plainsong-write-\(UUID().uuidString).tmp"
         if !staging.isSeparateDirectory, hooks.injectedFailure?(.createSiblingTemporary) != nil {
             throw SiblingStagingRefused()
@@ -402,10 +327,21 @@ extension WorkspaceAnchoredFileSystem {
             )
         }
         hooks.emit(.temporaryFileCreated)
+        return CreatedTemporaryFile(
+            descriptor: raw, name: name, location: artifactLocation, metadata: createdMetadata,
+            expectedBytes: expectedBytes, expectedByteCount: expectedByteCount, expectedDigest: expectedDigest
+        )
+    }
 
+    private static func populateTemporaryFile(
+        _ created: CreatedTemporaryFile,
+        target: WriteTarget,
+        hooks: Hooks
+    ) throws -> PreparedWrite {
+        let raw = created.descriptor
         do {
             guard Darwin.ftruncate(raw, 0) == 0 else { throw writeFailure(errorNumber: errno, otherwise: .unreadable) }
-            try DarwinFS.writeAllBytes(expectedBytes, descriptor: raw)
+            try DarwinFS.writeAllBytes(created.expectedBytes, descriptor: raw)
             if case let .existing(originalFD, _, permissions, _) = target {
                 guard Darwin.fchmod(raw, permissions) == 0 else {
                     throw writeFailure(errorNumber: errno, otherwise: .unreadable)
@@ -416,25 +352,29 @@ extension WorkspaceAnchoredFileSystem {
                 throw writeFailure(errorNumber: errno, otherwise: .durabilityFailed)
             }
             let metadata = try regularFileMetadata(descriptor: raw)
-            guard metadata.identity == createdMetadata.identity
-            else { throw WorkspaceAnchoredFileSystemError.changedIdentity }
-            guard metadata.byteCount == expectedByteCount else { throw WorkspaceAnchoredFileSystemError.changedContent }
+            guard metadata.identity == created.metadata.identity else {
+                throw WorkspaceAnchoredFileSystemError.changedIdentity
+            }
+            guard metadata.byteCount == created.expectedByteCount else {
+                throw WorkspaceAnchoredFileSystemError.changedContent
+            }
             if hooks.hasTestInstrumentation {
-                guard try fileContentsMatch(descriptor: raw, bytes: expectedBytes) else {
+                guard try fileContentsMatch(descriptor: raw, bytes: created.expectedBytes) else {
                     throw WorkspaceAnchoredFileSystemError.changedContent
                 }
             }
             try checkCancellation()
             hooks.emit(.temporaryFilePrepared)
             return PreparedWrite(
-                descriptor: raw, name: name, location: artifactLocation, metadata: metadata,
-                expectedByteCount: expectedByteCount, expectedSHA256Digest: expectedDigest, expectedBytes: expectedBytes
+                descriptor: raw, name: created.name, location: created.location, metadata: metadata,
+                expectedByteCount: created.expectedByteCount, expectedSHA256Digest: created.expectedDigest,
+                expectedBytes: created.expectedBytes
             )
         } catch {
             throw TemporaryPreparationError(
-                reason: normalizedError(error), name: name, location: artifactLocation,
-                descriptor: raw, expectedIdentity: createdMetadata.identity,
-                expectedByteCount: expectedByteCount, expectedSHA256Digest: expectedDigest
+                reason: normalizedError(error), name: created.name, location: created.location,
+                descriptor: raw, expectedIdentity: created.metadata.identity,
+                expectedByteCount: created.expectedByteCount, expectedSHA256Digest: created.expectedDigest
             )
         }
     }
