@@ -242,7 +242,9 @@ private enum WorkspaceSearchGlob {
                 return false
             }
         }
-        while patIdx < patChars.count, patChars[patIdx] == "*" { patIdx += 1 }
+        while patIdx < patChars.count, patChars[patIdx] == "*" {
+            patIdx += 1
+        }
         return patIdx == patChars.count
     }
 

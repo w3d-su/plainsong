@@ -6,9 +6,17 @@ struct ExportArtifactSelection {
     let destinationURL: URL
     let parentPath: String
     let leaf: String
-    var leafPath: String { parentPath == "/" ? "/\(leaf)" : "\(parentPath)/\(leaf)" }
-    var leafURL: URL { WorkspaceLiteralFileURL.fileURL(path: leafPath, isDirectory: false) }
-    var parentURL: URL { WorkspaceLiteralFileURL.fileURL(path: parentPath, isDirectory: true) }
+    var leafPath: String {
+        parentPath == "/" ? "/\(leaf)" : "\(parentPath)/\(leaf)"
+    }
+
+    var leafURL: URL {
+        WorkspaceLiteralFileURL.fileURL(path: leafPath, isDirectory: false)
+    }
+
+    var parentURL: URL {
+        WorkspaceLiteralFileURL.fileURL(path: parentPath, isDirectory: true)
+    }
 
     static func parse(_ url: URL, kind: ExportArtifactKind?) -> Result<Self, ExportArtifactFailure> {
         guard url.isFileURL, !url.hasDirectoryPath, let path = try? WorkspaceLiteralFileURL.absolutePath(of: url) else {
@@ -19,17 +27,21 @@ struct ExportArtifactSelection {
             return .failure(.invalidDestinationURL)
         }
         if let kind, !hasAllowedExtension(String(leaf), kind: kind) { return .failure(.unsupportedExtension) }
-        return .success(Self(destinationURL: url, parentPath: "/" + comps.dropLast().joined(separator: "/"), leaf: String(leaf)))
+        return .success(Self(
+            destinationURL: url,
+            parentPath: "/" + comps.dropLast().joined(separator: "/"),
+            leaf: String(leaf)
+        ))
     }
 
     static func hasAllowedExtension(_ leaf: String, kind: ExportArtifactKind) -> Bool {
         let bytes = Array(leaf.utf8)
         guard let dot = bytes.lastIndex(of: 0x2E), dot > 0, dot < bytes.count - 1 else { return false }
         var ext: [UInt8] = []
-        for b in bytes[(dot + 1)...] {
-            switch b {
-            case 0x41 ... 0x5A: ext.append(b + 0x20)
-            case 0x61 ... 0x7A, 0x30 ... 0x39: ext.append(b)
+        for byte in bytes[(dot + 1)...] {
+            switch byte {
+            case 0x41 ... 0x5A: ext.append(byte + 0x20)
+            case 0x61 ... 0x7A, 0x30 ... 0x39: ext.append(byte)
             default: return false
             }
         }
@@ -51,14 +63,18 @@ struct ExportArtifactPreflight {
 struct ExportArtifactStagingDirectory {
     let path: String
     let identity: WorkspaceFileSystemIdentity
-    var url: URL { WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: true) }
+    var url: URL {
+        WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: true)
+    }
 }
 
 struct ExportArtifactStagedFile {
     let path: String
     let identity: WorkspaceFileSystemIdentity
     let byteCount: Int64
-    var url: URL { WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false) }
+    var url: URL {
+        WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
+    }
 }
 
 struct ExportArtifactStagingRefusal: Error {
@@ -90,43 +106,73 @@ struct ExportArtifactScaffolding {
 }
 
 extension ExportArtifactWriter {
-    static func inspect(_ sel: ExportArtifactSelection, hooks: ExportArtifactWriterHooks) -> Result<ExportArtifactPreflight, ExportArtifactFailure> {
+    static func inspect(
+        _ sel: ExportArtifactSelection,
+        hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactPreflight, ExportArtifactFailure> {
         proveLeaf(sel, hooks: hooks).flatMap { proof in
             guard let vals = try? sel.parentURL.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]),
-                  let cs = vals.volumeSupportsCaseSensitiveNames
+                  let caseSensitive = vals.volumeSupportsCaseSensitiveNames
             else { return .failure(.parentAuthorityUnavailable) }
             return .success(.init(proof: proof, inspection: .init(
-                state: proof.state, canonicalLeafURL: sel.leafURL, parentIdentity: proof.parentIdentity, volumeIsCaseSensitive: cs
+                state: proof.state,
+                canonicalLeafURL: sel.leafURL,
+                parentIdentity: proof.parentIdentity,
+                volumeIsCaseSensitive: caseSensitive
             )))
         }
     }
 
-    static func proveLeaf(_ sel: ExportArtifactSelection, hooks: ExportArtifactWriterHooks) -> Result<ExportArtifactLeafProof, ExportArtifactFailure> {
+    static func proveLeaf(
+        _ sel: ExportArtifactSelection,
+        hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactLeafProof, ExportArtifactFailure> {
         let parentID: WorkspaceFileSystemIdentity
         switch hooks.noFollowStatus(sel.parentPath, step: .inspectParent) {
-        case let .failure(f): return .failure(f.code == ELOOP ? .symbolicLinkInParentPath : .parentAuthorityUnavailable)
+        case let .failure(fail): return .failure(fail
+                .code == ELOOP ? .symbolicLinkInParentPath : .parentAuthorityUnavailable)
         case let .success(st) where (st.st_mode & S_IFMT) == S_IFDIR: parentID = DarwinFS.identity(from: st)
         case let .success(st) where (st.st_mode & S_IFMT) == S_IFLNK: return .failure(.symbolicLinkInParentPath)
         case .success: return .failure(.parentAuthorityUnavailable)
         }
-        let leafStatus: stat
         switch hooks.noFollowStatus(sel.leafPath, step: .inspectLeaf) {
-        case let .failure(f):
-            switch f.code {
-            case ENOENT:
-                switch hooks.pathAttributes(sel.parentPath, step: .canonicalizeParent, options: FSOPT_NOFOLLOW_ANY) {
-                case let .failure(pf): return .failure(pf.code == ELOOP ? .symbolicLinkInParentPath : .parentAuthorityUnavailable)
-                case let .success(a) where !a.isDirectory || a.identity != parentID: return .failure(.namespaceChanged)
-                case let .success(a) where a.path.elementsEqual(sel.parentPath.utf8):
-                    return .success(.init(state: .missing, parentIdentity: parentID, leafStatus: nil))
-                case .success: return .failure(.destinationAlias)
-                }
-            case ELOOP: return .failure(.symbolicLinkInParentPath)
-            case ENOTDIR: return .failure(.namespaceChanged)
-            default: return .failure(.parentAuthorityUnavailable)
-            }
-        case let .success(st): leafStatus = st
+        case let .failure(fail):
+            return proveMissingLeaf(sel, parentID: parentID, failureCode: fail.code, hooks: hooks)
+        case let .success(leafStatus):
+            return proveExistingLeaf(sel, parentID: parentID, leafStatus: leafStatus, hooks: hooks)
         }
+    }
+
+    private static func proveMissingLeaf(
+        _ sel: ExportArtifactSelection,
+        parentID: WorkspaceFileSystemIdentity,
+        failureCode: Int32,
+        hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactLeafProof, ExportArtifactFailure> {
+        switch failureCode {
+        case ENOENT:
+            switch hooks.pathAttributes(sel.parentPath, step: .canonicalizeParent, options: FSOPT_NOFOLLOW_ANY) {
+            case let .failure(pf):
+                .failure(pf.code == ELOOP ? .symbolicLinkInParentPath : .parentAuthorityUnavailable)
+            case let .success(attrs) where !attrs.isDirectory || attrs.identity != parentID:
+                .failure(.namespaceChanged)
+            case let .success(attrs) where attrs.path.elementsEqual(sel.parentPath.utf8):
+                .success(.init(state: .missing, parentIdentity: parentID, leafStatus: nil))
+            case .success:
+                .failure(.destinationAlias)
+            }
+        case ELOOP: .failure(.symbolicLinkInParentPath)
+        case ENOTDIR: .failure(.namespaceChanged)
+        default: .failure(.parentAuthorityUnavailable)
+        }
+    }
+
+    private static func proveExistingLeaf(
+        _ sel: ExportArtifactSelection,
+        parentID: WorkspaceFileSystemIdentity,
+        leafStatus: stat,
+        hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactLeafProof, ExportArtifactFailure> {
         switch leafStatus.st_mode & S_IFMT {
         case S_IFREG: break
         case S_IFLNK: return .failure(.symbolicLinkDestination)
@@ -138,15 +184,19 @@ extension ExportArtifactWriter {
     }
 
     private static func proveCanonicalSpelling(
-        _ sel: ExportArtifactSelection, identity: WorkspaceFileSystemIdentity, hooks: ExportArtifactWriterHooks
+        _ sel: ExportArtifactSelection,
+        identity: WorkspaceFileSystemIdentity,
+        hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactFailure? {
         let leafPath = sel.leafPath
         let fd: OwnedFD
         switch hooks.perform(.openLeaf, .open, path: leafPath, {
             leafPath.withCStringPreservingErrno { Darwin.open($0, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC) }
         }) {
-        case let .failure(f):
-            return (f.code == ELOOP || f.code == ENOENT || f.code == ENOTDIR) ? .namespaceChanged : .destinationUnreadable(code: f.code)
+        case let .failure(fail):
+            return (fail.code == ELOOP || fail.code == ENOENT || fail.code == ENOTDIR)
+                ? .namespaceChanged
+                : .destinationUnreadable(code: fail.code)
         case let .success(raw): fd = OwnedFD(rawValue: raw)
         }
         let rawFD = fd.rawValue
@@ -155,9 +205,9 @@ extension ExportArtifactWriter {
               DarwinFS.identity(from: opened) == identity
         else { return .namespaceChanged }
         var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        if case let .failure(f) = hooks.perform(.openLeaf, .getPath, path: leafPath, { Darwin.fcntl(rawFD, F_GETPATH, &buf) }) {
-            return .destinationUnreadable(code: f.code)
-        }
+        if case let .failure(fail) = hooks.perform(.openLeaf, .getPath, path: leafPath, {
+            Darwin.fcntl(rawFD, F_GETPATH, &buf)
+        }) { return .destinationUnreadable(code: fail.code) }
         let returned = buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         hooks.kernelPathObserver?(leafPath, returned)
         let kernel = hooks.kernelPathOverrideForTesting?(leafPath, returned) ?? returned
@@ -165,7 +215,9 @@ extension ExportArtifactWriter {
     }
 
     static func volumeCapabilityFailure(
-        _ sel: ExportArtifactSelection, proof: ExportArtifactLeafProof, hooks: ExportArtifactWriterHooks
+        _ sel: ExportArtifactSelection,
+        proof: ExportArtifactLeafProof,
+        hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactFailure? {
         let url = proof.state == .missing ? sel.parentURL : sel.leafURL
         guard let caps = hooks.capabilities(at: url), caps.exclusiveRename else { return .unsupportedVolumeSemantics }
@@ -174,61 +226,121 @@ extension ExportArtifactWriter {
     }
 
     static func establishStagingDirectory(
-        _ sel: ExportArtifactSelection, preflight: ExportArtifactPreflight,
-        appPrivateRoot: URL?, hooks: ExportArtifactWriterHooks
+        _ sel: ExportArtifactSelection,
+        preflight: ExportArtifactPreflight,
+        appPrivateRoot: URL?,
+        hooks: ExportArtifactWriterHooks
     ) -> Result<ExportArtifactStagingDirectory, ExportArtifactStagingRefusal> {
         let privateRoot = provenPrivateRoot(appPrivateRoot, hooks: hooks)
-        if hooks.isVolumeRoot(sel.parentURL) == true {
-            let sameDev = privateRoot.flatMap { root -> Bool? in
-                guard case let .success(st) = hooks.noFollowStatus(root, step: .inspectPrivateRoot),
-                      (st.st_mode & S_IFMT) == S_IFDIR
-                else { return false }
-                return DarwinFS.identity(from: st).device == preflight.proof.parentIdentity.device
-            } ?? false
-            if !sameDev { return .failure(.init(failure: .volumeRootDestination, removableDirectory: nil, reportedURL: nil)) }
+        if let refusal = checkVolumeRoot(sel, preflight: preflight, privateRoot: privateRoot, hooks: hooks) {
+            return .failure(refusal)
         }
+        return openReturnedStagingDirectory(sel, preflight: preflight, hooks: hooks).flatMap { returned in
+            validateStagingDirectory(returned, sel: sel, preflight: preflight, privateRoot: privateRoot, hooks: hooks)
+        }
+    }
+
+    private static func checkVolumeRoot(
+        _ sel: ExportArtifactSelection,
+        preflight: ExportArtifactPreflight,
+        privateRoot: String?,
+        hooks: ExportArtifactWriterHooks
+    ) -> ExportArtifactStagingRefusal? {
+        guard hooks.isVolumeRoot(sel.parentURL) == true else { return nil }
+        let sameDev = privateRoot.flatMap { root -> Bool? in
+            guard case let .success(st) = hooks.noFollowStatus(root, step: .inspectPrivateRoot),
+                  (st.st_mode & S_IFMT) == S_IFDIR
+            else { return false }
+            return DarwinFS.identity(from: st).device == preflight.proof.parentIdentity.device
+        } ?? false
+        return sameDev ? nil : .init(failure: .volumeRootDestination, removableDirectory: nil, reportedURL: nil)
+    }
+
+    private static func openReturnedStagingDirectory(
+        _ sel: ExportArtifactSelection,
+        preflight: ExportArtifactPreflight,
+        hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactStagingDirectory, ExportArtifactStagingRefusal> {
         guard let returnedURL = try? hooks.stagingDirectory(for: sel.destinationURL),
               let literal = try? WorkspaceLiteralFileURL.absolutePath(of: returnedURL)
-        else { return .failure(.init(failure: .stagingDirectoryUnavailable, removableDirectory: nil, reportedURL: nil)) }
-
+        else { return .failure(.init(failure: .stagingDirectoryUnavailable, removableDirectory: nil, reportedURL: nil))
+        }
         let retPath = WorkspaceRootContainment.normalizedDirectoryPath(literal)
         let retFileURL = WorkspaceLiteralFileURL.fileURL(path: retPath, isDirectory: true)
-        let returned: ExportArtifactStagingDirectory
         switch hooks.noFollowStatus(retPath, step: .inspectStagingDirectory, flags: AT_SYMLINK_NOFOLLOW) {
-        case let .failure(f) where f.code == ENOENT:
+        case let .failure(fail) where fail.code == ENOENT:
             return .failure(.init(failure: .stagingDirectoryUnavailable, removableDirectory: nil, reportedURL: nil))
         case .failure:
-            return .failure(.init(failure: .stagingDirectoryUnavailable, removableDirectory: nil, reportedURL: retFileURL))
+            return .failure(.init(
+                failure: .stagingDirectoryUnavailable,
+                removableDirectory: nil,
+                reportedURL: retFileURL
+            ))
         case let .success(st) where (st.st_mode & S_IFMT) != S_IFDIR:
-            return .failure(.init(failure: .stagingDirectoryUnavailable, removableDirectory: nil, reportedURL: retFileURL))
+            return .failure(.init(
+                failure: .stagingDirectoryUnavailable,
+                removableDirectory: nil,
+                reportedURL: retFileURL
+            ))
         case let .success(st) where DarwinFS.identity(from: st) == preflight.proof.parentIdentity:
-            return .failure(.init(failure: .stagingDirectoryInsideDestinationFolder, removableDirectory: nil, reportedURL: nil))
+            return .failure(.init(
+                failure: .stagingDirectoryInsideDestinationFolder,
+                removableDirectory: nil,
+                reportedURL: nil
+            ))
         case let .success(st):
-            returned = .init(path: retPath, identity: DarwinFS.identity(from: st))
+            return .success(.init(path: retPath, identity: DarwinFS.identity(from: st)))
         }
+    }
 
-        guard case let .success(attrs) = hooks.pathAttributes(returned.path, step: .canonicalizeStagingDirectory, options: FSOPT_NOFOLLOW),
+    private static func validateStagingDirectory(
+        _ returned: ExportArtifactStagingDirectory,
+        sel: ExportArtifactSelection,
+        preflight: ExportArtifactPreflight,
+        privateRoot: String?,
+        hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactStagingDirectory, ExportArtifactStagingRefusal> {
+        guard case let .success(attrs) = hooks.pathAttributes(
+                  returned.path, step: .canonicalizeStagingDirectory, options: FSOPT_NOFOLLOW
+              ),
               attrs.isDirectory, attrs.identity == returned.identity,
               let spelling = String(bytes: attrs.path, encoding: .utf8),
               case let canonicalPath = WorkspaceRootContainment.normalizedDirectoryPath(spelling),
               case let .success(cst) = hooks.noFollowStatus(canonicalPath, step: .inspectStagingDirectory),
               (cst.st_mode & S_IFMT) == S_IFDIR, DarwinFS.identity(from: cst) == returned.identity
-        else { return .failure(.init(failure: .stagingDirectoryUnavailable, removableDirectory: returned, reportedURL: nil)) }
+        else { return .failure(.init(
+            failure: .stagingDirectoryUnavailable,
+            removableDirectory: returned,
+            reportedURL: nil
+        )) }
         let directory = ExportArtifactStagingDirectory(path: canonicalPath, identity: returned.identity)
-
-        if let fail = containmentFailure(directory, sel: sel, preflight: preflight, privateRoot: privateRoot, hooks: hooks) {
+        if let fail = containmentFailure(
+            directory,
+            sel: sel,
+            preflight: preflight,
+            privateRoot: privateRoot,
+            hooks: hooks
+        ) {
             return .failure(.init(failure: fail, removableDirectory: directory, reportedURL: nil))
         }
-        let destDevice = preflight.proof.leafStatus.map { DarwinFS.deviceID($0.st_dev) } ?? preflight.proof.parentIdentity.device
+        let destDevice = preflight.proof.leafStatus.map { DarwinFS.deviceID($0.st_dev) } ?? preflight.proof
+            .parentIdentity.device
         guard directory.identity.device == destDevice else {
-            return .failure(.init(failure: .stagingDirectoryOnDifferentDevice, removableDirectory: directory, reportedURL: nil))
+            return .failure(.init(
+                failure: .stagingDirectoryOnDifferentDevice,
+                removableDirectory: directory,
+                reportedURL: nil
+            ))
         }
         return .success(directory)
     }
 
     private static func containmentFailure(
-        _ dir: ExportArtifactStagingDirectory, sel: ExportArtifactSelection, preflight: ExportArtifactPreflight,
-        privateRoot: String?, hooks: ExportArtifactWriterHooks
+        _ dir: ExportArtifactStagingDirectory,
+        sel: ExportArtifactSelection,
+        preflight: ExportArtifactPreflight,
+        privateRoot: String?,
+        hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactFailure? {
         switch hooks.noFollowStatus("\(dir.path)/..", step: .inspectStagingDirectory) {
         case let .success(st) where DarwinFS.identity(from: st) == preflight.proof.parentIdentity:
@@ -236,12 +348,13 @@ extension ExportArtifactWriter {
         case .success: break
         case .failure: return .stagingDirectoryUnavailable
         }
-        guard pathLies(dir.path, inside: sel.parentPath, caseSensitive: preflight.inspection.volumeIsCaseSensitive) else {
+        guard pathLies(dir.path, inside: sel.parentPath, caseSensitive: preflight.inspection.volumeIsCaseSensitive)
+        else {
             return nil
         }
-        guard let root = privateRoot, pathLiesStrictly(dir.path, inside: root), pathLiesStrictly(root, inside: sel.parentPath) else {
-            return .stagingDirectoryInsideDestinationFolder
-        }
+        guard let root = privateRoot, pathLiesStrictly(dir.path, inside: root),
+              pathLiesStrictly(root, inside: sel.parentPath)
+        else { return .stagingDirectoryInsideDestinationFolder }
         return nil
     }
 
@@ -250,17 +363,21 @@ extension ExportArtifactWriter {
         let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(lit)
         guard case let .success(st) = hooks.noFollowStatus(rootPath, step: .inspectPrivateRoot),
               (st.st_mode & S_IFMT) == S_IFDIR,
-              case let .success(a) = hooks.pathAttributes(rootPath, step: .canonicalizePrivateRoot, options: FSOPT_NOFOLLOW_ANY),
-              a.isDirectory, a.identity == DarwinFS.identity(from: st),
-              let spelling = String(bytes: a.path, encoding: .utf8)
+              case let .success(attrs) = hooks.pathAttributes(
+                  rootPath, step: .canonicalizePrivateRoot, options: FSOPT_NOFOLLOW_ANY
+              ),
+              attrs.isDirectory, attrs.identity == DarwinFS.identity(from: st),
+              let spelling = String(bytes: attrs.path, encoding: .utf8)
         else { return nil }
         return WorkspaceRootContainment.normalizedDirectoryPath(spelling)
     }
 
     static func pathLies(_ path: String, inside dir: String, caseSensitive: Bool) -> Bool {
-        func key(_ c: Substring) -> String {
-            let n = String(c).precomposedStringWithCanonicalMapping
-            return caseSensitive ? n : n.folding(options: [.caseInsensitive], locale: nil).precomposedStringWithCanonicalMapping
+        func key(_ comp: Substring) -> String {
+            let norm = String(comp).precomposedStringWithCanonicalMapping
+            return caseSensitive
+                ? norm
+                : norm.folding(options: [.caseInsensitive], locale: nil).precomposedStringWithCanonicalMapping
         }
         let pc = path.splitOnPathSeparator(omittingEmptySubsequences: true).map(key)
         let dc = dir.splitOnPathSeparator(omittingEmptySubsequences: true).map(key)
@@ -273,16 +390,19 @@ extension ExportArtifactWriter {
         return pc.count > ac.count && zip(pc, ac).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
     }
 
-    static func removeStagingDirectory(_ dir: ExportArtifactStagingDirectory, hooks: ExportArtifactWriterHooks) -> Bool {
+    static func removeStagingDirectory(_ dir: ExportArtifactStagingDirectory,
+                                       hooks: ExportArtifactWriterHooks) -> Bool
+    {
         switch hooks.noFollowStatus(dir.path, step: .proveRemoved) {
-        case let .failure(f): return f.code == ENOENT
+        case let .failure(fail): return fail.code == ENOENT
         case let .success(st):
             guard (st.st_mode & S_IFMT) == S_IFDIR, DarwinFS.identity(from: st) == dir.identity else { return false }
         }
         guard case .success = hooks.perform(.removeStagingDirectory, .rmdir, path: dir.path, {
-            dir.path.withCStringPreservingErrno { Darwin.unlinkat(AT_FDCWD, $0, AT_REMOVEDIR | AT_SYMLINK_NOFOLLOW_ANY) }
+            dir.path
+                .withCStringPreservingErrno { Darwin.unlinkat(AT_FDCWD, $0, AT_REMOVEDIR | AT_SYMLINK_NOFOLLOW_ANY) }
         }) else { return false }
-        if case let .failure(f) = hooks.noFollowStatus(dir.path, step: .proveRemoved) { return f.code == ENOENT }
+        if case let .failure(fail) = hooks.noFollowStatus(dir.path, step: .proveRemoved) { return fail.code == ENOENT }
         return false
     }
 
@@ -295,15 +415,20 @@ extension ExportArtifactWriter {
         {
             let comps = rootPath.splitOnPathSeparator()
             let pCount = sel.parentPath.splitOnPathSeparator().count
-            for count in (pCount + 1) ... comps.count { paths.append("/" + comps.prefix(count).joined(separator: "/")) }
+            for count in (pCount + 1) ... comps.count {
+                paths.append("/" + comps.prefix(count).joined(separator: "/"))
+            }
         }
-        return paths.map { p in
-            let obs: ExportArtifactScaffolding.Obs = switch hooks.noFollowStatus(p, step: .inspectFoundationScaffolding) {
+        return paths.map { path in
+            let obs: ExportArtifactScaffolding.Obs = switch hooks.noFollowStatus(
+                path,
+                step: .inspectFoundationScaffolding
+            ) {
             case let .success(st): .identity(DarwinFS.identity(from: st))
-            case let .failure(f) where f.code == ENOENT: .absent
+            case let .failure(fail) where fail.code == ENOENT: .absent
             case .failure: .unobservable
             }
-            return ExportArtifactScaffolding(path: p, before: obs)
+            return ExportArtifactScaffolding(path: path, before: obs)
         }
     }
 
@@ -313,19 +438,19 @@ extension ExportArtifactWriter {
         hooks: ExportArtifactWriterHooks
     ) -> [URL] {
         let returnedPath: String? = switch result {
-        case let .success(d): d.path
-        case let .failure(r): r.removableDirectory?.path ?? r.reportedURL?.path(percentEncoded: false)
+        case let .success(dir): dir.path
+        case let .failure(ref): ref.removableDirectory?.path ?? ref.reportedURL?.path(percentEncoded: false)
         }
-        return observations.compactMap { o in
-            switch hooks.noFollowStatus(o.path, step: .inspectFoundationScaffolding) {
+        return observations.compactMap { obs in
+            switch hooks.noFollowStatus(obs.path, step: .inspectFoundationScaffolding) {
             case let .success(st):
-                if case let .identity(before) = o.before, DarwinFS.identity(from: st) == before { return nil }
-            case let .failure(f):
-                guard f.code != ENOENT else { return nil }
-                if case .unobservable = o.before,
-                   returnedPath.map({ pathLies($0, inside: o.path, caseSensitive: true) }) != true { return nil }
+                if case let .identity(before) = obs.before, DarwinFS.identity(from: st) == before { return nil }
+            case let .failure(fail):
+                guard fail.code != ENOENT else { return nil }
+                if case .unobservable = obs.before,
+                   returnedPath.map({ pathLies($0, inside: obs.path, caseSensitive: true) }) != true { return nil }
             }
-            return WorkspaceLiteralFileURL.fileURL(path: o.path, isDirectory: true)
+            return WorkspaceLiteralFileURL.fileURL(path: obs.path, isDirectory: true)
         }
     }
 }

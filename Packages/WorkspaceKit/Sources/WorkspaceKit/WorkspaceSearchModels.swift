@@ -158,7 +158,9 @@ public struct WorkspaceSearchRequest: Sendable, Equatable {
     public let dirtyOverlays: WorkspaceSearchOverlayCollection
     public let limits: WorkspaceSearchLimits
 
-    public var rootURL: URL { rootAuthority.canonicalRootURL }
+    public var rootURL: URL {
+        rootAuthority.canonicalRootURL
+    }
 
     public init(
         rootAuthority: WorkspaceFileSystemRootAuthority,
@@ -341,9 +343,17 @@ public struct WorkspaceSearchSummary: Sendable, Equatable {
         self.readInstrumentation = readInstrumentation
     }
 
-    public var hasPerFileTruncation: Bool { !truncatedFilePaths.isEmpty }
-    public var isTruncated: Bool { hasPerFileTruncation || isGloballyTruncated }
-    public var areSkippedFileDetailsTruncated: Bool { omittedSkippedFileCount > 0 }
+    public var hasPerFileTruncation: Bool {
+        !truncatedFilePaths.isEmpty
+    }
+
+    public var isTruncated: Bool {
+        hasPerFileTruncation || isGloballyTruncated
+    }
+
+    public var areSkippedFileDetailsTruncated: Bool {
+        omittedSkippedFileCount > 0
+    }
 }
 
 public enum WorkspaceSearchValidationError: Sendable, Equatable {

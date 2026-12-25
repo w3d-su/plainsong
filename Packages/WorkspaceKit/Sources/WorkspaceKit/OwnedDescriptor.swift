@@ -296,7 +296,9 @@ enum DarwinFS {
         let wordSize = MemoryLayout<UInt32>.size
         let replySize = lengthSize + MemoryLayout<vol_capabilities_attr_t>.size
         var reply = [UInt8](repeating: 0, count: replySize)
-        guard reply.withUnsafeMutableBytes({ Darwin.fgetattrlist(descriptor, &attributes, $0.baseAddress, $0.count, 0) }) == 0 else {
+        guard reply
+            .withUnsafeMutableBytes({ Darwin.fgetattrlist(descriptor, &attributes, $0.baseAddress, $0.count, 0) }) == 0
+        else {
             return nil
         }
         return reply.withUnsafeBytes { bytes in
@@ -378,7 +380,8 @@ enum DarwinFS {
         attributes.commonattr = attrgroup_t(ATTR_CMN_CRTIME)
         let lengthSize = MemoryLayout<UInt32>.size
         var buffer = [UInt8](repeating: 0, count: lengthSize + MemoryLayout<timespec>.size)
-        let read = buffer.withUnsafeMutableBytes { Darwin.fgetattrlist(source, &attributes, $0.baseAddress, $0.count, 0) }
+        let read = buffer
+            .withUnsafeMutableBytes { Darwin.fgetattrlist(source, &attributes, $0.baseAddress, $0.count, 0) }
         let returnedLength = buffer.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
         guard read == 0, Int(returnedLength) >= buffer.count else { return }
         var creationTime = buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: lengthSize, as: timespec.self) }

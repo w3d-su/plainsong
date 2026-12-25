@@ -303,7 +303,12 @@ public struct MarkdownFileStore: Sendable {
         expecting expectation: WorkspaceNoFollowFileWriteExpectation
     ) throws -> WorkspaceFileWriteOutcome {
         _ = try Self.validatedFileKind(for: location.fileURL)
-        return WorkspaceNoFollowFileWriter.write(.prepared(prepared), to: location, expecting: expectation, hooks: .production)
+        return WorkspaceNoFollowFileWriter.write(
+            .prepared(prepared),
+            to: location,
+            expecting: expectation,
+            hooks: .production
+        )
     }
 
     private static func validatedFileKind(for url: URL) throws -> FileKind {

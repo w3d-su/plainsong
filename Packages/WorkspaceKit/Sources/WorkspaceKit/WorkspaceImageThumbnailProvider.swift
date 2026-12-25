@@ -142,8 +142,8 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
         }
         cache.recordMiss()
         let entryID = UUID()
-        let hooks = self.hooks
-        let reader = self.sourceReader
+        let hooks = hooks
+        let reader = sourceReader
         let task = Task {
             await Self.readAndDecode(request, reader: reader, hooks: hooks)
         }
@@ -245,9 +245,9 @@ private extension WorkspaceImageThumbnailProvider {
                 sourcePath: source
             )
         } catch WorkspaceRootContainmentError.absolutePath,
-                WorkspaceRootContainmentError.traversal,
-                WorkspaceRootContainmentError.symlinkEscape,
-                WorkspaceRootContainmentError.fileOutsideRoot
+            WorkspaceRootContainmentError.traversal,
+            WorkspaceRootContainmentError.symlinkEscape,
+            WorkspaceRootContainmentError.fileOutsideRoot
         {
             return .early(.stayRaw(.outsideWorkspace))
         } catch WorkspaceRootContainmentError.emptyRelativePath {

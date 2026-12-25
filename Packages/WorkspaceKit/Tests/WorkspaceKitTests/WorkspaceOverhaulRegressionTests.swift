@@ -15,7 +15,11 @@ final class WorkspaceOverhaulRegressionTests: XCTestCase {
         let root = try makeTemporaryDirectory()
         let docs = root.appendingPathComponent("docs", isDirectory: true)
         try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
-        try "*.md\n!docs/\n!docs/keep.md\n".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "*.md\n!docs/\n!docs/keep.md\n".write(
+            to: root.appendingPathComponent(".gitignore"),
+            atomically: true,
+            encoding: .utf8
+        )
         try "needle".write(to: docs.appendingPathComponent("keep.md"), atomically: true, encoding: .utf8)
         try "needle".write(to: docs.appendingPathComponent("secret.md"), atomically: true, encoding: .utf8)
 
@@ -102,8 +106,14 @@ final class WorkspaceOverhaulRegressionTests: XCTestCase {
         try FileManager.default.createDirectory(at: gitDir, withIntermediateDirectories: true)
         let target = gitDir.appendingPathComponent("note.md")
         try "needle".write(to: target, atomically: true, encoding: .utf8)
-        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("alias1.md"), withDestinationURL: target)
-        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("alias2.md"), withDestinationURL: target)
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("alias1.md"),
+            withDestinationURL: target
+        )
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("alias2.md"),
+            withDestinationURL: target
+        )
 
         let request = try WorkspaceSearchRequest(
             rootAuthority: WorkspaceFileSystemRootAuthority(rootURL: root),
@@ -228,7 +238,10 @@ final class WorkspaceOverhaulRegressionTests: XCTestCase {
         ```
         ## Second Heading
         """
-        XCTAssertEqual(CompletionWorkspaceProvider.frontmatterKeys(in: text), ["title", "description", "tags", "author"])
+        XCTAssertEqual(
+            CompletionWorkspaceProvider.frontmatterKeys(in: text),
+            ["title", "description", "tags", "author"]
+        )
         let base = CompletionWorkspaceBase(
             currentFilePath: "post.md",
             currentFileKind: .markdown,
@@ -247,13 +260,28 @@ final class WorkspaceOverhaulRegressionTests: XCTestCase {
 
         // Budget fits small (16*16*4 = 1024) but NOT huge (120*120*4 = 57600).
         let provider = WorkspaceImageThumbnailProvider(defaultMaxPixelSize: 120, cacheByteBudget: 4096)
-        _ = await provider.load(rootURL: root, documentDirectoryRelativePath: "", source: "small.png", hasDirectoryScope: true)
-        _ = await provider.load(rootURL: root, documentDirectoryRelativePath: "", source: "huge.png", hasDirectoryScope: true)
+        _ = await provider.load(
+            rootURL: root,
+            documentDirectoryRelativePath: "",
+            source: "small.png",
+            hasDirectoryScope: true
+        )
+        _ = await provider.load(
+            rootURL: root,
+            documentDirectoryRelativePath: "",
+            source: "huge.png",
+            hasDirectoryScope: true
+        )
         let statsAfterHuge = await provider.cacheStats()
         XCTAssertEqual(statsAfterHuge.entryCount, 1)
 
         // Small entry must still be cached as a hit!
-        _ = await provider.load(rootURL: root, documentDirectoryRelativePath: "", source: "small.png", hasDirectoryScope: true)
+        _ = await provider.load(
+            rootURL: root,
+            documentDirectoryRelativePath: "",
+            source: "small.png",
+            hasDirectoryScope: true
+        )
         let statsAfterHit = await provider.cacheStats()
         XCTAssertEqual(statsAfterHit.hits, 1)
     }
@@ -294,7 +322,9 @@ final class WorkspaceOverhaulRegressionTests: XCTestCase {
         request: WorkspaceSearchRequest
     ) async -> [WorkspaceSearchEvent] {
         var events: [WorkspaceSearchEvent] = []
-        for await event in service.events(for: request) { events.append(event) }
+        for await event in service.events(for: request) {
+            events.append(event)
+        }
         return events
     }
 
@@ -318,7 +348,12 @@ final class WorkspaceOverhaulRegressionTests: XCTestCase {
         ctx.setFillColor(CGColor(red: 0, green: 0.5, blue: 1, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
         let img = try XCTUnwrap(ctx.makeImage())
-        let dst = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        let dst = try XCTUnwrap(CGImageDestinationCreateWithURL(
+            url as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
         CGImageDestinationAddImage(dst, img, nil)
         XCTAssertTrue(CGImageDestinationFinalize(dst))
     }
@@ -338,6 +373,7 @@ private struct ErrorMappingReader: WorkspaceSearchFileReading {
         if let err = errors[url.lastPathComponent] { throw err }
         throw WorkspaceSearchFileReadError.disappeared
     }
+
     func readFileWithAuthority(
         at location: WorkspaceFileSystemLocation,
         maximumByteCount _: Int
@@ -355,8 +391,9 @@ private struct ConstantReader: WorkspaceSearchFileReading {
         }
         return Data(text.utf8)
     }
+
     func readFileWithAuthority(
-        at location: WorkspaceFileSystemLocation,
+        at _: WorkspaceFileSystemLocation,
         maximumByteCount _: Int
     ) async throws -> WorkspaceSearchFileReadResult {
         WorkspaceSearchFileReadResult(data: Data(text.utf8), fileAuthority: nil)

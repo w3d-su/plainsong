@@ -108,23 +108,24 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
     }
 
     public func readCoherentFile(at location: WorkspaceFileSystemLocation) async -> WorkspaceCoherentFileReadOutcome {
-        let attemptOutcome = WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) { () -> ReadAttemptOutcome in
-            eventHandler?(.accessBegan)
-            defer { eventHandler?(.accessEnded) }
-            for attempt in 0 ..< retryLimit {
-                if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
-                eventHandler?(.preflight(attempt))
-                if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
-                let result = readAttempt(at: location, attempt: attempt)
-                if case .failure(.unstable) = result, attempt + 1 < retryLimit {
+        let attemptOutcome = WorkspaceAnchoredFileSystem
+            .withSecurityScopedAccess(to: location) { () -> ReadAttemptOutcome in
+                eventHandler?(.accessBegan)
+                defer { eventHandler?(.accessEnded) }
+                for attempt in 0 ..< retryLimit {
                     if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
-                    eventHandler?(.retry(attempt))
-                    continue
+                    eventHandler?(.preflight(attempt))
+                    if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
+                    let result = readAttempt(at: location, attempt: attempt)
+                    if case .failure(.unstable) = result, attempt + 1 < retryLimit {
+                        if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
+                        eventHandler?(.retry(attempt))
+                        continue
+                    }
+                    return result
                 }
-                return result
+                return .failure(.unstable)
             }
-            return .failure(.unstable)
-        }
         switch attemptOutcome {
         case let .success(read): return prepareSnapshot(from: read)
         case let .failure(outcome): return outcome
@@ -167,7 +168,9 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         }
     }
 
-    private func prepareSnapshot(from result: WorkspaceAnchoredFileSystem.ReadResult) -> WorkspaceCoherentFileReadOutcome {
+    private func prepareSnapshot(from result: WorkspaceAnchoredFileSystem
+        .ReadResult) -> WorkspaceCoherentFileReadOutcome
+    {
         if Task.isCancelled { eventHandler?(.cancelled); return .cancelled }
         guard let text = String(data: result.data, encoding: .utf8) else { return .invalidUTF8 }
         if Task.isCancelled { eventHandler?(.cancelled); return .cancelled }
@@ -197,8 +200,13 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         ))
     }
 
-    static func metadata(from fileStatus: stat) -> WorkspaceCoherentFileMetadata { DarwinFS.metadata(from: fileStatus) }
-    static func isRegularFile(_ fileStatus: stat) -> Bool { DarwinFS.isRegularFile(fileStatus) }
+    static func metadata(from fileStatus: stat) -> WorkspaceCoherentFileMetadata {
+        DarwinFS.metadata(from: fileStatus)
+    }
+
+    static func isRegularFile(_ fileStatus: stat) -> Bool {
+        DarwinFS.isRegularFile(fileStatus)
+    }
 }
 
 public enum WorkspaceNoFollowFileStatus: Sendable, Equatable {

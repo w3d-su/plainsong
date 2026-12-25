@@ -52,7 +52,9 @@ extension WorkspaceAnchoredFileSystem {
             WriteStaging(chain: chain, descriptor: parentDescriptor, anchor: location, isSeparateDirectory: false)
         }
 
-        func location(named name: String) -> WorkspaceFileSystemLocation? { anchor.sibling(named: name) }
+        func location(named name: String) -> WorkspaceFileSystemLocation? {
+            anchor.sibling(named: name)
+        }
 
         func validateNamespace(destination chain: DirectoryDescriptorChain) throws {
             try chain.validateNamespace()
@@ -97,7 +99,9 @@ extension WorkspaceAnchoredFileSystem {
             ArtifactRemovalContext(chain: chain, parentDescriptor: parentDescriptor, hooks: hooks)
         }
 
-        func validateNamespaces() throws { try staging.validateNamespace(destination: chain) }
+        func validateNamespaces() throws {
+            try staging.validateNamespace(destination: chain)
+        }
 
         func swapStagedNameWithLeaf() -> Int32 {
             WorkspaceAnchoredFileSystem.secureRename(
@@ -167,7 +171,9 @@ extension WorkspaceAnchoredFileSystem {
             )
         } catch is SiblingStagingRefused {
             do {
-                return try withSeparateStaging(for: location, parentDescriptor: parentDescriptor, hooks: hooks) { staging in
+                return try withSeparateStaging(for: location, parentDescriptor: parentDescriptor,
+                                               hooks: hooks)
+                { staging in
                     try performStagedWrite(
                         source, target: target, staging: staging,
                         location: location, chain: chain, parentDescriptor: parentDescriptor, leaf: leaf, hooks: hooks
@@ -189,7 +195,11 @@ extension WorkspaceAnchoredFileSystem {
         leaf: String,
         hooks: Hooks
     ) throws -> WorkspaceFileWriteOutcome {
-        let removalContext = ArtifactRemovalContext(chain: staging.chain, parentDescriptor: staging.descriptor, hooks: hooks)
+        let removalContext = ArtifactRemovalContext(
+            chain: staging.chain,
+            parentDescriptor: staging.descriptor,
+            hooks: hooks
+        )
         let postCleanup = PostCleanupDestinationContext(
             target: target, location: location, chain: chain, parentDescriptor: parentDescriptor, leaf: leaf
         )
@@ -205,7 +215,8 @@ extension WorkspaceAnchoredFileSystem {
                 borrowedDescriptor: error.descriptor, context: removalContext, unlinkCall: .cleanupTemporary
             )
             return postCleanupOutcome(
-                reason: error.reason, artifactState: state, prepared: PreparedRecoveryMaterial(error), context: postCleanup
+                reason: error.reason, artifactState: state, prepared: PreparedRecoveryMaterial(error),
+                context: postCleanup
             )
         } catch {
             return notCommitted(reason: normalizedError(error), artifactState: .none)
@@ -218,7 +229,11 @@ extension WorkspaceAnchoredFileSystem {
             try validatePreparedWrite(prepared, parentDescriptor: staging.descriptor, hooks: hooks)
             switch target {
             case let .existing(_, metadata, _, _):
-                try validateNameStillReferencesDescriptor(parentDescriptor: parentDescriptor, leaf: leaf, metadata: metadata)
+                try validateNameStillReferencesDescriptor(
+                    parentDescriptor: parentDescriptor,
+                    leaf: leaf,
+                    metadata: metadata
+                )
             case .missing:
                 try validateMissingName(parentDescriptor: parentDescriptor, leaf: leaf)
             }
@@ -229,7 +244,8 @@ extension WorkspaceAnchoredFileSystem {
                 borrowedDescriptor: prepared.descriptor, context: removalContext, unlinkCall: .cleanupTemporary
             )
             return postCleanupOutcome(
-                reason: normalizedError(error), artifactState: state, prepared: PreparedRecoveryMaterial(prepared), context: postCleanup
+                reason: normalizedError(error), artifactState: state, prepared: PreparedRecoveryMaterial(prepared),
+                context: postCleanup
             )
         }
 
@@ -255,7 +271,12 @@ extension WorkspaceAnchoredFileSystem {
     ) throws -> WriteTarget {
         switch expectation {
         case let .existing(identity):
-            return try openExistingTarget(parent: parentDescriptor, leaf: leaf, expectedIdentity: identity, expectedContent: nil)
+            return try openExistingTarget(
+                parent: parentDescriptor,
+                leaf: leaf,
+                expectedIdentity: identity,
+                expectedContent: nil
+            )
         case let .existingContent(identity, digest):
             return try openExistingTarget(
                 parent: parentDescriptor, leaf: leaf, expectedIdentity: identity,
@@ -266,7 +287,12 @@ extension WorkspaceAnchoredFileSystem {
             return .missing
         case .existingOrMissing:
             do {
-                return try openExistingDescriptor(parent: parentDescriptor, leaf: leaf, requiresReadAccess: false, expectedContent: nil)
+                return try openExistingDescriptor(
+                    parent: parentDescriptor,
+                    leaf: leaf,
+                    requiresReadAccess: false,
+                    expectedContent: nil
+                )
             } catch WorkspaceAnchoredFileSystemError.missing {
                 return .missing
             }
@@ -289,7 +315,12 @@ extension WorkspaceAnchoredFileSystem {
         }
         do {
             if let expectedContent {
-                try validateExpectedContent(descriptor: fd, metadata: metadata, expectedContent: expectedContent, forceRead: true)
+                try validateExpectedContent(
+                    descriptor: fd,
+                    metadata: metadata,
+                    expectedContent: expectedContent,
+                    forceRead: true
+                )
             }
             try validateNameStillReferencesDescriptor(parentDescriptor: parent, leaf: leaf, metadata: metadata)
             return target
@@ -339,7 +370,7 @@ extension WorkspaceAnchoredFileSystem {
         if !staging.isSeparateDirectory, hooks.injectedFailure?(.createSiblingTemporary) != nil {
             throw SiblingStagingRefused()
         }
-        let mode: mode_t = switch target {
+        let mode = switch target {
         case .existing: mode_t(S_IRUSR | S_IWUSR)
         case .missing: mode_t(0o666)
         }
@@ -366,7 +397,8 @@ extension WorkspaceAnchoredFileSystem {
         } catch {
             throw TemporaryPreparationError(
                 reason: normalizedError(error), name: name, location: artifactLocation,
-                descriptor: raw, expectedIdentity: nil, expectedByteCount: expectedByteCount, expectedSHA256Digest: expectedDigest
+                descriptor: raw, expectedIdentity: nil, expectedByteCount: expectedByteCount,
+                expectedSHA256Digest: expectedDigest
             )
         }
         hooks.emit(.temporaryFileCreated)
@@ -384,7 +416,8 @@ extension WorkspaceAnchoredFileSystem {
                 throw writeFailure(errorNumber: errno, otherwise: .durabilityFailed)
             }
             let metadata = try regularFileMetadata(descriptor: raw)
-            guard metadata.identity == createdMetadata.identity else { throw WorkspaceAnchoredFileSystemError.changedIdentity }
+            guard metadata.identity == createdMetadata.identity
+            else { throw WorkspaceAnchoredFileSystemError.changedIdentity }
             guard metadata.byteCount == expectedByteCount else { throw WorkspaceAnchoredFileSystemError.changedContent }
             if hooks.hasTestInstrumentation {
                 guard try fileContentsMatch(descriptor: raw, bytes: expectedBytes) else {
@@ -405,5 +438,4 @@ extension WorkspaceAnchoredFileSystem {
             )
         }
     }
-
 }

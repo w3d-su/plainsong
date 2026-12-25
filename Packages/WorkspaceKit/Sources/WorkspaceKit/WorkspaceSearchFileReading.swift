@@ -58,8 +58,8 @@ public extension WorkspaceSearchFileReading {
         at location: WorkspaceFileSystemLocation,
         maximumByteCount: Int
     ) async throws -> WorkspaceSearchFileReadResult {
-        WorkspaceSearchFileReadResult(
-            data: try await readFile(at: location, maximumByteCount: maximumByteCount),
+        try await WorkspaceSearchFileReadResult(
+            data: readFile(at: location, maximumByteCount: maximumByteCount),
             fileAuthority: nil
         )
     }
@@ -77,7 +77,9 @@ public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
     let retryLimit: Int
     let eventHandler: (@Sendable (Event) -> Void)?
 
-    var supportsFastCache: Bool { eventHandler == nil }
+    var supportsFastCache: Bool {
+        eventHandler == nil
+    }
 
     public init() {
         retryLimit = 3
@@ -162,7 +164,9 @@ public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
                         let result = try WorkspaceAnchoredFileSystem.read(
                             location,
                             maximumByteCount: byteCap,
-                            hooks: .init(eventHandler: { emit($0, attempt: attempt, locationPath: location.relativePath) })
+                            hooks: .init(eventHandler: {
+                                emit($0, attempt: attempt, locationPath: location.relativePath)
+                            })
                         )
                         return WorkspaceSearchFileReadResult(
                             data: result.data,

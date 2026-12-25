@@ -92,7 +92,10 @@ enum WorkspaceDirectoryCloneSourceSupport {
             for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination.rootURL, create: true
         )
         let createdPath = try WorkspaceLiteralFileURL.absolutePath(of: createdURL)
-        let raw = createdPath.withCStringPreservingErrno { Darwin.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) }
+        let raw = createdPath.withCStringPreservingErrno { Darwin.open(
+            $0,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        ) }
         guard let descriptor = OwnedFD(taking: raw) else { throw WorkspaceItemMutationFailure.unreadable }
 
         let named = try captureSnapshot(descriptor: descriptor.rawValue, requiresNamedLink: true, includePath: true)
@@ -142,12 +145,15 @@ enum WorkspaceDirectoryCloneSourceSupport {
         let path = try WorkspaceLiteralFileURL.absolutePath(of: url)
         let raw = path.withCStringPreservingErrno { Darwin.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) }
         guard let fd = OwnedFD(taking: raw) else { throw WorkspaceItemMutationFailure.unreadable }
-        guard try captureSnapshot(descriptor: fd.rawValue, requiresNamedLink: true, includePath: true) == expected else {
+        guard try captureSnapshot(descriptor: fd.rawValue, requiresNamedLink: true, includePath: true) == expected
+        else {
             throw WorkspaceItemMutationFailure.unreadable
         }
     }
 
-    private static func captureSnapshot(descriptor: Int32, requiresNamedLink: Bool, includePath: Bool) throws -> Snapshot {
+    private static func captureSnapshot(descriptor: Int32, requiresNamedLink: Bool,
+                                        includePath: Bool) throws -> Snapshot
+    {
         _ = try descriptorExtendedAttributes(descriptor)
         let beforePath = includePath ? try descriptorReportedPath(descriptor) : Data()
         var before = stat()
@@ -188,12 +194,19 @@ enum WorkspaceDirectoryCloneSourceSupport {
         )
     }
 
-    private static func descriptorExtendedAttributes(_ descriptor: Int32) throws -> [String: WorkspaceDirectoryExtendedAttributeValue] {
+    private static func descriptorExtendedAttributes(_ descriptor: Int32) throws
+        -> [String: WorkspaceDirectoryExtendedAttributeValue]
+    {
         let count = Darwin.flistxattr(descriptor, nil, 0, 0)
         guard count >= 0 else { throw WorkspaceAnchoredFileSystemError.unreadable }
         guard count > 0 else { return [:] }
         var buffer = [CChar](repeating: 0, count: count)
-        let readCount = buffer.withUnsafeMutableBufferPointer { Darwin.flistxattr(descriptor, $0.baseAddress, $0.count, 0) }
+        let readCount = buffer.withUnsafeMutableBufferPointer { Darwin.flistxattr(
+            descriptor,
+            $0.baseAddress,
+            $0.count,
+            0
+        ) }
         guard readCount == count else { throw WorkspaceAnchoredFileSystemError.unreadable }
         let names = buffer.map { UInt8(bitPattern: $0) }.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
         guard names.allSatisfy(allowedXattrs.contains) else { throw WorkspaceAnchoredFileSystemError.unreadable }
@@ -221,7 +234,9 @@ enum WorkspaceDirectoryCloneSourceSupport {
         attributes.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
         attributes.commonattr = attrgroup_t(ATTR_CMN_FULLPATH)
         var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN) + 32)
-        guard buffer.withUnsafeMutableBytes({ Darwin.fgetattrlist(descriptor, &attributes, $0.baseAddress, $0.count, 0) }) == 0 else {
+        guard buffer
+            .withUnsafeMutableBytes({ Darwin.fgetattrlist(descriptor, &attributes, $0.baseAddress, $0.count, 0) }) == 0
+        else {
             throw WorkspaceItemMutationFailure.unreadable
         }
         let path = buffer.withUnsafeBytes { bytes -> Data? in
@@ -231,7 +246,10 @@ enum WorkspaceDirectoryCloneSourceSupport {
             let returnedLength = Int(bytes.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
             guard returnedLength >= lengthSize + referenceSize, returnedLength <= bytes.count else { return nil }
             let dataOffset = Int(bytes.loadUnaligned(fromByteOffset: lengthSize, as: Int32.self))
-            let pathLength = Int(bytes.loadUnaligned(fromByteOffset: lengthSize + MemoryLayout<Int32>.size, as: UInt32.self))
+            let pathLength = Int(bytes.loadUnaligned(
+                fromByteOffset: lengthSize + MemoryLayout<Int32>.size,
+                as: UInt32.self
+            ))
             let pathStart = lengthSize + dataOffset
             guard pathLength > 1, pathStart >= lengthSize + referenceSize,
                   pathStart <= returnedLength, pathLength <= returnedLength - pathStart

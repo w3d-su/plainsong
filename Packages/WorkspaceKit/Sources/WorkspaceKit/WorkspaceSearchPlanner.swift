@@ -109,7 +109,10 @@ enum WorkspaceSearchCandidatePlanner {
                 items.append(.ignored(sortKey: path))
                 ignoredCount += 1
             } else {
-                items.append(.candidate(sortKey: path, candidate: WorkspaceSearchCandidate(relativePath: path, overlay: nil)))
+                items.append(.candidate(
+                    sortKey: path,
+                    candidate: WorkspaceSearchCandidate(relativePath: path, overlay: nil)
+                ))
             }
         }
         items.sort(by: comparePlanItems)
@@ -158,7 +161,10 @@ enum WorkspaceSearchCandidatePlanner {
             for start in stride(from: 0, to: entries.count, by: batchSize) {
                 let slice = entries[start ..< min(start + batchSize, entries.count)]
                 group.addTask {
-                    try (start / batchSize, slice.map { try classify($0, rootAuthority: rootAuthority, rootValid: rootValid) })
+                    try (
+                        start / batchSize,
+                        slice.map { try classify($0, rootAuthority: rootAuthority, rootValid: rootValid) }
+                    )
                 }
             }
             var batches = Array(repeating: [EntryClassification](), count: workers)
@@ -182,7 +188,10 @@ enum WorkspaceSearchCandidatePlanner {
         } catch {
             return .invalid(.skipped(
                 sortKey: sortKey,
-                skippedFile: WorkspaceSearchSkippedFile(relativePath: entry.relativePath, reason: skipReason(for: error))
+                skippedFile: WorkspaceSearchSkippedFile(
+                    relativePath: entry.relativePath,
+                    reason: skipReason(for: error)
+                )
             ))
         }
 
@@ -223,14 +232,20 @@ enum WorkspaceSearchCandidatePlanner {
             guard hasMarkdownExtension(relativePath) else {
                 return .invalid(.skipped(
                     sortKey: relativePath,
-                    skippedFile: WorkspaceSearchSkippedFile(relativePath: relativePath, reason: .unsupportedPhysicalFileKind)
+                    skippedFile: WorkspaceSearchSkippedFile(
+                        relativePath: relativePath,
+                        reason: .unsupportedPhysicalFileKind
+                    )
                 ))
             }
             return .candidate(relativePath)
         case .notRegularFile:
             return .invalid(.skipped(
                 sortKey: relativePath,
-                skippedFile: WorkspaceSearchSkippedFile(relativePath: relativePath, reason: .unsupportedPhysicalFileKind)
+                skippedFile: WorkspaceSearchSkippedFile(
+                    relativePath: relativePath,
+                    reason: .unsupportedPhysicalFileKind
+                )
             ))
         case .needsCanonicalization:
             break
@@ -257,7 +272,10 @@ enum WorkspaceSearchCandidatePlanner {
         guard hasMarkdownExtension(canonicalRelativePath) else {
             return .invalid(.skipped(
                 sortKey: relativePath,
-                skippedFile: WorkspaceSearchSkippedFile(relativePath: relativePath, reason: .unsupportedPhysicalFileKind)
+                skippedFile: WorkspaceSearchSkippedFile(
+                    relativePath: relativePath,
+                    reason: .unsupportedPhysicalFileKind
+                )
             ))
         }
         if isAlwaysIgnored(canonicalRelativePath) {
@@ -331,7 +349,8 @@ enum WorkspaceSearchCandidatePlanner {
             let name = String(component)
             if WorkspaceIgnoredDirectories.contains(name) { return true }
             if let dot = component.utf8.lastIndex(of: 0x2E), dot != component.startIndex {
-                let ext = WorkspaceIgnoredDirectories.asciiLowercased(String(component[component.utf8.index(after: dot)...]))
+                let ext = WorkspaceIgnoredDirectories
+                    .asciiLowercased(String(component[component.utf8.index(after: dot)...]))
                 if packageExtensions.contains(ext) { return true }
             }
         }

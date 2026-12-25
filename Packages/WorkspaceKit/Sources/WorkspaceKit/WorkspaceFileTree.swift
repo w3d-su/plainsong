@@ -57,8 +57,13 @@ public struct WorkspaceFileNode: Identifiable, Sendable, Equatable {
     public let mutationExpectation: WorkspaceItemMutationExpectation?
     public var children: [WorkspaceFileNode]
 
-    public var isDirectory: Bool { kind == .directory }
-    public var isEditableMarkdown: Bool { kind.isEditableMarkdown }
+    public var isDirectory: Bool {
+        kind == .directory
+    }
+
+    public var isEditableMarkdown: Bool {
+        kind.isEditableMarkdown
+    }
 
     public init(
         id: ID,

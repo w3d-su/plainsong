@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import MarkdownCore
 
@@ -14,7 +13,9 @@ struct WorkspaceSearchPipelineFailureInjector: Sendable {
     let failurePoint: WorkspaceSearchPipelineFailurePoint?
     let checkpointHandler: (@Sendable (WorkspaceSearchPipelineFailurePoint) -> Void)?
 
-    var isDisabled: Bool { failurePoint == nil && checkpointHandler == nil }
+    var isDisabled: Bool {
+        failurePoint == nil && checkpointHandler == nil
+    }
 
     init(
         failurePoint: WorkspaceSearchPipelineFailurePoint?,
@@ -32,6 +33,7 @@ struct WorkspaceSearchPipelineFailureInjector: Sendable {
 }
 
 private struct WorkspaceSearchInjectedProducerError: Error {}
+private struct WorkspaceSearchPipelineInvariantError: Error {}
 
 /// Cancellable, deterministic orchestration for MarkdownCore workspace text search.
 public struct WorkspaceSearchService: Sendable {
@@ -56,7 +58,10 @@ public struct WorkspaceSearchService: Sendable {
         checkpointHandler: @escaping @Sendable (WorkspaceSearchPipelineFailurePoint) -> Void
     ) {
         self.reader = reader
-        failureInjector = WorkspaceSearchPipelineFailureInjector(failurePoint: nil, checkpointHandler: checkpointHandler)
+        failureInjector = WorkspaceSearchPipelineFailureInjector(
+            failurePoint: nil,
+            checkpointHandler: checkpointHandler
+        )
         cache = nil
     }
 
@@ -93,213 +98,344 @@ public struct WorkspaceSearchService: Sendable {
     }
 }
 
-/// Bounded per-service cache for plans and raw UTF-8 file bytes keyed by `(rootAuthority, workspaceGeneration)`.
-final class WorkspaceSearchCache: @unchecked Sendable {
-    private static let maxSlabBytes = 32 * 1024 * 1024
+struct WorkspaceSearchPipeline {
+    let request: WorkspaceSearchRequest
+    let reader: any WorkspaceSearchFileReading
+    let continuation: AsyncStream<WorkspaceSearchEvent>.Continuation
+    let failureInjector: WorkspaceSearchPipelineFailureInjector
+    let cache: WorkspaceSearchCache?
 
-    struct PlanKey: Equatable {
-        let physicalIdentity: WorkspaceFileSystemIdentity
-        let canonicalRootPath: WorkspacePathByteKey
-        let workspaceGeneration: UInt64
-        let snapshotEntryCount: Int
-        let snapshotHash: Int
-        let limits: WorkspaceSearchLimits
-    }
-
-    struct CachedFile {
-        let data: Data
-        let identity: WorkspaceFileSystemIdentity
-        let utf8Scan: RawUTF8Prefilter.UTF8Scan
-    }
-
-    private let lock = NSLock()
-    private var key: PlanKey?
-    private var basePlan: WorkspaceSearchCandidatePlan?
-    private var files: [WorkspacePathByteKey: CachedFile] = [:]
-    private var slabBytes = 0
-
-    static func makeKey(for request: WorkspaceSearchRequest) -> PlanKey {
-        var hasher = Hasher()
-        hasher.combine(request.snapshot.entries.count)
-        for entry in request.snapshot.entries {
-            hasher.combine(entry.relativePath)
-            hasher.combine(entry.identity)
-        }
-        return PlanKey(
-            physicalIdentity: request.rootAuthority.physicalIdentity,
-            canonicalRootPath: WorkspacePathByteKey(request.rootAuthority.canonicalRootURL.path(percentEncoded: false)),
+    private var context: WorkspaceSearchContext {
+        WorkspaceSearchContext(
+            rootIdentity: request.rootIdentity,
             workspaceGeneration: request.workspaceGeneration,
-            snapshotEntryCount: request.snapshot.entries.count,
-            snapshotHash: hasher.finalize(),
-            limits: request.limits
+            queryGeneration: request.queryGeneration
         )
     }
 
-    func lookupPlan(for planKey: PlanKey) -> WorkspaceSearchCandidatePlan? {
-        lock.withLock { key == planKey ? basePlan : nil }
+    func run() async throws {
+        if let validationError = validationError(for: request.query) {
+            try yield(.validationFailure(context, validationError))
+            return
+        }
+
+        let planKey = cache.map { _ in WorkspaceSearchCache.makeKey(for: request) }
+        let plan = try await resolvePlan(planKey: planKey)
+        try failureInjector.checkpoint(.afterPlanning)
+        try await execute(plan: plan, planKey: planKey)
     }
 
-    func storePlan(_ plan: WorkspaceSearchCandidatePlan, for planKey: PlanKey) {
-        lock.withLock {
-            if key != planKey {
-                key = planKey
-                files.removeAll(keepingCapacity: true)
-                slabBytes = 0
+    private func resolvePlan(planKey: WorkspaceSearchCache.PlanKey?) async throws -> WorkspaceSearchCandidatePlan {
+        if let cache, let planKey, let cachedBase = cache.lookupPlan(for: planKey) {
+            return WorkspaceSearchCandidatePlanner.bindOverlays(request.dirtyOverlays, to: cachedBase)
+        }
+        let basePlan = try await WorkspaceSearchCandidatePlanner.makeBasePlan(
+            snapshot: request.snapshot,
+            rootAuthority: request.rootAuthority,
+            limits: request.limits,
+            reader: reader
+        )
+        if let cache, let planKey { cache.storePlan(basePlan, for: planKey) }
+        return WorkspaceSearchCandidatePlanner.bindOverlays(request.dirtyOverlays, to: basePlan)
+    }
+
+    private func execute(plan: WorkspaceSearchCandidatePlan, planKey: WorkspaceSearchCache.PlanKey?) async throws {
+        let candidates: [(Int, WorkspaceSearchCandidate)] = plan.items.enumerated().compactMap { index, item in
+            guard case let .candidate(_, candidate) = item else { return nil }
+            return (index, candidate)
+        }
+        let perFileLimit = max(0, request.limits.maximumMatchesPerFile)
+        let config = SearchRunConfig(
+            request: request,
+            reader: reader,
+            cache: cache,
+            planKey: planKey,
+            prefilter: RawUTF8Prefilter(query: request.query),
+            accountingOnly: SearchAtomicFlag(),
+            runMatchingInWorker: failureInjector.isDisabled,
+            perFileMatcherLimit: perFileLimit < Int.max ? max(1, perFileLimit + 1) : Int.max,
+            failureInjector: failureInjector,
+            context: context
+        )
+        var state = SearchExecutionState()
+
+        try await withThrowingTaskGroup(of: SearchWorkerOutcome.self) { group in
+            defer {
+                group.cancelAll()
+                state.buffered.removeAll(keepingCapacity: false)
             }
-            basePlan = plan
+            try schedule(candidates, config: config, group: &group, state: &state)
+
+            for planIndex in plan.items.indices {
+                try Task.checkCancellation()
+                try await processItem(
+                    plan.items[planIndex],
+                    at: planIndex,
+                    candidates: candidates,
+                    config: config,
+                    group: &group,
+                    state: &state
+                )
+                try emitProgressIfNeeded(for: plan, state: &state)
+            }
+        }
+
+        try Task.checkCancellation()
+        try emitProgressIfNeeded(for: plan, state: &state, forceFinal: true)
+        try yield(.completed(context, state.summary(for: plan)))
+    }
+
+    private func processItem(
+        _ item: WorkspaceSearchCandidatePlanItem,
+        at planIndex: Int,
+        candidates: [(Int, WorkspaceSearchCandidate)],
+        config: SearchRunConfig,
+        group: inout ThrowingTaskGroup<SearchWorkerOutcome, any Error>,
+        state: inout SearchExecutionState
+    ) async throws {
+        switch item {
+        case .ignored:
+            state.completedFileCount += 1
+        case let .skipped(_, skipped):
+            try recordSkipped(skipped, state: &state)
+            state.completedFileCount += 1
+        case .candidate:
+            let outcome = try await nextOutcome(
+                for: planIndex,
+                candidates: candidates,
+                config: config,
+                group: &group,
+                state: &state
+            )
+            state.recordDiskRead(outcome.diskReadByteCount)
+            try processPayload(outcome.payload, config: config, state: &state)
+            state.completedFileCount += 1
         }
     }
 
-    func lookupFile(pathKey: WorkspacePathByteKey, planKey: PlanKey) -> CachedFile? {
-        lock.withLock { key == planKey ? files[pathKey] : nil }
+    private func nextOutcome(
+        for planIndex: Int,
+        candidates: [(Int, WorkspaceSearchCandidate)],
+        config: SearchRunConfig,
+        group: inout ThrowingTaskGroup<SearchWorkerOutcome, any Error>,
+        state: inout SearchExecutionState
+    ) async throws -> SearchWorkerOutcome {
+        while state.buffered[planIndex] == nil {
+            guard let outcome = try await group.next() else { throw WorkspaceSearchPipelineInvariantError() }
+            try Task.checkCancellation()
+            state.inFlight -= 1
+            state.buffered[outcome.planIndex] = outcome
+            state.receivedOutcomes += 1
+            state.recordWindowMaximums()
+            try failureInjector.checkpoint(.afterReadOutcome(state.receivedOutcomes))
+            try schedule(candidates, config: config, group: &group, state: &state)
+        }
+        guard let outcome = state.buffered.removeValue(forKey: planIndex) else {
+            throw WorkspaceSearchPipelineInvariantError()
+        }
+        try schedule(candidates, config: config, group: &group, state: &state)
+        return outcome
     }
 
-    func storeFile(_ entry: CachedFile, pathKey: WorkspacePathByteKey, planKey: PlanKey) {
-        lock.withLock {
-            guard key == planKey, files[pathKey] == nil, slabBytes + entry.data.count <= Self.maxSlabBytes else { return }
-            files[pathKey] = entry
-            slabBytes += entry.data.count
+    private func schedule(
+        _ candidates: [(Int, WorkspaceSearchCandidate)],
+        config: SearchRunConfig,
+        group: inout ThrowingTaskGroup<SearchWorkerOutcome, any Error>,
+        state: inout SearchExecutionState
+    ) throws {
+        while state.nextCandidate < candidates.count, state.outstandingCount < config.concurrencyLimit {
+            try Task.checkCancellation()
+            let (planIndex, candidate) = candidates[state.nextCandidate]
+            group.addTask { try await config.readAndMatch(candidate: candidate, at: planIndex) }
+            state.nextCandidate += 1
+            state.inFlight += 1
+            state.maximumConcurrent = max(state.maximumConcurrent, state.inFlight)
+            state.recordWindowMaximums()
         }
+    }
+
+    private func processPayload(
+        _ payload: SearchWorkerPayload,
+        config: SearchRunConfig,
+        state: inout SearchExecutionState
+    ) throws {
+        switch payload {
+        case let .skipped(skipped):
+            try recordSkipped(skipped, state: &state)
+        case .noMatch:
+            state.searchedFileCount += 1
+        case let .matched(relativePath, discovered, fingerprint, fileAuthority):
+            state.searchedFileCount += 1
+            guard state.matching else { return }
+            try emitMatches(
+                discovered: discovered,
+                relativePath: relativePath,
+                fingerprint: { fingerprint ?? WorkspaceSearchContentFingerprint(text: "") },
+                fileAuthority: fileAuthority,
+                config: config,
+                state: &state
+            )
+        case let .deferredText(text, relativePath, fileAuthority):
+            state.searchedFileCount += 1
+            guard state.matching else { return }
+            try Task.checkCancellation()
+            try failureInjector.checkpoint(.beforeMatching(relativePath))
+            let discovered = TextSearchEngine.matches(
+                in: text,
+                query: request.query,
+                limit: config.perFileMatcherLimit
+            )
+            try Task.checkCancellation()
+            try emitMatches(
+                discovered: discovered,
+                relativePath: relativePath,
+                fingerprint: { WorkspaceSearchContentFingerprint(text: text) },
+                fileAuthority: fileAuthority,
+                config: config,
+                state: &state
+            )
+        }
+    }
+
+    private func emitMatches(
+        discovered: [TextSearchMatch],
+        relativePath: String,
+        fingerprint: () -> WorkspaceSearchContentFingerprint,
+        fileAuthority: WorkspaceSearchFileAuthority?,
+        config: SearchRunConfig,
+        state: inout SearchExecutionState
+    ) throws {
+        let perFileLimit = max(0, request.limits.maximumMatchesPerFile)
+        let fileMatches = Array(discovered.prefix(perFileLimit))
+        let isPerFileTruncated = discovered.count > fileMatches.count
+        let remaining = max(0, config.globalMatchLimit - state.totalEmittedMatchCount)
+        let emitted = Array(fileMatches.prefix(remaining))
+        let globalOverflow = fileMatches.count > emitted.count
+
+        if isPerFileTruncated, !emitted.isEmpty || remaining > 0 {
+            state.truncatedFilePaths.append(relativePath)
+        }
+        if !emitted.isEmpty {
+            try yield(.fileResult(
+                context,
+                WorkspaceSearchFileResult(
+                    relativePath: relativePath,
+                    contentFingerprint: fingerprint(),
+                    matches: emitted,
+                    isTruncated: isPerFileTruncated || globalOverflow,
+                    fileAuthority: fileAuthority
+                )
+            ))
+            state.totalEmittedMatchCount += emitted.count
+        }
+        if globalOverflow {
+            state.isGloballyTruncated = true
+            state.matching = false
+            config.accountingOnly.set()
+        }
+    }
+
+    private func recordSkipped(_ skipped: WorkspaceSearchSkippedFile, state: inout SearchExecutionState) throws {
+        state.skippedFileCount += 1
+        guard state.skippedFiles.count < request.limits.maximumReportedSkippedFiles else { return }
+        state.skippedFiles.append(skipped)
+        try yield(.skippedFile(context, skipped))
+    }
+
+    private func emitProgressIfNeeded(
+        for plan: WorkspaceSearchCandidatePlan,
+        state: inout SearchExecutionState,
+        forceFinal: Bool = false
+    ) throws {
+        let completed = state.completedFileCount
+        guard state.lastProgressCompleted != completed else { return }
+        let maxEvents = request.limits.maximumProgressEvents
+        if forceFinal {
+            guard state.progressEventCount < maxEvents else { return }
+        } else {
+            let total = plan.candidateFileCount
+            guard total > 0 else { return }
+            let stride = (total / maxEvents) + (total.isMultiple(of: maxEvents) ? 0 : 1)
+            guard completed == total || completed.isMultiple(of: stride) else { return }
+        }
+        try yield(.progress(
+            context,
+            WorkspaceSearchProgress(completedFileCount: completed, candidateFileCount: plan.candidateFileCount)
+        ))
+        state.progressEventCount += 1
+        state.lastProgressCompleted = completed
+    }
+
+    private func validationError(for query: TextSearchQuery) -> WorkspaceSearchValidationError? {
+        if query.pattern.isEmpty { return .emptyQuery }
+        if query.pattern.contains(where: \.isNewline) { return .newlineInQuery }
+        if query.pattern.utf16.count > TextSearchEngine.maximumPatternUTF16Length {
+            return .overlongQuery(maximumUTF16Length: TextSearchEngine.maximumPatternUTF16Length)
+        }
+        return nil
+    }
+
+    private func yield(_ event: WorkspaceSearchEvent) throws {
+        try Task.checkCancellation()
+        if case .terminated = continuation.yield(event) { throw WorkspaceSearchPipelineInvariantError() }
+        try Task.checkCancellation()
     }
 }
 
-/// Fast raw UTF-8 validator and needle pre-filter avoiding `String` / `NSString` decoding on non-matching files.
-struct RawUTF8Prefilter: Sendable {
-    struct UTF8Scan: Sendable {
-        let isValid: Bool
-        /// True if any byte sequence in the buffer is a non-ASCII scalar that case-folds to ASCII (`ß`, `ẞ`, `İ`, `ı`, `ſ`, `K`).
-        let hasSpecialFoldToASCII: Bool
+private struct SearchExecutionState {
+    var matching = true
+    var nextCandidate = 0
+    var inFlight = 0
+    var maximumConcurrent = 0
+    var maximumBuffered = 0
+    var maximumOutstanding = 0
+    var buffered: [Int: SearchWorkerOutcome] = [:]
+    var receivedOutcomes = 0
+    var completedFileCount = 0
+    var progressEventCount = 0
+    var lastProgressCompleted: Int?
+    var searchedFileCount = 0
+    var totalEmittedMatchCount = 0
+    var diskReadCount = 0
+    var diskReadByteCount = 0
+    var skippedFileCount = 0
+    var skippedFiles: [WorkspaceSearchSkippedFile] = []
+    var truncatedFilePaths: [String] = []
+    var isGloballyTruncated = false
+
+    var outstandingCount: Int {
+        inFlight + buffered.count
     }
 
-    private enum Mode: Sendable {
-        case exactASCIIBytes([UInt8])
-        case asciiCaseInsensitive([UInt8])
-        case mustDecode
+    mutating func recordWindowMaximums() {
+        maximumBuffered = max(maximumBuffered, buffered.count)
+        maximumOutstanding = max(maximumOutstanding, outstandingCount)
     }
 
-    private let mode: Mode
-
-    init(query: TextSearchQuery) {
-        let utf8 = Array(query.pattern.utf8)
-        guard !utf8.isEmpty, !utf8.contains(where: { $0 >= 0x80 }) else {
-            mode = .mustDecode
-            return
-        }
-        let isCaseSensitive: Bool = switch query.caseSensitivity {
-        case .sensitive: true
-        case .insensitive: false
-        case .smart: utf8.contains { $0 >= 0x41 && $0 <= 0x5A }
-        }
-        if isCaseSensitive {
-            mode = .exactASCIIBytes(utf8)
-        } else {
-            mode = .asciiCaseInsensitive(utf8.map { ($0 >= 0x41 && $0 <= 0x5A) ? ($0 | 0x20) : $0 })
-        }
+    mutating func recordDiskRead(_ byteCount: Int?) {
+        guard let byteCount else { return }
+        diskReadCount += 1
+        diskReadByteCount += byteCount
     }
 
-    func mightMatch(_ data: Data, hasSpecialFoldToASCII: Bool) -> Bool {
-        switch mode {
-        case .mustDecode:
-            return true
-        case let .exactASCIIBytes(needle):
-            guard data.count >= needle.count else { return false }
-            return data.withUnsafeBytes { haystack in
-                needle.withUnsafeBytes { target in
-                    guard let hBase = haystack.baseAddress, let tBase = target.baseAddress else { return false }
-                    return Darwin.memmem(hBase, haystack.count, tBase, target.count) != nil
-                }
-            }
-        case let .asciiCaseInsensitive(lowerNeedle):
-            if hasSpecialFoldToASCII { return true }
-            let needleCount = lowerNeedle.count
-            guard data.count >= needleCount else { return false }
-            let firstLower = lowerNeedle[0]
-            let firstUpper = (firstLower >= 0x61 && firstLower <= 0x7A) ? (firstLower & ~0x20) : firstLower
-            return data.withUnsafeBytes { raw in
-                let bytes = raw.bindMemory(to: UInt8.self)
-                let limit = bytes.count - needleCount
-                var idx = 0
-                while idx <= limit {
-                    let b0 = bytes[idx]
-                    if b0 == firstLower || b0 == firstUpper {
-                        var match = true
-                        var offset = 1
-                        while offset < needleCount {
-                            var ch = bytes[idx + offset]
-                            if ch >= 0x41 && ch <= 0x5A { ch |= 0x20 }
-                            if ch != lowerNeedle[offset] { match = false; break }
-                            offset += 1
-                        }
-                        if match { return true }
-                    }
-                    idx += 1
-                }
-                return false
-            }
-        }
-    }
-
-    /// Validates RFC 3629 UTF-8 with an 8-byte ASCII fast path and detects ASCII-folding Unicode scalars.
-    static func scanUTF8(_ data: Data) -> UTF8Scan {
-        data.withUnsafeBytes { raw in
-            let count = raw.count
-            guard count > 0, let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                return UTF8Scan(isValid: true, hasSpecialFoldToASCII: false)
-            }
-            var hasSpecial = false
-            var i = 0
-            while i < count {
-                while i + 8 <= count {
-                    let word = raw.loadUnaligned(fromByteOffset: i, as: UInt64.self)
-                    if (word & 0x8080_8080_8080_8080) == 0 {
-                        i += 8
-                    } else {
-                        break
-                    }
-                }
-                guard i < count else { break }
-                let b0 = base[i]
-                if b0 < 0x80 {
-                    i += 1
-                } else if b0 >= 0xC2 && b0 <= 0xDF {
-                    guard i + 1 < count, (base[i + 1] & 0xC0) == 0x80 else {
-                        return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false)
-                    }
-                    let b1 = base[i + 1]
-                    if (b0 == 0xC3 && b1 == 0x9F) || (b0 == 0xC4 && (b1 == 0xB0 || b1 == 0xB1))
-                        || (b0 == 0xC5 && b1 == 0xBF)
-                    {
-                        hasSpecial = true
-                    }
-                    i += 2
-                } else if b0 >= 0xE0 && b0 <= 0xEF {
-                    guard i + 2 < count else { return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false) }
-                    let b1 = base[i + 1]; let b2 = base[i + 2]
-                    guard (b1 & 0xC0) == 0x80, (b2 & 0xC0) == 0x80 else {
-                        return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false)
-                    }
-                    if (b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 >= 0xA0) {
-                        return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false)
-                    }
-                    if (b0 == 0xE2 && b1 == 0x84 && b2 == 0xAA) || (b0 == 0xE1 && b1 == 0xBA && b2 == 0x9E) {
-                        hasSpecial = true
-                    }
-                    i += 3
-                } else if b0 >= 0xF0 && b0 <= 0xF4 {
-                    guard i + 3 < count else { return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false) }
-                    let b1 = base[i + 1]; let b2 = base[i + 2]; let b3 = base[i + 3]
-                    guard (b1 & 0xC0) == 0x80, (b2 & 0xC0) == 0x80, (b3 & 0xC0) == 0x80 else {
-                        return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false)
-                    }
-                    if (b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 >= 0x90) {
-                        return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false)
-                    }
-                    i += 4
-                } else {
-                    return UTF8Scan(isValid: false, hasSpecialFoldToASCII: false)
-                }
-            }
-            return UTF8Scan(isValid: true, hasSpecialFoldToASCII: hasSpecial)
-        }
+    func summary(for plan: WorkspaceSearchCandidatePlan) -> WorkspaceSearchSummary {
+        WorkspaceSearchSummary(
+            candidateFileCount: plan.candidateFileCount,
+            searchedFileCount: searchedFileCount,
+            skippedFileCount: skippedFileCount,
+            ignoredFileCount: plan.ignoredFileCount,
+            totalEmittedMatchCount: totalEmittedMatchCount,
+            truncatedFilePaths: truncatedFilePaths,
+            isGloballyTruncated: isGloballyTruncated,
+            skippedFiles: skippedFiles,
+            omittedSkippedFileCount: skippedFileCount - skippedFiles.count,
+            readInstrumentation: WorkspaceSearchReadInstrumentation(
+                diskReadCount: diskReadCount,
+                diskReadByteCount: diskReadByteCount,
+                maximumConcurrentReads: maximumConcurrent,
+                maximumBufferedReadCount: maximumBuffered,
+                maximumOutstandingReadCount: maximumOutstanding
+            )
+        )
     }
 }

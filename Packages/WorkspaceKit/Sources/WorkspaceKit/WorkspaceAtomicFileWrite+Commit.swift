@@ -34,7 +34,8 @@ extension WorkspaceAnchoredFileSystem {
             )
             return postCleanupOutcome(
                 reason: normalizedError(error), artifactState: state,
-                prepared: PreparedRecoveryMaterial(commit.prepared), context: PostCleanupDestinationContext(existing: context)
+                prepared: PreparedRecoveryMaterial(commit.prepared),
+                context: PostCleanupDestinationContext(existing: context)
             )
         }
 
@@ -43,7 +44,10 @@ extension WorkspaceAnchoredFileSystem {
         let displaced: DirectoryEntryIdentity
         do {
             try commit.hooks.check(.captureDisplacedEntry)
-            displaced = try directoryEntryIdentity(parentDescriptor: commit.staging.descriptor, component: commit.prepared.name)
+            displaced = try directoryEntryIdentity(
+                parentDescriptor: commit.staging.descriptor,
+                component: commit.prepared.name
+            )
             try validateNameStillReferencesEntry(
                 parentDescriptor: commit.staging.descriptor, leaf: commit.prepared.name, entry: displaced
             )
@@ -59,7 +63,7 @@ extension WorkspaceAnchoredFileSystem {
             )
         }
 
-        guard displaced.isRegularFile && displaced.identity == context.originalMetadata.identity else {
+        guard displaced.isRegularFile, displaced.identity == context.originalMetadata.identity else {
             let unexpected: WorkspaceAnchoredFileSystemError = switch displaced.fileType {
             case S_IFLNK: .symbolicLink
             case S_IFREG: .changedIdentity
@@ -118,7 +122,11 @@ extension WorkspaceAnchoredFileSystem {
             context.hooks.emit(.willCommit(.exclusiveCreate))
             try context.hooks.check(.renameExclusive)
             try context.validateNamespaces()
-            try validatePreparedWrite(context.prepared, parentDescriptor: context.staging.descriptor, hooks: context.hooks)
+            try validatePreparedWrite(
+                context.prepared,
+                parentDescriptor: context.staging.descriptor,
+                hooks: context.hooks
+            )
             try validateMissingName(parentDescriptor: context.parentDescriptor, leaf: context.leaf)
             guard secureRename(
                 from: context.staging.descriptor, context.prepared.name,
@@ -137,7 +145,8 @@ extension WorkspaceAnchoredFileSystem {
             )
             return postCleanupOutcome(
                 reason: normalizedError(error), artifactState: state,
-                prepared: PreparedRecoveryMaterial(context.prepared), context: PostCleanupDestinationContext(missing: context)
+                prepared: PreparedRecoveryMaterial(context.prepared),
+                context: PostCleanupDestinationContext(missing: context)
             )
         }
 
@@ -156,21 +165,31 @@ extension WorkspaceAnchoredFileSystem {
             )
             try validatePreparedContent(context.prepared, hooks: context.hooks)
             try context.chain.validateNamespace()
-            return durable(metadata: finalMetadata, cleanupState: .none, sha256Digest: context.prepared.expectedSHA256Digest)
+            return durable(
+                metadata: finalMetadata,
+                cleanupState: .none,
+                sha256Digest: context.prepared.expectedSHA256Digest
+            )
         } catch {
             return rollbackMissingWrite(reason: normalizedError(error), context: context)
         }
     }
 
     static func validatePreparedWrite(_ prepared: PreparedWrite, parentDescriptor: Int32, hooks: Hooks) throws {
-        try validateNameStillReferencesDescriptor(parentDescriptor: parentDescriptor, leaf: prepared.name, metadata: prepared.metadata)
+        try validateNameStillReferencesDescriptor(
+            parentDescriptor: parentDescriptor,
+            leaf: prepared.name,
+            metadata: prepared.metadata
+        )
         try validatePreparedContent(prepared, hooks: hooks)
     }
 
     static func validatePreparedContent(_ prepared: PreparedWrite, hooks: Hooks) throws {
         let before = try regularFileMetadata(descriptor: prepared.descriptor)
-        guard before.identity == prepared.metadata.identity else { throw WorkspaceAnchoredFileSystemError.changedIdentity }
-        guard before.byteCount == prepared.expectedByteCount else { throw WorkspaceAnchoredFileSystemError.changedContent }
+        guard before.identity == prepared.metadata.identity
+        else { throw WorkspaceAnchoredFileSystemError.changedIdentity }
+        guard before.byteCount == prepared.expectedByteCount
+        else { throw WorkspaceAnchoredFileSystemError.changedContent }
         let mtimeChanged = before.modificationSeconds != prepared.metadata.modificationSeconds
             || before.modificationNanoseconds != prepared.metadata.modificationNanoseconds
         guard mtimeChanged || hooks.hasTestInstrumentation || prepared.expectedByteCount <= 4096 else { return }
@@ -249,7 +268,8 @@ extension WorkspaceAnchoredFileSystem {
             throw WorkspaceAnchoredFileSystemError.writeNotPermitted
         }
         let parentIdentity = try directoryDescriptorIdentity(parentDescriptor)
-        guard authority.physicalIdentity != parentIdentity else { throw WorkspaceAnchoredFileSystemError.writeNotPermitted }
+        guard authority.physicalIdentity != parentIdentity
+        else { throw WorkspaceAnchoredFileSystemError.writeNotPermitted }
         defer { removeEmptyStagingDirectory(at: authority.canonicalRootURL, identity: authority.physicalIdentity) }
         guard authority.physicalIdentity.device == parentIdentity.device else {
             throw WorkspaceAnchoredFileSystemError.writeNotPermitted
@@ -257,7 +277,12 @@ extension WorkspaceAnchoredFileSystem {
         let anchor = try WorkspaceFileSystemLocation(rootAuthority: authority, relativePath: "staging")
         return try withAnchoredParent(at: anchor, hooks: .production) { chain, descriptor, _ in
             hooks.emit(.separateStagingAnchored)
-            return try body(WriteStaging(chain: chain, descriptor: descriptor, anchor: anchor, isSeparateDirectory: true))
+            return try body(WriteStaging(
+                chain: chain,
+                descriptor: descriptor,
+                anchor: anchor,
+                isSeparateDirectory: true
+            ))
         }
     }
 
@@ -271,7 +296,9 @@ extension WorkspaceAnchoredFileSystem {
         _ = path.withCStringPreservingErrno { Darwin.unlinkat(AT_FDCWD, $0, AT_REMOVEDIR | AT_SYMLINK_NOFOLLOW_ANY) }
     }
 
-    static func secureRename(parentDescriptor: Int32, from source: String, to destination: String, flags: UInt32) -> Int32 {
+    static func secureRename(parentDescriptor: Int32, from source: String, to destination: String,
+                             flags: UInt32) -> Int32
+    {
         secureRename(from: parentDescriptor, source, to: parentDescriptor, destination, flags: flags)
     }
 
@@ -284,7 +311,13 @@ extension WorkspaceAnchoredFileSystem {
     ) -> Int32 {
         source.withCStringPreservingErrno { src in
             destination.withCStringPreservingErrno { dst in
-                Darwin.renameatx_np(sourceDescriptor, src, destinationDescriptor, dst, flags | UInt32(RENAME_NOFOLLOW_ANY))
+                Darwin.renameatx_np(
+                    sourceDescriptor,
+                    src,
+                    destinationDescriptor,
+                    dst,
+                    flags | UInt32(RENAME_NOFOLLOW_ANY)
+                )
             }
         }
     }

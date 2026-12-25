@@ -14,8 +14,13 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
     struct CaptureHooks {
         static let production = CaptureHooks()
         let eventHandler: (@Sendable (CaptureEvent) -> Void)?
-        init(eventHandler: (@Sendable (CaptureEvent) -> Void)? = nil) { self.eventHandler = eventHandler }
-        func emit(_ event: CaptureEvent) { eventHandler?(event) }
+        init(eventHandler: (@Sendable (CaptureEvent) -> Void)? = nil) {
+            self.eventHandler = eventHandler
+        }
+
+        func emit(_ event: CaptureEvent) {
+            eventHandler?(event)
+        }
     }
 
     public let canonicalRootURL: URL
@@ -102,7 +107,9 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
-        for byte in canonicalRootURL.path(percentEncoded: false).utf8 { hasher.combine(byte) }
+        for byte in canonicalRootURL.path(percentEncoded: false).utf8 {
+            hasher.combine(byte)
+        }
         hasher.combine(physicalIdentity)
     }
 
@@ -285,8 +292,13 @@ public struct WorkspaceFileSystemLocation: Sendable, Hashable {
     public let relativePath: String
     public let fileURL: URL
 
-    public var rootURL: URL { rootAuthority.canonicalRootURL }
-    public var securityScopedURL: URL { rootAuthority.securityScopedURL }
+    public var rootURL: URL {
+        rootAuthority.canonicalRootURL
+    }
+
+    public var securityScopedURL: URL {
+        rootAuthority.securityScopedURL
+    }
 
     public init(rootURL: URL, relativePath: String, securityScopedURL: URL? = nil) throws {
         try self.init(
@@ -324,7 +336,9 @@ public struct WorkspaceFileSystemLocation: Sendable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(rootAuthority)
-        for byte in relativePath.utf8 { hasher.combine(byte) }
+        for byte in relativePath.utf8 {
+            hasher.combine(byte)
+        }
     }
 
     func sibling(named name: String) -> WorkspaceFileSystemLocation? {

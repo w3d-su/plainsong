@@ -31,7 +31,9 @@ public struct ExportArtifactWriteRequest: ~Copyable, Sendable {
 public enum ExportArtifactOwnershipDecision: Sendable, Equatable { case permitted, refused }
 
 extension WorkspaceFileSystemIdentity {
-    init(exportStatus status: stat) { self = DarwinFS.identity(from: status) }
+    init(exportStatus status: stat) {
+        self = DarwinFS.identity(from: status)
+    }
 }
 
 public struct ExportArtifactLeafInspection: Sendable, Equatable {
@@ -101,8 +103,10 @@ public struct ExportArtifactIndeterminateWrite: Sendable, Equatable {
         unprovenDirectoryURLs: [URL], residueIsInPurgeableTemporaryFolder: Bool
     ) {
         self.reason = reason; self.selectedURL = selectedURL; self.destinationState = destinationState
-        self.residue = residue; self.stagingURL = stagingURL; self.itemReplacementDirectoryURL = itemReplacementDirectoryURL
-        self.unprovenDirectoryURLs = unprovenDirectoryURLs; self.residueIsInPurgeableTemporaryFolder = residueIsInPurgeableTemporaryFolder
+        self.residue = residue; self.stagingURL = stagingURL; self
+            .itemReplacementDirectoryURL = itemReplacementDirectoryURL
+        self.unprovenDirectoryURLs = unprovenDirectoryURLs; self
+            .residueIsInPurgeableTemporaryFolder = residueIsInPurgeableTemporaryFolder
     }
 }
 
@@ -177,7 +181,8 @@ struct ExportArtifactWriterHooks: Sendable {
         self.volumeRoot = volumeRoot; self.isUbiquitous = isUbiquitous; self.fileCoordinator = fileCoordinator
         self.observer = observer; self.kernelPathObserver = kernelPathObserver
         self.kernelPathOverrideForTesting = kernelPathOverrideForTesting; self.beforeStep = beforeStep
-        self.injectedFailure = injectedFailure; self.afterPreflight = afterPreflight; self.afterPublication = afterPublication
+        self.injectedFailure = injectedFailure; self.afterPreflight = afterPreflight; self
+            .afterPublication = afterPublication
     }
 
     func perform(
@@ -210,7 +215,13 @@ struct ExportArtifactWriterHooks: Sendable {
         var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN) + 64)
         return perform(step, .fullPath, path: path) {
             buffer.withUnsafeMutableBytes { raw in
-                path.withCStringPreservingErrno { Darwin.getattrlist($0, &request, raw.baseAddress, raw.count, UInt32(options)) }
+                path.withCStringPreservingErrno { Darwin.getattrlist(
+                    $0,
+                    &request,
+                    raw.baseAddress,
+                    raw.count,
+                    UInt32(options)
+                ) }
             }
         }.flatMap { _ in
             buffer.withUnsafeBytes(DarwinFS.PathAttributes.parse).map { .success($0) } ?? .failure(.init(code: EIO))
@@ -219,12 +230,20 @@ struct ExportArtifactWriterHooks: Sendable {
 
     func stagingDirectory(for url: URL) throws -> URL {
         if let itemReplacementDirectory { return try itemReplacementDirectory(url) }
-        return try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        return try FileManager.default.url(
+            for: .itemReplacementDirectory,
+            in: .userDomainMask,
+            appropriateFor: url,
+            create: true
+        )
     }
 
     func capabilities(at url: URL) -> ExportArtifactVolumeCapabilities? {
         if let volumeCapabilities { return volumeCapabilities(url) }
-        guard let values = try? url.resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey, .volumeSupportsSwapRenamingKey]) else {
+        guard let values = try? url.resourceValues(forKeys: [
+            .volumeSupportsExclusiveRenamingKey,
+            .volumeSupportsSwapRenamingKey,
+        ]) else {
             return nil
         }
         return ExportArtifactVolumeCapabilities(
@@ -237,16 +256,25 @@ struct ExportArtifactWriterHooks: Sendable {
         volumeRoot?(url) ?? (try? url.resourceValues(forKeys: [.isVolumeKey]))?.isVolume
     }
 
-    func makeFileCoordinator() -> NSFileCoordinator { fileCoordinator?() ?? NSFileCoordinator(filePresenter: nil) }
-    func ubiquitous(_ url: URL) -> Bool { isUbiquitous?(url) ?? FileManager.default.isUbiquitousItem(at: url) }
+    func makeFileCoordinator() -> NSFileCoordinator {
+        fileCoordinator?() ?? NSFileCoordinator(filePresenter: nil)
+    }
+
+    func ubiquitous(_ url: URL) -> Bool {
+        isUbiquitous?(url) ?? FileManager.default.isUbiquitousItem(at: url)
+    }
 }
 
 public enum ExportArtifactWriter {
-    public static func inspectDestination(at destinationURL: URL, kind: ExportArtifactKind) -> ExportArtifactDestinationInspection {
+    public static func inspectDestination(at destinationURL: URL,
+                                          kind: ExportArtifactKind) -> ExportArtifactDestinationInspection
+    {
         inspectDestination(at: destinationURL, kind: kind, hooks: .production)
     }
 
-    public static func inspectLeaf(at destinationURL: URL) -> Result<ExportArtifactLeafInspection, ExportArtifactFailure> {
+    public static func inspectLeaf(at destinationURL: URL)
+        -> Result<ExportArtifactLeafInspection, ExportArtifactFailure>
+    {
         ExportArtifactSelection.parse(destinationURL, kind: nil).flatMap { sel in
             SecurityScopedAccess.withAccess(to: destinationURL) { inspect(sel, hooks: .production).map(\.inspection) }
         }
@@ -262,9 +290,9 @@ public enum ExportArtifactWriter {
         at destinationURL: URL, kind: ExportArtifactKind, hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactDestinationInspection {
         switch ExportArtifactSelection.parse(destinationURL, kind: kind) {
-        case let .failure(failure): return .refused(failure)
+        case let .failure(failure): .refused(failure)
         case let .success(sel):
-            return SecurityScopedAccess.withAccess(to: destinationURL) {
+            SecurityScopedAccess.withAccess(to: destinationURL) {
                 switch inspect(sel, hooks: hooks) {
                 case let .failure(failure): return .refused(failure)
                 case let .success(pre):

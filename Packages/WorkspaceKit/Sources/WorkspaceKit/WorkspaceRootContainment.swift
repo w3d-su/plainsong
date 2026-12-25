@@ -153,7 +153,10 @@ public enum WorkspaceRootContainment {
         return candidatePath == rootPath
             || (candidatePath.utf8.count > rootPath.utf8.count
                 && candidatePath.utf8.starts(with: rootPath.utf8)
-                && candidatePath.utf8[candidatePath.utf8.index(candidatePath.utf8.startIndex, offsetBy: rootPath.utf8.count)] == 0x2F)
+                && candidatePath.utf8[candidatePath.utf8.index(
+                    candidatePath.utf8.startIndex,
+                    offsetBy: rootPath.utf8.count
+                )] == 0x2F)
     }
 
     private static func relativePathFromResolved(filePath: String, rootPath: String) throws -> String {

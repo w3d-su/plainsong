@@ -187,8 +187,13 @@ struct WorkspaceImageThumbnailCache {
         return entry.thumbnail
     }
 
-    mutating func recordMiss() { stats.misses += 1 }
-    mutating func recordCoalescedLoad() { stats.coalescedLoads += 1 }
+    mutating func recordMiss() {
+        stats.misses += 1
+    }
+
+    mutating func recordCoalescedLoad() {
+        stats.coalescedLoads += 1
+    }
 
     mutating func insert(_ thumbnail: WorkspaceImageThumbnail, for key: Key) {
         let cost = max(thumbnail.decodedByteCost, 1)

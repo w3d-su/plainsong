@@ -78,11 +78,15 @@ public enum WorkspaceNoFollowItemInspector {
         try inspectEntry(at: location, exact: false)
     }
 
-    public static func inspectExact(at location: WorkspaceFileSystemLocation) throws -> WorkspaceItemMutationExpectation {
+    public static func inspectExact(at location: WorkspaceFileSystemLocation) throws
+        -> WorkspaceItemMutationExpectation
+    {
         try inspectEntry(at: location, exact: true)
     }
 
-    public static func inspectParent(of location: WorkspaceFileSystemLocation) throws -> WorkspaceItemMutationExpectation {
+    public static func inspectParent(of location: WorkspaceFileSystemLocation) throws
+        -> WorkspaceItemMutationExpectation
+    {
         try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
             try WorkspaceAnchoredFileSystem.withAnchoredParent(at: location, hooks: .production) { chain, parent, _ in
                 let identity = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(parent)
@@ -115,22 +119,26 @@ public enum WorkspaceNoFollowItemInspector {
         exact: Bool
     ) throws -> WorkspaceItemMutationExpectation {
         try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-            try WorkspaceAnchoredFileSystem.withAnchoredParent(at: location, hooks: .production) { chain, parent, leaf in
-                let entry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
-                if exact {
-                    guard let matched = try WorkspaceAnchoredFileSystem.exactDirectoryEntry(
-                        parentDescriptor: parent, leaf: leaf
-                    ) else { throw WorkspaceAnchoredFileSystemError.missing }
-                    entry = matched
-                } else {
-                    entry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(parentDescriptor: parent, component: leaf)
+            try WorkspaceAnchoredFileSystem
+                .withAnchoredParent(at: location, hooks: .production) { chain, parent, leaf in
+                    let entry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
+                    if exact {
+                        guard let matched = try WorkspaceAnchoredFileSystem.exactDirectoryEntry(
+                            parentDescriptor: parent, leaf: leaf
+                        ) else { throw WorkspaceAnchoredFileSystemError.missing }
+                        entry = matched
+                    } else {
+                        entry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
+                            parentDescriptor: parent,
+                            component: leaf
+                        )
+                    }
+                    try chain.validateNamespace()
+                    try WorkspaceAnchoredFileSystem.validateNameStillReferencesEntry(
+                        parentDescriptor: parent, leaf: leaf, entry: entry
+                    )
+                    return entry.mutationExpectation
                 }
-                try chain.validateNamespace()
-                try WorkspaceAnchoredFileSystem.validateNameStillReferencesEntry(
-                    parentDescriptor: parent, leaf: leaf, entry: entry
-                )
-                return entry.mutationExpectation
-            }
         }
     }
 }
@@ -152,7 +160,10 @@ struct WorkspaceItemMutationHooks {
         self.injectedFailure = injectedFailure
     }
 
-    func emit(_ event: WorkspaceItemMutationEvent) { eventHandler?(event) }
+    func emit(_ event: WorkspaceItemMutationEvent) {
+        eventHandler?(event)
+    }
+
     func check(_ event: WorkspaceItemMutationEvent) throws {
         emit(event)
         if let failure = injectedFailure?(event) { throw failure }
@@ -221,7 +232,11 @@ public enum WorkspaceAnchoredItemMutator {
               retainedSource.rootAuthority.directoryMutationExpectation == sourceParentExpectation
         else { return .notMoved(.sourceChanged) }
         return performRelocationOrUnchanged(
-            WorkspaceItemRelocation(source: retainedSource, destination: workspaceDestination, expectation: expectation),
+            WorkspaceItemRelocation(
+                source: retainedSource,
+                destination: workspaceDestination,
+                expectation: expectation
+            ),
             sourceParentExpectation: sourceParentExpectation,
             destinationParentExpectation: destinationParentExpectation,
             preparingCommit: { _ in () },
@@ -261,16 +276,21 @@ private extension WorkspaceAnchoredItemMutator {
                 guard try WorkspaceNoFollowItemInspector.inspect(at: relocation.source) == relocation.expectation else {
                     return .notMoved(.sourceChanged)
                 }
-                guard try WorkspaceNoFollowItemInspector.inspectParent(of: relocation.source) == sourceParentExpectation else {
+                guard try WorkspaceNoFollowItemInspector
+                    .inspectParent(of: relocation.source) == sourceParentExpectation
+                else {
                     return .notMoved(.sourceChanged)
                 }
-                guard try WorkspaceNoFollowItemInspector.inspectParent(of: relocation.destination) == destinationParentExpectation else {
+                guard try WorkspaceNoFollowItemInspector
+                    .inspectParent(of: relocation.destination) == destinationParentExpectation
+                else {
                     return .notMoved(.destinationChanged)
                 }
             } catch {
                 return .notMoved(failure(for: error, missingIsSource: true))
             }
-            do { return try .movedAndDurable(relocation: relocation, preparedCommit: preparingCommit(relocation)) } catch {
+            do { return try .movedAndDurable(relocation: relocation, preparedCommit: preparingCommit(relocation))
+            } catch {
                 return .notMoved(.commitPreparationFailed)
             }
         }
@@ -278,13 +298,20 @@ private extension WorkspaceAnchoredItemMutator {
         return WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: relocation.source) {
             WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: relocation.destination) {
                 do {
-                    return try WorkspaceAnchoredFileSystem.withAnchoredParent(at: relocation.source, hooks: .production) { sc, sp, sl in
-                        try WorkspaceAnchoredFileSystem.withAnchoredParent(at: relocation.destination, hooks: .production) { dc, dp, dl in
+                    return try WorkspaceAnchoredFileSystem.withAnchoredParent(
+                        at: relocation.source,
+                        hooks: .production
+                    ) { sc, sp, sl in
+                        try WorkspaceAnchoredFileSystem.withAnchoredParent(
+                            at: relocation.destination,
+                            hooks: .production
+                        ) { dc, dp, dl in
                             execute(
                                 Context(
                                     relocation: relocation, srcChain: sc, srcParent: sp, srcLeaf: sl,
                                     dstChain: dc, dstParent: dp, dstLeaf: dl,
-                                    srcParentExp: sourceParentExpectation, dstParentExp: destinationParentExpectation, hooks: hooks
+                                    srcParentExp: sourceParentExpectation, dstParentExp: destinationParentExpectation,
+                                    hooks: hooks
                                 ),
                                 preparingCommit: preparingCommit
                             )
@@ -297,16 +324,28 @@ private extension WorkspaceAnchoredItemMutator {
         }
     }
 
-    static func execute<Prepared>(_ ctx: Context, preparingCommit: (WorkspaceItemRelocation) throws -> Prepared) -> WorkspaceItemMutationOutcome<Prepared> {
+    static func execute<Prepared>(_ ctx: Context,
+                                  preparingCommit: (WorkspaceItemRelocation) throws -> Prepared)
+        -> WorkspaceItemMutationOutcome<
+            Prepared
+        >
+    {
         let expectation = ctx.relocation.expectation
         do {
-            guard let srcEntry = try WorkspaceAnchoredFileSystem.exactDirectoryEntry(parentDescriptor: ctx.srcParent, leaf: ctx.srcLeaf) else {
+            guard let srcEntry = try WorkspaceAnchoredFileSystem.exactDirectoryEntry(
+                parentDescriptor: ctx.srcParent,
+                leaf: ctx.srcLeaf
+            ) else {
                 throw WorkspaceItemMutationFailure.sourceMissing
             }
             guard srcEntry.mutationExpectation == expectation else { throw WorkspaceItemMutationFailure.sourceChanged }
             try requireAvailableDestination(ctx, sourceEntry: srcEntry)
             try validateParentsAndChains(ctx)
-            try WorkspaceAnchoredFileSystem.validateNameStillReferencesEntry(parentDescriptor: ctx.srcParent, leaf: ctx.srcLeaf, entry: srcEntry)
+            try WorkspaceAnchoredFileSystem.validateNameStillReferencesEntry(
+                parentDescriptor: ctx.srcParent,
+                leaf: ctx.srcLeaf,
+                entry: srcEntry
+            )
             try ctx.hooks.check(.willRename)
             guard renameExclusive(ctx) == 0 else {
                 throw switch errno {
@@ -322,15 +361,23 @@ private extension WorkspaceAnchoredItemMutator {
 
         let movedEntry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
         do {
-            movedEntry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(parentDescriptor: ctx.dstParent, component: ctx.dstLeaf)
+            movedEntry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
+                parentDescriptor: ctx.dstParent,
+                component: ctx.dstLeaf
+            )
             ctx.hooks.emit(.didRename)
         } catch {
-            return .movedButIndeterminate(.init(relocation: ctx.relocation, reason: failure(for: error), preparedCommit: nil))
+            return .movedButIndeterminate(.init(
+                relocation: ctx.relocation,
+                reason: failure(for: error),
+                preparedCommit: nil
+            ))
         }
 
         do { try validatePostflight(ctx, expectation: expectation, movedEntry: movedEntry) } catch {
             return .movedButIndeterminate(.init(
-                relocation: ctx.relocation, reason: failure(for: error), preparedCommit: nil, actualMovedExpectation: movedEntry.mutationExpectation
+                relocation: ctx.relocation, reason: failure(for: error), preparedCommit: nil,
+                actualMovedExpectation: movedEntry.mutationExpectation
             ))
         }
 
@@ -340,7 +387,8 @@ private extension WorkspaceAnchoredItemMutator {
             preparedCommit = try preparingCommit(ctx.relocation)
         } catch {
             return .movedButIndeterminate(.init(
-                relocation: ctx.relocation, reason: .commitPreparationFailed, preparedCommit: nil, actualMovedExpectation: movedEntry.mutationExpectation
+                relocation: ctx.relocation, reason: .commitPreparationFailed, preparedCommit: nil,
+                actualMovedExpectation: movedEntry.mutationExpectation
             ))
         }
 
@@ -363,13 +411,21 @@ private extension WorkspaceAnchoredItemMutator {
         return .movedAndDurable(relocation: ctx.relocation, preparedCommit: preparedCommit)
     }
 
-    static func requireAvailableDestination(_ ctx: Context, sourceEntry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity) throws {
-        if try WorkspaceAnchoredFileSystem.exactDirectoryEntry(parentDescriptor: ctx.dstParent, leaf: ctx.dstLeaf) != nil {
+    static func requireAvailableDestination(
+        _ ctx: Context,
+        sourceEntry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
+    ) throws {
+        if try WorkspaceAnchoredFileSystem
+            .exactDirectoryEntry(parentDescriptor: ctx.dstParent, leaf: ctx.dstLeaf) != nil
+        {
             throw WorkspaceItemMutationFailure.destinationExists
         }
         let resolved: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
         do {
-            resolved = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(parentDescriptor: ctx.dstParent, component: ctx.dstLeaf)
+            resolved = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
+                parentDescriptor: ctx.dstParent,
+                component: ctx.dstLeaf
+            )
         } catch WorkspaceAnchoredFileSystemError.missing { return }
         let srcID = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(ctx.srcParent)
         let dstID = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(ctx.dstParent)
@@ -394,22 +450,37 @@ private extension WorkspaceAnchoredItemMutator {
         expectation: WorkspaceItemMutationExpectation,
         movedEntry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
     ) throws {
-        guard let dstEntry = try WorkspaceAnchoredFileSystem.exactDirectoryEntry(parentDescriptor: ctx.dstParent, leaf: ctx.dstLeaf),
+        guard let dstEntry = try WorkspaceAnchoredFileSystem.exactDirectoryEntry(
+                  parentDescriptor: ctx.dstParent,
+                  leaf: ctx.dstLeaf
+              ),
               dstEntry == movedEntry
         else { throw WorkspaceItemMutationFailure.namespaceChanged }
         guard dstEntry.mutationExpectation == expectation else { throw WorkspaceItemMutationFailure.sourceChanged }
-        if try WorkspaceAnchoredFileSystem.exactDirectoryEntry(parentDescriptor: ctx.srcParent, leaf: ctx.srcLeaf) != nil {
+        if try WorkspaceAnchoredFileSystem
+            .exactDirectoryEntry(parentDescriptor: ctx.srcParent, leaf: ctx.srcLeaf) != nil
+        {
             throw WorkspaceItemMutationFailure.namespaceChanged
         }
         try validateParentsAndChains(ctx)
-        try WorkspaceAnchoredFileSystem.validateNameStillReferencesEntry(parentDescriptor: ctx.dstParent, leaf: ctx.dstLeaf, entry: dstEntry)
+        try WorkspaceAnchoredFileSystem.validateNameStillReferencesEntry(
+            parentDescriptor: ctx.dstParent,
+            leaf: ctx.dstLeaf,
+            entry: dstEntry
+        )
     }
 
     static func renameExclusive(_ ctx: Context) -> Int32 {
         ctx.relocation.destination.rootAuthority.withRetainedRootDescriptor { dstRoot in
             ctx.srcLeaf.withCStringPreservingErrno { srcLeaf in
                 ctx.relocation.destination.relativePath.withCStringPreservingErrno { dstPath in
-                    Darwin.renameatx_np(ctx.srcParent, srcLeaf, dstRoot, dstPath, UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY))
+                    Darwin.renameatx_np(
+                        ctx.srcParent,
+                        srcLeaf,
+                        dstRoot,
+                        dstPath,
+                        UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY)
+                    )
                 }
             }
         }

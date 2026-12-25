@@ -32,7 +32,8 @@ extension WorkspaceAnchoredFileSystem {
             Darwin.fstatat(parentDescriptor, $0, &status, AT_SYMLINK_NOFOLLOW)
         }
         guard result == 0 else {
-            throw errno == ENOENT ? WorkspaceAnchoredFileSystemError.missing : WorkspaceAnchoredFileSystemError.unreadable
+            throw errno == ENOENT ? WorkspaceAnchoredFileSystemError.missing : WorkspaceAnchoredFileSystemError
+                .unreadable
         }
         return DirectoryEntryIdentity(identity: DarwinFS.identity(from: status), fileType: status.st_mode & S_IFMT)
     }
@@ -162,8 +163,13 @@ extension WorkspaceAnchoredFileSystem {
         try DarwinFS.writeAllBytes(data, descriptor: descriptor)
     }
 
-    static func sha256Digest(_ data: Data) -> String { SHA256Hex.digest(of: data) }
-    static func sha256Digest(descriptor: Int32) throws -> String { try SHA256Hex.digest(descriptor: descriptor) }
+    static func sha256Digest(_ data: Data) -> String {
+        SHA256Hex.digest(of: data)
+    }
+
+    static func sha256Digest(descriptor: Int32) throws -> String {
+        try SHA256Hex.digest(descriptor: descriptor)
+    }
 
     static func fileContentsMatch(descriptor: Int32, bytes: Data) throws -> Bool {
         try bytes.withUnsafeBytes { try DarwinFS.fileContentsMatch(descriptor: descriptor, expected: $0) }

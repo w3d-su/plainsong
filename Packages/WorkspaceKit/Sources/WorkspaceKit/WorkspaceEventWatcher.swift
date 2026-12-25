@@ -151,10 +151,10 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
         timer.schedule(deadline: DispatchTime(uptimeNanoseconds: now &+ delay))
         timer.setEventHandler { [weak self] in
             guard let self, !self.stopped else { return }
-            self.debounceTimer?.cancel()
-            self.debounceTimer = nil
-            self.pendingSince = nil
-            self.eventHandler()
+            debounceTimer?.cancel()
+            debounceTimer = nil
+            pendingSince = nil
+            eventHandler()
         }
         debounceTimer = timer
         timer.resume()
@@ -197,7 +197,9 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
 
 private final class WeakWatcherBox {
     weak var watcher: WorkspaceEventWatcher?
-    init(_ watcher: WorkspaceEventWatcher) { self.watcher = watcher }
+    init(_ watcher: WorkspaceEventWatcher) {
+        self.watcher = watcher
+    }
 }
 
 /// Filters delivered FSEvents paths against the active scan pruning policy.

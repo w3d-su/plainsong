@@ -46,7 +46,13 @@ extension WorkspaceAnchoredFileSystem {
         let parentDescriptor: Int32
         let leaf: String
 
-        init(target: WriteTarget, location: WorkspaceFileSystemLocation, chain: DirectoryDescriptorChain, parentDescriptor: Int32, leaf: String) {
+        init(
+            target: WriteTarget,
+            location: WorkspaceFileSystemLocation,
+            chain: DirectoryDescriptorChain,
+            parentDescriptor: Int32,
+            leaf: String
+        ) {
             expectation = switch target {
             case let .existing(fd, meta, _, _): .existing(descriptor: fd, metadata: meta)
             case .missing: .missing
@@ -101,10 +107,15 @@ extension WorkspaceAnchoredFileSystem {
                 throw WorkspaceAnchoredFileSystemError.changedIdentity
             }
             let retains = if case .retained = artifactState { true } else { false }
-            return notCommitted(reason: reason, artifactState: artifactState, retainedArtifactIdentity: retains ? evidence.0 : nil)
+            return notCommitted(
+                reason: reason,
+                artifactState: artifactState,
+                retainedArtifactIdentity: retains ? evidence.0 : nil
+            )
         } catch {
             let recoveryArtifact: WorkspaceFileWriteArtifactState = if case let .entry(entry) = observation,
-                entry.isRegularFile, let expectedID = evidence.0, entry.identity == expectedID
+                                                                       entry.isRegularFile, let expectedID = evidence.0,
+                                                                       entry.identity == expectedID
             {
                 .retained(context.location)
             } else if observation == nil, artifactState == .none {
@@ -112,13 +123,22 @@ extension WorkspaceAnchoredFileSystem {
             } else {
                 artifactState
             }
-            return indeterminate(reason: normalizedError(error), preparedMetadata: evidence.1, artifactState: recoveryArtifact)
+            return indeterminate(
+                reason: normalizedError(error),
+                preparedMetadata: evidence.1,
+                artifactState: recoveryArtifact
+            )
         }
     }
 
-    private static func observePostCleanupDestination(context: PostCleanupDestinationContext) throws -> PostCleanupDestinationObservation {
+    private static func observePostCleanupDestination(context: PostCleanupDestinationContext) throws
+        -> PostCleanupDestinationObservation
+    {
         try context.chain.validateNamespace()
-        let result = Result { try directoryEntryIdentity(parentDescriptor: context.parentDescriptor, component: context.leaf) }
+        let result = Result { try directoryEntryIdentity(
+            parentDescriptor: context.parentDescriptor,
+            component: context.leaf
+        ) }
         try context.chain.validateNamespace()
         switch result {
         case let .success(entry): return .entry(entry)
@@ -155,8 +175,12 @@ extension WorkspaceAnchoredFileSystem {
     ) -> WorkspaceFileWriteOutcome {
         let commit = context.commit
         let prepared = commit.prepared
-        guard displacedEntry.isRegularFile && displacedEntry.identity == context.originalMetadata.identity else {
-            return indeterminate(reason: reason, preparedMetadata: prepared.metadata, artifactState: .removalIndeterminate(prepared.location))
+        guard displacedEntry.isRegularFile, displacedEntry.identity == context.originalMetadata.identity else {
+            return indeterminate(
+                reason: reason,
+                preparedMetadata: prepared.metadata,
+                artifactState: .removalIndeterminate(prepared.location)
+            )
         }
         commit.hooks.emit(.willRollback)
         var didReverseSwap = false
@@ -169,12 +193,24 @@ extension WorkspaceAnchoredFileSystem {
             didReverseSwap = true
             commit.hooks.emit(.didRollback)
             try commit.validateNamespaces()
-            try validateNameStillReferencesEntry(parentDescriptor: commit.parentDescriptor, leaf: commit.leaf, entry: displacedEntry)
-            try validateNameStillReferencesDescriptor(parentDescriptor: commit.staging.descriptor, leaf: prepared.name, metadata: prepared.metadata)
+            try validateNameStillReferencesEntry(
+                parentDescriptor: commit.parentDescriptor,
+                leaf: commit.leaf,
+                entry: displacedEntry
+            )
+            try validateNameStillReferencesDescriptor(
+                parentDescriptor: commit.staging.descriptor,
+                leaf: prepared.name,
+                metadata: prepared.metadata
+            )
             try commit.hooks.check(.syncRollbackDirectory)
             try syncDirectory(commit.parentDescriptor)
             try commit.chain.validateNamespace()
-            try validateNameStillReferencesEntry(parentDescriptor: commit.parentDescriptor, leaf: commit.leaf, entry: displacedEntry)
+            try validateNameStillReferencesEntry(
+                parentDescriptor: commit.parentDescriptor,
+                leaf: commit.leaf,
+                entry: displacedEntry
+            )
         } catch {
             let expectedID = didReverseSwap ? prepared.metadata.identity : displacedEntry.identity
             return indeterminate(
@@ -187,7 +223,8 @@ extension WorkspaceAnchoredFileSystem {
         }
         let state = removeArtifact(
             named: prepared.name, location: prepared.location, expectedIdentity: prepared.metadata.identity,
-            borrowedDescriptor: prepared.descriptor, context: commit.artifactRemovalContext, unlinkCall: .cleanupTemporary
+            borrowedDescriptor: prepared.descriptor, context: commit.artifactRemovalContext,
+            unlinkCall: .cleanupTemporary
         )
         return postCleanupOutcome(
             reason: reason, artifactState: state, prepared: PreparedRecoveryMaterial(prepared),
@@ -195,13 +232,26 @@ extension WorkspaceAnchoredFileSystem {
         )
     }
 
-    private static func validateBeforeRollbackSwap(commit: WriteCommitContext, displaced: DirectoryEntryIdentity) throws {
+    private static func validateBeforeRollbackSwap(
+        commit: WriteCommitContext,
+        displaced: DirectoryEntryIdentity
+    ) throws {
         try commit.validateNamespaces()
-        try validateNameStillReferencesEntry(parentDescriptor: commit.staging.descriptor, leaf: commit.prepared.name, entry: displaced)
-        try validateNameStillReferencesDescriptor(parentDescriptor: commit.parentDescriptor, leaf: commit.leaf, metadata: commit.prepared.metadata)
+        try validateNameStillReferencesEntry(
+            parentDescriptor: commit.staging.descriptor,
+            leaf: commit.prepared.name,
+            entry: displaced
+        )
+        try validateNameStillReferencesDescriptor(
+            parentDescriptor: commit.parentDescriptor,
+            leaf: commit.leaf,
+            metadata: commit.prepared.metadata
+        )
     }
 
-    static func rollbackMissingWrite(reason: WorkspaceAnchoredFileSystemError, context: WriteCommitContext) -> WorkspaceFileWriteOutcome {
+    static func rollbackMissingWrite(reason: WorkspaceAnchoredFileSystemError,
+                                     context: WriteCommitContext) -> WorkspaceFileWriteOutcome
+    {
         context.hooks.emit(.willRollback)
         let removal = removeArtifactResult(
             named: context.leaf, location: context.location, expectedIdentity: context.prepared.metadata.identity,
@@ -216,7 +266,8 @@ extension WorkspaceAnchoredFileSystem {
             )
         }
         return indeterminate(
-            reason: removal.failureReason ?? .cleanupFailed, preparedMetadata: context.prepared.metadata, artifactState: removal.state
+            reason: removal.failureReason ?? .cleanupFailed, preparedMetadata: context.prepared.metadata,
+            artifactState: removal.state
         )
     }
 
@@ -258,7 +309,12 @@ extension WorkspaceAnchoredFileSystem {
         let qName = ".plainsong-cleanup-\(UUID().uuidString).tmp"
         guard let qLocation = location.sibling(named: qName) else {
             return ArtifactRemovalResult(
-                state: artifactState(named: name, location: location, expectedIdentity: expectedIdentity, context: context),
+                state: artifactState(
+                    named: name,
+                    location: location,
+                    expectedIdentity: expectedIdentity,
+                    context: context
+                ),
                 failureReason: .cleanupFailed
             )
         }
@@ -269,13 +325,23 @@ extension WorkspaceAnchoredFileSystem {
             try context.hooks.check(.renameQuarantinedArtifactAfterValidation)
         } catch {
             return ArtifactRemovalResult(
-                state: artifactState(named: name, location: location, expectedIdentity: expectedIdentity, context: context),
+                state: artifactState(
+                    named: name,
+                    location: location,
+                    expectedIdentity: expectedIdentity,
+                    context: context
+                ),
                 failureReason: normalizedError(error)
             )
         }
         guard secureRename(parentDescriptor: parent, from: name, to: qName, flags: UInt32(RENAME_EXCL)) == 0 else {
             return ArtifactRemovalResult(
-                state: artifactState(named: name, location: location, expectedIdentity: expectedIdentity, context: context),
+                state: artifactState(
+                    named: name,
+                    location: location,
+                    expectedIdentity: expectedIdentity,
+                    context: context
+                ),
                 failureReason: .cleanupFailed
             )
         }
@@ -283,7 +349,12 @@ extension WorkspaceAnchoredFileSystem {
         let candidates = [(qName, qLocation), (name, location)]
         let failQ: (Error) -> ArtifactRemovalResult = { err in
             ArtifactRemovalResult(
-                state: artifactState(candidates: candidates, fallback: qLocation, expectedIdentity: expectedIdentity, context: context),
+                state: artifactState(
+                    candidates: candidates,
+                    fallback: qLocation,
+                    expectedIdentity: expectedIdentity,
+                    context: context
+                ),
                 failureReason: normalizedError(err)
             )
         }
@@ -296,7 +367,11 @@ extension WorkspaceAnchoredFileSystem {
             if let borrowedDescriptor {
                 checkFD = borrowedDescriptor
             } else {
-                let opened = try openFile(parentDescriptor: parent, leaf: qName, flags: O_EVTONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+                let opened = try openFile(
+                    parentDescriptor: parent,
+                    leaf: qName,
+                    flags: O_EVTONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
+                )
                 checkFD = opened.rawValue
                 ownedFD = consume opened
             }
@@ -318,7 +393,12 @@ extension WorkspaceAnchoredFileSystem {
 
         guard unlink(parentDescriptor: parent, name: qName) == 0 else {
             return ArtifactRemovalResult(
-                state: artifactState(named: qName, location: qLocation, expectedIdentity: expectedIdentity, context: context),
+                state: artifactState(
+                    named: qName,
+                    location: qLocation,
+                    expectedIdentity: expectedIdentity,
+                    context: context
+                ),
                 failureReason: .cleanupFailed
             )
         }
@@ -327,10 +407,21 @@ extension WorkspaceAnchoredFileSystem {
             try context.hooks.check(syncCall)
             try syncDirectory(parent)
             for (candName, candLoc) in candidates {
-                switch observeArtifact(parentDescriptor: parent, name: candName, expectedIdentity: expectedIdentity, context: context) {
-                case .matchesExpected: return ArtifactRemovalResult(state: .retained(candLoc), failureReason: .cleanupFailed)
+                switch observeArtifact(
+                    parentDescriptor: parent,
+                    name: candName,
+                    expectedIdentity: expectedIdentity,
+                    context: context
+                ) {
+                case .matchesExpected: return ArtifactRemovalResult(
+                        state: .retained(candLoc),
+                        failureReason: .cleanupFailed
+                    )
                 case .missingOrDifferent: continue
-                case let .inspectionFailed(err): return ArtifactRemovalResult(state: .removalIndeterminate(qLocation), failureReason: err)
+                case let .inspectionFailed(err): return ArtifactRemovalResult(
+                        state: .removalIndeterminate(qLocation),
+                        failureReason: err
+                    )
                 }
             }
             return ArtifactRemovalResult(state: .none, failureReason: nil)
@@ -339,7 +430,11 @@ extension WorkspaceAnchoredFileSystem {
         }
     }
 
-    private static func validateArtifactIdentity(parentDescriptor: Int32, name: String, expectedIdentity: WorkspaceFileSystemIdentity) throws {
+    private static func validateArtifactIdentity(
+        parentDescriptor: Int32,
+        name: String,
+        expectedIdentity: WorkspaceFileSystemIdentity
+    ) throws {
         let entry = try directoryEntryIdentity(parentDescriptor: parentDescriptor, component: name)
         guard entry.isRegularFile, entry.identity == expectedIdentity else {
             throw WorkspaceAnchoredFileSystemError.namespaceChanged
@@ -356,8 +451,10 @@ extension WorkspaceAnchoredFileSystem {
         let result = Result { try directoryEntryIdentity(parentDescriptor: parentDescriptor, component: name) }
         do { try context.chain.validateNamespace() } catch { return .inspectionFailed(normalizedError(error)) }
         switch result {
-        case let .success(entry): return entry.isRegularFile && entry.identity == expectedIdentity ? .matchesExpected : .missingOrDifferent
-        case let .failure(err): return normalizedError(err) == .missing ? .missingOrDifferent : .inspectionFailed(normalizedError(err))
+        case let .success(entry): return entry.isRegularFile && entry
+            .identity == expectedIdentity ? .matchesExpected : .missingOrDifferent
+        case let .failure(err): return normalizedError(err) == .missing ? .missingOrDifferent :
+            .inspectionFailed(normalizedError(err))
         }
     }
 
@@ -367,7 +464,12 @@ extension WorkspaceAnchoredFileSystem {
         expectedIdentity: WorkspaceFileSystemIdentity,
         context: ArtifactRemovalContext
     ) -> WorkspaceFileWriteArtifactState {
-        artifactState(candidates: [(name, location)], fallback: location, expectedIdentity: expectedIdentity, context: context)
+        artifactState(
+            candidates: [(name, location)],
+            fallback: location,
+            expectedIdentity: expectedIdentity,
+            context: context
+        )
     }
 
     static func artifactState(
@@ -377,7 +479,12 @@ extension WorkspaceAnchoredFileSystem {
         context: ArtifactRemovalContext
     ) -> WorkspaceFileWriteArtifactState {
         for (name, loc) in candidates {
-            switch observeArtifact(parentDescriptor: context.parentDescriptor, name: name, expectedIdentity: expectedIdentity, context: context) {
+            switch observeArtifact(
+                parentDescriptor: context.parentDescriptor,
+                name: name,
+                expectedIdentity: expectedIdentity,
+                context: context
+            ) {
             case .matchesExpected: return .retained(loc)
             case .missingOrDifferent: continue
             case .inspectionFailed: return .removalIndeterminate(fallback)
@@ -391,7 +498,11 @@ extension WorkspaceAnchoredFileSystem {
         artifactState: WorkspaceFileWriteArtifactState,
         retainedArtifactIdentity: WorkspaceFileSystemIdentity? = nil
     ) -> WorkspaceFileWriteOutcome {
-        .notCommitted(.init(reason: reason, artifactState: artifactState, retainedArtifactIdentity: retainedArtifactIdentity))
+        .notCommitted(.init(
+            reason: reason,
+            artifactState: artifactState,
+            retainedArtifactIdentity: retainedArtifactIdentity
+        ))
     }
 
     static func durable(
@@ -407,6 +518,10 @@ extension WorkspaceAnchoredFileSystem {
         preparedMetadata: WorkspaceCoherentFileMetadata?,
         artifactState: WorkspaceFileWriteArtifactState
     ) -> WorkspaceFileWriteOutcome {
-        .committedButIndeterminate(.init(reason: reason, preparedMetadata: preparedMetadata, recoveryArtifact: artifactState))
+        .committedButIndeterminate(.init(
+            reason: reason,
+            preparedMetadata: preparedMetadata,
+            recoveryArtifact: artifactState
+        ))
     }
 }

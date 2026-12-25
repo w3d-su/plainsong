@@ -19,25 +19,34 @@ struct ExportArtifactOperation {
         return nil
     }
 
-    var isExclusive: Bool { approved == .missing }
+    var isExclusive: Bool {
+        approved == .missing
+    }
+
     func classifier(writer: WorkspaceFileSystemIdentity?) -> ExportArtifactResidueClassifier {
         .init(approvedIdentity: approvedIdentity, writerIdentity: writer)
     }
 }
 
-private enum ExportArtifactPublication { case notPublished(ExportArtifactFailure), verified(stat), reversed, unverified }
+private enum ExportArtifactPublication {
+    case notPublished(ExportArtifactFailure), verified(stat), reversed, unverified
+}
 
 private struct ExportArtifactCleanup {
     let residue: ExportArtifactResidue
     let stagingURL: URL?
     let directoryURL: URL?
-    var isClean: Bool { residue == .none && directoryURL == nil }
+    var isClean: Bool {
+        residue == .none && directoryURL == nil
+    }
 }
 
 extension ExportArtifactWriter {
     static func performWrite(
-        _ plan: ExportArtifactWritePlan, selection: ExportArtifactSelection,
-        ownership: ExportArtifactOwnershipCheck, hooks: ExportArtifactWriterHooks
+        _ plan: ExportArtifactWritePlan,
+        selection: ExportArtifactSelection,
+        ownership: ExportArtifactOwnershipCheck,
+        hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactWriteOutcome {
         guard !Task.isCancelled else { return .notCommitted(.cancelled) }
         let preflight: ExportArtifactPreflight
@@ -49,7 +58,9 @@ extension ExportArtifactWriter {
         hooks.afterPreflight?()
 
         let scaffolding = observeFoundationScaffolding(selection, appPrivateRoot: plan.appPrivateRoot, hooks: hooks)
-        let stagingResult = establishStagingDirectory(selection, preflight: preflight, appPrivateRoot: plan.appPrivateRoot, hooks: hooks)
+        let stagingResult = establishStagingDirectory(
+            selection, preflight: preflight, appPrivateRoot: plan.appPrivateRoot, hooks: hooks
+        )
         let unproven = unprovenFoundationScaffolding(scaffolding, result: stagingResult, hooks: hooks)
         let directory: ExportArtifactStagingDirectory
         switch stagingResult {
@@ -80,8 +91,10 @@ extension ExportArtifactWriter {
     }
 
     private static func approvedPreflight(
-        _ sel: ExportArtifactSelection, disposition: ExportArtifactDisposition,
-        ownership: ExportArtifactOwnershipCheck, hooks: ExportArtifactWriterHooks
+        _ sel: ExportArtifactSelection,
+        disposition: ExportArtifactDisposition,
+        ownership: ExportArtifactOwnershipCheck,
+        hooks: ExportArtifactWriterHooks
     ) -> Result<(ExportArtifactPreflight, WorkspaceNoFollowFileTargetState), ExportArtifactFailure> {
         inspect(sel, hooks: hooks).flatMap { pre in
             let approved: WorkspaceNoFollowFileTargetState
@@ -99,44 +112,60 @@ extension ExportArtifactWriter {
     }
 
     private static func createStagedFile(
-        _ bytes: Data, in dir: ExportArtifactStagingDirectory, displacedMode: mode_t?, hooks: ExportArtifactWriterHooks
+        _ bytes: Data,
+        in dir: ExportArtifactStagingDirectory,
+        displacedMode: mode_t?,
+        hooks: ExportArtifactWriterHooks
     ) -> Result<ExportArtifactStagedFile, ExportArtifactStagingFailure> {
         let path = "\(dir.path)/plainsong-export-\(UUID().uuidString).tmp"
         let fd: OwnedFD
         switch hooks.perform(.createStaged, .open, path: path, {
-            path.withCStringPreservingErrno { Darwin.open($0, O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_WRONLY | O_CLOEXEC, 0o666) }
+            path.withCStringPreservingErrno {
+                Darwin.open($0, O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_WRONLY | O_CLOEXEC, 0o666)
+            }
         }) {
-        case let .failure(f):
-            let ref: ExportArtifactFailure = (f.code == EPERM || f.code == EACCES)
-                ? .stagingNotPermitted(code: f.code) : .stagingUnavailable(code: f.code)
+        case let .failure(fail):
+            let ref: ExportArtifactFailure = (fail.code == EPERM || fail.code == EACCES)
+                ? .stagingNotPermitted(code: fail.code) : .stagingUnavailable(code: fail.code)
             return .failure(.init(failure: ref, entry: .none))
         case let .success(raw): fd = OwnedFD(rawValue: raw)
         }
-        let rawFD = fd.rawValue
+        return populateStagedFile(
+            rawFD: fd.rawValue, path: path, bytes: bytes, displacedMode: displacedMode, hooks: hooks
+        )
+    }
+
+    private static func populateStagedFile(
+        rawFD: Int32,
+        path: String,
+        bytes: Data,
+        displacedMode: mode_t?,
+        hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactStagedFile, ExportArtifactStagingFailure> {
         var created = stat()
         guard Darwin.fstat(rawFD, &created) == 0 else {
             return .failure(.init(failure: .stagingUnavailable(code: errno), entry: .unproven(path: path)))
         }
-        let staged = ExportArtifactStagedFile(path: path, identity: DarwinFS.identity(from: created), byteCount: Int64(bytes.count))
-        if case let .failure(f) = hooks.perform(.writeStaged, .write, path: path, { writeAllRaw(bytes, to: rawFD) }) {
-            return .failure(.init(
-                failure: .writeFailed(WorkspaceAnchoredFileSystem.writeFailure(errorNumber: f.code, otherwise: .unreadable)),
-                entry: .file(staged)
-            ))
+        let staged = ExportArtifactStagedFile(
+            path: path, identity: DarwinFS.identity(from: created), byteCount: Int64(bytes.count)
+        )
+        if case let .failure(fail) = hooks
+            .perform(.writeStaged, .write, path: path, { writeAllRaw(bytes, to: rawFD) })
+        {
+            let reason = WorkspaceAnchoredFileSystem.writeFailure(errorNumber: fail.code, otherwise: .unreadable)
+            return .failure(.init(failure: .writeFailed(reason), entry: .file(staged)))
         }
         if let mode = displacedMode,
-           case let .failure(f) = hooks.perform(.chmodStaged, .fchmod, path: path, { Darwin.fchmod(rawFD, mode) })
+           case let .failure(fail) = hooks.perform(.chmodStaged, .fchmod, path: path, { Darwin.fchmod(rawFD, mode) })
         {
-            return .failure(.init(
-                failure: .writeFailed(WorkspaceAnchoredFileSystem.writeFailure(errorNumber: f.code, otherwise: .unreadable)),
-                entry: .file(staged)
-            ))
+            let reason = WorkspaceAnchoredFileSystem.writeFailure(errorNumber: fail.code, otherwise: .unreadable)
+            return .failure(.init(failure: .writeFailed(reason), entry: .file(staged)))
         }
-        if case let .failure(f) = hooks.perform(.syncStaged, .fsync, path: path, { DarwinFS.syncDescriptor(rawFD) }) {
-            return .failure(.init(
-                failure: .writeFailed(WorkspaceAnchoredFileSystem.writeFailure(errorNumber: f.code, otherwise: .durabilityFailed)),
-                entry: .file(staged)
-            ))
+        if case let .failure(fail) = hooks
+            .perform(.syncStaged, .fsync, path: path, { DarwinFS.syncDescriptor(rawFD) })
+        {
+            let reason = WorkspaceAnchoredFileSystem.writeFailure(errorNumber: fail.code, otherwise: .durabilityFailed)
+            return .failure(.init(failure: .writeFailed(reason), entry: .file(staged)))
         }
         var synced = stat()
         guard Darwin.fstat(rawFD, &synced) == 0,
@@ -151,10 +180,10 @@ extension ExportArtifactWriter {
             guard let base = buf.baseAddress else { return 0 }
             var offset = 0
             while offset < buf.count {
-                let n = Darwin.write(fd, base.advanced(by: offset), buf.count - offset)
-                if n < 0 { if errno == EINTR { continue }; return -1 }
-                guard n > 0 else { errno = EIO; return -1 }
-                offset += n
+                let written = Darwin.write(fd, base.advanced(by: offset), buf.count - offset)
+                if written < 0 { if errno == EINTR { continue }; return -1 }
+                guard written > 0 else { errno = EIO; return -1 }
+                offset += written
             }
             return 0
         }
@@ -171,7 +200,9 @@ extension ExportArtifactWriter {
         var pub: ExportArtifactPublication?
         var coordErr: NSError?
         let requested = stripPrivateSystemAlias(sel.destinationURL.path(percentEncoded: false))
-        hooks.makeFileCoordinator().coordinate(writingItemAt: sel.destinationURL, options: .forReplacing, error: &coordErr) { url in
+        hooks.makeFileCoordinator().coordinate(
+            writingItemAt: sel.destinationURL, options: .forReplacing, error: &coordErr
+        ) { url in
             let actual = stripPrivateSystemAlias(url.path(percentEncoded: false))
             guard url.isFileURL, actual.utf8.elementsEqual(requested.utf8) else {
                 pub = .notPublished(.namespaceChanged)
@@ -182,21 +213,22 @@ extension ExportArtifactWriter {
         return pub ?? .notPublished(.coordinationFailed)
     }
 
-    /// Treats macOS's `/private/var`, `/private/tmp`, `/private/etc` symlinks equivalently without
-    /// normalizing case or Unicode NFC/NFD spellings.
     private static func stripPrivateSystemAlias(_ path: String) -> String {
         for prefix in ["/private/var/", "/private/tmp/", "/private/etc/"] where path.utf8.starts(with: prefix.utf8) {
-            return String(decoding: path.utf8.dropFirst("/private".utf8.count), as: UTF8.self)
+            let tail = path.utf8.dropFirst("/private".utf8.count)
+            return String(bytes: tail, encoding: .utf8) ?? path
         }
         return path
     }
 
-    private static func publish(_ op: ExportArtifactOperation, staged: ExportArtifactStagedFile) -> ExportArtifactPublication {
+    private static func publish(
+        _ op: ExportArtifactOperation, staged: ExportArtifactStagedFile
+    ) -> ExportArtifactPublication {
         let sel = op.selection; let hooks = op.hooks
         hooks.beforeStep?(.reproveLeaf)
         if hooks.injectedFailure?(.reproveLeaf) != nil { return .notPublished(.namespaceChanged) }
         switch proveLeaf(sel, hooks: hooks) {
-        case let .failure(f): return .notPublished(f)
+        case let .failure(fail): return .notPublished(fail)
         case let .success(proof):
             guard proof.parentIdentity == op.parentIdentity else { return .notPublished(.namespaceChanged) }
             guard proof.state == op.approved else { return .notPublished(.destinationIdentityChanged) }
@@ -209,27 +241,32 @@ extension ExportArtifactWriter {
                 }
             }
         }) {
-        case let .failure(f):
-            let fail: ExportArtifactFailure = switch f.code {
-            case EEXIST: .destinationAlreadyExists
-            case ENOENT: op.isExclusive ? .namespaceChanged : .destinationMissing
-            case ELOOP: .symbolicLinkInParentPath
-            case ENOTSUP: .unsupportedVolumeSemantics
-            case EXDEV: .stagingDirectoryOnDifferentDevice
-            case EPERM, EACCES: .publicationNotPermitted(code: f.code)
-            default: .writeFailed(.unreadable)
-            }
-            return .notPublished(fail)
+        case let .failure(fail):
+            return .notPublished(publishFailure(for: fail.code, isExclusive: op.isExclusive))
         case .success:
             return postflight(op, staged: staged)
         }
     }
 
-    private static func postflight(_ op: ExportArtifactOperation, staged: ExportArtifactStagedFile) -> ExportArtifactPublication {
+    private static func publishFailure(for code: Int32, isExclusive: Bool) -> ExportArtifactFailure {
+        switch code {
+        case EEXIST: .destinationAlreadyExists
+        case ENOENT: isExclusive ? .namespaceChanged : .destinationMissing
+        case ELOOP: .symbolicLinkInParentPath
+        case ENOTSUP: .unsupportedVolumeSemantics
+        case EXDEV: .stagingDirectoryOnDifferentDevice
+        case EPERM, EACCES: .publicationNotPermitted(code: code)
+        default: .writeFailed(.unreadable)
+        }
+    }
+
+    private static func postflight(
+        _ op: ExportArtifactOperation, staged: ExportArtifactStagedFile
+    ) -> ExportArtifactPublication {
         let leaf = op.hooks.noFollowStatus(op.selection.leafPath, step: .postflight)
         let displaced = op.hooks.noFollowStatus(staged.path, step: .postflight)
         let stagedOK: Bool = if op.isExclusive {
-            if case let .failure(f) = displaced { f.code == ENOENT } else { false }
+            if case let .failure(fail) = displaced { fail.code == ENOENT } else { false }
         } else { holds(displaced, op.approvedIdentity) }
         if case let .success(st) = leaf, holds(leaf, staged.identity), Int64(st.st_size) == staged.byteCount, stagedOK {
             return .verified(st)
@@ -252,7 +289,9 @@ extension ExportArtifactWriter {
         return .reversed
     }
 
-    private static func holds(_ obs: Result<stat, ExportArtifactSyscallFailure>, _ id: WorkspaceFileSystemIdentity?) -> Bool {
+    private static func holds(
+        _ obs: Result<stat, ExportArtifactSyscallFailure>, _ id: WorkspaceFileSystemIdentity?
+    ) -> Bool {
         guard let id, case let .success(st) = obs else { return false }
         return DarwinFS.isRegularFile(st) && DarwinFS.identity(from: st) == id
     }
@@ -261,9 +300,13 @@ extension ExportArtifactWriter {
         _ refusal: ExportArtifactStagingRefusal, selection: ExportArtifactSelection,
         unproven: [URL], hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactWriteOutcome {
-        let dirURL: URL? = if let reported = refusal.reportedURL { reported }
-        else if let rem = refusal.removableDirectory, !removeStagingDirectory(rem, hooks: hooks) { rem.url }
-        else { nil }
+        let dirURL: URL? = if let reported = refusal.reportedURL {
+            reported
+        } else if let rem = refusal.removableDirectory, !removeStagingDirectory(rem, hooks: hooks) {
+            rem.url
+        } else {
+            nil
+        }
         guard dirURL != nil || !unproven.isEmpty else { return .notCommitted(refusal.failure) }
         return .indeterminate(.init(
             reason: .cleanupFailed, selectedURL: selection.destinationURL, destinationState: .provenUnchanged,
@@ -279,29 +322,32 @@ extension ExportArtifactWriter {
         let stagingURL: URL?
         switch entry {
         case .none:
-            residue = .none
-            stagingURL = nil
-        case let .file(s):
+            residue = .none; stagingURL = nil
+        case let .file(staged):
             residue = removeEntry(
-                s.path, expected: s.identity, step: .unlinkStaged,
-                classifier: op.classifier(writer: s.identity), hooks: op.hooks
+                staged.path, expected: staged.identity, step: .unlinkStaged,
+                classifier: op.classifier(writer: staged.identity), hooks: op.hooks
             )
-            stagingURL = s.url
-        case let .unproven(p):
-            let url = WorkspaceLiteralFileURL.fileURL(path: p, isDirectory: false)
+            stagingURL = staged.url
+        case let .unproven(path):
+            let url = WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
             return indeterminate(
                 op, reason: .cleanupFailed, state: .provenUnchanged,
                 cleanUp(op, residue: .removalIndeterminate(url), stagingURL: url)
             )
         }
         let cleanup = cleanUp(op, residue: residue, stagingURL: stagingURL)
-        return cleanup.isClean ? .notCommitted(failure) : indeterminate(op, reason: .cleanupFailed, state: .provenUnchanged, cleanup)
+        return cleanup.isClean
+            ? .notCommitted(failure)
+            : indeterminate(op, reason: .cleanupFailed, state: .provenUnchanged, cleanup)
     }
 
-    private static func finish(_ op: ExportArtifactOperation, publication: ExportArtifactPublication, staged: ExportArtifactStagedFile) -> ExportArtifactWriteOutcome {
+    private static func finish(
+        _ op: ExportArtifactOperation, publication: ExportArtifactPublication, staged: ExportArtifactStagedFile
+    ) -> ExportArtifactWriteOutcome {
         let classifier = op.classifier(writer: staged.identity)
         switch publication {
-        case let .notPublished(f): return abandon(op, failure: f, entry: .file(staged))
+        case let .notPublished(fail): return abandon(op, failure: fail, entry: .file(staged))
         case let .verified(st):
             let res = op.approvedIdentity.map {
                 removeEntry(staged.path, expected: $0, step: .unlinkDisplaced, classifier: classifier, hooks: op.hooks)
@@ -311,12 +357,19 @@ extension ExportArtifactWriter {
                 ? .committed(.init(selectedURL: op.selection.destinationURL, metadata: DarwinFS.metadata(from: st)))
                 : indeterminate(op, reason: .cleanupFailed, state: .holdsWriterBytes, cleanup)
         case .reversed:
-            let res = removeEntry(staged.path, expected: staged.identity, step: .unlinkStaged, classifier: classifier, hooks: op.hooks)
+            let res = removeEntry(
+                staged.path, expected: staged.identity, step: .unlinkStaged, classifier: classifier, hooks: op.hooks
+            )
             let cleanup = cleanUp(op, residue: res, stagingURL: staged.url)
-            return cleanup.isClean ? .notCommitted(.namespaceChanged) : indeterminate(op, reason: .cleanupFailed, state: .provenUnchanged, cleanup)
+            return cleanup.isClean
+                ? .notCommitted(.namespaceChanged)
+                : indeterminate(op, reason: .cleanupFailed, state: .provenUnchanged, cleanup)
         case .unverified:
             let res = observeResidue(staged.path, classifier: classifier, hooks: op.hooks)
-            return indeterminate(op, reason: .namespaceChanged, state: .unknown, cleanUp(op, residue: res, stagingURL: staged.url))
+            return indeterminate(
+                op, reason: .namespaceChanged, state: .unknown,
+                cleanUp(op, residue: res, stagingURL: staged.url)
+            )
         }
     }
 
@@ -326,10 +379,12 @@ extension ExportArtifactWriter {
     ) -> ExportArtifactResidue {
         let url = WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
         switch hooks.noFollowStatus(path, step: .proveRemoved) {
-        case let .failure(f) where f.code == ENOENT: return .none
+        case let .failure(fail) where fail.code == ENOENT: return .none
         case .failure: return .removalIndeterminate(url)
         case let .success(st):
-            guard DarwinFS.isRegularFile(st), DarwinFS.identity(from: st) == expected else { return classifier.residue(url, status: st) }
+            guard DarwinFS.isRegularFile(st), DarwinFS.identity(from: st) == expected else {
+                return classifier.residue(url, status: st)
+            }
         }
         guard case .success = hooks.perform(step, .unlink, path: path, {
             path.withCStringPreservingErrno { Darwin.unlinkat(AT_FDCWD, $0, AT_SYMLINK_NOFOLLOW_ANY) }
@@ -337,18 +392,26 @@ extension ExportArtifactWriter {
         return observeResidue(path, classifier: classifier, hooks: hooks)
     }
 
-    private static func observeResidue(_ path: String, classifier: ExportArtifactResidueClassifier, hooks: ExportArtifactWriterHooks) -> ExportArtifactResidue {
+    private static func observeResidue(
+        _ path: String, classifier: ExportArtifactResidueClassifier, hooks: ExportArtifactWriterHooks
+    ) -> ExportArtifactResidue {
         let url = WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
         switch hooks.noFollowStatus(path, step: .proveRemoved) {
-        case let .failure(f) where f.code == ENOENT: return .none
+        case let .failure(fail) where fail.code == ENOENT: return .none
         case .failure: return .removalIndeterminate(url)
         case let .success(st): return classifier.residue(url, status: st)
         }
     }
 
-    private static func cleanUp(_ op: ExportArtifactOperation, residue: ExportArtifactResidue, stagingURL: URL?) -> ExportArtifactCleanup {
+    private static func cleanUp(
+        _ op: ExportArtifactOperation, residue: ExportArtifactResidue, stagingURL: URL?
+    ) -> ExportArtifactCleanup {
         let removed = residue == .none && removeStagingDirectory(op.directory, hooks: op.hooks)
-        return .init(residue: residue, stagingURL: residue == .none ? nil : stagingURL, directoryURL: removed ? nil : op.directory.url)
+        return .init(
+            residue: residue,
+            stagingURL: residue == .none ? nil : stagingURL,
+            directoryURL: removed ? nil : op.directory.url
+        )
     }
 
     private static func indeterminate(

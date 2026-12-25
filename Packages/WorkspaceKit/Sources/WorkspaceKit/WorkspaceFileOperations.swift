@@ -173,7 +173,9 @@ public struct WorkspaceFileOperations: @unchecked Sendable {
         expecting expectation: WorkspaceItemMutationExpectation,
         sourceParentExpectation: WorkspaceItemMutationExpectation
     ) -> WorkspaceItemMutationOutcome<Void> {
-        rename(source, to: newName, expecting: expectation, sourceParentExpectation: sourceParentExpectation) { _ in () }
+        rename(source, to: newName, expecting: expectation, sourceParentExpectation: sourceParentExpectation) { _ in
+            ()
+        }
     }
 
     public func rename<Prepared>(

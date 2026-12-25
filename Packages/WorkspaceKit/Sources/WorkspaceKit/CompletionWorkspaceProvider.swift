@@ -410,7 +410,9 @@ private extension CompletionWorkspaceProvider {
                 }
             }
         }
-        while result.hasSuffix("-") { result.removeLast() }
+        while result.hasSuffix("-") {
+            result.removeLast()
+        }
         return result
     }
 }

@@ -89,7 +89,6 @@ public struct WorkspaceDirectoryScanner: Sendable {
             else {
                 throw WorkspaceDirectoryScannerError.rootIsNotDirectory(root)
             }
-            // Open a fresh seekable cursor at the root so concurrent scans never share lseek state.
             let raw = Darwin.openat(rootFD, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
             guard let dirFD = OwnedFD(taking: raw) else {
                 throw WorkspaceDirectoryScannerError.cannotEnumerate(root)
@@ -102,21 +101,17 @@ public struct WorkspaceDirectoryScanner: Sendable {
             )
             try walker.scan(
                 dirFD: dirFD.rawValue,
-                parentRelativePath: "",
-                insideIgnoredOrHidden: false,
+                parentPath: "",
+                insideIgnored: false,
                 buffer: &bulkBuffer,
                 entries: &entries
             )
         }
-
         try Task.checkCancellation()
         return WorkspaceFileSnapshot(entries: entries)
     }
 
-    static func relativePaths(
-        under root: URL,
-        preservesLiteralEntrySpelling: Bool
-    ) -> (URL) -> String {
+    static func relativePaths(under root: URL, preservesLiteralEntrySpelling: Bool) -> (URL) -> String {
         let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(root.path(percentEncoded: false))
         let prefix = rootPath == "/" ? "/" : rootPath + "/"
         return { url in
@@ -126,7 +121,9 @@ public struct WorkspaceDirectoryScanner: Sendable {
             if rootPath.hasLeadingPathSeparator, filePath.utf8.starts(with: prefix.utf8) {
                 let start = filePath.utf8.index(filePath.startIndex, offsetBy: prefix.utf8.count)
                 let suffix = filePath[start...]
-                return suffix.containsPathSeparator ? suffix.splitOnPathSeparator().joined(separator: "/") : String(suffix)
+                return suffix.containsPathSeparator
+                    ? suffix.splitOnPathSeparator().joined(separator: "/")
+                    : String(suffix)
             }
             return WorkspaceLiteralFileURL.relativePath(of: filePath, containedIn: rootPath) ?? ""
         }
@@ -134,12 +131,13 @@ public struct WorkspaceDirectoryScanner: Sendable {
 }
 
 private struct BulkDirectoryWalker {
-    let rootURL: URL
-    let defaultDevice: UInt64
-    let pruning: PreparedScanPruning
-    let entryVisitHook: (@Sendable (URL) -> Void)?
+    struct PendingSubdir {
+        let name: String
+        let relativePath: String
+        let insideIgnored: Bool
+    }
 
-    private struct BulkItem {
+    struct BulkItem {
         let name: String
         let kind: WorkspaceFileSystemItemKind
         let identity: WorkspaceFileSystemIdentity
@@ -148,68 +146,35 @@ private struct BulkDirectoryWalker {
         let needsMountStat: Bool
     }
 
+    let rootURL: URL
+    let defaultDevice: UInt64
+    let pruning: PreparedScanPruning
+    let entryVisitHook: (@Sendable (URL) -> Void)?
+
     mutating func scan(
         dirFD: Int32,
-        parentRelativePath: String,
-        insideIgnoredOrHidden: Bool,
+        parentPath: String,
+        insideIgnored: Bool,
         buffer: inout [UInt8],
         entries: inout [WorkspaceFileSnapshot.Entry]
     ) throws {
-        var attrList = attrlist()
-        attrList.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
-        var common = attrgroup_t(ATTR_CMN_RETURNED_ATTRS)
-        common |= attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_DEVID) | attrgroup_t(ATTR_CMN_OBJTYPE)
-        common |= attrgroup_t(ATTR_CMN_MODTIME) | attrgroup_t(ATTR_CMN_FLAGS)
-        common |= attrgroup_t(ATTR_CMN_FILEID) | attrgroup_t(ATTR_CMN_ERROR)
-        attrList.commonattr = common
-        attrList.dirattr = attrgroup_t(ATTR_DIR_MOUNTSTATUS)
-
-        var subdirs: [(name: String, relativePath: String, insideIgnored: Bool)] = []
-        var usedFallback = false
-
-        while true {
-            try Task.checkCancellation()
-            let count = buffer.withUnsafeMutableBytes { raw -> Int32 in
-                guard let base = raw.baseAddress else { return -1 }
-                return Darwin.getattrlistbulk(dirFD, &attrList, base, raw.count, 0)
-            }
-            if count == 0 { break }
-            if count < 0 {
-                let code = errno
-                if code == EINTR { continue }
-                if code == ENOTSUP || code == EINVAL {
-                    usedFallback = true
-                    break
-                }
-                if parentRelativePath.isEmpty {
-                    throw WorkspaceDirectoryScannerError.cannotEnumerate(rootURL)
-                }
-                return
-            }
-
-            let parsed = parseBulkBuffer(buffer, count: Int(count))
-            for item in parsed {
-                try handle(
-                    item,
-                    dirFD: dirFD,
-                    parentRelativePath: parentRelativePath,
-                    insideIgnoredOrHidden: insideIgnoredOrHidden,
-                    subdirs: &subdirs,
-                    entries: &entries
-                )
-            }
-        }
-
-        if usedFallback {
+        var subdirs: [PendingSubdir] = []
+        let needsFallback = try enumerateBulk(
+            dirFD: dirFD,
+            parentPath: parentPath,
+            insideIgnored: insideIgnored,
+            buffer: &buffer,
+            state: (&subdirs, &entries)
+        )
+        if needsFallback {
             try scanFallback(
                 dirFD: dirFD,
-                parentRelativePath: parentRelativePath,
-                insideIgnoredOrHidden: insideIgnoredOrHidden,
+                parentPath: parentPath,
+                insideIgnored: insideIgnored,
                 subdirs: &subdirs,
                 entries: &entries
             )
         }
-
         for subdir in subdirs {
             try Task.checkCancellation()
             let raw = subdir.name.withCStringPreservingErrno {
@@ -218,79 +183,118 @@ private struct BulkDirectoryWalker {
             guard let childFD = OwnedFD(taking: raw) else { continue }
             try scan(
                 dirFD: childFD.rawValue,
-                parentRelativePath: subdir.relativePath,
-                insideIgnoredOrHidden: subdir.insideIgnored,
+                parentPath: subdir.relativePath,
+                insideIgnored: subdir.insideIgnored,
                 buffer: &buffer,
                 entries: &entries
             )
         }
     }
 
+    private func enumerateBulk(
+        dirFD: Int32,
+        parentPath: String,
+        insideIgnored: Bool,
+        buffer: inout [UInt8],
+        state: (UnsafeMutablePointer<[PendingSubdir]>, UnsafeMutablePointer<[WorkspaceFileSnapshot.Entry]>)
+    ) throws -> Bool {
+        var attrList = Self.bulkAttrList()
+        while true {
+            try Task.checkCancellation()
+            let count = buffer.withUnsafeMutableBytes { raw -> Int32 in
+                guard let base = raw.baseAddress else { return -1 }
+                return Darwin.getattrlistbulk(dirFD, &attrList, base, raw.count, 0)
+            }
+            if count == 0 { return false }
+            if count < 0 {
+                let code = errno
+                if code == EINTR { continue }
+                if code == ENOTSUP || code == EINVAL { return true }
+                if parentPath.isEmpty { throw WorkspaceDirectoryScannerError.cannotEnumerate(rootURL) }
+                return false
+            }
+            for item in parseBulkBuffer(buffer, count: Int(count)) {
+                try handle(
+                    item,
+                    dirFD: dirFD,
+                    parentPath: parentPath,
+                    insideIgnored: insideIgnored,
+                    state: state
+                )
+            }
+        }
+    }
+
     private func handle(
         _ item: BulkItem,
         dirFD: Int32,
-        parentRelativePath: String,
-        insideIgnoredOrHidden: Bool,
-        subdirs: inout [(name: String, relativePath: String, insideIgnored: Bool)],
-        entries: inout [WorkspaceFileSnapshot.Entry]
+        parentPath: String,
+        insideIgnored: Bool,
+        state: (UnsafeMutablePointer<[PendingSubdir]>, UnsafeMutablePointer<[WorkspaceFileSnapshot.Entry]>)
     ) throws {
         try Task.checkCancellation()
         guard item.name != ".", item.name != ".." else { return }
-        let relativePath = parentRelativePath.isEmpty ? item.name : "\(parentRelativePath)/\(item.name)"
+        let relativePath = parentPath.isEmpty ? item.name : "\(parentPath)/\(item.name)"
+        guard let resolved = try resolveEntryMetadata(item, dirFD: dirFD, relativePath: relativePath) else { return }
 
-        var kind = item.kind
-        var identity = item.identity
-        var modified = item.modified
-        if let entryVisitHook {
-            let entryURL = rootURL.appendingPathComponent(relativePath, isDirectory: kind == .directory)
-            entryVisitHook(entryURL)
-            try Task.checkCancellation()
-            var refreshed = stat()
-            let statusResult = item.name.withCStringPreservingErrno {
-                Darwin.fstatat(dirFD, $0, &refreshed, AT_SYMLINK_NOFOLLOW)
-            }
-            guard statusResult == 0 else { return }
-            kind = WorkspaceFileSystemItemKind(mode: refreshed.st_mode & S_IFMT)
-            identity = DarwinFS.identity(from: refreshed)
-            modified = Self.date(from: refreshed.st_mtimespec)
-        } else if item.needsMountStat {
-            var mounted = stat()
-            if item.name.withCStringPreservingErrno({ Darwin.fstatat(dirFD, $0, &mounted, AT_SYMLINK_NOFOLLOW) }) == 0 {
-                kind = WorkspaceFileSystemItemKind(mode: mounted.st_mode & S_IFMT)
-                identity = DarwinFS.identity(from: mounted)
-                modified = Self.date(from: mounted.st_mtimespec)
-            }
-        }
-
-        let isDirectory = kind == .directory
+        let isDirectory = resolved.kind == .directory
         let retainedChain = pruning.isActive && pruning.isRetainedOrAncestor(relativePath)
-        if item.isHidden, !retainedChain {
-            return
-        }
+        if item.isHidden, !retainedChain { return }
         if pruning.skipsEntry(
-            named: item.name,
-            relativePath: relativePath,
-            isDirectory: isDirectory,
-            insideIgnoredSubtree: insideIgnoredOrHidden
-        ) {
-            return
-        }
+            named: item.name, relativePath: relativePath,
+            isDirectory: isDirectory, insideIgnoredSubtree: insideIgnored
+        ) { return }
 
-        let expectation = WorkspaceItemMutationExpectation(identity: identity, kind: kind)
-        entries.append(WorkspaceFileSnapshot.Entry(
+        let expectation = WorkspaceItemMutationExpectation(identity: resolved.identity, kind: resolved.kind)
+        state.1.pointee.append(WorkspaceFileSnapshot.Entry(
             relativePath: relativePath,
             kind: Self.classify(name: item.name, isDirectory: isDirectory),
             identity: Self.identityString(from: expectation),
-            contentModificationDate: modified,
+            contentModificationDate: resolved.modified,
             mutationExpectation: expectation
         ))
-
         if isDirectory, !isPackageDirectory(name: item.name, relativePath: relativePath) {
-            let childInsideIgnored = insideIgnoredOrHidden
-                || item.isHidden
-                || WorkspaceIgnoredDirectories.contains(item.name)
-            subdirs.append((item.name, relativePath, childInsideIgnored))
+            let childIgnored = insideIgnored || item.isHidden || WorkspaceIgnoredDirectories.contains(item.name)
+            state.0.pointee.append(PendingSubdir(
+                name: item.name,
+                relativePath: relativePath,
+                insideIgnored: childIgnored
+            ))
         }
+    }
+
+    private func resolveEntryMetadata(
+        _ item: BulkItem,
+        dirFD: Int32,
+        relativePath: String
+    ) throws -> (kind: WorkspaceFileSystemItemKind, identity: WorkspaceFileSystemIdentity, modified: Date?)? {
+        if let entryVisitHook {
+            let entryURL = rootURL.appendingPathComponent(relativePath, isDirectory: item.kind == .directory)
+            entryVisitHook(entryURL)
+            try Task.checkCancellation()
+            var refreshed = stat()
+            guard item.name.withCStringPreservingErrno({
+                Darwin.fstatat(dirFD, $0, &refreshed, AT_SYMLINK_NOFOLLOW)
+            }) == 0 else { return nil }
+            return (
+                WorkspaceFileSystemItemKind(mode: refreshed.st_mode & S_IFMT),
+                DarwinFS.identity(from: refreshed),
+                Self.date(from: refreshed.st_mtimespec)
+            )
+        }
+        if item.needsMountStat {
+            var mounted = stat()
+            if item.name.withCStringPreservingErrno({
+                Darwin.fstatat(dirFD, $0, &mounted, AT_SYMLINK_NOFOLLOW)
+            }) == 0 {
+                return (
+                    WorkspaceFileSystemItemKind(mode: mounted.st_mode & S_IFMT),
+                    DarwinFS.identity(from: mounted),
+                    Self.date(from: mounted.st_mtimespec)
+                )
+            }
+        }
+        return (item.kind, item.identity, item.modified)
     }
 
     private func parseBulkBuffer(_ buffer: [UInt8], count: Int) -> [BulkItem] {
@@ -304,89 +308,96 @@ private struct BulkDirectoryWalker {
                 guard entryLength >= MemoryLayout<UInt32>.size + MemoryLayout<attribute_set_t>.size,
                       entryOffset + entryLength <= raw.count
                 else { break }
-                defer { entryOffset += entryLength }
-
-                var cursor = entryOffset + MemoryLayout<UInt32>.size
-                let returned = raw.loadUnaligned(fromByteOffset: cursor, as: attribute_set_t.self)
-                cursor += MemoryLayout<attribute_set_t>.size
-                let common = returned.commonattr
-
-                if (common & attrgroup_t(ATTR_CMN_ERROR)) != 0 {
-                    let entryError = raw.loadUnaligned(fromByteOffset: cursor, as: UInt32.self)
-                    cursor += MemoryLayout<UInt32>.size
-                    if entryError != 0 { continue }
+                if let parsed = parseSingleBulkEntry(raw, offset: entryOffset, length: entryLength) {
+                    items.append(parsed)
                 }
-                guard (common & attrgroup_t(ATTR_CMN_NAME)) != 0 else { continue }
-                let nameRefOffset = cursor
-                let nameRef = raw.loadUnaligned(fromByteOffset: cursor, as: attrreference_t.self)
-                cursor += MemoryLayout<attrreference_t>.size
-                let nameStart = nameRefOffset + Int(nameRef.attr_dataoffset)
-                let nameLen = Int(nameRef.attr_length)
-                guard nameStart >= entryOffset, nameLen > 0, nameStart + nameLen <= entryOffset + entryLength else {
-                    continue
-                }
-                let rawNameBytes = UnsafeRawBufferPointer(rebasing: raw[nameStart ..< (nameStart + nameLen)])
-                let trimmedLen = rawNameBytes.last == 0 ? nameLen - 1 : nameLen
-                let name = String(decoding: rawNameBytes.prefix(trimmedLen), as: UTF8.self)
-
-                var device = defaultDevice
-                if (common & attrgroup_t(ATTR_CMN_DEVID)) != 0 {
-                    device = DarwinFS.deviceID(raw.loadUnaligned(fromByteOffset: cursor, as: dev_t.self))
-                    cursor += MemoryLayout<dev_t>.size
-                }
-                var kind: WorkspaceFileSystemItemKind = .other
-                if (common & attrgroup_t(ATTR_CMN_OBJTYPE)) != 0 {
-                    let objType = raw.loadUnaligned(fromByteOffset: cursor, as: fsobj_type_t.self)
-                    cursor += MemoryLayout<fsobj_type_t>.size
-                    kind = switch Int32(objType) {
-                    case Int32(VREG.rawValue): .regularFile
-                    case Int32(VDIR.rawValue): .directory
-                    case Int32(VLNK.rawValue): .symbolicLink
-                    default: .other
-                    }
-                }
-                var modified: Date?
-                if (common & attrgroup_t(ATTR_CMN_MODTIME)) != 0 {
-                    let ts = raw.loadUnaligned(fromByteOffset: cursor, as: timespec.self)
-                    cursor += MemoryLayout<timespec>.size
-                    modified = Self.date(from: ts)
-                }
-                var bsdFlags: UInt32 = 0
-                if (common & attrgroup_t(ATTR_CMN_FLAGS)) != 0 {
-                    bsdFlags = raw.loadUnaligned(fromByteOffset: cursor, as: UInt32.self)
-                    cursor += MemoryLayout<UInt32>.size
-                }
-                var inode: UInt64 = 0
-                if (common & attrgroup_t(ATTR_CMN_FILEID)) != 0 {
-                    inode = raw.loadUnaligned(fromByteOffset: cursor, as: UInt64.self)
-                    cursor += MemoryLayout<UInt64>.size
-                }
-                var isMountPoint = false
-                if (returned.dirattr & attrgroup_t(ATTR_DIR_MOUNTSTATUS)) != 0 {
-                    let mountStatus = raw.loadUnaligned(fromByteOffset: cursor, as: UInt32.self)
-                    isMountPoint = (mountStatus & UInt32(DIR_MNTSTATUS_MNTPOINT)) != 0
-                }
-
-                let isHidden = name.utf8.first == 0x2E || (bsdFlags & UInt32(UF_HIDDEN)) != 0
-                let isFirmlink = (bsdFlags & UInt32(SF_FIRMLINK)) != 0
-                items.append(BulkItem(
-                    name: name,
-                    kind: kind,
-                    identity: WorkspaceFileSystemIdentity(device: device, inode: inode),
-                    modified: modified,
-                    isHidden: isHidden,
-                    needsMountStat: isMountPoint || isFirmlink
-                ))
+                entryOffset += entryLength
             }
         }
         return items
     }
 
+    private func parseSingleBulkEntry(_ raw: UnsafeRawBufferPointer, offset: Int, length: Int) -> BulkItem? {
+        var cursor = offset + MemoryLayout<UInt32>.size
+        let returned = raw.loadUnaligned(fromByteOffset: cursor, as: attribute_set_t.self)
+        cursor += MemoryLayout<attribute_set_t>.size
+        let common = returned.commonattr
+
+        if (common & attrgroup_t(ATTR_CMN_ERROR)) != 0 {
+            let entryError = raw.loadUnaligned(fromByteOffset: cursor, as: UInt32.self)
+            cursor += MemoryLayout<UInt32>.size
+            if entryError != 0 { return nil }
+        }
+        guard (common & attrgroup_t(ATTR_CMN_NAME)) != 0,
+              let name = readAttrName(raw, refOffset: cursor, entryBounds: offset ..< (offset + length))
+        else { return nil }
+        cursor += MemoryLayout<attrreference_t>.size
+
+        var device = defaultDevice
+        if (common & attrgroup_t(ATTR_CMN_DEVID)) != 0 {
+            device = DarwinFS.deviceID(raw.loadUnaligned(fromByteOffset: cursor, as: dev_t.self))
+            cursor += MemoryLayout<dev_t>.size
+        }
+        let kind = readObjType(raw, common: common, cursor: &cursor)
+        var modified: Date?
+        if (common & attrgroup_t(ATTR_CMN_MODTIME)) != 0 {
+            modified = Self.date(from: raw.loadUnaligned(fromByteOffset: cursor, as: timespec.self))
+            cursor += MemoryLayout<timespec>.size
+        }
+        var bsdFlags: UInt32 = 0
+        if (common & attrgroup_t(ATTR_CMN_FLAGS)) != 0 {
+            bsdFlags = raw.loadUnaligned(fromByteOffset: cursor, as: UInt32.self)
+            cursor += MemoryLayout<UInt32>.size
+        }
+        var inode: UInt64 = 0
+        if (common & attrgroup_t(ATTR_CMN_FILEID)) != 0 {
+            inode = raw.loadUnaligned(fromByteOffset: cursor, as: UInt64.self)
+            cursor += MemoryLayout<UInt64>.size
+        }
+        let isMountPoint = (returned.dirattr & attrgroup_t(ATTR_DIR_MOUNTSTATUS)) != 0
+            && (raw.loadUnaligned(fromByteOffset: cursor, as: UInt32.self) & UInt32(DIR_MNTSTATUS_MNTPOINT)) != 0
+        let isHidden = name.utf8.first == 0x2E || (bsdFlags & UInt32(UF_HIDDEN)) != 0
+        return BulkItem(
+            name: name,
+            kind: kind,
+            identity: WorkspaceFileSystemIdentity(device: device, inode: inode),
+            modified: modified,
+            isHidden: isHidden,
+            needsMountStat: isMountPoint || (bsdFlags & UInt32(SF_FIRMLINK)) != 0
+        )
+    }
+
+    private func readAttrName(_ raw: UnsafeRawBufferPointer, refOffset: Int, entryBounds: Range<Int>) -> String? {
+        let nameRef = raw.loadUnaligned(fromByteOffset: refOffset, as: attrreference_t.self)
+        let start = refOffset + Int(nameRef.attr_dataoffset)
+        let length = Int(nameRef.attr_length)
+        guard start >= entryBounds.lowerBound, length > 0, start + length <= entryBounds.upperBound else { return nil }
+        let bytes = UnsafeRawBufferPointer(rebasing: raw[start ..< (start + length)])
+        let trimmed = bytes.last == 0 ? bytes.dropLast() : bytes[...]
+        return String(bytes: trimmed, encoding: .utf8) ?? String(decoding: trimmed, as: UTF8.self)
+    }
+
+    private func readObjType(
+        _ raw: UnsafeRawBufferPointer,
+        common: attrgroup_t,
+        cursor: inout Int
+    ) -> WorkspaceFileSystemItemKind {
+        guard (common & attrgroup_t(ATTR_CMN_OBJTYPE)) != 0 else { return .other }
+        let objType = raw.loadUnaligned(fromByteOffset: cursor, as: fsobj_type_t.self)
+        cursor += MemoryLayout<fsobj_type_t>.size
+        return switch Int32(objType) {
+        case Int32(VREG.rawValue): .regularFile
+        case Int32(VDIR.rawValue): .directory
+        case Int32(VLNK.rawValue): .symbolicLink
+        default: .other
+        }
+    }
+
     private func scanFallback(
         dirFD: Int32,
-        parentRelativePath: String,
-        insideIgnoredOrHidden: Bool,
-        subdirs: inout [(name: String, relativePath: String, insideIgnored: Bool)],
+        parentPath: String,
+        insideIgnored: Bool,
+        subdirs: inout [PendingSubdir],
         entries: inout [WorkspaceFileSnapshot.Entry]
     ) throws {
         let dupFD = Darwin.fcntl(dirFD, F_DUPFD_CLOEXEC, 0)
@@ -400,25 +411,24 @@ private struct BulkDirectoryWalker {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
             }
             guard name != ".", name != ".." else { continue }
-            var st = stat()
-            guard name.withCStringPreservingErrno({ Darwin.fstatat(dirFD, $0, &st, AT_SYMLINK_NOFOLLOW) }) == 0 else {
-                continue
-            }
+            var status = stat()
+            guard name.withCStringPreservingErrno({
+                Darwin.fstatat(dirFD, $0, &status, AT_SYMLINK_NOFOLLOW)
+            }) == 0 else { continue }
             let item = BulkItem(
                 name: name,
-                kind: WorkspaceFileSystemItemKind(mode: st.st_mode & S_IFMT),
-                identity: DarwinFS.identity(from: st),
-                modified: Self.date(from: st.st_mtimespec),
-                isHidden: name.utf8.first == 0x2E || (st.st_flags & UInt32(UF_HIDDEN)) != 0,
+                kind: WorkspaceFileSystemItemKind(mode: status.st_mode & S_IFMT),
+                identity: DarwinFS.identity(from: status),
+                modified: Self.date(from: status.st_mtimespec),
+                isHidden: name.utf8.first == 0x2E || (status.st_flags & UInt32(UF_HIDDEN)) != 0,
                 needsMountStat: false
             )
             try handle(
                 item,
                 dirFD: dirFD,
-                parentRelativePath: parentRelativePath,
-                insideIgnoredOrHidden: insideIgnoredOrHidden,
-                subdirs: &subdirs,
-                entries: &entries
+                parentPath: parentPath,
+                insideIgnored: insideIgnored,
+                state: (&subdirs, &entries)
             )
         }
     }
@@ -430,13 +440,24 @@ private struct BulkDirectoryWalker {
         return (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
     }
 
+    private static func bulkAttrList() -> attrlist {
+        var list = attrlist()
+        list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        var common = attrgroup_t(ATTR_CMN_RETURNED_ATTRS)
+        common |= attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_DEVID) | attrgroup_t(ATTR_CMN_OBJTYPE)
+        common |= attrgroup_t(ATTR_CMN_MODTIME) | attrgroup_t(ATTR_CMN_FLAGS)
+        common |= attrgroup_t(ATTR_CMN_FILEID) | attrgroup_t(ATTR_CMN_ERROR)
+        list.commonattr = common
+        list.dirattr = attrgroup_t(ATTR_DIR_MOUNTSTATUS)
+        return list
+    }
+
     private static func classify(name: String, isDirectory: Bool) -> WorkspaceFileKind {
         if isDirectory { return .directory }
         guard let ext = lowercasedExtension(of: name) else { return .other }
         if ext == "md" || ext == "markdown" { return .markdown }
         if ext == "mdx" { return .mdx }
-        if imageExtensions.contains(ext) { return .image }
-        return .other
+        return imageExtensions.contains(ext) ? .image : .other
     }
 
     private static func lowercasedExtension(of name: String) -> String? {
@@ -464,7 +485,6 @@ private struct BulkDirectoryWalker {
     private static let imageExtensions: Set<String> = [
         "apng", "avif", "gif", "heic", "heif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp",
     ]
-
     private static let knownPackageExtensions: Set<String> = [
         "app", "appex", "bundle", "doccarchive", "framework", "kext", "key", "mdimporter",
         "numbers", "pages", "pkg", "playground", "plugin", "prefpane", "qlgenerator",
