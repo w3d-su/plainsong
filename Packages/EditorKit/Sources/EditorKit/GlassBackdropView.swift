@@ -1,21 +1,10 @@
 import AppKit
 
-/// The backdrop of the glass editor themes: the system material blurring whatever is behind
-/// the window, under frosted glass with a sheen and film grain, and for Glacier and Dusk
-/// slowly moving colored light between the two. The App places it behind the editor and the
-/// preview, which both draw with transparent backgrounds over it.
-///
-/// The blur is an `NSVisualEffectView` the window server composites from what lies behind
-/// the window; the light, veil, sheen and grain are `GlassLayerTree`, whose animations the
-/// window server runs as well. The view takes no clicks, is not an accessibility element,
-/// and its light moves only while its app is active and its window is visible; otherwise it
-/// holds the current frame.
+/// Frosted glass backdrop behind the transparent editor and preview (`NSVisualEffectView` + `GlassLayerTree`).
 @MainActor
 public final class GlassBackdropView: NSView {
     public struct Style: Equatable, Sendable {
-        /// The light moves. Off under Reduce Motion.
         public var animates: Bool
-        /// Solid glass with no blur, light or grain behind the text, for Reduce Transparency.
         public var isOpaque: Bool
 
         public init(animates: Bool = true, isOpaque: Bool = false) {
@@ -24,7 +13,6 @@ public final class GlassBackdropView: NSView {
         }
     }
 
-    /// The material under the glass. It follows the appearance, as every semantic material does.
     static let material = NSVisualEffectView.Material.hudWindow
 
     public var theme: GlassTheme {
@@ -55,9 +43,7 @@ public final class GlassBackdropView: NSView {
         wantsLayer = true
         blur.blendingMode = .behindWindow
         blur.material = Self.material
-        // Blur while the window is inactive too, so the glass does not turn gray behind another app.
         blur.state = .active
-        // Layer-hosting: AppKit leaves the tree alone and never asks the view to draw.
         glassView.layer = tree.root
         glassView.wantsLayer = true
         addSubview(blur)
@@ -71,7 +57,6 @@ public final class GlassBackdropView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// The light is moving now: animated, and not held because the app or window is away.
     public var isMoving: Bool {
         tree.hasAnimations && !tree.isPaused
     }
@@ -80,14 +65,10 @@ public final class GlassBackdropView: NSView {
         tree.palette.variant
     }
 
-    /// Keeps the light moving while the app is inactive or the window hidden. Typing
-    /// performance tests time keystrokes over moving light in a test host that is never the
-    /// active app, where the window's own notifications would otherwise hold it still.
     var keepsMovingForTesting = false {
         didSet { updateMotion() }
     }
 
-    /// Whether the light should move: only while someone is likely to be looking.
     public nonisolated static func shouldMove(appIsActive: Bool, windowIsVisible: Bool) -> Bool {
         appIsActive && windowIsVisible
     }
@@ -105,29 +86,24 @@ public final class GlassBackdropView: NSView {
     }
 
     override public func layout() {
-        super.layout()
-        layoutLayers()
+        super.layout(); layoutLayers()
     }
 
     override public func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        layoutLayers()
+        super.setFrameSize(newSize); layoutLayers()
     }
 
     override public func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        layoutLayers()
+        super.viewDidChangeBackingProperties(); layoutLayers()
     }
 
     override public func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyPalette()
+        super.viewDidChangeEffectiveAppearance(); applyPalette()
     }
 
     override public func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        guard newWindow !== observedWindow else { return }
-        stopObservingWindow()
+        if newWindow !== observedWindow { stopObservingWindow() }
     }
 
     override public func viewDidMoveToWindow() {
@@ -149,12 +125,10 @@ public final class GlassBackdropView: NSView {
 
     private func applyStyle() {
         tree.setOpaque(style.isOpaque)
-        // The solid veil covers it anyway; hidden, the window server skips the blur.
         blur.isHidden = style.isOpaque
         updateAnimation()
     }
 
-    /// Only a theme with light has anything to move.
     private func updateAnimation() {
         tree.setAnimated(style.animates && !style.isOpaque && tree.palette.glow != nil)
         updateMotion()
@@ -162,9 +136,11 @@ public final class GlassBackdropView: NSView {
 
     private func updateMotion() {
         guard tree.hasAnimations else { return }
-        let windowIsVisible = window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
-        let appIsActive = NSApp?.isActive ?? false
-        let moves = keepsMovingForTesting || Self.shouldMove(appIsActive: appIsActive, windowIsVisible: windowIsVisible)
+        let visible = window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
+        let moves = keepsMovingForTesting || Self.shouldMove(
+            appIsActive: NSApp?.isActive ?? false,
+            windowIsVisible: visible
+        )
         tree.setPaused(!moves)
     }
 
@@ -174,10 +150,8 @@ public final class GlassBackdropView: NSView {
         observedWindow = window
         let center = NotificationCenter.default
         center.addObserver(
-            self,
-            selector: #selector(motionConditionsChanged(_:)),
-            name: NSWindow.didChangeOcclusionStateNotification,
-            object: window
+            self, selector: #selector(motionConditionsChanged(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification, object: window
         )
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
             center.addObserver(self, selector: #selector(motionConditionsChanged(_:)), name: name, object: nil)

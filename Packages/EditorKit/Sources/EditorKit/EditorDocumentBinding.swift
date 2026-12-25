@@ -1,27 +1,18 @@
 import Foundation
 import MarkdownCore
+import SwiftUI
 
 /// Opaque identity for one App-owned editor model binding.
-///
-/// This is deliberately separate from `EditorDocumentIdentity`: an optional document
-/// identity describes navigation, while this value proves which exact model binding the
-/// live EditorKit coordinator installed.
 public struct EditorDocumentBindingID: Hashable, Sendable {
     private let rawValue: UUID
-
     public init() {
         rawValue = UUID()
     }
 }
 
 /// Opaque identity for one live EditorKit coordinator installation lifetime.
-///
-/// Multiple coordinators can install the same App-owned binding concurrently. This
-/// identity distinguishes those exact installations without changing document or
-/// binding identity.
 public struct EditorDocumentBindingInstallationID: Hashable, Sendable {
     private let rawValue: UUID
-
     public init() {
         rawValue = UUID()
     }
@@ -32,21 +23,13 @@ public struct EditorDocumentBindingInstallation: Hashable, Sendable {
     public let bindingID: EditorDocumentBindingID
     public let installationID: EditorDocumentBindingInstallationID
 
-    public init(
-        bindingID: EditorDocumentBindingID,
-        installationID: EditorDocumentBindingInstallationID
-    ) {
+    public init(bindingID: EditorDocumentBindingID, installationID: EditorDocumentBindingInstallationID) {
         self.bindingID = bindingID
         self.installationID = installationID
     }
 }
 
-/// Exact model state on which one installed editor buffer is based.
-///
-/// `revision` is App-owned and monotonic for one `DocumentSession`; `source` is retained
-/// so a marked-text commit can be reconciled if another accepted mutation advanced the
-/// model while the composition was pending. Equality is revision plus the literal UTF-16
-/// source sequence; canonical Unicode equivalence is intentionally insufficient.
+/// Exact model state on which one installed editor buffer is based (literal UTF-16 equality).
 public struct EditorDocumentSourceSnapshot: Equatable, Sendable {
     public let source: String
     public let revision: Int
@@ -56,12 +39,8 @@ public struct EditorDocumentSourceSnapshot: Equatable, Sendable {
         self.revision = revision
     }
 
-    public static func == (
-        lhs: EditorDocumentSourceSnapshot,
-        rhs: EditorDocumentSourceSnapshot
-    ) -> Bool {
-        lhs.revision == rhs.revision
-            && ExactSourceText.matches(lhs.source, rhs.source)
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision && ExactSourceText.matches(lhs.source, rhs.source)
     }
 }
 
@@ -81,10 +60,7 @@ public struct EditorDocumentSourcePublication: Equatable, Sendable {
         self.source = source
     }
 
-    public static func == (
-        lhs: EditorDocumentSourcePublication,
-        rhs: EditorDocumentSourcePublication
-    ) -> Bool {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.installation == rhs.installation
             && lhs.base == rhs.base
             && ExactSourceText.matches(lhs.source, rhs.source)
@@ -93,31 +69,17 @@ public struct EditorDocumentSourcePublication: Equatable, Sendable {
 
 /// Synchronous publication result returned before EditorKit settles pending input.
 public enum EditorDocumentSourcePublicationResult: Equatable, Sendable {
-    /// The source was accepted directly or reconciled with a newer non-overlapping edit.
-    case accepted(
-        EditorDocumentSourceSnapshot,
-        sourceWasReconciled: Bool
-    )
-    /// The exact installation no longer owns the write, or reconciliation was unsafe.
+    case accepted(EditorDocumentSourceSnapshot, sourceWasReconciled: Bool)
     case rejected(EditorDocumentSourceSnapshot)
 }
 
 /// Exact writer ownership requests emitted before native input is accepted and on release.
 public enum EditorDocumentWriterEvent: Equatable, Sendable {
-    case activate(
-        EditorDocumentBindingInstallation,
-        from: EditorDocumentSourceSnapshot
-    )
+    case activate(EditorDocumentBindingInstallation, from: EditorDocumentSourceSnapshot)
     case release(EditorDocumentBindingInstallation)
 }
 
 /// App-owned result of an exact writer ownership request.
-///
-/// EditorKit may return `true` to AppKit's native mutation path only for `activated`.
-/// `synchronize` fences a still-live but stale installation and supplies the exact
-/// current model snapshot. EditorKit may reacquire before the same native mutation
-/// only when the view already contains that literal source; otherwise the event is
-/// rejected after the current source is installed for a later retry.
 public enum EditorDocumentWriterEventResult: Equatable, Sendable {
     case activated(EditorDocumentSourceSnapshot)
     case synchronize(EditorDocumentSourceSnapshot)
@@ -126,34 +88,22 @@ public enum EditorDocumentWriterEventResult: Equatable, Sendable {
     case releaseRejected
 }
 
-/// Installation-scoped pending writer work.
-///
-/// This fence covers both native source that is visible in EditorKit but not yet in
-/// the model and an authorized asynchronous mutation that may create external side
-/// effects before publishing source. `synchronized` is emitted only after every
-/// overlapping source or asynchronous mutation lease has settled.
+/// Installation-scoped pending writer work fence.
 public enum EditorDocumentPendingSourceEvent: Equatable, Sendable {
     case began(EditorDocumentBindingInstallation)
     case synchronized(EditorDocumentBindingInstallation)
     case abandoned(EditorDocumentBindingInstallation)
 }
 
-/// Diagnostic classification for literal whole-source comparisons performed while
-/// activating an App-backed writer. The current-revision path must not emit either
-/// event; comparisons are reserved for exceptional synchronization/recovery paths.
+/// Diagnostic classification for literal whole-source comparisons during writer activation.
 public enum EditorDocumentSourceFullComparisonKind: Hashable, Sendable {
     case applicationSource
     case nativeView
 }
 
-public typealias EditorDocumentSourceSynchronizer = @MainActor (
-    EditorDocumentSourceSnapshot
-) -> Bool
+public typealias EditorDocumentSourceSynchronizer = @MainActor (EditorDocumentSourceSnapshot) -> Bool
 
 /// App-owned source and ownership callbacks for one editor model binding.
-///
-/// The ordinary `Binding<String>` remains the display/highlight bridge. All App-backed
-/// editor mutations flow through `publish`, which carries exact coordinator provenance.
 public struct EditorDocumentSourceContract {
     public let bindingID: EditorDocumentBindingID
     let snapshot: () -> EditorDocumentSourceSnapshot
@@ -162,10 +112,8 @@ public struct EditorDocumentSourceContract {
     let pendingSource: (EditorDocumentPendingSourceEvent) -> Void
     let publish: (EditorDocumentSourcePublication) -> EditorDocumentSourcePublicationResult
     let recordFullSourceComparison: (EditorDocumentSourceFullComparisonKind) -> Void
-    let registerSourceSynchronizer: (
-        EditorDocumentBindingInstallation,
-        @escaping EditorDocumentSourceSynchronizer
-    ) -> Void
+    let registerSourceSynchronizer: (EditorDocumentBindingInstallation, @escaping EditorDocumentSourceSynchronizer)
+        -> Void
     let unregisterSourceSynchronizer: (EditorDocumentBindingInstallation) -> Void
 
     public init(
@@ -180,9 +128,7 @@ public struct EditorDocumentSourceContract {
             EditorDocumentBindingInstallation,
             @escaping EditorDocumentSourceSynchronizer
         ) -> Void = { _, _ in },
-        unregisterSourceSynchronizer: @escaping (
-            EditorDocumentBindingInstallation
-        ) -> Void = { _ in }
+        unregisterSourceSynchronizer: @escaping (EditorDocumentBindingInstallation) -> Void = { _ in }
     ) {
         self.bindingID = bindingID
         self.snapshot = snapshot
@@ -200,4 +146,181 @@ public struct EditorDocumentSourceContract {
 public enum EditorDocumentBindingLifecycleEvent: Equatable, Sendable {
     case installed(EditorDocumentBindingInstallation)
     case revoked(EditorDocumentBindingInstallation)
+}
+
+/// Tracks the currently installed document binding and snapshot for one coordinator.
+@MainActor
+struct EditorInstalledDocumentState {
+    private var textBinding: Binding<String>
+    private var selectionBinding: Binding<NSRange?>
+    private var documentBinding: EditorDocumentBindingRegistration?
+    private var sourceSnapshot: EditorDocumentSourceSnapshot?
+    private(set) var identity: EditorDocumentIdentity?
+    private(set) var isInstalled = false
+    private var nextCandidateGeneration: UInt64 = 0
+    private(set) var preparedCandidateGeneration: UInt64?
+    private(set) var installedCandidateGeneration: UInt64?
+
+    init(text: Binding<String>, selection: Binding<NSRange?>) {
+        textBinding = text
+        selectionBinding = selection
+    }
+
+    var text: String {
+        get { textBinding.wrappedValue }
+        set { textBinding.wrappedValue = newValue }
+    }
+
+    var selection: NSRange? {
+        get { selectionBinding.wrappedValue }
+        set { selectionBinding.wrappedValue = newValue }
+    }
+
+    var isPreparedCandidateInstalled: Bool {
+        isInstalled && preparedCandidateGeneration == installedCandidateGeneration
+    }
+
+    var installedSourceSnapshot: EditorDocumentSourceSnapshot? {
+        sourceSnapshot
+    }
+
+    var hasSourceContract: Bool {
+        documentBinding?.sourceContract != nil
+    }
+
+    var installedBindingID: EditorDocumentBindingID? {
+        documentBinding?.id
+    }
+
+    mutating func prepare(
+        text: Binding<String>,
+        selection: Binding<NSRange?>,
+        documentIdentity: EditorDocumentIdentity?,
+        documentBinding: EditorDocumentBindingRegistration?,
+        navigationCommand: EditorNavigationCommand?
+    ) -> EditorDocumentTransitionCandidate {
+        nextCandidateGeneration += 1
+        preparedCandidateGeneration = nextCandidateGeneration
+        if !isInstalled {
+            textBinding = text
+            selectionBinding = selection
+        }
+        let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
+        return EditorDocumentTransitionCandidate(
+            generation: nextCandidateGeneration,
+            sourceText: preparedSourceSnapshot?.source ?? text.wrappedValue,
+            sourceSnapshot: preparedSourceSnapshot,
+            requestedSelection: selection.wrappedValue,
+            navigationCommand: navigationCommand,
+            text: text,
+            selection: selection,
+            documentIdentity: documentIdentity,
+            documentBinding: documentBinding
+        )
+    }
+
+    mutating func install(
+        _ candidate: EditorDocumentTransitionCandidate
+    ) -> (EditorDocumentInstallation, EditorDocumentBindingTransition) {
+        let previousBinding = documentBinding
+        textBinding = candidate.text
+        selectionBinding = candidate.selection
+        identity = candidate.documentIdentity
+        documentBinding = candidate.documentBinding
+        sourceSnapshot = candidate.sourceSnapshot
+        isInstalled = true
+        installedCandidateGeneration = candidate.generation
+        let bindingChanged = previousBinding?.id != candidate.documentBinding?.id
+        return (
+            EditorDocumentInstallation(generation: candidate.generation),
+            EditorDocumentBindingTransition(
+                revoked: bindingChanged ? previousBinding : nil,
+                installed: bindingChanged ? candidate.documentBinding : nil
+            )
+        )
+    }
+
+    mutating func revokeDocumentBinding() -> EditorDocumentBindingRegistration? {
+        defer { documentBinding = nil; sourceSnapshot = nil }
+        return documentBinding
+    }
+
+    func requestWriterActivation(installationID: EditorDocumentBindingInstallationID)
+        -> EditorDocumentWriterEventResult?
+    {
+        guard let documentBinding, let contract = documentBinding.sourceContract, let sourceSnapshot else { return nil }
+        let installation = EditorDocumentBindingInstallation(
+            bindingID: documentBinding.id,
+            installationID: installationID
+        )
+        return contract.writer(.activate(installation, from: sourceSnapshot))
+    }
+
+    func publishSource(
+        _ source: String,
+        installationID: EditorDocumentBindingInstallationID
+    ) -> EditorDocumentSourcePublicationResult? {
+        guard let documentBinding, let contract = documentBinding.sourceContract, let sourceSnapshot else { return nil }
+        let installation = EditorDocumentBindingInstallation(
+            bindingID: documentBinding.id,
+            installationID: installationID
+        )
+        return contract.publish(EditorDocumentSourcePublication(
+            installation: installation,
+            base: sourceSnapshot,
+            source: source
+        ))
+    }
+
+    mutating func acceptSourceSnapshot(_ snapshot: EditorDocumentSourceSnapshot) {
+        sourceSnapshot = snapshot
+        textBinding.wrappedValue = snapshot.source
+    }
+
+    mutating func synchronizeSourceSnapshot(_ snapshot: EditorDocumentSourceSnapshot) {
+        sourceSnapshot = snapshot
+    }
+
+    mutating func refreshSourceSnapshot() {
+        if let snapshot = documentBinding?.sourceContract?.snapshot() { sourceSnapshot = snapshot }
+    }
+
+    func currentContractSnapshot() -> EditorDocumentSourceSnapshot? {
+        documentBinding?.sourceContract?.snapshot()
+    }
+
+    func isSourceRevisionCurrent() -> Bool {
+        guard let sourceSnapshot, let currentSnapshot = documentBinding?.sourceContract?.snapshot() else { return true }
+        return sourceSnapshot.revision == currentSnapshot.revision
+    }
+
+    func canProveCurrentSource(for candidate: EditorDocumentTransitionCandidate) -> Bool {
+        guard isInstalled,
+              documentBinding?.id == candidate.documentBinding?.id,
+              let sourceSnapshot,
+              let candidateSnapshot = candidate.sourceSnapshot
+        else { return false }
+        return sourceSnapshot.revision == candidateSnapshot.revision
+    }
+
+    func reportPendingSource(
+        _ event: (EditorDocumentBindingInstallation) -> EditorDocumentPendingSourceEvent,
+        installationID: EditorDocumentBindingInstallationID
+    ) {
+        guard let documentBinding, let contract = documentBinding.sourceContract else { return }
+        contract.pendingSource(event(EditorDocumentBindingInstallation(
+            bindingID: documentBinding.id, installationID: installationID
+        )))
+    }
+
+    func releaseWriter(installationID: EditorDocumentBindingInstallationID) {
+        guard let documentBinding, let contract = documentBinding.sourceContract else { return }
+        _ = contract.writer(.release(EditorDocumentBindingInstallation(
+            bindingID: documentBinding.id, installationID: installationID
+        )))
+    }
+
+    func recordFullSourceComparison(_ kind: EditorDocumentSourceFullComparisonKind) {
+        documentBinding?.sourceContract?.recordFullSourceComparison(kind)
+    }
 }

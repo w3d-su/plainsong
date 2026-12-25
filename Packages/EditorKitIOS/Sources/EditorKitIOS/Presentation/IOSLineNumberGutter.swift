@@ -1,8 +1,29 @@
+import CoreText
+import MarkdownCore
 import UIKit
+
+typealias IOSSourceLineIndex = SourceLineIndex
+
+enum IOSLineNumberDigits {
+    static let minimum = 3
+
+    static func required(forLineCount lineCount: Int) -> Int {
+        max(minimum, String(max(lineCount, 1)).count)
+    }
+
+    static func next(forLineCount lineCount: Int, current: Int?) -> Int {
+        let required = required(forLineCount: lineCount)
+        guard let current, required < current else { return required }
+        return lineCount < shrinkThreshold(below: current) ? required : current
+    }
+
+    static func shrinkThreshold(below digits: Int) -> Int {
+        (0 ..< max(digits - 1, 0)).reduce(1) { acc, _ in acc * 10 } * 9 / 10
+    }
+}
 
 struct IOSLineNumberLabel: Equatable {
     var number: Int
-    /// Baseline in text-view content coordinates.
     var baseline: CGFloat
     var frame: CGRect
     var isCurrent: Bool
@@ -18,38 +39,39 @@ enum IOSLineNumberLayout {
         var extraFrame: CGRect?
     }
 
-    /// Visible TextKit 2 fragments only. A label is one binary search in the line
-    /// index, so drawing does not scan the document above the viewport.
+    private struct DigitWidthCache {
+        let fontName: String
+        let pointSize: CGFloat
+        let width: CGFloat
+    }
+
+    @MainActor
+    private static var cachedDigitWidth: DigitWidthCache?
+
     @MainActor
     static func labels(
         in textView: IOSMarkdownTextView,
         lineIndex: IOSSourceLineIndex,
-        selection: NSRange
+        selection: NSRange,
+        ensuresLayout: Bool = false
     ) -> [IOSLineNumberLabel] {
-        let fragments = visibleFragments(in: textView)
+        let fragments = visibleFragments(in: textView, ensuresLayout: ensuresLayout)
         let current = currentLines(selection: selection, lineIndex: lineIndex)
         var labels: [IOSLineNumberLabel] = []
         labels.reserveCapacity(fragments.count)
         for fragment in fragments {
-            if let baseline = fragment.firstBaseline,
-               let frame = fragment.firstFrame ?? fragment.bodyFrame,
+            if let baseline = fragment.firstBaseline, let frame = fragment.bodyFrame ?? fragment.firstFrame,
                let number = lineNumber(startingAt: fragment.location, in: lineIndex)
             {
                 labels.append(IOSLineNumberLabel(
-                    number: number,
-                    baseline: baseline,
-                    frame: fragment.bodyFrame ?? frame,
-                    isCurrent: current?.contains(number) == true
+                    number: number, baseline: baseline, frame: frame, isCurrent: current?.contains(number) == true
                 ))
             }
             if let baseline = fragment.extraBaseline, let frame = fragment.extraFrame,
                let number = lineNumber(startingAt: lineIndex.textUTF16Count, in: lineIndex)
             {
                 labels.append(IOSLineNumberLabel(
-                    number: number,
-                    baseline: baseline,
-                    frame: frame,
-                    isCurrent: current?.contains(number) == true
+                    number: number, baseline: baseline, frame: frame, isCurrent: current?.contains(number) == true
                 ))
             }
         }
@@ -71,101 +93,91 @@ enum IOSLineNumberLayout {
         return first ... max(first, last)
     }
 
+    @MainActor
     static func width(lineCount: Int, font: UIFont, digits current: Int?) -> (width: CGFloat, digits: Int) {
         let digits = IOSLineNumberDigits.next(forLineCount: lineCount, current: current)
-        let sample = String(repeating: "8", count: digits) as NSString
-        let textWidth = ceil(sample.size(withAttributes: [.font: font]).width)
-        return (textWidth + 18, digits)
+        let digitWidth: CGFloat
+        if let cached = cachedDigitWidth, cached.fontName == font.fontName, cached.pointSize == font.pointSize {
+            digitWidth = cached.width
+        } else {
+            let measured = "0123456789".map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max()
+                ?? font.pointSize
+            cachedDigitWidth = DigitWidthCache(fontName: font.fontName, pointSize: font.pointSize, width: measured)
+            digitWidth = measured
+        }
+        return (ceil(CGFloat(digits) * digitWidth) + 18, digits)
     }
 
     @MainActor
-    private static func visibleFragments(in textView: IOSMarkdownTextView) -> [Fragment] {
-        guard let layout = textView.textLayoutManager, let content = layout.textContentManager else {
-            return []
-        }
-        let document = content.documentRange
-        if document.isEmpty {
-            return emptyFragment(in: textView)
+    private static func visibleFragments(in textView: IOSMarkdownTextView, ensuresLayout: Bool) -> [Fragment] {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager else { return [] }
+        let doc = content.documentRange
+        if doc.isEmpty {
+            let inset = textView.textContainerInset
+            let font = textView.font ?? UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+            let frame = CGRect(x: inset.left, y: inset.top, width: 1, height: max(font.lineHeight, 1))
+            let baseline = inset.top + font.ascender
+            return [Fragment(location: 0, firstBaseline: baseline, firstFrame: frame, bodyFrame: frame)]
         }
         let viewport = layout.textViewportLayoutController.viewportRange
-        let start = viewport?.location ?? document.location
-        let minY = textView.contentOffset.y
-        let maxY = minY + textView.bounds.height
-        let inset = textView.textContainerInset
+        guard let start = viewport?.location ?? (ensuresLayout ? doc.location : nil) else { return [] }
+        let minY = textView.contentOffset.y, maxY = minY + textView.bounds.height, inset = textView.textContainerInset
+        let textEnd = content.offset(from: doc.location, to: doc.endLocation)
+        let options: NSTextLayoutFragment.EnumerationOptions = ensuresLayout
+            ? [.ensuresLayout, .ensuresExtraLineFragment] : [.ensuresExtraLineFragment]
         var fragments: [Fragment] = []
         var visited = 0
-        layout.enumerateTextLayoutFragments(from: start, options: [
-            .ensuresLayout,
-            .ensuresExtraLineFragment,
-        ]) { fragment in
+        layout.enumerateTextLayoutFragments(from: start, options: options) { fragment in
             visited += 1
             if visited > 400 { return false }
-            if let viewport,
-               fragment.rangeInElement.location.compare(viewport.endLocation) != .orderedAscending
-            {
+            if let viewport, fragment.rangeInElement.location.compare(viewport.endLocation) != .orderedAscending {
                 return false
             }
             let frame = fragment.layoutFragmentFrame.offsetBy(dx: inset.left, dy: inset.top)
             if frame.minY > maxY + 2 { return false }
             guard frame.maxY >= minY - 2, fragment.state == .layoutAvailable else { return true }
-            let location = content.offset(from: document.location, to: fragment.rangeInElement.location)
+            let location = content.offset(from: doc.location, to: fragment.rangeInElement.location)
             guard location >= 0, location != NSNotFound else { return true }
-            let end = content.offset(from: document.location, to: document.endLocation)
-            fragments.append(makeFragment(fragment, location: location, origin: frame.origin, textEnd: end))
+            fragments.append(makeFragment(fragment, location: location, frame: frame, textEnd: textEnd))
             return true
         }
         return fragments
     }
 
-    /// UIKit's line fragment has no extra-line flag. The blank line after a
-    /// trailing newline is the empty text line inside the last paragraph fragment.
     @MainActor
     private static func makeFragment(
-        _ fragment: NSTextLayoutFragment,
-        location: Int,
-        origin: CGPoint,
-        textEnd: Int
+        _ fragment: NSTextLayoutFragment, location: Int, frame: CGRect, textEnd: Int
     ) -> Fragment {
         var result = Fragment(location: location)
         for line in fragment.textLineFragments {
             let bounds = line.typographicBounds
-            let frame = bounds.offsetBy(dx: origin.x, dy: origin.y)
-            let baseline = origin.y + bounds.minY + line.glyphOrigin.y
-            // The extra blank line lives inside the last paragraph fragment, so the
-            // fragment location is not the document end. Add the text-line offset.
-            let lineStart = location + line.characterRange.location
-            let isTrailingBlank = line.characterRange.length == 0 && lineStart == textEnd
-            if isTrailingBlank {
+            let lineFrame = bounds.offsetBy(dx: frame.minX, dy: frame.minY)
+            let baseline = frame.minY + bounds.minY + line.glyphOrigin.y
+            if line.characterRange.length == 0, location + line.characterRange.location == textEnd {
                 result.extraBaseline = baseline
-                result.extraFrame = frame
+                result.extraFrame = lineFrame
             } else {
-                if result.firstBaseline == nil {
-                    result.firstBaseline = baseline
-                    result.firstFrame = frame
-                }
-                result.bodyFrame = result.bodyFrame?.union(frame) ?? frame
+                if result.firstBaseline == nil { result.firstBaseline = baseline; result.firstFrame = lineFrame }
+                result.bodyFrame = result.bodyFrame?.union(lineFrame) ?? lineFrame
             }
         }
         return result
     }
-
-    @MainActor
-    private static func emptyFragment(in textView: IOSMarkdownTextView) -> [Fragment] {
-        let inset = textView.textContainerInset
-        let font = textView.font ?? UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        let baseline = inset.top + font.ascender
-        let frame = CGRect(x: inset.left, y: inset.top, width: 1, height: max(font.lineHeight, 1))
-        var fragment = Fragment(location: 0)
-        fragment.firstBaseline = baseline
-        fragment.firstFrame = frame
-        fragment.bodyFrame = frame
-        return [fragment]
-    }
 }
 
-/// Pinned to the visible left edge. It does not take hits, so selection, scrolling,
-/// and VoiceOver stay on the text.
+/// Pinned to the visible left edge; draws cached CTLine numbers without taking hit-tests.
 final class IOSLineNumberGutterView: UIView {
+    private struct CacheSignature: Equatable {
+        let themeID: String
+        let style: UIUserInterfaceStyle
+        let fontName: String
+        let pointSize: CGFloat
+    }
+
+    private static let typesetCacheLimit = 1024
+    private var typesetCache: [Int: (line: CTLine, width: CGFloat)] = [:]
+    private var cacheSignature: CacheSignature?
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
@@ -180,49 +192,116 @@ final class IOSLineNumberGutterView: UIView {
     }
 
     override func draw(_ rect: CGRect) {
-        guard let textView = superview as? IOSMarkdownTextView, let editor = textView.editor else { return }
+        guard let textView = superview as? IOSMarkdownTextView, let editor = textView.editor,
+              textView.lineNumberGutterWidth > 0, let context = UIGraphicsGetCurrentContext()
+        else { return }
         let labels = editor.currentLineNumberLabels()
-        guard gutterWidth(of: textView) > 0 else { return }
         let hairline = 1 / max(traitCollection.displayScale, 1)
-        let separator = UIBezierPath()
-        separator.move(to: CGPoint(x: bounds.width - hairline, y: 0))
-        separator.addLine(to: CGPoint(x: bounds.width - hairline, y: bounds.height))
-        editor.resolvedAppearanceColor(.separator).setStroke()
-        separator.lineWidth = hairline
-        separator.stroke()
+        context.setStrokeColor(editor.resolvedAppearanceColor(.separator).cgColor)
+        context.setLineWidth(hairline)
+        context.move(to: CGPoint(x: bounds.width - hairline, y: rect.minY))
+        context.addLine(to: CGPoint(x: bounds.width - hairline, y: rect.maxY))
+        context.strokePath()
 
-        let font = editor.theme.baseFont
+        let theme = editor.theme
+        let sig = CacheSignature(
+            themeID: theme.identifier, style: traitCollection.userInterfaceStyle,
+            fontName: theme.baseFont.fontName, pointSize: theme.baseFont.pointSize
+        )
+        if cacheSignature != sig || typesetCache.count > Self.typesetCacheLimit {
+            typesetCache.removeAll()
+            cacheSignature = sig
+        }
         let offsetY = textView.contentOffset.y
-        for label in labels where rect.intersects(labelRect(label, offsetY: offsetY, width: bounds.width)) {
-            let band = labelRect(label, offsetY: offsetY, width: bounds.width).insetBy(dx: 3, dy: 1)
-            if label.isCurrent, band.height > 1 {
-                editor.resolvedAppearanceColor(editor.theme.gutterBandColor).setFill()
-                UIBezierPath(roundedRect: band, cornerRadius: 4).fill()
-            }
-            let text = "\(label.number)" as NSString
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: editor.resolvedAppearanceColor(editor.theme.gutterColor(current: label.isCurrent)),
-            ]
-            let size = text.size(withAttributes: attributes)
-            let origin = CGPoint(
-                x: bounds.width - 8 - size.width,
-                y: label.baseline - offsetY - font.ascender
+        let bandColor = editor.resolvedAppearanceColor(theme.gutterBandColor)
+        context.saveGState()
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        for label in labels {
+            let row = CGRect(
+                x: 0, y: label.frame.minY - offsetY,
+                width: bounds.width, height: max(label.frame.height, 1)
             )
-            text.draw(at: origin, withAttributes: attributes)
+            guard rect.intersects(row) else { continue }
+            if label.isCurrent {
+                let band = row.insetBy(dx: 3, dy: 1)
+                if band.height > 1 {
+                    bandColor.setFill()
+                    UIBezierPath(roundedRect: band, cornerRadius: 4).fill()
+                }
+            }
+            let entry = cachedLine(for: label, theme: theme, editor: editor)
+            context.textPosition = CGPoint(x: bounds.width - 8 - entry.width, y: label.baseline - offsetY)
+            CTLineDraw(entry.line, context)
+        }
+        context.restoreGState()
+    }
+
+    private func cachedLine(
+        for label: IOSLineNumberLabel, theme: IOSEditorTheme, editor: IOSSourceEditorController
+    ) -> (line: CTLine, width: CGFloat) {
+        let key = label.number * 2 + (label.isCurrent ? 1 : 0)
+        if let cached = typesetCache[key] { return cached }
+        let color = editor.resolvedAppearanceColor(theme.gutterColor(current: label.isCurrent))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(
+            string: String(label.number),
+            attributes: [.font: theme.baseFont, .foregroundColor: color.cgColor]
+        ))
+        let entry = (line, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+        typesetCache[key] = entry
+        return entry
+    }
+}
+
+extension IOSSourceEditorController {
+    func currentLineNumberLabels() -> [IOSLineNumberLabel] {
+        showsLineNumbers
+            ? IOSLineNumberLayout.labels(in: textView, lineIndex: lineIndex, selection: textView.selectedRange)
+            : []
+    }
+
+    func lineNumberLabels() -> [IOSLineNumberLabel] {
+        guard showsLineNumbers else { return [] }
+        textView.layoutIfNeeded()
+        return IOSLineNumberLayout.labels(
+            in: textView, lineIndex: lineIndex, selection: textView.selectedRange, ensuresLayout: true
+        )
+    }
+
+    /// Reads `storage.mutableString` directly (O(edit), zero full-buffer String bridge).
+    @objc func textStorageDidProcessEditing(_ notification: Notification) {
+        let storage = textView.textStorage
+        guard notification.object as AnyObject === storage,
+              storage.editedMask.contains(.editedCharacters)
+        else { return }
+        let edited = storage.editedRange
+        let previousLength = edited.length - storage.changeInLength
+        let source = storage.mutableString
+        guard edited.location != NSNotFound, previousLength >= 0, NSMaxRange(edited) <= source.length,
+              lineIndex.replaceCharacters(
+                  in: NSRange(location: edited.location, length: previousLength),
+                  with: source.substring(with: edited)
+              ),
+              lineIndex.textUTF16Count == source.length
+        else {
+            lineIndex = IOSSourceLineIndex(utf16: source)
+            return
         }
     }
 
-    private func gutterWidth(of textView: IOSMarkdownTextView) -> CGFloat {
-        textView.lineNumberGutterWidth
+    func rebuildLineIndex() {
+        lineIndex = IOSSourceLineIndex(utf16: textView.textStorage.mutableString)
+        applyLineNumberChrome()
     }
 
-    private func labelRect(_ label: IOSLineNumberLabel, offsetY: CGFloat, width: CGFloat) -> CGRect {
-        CGRect(
-            x: 0,
-            y: label.frame.minY - offsetY,
-            width: width,
-            height: max(label.frame.height, 1)
-        )
+    func applyLineNumberChrome() {
+        needsLineNumberChrome = textView.markedTextRange != nil
+        guard !needsLineNumberChrome else { return }
+        let metrics = showsLineNumbers
+            ? IOSLineNumberLayout.width(lineCount: lineIndex.lineCount, font: theme.baseFont, digits: gutterDigits)
+            : (width: CGFloat(0), digits: gutterDigits ?? IOSLineNumberDigits.minimum)
+        if showsLineNumbers { gutterDigits = metrics.digits }
+        isAdjustingSelection = true
+        defer { isAdjustingSelection = false }
+        textView.applyLineNumberGutter(width: metrics.width, background: resolvedAppearanceColor(theme.background))
     }
 }

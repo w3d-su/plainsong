@@ -3,87 +3,105 @@ import Foundation
 import MarkdownCore
 import SyntaxKit
 
+/// Compact, `Sendable`, zero-bridge visual run inside a highlighted fragment.
+struct MarkdownHighlightStyle: Equatable, Sendable {
+    enum Foreground: UInt8, Equatable, Sendable {
+        case text, muted, heading, link, code, frontmatter, listMarker
+        case tsxKeyword, tsxString, tsxTag, tsxAttribute, tsxPunctuation
+    }
+
+    enum Background: UInt8, Equatable, Sendable {
+        case none, code, frontmatter
+    }
+
+    var foreground: Foreground = .text
+    var background: Background = .none
+    var isBold = false
+    var isItalic = false
+    var headingLevel: UInt8 = 0
+    var isUnderlined = false
+    var isStrikethrough = false
+    var isFoldedDelimiter = false
+
+    func attributes(
+        theme: MarkdownSyntaxTheme,
+        palette: EditorFontPalette,
+        defaultParagraphStyle: NSParagraphStyle?
+    ) -> [NSAttributedString.Key: Any] {
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: palette.font(bold: isBold, italic: isItalic, headingLevel: Int(headingLevel)),
+            .foregroundColor: foregroundColor(in: theme),
+        ]
+        if background == .code { attrs[.backgroundColor] = theme.codeBackgroundColor }
+        if background == .frontmatter { attrs[.backgroundColor] = theme.frontmatterBackgroundColor }
+        if isUnderlined { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if isStrikethrough { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if isFoldedDelimiter { attrs[WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute] = true }
+        if let defaultParagraphStyle { attrs[.paragraphStyle] = defaultParagraphStyle }
+        return attrs
+    }
+
+    private func foregroundColor(in theme: MarkdownSyntaxTheme) -> NSColor {
+        switch foreground {
+        case .text: theme.textColor
+        case .muted: theme.mutedColor
+        case .heading: theme.headingColor
+        case .link: theme.linkColor
+        case .code: theme.codeColor
+        case .frontmatter: theme.frontmatterColor
+        case .listMarker: theme.listMarkerColor
+        default: tsxForegroundColor(in: theme)
+        }
+    }
+
+    private func tsxForegroundColor(in theme: MarkdownSyntaxTheme) -> NSColor {
+        switch foreground {
+        case .tsxKeyword: theme.tsxKeywordColor
+        case .tsxString: theme.tsxStringColor
+        case .tsxTag: theme.tsxTagColor
+        case .tsxAttribute: theme.tsxAttributeColor
+        case .tsxPunctuation: theme.tsxPunctuationColor
+        default: theme.textColor
+        }
+    }
+}
+
+struct MarkdownStyleRun: Equatable, Sendable {
+    let range: NSRange
+    let style: MarkdownHighlightStyle
+}
+
 struct MarkdownHighlightResult: Equatable, Sendable {
     let range: NSRange
-    let text: AttributedString
+    let sourceFragment: String
+    let runs: [MarkdownStyleRun]
+    let theme: MarkdownSyntaxTheme
+    let palette: EditorFontPalette
     let foldPlan: WYSIWYGFoldPlan?
 
-    init(range: NSRange, text: AttributedString, foldPlan: WYSIWYGFoldPlan? = nil) {
-        self.range = range
-        self.text = text
-        self.foldPlan = foldPlan
-    }
-}
-
-actor MarkdownHighlightService {
-    private let parser: MarkdownSyntaxParser?
-    private var cachedCustomTheme: CachedCustomSyntaxTheme?
-
-    init() {
-        parser = try? MarkdownSyntaxParser()
-    }
-
-    func highlight(
-        _ text: String,
-        fileKind: FileKind,
-        visibleRange: NSRange,
-        theme: MarkdownEditorTheme,
-        customTheme: CustomThemeDocument? = nil,
-        fontName: String,
-        fontSize: CGFloat,
-        developmentPresentation: MarkdownEditorDevelopmentPresentation = .source,
-        selection: NSRange? = nil
-    ) -> MarkdownHighlightResult {
-        let syntaxTheme = syntaxTheme(for: customTheme, fallback: theme)
-        let highlighter = MarkdownSyntaxHighlighter(
-            theme: syntaxTheme,
-            baseFont: MarkdownSyntaxHighlighter.editorFont(named: fontName, size: fontSize)
+    var text: AttributedString {
+        let attributed = NSMutableAttributedString(
+            string: sourceFragment,
+            attributes: [.font: palette.regular, .foregroundColor: theme.textColor]
         )
-        return highlighter.highlight(
-            text,
-            fileKind: fileKind,
-            visibleRange: visibleRange,
-            parser: parser,
-            developmentPresentation: developmentPresentation,
-            selection: selection
-        )
-    }
-
-    private func syntaxTheme(
-        for document: CustomThemeDocument?,
-        fallback: MarkdownEditorTheme
-    ) -> MarkdownSyntaxTheme {
-        guard let document else {
-            return .builtIn(fallback)
+        for run in runs where NSMaxRange(run.range) <= attributed.length {
+            attributed.setAttributes(
+                run.style.attributes(theme: theme, palette: palette, defaultParagraphStyle: nil),
+                range: run.range
+            )
         }
-        // Increase Contrast is read when AppKit resolves the dynamic color, not on this
-        // path. Keying the cache on it would hop to the main thread for every highlight.
-        if let cachedCustomTheme,
-           cachedCustomTheme.document == document,
-           cachedCustomTheme.fallback == fallback
-        {
-            return cachedCustomTheme.theme
-        }
-        let resolved = MarkdownSyntaxTheme.resolving(document, builtIn: fallback)
-        cachedCustomTheme = CachedCustomSyntaxTheme(
-            document: document,
-            fallback: fallback,
-            theme: resolved
-        )
-        return resolved
+        return AttributedString(attributed)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.range == rhs.range
+            && lhs.sourceFragment == rhs.sourceFragment
+            && lhs.runs == rhs.runs
+            && lhs.foldPlan == rhs.foldPlan
     }
 }
 
-private struct CachedCustomSyntaxTheme {
-    var document: CustomThemeDocument
-    var fallback: MarkdownEditorTheme
-    var theme: MarkdownSyntaxTheme
-}
-
-/// Parser-backed source styling for Markdown and MDX source mode.
-///
-/// This remains a facade: callers depend on String + FileKind -> AttributedString.
-/// Tree-sitter parsing lives in SyntaxKit. Theme, font, and fold attributes stay here.
+/// Parser-backed source styling for Markdown and MDX.
 public struct MarkdownSyntaxHighlighter {
     public static let systemMonospacedFontName = "System Monospaced"
 
@@ -95,399 +113,238 @@ public struct MarkdownSyntaxHighlighter {
         if fontName == systemMonospacedFontName {
             return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         }
-
         return NSFont(name: fontName, size: size) ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 
     let theme: MarkdownSyntaxTheme
     let baseFont: NSFont
+    let palette: EditorFontPalette
 
-    public init(
-        theme: MarkdownSyntaxTheme = .standard,
-        baseFont: NSFont = MarkdownSyntaxHighlighter.defaultFont
-    ) {
+    public init(theme: MarkdownSyntaxTheme = .standard, baseFont: NSFont = MarkdownSyntaxHighlighter.defaultFont) {
         self.theme = theme
         self.baseFont = baseFont
+        palette = EditorFontPalette.palette(for: baseFont)
     }
 
     public func highlight(_ text: String, fileKind: FileKind) -> AttributedString {
-        attributedText(
-            text,
-            tokens: (try? MarkdownSyntaxParser().tokens(in: text, fileKind: fileKind)) ?? []
-        )
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        let tokens = (try? MarkdownSyntaxParser().tokens(in: text, fileKind: fileKind)) ?? []
+        let runs = Self.buildRuns(length: full.length, rangeLocation: 0, tokens: tokens, foldPlan: nil)
+        return MarkdownHighlightResult(
+            range: full, sourceFragment: text, runs: runs, theme: theme, palette: palette, foldPlan: nil
+        ).text
     }
 
     func highlight(
-        _ text: String,
-        fileKind: FileKind,
-        visibleRange: NSRange,
+        _ text: String, fileKind: FileKind, visibleRange: NSRange,
         developmentPresentation: MarkdownEditorDevelopmentPresentation = .source,
         selection: NSRange? = nil
     ) -> MarkdownHighlightResult {
         highlight(
-            text,
-            fileKind: fileKind,
-            visibleRange: visibleRange,
-            parser: try? MarkdownSyntaxParser(),
-            developmentPresentation: developmentPresentation,
-            selection: selection
+            text, fileKind: fileKind, visibleRange: visibleRange, parser: try? MarkdownSyntaxParser(),
+            developmentPresentation: developmentPresentation, selection: selection
         )
     }
 
     func highlight(
-        _ text: String,
-        fileKind: FileKind,
-        visibleRange: NSRange,
-        parser: MarkdownSyntaxParser?,
+        _ text: String, fileKind: FileKind, visibleRange: NSRange, parser: MarkdownSyntaxParser?,
         developmentPresentation: MarkdownEditorDevelopmentPresentation = .source,
         selection: NSRange? = nil
     ) -> MarkdownHighlightResult {
         guard let parser else {
-            let range = MarkdownSyntaxParser.visibleHighlightRange(in: text, requestedRange: visibleRange)
+            let range = Self.surrogateAlignedRange(
+                MarkdownSyntaxParser.visibleHighlightRange(in: text, requestedRange: visibleRange),
+                in: text as NSString
+            )
+            let fragment = (text as NSString).substring(with: range)
+            let runs = range.length > 0
+                ? [MarkdownStyleRun(range: NSRange(location: 0, length: range.length), style: .init())] : []
             return MarkdownHighlightResult(
-                range: range,
-                text: attributedText(text.fragment(in: range) ?? "", tokens: [])
+                range: range, sourceFragment: fragment, runs: runs, theme: theme, palette: palette, foldPlan: nil
             )
         }
-
         let foldEnabled = developmentPresentation.enablesInlineFoldReveal
         let visiblePlan = foldEnabled ? parser.visibleTokensAndFoldPlan(
-            in: text,
-            fileKind: fileKind,
-            visibleRange: visibleRange,
+            in: text, fileKind: fileKind, visibleRange: visibleRange,
             selection: selection ?? NSRange(location: 0, length: 0),
             linkFoldingEnabled: developmentPresentation.enablesLinkFolding
         ) : nil
-
-        let range = visiblePlan?.visibleRange
+        let nsText = text as NSString
+        let rawRange = visiblePlan?.visibleRange
             ?? MarkdownSyntaxParser.visibleHighlightRange(in: text, requestedRange: visibleRange)
-        let fragment = text.fragment(in: range) ?? ""
+        let range = Self.surrogateAlignedRange(rawRange, in: nsText)
+        let fragment = range.length > 0 ? nsText.substring(with: range) : ""
         let absoluteTokens = visiblePlan?.tokens
             ?? parser.tokens(in: text, fileKind: fileKind, expandedVisibleRange: range)
-        let tokens = absoluteTokens
-            .compactMap { token -> MarkdownSyntaxToken? in
-                guard NSIntersectionRange(token.range, range).length > 0 else {
-                    return nil
-                }
-                return MarkdownSyntaxToken(
-                    kind: token.kind,
-                    range: NSRange(
-                        location: token.range.location - range.location,
-                        length: token.range.length
-                    )
-                )
-            }
-
         let foldPlan = visiblePlan?.foldPlan
-        let attributed = mutableAttributedText(fragment, tokens: tokens)
-        if let foldPlan {
-            WYSIWYGInlineFoldPresentation(theme: theme, baseFont: baseFont).apply(
-                plan: foldPlan,
-                visibleRange: range,
-                to: attributed
-            )
-        }
-
+        let runs = Self.buildRuns(
+            length: range.length, rangeLocation: range.location, tokens: absoluteTokens, foldPlan: foldPlan
+        )
         return MarkdownHighlightResult(
-            range: range,
-            text: AttributedString(attributed),
-            foldPlan: foldPlan
+            range: range, sourceFragment: fragment, runs: runs,
+            theme: theme, palette: palette, foldPlan: foldPlan
         )
     }
-}
 
-private extension MarkdownSyntaxHighlighter {
-    func attributedText(_ text: String, tokens: [MarkdownSyntaxToken]) -> AttributedString {
-        AttributedString(mutableAttributedText(text, tokens: tokens))
-    }
-
-    func mutableAttributedText(_ text: String, tokens: [MarkdownSyntaxToken]) -> NSMutableAttributedString {
-        let attributed = NSMutableAttributedString(
-            string: text,
-            attributes: [
-                .font: baseFont,
-                .foregroundColor: theme.textColor,
-            ]
-        )
-
+    /// Clips every token to `[rangeLocation, rangeLocation + length)` and composes overlapping traits.
+    static func buildRuns(
+        length: Int, rangeLocation: Int, tokens: [MarkdownSyntaxToken], foldPlan: WYSIWYGFoldPlan?
+    ) -> [MarkdownStyleRun] {
+        guard length > 0 else { return [] }
+        let visibleRange = NSRange(location: rangeLocation, length: length)
+        var runs = [MarkdownStyleRun(range: NSRange(location: 0, length: length), style: MarkdownHighlightStyle())]
         for token in tokens {
-            apply(token, to: attributed)
+            guard token.range.location != NSNotFound, token.range.location >= 0,
+                  token.range.length > 0 else { continue }
+            let clipped = NSIntersectionRange(token.range, visibleRange)
+            guard clipped.length > 0 else { continue }
+            let local = NSRange(location: clipped.location - rangeLocation, length: clipped.length)
+            applyMutation(in: local, to: &runs) { applyToken(token.kind, to: &$0) }
         }
-
-        return attributed
-    }
-}
-
-private extension MarkdownSyntaxHighlighter {
-    func apply(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) {
-        guard NSMaxRange(token.range) <= attributed.length else {
-            return
-        }
-
-        if applyBlockToken(token, to: attributed) {
-            return
-        }
-
-        if applyInlineToken(token, to: attributed) {
-            return
-        }
-
-        if applyTSXToken(token, to: attributed) {
-            return
-        }
-
-        applyMDXToken(token, to: attributed)
+        if let foldPlan { applyFoldPlan(foldPlan, visibleRange: visibleRange, to: &runs) }
+        return runs
     }
 
-    func applyBlockToken(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) -> Bool {
-        if applyMetadataToken(token, to: attributed) {
-            return true
-        }
-
-        if applyHeadingToken(token, to: attributed) {
-            return true
-        }
-
-        if applyCodeBlockToken(token, to: attributed) {
-            return true
-        }
-
-        if token.kind == .listMarker || token.kind == .quoteMarker {
-            attributed.addAttributes(
-                [
-                    .foregroundColor: theme.listMarkerColor,
-                    .font: boldFont(baseFont),
-                ],
-                range: token.range
-            )
-            return true
-        }
-
-        if applyTableToken(token, to: attributed) {
-            return true
-        }
-
-        return false
-    }
-
-    func applyTableToken(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) -> Bool {
-        switch token.kind {
-        case .tableHeader:
-            attributed.addAttribute(.font, value: boldFont(baseFont), range: token.range)
-            return true
-
-        case .tableDelimiter, .tablePipe:
-            attributed.addAttribute(.foregroundColor, value: theme.mutedColor, range: token.range)
-            return true
-
-        default:
-            return false
+    private static func applyFoldPlan(
+        _ foldPlan: WYSIWYGFoldPlan, visibleRange: NSRange, to runs: inout [MarkdownStyleRun]
+    ) {
+        let origin = visibleRange.location
+        for region in foldPlan.regions
+            where WYSIWYGInlineFoldPresentation.includes(region.kind, linkFoldingEnabled: foldPlan.linkFoldingEnabled)
+        {
+            let content = NSIntersectionRange(region.contentRange, visibleRange)
+            if content.length > 0 {
+                let local = NSRange(location: content.location - origin, length: content.length)
+                if region.kind == .strikethrough {
+                    applyMutation(in: local, to: &runs) { $0.isStrikethrough = true }
+                } else if region.kind == .inlineCode {
+                    applyMutation(in: local, to: &runs) {
+                        $0.foreground = .code; $0.background = .code
+                        $0.isBold = false; $0.isItalic = false; $0.headingLevel = 0
+                    }
+                }
+            }
+            guard !region.isRevealed else { continue }
+            for foldRange in region.foldRanges {
+                let clipped = NSIntersectionRange(foldRange, visibleRange)
+                guard clipped.length > 0 else { continue }
+                let local = NSRange(location: clipped.location - origin, length: clipped.length)
+                applyMutation(in: local, to: &runs) { $0.isFoldedDelimiter = true }
+            }
         }
     }
 
-    func applyMetadataToken(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) -> Bool {
-        switch token.kind {
+    private static func applyToken(_ kind: MarkdownSyntaxToken.Kind, to style: inout MarkdownHighlightStyle) {
+        switch kind {
         case .frontmatter:
-            attributed.addAttributes(
-                [
-                    .foregroundColor: theme.frontmatterColor,
-                    .backgroundColor: theme.frontmatterBackgroundColor,
-                    .font: baseFont,
-                ],
-                range: token.range
-            )
-            return true
-
+            style.foreground = .frontmatter; style.background = .frontmatter
+            resetTypography(&style)
         case .frontmatterKey:
-            attributed.addAttributes(
-                [
-                    .foregroundColor: theme.frontmatterColor,
-                    .font: boldFont(baseFont),
-                ],
-                range: token.range
-            )
-            return true
-
-        default:
-            return false
-        }
-    }
-
-    func applyHeadingToken(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) -> Bool {
-        switch token.kind {
+            style.foreground = .frontmatter; setBoldOnly(&style)
         case .headingMarker:
-            attributed.addAttributes(
-                [
-                    .foregroundColor: theme.mutedColor,
-                    .font: boldFont(baseFont),
-                ],
-                range: token.range
-            )
-            return true
-
+            style.foreground = .muted; setBoldOnly(&style)
         case let .headingText(level):
-            let size = baseFont.pointSize + CGFloat(7 - min(max(level, 1), 6))
-            attributed.addAttributes(
-                [
-                    .font: boldFont(baseFont, size: size),
-                    .foregroundColor: theme.headingColor,
-                ],
-                range: token.range
-            )
-            return true
-
-        default:
-            return false
-        }
-    }
-
-    func applyCodeBlockToken(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) -> Bool {
-        switch token.kind {
-        case .codeBlock:
-            attributed.addAttributes(
-                [
-                    .font: baseFont,
-                    .foregroundColor: theme.codeColor,
-                    .backgroundColor: theme.codeBackgroundColor,
-                ],
-                range: token.range
-            )
-            return true
-
+            style.foreground = .heading; style.isBold = true; style.headingLevel = UInt8(min(max(level, 1), 6))
+        case .codeBlock, .inlineCode, .mdxSource:
+            style.foreground = .code; style.background = .code; resetTypography(&style)
         case .codeFenceMarker:
-            attributed.addAttributes(
-                [
-                    .foregroundColor: theme.mutedColor,
-                    .font: baseFont,
-                ],
-                range: token.range
-            )
-            return true
-
+            style.foreground = .muted; resetTypography(&style)
         case .codeFenceInfo:
-            attributed.addAttributes(
-                [
-                    .foregroundColor: theme.codeColor,
-                    .font: boldFont(baseFont),
-                ],
-                range: token.range
-            )
-            return true
-
+            style.foreground = .code; setBoldOnly(&style)
+        case .listMarker, .quoteMarker:
+            style.foreground = .listMarker; setBoldOnly(&style)
+        case .tableHeader:
+            setBoldOnly(&style)
         default:
-            return false
+            applyInlineOrTSXToken(kind, to: &style)
         }
     }
 
-    func applyInlineToken(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) -> Bool {
-        switch token.kind {
-        case .inlineCode:
-            attributed.addAttributes(
-                [
-                    .font: baseFont,
-                    .foregroundColor: theme.codeColor,
-                    .backgroundColor: theme.codeBackgroundColor,
-                ],
-                range: token.range
-            )
-            return true
-
-        case .strong:
-            attributed.addAttribute(
-                .font,
-                value: boldFont(font(at: token.range.location, in: attributed)),
-                range: token.range
-            )
-            return true
-
-        case .emphasis:
-            attributed.addAttribute(
-                .font,
-                value: italicFont(font(at: token.range.location, in: attributed)),
-                range: token.range
-            )
-            return true
-
-        case .linkText:
-            attributed.addAttributes(
-                [
-                    .foregroundColor: theme.linkColor,
-                    .underlineStyle: NSUnderlineStyle.single.rawValue,
-                ],
-                range: token.range
-            )
-            return true
-
-        case .linkDestination:
-            attributed.addAttribute(.foregroundColor, value: theme.mutedColor, range: token.range)
-            return true
-
-        default:
-            return false
+    private static func applyInlineOrTSXToken(_ kind: MarkdownSyntaxToken.Kind,
+                                              to style: inout MarkdownHighlightStyle)
+    {
+        switch kind {
+        case .tableDelimiter, .tablePipe, .linkDestination: style.foreground = .muted
+        case .strong: style.isBold = true
+        case .emphasis: style.isItalic = true
+        case .linkText: style.foreground = .link; style.isUnderlined = true
+        case .tsxKeyword: style.foreground = .tsxKeyword; setBoldOnly(&style)
+        case .tsxString: style.foreground = .tsxString
+        case .tsxTag: style.foreground = .tsxTag; setBoldOnly(&style)
+        case .tsxAttribute: style.foreground = .tsxAttribute
+        case .tsxPunctuation: style.foreground = .tsxPunctuation
+        default: break
         }
     }
 
-    func applyMDXToken(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) {
-        switch token.kind {
-        case .mdxSource:
-            attributed.addAttributes(
-                [
-                    .font: baseFont,
-                    .foregroundColor: theme.codeColor,
-                    .backgroundColor: theme.codeBackgroundColor,
-                ],
-                range: token.range
-            )
-        default:
-            return
-        }
+    private static func resetTypography(_ style: inout MarkdownHighlightStyle) {
+        style.isBold = false; style.isItalic = false; style.headingLevel = 0
     }
 
-    func applyTSXToken(_ token: MarkdownSyntaxToken, to attributed: NSMutableAttributedString) -> Bool {
-        switch token.kind {
-        case .tsxKeyword:
-            attributed.addAttributes(
-                [
-                    .font: boldFont(baseFont),
-                    .foregroundColor: theme.tsxKeywordColor,
-                ],
-                range: token.range
-            )
-            return true
-
-        case .tsxString:
-            attributed.addAttribute(.foregroundColor, value: theme.tsxStringColor, range: token.range)
-            return true
-
-        case .tsxTag:
-            attributed.addAttributes(
-                [
-                    .font: boldFont(baseFont),
-                    .foregroundColor: theme.tsxTagColor,
-                ],
-                range: token.range
-            )
-            return true
-
-        case .tsxAttribute:
-            attributed.addAttribute(.foregroundColor, value: theme.tsxAttributeColor, range: token.range)
-            return true
-
-        case .tsxPunctuation:
-            attributed.addAttribute(.foregroundColor, value: theme.tsxPunctuationColor, range: token.range)
-            return true
-
-        default:
-            return false
-        }
+    private static func setBoldOnly(_ style: inout MarkdownHighlightStyle) {
+        style.isBold = true; style.isItalic = false; style.headingLevel = 0
     }
-}
 
-private extension String {
-    func fragment(in range: NSRange) -> String? {
-        guard let stringRange = Range(range, in: self) else {
-            return nil
+    /// Splits only overlapping runs in O(log R + k) using binary search and merges adjacent equals.
+    private static func applyMutation(
+        in target: NSRange, to runs: inout [MarkdownStyleRun], mutate: (inout MarkdownHighlightStyle) -> Void
+    ) {
+        let tStart = target.location, tEnd = NSMaxRange(target)
+        var lo = 0, hi = runs.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if NSMaxRange(runs[mid].range) <= tStart { lo = mid + 1 } else { hi = mid }
         }
-        return String(self[stringRange])
+        var endIdx = lo
+        while endIdx < runs.count, runs[endIdx].range.location < tEnd {
+            endIdx += 1
+        }
+        guard lo < endIdx else { return }
+
+        var replacement: [MarkdownStyleRun] = []
+        replacement.reserveCapacity((endIdx - lo) + 2)
+        for index in lo ..< endIdx {
+            let run = runs[index]
+            let rStart = run.range.location, rEnd = NSMaxRange(run.range)
+            if rStart < tStart {
+                replacement.append(.init(range: NSRange(location: rStart, length: tStart - rStart), style: run.style))
+            }
+            let midStart = max(rStart, tStart), midEnd = min(rEnd, tEnd)
+            var style = run.style
+            mutate(&style)
+            let midRun = MarkdownStyleRun(range: NSRange(location: midStart, length: midEnd - midStart), style: style)
+            if let prev = replacement.last, prev.style == midRun.style {
+                replacement[replacement.count - 1] = .init(
+                    range: NSRange(
+                        location: prev.range.location,
+                        length: NSMaxRange(midRun.range) - prev.range.location
+                    ),
+                    style: prev.style
+                )
+            } else {
+                replacement.append(midRun)
+            }
+            if rEnd > tEnd {
+                replacement.append(.init(range: NSRange(location: tEnd, length: rEnd - tEnd), style: run.style))
+            }
+        }
+        runs.replaceSubrange(lo ..< endIdx, with: replacement)
+    }
+
+    static func surrogateAlignedRange(_ range: NSRange, in text: NSString) -> NSRange {
+        let clamped = range.clamped(toLength: text.length)
+        guard clamped.length > 0 else { return clamped }
+        var start = clamped.location, end = NSMaxRange(clamped)
+        if start > 0, UTF16.isTrailSurrogate(text.character(at: start)),
+           UTF16.isLeadSurrogate(text.character(at: start - 1))
+        {
+            start -= 1
+        }
+        if end < text.length, UTF16.isTrailSurrogate(text.character(at: end)),
+           UTF16.isLeadSurrogate(text.character(at: end - 1))
+        {
+            end += 1
+        }
+        return NSRange(location: start, length: max(0, end - start))
     }
 }

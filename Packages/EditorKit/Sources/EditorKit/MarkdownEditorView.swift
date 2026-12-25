@@ -2,25 +2,33 @@ import AppKit
 import MarkdownCore
 import SwiftUI
 
+/// Equatable snapshot of syntax/presentation settings passed into the coordinator so
+/// local typing never bounces through SwiftUI `@State`, while theme/font/mode changes
+/// immediately schedule a fresh off-main highlight.
+struct EditorHighlightConfiguration: Equatable {
+    let fileKind: FileKind
+    let editorTheme: MarkdownEditorTheme
+    let customTheme: CustomThemeDocument?
+    let fontName: String
+    let fontSize: CGFloat
+    let appearanceID: String
+    let developmentPresentation: MarkdownEditorDevelopmentPresentation
+}
+
 /// Plainsong's source editor abstraction.
 ///
 /// STTextView stays behind this view so App and lower layers never depend on concrete
 /// editor library types. The typing hot path moves plain `String` only; styling is
-/// lightly debounced, computed off the main thread, and applied in place (project-reference.md §12).
+/// debounced off the main thread and applied directly on the coordinator (project-reference.md §12).
 @MainActor
 public struct MarkdownEditorView: View {
     @Binding private var text: String
-    @State private var styledText: HighlightedText?
-    @State private var highlightRevision = 0
-    @State private var selection: NSRange?
     #if DEBUG
         @StateObject private var debugNavigationProbe = EditorNavigationDebugProbe.shared
     #endif
     @StateObject private var defaultCommandProxy = EditorCommandProxy()
-    @StateObject private var highlightScheduler = EditorHighlightScheduler()
-    @StateObject private var highlightViewport = EditorHighlightViewport()
 
-    private static let highlightService = MarkdownHighlightService()
+    static let highlightService = MarkdownHighlightService()
     nonisolated static let highlightDebounceNanoseconds: UInt64 = 20_000_000
 
     private let fileKind: FileKind
@@ -101,29 +109,20 @@ public struct MarkdownEditorView: View {
 
     public var body: some View {
         let activeCommandProxy = commandProxy ?? defaultCommandProxy
-        // `.task(id:)` used to read the revision here. Keep that dependency so every request
-        // still drives the same SwiftUI update, which ends per-edit coordinator state such as
-        // `isUserEditing`; the request itself now starts in `scheduleHighlight()`. A view
-        // builder needs `let _ =` for a statement that only reads.
-        // swiftformat:disable:next redundantLet
-        let _ = highlightRevision // swiftlint:disable:this redundant_discardable_let
+        let highlightConfiguration = EditorHighlightConfiguration(
+            fileKind: fileKind,
+            editorTheme: editorTheme,
+            customTheme: customTheme,
+            fontName: fontName,
+            fontSize: fontSize,
+            appearanceID: appearanceID,
+            developmentPresentation: developmentPresentation
+        )
 
         MarkdownTextView(
-            // Proxy binding: typing no longer publishes through the document model
-            // (DocumentSession.text is not @Published), so the editor schedules its
-            // own highlight on every user edit here. `onChange(of: text)` below still
-            // covers external replacements (file open), which do re-render this view.
-            // If SwiftUI also observes a local edit, the debounce/revision gate
-            // collapses the duplicate request before stale parser work applies.
-            text: Binding(
-                get: { text },
-                set: { newValue in
-                    text = newValue
-                    scheduleHighlight()
-                }
-            ),
-            styledText: styledText,
-            selection: $selection,
+            text: $text,
+            styledText: nil,
+            selection: .constant(nil),
             showsLineNumbers: showsLineNumbers,
             editorTheme: editorTheme,
             syntaxTheme: syntaxTheme,
@@ -142,44 +141,15 @@ public struct MarkdownEditorView: View {
             isWYSIWYGZeroWidthFoldingEnabled: developmentPresentation.enablesInlineFoldReveal,
             imageThumbnailPresentationConfiguration: developmentImageThumbnails,
             onWYSIWYGMechanismFailure: onWYSIWYGMechanismFailure,
-            onReconciledSourcePresentationInvalidated: {
-                scheduleHighlight()
-                return highlightRevision
-            },
+            highlightConfiguration: highlightConfiguration,
+            publishesSelectionBinding: false,
             font: MarkdownSyntaxHighlighter.editorFont(named: fontName, size: fontSize)
-        ) { range in
-            Task { @MainActor in
-                updateVisibleRange(range)
-            }
-        }
-        .onChange(of: text) { _, _ in
-            scheduleHighlight()
-        }
-        .onChange(of: fileKind) { _, _ in
-            activeCommandProxy.update(fileKind: fileKind)
-            scheduleHighlight()
-        }
-        .onChange(of: documentIdentity) { _, _ in
-            scheduleHighlight()
-        }
-        .onChange(of: appearanceID) { _, _ in
-            scheduleHighlight()
-        }
-        .onChange(of: developmentPresentation) { _, _ in
-            // The fold plan belongs to the highlight; the last one was made for the old mode.
-            scheduleHighlight()
-        }
-        .onChange(of: selection) { _, _ in
-            guard developmentPresentation.enablesInlineFoldReveal else { return }
-            scheduleHighlight()
+        )
+        .onChange(of: fileKind) { _, newValue in
+            activeCommandProxy.update(fileKind: newValue)
         }
         .onAppear {
-            highlightScheduler.activate()
             activeCommandProxy.update(fileKind: fileKind)
-            scheduleHighlight()
-        }
-        .onDisappear {
-            highlightScheduler.cancel()
         }
         #if DEBUG
         .overlay(alignment: .topLeading) {
@@ -205,29 +175,6 @@ public struct MarkdownEditorView: View {
         }
     #endif
 
-    /// Every text/settings change or viewport leaving its padded window bumps the revision and restarts the
-    /// debounced request directly, so rapid typing cancels stale visible-range work
-    /// before it reaches the parser and the final request always starts. The `@State`
-    /// bump still drives the same SwiftUI update as before. Scheduling during IME
-    /// composition is safe because `MarkdownTextView` blocks the apply while marked
-    /// text exists.
-    private func scheduleHighlight() {
-        highlightViewport.beginRequest(selection: selection)
-        highlightRevision += 1
-        // The closure captures this view value, including its fixed settings. Every update
-        // reinstalls the scheduling callback, and onChange(of: text) supersedes old work.
-        // A stale value can survive only while input is deferred; the editing/marked-text
-        // guards defer its apply too, until the subsequent update requests fresh settings.
-        highlightScheduler.restart(revision: highlightRevision) { revision in
-            await applyVisibleHighlight(for: revision)
-        }
-    }
-
-    private func updateVisibleRange(_ range: NSRange) {
-        guard highlightViewport.update(range) else { return }
-        scheduleHighlight()
-    }
-
     nonisolated static func waitForHighlightDebounce(
         nanoseconds: UInt64 = highlightDebounceNanoseconds
     ) async -> Bool {
@@ -236,52 +183,7 @@ public struct MarkdownEditorView: View {
         } catch {
             return false
         }
-
         return !Task.isCancelled
-    }
-
-    private func applyVisibleHighlight(for revision: Int) async {
-        guard Self.shouldApplyScheduledHighlight(
-            revision: revision,
-            currentRevision: highlightRevision,
-            taskIsCancelled: Task.isCancelled
-        ) else {
-            return
-        }
-
-        let source = text
-        let kind = fileKind
-        let requestedRange = highlightViewport.requestedRange ?? Self.highlightRequestRange(
-            visibleRange: highlightViewport.visibleRange,
-            selection: selection
-        )
-        let highlighted = await Self.highlightService.highlight(
-            source,
-            fileKind: kind,
-            visibleRange: requestedRange,
-            theme: editorTheme,
-            customTheme: customTheme,
-            fontName: fontName,
-            fontSize: fontSize,
-            developmentPresentation: developmentPresentation,
-            selection: selection
-        )
-
-        guard Self.shouldApplyScheduledHighlight(
-            revision: revision,
-            currentRevision: highlightRevision,
-            taskIsCancelled: Task.isCancelled
-        ) else {
-            return
-        }
-
-        highlightViewport.didComplete(range: highlighted.range)
-        styledText = HighlightedText(
-            revision: revision,
-            range: highlighted.range,
-            text: highlighted.text,
-            foldPlan: highlighted.foldPlan
-        )
     }
 
     nonisolated static func shouldApplyScheduledHighlight(
@@ -296,32 +198,13 @@ public struct MarkdownEditorView: View {
         visibleRange: NSRange?,
         selection: NSRange?
     ) -> NSRange {
-        // Keep the debounced task's MainActor preparation independent of document
-        // size. The background highlighter clamps this native viewport/selection
-        // request after it has materialized the source as NSString off-main.
-        if let visibleRange,
-           visibleRange.location != NSNotFound,
-           visibleRange.length > 0
-        {
+        if let visibleRange, visibleRange.location != NSNotFound, visibleRange.length > 0 {
             return EditorHighlightViewport.padded(visibleRange)
         }
-
         let fallbackLength = MarkdownSyntaxParser.visibleHighlightMinimumLength
         let selectionLocation = selection?.location ?? 0
         let anchor = selectionLocation == NSNotFound ? 0 : selectionLocation
         let safeAnchor = min(max(anchor, 0), Int.max - fallbackLength)
         return NSRange(location: safeAnchor, length: fallbackLength)
-    }
-}
-
-extension MarkdownEditorView {
-    /// Historical M1 regex bridge limit retained for regression tests and release notes.
-    /// Parser-backed M1.5 highlighting runs off the main actor and does not skip large files.
-    nonisolated static var maxComputedHighlightLength: Int {
-        200_000
-    }
-
-    nonisolated static func shouldComputeHighlight(forLength length: Int) -> Bool {
-        length >= 0
     }
 }

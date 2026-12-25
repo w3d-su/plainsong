@@ -1,52 +1,140 @@
 import AppKit
+import CoreGraphics
 import STTextView
 
-/// EditorKit's line-number gutter: a view beside the clip view that draws the numbers of
-/// the laid-out fragments it can see.
-///
-/// STTextView 2.4.1's own gutter added ~10 ms to every layout pass in a 1 MiB document:
-/// it rebuilt one `NSView` per visible line and counted every paragraph above the
-/// viewport. This view only draws. A draw visits the layout fragments that intersect its
-/// dirty rect, stops at the end of the TextKit viewport, and numbers each one with a
-/// binary search in the shared line index. It never lays out or invalidates layout, so
-/// IME marked text and scroll sync see no difference from line numbers.
-///
-/// `EditorScrollView` tiles it left of the clip view, so STTextView lays out text without a
-/// gutter inset. (An `NSRulerView` floats over the clip view as a content inset, which
-/// STTextView 2.4.1 does not subtract from its width.) The width only changes when the line
-/// count needs another digit (or far fewer, with hysteresis), and never while text is being
-/// composed.
+enum EditorLineNumberGutterFragments {
+    @MainActor
+    static func visible(
+        in textView: STTextView, minY: CGFloat, maxY: CGFloat, limit: Int
+    ) -> (fragments: [EditorLineNumberGutterLayout.Fragment], visited: Int) {
+        let layoutManager = textView.textLayoutManager
+        let contentManager = textView.textContentManager
+        let documentRange = contentManager.documentRange
+        if documentRange.isEmpty {
+            var line: EditorLineNumberGutterLayout.Line?
+            layoutManager.enumerateTextSegments(
+                in: NSTextRange(location: documentRange.location), type: .standard, options: [.upstreamAffinity]
+            ) { _, frame, baselinePosition, _ in
+                let shift = paintedBaselineShift(
+                    lineHeight: frame.height, paragraphStyle: textView.defaultParagraphStyle
+                )
+                line = EditorLineNumberGutterLayout.Line(frame: frame, baseline: frame.minY + baselinePosition + shift)
+                return false
+            }
+            return (line.map { [.init(location: 0, firstLine: $0, bodyFrame: $0.frame)] } ?? [], 0)
+        }
+        guard let viewportRange = layoutManager.textViewportLayoutController.viewportRange else { return ([], 0) }
+        var fragments: [EditorLineNumberGutterLayout.Fragment] = []
+        var visited = 0
+        layoutManager.enumerateTextLayoutFragments(from: viewportRange.location) { fragment in
+            visited += 1
+            guard visited <= limit,
+                  fragment.rangeInElement.location.compare(viewportRange.endLocation) == .orderedAscending
+            else { return false }
+            let frame = fragment.layoutFragmentFrame
+            if frame.minY > maxY { return false }
+            guard frame.maxY >= minY, fragment.state == .layoutAvailable else { return true }
+            let location = contentManager.offset(from: documentRange.location, to: fragment.rangeInElement.location)
+            guard location != NSNotFound else { return true }
+            fragments.append(self.fragment(
+                fragment,
+                at: location,
+                defaultParagraphStyle: textView.defaultParagraphStyle
+            ))
+            return true
+        }
+        return (fragments, visited)
+    }
+
+    @MainActor
+    static func fragment(
+        _ fragment: NSTextLayoutFragment, at location: Int, defaultParagraphStyle: NSParagraphStyle?
+    ) -> EditorLineNumberGutterLayout.Fragment {
+        let origin = fragment.layoutFragmentFrame.origin
+        var result = EditorLineNumberGutterLayout.Fragment(location: location)
+        for lineFragment in fragment.textLineFragments {
+            let bounds = lineFragment.typographicBounds
+            let ownStyle = lineFragment.characterRange.length > 0
+                ? lineFragment.attributedString.attribute(
+                    .paragraphStyle,
+                    at: 0,
+                    effectiveRange: nil
+                ) as? NSParagraphStyle
+                : nil
+            let shift = paintedBaselineShift(
+                lineHeight: bounds.height,
+                paragraphStyle: ownStyle ?? defaultParagraphStyle
+            )
+            let line = EditorLineNumberGutterLayout.Line(
+                frame: bounds.offsetBy(dx: origin.x, dy: origin.y),
+                baseline: origin.y + bounds.minY + lineFragment.glyphOrigin.y + shift
+            )
+            if lineFragment.isExtraLineFragment {
+                result.extraLine = line
+            } else {
+                if result.firstLine == nil, !isCollapsedTableRow(lineFragment) { result.firstLine = line }
+                result.bodyFrame = result.bodyFrame?.union(line.frame) ?? line.frame
+            }
+        }
+        return result
+    }
+
+    nonisolated static func paintedBaselineShift(lineHeight: CGFloat, paragraphStyle: NSParagraphStyle?) -> CGFloat {
+        let multiple = paragraphStyle?.lineHeightMultiple ?? 0
+        return abs(multiple) > .ulpOfOne ? -(lineHeight * (multiple - 1) / 2) : 0
+    }
+
+    private static func isCollapsedTableRow(_ lineFragment: NSTextLineFragment) -> Bool {
+        let attr = lineFragment.attributedString
+        guard attr.length > 0 else { return false }
+        let loc = min(lineFragment.characterRange.location, attr.length - 1)
+        return attr.attribute(WYSIWYGTableRowPresentationMarker.collapsedRowAttribute, at: loc, effectiveRange: nil)
+            as? Bool == true
+    }
+}
+
+/// Viewport-only line-number gutter tiled beside `EditorScrollView`'s clip view.
 @MainActor
 final class EditorLineNumberGutterView: NSView {
     struct Style: Equatable {
         var font: NSFont
         var textColor: NSColor
         var currentLineTextColor: NSColor
-        /// Nil keeps the previous behavior: fill the gutter with the text view background.
         var backgroundColor: NSColor?
+
+        init(font: NSFont, textColor: NSColor, currentLineTextColor: NSColor, backgroundColor: NSColor? = nil) {
+            self.font = font; self.textColor = textColor
+            self.currentLineTextColor = currentLineTextColor; self.backgroundColor = backgroundColor
+        }
+
+        init?(showing showsLineNumbers: Bool, theme: MarkdownEditorTheme, font: NSFont) {
+            self.init(showing: showsLineNumbers, syntaxTheme: .builtIn(theme), font: font)
+        }
+
+        init?(showing showsLineNumbers: Bool, syntaxTheme: MarkdownSyntaxTheme, font: NSFont) {
+            guard showsLineNumbers else { return nil }
+            self.init(
+                font: font, textColor: syntaxTheme.mutedColor,
+                currentLineTextColor: syntaxTheme.textColor, backgroundColor: syntaxTheme.gutterBackgroundColor
+            )
+        }
     }
 
     nonisolated static let leadingInset: CGFloat = 4
     nonisolated static let trailingInset: CGFloat = 6
-    /// Draws visit at most this many fragments, so a dirty rect TextKit has not laid out
-    /// yet still costs a bounded amount.
     static let fragmentVisitLimit = 1000
+    private static let typesetNumberLimit = 1024
 
     private weak var textView: MarkdownSTTextView?
-    private var observers: [CoordinatorNotificationObserver] = []
+    private var observers: [NotificationToken] = []
     private(set) var style: Style
     private var digitWidth: CGFloat = 0
     private(set) var digits: Int?
-    /// Width `EditorScrollView` gives the gutter.
     private(set) var thickness: CGFloat = 0
     private var needsThicknessUpdate = false
-    /// Typeset numbers for the current style and appearance, keyed by `number * 2 + isCurrent`;
-    /// scrolling and typing redraw mostly the same numbers.
-    private var typesetNumbers: [Int: CTLine] = [:]
+    private var typesetNumbers: [Int: (line: CTLine, width: CGFloat)] = [:]
     private var typesetAppearance: NSAppearance.Name?
-    private static let typesetNumberLimit = 1024
 
-    /// Diagnostics for tests and probes.
     private(set) var lastDrawFragmentVisits = 0
     private(set) var drawCount = 0
     private(set) var lastDrawMilliseconds: Double = 0
@@ -59,8 +147,6 @@ final class EditorLineNumberGutterView: NSView {
         self.style = style
         super.init(frame: .zero)
         layerContentsRedrawPolicy = .onSetNeedsDisplay
-        // Views stopped clipping by default in macOS 14, and `draw(_:)` can then get a dirty
-        // rect wider than the gutter: its opaque fill hid the text column beside it.
         clipsToBounds = true
         digitWidth = Self.digitWidth(of: style.font)
         updateThickness(tile: false)
@@ -107,64 +193,19 @@ final class EditorLineNumberGutterView: NSView {
         needsDisplay = true
     }
 
-    /// Removes observers; the owner removes the view from the scroll view.
     func detach() {
         observers.removeAll()
         textView?.lineIndexCache.textDidChangeHandler = nil
         textView = nil
     }
 
-    /// TextKit laid out the viewport: fragment frames may have moved.
     func textViewDidLayoutViewport() {
         needsDisplay = true
-    }
-
-    // MARK: - Width
-
-    private func textDidChange() {
-        updateThickness(tile: true)
-        needsDisplay = true
-    }
-
-    private func selectionDidChange() {
-        if needsThicknessUpdate {
-            updateThickness(tile: true)
-        }
-        needsDisplay = true
-    }
-
-    /// O(1) on the shared index while typing; a change of width retiles the scroll view,
-    /// which re-wraps the text, so it waits for marked text to be committed.
-    private func updateThickness(tile: Bool) {
-        guard let textView else { return }
-        guard !textView.hasMarkedText() else {
-            needsThicknessUpdate = true
-            return
-        }
-        needsThicknessUpdate = false
-        let lineCount = textView.lineIndexCache.currentIndex().lineCount
-        let nextDigits = EditorLineNumberGutterDigits.next(forLineCount: lineCount, current: digits)
-        let newThickness = Self.thickness(digits: nextDigits, digitWidth: digitWidth)
-        digits = nextDigits
-        guard newThickness != thickness else { return }
-        thickness = newThickness
-        thicknessChangeCount += 1
-        if tile {
-            (superview as? NSScrollView)?.tile()
-        }
     }
 
     nonisolated static func thickness(digits: Int, digitWidth: CGFloat) -> CGFloat {
         ceil(leadingInset + CGFloat(digits) * digitWidth + trailingInset)
     }
-
-    private static func digitWidth(of font: NSFont) -> CGFloat {
-        "0123456789".map { digit in
-            (String(digit) as NSString).size(withAttributes: [.font: font]).width
-        }.max() ?? font.pointSize
-    }
-
-    // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
         drawCount += 1
@@ -177,39 +218,35 @@ final class EditorLineNumberGutterView: NSView {
         let dirtyRect = dirtyRect.intersection(bounds)
         guard !dirtyRect.isEmpty else { return }
 
-        if let backgroundColor = style.backgroundColor ?? textView.backgroundColor {
-            backgroundColor.setFill()
-            dirtyRect.fill()
-        }
+        (style.backgroundColor ?? textView.backgroundColor ?? .textBackgroundColor).setFill()
+        dirtyRect.fill()
 
         let top = convert(NSPoint(x: 0, y: dirtyRect.minY), to: textView).y
         let bottom = convert(NSPoint(x: 0, y: dirtyRect.maxY), to: textView).y
         let visible = EditorLineNumberGutterFragments.visible(
-            in: textView,
-            minY: min(top, bottom),
-            maxY: max(top, bottom),
-            limit: Self.fragmentVisitLimit
+            in: textView, minY: min(top, bottom), maxY: max(top, bottom), limit: Self.fragmentVisitLimit
         )
         lastDrawFragmentVisits = visible.visited
         let selection = textView.selectedRange()
         let labels = EditorLineNumberGutterLayout.labels(
-            for: visible.fragments,
-            lineIndex: textView.lineIndexCache.currentIndex(),
-            selection: selection
+            for: visible.fragments, lineIndex: textView.lineIndexCache.currentIndex(), selection: selection
         )
         lastDrawnLabels = labels
 
         if textView.highlightSelectedLine, selection.length == 0 {
-            drawCurrentLineBand(for: labels, in: textView)
+            drawCurrentLineBands(for: labels, in: textView)
         }
-        drawNumbers(labels, in: textView)
-
+        if let context = NSGraphicsContext.current?.cgContext {
+            drawNumbers(labels, in: textView, context: context)
+        }
         NSColor.separatorColor.withAlphaComponent(0.1).setFill()
         NSRect(x: bounds.maxX - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
     }
 
-    /// STTextView highlights the caret's whole paragraph; the band matches it.
-    private func drawCurrentLineBand(for labels: [EditorLineNumberGutterLayout.Label], in textView: STTextView) {
+    private func drawCurrentLineBands(
+        for labels: [EditorLineNumberGutterLayout.Label],
+        in textView: MarkdownSTTextView
+    ) {
         textView.selectedLineHighlightColor.setFill()
         for label in labels where label.isCurrent {
             let minY = convert(NSPoint(x: 0, y: label.frame.minY), from: textView).y
@@ -221,8 +258,9 @@ final class EditorLineNumberGutterView: NSView {
         }
     }
 
-    private func drawNumbers(_ labels: [EditorLineNumberGutterLayout.Label], in textView: STTextView) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
+    private func drawNumbers(
+        _ labels: [EditorLineNumberGutterLayout.Label], in textView: MarkdownSTTextView, context: CGContext
+    ) {
         let appearance = effectiveAppearance.name
         if appearance != typesetAppearance || typesetNumbers.count > Self.typesetNumberLimit {
             typesetNumbers.removeAll()
@@ -231,21 +269,17 @@ final class EditorLineNumberGutterView: NSView {
         context.saveGState()
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         for label in labels {
-            let line = typesetNumber(label.number, isCurrent: label.isCurrent)
-            let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+            let entry = typesetNumber(label.number, isCurrent: label.isCurrent)
             let baseline = convert(NSPoint(x: 0, y: label.baseline), from: textView).y
-            context.textPosition = CGPoint(x: bounds.maxX - Self.trailingInset - width, y: baseline)
-            CTLineDraw(line, context)
+            context.textPosition = CGPoint(x: bounds.maxX - Self.trailingInset - entry.width, y: baseline)
+            CTLineDraw(entry.line, context)
         }
         context.restoreGState()
     }
 
-    /// Colors resolve for the appearance current while drawing.
-    private func typesetNumber(_ number: Int, isCurrent: Bool) -> CTLine {
+    private func typesetNumber(_ number: Int, isCurrent: Bool) -> (line: CTLine, width: CGFloat) {
         let key = number * 2 + (isCurrent ? 1 : 0)
-        if let line = typesetNumbers[key] {
-            return line
-        }
+        if let cached = typesetNumbers[key] { return cached }
         let line = CTLineCreateWithAttributedString(NSAttributedString(
             string: String(number),
             attributes: [
@@ -253,49 +287,54 @@ final class EditorLineNumberGutterView: NSView {
                 .foregroundColor: (isCurrent ? style.currentLineTextColor : style.textColor).cgColor,
             ]
         ))
-        typesetNumbers[key] = line
-        return line
+        let entry = (line, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+        typesetNumbers[key] = entry
+        return entry
     }
 
-    // MARK: - Observation
+    private func updateThickness(tile: Bool) {
+        guard let textView else { return }
+        guard !textView.hasMarkedText() else {
+            needsThicknessUpdate = true
+            return
+        }
+        needsThicknessUpdate = false
+        let nextDigits = EditorLineNumberGutterDigits.next(
+            forLineCount: textView.lineIndexCache.currentIndex().lineCount, current: digits
+        )
+        let newThickness = Self.thickness(digits: nextDigits, digitWidth: digitWidth)
+        digits = nextDigits
+        guard newThickness != thickness else { return }
+        thickness = newThickness
+        thicknessChangeCount += 1
+        if tile { (superview as? NSScrollView)?.tile() }
+    }
 
     private func observe(_ textView: MarkdownSTTextView, scrollView: NSScrollView) {
         let center = NotificationCenter.default
-        observers.append(CoordinatorNotificationObserver(center.addObserver(
-            forName: STTextView.didChangeSelectionNotification,
-            object: textView,
-            queue: .main
+        observers.append(NotificationToken(center.addObserver(
+            forName: STTextView.didChangeSelectionNotification, object: textView, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.selectionDidChange() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.needsThicknessUpdate { self.updateThickness(tile: true) }
+                self.needsDisplay = true
+            }
         }))
         let clipView = scrollView.contentView
         clipView.postsBoundsChangedNotifications = true
-        observers.append(CoordinatorNotificationObserver(center.addObserver(
-            forName: NSView.boundsDidChangeNotification,
-            object: clipView,
-            queue: .main
+        observers.append(NotificationToken(center.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: clipView, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.needsDisplay = true }
         }))
         textView.lineIndexCache.textDidChangeHandler = { [weak self] in
-            self?.textDidChange()
+            self?.updateThickness(tile: true)
+            self?.needsDisplay = true
         }
     }
-}
 
-extension EditorLineNumberGutterView.Style {
-    /// The editor's gutter for these settings, or `nil` when line numbers are off.
-    init?(showing showsLineNumbers: Bool, theme: MarkdownEditorTheme, font: NSFont) {
-        self.init(showing: showsLineNumbers, syntaxTheme: .builtIn(theme), font: font)
-    }
-
-    init?(showing showsLineNumbers: Bool, syntaxTheme: MarkdownSyntaxTheme, font: NSFont) {
-        guard showsLineNumbers else { return nil }
-        self.init(
-            font: font,
-            textColor: syntaxTheme.mutedColor,
-            currentLineTextColor: syntaxTheme.textColor,
-            backgroundColor: syntaxTheme.gutterBackgroundColor
-        )
+    private static func digitWidth(of font: NSFont) -> CGFloat {
+        "0123456789".map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? font.pointSize
     }
 }

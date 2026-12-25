@@ -64,9 +64,9 @@ final class EditorReplaceLayeringTests: XCTestCase {
         XCTAssertTrue(executor.contains("insertText"))
         let replacementSources = try [
             executor,
-            source("Packages/EditorKit/Sources/EditorKit/EditorFindController+Replacement.swift"),
-            source("Packages/EditorKit/Sources/EditorKit/EditorReplaceCommandDispatcher.swift"),
-            source("Packages/EditorKit/Sources/EditorKit/EditorReplaceRejectedWriteUndo.swift"),
+            source("Packages/EditorKit/Sources/EditorKit/EditorFindController.swift"),
+            source("Packages/EditorKit/Sources/EditorKit/EditorReplaceDispatcher.swift"),
+            source("Packages/EditorKit/Sources/EditorKit/EditorReplaceSupport.swift"),
         ]
         for text in replacementSources {
             for forbidden in [
@@ -94,7 +94,7 @@ final class EditorReplaceLayeringTests: XCTestCase {
         let root = repoRoot.appendingPathComponent("Packages/EditorKit/Sources/EditorKit")
         let allowed: [String: [String]] = [
             // `assignWholeSource` itself.
-            "MarkdownTextViewCoordinator+SourceSync.swift": ["textView.text = source"],
+            "MarkdownTextViewCoordinator+DocumentSync.swift": ["textView.text = source"],
             // `makeNSView`: the view is empty — no presentation exists to discard.
             "MarkdownTextView.swift": ["textView.text = text"],
         ]
