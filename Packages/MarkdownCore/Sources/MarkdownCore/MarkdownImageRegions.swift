@@ -1,8 +1,6 @@
 import Foundation
 
-/// Exact UTF-16 source ranges for one inline Markdown image that the syntax layer has
-/// already identified. This is a source-model value only; it never performs file access
-/// or changes editor presentation.
+/// Exact UTF-16 source ranges for one inline Markdown image. Source-model value only.
 public struct MarkdownInlineImageRegion: Sendable, Equatable {
     public let sourceRange: NSRange
     public let altTextRange: NSRange
@@ -11,21 +9,10 @@ public struct MarkdownInlineImageRegion: Sendable, Equatable {
     public let titleRange: NSRange?
     public let chromeRanges: MarkdownInlineImageChromeRanges
 
-    public var openingChromeRange: NSRange {
-        chromeRanges.opening
-    }
+    public var openingChromeRange: NSRange { chromeRanges.opening }
+    public var separatorChromeRange: NSRange { chromeRanges.separator }
+    public var closingChromeRange: NSRange { chromeRanges.closing }
 
-    public var separatorChromeRange: NSRange {
-        chromeRanges.separator
-    }
-
-    public var closingChromeRange: NSRange {
-        chromeRanges.closing
-    }
-
-    /// Builds a region only when the parser-provided ranges describe an exact supported
-    /// inline image form. Ambiguous or unsupported forms deliberately return `nil` so
-    /// callers leave the source raw.
     public init?(
         in source: String,
         sourceRange: NSRange,
@@ -34,58 +21,39 @@ public struct MarkdownInlineImageRegion: Sendable, Equatable {
         titleRange: NSRange? = nil
     ) {
         let storage = source as NSString
-        guard
-            sourceRange.isContained(in: storage.length),
-            altTextRange.isContained(in: sourceRange),
-            sourcePathRange.isContained(in: sourceRange),
-            titleRange.map({ $0.isContained(in: sourceRange) }) ?? true,
-            sourceRange.length >= 5
-        else {
-            return nil
-        }
+        guard sourceRange.fits(inUTF16Length: storage.length),
+              altTextRange.isWithin(sourceRange),
+              sourcePathRange.isWithin(sourceRange),
+              titleRange.map({ $0.isWithin(sourceRange) }) ?? true,
+              sourceRange.length >= 5
+        else { return nil }
 
         let opening = NSRange(location: sourceRange.location, length: 2)
         let separator = NSRange(location: NSMaxRange(altTextRange), length: 2)
         let closing = NSRange(location: NSMaxRange(sourceRange) - 1, length: 1)
 
-        guard
-            altTextRange.location == NSMaxRange(opening),
-            sourcePathRange.location == NSMaxRange(separator),
-            NSMaxRange(separator) <= sourceRange.location + sourceRange.length,
-            storage.substring(with: opening) == "![",
-            storage.substring(with: separator) == "](",
-            storage.substring(with: closing) == ")",
-            sourcePathRange.length > 0
-        else {
-            return nil
-        }
+        guard altTextRange.location == NSMaxRange(opening),
+              sourcePathRange.location == NSMaxRange(separator),
+              NSMaxRange(separator) <= NSMaxRange(sourceRange),
+              storage.substring(with: opening) == "![",
+              storage.substring(with: separator) == "](",
+              storage.substring(with: closing) == ")",
+              sourcePathRange.length > 0
+        else { return nil }
 
-        let sourcePath = storage.substring(with: sourcePathRange)
-        guard !Self.isAngleBracketDestination(sourcePath) else {
-            return nil
-        }
+        let path = storage.substring(with: sourcePathRange)
+        guard !(path.hasPrefix("<") && path.hasSuffix(">")) else { return nil }
 
-        let sourcePathEnd = NSMaxRange(sourcePathRange)
+        let pathEnd = NSMaxRange(sourcePathRange)
         if let titleRange {
-            guard
-                titleRange.location >= sourcePathEnd,
-                NSMaxRange(titleRange) <= closing.location,
-                Self.isWhitespaceOnly(storage, range: NSRange(
-                    location: sourcePathEnd,
-                    length: titleRange.location - sourcePathEnd
-                )),
-                Self.isWhitespaceOnly(storage, range: NSRange(
-                    location: NSMaxRange(titleRange),
-                    length: closing.location - NSMaxRange(titleRange)
-                )),
-                Self.isDoubleQuoted(storage.substring(with: titleRange))
-            else {
-                return nil
-            }
-        } else if !Self.isWhitespaceOnly(storage, range: NSRange(
-            location: sourcePathEnd,
-            length: closing.location - sourcePathEnd
-        )) {
+            let titleText = storage.substring(with: titleRange)
+            guard titleRange.location >= pathEnd,
+                  NSMaxRange(titleRange) <= closing.location,
+                  Self.isWhitespace(storage, from: pathEnd, to: titleRange.location),
+                  Self.isWhitespace(storage, from: NSMaxRange(titleRange), to: closing.location),
+                  titleText.utf16.count >= 2, titleText.hasPrefix("\""), titleText.hasSuffix("\"")
+            else { return nil }
+        } else if !Self.isWhitespace(storage, from: pathEnd, to: closing.location) {
             return nil
         }
 
@@ -93,30 +61,22 @@ public struct MarkdownInlineImageRegion: Sendable, Equatable {
         self.altTextRange = altTextRange
         self.sourcePathRange = sourcePathRange
         self.titleRange = titleRange
-        chromeRanges = MarkdownInlineImageChromeRanges(
-            opening: opening,
-            separator: separator,
-            closing: closing
-        )
+        chromeRanges = MarkdownInlineImageChromeRanges(opening: opening, separator: separator, closing: closing)
     }
 
-    /// Translates a fragment-local region into document UTF-16 coordinates.
-    public func offset(by offset: Int) -> Self {
+    public func offset(by delta: Int) -> Self {
         Self(
-            sourceRange: sourceRange.offset(by: offset),
-            altTextRange: altTextRange.offset(by: offset),
-            sourcePathRange: sourcePathRange.offset(by: offset),
-            titleRange: titleRange?.offset(by: offset),
-            chromeRanges: chromeRanges.offset(by: offset)
+            sourceRange: sourceRange.shifted(by: delta),
+            altTextRange: altTextRange.shifted(by: delta),
+            sourcePathRange: sourcePathRange.shifted(by: delta),
+            titleRange: titleRange?.shifted(by: delta),
+            chromeRanges: chromeRanges.shifted(by: delta)
         )
     }
 
     private init(
-        sourceRange: NSRange,
-        altTextRange: NSRange,
-        sourcePathRange: NSRange,
-        titleRange: NSRange?,
-        chromeRanges: MarkdownInlineImageChromeRanges
+        sourceRange: NSRange, altTextRange: NSRange, sourcePathRange: NSRange,
+        titleRange: NSRange?, chromeRanges: MarkdownInlineImageChromeRanges
     ) {
         self.sourceRange = sourceRange
         self.altTextRange = altTextRange
@@ -125,19 +85,10 @@ public struct MarkdownInlineImageRegion: Sendable, Equatable {
         self.chromeRanges = chromeRanges
     }
 
-    private static func isAngleBracketDestination(_ source: String) -> Bool {
-        source.hasPrefix("<") && source.hasSuffix(">")
-    }
-
-    private static func isDoubleQuoted(_ source: String) -> Bool {
-        source.utf16.count >= 2 && source.hasPrefix("\"") && source.hasSuffix("\"")
-    }
-
-    private static func isWhitespaceOnly(_ source: NSString, range: NSRange) -> Bool {
-        guard range.length >= 0, range.isContained(in: source.length) else {
-            return false
-        }
-        return source.substring(with: range).allSatisfy(\.isWhitespace)
+    private static func isWhitespace(_ storage: NSString, from start: Int, to end: Int) -> Bool {
+        guard end >= start, end <= storage.length else { return false }
+        return start == end || storage.substring(with: NSRange(location: start, length: end - start))
+            .allSatisfy(\.isWhitespace)
     }
 }
 
@@ -152,17 +103,11 @@ public struct MarkdownInlineImageChromeRanges: Sendable, Equatable {
         self.closing = closing
     }
 
-    fileprivate func offset(by offset: Int) -> Self {
-        Self(
-            opening: opening.offset(by: offset),
-            separator: separator.offset(by: offset),
-            closing: closing.offset(by: offset)
-        )
+    fileprivate func shifted(by delta: Int) -> Self {
+        Self(opening: opening.shifted(by: delta), separator: separator.shifted(by: delta), closing: closing.shifted(by: delta))
     }
 }
 
-/// Workspace-derived facts about an image source. WorkspaceKit owns resolving and
-/// statting paths; MarkdownCore only evaluates this value and never performs file I/O.
 public struct MarkdownImageWorkspaceSource: Sendable, Equatable {
     public let source: String
     public let resolvedWorkspaceRelativePath: String?
@@ -204,8 +149,6 @@ public enum MarkdownImageStayRawReason: Sendable, Equatable {
     case fileTooLarge(actualBytes: Int64, maximumBytes: Int64)
 }
 
-/// Shared native raster policy. PreviewKit and WorkspaceKit consume these constants so
-/// thumbnail eligibility cannot drift from the existing preview security policy.
 public enum MarkdownImageAssetPolicy {
     public static let maximumFileSizeBytes: Int64 = 10 * 1024 * 1024
 
@@ -229,87 +172,48 @@ public enum MarkdownImageAssetPolicy {
 }
 
 public enum MarkdownImageThumbnailPolicy {
-    public static func eligibility(
-        for source: MarkdownImageWorkspaceSource
-    ) -> MarkdownImageThumbnailEligibility {
-        let trimmedSource = source.source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedSource.isEmpty else {
-            return .stayRaw(.emptySource)
-        }
-
-        if let scheme = sourceScheme(in: trimmedSource) {
-            switch scheme {
-            case "http", "https":
-                return .stayRaw(.remoteHTTPSource(scheme: scheme))
-            case "data":
-                return .stayRaw(.dataSource)
-            case "file":
-                return .stayRaw(.fileSource)
-            default:
-                return .stayRaw(.unsupportedSourceScheme(scheme))
+    public static func eligibility(for source: MarkdownImageWorkspaceSource) -> MarkdownImageThumbnailEligibility {
+        let trimmed = source.source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .stayRaw(.emptySource) }
+        if let scheme = sourceScheme(in: trimmed) {
+            return switch scheme {
+            case "http", "https": .stayRaw(.remoteHTTPSource(scheme: scheme))
+            case "data": .stayRaw(.dataSource)
+            case "file": .stayRaw(.fileSource)
+            default: .stayRaw(.unsupportedSourceScheme(scheme))
             }
         }
-
-        guard source.hasDirectoryScope else {
-            return .stayRaw(.noDirectoryScope)
+        guard source.hasDirectoryScope else { return .stayRaw(.noDirectoryScope) }
+        guard source.isInsideWorkspaceRoot else { return .stayRaw(.outsideWorkspace) }
+        guard let path = source.resolvedWorkspaceRelativePath else { return .stayRaw(.unresolvedWorkspacePath) }
+        let ext = (path as NSString).pathExtension.lowercased()
+        guard MarkdownImageAssetPolicy.isAllowedPathExtension(ext) else {
+            return .stayRaw(.unsupportedPathExtension(ext))
         }
-        guard source.isInsideWorkspaceRoot else {
-            return .stayRaw(.outsideWorkspace)
-        }
-        guard let path = source.resolvedWorkspaceRelativePath else {
-            return .stayRaw(.unresolvedWorkspacePath)
-        }
-
-        let pathExtension = (path as NSString).pathExtension.lowercased()
-        guard MarkdownImageAssetPolicy.isAllowedPathExtension(pathExtension) else {
-            return .stayRaw(.unsupportedPathExtension(pathExtension))
-        }
-        guard let fileByteCount = source.fileByteCount else {
-            return .stayRaw(.missingFileSize)
-        }
-        guard fileByteCount <= MarkdownImageAssetPolicy.maximumFileSizeBytes else {
-            return .stayRaw(.fileTooLarge(
-                actualBytes: fileByteCount,
-                maximumBytes: MarkdownImageAssetPolicy.maximumFileSizeBytes
-            ))
+        guard let bytes = source.fileByteCount else { return .stayRaw(.missingFileSize) }
+        guard bytes <= MarkdownImageAssetPolicy.maximumFileSizeBytes else {
+            return .stayRaw(.fileTooLarge(actualBytes: bytes, maximumBytes: MarkdownImageAssetPolicy.maximumFileSizeBytes))
         }
         return .thumbnailEligible
     }
 
     private static func sourceScheme(in source: String) -> String? {
-        guard let colon = source.firstIndex(of: ":") else {
-            return nil
-        }
-        let candidate = source[..<colon]
-        guard
-            let first = candidate.first,
-            first.isASCII,
-            first.isLetter,
-            candidate.dropFirst().allSatisfy({ character in
-                character
-                    .isASCII &&
-                    (character.isLetter || character
-                        .isNumber || character == "+" || character == "-" || character == ".")
-            })
-        else {
-            return nil
-        }
-        return candidate.lowercased()
+        guard let colon = source.firstIndex(of: ":") else { return nil }
+        let prefix = source[..<colon]
+        guard let first = prefix.first, first.isASCII, first.isLetter,
+              prefix.dropFirst().allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+-.".contains($0)) })
+        else { return nil }
+        return prefix.lowercased()
     }
 }
 
 private extension NSRange {
-    func isContained(in outerRange: NSRange) -> Bool {
-        location != NSNotFound && length >= 0 && outerRange.length >= 0 &&
-            location >= outerRange.location &&
-            NSMaxRange(self) <= NSMaxRange(outerRange)
+    func isWithin(_ outer: NSRange) -> Bool {
+        location != NSNotFound && length >= 0 && outer.length >= 0
+            && location >= outer.location && NSMaxRange(self) <= NSMaxRange(outer)
     }
 
-    func isContained(in length: Int) -> Bool {
-        location != NSNotFound && self.length >= 0 && location >= 0 && length >= 0 && NSMaxRange(self) <= length
-    }
-
-    func offset(by offset: Int) -> NSRange {
-        NSRange(location: location + offset, length: length)
+    func shifted(by delta: Int) -> NSRange {
+        NSRange(location: location + delta, length: length)
     }
 }

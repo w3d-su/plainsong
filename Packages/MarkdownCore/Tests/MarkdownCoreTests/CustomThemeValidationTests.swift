@@ -327,6 +327,26 @@ final class CustomThemeValidationTests: XCTestCase {
             RawRejection(label: "editor array", payload: editorArray, expected: .invalidJSON),
             RawRejection(label: "light string", payload: lightString, expected: .invalidJSON),
             RawRejection(label: "deep nesting", payload: nested, expected: .invalidJSON),
+            RawRejection(
+                label: "float 1.0 schema",
+                payload: Data("{\"schemaVersion\":1.0,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}".utf8),
+                expected: .invalidJSON
+            ),
+            RawRejection(
+                label: "precision-lost float schema",
+                payload: Data("{\"schemaVersion\":1.00000000000000001,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}".utf8),
+                expected: .invalidJSON
+            ),
+            RawRejection(
+                label: "exponent integer schema",
+                payload: Data("{\"schemaVersion\":1e0,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}".utf8),
+                expected: .invalidJSON
+            ),
+            RawRejection(
+                label: "int64 overflow schema",
+                payload: Data("{\"schemaVersion\":9223372036854775808,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}".utf8),
+                expected: .invalidJSON
+            ),
         ]
     }
 

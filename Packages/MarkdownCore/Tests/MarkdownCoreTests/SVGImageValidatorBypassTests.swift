@@ -162,6 +162,41 @@ final class SVGImageValidatorBypassTests: XCTestCase {
         XCTAssertEqual(SVGImageValidator.contentType, "image/svg+xml; charset=utf-8")
     }
 
+    func testForeignNamespacesExternalAttributesAndCSSCommentsAreRejected() {
+        XCTAssertEqual(
+            admission(body: #"<img xmlns="http://www.w3.org/1999/xhtml" srcset="https://x.invalid/a.png"/>"#),
+            .reject(.forbiddenElement("img"))
+        )
+        XCTAssertEqual(
+            admission(body: #"<video xmlns="http://www.w3.org/1999/xhtml" poster="https://x.invalid/a.png"/>"#),
+            .reject(.forbiddenElement("video"))
+        )
+        XCTAssertEqual(
+            admission(body: #"<g xmlns="http://evil.invalid/ns"/>"#),
+            .reject(.forbiddenElement("g"))
+        )
+        XCTAssertEqual(
+            admission(body: ##"<g xml:base="https://x.invalid/"><use href="#a"/></g>"##),
+            .reject(.externalReference("base"))
+        )
+        XCTAssertEqual(
+            admission(body: #"<image srcset="https://x.invalid/a.png 2x"/>"#),
+            .reject(.externalReference("srcset"))
+        )
+        XCTAssertEqual(
+            admission(body: #"<rect background="https://x.invalid/a.png"/>"#),
+            .reject(.externalReference("background"))
+        )
+        assertRejected(.externalStyle, [
+            "background-image attr": #"<rect background-image="url(https://x.invalid/a.png)"/>"#,
+            "mask-image attr": #"<rect mask-image="url(https://x.invalid/a.png)"/>"#,
+            "shape-outside attr": #"<rect shape-outside="url(https://x.invalid/a.png)"/>"#,
+            "css comment closing paren": #"<style>rect{fill:url(/*)*/https://x.invalid/a)}</style>"#,
+            "quoted comment open does not hide url": #"<style>a{content:"/*"} b{fill:url(https://x.invalid/a)}</style>"#,
+        ])
+        XCTAssertEqual(admission(body: #"<style>/* ok */ rect{fill:url(/* ok */#a)}</style>"#), .admit)
+    }
+
     private func admission(body: String) -> SVGImageAdmission {
         SVGImageValidator.admission(of: Data((Self.open + body + "</svg>").utf8))
     }
