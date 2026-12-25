@@ -60,14 +60,7 @@ public struct WorkspaceCoherentFileSnapshot: Sendable, Equatable {
 
 public enum WorkspaceCoherentFileReadOutcome: Sendable, Equatable {
     case loaded(WorkspaceCoherentFileSnapshot)
-    case missing
-    case symbolicLink
-    case notRegularFile
-    case unreadable
-    case invalidUTF8
-    case namespaceChanged
-    case unstable
-    case cancelled
+    case missing, symbolicLink, notRegularFile, unreadable, invalidUTF8, namespaceChanged, unstable, cancelled
 }
 
 public protocol WorkspaceCoherentFileReading: Sendable {
@@ -81,9 +74,16 @@ public extension WorkspaceCoherentFileReading {
     }
 }
 
-/// Reads one literal path from one stable descriptor while one security-scoped lease
-/// covers every preflight, open, retry, and byte read.
+/// Reads one literal path from one stable descriptor under a single security-scoped lease.
 public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendable {
+    enum Event: Equatable {
+        case accessBegan, cancelled, accessEnded
+        case preflight(Int), rootAnchored(Int), parentAnchored(Int), opened(Int), bytesRead(Int)
+        case postflight(Int), digestChunk(Int), retry(Int)
+        case componentOpened(Int, String)
+        case readChunk(Int, Int)
+    }
+
     let retryLimit: Int
     let eventHandler: (@Sendable (Event) -> Void)?
 
@@ -92,78 +92,14 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         eventHandler = nil
     }
 
-    init(
-        retryLimit: Int = 3,
-        eventHandler: @escaping @Sendable (Event) -> Void
-    ) {
+    init(retryLimit: Int = 3, eventHandler: @escaping @Sendable (Event) -> Void) {
         self.retryLimit = max(1, retryLimit)
         self.eventHandler = eventHandler
     }
 
     public func readCoherentFile(at url: URL) async -> WorkspaceCoherentFileReadOutcome {
-        guard let location = try? WorkspaceFileSystemLocation(fileURL: url) else {
-            return .unreadable
-        }
+        guard let location = try? WorkspaceFileSystemLocation(fileURL: url) else { return .unreadable }
         return await readCoherentFile(at: location)
-    }
-
-    public func readCoherentFile(
-        at location: WorkspaceFileSystemLocation
-    ) async -> WorkspaceCoherentFileReadOutcome {
-        let readOutcome = WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-            eventHandler?(.accessBegan)
-            defer { eventHandler?(.accessEnded) }
-
-            for attempt in 0 ..< retryLimit {
-                guard !Task.isCancelled else {
-                    eventHandler?(.cancelled)
-                    return ReadAttemptOutcome.failure(.cancelled)
-                }
-                eventHandler?(.preflight(attempt))
-                guard !Task.isCancelled else {
-                    eventHandler?(.cancelled)
-                    return ReadAttemptOutcome.failure(.cancelled)
-                }
-                let outcome = readAttempt(at: location, attempt: attempt)
-                switch outcome {
-                case .failure(.unstable) where attempt + 1 < retryLimit:
-                    guard !Task.isCancelled else {
-                        eventHandler?(.cancelled)
-                        return ReadAttemptOutcome.failure(.cancelled)
-                    }
-                    eventHandler?(.retry(attempt))
-                    continue
-                default:
-                    return outcome
-                }
-            }
-            return ReadAttemptOutcome.failure(.unstable)
-        }
-
-        switch readOutcome {
-        case let .success(result):
-            return prepareSnapshot(from: result)
-        case let .failure(outcome):
-            return outcome
-        }
-    }
-}
-
-extension WorkspaceCoherentFileReader {
-    enum Event: Equatable {
-        case accessBegan
-        case preflight(Int)
-        case rootAnchored(Int)
-        case componentOpened(Int, String)
-        case parentAnchored(Int)
-        case opened(Int)
-        case readChunk(Int, Int)
-        case bytesRead(Int)
-        case postflight(Int)
-        case digestChunk(Int)
-        case retry(Int)
-        case cancelled
-        case accessEnded
     }
 
     private enum ReadAttemptOutcome {
@@ -171,140 +107,103 @@ extension WorkspaceCoherentFileReader {
         case failure(WorkspaceCoherentFileReadOutcome)
     }
 
+    public func readCoherentFile(at location: WorkspaceFileSystemLocation) async -> WorkspaceCoherentFileReadOutcome {
+        let attemptOutcome = WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) { () -> ReadAttemptOutcome in
+            eventHandler?(.accessBegan)
+            defer { eventHandler?(.accessEnded) }
+            for attempt in 0 ..< retryLimit {
+                if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
+                eventHandler?(.preflight(attempt))
+                if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
+                let result = readAttempt(at: location, attempt: attempt)
+                if case .failure(.unstable) = result, attempt + 1 < retryLimit {
+                    if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
+                    eventHandler?(.retry(attempt))
+                    continue
+                }
+                return result
+            }
+            return .failure(.unstable)
+        }
+        switch attemptOutcome {
+        case let .success(read): return prepareSnapshot(from: read)
+        case let .failure(outcome): return outcome
+        }
+    }
+
     private func readAttempt(
         at location: WorkspaceFileSystemLocation,
         attempt: Int
     ) -> ReadAttemptOutcome {
+        let hooks: WorkspaceAnchoredFileSystem.Hooks = eventHandler.map { handler in
+            .init(eventHandler: { event in
+                switch event {
+                case .rootAnchored: handler(.rootAnchored(attempt))
+                case let .componentOpened(comp): handler(.componentOpened(attempt, comp))
+                case .parentAnchored: handler(.parentAnchored(attempt))
+                case .fileOpened: handler(.opened(attempt))
+                case let .readChunk(chunk, _, _): handler(.readChunk(attempt, chunk))
+                case .bytesRead: handler(.bytesRead(attempt))
+                case .postflight: handler(.postflight(attempt))
+                default: break
+                }
+            })
+        } ?? .production
         do {
-            let result = try WorkspaceAnchoredFileSystem.read(
-                location,
-                maximumByteCount: nil,
-                hooks: .init(eventHandler: { event in
-                    switch event {
-                    case .rootAnchored:
-                        eventHandler?(.rootAnchored(attempt))
-                    case let .componentOpened(component):
-                        eventHandler?(.componentOpened(attempt, component))
-                    case .parentAnchored:
-                        eventHandler?(.parentAnchored(attempt))
-                    case .fileOpened:
-                        eventHandler?(.opened(attempt))
-                    case .separateStagingAnchored,
-                         .temporaryFileCreated,
-                         .temporaryFilePrepared,
-                         .willCommit,
-                         .didCommit,
-                         .displacedEntryCaptured,
-                         .willRollback,
-                         .didRollback,
-                         .namespaceValidated:
-                        break
-                    case let .readChunk(chunk, _, _):
-                        eventHandler?(.readChunk(attempt, chunk))
-                    case .bytesRead:
-                        eventHandler?(.bytesRead(attempt))
-                    case .postflight:
-                        eventHandler?(.postflight(attempt))
-                    }
-                })
-            )
-            return .success(result)
+            return try .success(WorkspaceAnchoredFileSystem.read(location, maximumByteCount: nil, hooks: hooks))
         } catch let error as WorkspaceAnchoredFileSystemError {
-            let failure: WorkspaceCoherentFileReadOutcome = switch error {
+            let outcome: WorkspaceCoherentFileReadOutcome = switch error {
             case .missing: .missing
             case .symbolicLink: .symbolicLink
             case .notRegularFile: .notRegularFile
-            case .unreadable: .unreadable
-            case .changedIdentity, .namespaceChanged:
-                .namespaceChanged
-            case .changedContent, .unstable:
-                .unstable
-            case .durabilityFailed, .cleanupFailed, .unsupportedVolume, .insufficientSpace,
-                 .readOnlyVolume, .writeNotPermitted:
-                .unreadable
-            case .cancelled:
-                {
-                    eventHandler?(.cancelled)
-                    return .cancelled
-                }()
+            case .changedIdentity, .namespaceChanged: .namespaceChanged
+            case .changedContent, .unstable: .unstable
+            case .cancelled: { eventHandler?(.cancelled); return .cancelled }()
+            default: .unreadable
             }
-            return .failure(failure)
+            return .failure(outcome)
         } catch {
             return .failure(.unreadable)
         }
     }
 
-    private func prepareSnapshot(
-        from result: WorkspaceAnchoredFileSystem.ReadResult
-    ) -> WorkspaceCoherentFileReadOutcome {
-        guard !Task.isCancelled else {
-            eventHandler?(.cancelled)
-            return .cancelled
-        }
-        guard let text = String(data: result.data, encoding: .utf8) else {
-            return .invalidUTF8
-        }
-        guard !Task.isCancelled else {
-            eventHandler?(.cancelled)
-            return .cancelled
-        }
+    private func prepareSnapshot(from result: WorkspaceAnchoredFileSystem.ReadResult) -> WorkspaceCoherentFileReadOutcome {
+        if Task.isCancelled { eventHandler?(.cancelled); return .cancelled }
+        guard let text = String(data: result.data, encoding: .utf8) else { return .invalidUTF8 }
+        if Task.isCancelled { eventHandler?(.cancelled); return .cancelled }
 
-        var hasher = SHA256()
-        let chunkByteCount = 64 * 1024
-        var offset = 0
-        var chunkIndex = 0
-        while offset < result.data.count {
-            guard !Task.isCancelled else {
-                eventHandler?(.cancelled)
-                return .cancelled
+        let digest: String
+        if let handler = eventHandler {
+            var hasher = SHA256()
+            let chunk = 64 * 1024
+            var offset = 0
+            var index = 0
+            while offset < result.data.count {
+                if Task.isCancelled { handler(.cancelled); return .cancelled }
+                let end = min(offset + chunk, result.data.count)
+                hasher.update(data: result.data[offset ..< end])
+                handler(.digestChunk(index))
+                offset = end
+                index += 1
             }
-            let upperBound = min(offset + chunkByteCount, result.data.count)
-            hasher.update(data: result.data[offset ..< upperBound])
-            eventHandler?(.digestChunk(chunkIndex))
-            offset = upperBound
-            chunkIndex += 1
+            if Task.isCancelled { handler(.cancelled); return .cancelled }
+            digest = SHA256Hex.hexString(from: hasher.finalize())
+        } else {
+            digest = SHA256Hex.digest(of: result.data)
+            if Task.isCancelled { return .cancelled }
         }
-        guard !Task.isCancelled else {
-            eventHandler?(.cancelled)
-            return .cancelled
-        }
-
-        let digest = hasher.finalize().map { byte in
-            String(format: "%02x", byte)
-        }.joined()
         return .loaded(WorkspaceCoherentFileSnapshot(
-            text: text,
-            exactBytes: result.data,
-            sha256Digest: digest,
-            metadata: result.metadata
+            text: text, exactBytes: result.data, sha256Digest: digest, metadata: result.metadata
         ))
     }
 
-    static func metadata(from fileStatus: stat) -> WorkspaceCoherentFileMetadata {
-        WorkspaceCoherentFileMetadata(
-            identity: WorkspaceFileSystemIdentity(
-                device: UInt64(UInt32(bitPattern: fileStatus.st_dev)),
-                inode: UInt64(fileStatus.st_ino)
-            ),
-            byteCount: Int64(fileStatus.st_size),
-            modificationSeconds: Int64(fileStatus.st_mtimespec.tv_sec),
-            modificationNanoseconds: Int64(fileStatus.st_mtimespec.tv_nsec),
-            changeSeconds: Int64(fileStatus.st_ctimespec.tv_sec),
-            changeNanoseconds: Int64(fileStatus.st_ctimespec.tv_nsec)
-        )
-    }
-
-    static func isRegularFile(_ fileStatus: stat) -> Bool {
-        (fileStatus.st_mode & S_IFMT) == S_IFREG
-    }
+    static func metadata(from fileStatus: stat) -> WorkspaceCoherentFileMetadata { DarwinFS.metadata(from: fileStatus) }
+    static func isRegularFile(_ fileStatus: stat) -> Bool { DarwinFS.isRegularFile(fileStatus) }
 }
 
 public enum WorkspaceNoFollowFileStatus: Sendable, Equatable {
     case regular(WorkspaceFileSystemIdentity)
-    case missing
-    case symbolicLink
-    case notRegularFile
-    case unreadable
+    case missing, symbolicLink, notRegularFile, unreadable
 }
 
 public enum WorkspaceNoFollowFileTargetState: Sendable, Equatable {
@@ -338,15 +237,11 @@ public enum WorkspaceNoFollowFileInspector {
     }
 
     public static func status(at url: URL) -> WorkspaceNoFollowFileStatus {
-        guard let location = try? WorkspaceFileSystemLocation(fileURL: url) else {
-            return .unreadable
-        }
+        guard let location = try? WorkspaceFileSystemLocation(fileURL: url) else { return .unreadable }
         return status(at: location)
     }
 
-    public static func status(
-        at location: WorkspaceFileSystemLocation
-    ) -> WorkspaceNoFollowFileStatus {
+    public static func status(at location: WorkspaceFileSystemLocation) -> WorkspaceNoFollowFileStatus {
         do {
             let metadata = try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
                 try WorkspaceAnchoredFileSystem.validate(location)
@@ -357,19 +252,7 @@ public enum WorkspaceNoFollowFileInspector {
             case .missing: .missing
             case .symbolicLink: .symbolicLink
             case .notRegularFile: .notRegularFile
-            case .unreadable,
-                 .changedIdentity,
-                 .changedContent,
-                 .namespaceChanged,
-                 .unstable,
-                 .durabilityFailed,
-                 .cleanupFailed,
-                 .cancelled,
-                 .unsupportedVolume,
-                 .insufficientSpace,
-                 .readOnlyVolume,
-                 .writeNotPermitted:
-                .unreadable
+            default: .unreadable
             }
         } catch {
             return .unreadable
