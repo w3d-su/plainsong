@@ -12,7 +12,9 @@ GHSA-238p-pmpm-9mq7 is 0.18.2. Three packages constrain KaTeX to the 0.16 line.
 Mermaid renders diagram labels, rehype-katex renders Markdown and MDX, and
 micromark-extension-math also depends on KaTeX. One exact override keeps both
 offline scripts and the stylesheet on the same version. The accompanying
-commander update requires Node 22.12 or later. CI uses the Node 22 line.
+commander update requires Node 22.12 or later. jsdom 29 accepts the 22 line from
+22.13 and skips 23, so preview-src declares `^22.13.0 || >=24.0.0`. CI uses the
+Node 22 line.
 
 ## Alternatives and checks
 
