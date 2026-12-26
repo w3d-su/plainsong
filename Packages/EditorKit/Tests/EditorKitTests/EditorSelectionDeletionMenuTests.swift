@@ -42,7 +42,11 @@ final class EditorSelectionDeletionMenuTests: XCTestCase {
                 let action = NSSelectorFromString(name)
                 let expected = NSMenuItem(title: "before", action: action, keyEquivalent: "")
                 let enabled = (view as STTextView).validateMenuItem(expected)
-                for validate in [menu.validateMenuItem, { interface.validateUserInterfaceItem($0) }] {
+                let validators: [(NSMenuItem) -> Bool] = [
+                    menu.validateMenuItem,
+                    { item in interface.validateUserInterfaceItem(item) },
+                ]
+                for validate in validators {
                     let item = NSMenuItem(title: "before", action: action, keyEquivalent: "")
                     XCTAssertEqual(validate(item), enabled, name)
                     XCTAssertEqual(item.title, expected.title, name)
