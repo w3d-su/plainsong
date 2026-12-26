@@ -94,7 +94,7 @@ final class EditorSourceEditActivationTests: XCTestCase {
         let coordinator = fixture.coordinator
         coordinator.beginSourceSynchronizationPending()
         fixture.model.revision += 1
-        fixture.model.onSourceSynchronized = { coordinator.revokeInstalledDocumentBinding() }
+        fixture.model.onSourceSynchronized = { coordinator.revokeInstalledDocumentBinding(in: fixture.textView) }
         defer { fixture.model.onSourceSynchronized = nil }
 
         XCTAssertFalse(coordinator.preflightTextMutation(in: fixture.textView))
