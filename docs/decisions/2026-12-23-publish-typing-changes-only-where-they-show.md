@@ -53,18 +53,21 @@ at the start of a Zhuyin phrase and with a search left behind are gone. The cost
 typing the second and third key after a save take 3 to 4 ms longer
 ([measurements](../perf/2026-12-24-window-update-scope.md)). They execute the same instructions,
 but no longer run right after the stall, when the CPU works faster, and now take as long as any
-other key. The old build slows them as much when its autosave is postponed. Zhuyin phrases do not
-show the cost. Highlight trimming was reverted for a similar effect
-([2026-12-14](../perf/2026-12-14-editor-ablation.md)).
+other key. The old build slows them as much when its autosave is postponed. Zhuyin phrases typed
+after a pause do not show the cost. In a phrase typed right after a commit the third key takes 2 to
+3 ms longer, on small samples, while the whole phrase is faster. Highlight trimming was reverted for
+a similar effect ([2026-12-14](../perf/2026-12-14-editor-ablation.md)).
 
 **The owner accepted that cost on 2026-12-24** to get rid of the first key's stall. This is an
 exception to `project-reference.md` §12, which rejects every pull request that regresses typing
 latency, whatever it adds. It covers the measured cost only: 3 to 4 ms on the second and third
-key after a save, in plain typing.
+key after a save, in plain typing. **On 2026-12-26 the owner also accepted** the 2 to 3 ms on the
+third key of a Zhuyin phrase typed right after a commit, which this note had first denied.
 
-Some typing still updates the whole window: every edit while Find holds a query, even after its
-bar is closed; the pause after a heading or an MDX component name changed; and, with a folder
-open, the folder read that follows every save. Each needs its own change.
+Some typing still updates the whole window: every edit while the Find bar is open, even with an
+empty query (behind a closed bar, #417 [stopped it](../editor-find-gates.md)); the pause after a
+heading or an MDX component name changed; and, with a folder open, the folder read that follows
+every save. Each needs its own change.
 
 Alternatives: moving `AppState` to the Observation framework, which tracks each property a
 view reads (deferred: every view, container hook and publisher test changes, for the same

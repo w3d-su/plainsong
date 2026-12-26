@@ -12,10 +12,15 @@
 - Procedure: 76 launches in the order main, PR, PR, main. Commands below.
 - Result: the first key after a save takes 19 ms instead of 41 to 45 ms, and the stalls at the
   start of a Zhuyin phrase and with a search left behind are gone. **In plain typing the second
-  and third key after a save take 3 to 4 ms longer.** Zhuyin phrases do not show this. The owner
-  accepted that cost on 2026-12-24 as an exception to [§12](../../project-reference.md), which
-  rejects a pull request that slows typing. Physical key-to-screen latency was not measured, so
-  **the release typing gate stays open**.
+  and third key after a save take 3 to 4 ms longer.** Zhuyin phrases typed after a pause do not
+  show this. **In a phrase typed right after a commit the third key takes 2 to 3 ms longer**, on
+  small samples, while the phrase as a whole is faster. The owner accepted the first cost on
+  2026-12-24 and the second on 2026-12-26, as exceptions to [§12](../../project-reference.md),
+  which rejects a pull request that slows typing. Physical key-to-screen latency was not measured,
+  so **the release typing gate stays open**.
+- Correction, 2026-12-26: this record first pooled the second and third key of all Zhuyin phrases
+  and said that Zhuyin does not show the cost. The samples are the same; `analyze.py` now reports
+  those keys apart.
 
 The [decision](../decisions/2026-12-23-publish-typing-changes-only-where-they-show.md) describes
 the change. An [earlier probe](2026-11-20-appstate-typing-redraw.md) counted no window update
@@ -99,10 +104,14 @@ least 16 ms and at least 33.3 ms.
 | Key | main | PR | Change | Pairs slower | main ≥16 / ≥33.3 | PR ≥16 / ≥33.3 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | First key of a phrase | 26.3 / 33.8 / 34.9 | 13.3 / 18.6 / 18.6 | −11.5 (−15.1 to −6.9) | 0 of 6 | 31 / 3 of 36 | 3 / 0 of 36 |
-| Second and third key of a phrase | 12.6 / 41.4 / 45.7 | 12.4 / 19.0 / 21.0 | +0.2 (−1.3 to +2.3) | 3 of 6 | 12 / 8 of 72 | 12 / 0 of 72 |
+| Second and third key, phrase after a pause | 13.1 / 18.3 / 18.6 | 12.3 / 16.2 / 18.0 | −0.8 (−1.6 to +1.8) | 1 of 6 | 2 / 0 of 36 | 2 / 0 of 36 |
+| Second key, phrase right after a commit | 23.5 / 45.7 / 45.7 | 16.8 / 21.0 / 21.0 | −8.7 (−21.2 to +6.2) | 3 of 6 | 9 / 8 of 18 | 10 / 0 of 18 |
+| Third key, phrase right after a commit | 9.4 / 17.5 / 17.5 | 12.1 / 15.6 / 15.6 | +2.4 (−0.1 to +3.9) | 5 of 6 | 1 / 0 of 18 | 0 / 0 of 18 |
 | Later composing keys | 12.6 / 16.5 / 29.7 | 12.5 / 16.8 / 27.0 | −0.3 (−0.8 to +0.9) | 2 of 6 | 38 / 0 of 624 | 45 / 0 of 624 |
 | Commit after an autosave | 39.2 / 43.2 / 43.2 | 19.0 / 22.9 / 22.9 | −19.6 (−23.0 to −9.7) | 0 of 6 | 18 / 14 of 18 | 16 / 0 of 18 |
 | Commit | 28.9 / 34.4 / 34.4 | 12.5 / 17.6 / 17.6 | −15.9 (−18.2 to −10.3) | 0 of 6 | 17 / 1 of 18 | 2 / 0 of 18 |
+| Whole phrase after a pause, added up | 325.4 / 359.0 / 359.0 | 288.2 / 324.9 / 324.9 | −17.7 (−68.6 to −11.6) | 0 of 6 | – | – |
+| Whole phrase right after a commit, added up | 321.7 / 358.9 / 358.9 | 274.9 / 334.4 / 334.4 | −38.6 (−51.6 to −3.7) | 0 of 6 | – | – |
 | All keys, change of the mean | 12.9 / 29.8 / 45.7 | 12.6 / 18.0 / 27.0 | −1.8 (−1.9 to −0.5) | 0 of 6 | 116 / 26 of 768 | 78 / 0 of 768 |
 
 ### Steady: 12 launches, load 7.4–25.4
@@ -138,8 +147,13 @@ are still warm. Neither was measured directly.
 These keys now take as long as any other key: 11.9, 12.1 and 12.9 ms in Folder, File and Large,
 against 12.2, 12.8 and 12.5 ms for the three keys after them and 12.0 ms in Steady.
 
-Zhuyin phrases do not show the cost. Their second and third key take 12.4 ms against 12.6 ms on
-main, and in the phrases right after a save 12.3 ms against 13.1 ms.
+Zhuyin phrases typed after a pause do not show the cost: their second and third key take 12.3 ms
+against 13.1 ms on main. In a phrase typed right after a commit the third key does: 12.1 ms against
+9.4 ms, for the same 50 M instructions at 2.59 instead of 3.00 M cycles per ms. That is only 18 keys
+per build. Four of the six pairs are 1.9 to 3.9 ms slower and two are equal within 0.1 ms, so the
+size of the cost is uncertain. The second key of such a phrase met a stall on main 8 times out of
+18; against main it was 3 to 6 ms slower in three pairs and about 21 ms faster in the other three.
+The whole phrase, its commit included, is faster in all six pairs.
 
 The control shows the same without any change to the code. With its autosave postponed, main has
 no stall, and its second and third key take 3.7 ms longer: 48.0 M instructions either way, at
@@ -154,8 +168,8 @@ other threads.
 - The keyboard, the input method's own process and the display are not in the numbers.
 - The window was invisible and never took the focus, so that the person at the Mac could go on
   working. The process had the scheduling role of a frontmost app.
-- No preview was open, no Find query was set and no heading was edited. The last two still update
-  the whole window in both builds, as the decision says.
+- No preview was open, no Find query was set and no heading was edited. The last two updated the
+  whole window in both builds. PR #417 has since stopped that for a query behind a closed Find bar.
 - One Mac, in use. Neighbouring launches are compared because the load changed over the run.
 
 ## Reproduce

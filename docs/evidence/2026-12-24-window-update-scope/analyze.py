@@ -45,8 +45,13 @@ def read(path):
 
 def group(workload, key):
     if key["kind"].startswith("mark"):
-        return "First key of a phrase" if key["position"] == 1 else "Second and third key of a phrase" if key["position"] <= 3 \
-            else "Later composing keys"
+        if key["position"] == 1:
+            return "First key of a phrase"
+        if key["position"] > 3:
+            return "Later composing keys"
+        if key["kind"] == "mark-afterpause":
+            return "Second and third key, phrase after a pause"
+        return f"{'Second' if key['position'] == 2 else 'Third'} key, phrase right after a commit"
     if key["kind"].startswith("commit"):
         return "Commit after an autosave" if key["saved"] else "Commit"
     if workload == "steady":
@@ -64,6 +69,19 @@ def bursts(keys):
         if key["position"] == 1:
             totals.append(0.0)
         totals[-1] += key["drawn"]
+    return totals
+
+
+def phrases(keys, kind):
+    """The drawing times of all keys of each phrase, its commit included, added up."""
+    totals, composing = [], None
+    for key in keys:
+        if key["position"] == 1 and key["kind"].startswith("mark"):
+            composing = key["kind"]
+            if composing == kind:
+                totals.append(0.0)
+        if composing == kind:
+            totals[-1] += key["drawn"]
     return totals
 
 
@@ -103,6 +121,9 @@ def main():
         names = list(dict.fromkeys(group(workload, k) for l in runs for k in l["keys"]))
         for name in names:
             print(f"| {name} | {compare(runs, lambda keys: [k['drawn'] for k in keys if group(workload, k) == name])} |")
+        if workload == "zhuyin":
+            for kind, name in (("mark-afterpause", "Whole phrase after a pause"), ("mark-next", "Whole phrase right after a commit")):
+                print(f"| {name}, added up | {compare(runs, lambda keys: phrases(keys, kind), slow=False)} |")
         if workload in BURSTS:
             print(f"| Every key but the first | {compare(runs, lambda keys: [k['drawn'] for k in keys if k['position'] > 1])} |")
             print(f"| Six keys of a burst, added up | {compare(runs, bursts, slow=False)} |")
