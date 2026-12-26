@@ -141,7 +141,7 @@ final class EditorLineBreakConversionTests: XCTestCase {
         XCTAssertTrue(fixture.coordinator.beginAsynchronousTextMutationLease(in: fixture.textView))
         XCTAssertEqual(Support.convert(.softToHard, in: fixture, presenter: presenter).last, .refused(.busy))
         fixture.coordinator.endAsynchronousTextMutationLease()
-        fixture.coordinator.revokeInstalledDocumentBinding()
+        fixture.coordinator.revokeInstalledDocumentBinding(in: fixture.textView)
         XCTAssertEqual(Support.convert(.softToHard, in: fixture, presenter: presenter).last, .refused(.noDocument))
         XCTAssertTrue(presenter.summaries.isEmpty)
         XCTAssertTrue(fixture.model.publications.isEmpty)

@@ -10,10 +10,17 @@ import MarkdownCore
 /// so a find generation started under older state can never publish navigation afterwards.
 @MainActor
 extension AppState {
-    func notifyEditorFindDocumentDidChange() {
+    /// `fromEditor`: the editor published this text, so it already shows it. Text from elsewhere
+    /// (Reload, the Inspector) reaches the editor on the next window update, and a key typed before
+    /// that is dropped, so that text always publishes the cancel.
+    func notifyEditorFindDocumentDidChange(fromEditor: Bool = false) {
         guard editorFindHost.ui.isBarVisible || editorFindHost.controller.query != nil else { return }
         ensureEditorFindSessionObserverInstalled()
-        cancelPublishedFindNavigationOnSharedChannel()
+        if fromEditor {
+            cancelPendingFindNavigationIfNeeded()
+        } else {
+            cancelPublishedFindNavigationOnSharedChannel()
+        }
         let session = shownSession
         let binding = EditorFindDocumentBinding(
             identity: activeEditorDocumentIdentity,
@@ -94,10 +101,9 @@ extension AppState {
     /// Gives up find's claim on the editor selection without losing the query.
     ///
     /// Re-runs the retained query as a counter-only (`.patternOnly`) generation: that cancels
-    /// in-flight work, drops any unpublished navigation and pending step intent, publishes a
-    /// cancel on the shared channel through `onSessionDidChange`, and still refreshes the
-    /// counter. The first later ⌘G activates the match at the new anchor instead of stepping
-    /// past it.
+    /// in-flight work, drops any unpublished navigation and pending step intent, cancels one still
+    /// on the shared channel through `onSessionDidChange`, and still refreshes the counter. The
+    /// first later ⌘G activates the match at the new anchor instead of stepping past it.
     func yieldEditorFindNavigation(caretAnchorUTF16 anchor: Int?) {
         guard let query = editorFindHost.controller.query, !query.pattern.isEmpty else {
             editorFindHost.controller.cancelInFlightWork()

@@ -23,10 +23,16 @@ extension AppState {
     func applyDocumentText(_ newText: String, to session: DocumentSession) {
         let previousVersion = session.version
         session.replaceText(newText, refreshStatistics: false)
+        // The editor takes text from elsewhere when the session publishes, and refuses a key until
+        // then. With unsaved edits, one that keeps the counts (a date's next day) publishes nothing else.
         scheduleDocumentTextSideEffects(
             for: session,
-            shouldRefreshWorkspaceSearch: session.version != previousVersion
+            shouldRefreshWorkspaceSearch: session.version != previousVersion,
+            onStatisticsReady: { $0.objectWillChange.send() }
         )
+        if session === shownSession {
+            notifyEditorFindDocumentDidChange()
+        }
     }
 
     func applyAuthorizedEditorText(_ newText: String, to session: DocumentSession) {
@@ -36,17 +42,21 @@ extension AppState {
             for: session,
             shouldRefreshWorkspaceSearch: session.version != previousVersion
         )
+        if session === shownSession {
+            notifyEditorFindDocumentDidChange(fromEditor: true)
+        }
     }
 
     private func scheduleDocumentTextSideEffects(
         for session: DocumentSession,
-        shouldRefreshWorkspaceSearch: Bool
+        shouldRefreshWorkspaceSearch: Bool,
+        onStatisticsReady: (@MainActor @Sendable (DocumentSession) -> Void)? = nil
     ) {
         if let url = sessionStateURL(for: session) {
             sessionPolicy.updateDirtyState(for: url, isDirty: session.isDirty)
         }
         scheduleWorkspaceMutationTextRecovery(for: session)
-        session.scheduleStatisticsRefreshAfterEdit()
+        session.scheduleStatisticsRefreshAfterEdit(onReady: onStatisticsReady)
         if session === shownSession {
             scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
             scheduleAutosave()
@@ -56,9 +66,6 @@ extension AppState {
         if shouldRefreshWorkspaceSearch {
             cancelPendingEditorNavigationIfNeeded(targeting: session)
             restartActiveWorkspaceSearchAfterRelevantEdit(in: session)
-        }
-        if session === shownSession {
-            notifyEditorFindDocumentDidChange()
         }
     }
 

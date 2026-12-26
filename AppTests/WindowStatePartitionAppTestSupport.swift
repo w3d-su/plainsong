@@ -11,7 +11,7 @@ enum WindowStatePartitionInventory {
         "currentDocument", "documentChangeCancellable", "layoutMode", "wysiwygFallbackMessage",
         "editorFocusRequestID", "editorNavigationCommand", "editorNavigationChannel", "editorFindHost",
         "workspaceRootURL", "workspaceTreeStore", "showAllFiles",
-        "workspaceSearchState", "workspaceSearchUI", "workspaceSearchFocusKeyEpoch",
+        "workspaceSearchStore", "workspaceSearchUI", "workspaceSearchFocusKeyEpoch",
         "workspaceSearchFocusKeyWindowCheck", "workspaceSidebarHiddenWindows", "workspaceSearchTask",
         "workspaceSearchEditRefresh", "workspaceSearchTaskToken", "workspaceSearchQueryGeneration",
         "workspaceSearchRefreshIntent", "workspaceSearchPostActivationHook",

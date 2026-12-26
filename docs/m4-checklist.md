@@ -29,10 +29,27 @@ file inside a folder workspace so file switching and preview rendering are also 
 
 ## Code Fence Helper
 
+On 2026-12-06 the Debug Mac app at `65d93ef` and the local #344 follow-up both passed
+PR steps 1, 6, 7 and 8 with keyboard events. Enter on a bare opener placed the caret
+inside a closed fence. Accepting `swift` and pressing Enter again did the same. The
+selected language and “Language” label were readable in both appearances. Enter on an
+existing opener added one newline, and a new opener above a labelled block closed
+independently. The follow-up also preserved a later unclosed block and a subsequent
+bare block. On this Mac, Control-Space is assigned to input-source switching. With
+system shortcuts temporarily suspended for that keystroke, both builds listed all 18
+language IDs.
+
+On `65d93ef`, Enter changed `c` to `css`. After choosing `tsx` with ↓ and Enter,
+typing `ts` and pressing Enter also inserted `tsx`. On the follow-up the same
+keyboard sequences preserved `c` and `ts`.
+
 - [ ] Type `` ``` `` at the start of a line and press Enter.
 - [ ] Confirm Plainsong inserts a blank inner line plus a closing `` ``` `` fence and places the caret inside.
 - [ ] In an existing fenced block, place the caret after the closing `` ``` `` and press Enter.
 - [ ] Confirm only a normal newline is inserted; no extra closing fence appears.
+- [ ] Type `` ```swift `` (dismiss the language list with Escape) and press Enter; confirm the fence closes with the caret inside.
+- [ ] Place the caret at the end of an existing block's `` ```swift `` opening line and press Enter. Repeat with an unclosed block later in the document. Each press inserts one newline.
+- [ ] Above an existing labelled code block, type `` ```js `` on a new line and press Enter; confirm the new fence closes and the block below keeps its own fences.
 
 ## Checkbox Toggle
 
@@ -68,13 +85,29 @@ file inside a folder workspace so file switching and preview rendering are also 
 - [ ] At the start of a new empty Markdown file, type `#`.
 - [ ] Confirm completion suggestions include headings, quote/list/task snippets, a table, a fenced code block, and a frontmatter block.
 - [ ] Type `#` on a non-top line and confirm the frontmatter block is not suggested.
-- [ ] Type `` ``` `` and confirm language suggestions include `swift`, `ts`, `python`, and `mermaid`.
+- [ ] Type `` ``` `` and confirm no completion list opens; press Control-Space and confirm language suggestions include `swift`, `ts`, `python`, and `mermaid`.
+- [ ] Type `` ```s `` and confirm the language list opens and narrows as more letters are typed (`` ```sw `` keeps `swift`).
+- [ ] Type ````` ````s ````` and confirm the same list opens. Type `` ```foo`bar `` at the start of a line and confirm no list opens after the fourth backtick.
+- [ ] With View > Appearance set to Light and then Dark, confirm the selected row of the list shows its language and "Language" in readable text.
+- [ ] After `` ```sw ``, press ↓ to select `swift`, then press Enter twice. Confirm `` ```swift ``, a blank line with the caret, and a closing `` ``` ``.
+- [ ] Type the full `` ```swift `` without selecting a completion. Confirm the list closes and one Enter closes the fence.
+- [ ] Accept `tsx`, then type `` ```ts `` on a new opener and press Enter. Confirm `ts` stays `ts`. Repeat with `c`, `md` and `tex`.
 - [ ] In a folder workspace, type `[post](` and confirm Markdown/MDX file paths and image paths are suggested.
+- [ ] With path suggestions visible, press Option-Return or Option-Tab. Confirm the list closes and the editor inserts one newline or tab without accepting a suggestion. Repeat immediately after typing another path character.
 - [ ] Type `[section](#` in a document with headings and confirm current-file heading anchors are suggested.
 - [ ] Type `![](` and confirm only image paths are suggested.
 - [ ] Type `:sm` and confirm emoji shortcode suggestions insert the Unicode emoji.
+- [ ] Type `:smile:` with suggestions visible and press Return. Confirm the literal shortcode stays intact and a single newline follows it. Repeat with `:sm:` typed before the list appears.
 - [ ] Inside an existing YAML frontmatter block, start a new key line and confirm built-in keys plus keys from sibling files are suggested.
+- [ ] With key suggestions open, type `title:` yourself. Confirm the list closes and pressing Return or Tab keeps the colon without inserting an emoji.
 - [ ] In an `.mdx` file with component imports, type `<` and confirm imported component names are suggested.
+- [ ] In an `.mdx` file with `import type{Card}from'ui'` and `import {Button}from'ui'`, type `<`. Confirm only `Button` appears.
+- [ ] Replace the type-only import with `import { * as Card } from 'ui'` and repeat. Confirm only `Button` appears.
+- [ ] Select `old` in `[post](old)`, press Control-Space, then type `p`. Confirm the text becomes `[post](p)` with no suggestions. Repeat with Escape while Find is closed.
+- [ ] With suggestions open for `:sm`, press Cmd-F and press Return in Find. Repeat with the sidebar search field. Confirm the focused field handles Return and the document stays unchanged.
+- [ ] Switch to another window while suggestions are pending or visible. Confirm the list closes and stays closed on returning to the editor.
+- [ ] With the list open in an unfinished link destination or an MDX opening tag, type the missing `)` or `>` and press Return immediately. Confirm exactly one newline follows the closer. Repeat with a paired closer already present.
+- [ ] Start Traditional Chinese Zhuyin input while the emoji list is visible. Confirm the list closes, Control-Space cannot open it while text is marked, and choosing a character commits it once.
 - [ ] Hold normal typing in a large document and confirm typing remains responsive while completion requests appear only for trigger contexts or Control-Space.
 
 ## Frontmatter Panel

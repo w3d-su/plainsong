@@ -33,8 +33,9 @@ final class AppState: ObservableObject {
     /// `AppState+SessionRegistryForwarding.swift`.
     let registry: AppDocumentRegistry
     /// Re-sends each observable container's `objectWillChange`, so a moved `@Published`
-    /// property still publishes `AppState.objectWillChange` once, before the change. The file
-    /// tree is the exception: a view that shows it observes `WorkspaceTreeStore`.
+    /// property still publishes `AppState.objectWillChange` once, before the change.
+    /// Views that show the file tree or search results observe `WorkspaceTreeStore`
+    /// or `WorkspaceSearchStore` directly.
     private var containerChangeCancellables: [AnyCancellable] = []
 
     /// Like the next three, this `private(set)` property forwards here. Writes go through the
