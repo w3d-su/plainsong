@@ -35,20 +35,39 @@ public enum SmartPaste {
     }
 
     public static func imageInsertion(relativePath: String) -> String {
-        "![](\(markdownDestination(relativePath)))"
+        "![](\(markdownDestination(percentEncodedImagePath(relativePath))))"
+    }
+
+    /// A file name is literal text, but readers percent-decode an image destination once
+    /// (`MarkdownImageSourcePath`). Encoding `%` along with line breaks keeps a name that
+    /// contains `%0A` apart from one that contains a line feed. An encoded backslash needs no
+    /// angle brackets, which the editor's image region refuses. A pasted URL is already
+    /// encoded and must not come through here.
+    private static func percentEncodedImagePath(_ path: String) -> String {
+        var result = ""
+        result.reserveCapacity(path.utf8.count)
+        // Scalars, not characters: CR LF and a delimiter with a combining mark are one character.
+        for scalar in path.unicodeScalars {
+            switch scalar {
+            case "%": result.append("%25")
+            case "\\": result.append("%5C")
+            case "\r": result.append("%0D")
+            case "\n": result.append("%0A")
+            default: result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
     }
 
     /// A pasted query or fragment is already valid in a bare Markdown destination.
     /// Quote delimiters that would end the link, and escape punctuation inside
     /// the angle brackets, including a final backslash before the closing bracket.
+    /// Neither caller passes a line break: a URL with one is refused, an image path encodes it.
     static func markdownDestination(_ destination: String) -> String {
-        let sanitized = destination
-            .replacingOccurrences(of: "\r", with: "%0D")
-            .replacingOccurrences(of: "\n", with: "%0A")
-        guard sanitized.rangeOfCharacter(from: destinationDelimiters) != nil else { return sanitized }
+        guard destination.rangeOfCharacter(from: destinationDelimiters) != nil else { return destination }
         var result = "<"
-        result.reserveCapacity(sanitized.utf8.count + 2)
-        for scalar in sanitized.unicodeScalars {
+        result.reserveCapacity(destination.utf8.count + 2)
+        for scalar in destination.unicodeScalars {
             if scalar == "\\" || scalar == "<" || scalar == ">" { result.append("\\") }
             result.unicodeScalars.append(scalar)
         }
