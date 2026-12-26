@@ -4,6 +4,7 @@ public enum SmartPaste {
     public static func isSingleURL(_ candidate: String) -> Bool {
         guard !candidate.isEmpty,
               candidate.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              !candidate.utf8.contains(where: { $0 < 0x20 || $0 == 0x7F }),
               let url = URL(string: candidate),
               let scheme = url.scheme,
               !scheme.isEmpty
@@ -37,15 +38,24 @@ public enum SmartPaste {
         "![](\(markdownDestination(relativePath)))"
     }
 
-    static func markdownDestination(_ relativePath: String) -> String {
-        guard relativePath.rangeOfCharacter(from: markdownDestinationDelimiterCharacters) != nil else {
-            return relativePath
+    /// A pasted query or fragment is already valid in a bare Markdown destination.
+    /// Quote delimiters that would end the link, and escape punctuation inside
+    /// the angle brackets, including a final backslash before the closing bracket.
+    static func markdownDestination(_ destination: String) -> String {
+        let sanitized = destination
+            .replacingOccurrences(of: "\r", with: "%0D")
+            .replacingOccurrences(of: "\n", with: "%0A")
+        guard sanitized.rangeOfCharacter(from: destinationDelimiters) != nil else { return sanitized }
+        var result = "<"
+        result.reserveCapacity(sanitized.utf8.count + 2)
+        for scalar in sanitized.unicodeScalars {
+            if scalar == "\\" || scalar == "<" || scalar == ">" { result.append("\\") }
+            result.unicodeScalars.append(scalar)
         }
-
-        let escapedPath = relativePath.replacingOccurrences(of: ">", with: "\\>")
-        return "<\(escapedPath)>"
+        result.append(">")
+        return result
     }
 
-    private static let markdownDestinationDelimiterCharacters = CharacterSet.whitespacesAndNewlines
-        .union(CharacterSet(charactersIn: "()<>#?"))
+    private static let destinationDelimiters = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn: "()<>\\"))
 }

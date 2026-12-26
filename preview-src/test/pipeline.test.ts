@@ -11,6 +11,18 @@ describe("markdown preview pipeline", () => {
     await expect(renderMarkdown(kitchenSink)).resolves.toMatchSnapshot();
   });
 
+  it.each([
+    ["<https://example.com/x)y?q=1>", "https://example.com/x)y?q=1"],
+    ["<https://example.com/a\\<b\\>c>", "https://example.com/a%3Cb%3Ec"],
+    ["<https://example.com/a\\\\>", "https://example.com/a%5C"],
+  ])("keeps the whole smart-paste destination %s in a single link", async (destination, expected) => {
+    const container = document.createElement("div");
+    container.innerHTML = await renderMarkdown("[讀🧪](" + destination + ") more");
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe(expected);
+    expect(container.textContent?.trim()).toBe("讀🧪 more");
+  });
+
   it("adds data-line attributes to block elements", async () => {
     const html = await renderMarkdown("# Title\n\nParagraph\n\n- [ ] Task\n");
 
