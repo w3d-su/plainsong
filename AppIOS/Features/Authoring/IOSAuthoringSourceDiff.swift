@@ -1,86 +1,64 @@
 import Foundation
 import MarkdownCore
+import WorkspaceKitIOS
 
-/// Minimal UTF-16 diff that stays on surrogate and grapheme boundaries.
-/// Scans UTF-8 byte slices directly to avoid per-character ObjC bridging.
 enum IOSAuthoringSourceDiff {
     static func edit(from old: String, to new: String, selection: NSRange) -> MarkdownEditResult? {
-        if ExactSourceText.matches(old, new) {
-            return nil
-        }
+        if ExactSourceText.matches(old, new) { return nil }
         var oldCopy = old
         var newCopy = new
         oldCopy.makeContiguousUTF8()
         newCopy.makeContiguousUTF8()
-
-        let oldUTF16Length = utf16Length(of: oldCopy)
-        guard let selectionEnd = checkedEnd(selection), selectionEnd <= oldUTF16Length else {
-            return nil
-        }
-        let newUTF16Length = utf16Length(of: newCopy)
-
-        let (rawPrefixBytes, rawSuffixBytes) = commonUTF8Affixes(oldCopy, newCopy)
-        var prefixIdxOld = oldCopy.utf8.index(oldCopy.utf8.startIndex, offsetBy: rawPrefixBytes)
-        var prefixIdxNew = newCopy.utf8.index(newCopy.utf8.startIndex, offsetBy: rawPrefixBytes)
-        snapPrefixBackward(&prefixIdxOld, in: oldCopy, &prefixIdxNew, in: newCopy)
-
-        let alignedPrefixBytes = oldCopy.utf8.distance(from: oldCopy.utf8.startIndex, to: prefixIdxOld)
-        let maxSuffixBytes = min(oldCopy.utf8.count - alignedPrefixBytes, newCopy.utf8.count - alignedPrefixBytes)
-        let clampedSuffixBytes = min(rawSuffixBytes, maxSuffixBytes)
-
-        var suffixIdxOld = oldCopy.utf8.index(oldCopy.utf8.endIndex, offsetBy: -clampedSuffixBytes)
-        var suffixIdxNew = newCopy.utf8.index(newCopy.utf8.endIndex, offsetBy: -clampedSuffixBytes)
-        snapSuffixForward(&suffixIdxOld, in: oldCopy, &suffixIdxNew, in: newCopy)
-
-        let prefixUTF16 = utf16Length(of: oldCopy, from: oldCopy.startIndex, to: prefixIdxOld)
-        let suffixUTF16 = utf16Length(of: oldCopy, from: suffixIdxOld, to: oldCopy.endIndex)
-        let oldMiddle = oldUTF16Length - prefixUTF16 - suffixUTF16
-        let newMiddle = newUTF16Length - prefixUTF16 - suffixUTF16
-        guard oldMiddle >= 0, newMiddle >= 0, oldMiddle > 0 || newMiddle > 0 else { return nil }
-
-        let replacementRange = NSRange(location: prefixUTF16, length: oldMiddle)
-        let replacement = String(newCopy[prefixIdxNew ..< suffixIdxNew])
+        let oldUTF16 = utf16Length(of: oldCopy)
+        guard let selectionEnd = checkedEnd(selection), selectionEnd <= oldUTF16 else { return nil }
+        let newUTF16 = utf16Length(of: newCopy)
+        let (rawPrefix, rawSuffix) = commonUTF8Affixes(oldCopy, newCopy)
+        var prefixOld = oldCopy.utf8.index(oldCopy.utf8.startIndex, offsetBy: rawPrefix)
+        var prefixNew = newCopy.utf8.index(newCopy.utf8.startIndex, offsetBy: rawPrefix)
+        snapPrefixBackward(&prefixOld, in: oldCopy, &prefixNew, in: newCopy)
+        let prefixBytes = oldCopy.utf8.distance(from: oldCopy.utf8.startIndex, to: prefixOld)
+        let clampedSuffix = min(rawSuffix, min(oldCopy.utf8.count - prefixBytes, newCopy.utf8.count - prefixBytes))
+        var suffixOld = oldCopy.utf8.index(oldCopy.utf8.endIndex, offsetBy: -clampedSuffix)
+        var suffixNew = newCopy.utf8.index(newCopy.utf8.endIndex, offsetBy: -clampedSuffix)
+        snapSuffixForward(&suffixOld, in: oldCopy, &suffixNew, in: newCopy)
+        let prefixUTF16 = utf16Length(of: oldCopy, from: oldCopy.startIndex, to: prefixOld)
+        let suffixUTF16 = utf16Length(of: oldCopy, from: suffixOld, to: oldCopy.endIndex)
+        let oldMid = oldUTF16 - prefixUTF16 - suffixUTF16
+        let newMid = newUTF16 - prefixUTF16 - suffixUTF16
+        guard oldMid >= 0, newMid >= 0, oldMid > 0 || newMid > 0 else { return nil }
+        let range = NSRange(location: prefixUTF16, length: oldMid)
         guard let mapped = mapSelection(
-            selection,
-            replacement: replacementRange,
-            newMiddleLength: newMiddle,
-            newLength: newUTF16Length
-        ) else {
-            return nil
-        }
+            selection, replacement: range, newMiddleLength: newMid, newLength: newUTF16
+        ) else { return nil }
         return MarkdownEditResult(
-            replacementRange: replacementRange,
-            replacementString: replacement,
-            newSelection: mapped
+            replacementRange: range, replacementString: String(newCopy[prefixNew ..< suffixNew]), newSelection: mapped
         )
     }
 
     static func mapSelection(
-        _ selection: NSRange,
-        replacement: NSRange,
-        newMiddleLength: Int,
-        newLength: Int
+        _ selection: NSRange, replacement: NSRange, newMiddleLength: Int, newLength: Int
     ) -> NSRange? {
-        guard let selectionEnd = checkedEnd(selection), let replacementEnd = checkedEnd(replacement) else {
-            return nil
+        guard let selEnd = checkedEnd(selection), let repEnd = checkedEnd(replacement) else { return nil }
+        if selEnd <= replacement.location, selection.location < replacement.location {
+            return checkedEnd(selection).map { $0 <= newLength } == true ? selection : nil
         }
-        if selectionEnd <= replacement.location, selection.location < replacement.location {
-            return fitted(selection, length: newLength)
-        }
-        if selection.location >= replacementEnd {
-            let delta = newMiddleLength - replacement.length
-            let (location, overflow) = selection.location.addingReportingOverflow(delta)
-            guard !overflow, location >= 0 else { return nil }
-            return fitted(NSRange(location: location, length: selection.length), length: newLength)
+        if selection.location >= repEnd {
+            let (loc, overflow) = selection.location.addingReportingOverflow(newMiddleLength - replacement.length)
+            guard !overflow, loc >= 0 else { return nil }
+            let moved = NSRange(location: loc, length: selection.length)
+            return checkedEnd(moved).map { $0 <= newLength } == true ? moved : nil
         }
         let (end, overflow) = replacement.location.addingReportingOverflow(newMiddleLength)
-        guard !overflow else { return nil }
-        return fitted(NSRange(location: end, length: 0), length: newLength)
+        guard !overflow, end <= newLength else { return nil }
+        return NSRange(location: end, length: 0)
     }
 
-    private static func fitted(_ range: NSRange, length: Int) -> NSRange? {
-        guard let end = checkedEnd(range), end <= length else { return nil }
-        return range
+    static func floor(_ offset: Int, in text: String) -> Int {
+        let units = text.utf16
+        guard offset > 0 else { return 0 }
+        guard let idx = units.index(units.startIndex, offsetBy: offset, limitedBy: units.endIndex), idx < units.endIndex
+        else { return units.count }
+        return units.distance(from: units.startIndex, to: text.index(before: text.index(after: idx)))
     }
 
     private static func checkedEnd(_ range: NSRange) -> Int? {
@@ -90,11 +68,11 @@ enum IOSAuthoringSourceDiff {
     }
 
     private static func commonUTF8Affixes(_ lhs: String, _ rhs: String) -> (prefix: Int, suffix: Int) {
-        let result: (Int, Int)?? = lhs.utf8.withContiguousStorageIfAvailable { left in
+        let res: (Int, Int)?? = lhs.utf8.withContiguousStorageIfAvailable { left in
             rhs.utf8.withContiguousStorageIfAvailable { right in
-                let minCount = min(left.count, right.count)
+                let limit = min(left.count, right.count)
                 var prefix = 0
-                while prefix < minCount, left[prefix] == right[prefix] {
+                while prefix < limit, left[prefix] == right[prefix] {
                     prefix += 1
                 }
                 let maxSuffix = min(left.count - prefix, right.count - prefix)
@@ -105,104 +83,64 @@ enum IOSAuthoringSourceDiff {
                 return (prefix, suffix)
             }
         }
-        return (result ?? nil) ?? (0, 0)
+        return (res ?? nil) ?? (0, 0)
     }
 
-    private static func isCharacterBoundary(_ index: String.Index, in text: String) -> Bool {
-        if index == text.startIndex || index == text.endIndex {
-            return true
-        }
-        return text.index(before: text.index(after: index)) == index
-    }
-
-    private static func floorCharacterIndex(_ index: String.Index, in text: String) -> String.Index {
-        guard index > text.startIndex else { return text.startIndex }
-        guard index < text.endIndex else { return text.endIndex }
-        return text.index(before: text.index(after: index))
+    private static func isCharBoundary(_ index: String.Index, in text: String) -> Bool {
+        index == text.startIndex || index == text.endIndex || text.index(before: text.index(after: index)) == index
     }
 
     private static func snapPrefixBackward(
-        _ lhsIndex: inout String.Index,
-        in lhs: String,
-        _ rhsIndex: inout String.Index,
-        in rhs: String
+        _ lhsIdx: inout String.Index, in lhs: String, _ rhsIdx: inout String.Index, in rhs: String
     ) {
-        while lhsIndex > lhs.startIndex {
-            if isCharacterBoundary(lhsIndex, in: lhs), isCharacterBoundary(rhsIndex, in: rhs) {
-                return
-            }
-            let steppedLhs = floorCharacterIndex(lhsIndex, in: lhs)
-            let steppedRhs = floorCharacterIndex(rhsIndex, in: rhs)
-            let targetBytes = min(
-                lhs.utf8.distance(from: lhs.startIndex, to: steppedLhs),
-                rhs.utf8.distance(from: rhs.startIndex, to: steppedRhs)
-            )
-            let currentBytes = lhs.utf8.distance(from: lhs.startIndex, to: lhsIndex)
-            let nextBytes = targetBytes < currentBytes ? targetBytes : max(0, currentBytes - 1)
-            lhsIndex = lhs.utf8.index(lhs.startIndex, offsetBy: nextBytes)
-            rhsIndex = rhs.utf8.index(rhs.startIndex, offsetBy: nextBytes)
+        while lhsIdx > lhs.startIndex {
+            if isCharBoundary(lhsIdx, in: lhs), isCharBoundary(rhsIdx, in: rhs) { return }
+            let lhsFloor = lhsIdx < lhs.endIndex ? lhs.index(before: lhs.index(after: lhsIdx)) : lhs.endIndex
+            let rhsFloor = rhsIdx < rhs.endIndex ? rhs.index(before: rhs.index(after: rhsIdx)) : rhs.endIndex
+            let lhsDist = lhs.utf8.distance(from: lhs.startIndex, to: lhsFloor)
+            let rhsDist = rhs.utf8.distance(from: rhs.startIndex, to: rhsFloor)
+            let target = min(lhsDist, rhsDist)
+            let current = lhs.utf8.distance(from: lhs.startIndex, to: lhsIdx)
+            let next = target < current ? target : max(0, current - 1)
+            lhsIdx = lhs.utf8.index(lhs.startIndex, offsetBy: next)
+            rhsIdx = rhs.utf8.index(rhs.startIndex, offsetBy: next)
         }
     }
 
     private static func snapSuffixForward(
-        _ lhsIndex: inout String.Index,
-        in lhs: String,
-        _ rhsIndex: inout String.Index,
-        in rhs: String
+        _ lhsIdx: inout String.Index, in lhs: String, _ rhsIdx: inout String.Index, in rhs: String
     ) {
-        while lhsIndex < lhs.endIndex, rhsIndex < rhs.endIndex {
-            if isCharacterBoundary(lhsIndex, in: lhs), isCharacterBoundary(rhsIndex, in: rhs) {
-                return
-            }
-            let nextLhs = lhsIndex < lhs.endIndex ? lhs.index(after: lhsIndex) : lhs.endIndex
-            let nextRhs = rhsIndex < rhs.endIndex ? rhs.index(after: rhsIndex) : rhs.endIndex
+        while lhsIdx < lhs.endIndex, rhsIdx < rhs.endIndex {
+            if isCharBoundary(lhsIdx, in: lhs), isCharBoundary(rhsIdx, in: rhs) { return }
             let remaining = min(
-                lhs.utf8.distance(from: nextLhs, to: lhs.endIndex),
-                rhs.utf8.distance(from: nextRhs, to: rhs.endIndex)
+                lhs.utf8.distance(from: lhs.index(after: lhsIdx), to: lhs.endIndex),
+                rhs.utf8.distance(from: rhs.index(after: rhsIdx), to: rhs.endIndex)
             )
-            let currentRemaining = lhs.utf8.distance(from: lhsIndex, to: lhs.endIndex)
-            let targetRemaining = remaining < currentRemaining ? remaining : max(0, currentRemaining - 1)
-            lhsIndex = lhs.utf8.index(lhs.endIndex, offsetBy: -targetRemaining)
-            rhsIndex = rhs.utf8.index(rhs.endIndex, offsetBy: -targetRemaining)
+            let current = lhs.utf8.distance(from: lhsIdx, to: lhs.endIndex)
+            let target = remaining < current ? remaining : max(0, current - 1)
+            lhsIdx = lhs.utf8.index(lhs.endIndex, offsetBy: -target)
+            rhsIdx = rhs.utf8.index(rhs.endIndex, offsetBy: -target)
         }
     }
 
-    private static func utf16Length(of text: String) -> Int {
-        text.utf8.withContiguousStorageIfAvailable { countUTF16($0) } ?? text.utf16.count
-    }
-
-    private static func utf16Length(of text: String, from start: String.Index, to end: String.Index) -> Int {
-        guard start < end else { return 0 }
-        let startOffset = text.utf8.distance(from: text.startIndex, to: start)
-        let endOffset = text.utf8.distance(from: text.startIndex, to: end)
-        return text.utf8.withContiguousStorageIfAvailable { buffer in
-            countUTF16(UnsafeBufferPointer(rebasing: buffer[startOffset ..< endOffset]))
-        } ?? text.utf16.distance(from: start, to: end)
-    }
-
-    @inline(__always)
-    private static func countUTF16(_ bytes: UnsafeBufferPointer<UInt8>) -> Int {
-        var total = 0
-        for byte in bytes {
-            if byte < 0x80 {
-                total += 1
-            } else if byte >= 0xF0 {
-                total += 2
-            } else if byte >= 0xC0 {
-                total += 1
+    private static func utf16Length(
+        of text: String, from start: String.Index? = nil, to end: String.Index? = nil
+    ) -> Int {
+        let lower = start ?? text.startIndex
+        let upper = end ?? text.endIndex
+        guard lower < upper else { return 0 }
+        let startOff = text.utf8.distance(from: text.startIndex, to: lower)
+        let endOff = text.utf8.distance(from: text.startIndex, to: upper)
+        return text.utf8.withContiguousStorageIfAvailable { buf in
+            var total = 0
+            for byte in buf[startOff ..< endOff] {
+                if byte < 0x80 || (byte >= 0xC0 && byte < 0xF0) {
+                    total += 1
+                } else if byte >= 0xF0 {
+                    total += 2
+                }
             }
-        }
-        return total
-    }
-
-    /// The start of the grapheme that contains UTF-16 `offset`.
-    static func floor(_ offset: Int, in text: String) -> Int {
-        let units = text.utf16
-        guard offset > 0 else { return 0 }
-        guard let index = units.index(units.startIndex, offsetBy: offset, limitedBy: units.endIndex),
-              index < units.endIndex
-        else { return units.count }
-        let start = text.index(before: text.index(after: index))
-        return units.distance(from: units.startIndex, to: start)
+            return total
+        } ?? text.utf16.distance(from: lower, to: upper)
     }
 }

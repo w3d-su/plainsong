@@ -7,12 +7,17 @@ import UniformTypeIdentifiers
 import WebKit
 
 enum IOSDocumentExportKind: String, Identifiable {
-    case html
-    case pdf
-    case print
-
+    case html, pdf, print
     var id: String {
         rawValue
+    }
+
+    var pathExtension: String {
+        self == .html ? "html" : "pdf"
+    }
+
+    var contentType: UTType {
+        self == .html ? .html : .pdf
     }
 
     var title: String {
@@ -20,20 +25,6 @@ enum IOSDocumentExportKind: String, Identifiable {
         case .html: "Export as HTML"
         case .pdf: "Export as PDF"
         case .print: "Print"
-        }
-    }
-
-    var pathExtension: String {
-        switch self {
-        case .html: "html"
-        case .pdf, .print: "pdf"
-        }
-    }
-
-    var contentType: UTType {
-        switch self {
-        case .html: .html
-        case .pdf, .print: .pdf
         }
     }
 }
@@ -44,7 +35,6 @@ struct IOSExportedFileDocument: FileDocument {
     }
 
     let data: Data
-
     init(data: Data) {
         self.data = data
     }
@@ -58,33 +48,16 @@ struct IOSExportedFileDocument: FileDocument {
     }
 }
 
-/// The preview theme frozen into one export (Mac `ExportHTMLTheme`): Print is always
-/// light, because paper is white and backgrounds are not printed. HTML and PDF resolve
-/// `system` to the appearance at invocation, so the file never changes theme later.
 enum IOSExportTheme {
     static func resolve(kind: IOSDocumentExportKind, preference: String, systemIsDark: Bool) -> String {
-        if kind == .print {
-            return "light"
-        }
-        switch preference {
-        case "light", "dark":
-            return preference
-        default:
-            return systemIsDark ? "dark" : "light"
-        }
+        if kind == .print { return "light" }
+        return preference == "light" || preference == "dark" ? preference : (systemIsDark ? "dark" : "light")
     }
 }
 
-/// The paper aspect a printed PDF is planned for (Mac: `exportPrintPageAspect`). iOS asks
-/// for paper only once the print panel is up, so the plan uses the locale's default sheet:
-/// US Letter where the locale measures in US units, A4 otherwise. The printable area is a
-/// fixed half-inch margin. `UIPrintPaper.bestPaper` is not given an empty paper list; that
-/// result is undocumented. Choosing another sheet in the panel scales this PDF. It does
-/// not plan the pages again.
 enum IOSPrintPage {
     static let letter = CGSize(width: 612, height: 792)
     static let a4 = CGSize(width: 595.2, height: 841.8)
-    /// Half an inch, in PDF points.
     static let margin: CGFloat = 36
 
     static func defaultPaperSize(locale: Locale = .current) -> CGSize {
@@ -93,12 +66,7 @@ enum IOSPrintPage {
 
     static func defaultImageableRect(locale: Locale = .current) -> CGRect {
         let size = defaultPaperSize(locale: locale)
-        return CGRect(
-            x: margin,
-            y: margin,
-            width: size.width - (margin * 2),
-            height: size.height - (margin * 2)
-        )
+        return CGRect(x: margin, y: margin, width: size.width - margin * 2, height: size.height - margin * 2)
     }
 
     static func imageableAspect(printableRect: CGRect) -> CGFloat? {
@@ -112,10 +80,6 @@ enum IOSPrintPage {
     }
 }
 
-/// One user export. HTML and PDF share the Mac offscreen preview: a dedicated export
-/// controller whose content rule blocks every HTTP(S) load, a non-persistent data store,
-/// remote images forced off, then the existing render barrier. Local images load through
-/// the scene's grant reader. PDF continues into the same page planner and WebKit capture.
 @MainActor
 final class IOSDocumentExportController: ObservableObject {
     @Published var isPresented = false
@@ -130,16 +94,21 @@ final class IOSDocumentExportController: ObservableObject {
     private(set) var completionNote: String?
     var onNote: ((String) -> Void)?
     var onFailure: ((String) -> Void)?
-    /// Test seam: replaces the system print panel.
     var presentPrintOverride: ((Data, String, String) -> Void)?
-    /// Test seam: observes the paper aspect a printed PDF was planned for.
     var onPrintAspect: ((CGFloat) -> Void)?
-    /// Test seam: suspends a run before it builds the preview.
     var onPrepareForTesting: (@MainActor () async -> Void)?
     private var runID: UInt64 = 0
 
-    /// Stops a running export and lets another begin immediately. The stopped run's
-    /// cleanup cannot clear the newer one.
+    fileprivate struct ExportJob {
+        let runID: UInt64
+        let kind: IOSDocumentExportKind
+        let source: DocumentTextChange
+        let assetAccess: PreviewAssetAccessContext?
+        let theme: String
+        let assetReader: (any PreviewAssetReading)?
+        let isCurrent: @MainActor () -> Bool
+    }
+
     func cancel() {
         task?.cancel()
         task = nil
@@ -161,21 +130,14 @@ final class IOSDocumentExportController: ObservableObject {
     ) {
         guard !isRunning else { return }
         runID &+= 1
-        let id = runID
+        let job = ExportJob(
+            runID: runID, kind: kind, source: source, assetAccess: assetAccess,
+            theme: theme, assetReader: assetReader, isCurrent: isCurrent
+        )
         isRunning = true
         status = kind == .html ? "Preparing HTML…" : "Preparing PDF…"
         task?.cancel()
-        task = Task { [weak self] in
-            await self?.run(
-                id,
-                kind,
-                source: source,
-                assetAccess: assetAccess,
-                theme: theme,
-                assetReader: assetReader,
-                isCurrent: isCurrent
-            )
-        }
+        task = Task { [weak self] in await self?.run(job) }
     }
 
     func finishPresentation(_ result: Result<URL, Error>) {
@@ -185,158 +147,155 @@ final class IOSDocumentExportController: ObservableObject {
         }
         switch result {
         case .success:
-            if let completionNote, !completionNote.isEmpty {
-                onNote?(completionNote)
-            }
+            if let completionNote, !completionNote.isEmpty { onNote?(completionNote) }
         case let .failure(error):
-            if (error as? CocoaError)?.code == .userCancelled {
-                return
-            }
+            if (error as? CocoaError)?.code == .userCancelled { return }
             onFailure?(error.localizedDescription)
         }
     }
 
-    // swiftlint:disable:next function_body_length cyclomatic_complexity
-    private func run(
-        _ runID: UInt64,
-        _ kind: IOSDocumentExportKind,
-        source: DocumentTextChange,
-        assetAccess: PreviewAssetAccessContext?,
-        theme: String,
-        assetReader: (any PreviewAssetReading)?,
-        isCurrent: @MainActor () -> Bool
-    ) async {
+    private func run(_ job: ExportJob) async {
         var keepRunningForPrint = false
         defer {
-            if self.runID == runID, !keepRunningForPrint {
+            if runID == job.runID, !keepRunningForPrint {
                 isRunning = false
                 status = nil
             }
         }
-        func stopped() -> Bool {
-            self.runID != runID || Task.isCancelled || !isCurrent()
-        }
+        let stopped: () -> Bool = { self.runID != job.runID || Task.isCancelled || !job.isCurrent() }
         if let onPrepareForTesting {
             await onPrepareForTesting()
             if stopped() { return }
         }
-        let preview: PreviewController
-        do {
-            preview = try await PreviewController.makeHTMLExportController()
-        } catch {
-            if !stopped() {
-                onFailure?("The export could not be prepared. Try again.")
-            }
-            return
-        }
+        guard let preview = await preparePreview(job: job, stopped: stopped) else { return }
         let host = IOSExportPreviewHost(webView: preview.webView, windowScene: windowScene)
         defer {
             preview.invalidate()
             host.remove()
         }
-        if let assetReader {
-            preview.installAssetReader(assetReader)
+        guard case let .completed(renderID) = await preview.renderForExport(job.source, assetAccess: job.assetAccess)
+        else {
+            if !stopped() { onFailure?(Self.explain("render-failed")) }
+            return
         }
-        // D1: export never follows the live preview's remote-image preference.
+        if stopped() { return }
+        let output = job.kind == .html
+            ? await buildHTMLPayload(renderID: renderID, preview: preview, stopped: stopped)
+            : await buildPDFPayload(kind: job.kind, preview: preview, stopped: stopped)
+        guard let output else { return }
+        let name = await Self.resolveFileName(source: job.source, pathExtension: job.kind.pathExtension)
+        if stopped() { return }
+        keepRunningForPrint = deliver(output, name: name, job: job)
+    }
+}
+
+private extension IOSDocumentExportController {
+    func preparePreview(job: ExportJob, stopped: () -> Bool) async -> PreviewController? {
+        let preview: PreviewController
+        do {
+            preview = try await PreviewController.makeHTMLExportController()
+        } catch {
+            if !stopped() { onFailure?("The export could not be prepared. Try again.") }
+            return nil
+        }
+        if let reader = job.assetReader { preview.installAssetReader(reader) }
         preview.setAllowsRemoteImages(false)
-        preview.setTheme(theme)
-        if stopped() { return }
-
-        let rendered = await preview.renderForExport(source, assetAccess: assetAccess)
-        if stopped() { return }
-        let renderID: Int
-        switch rendered {
-        case let .completed(completed):
-            renderID = completed
-        case let .failed(reason, _):
-            onFailure?(Self.explain(reason))
-            return
-        }
-
-        let bytes: Data
-        var notes: [String] = []
-        switch kind {
-        case .html:
-            let html = await preview.exportHTML(matchingRenderID: renderID)
-            if stopped() { return }
-            guard case let .ready(markup, _, _) = html else {
-                if case let .failed(reason, _, _) = html {
-                    onFailure?(Self.explain(reason))
-                }
-                return
-            }
-            if html.omittedImageCount > 0 {
-                let count = html.omittedImageCount
-                notes.append(count == 1
-                    ? "1 image was replaced with a placeholder."
-                    : "\(count) images were replaced with placeholders.")
-            }
-            bytes = Data(markup.utf8)
-        case .pdf, .print:
-            if kind == .print, presentPrintOverride == nil, !UIPrintInteractionController.isPrintingAvailable {
-                onFailure?("Printing is not available on this device.")
-                return
-            }
-            status = kind == .print ? "Preparing to print…" : "Creating PDF…"
-            let omittedCount = await Self.countFailedImages(in: preview.webView)
-            if stopped() { return }
-            if omittedCount > 0 {
-                notes.append(omittedCount == 1
-                    ? "1 image could not be loaded."
-                    : "\(omittedCount) images could not be loaded.")
-            }
-            let aspect: CGFloat? = kind == .print ? IOSPrintPage.defaultImageableAspect() : nil
-            if let aspect { onPrintAspect?(aspect) }
-            do {
-                let document = try await preview.captureExportPDF(pageAspect: aspect)
-                if stopped() { return }
-                guard !document.data.isEmpty else {
-                    onFailure?("The PDF was empty.")
-                    return
-                }
-                bytes = document.data
-                if !document.shrunkPages.isEmpty {
-                    notes.append("Some wide pages were scaled down to fit the PDF page limit.")
-                }
-            } catch let error as ExportPDFCaptureError {
-                if !stopped() { onFailure?(Self.explain(error)) }
-                return
-            } catch is CancellationError {
-                return
-            } catch {
-                if !stopped() { onFailure?("The PDF could not be created. Try again.") }
-                return
-            }
-        }
-
-        // Frontmatter parsing stays off the main actor, as on the Mac.
-        let text = source.text
-        let fileURL = source.fileURL
-        let pathExtension = kind.pathExtension
-        let name = await Task.detached(priority: .userInitiated) {
-            ExportFileName.make(for: fileURL, source: text, pathExtension: pathExtension)
-        }.value
-        if stopped() { return }
-        filename = name
-        contentType = kind.contentType
-        let note = notes.joined(separator: " ")
-        if kind == .print {
-            let jobName = (name as NSString).deletingPathExtension
-            let visibleJob = jobName.isEmpty ? name : jobName
-            if let presentPrintOverride {
-                presentPrintOverride(bytes, visibleJob, note)
-            } else {
-                keepRunningForPrint = true
-                presentPrint(bytes, jobName: visibleJob, note: note, runID: runID)
-            }
-            return
-        }
-        file = IOSExportedFileDocument(data: bytes)
-        completionNote = note
-        isPresented = true
+        preview.setTheme(job.theme)
+        return stopped() ? nil : preview
     }
 
-    private static func countFailedImages(in webView: WKWebView) async -> Int {
+    func deliver(_ output: (bytes: Data, note: String), name: String, job: ExportJob) -> Bool {
+        filename = name
+        contentType = job.kind.contentType
+        if job.kind == .print {
+            let base = (name as NSString).deletingPathExtension
+            let jobName = base.isEmpty ? name : base
+            if let presentPrintOverride {
+                presentPrintOverride(output.bytes, jobName, output.note)
+                return false
+            }
+            presentPrint(output.bytes, jobName: jobName, note: output.note, runID: job.runID)
+            return true
+        }
+        file = IOSExportedFileDocument(data: output.bytes)
+        completionNote = output.note
+        isPresented = true
+        return false
+    }
+
+    func buildHTMLPayload(
+        renderID: Int, preview: PreviewController, stopped: () -> Bool
+    ) async -> (bytes: Data, note: String)? {
+        let html = await preview.exportHTML(matchingRenderID: renderID)
+        if stopped() { return nil }
+        guard case let .ready(markup, _, _) = html else {
+            if case let .failed(reason, _, _) = html { onFailure?(Self.explain(reason)) }
+            return nil
+        }
+        let omitted = html.omittedImageCount
+        let note = if omitted == 0 {
+            ""
+        } else if omitted == 1 {
+            "1 image was replaced with a placeholder."
+        } else {
+            "\(omitted) images were replaced with placeholders."
+        }
+        return (Data(markup.utf8), note)
+    }
+
+    func buildPDFPayload(
+        kind: IOSDocumentExportKind, preview: PreviewController, stopped: () -> Bool
+    ) async -> (bytes: Data, note: String)? {
+        if kind == .print, presentPrintOverride == nil, !UIPrintInteractionController.isPrintingAvailable {
+            onFailure?("Printing is not available on this device.")
+            return nil
+        }
+        status = kind == .print ? "Preparing to print…" : "Creating PDF…"
+        let failedCount = await Self.countFailedImages(in: preview.webView)
+        if stopped() { return nil }
+        var notes: [String] = []
+        if failedCount > 0 {
+            notes.append(
+                failedCount == 1 ? "1 image could not be loaded." : "\(failedCount) images could not be loaded."
+            )
+        }
+        let aspect: CGFloat? = kind == .print ? IOSPrintPage.defaultImageableAspect() : nil
+        if let aspect { onPrintAspect?(aspect) }
+        return await capturePDF(preview: preview, aspect: aspect, notes: notes, stopped: stopped)
+    }
+
+    func capturePDF(
+        preview: PreviewController, aspect: CGFloat?, notes: [String], stopped: () -> Bool
+    ) async -> (bytes: Data, note: String)? {
+        var allNotes = notes
+        do {
+            let document = try await preview.captureExportPDF(pageAspect: aspect)
+            if stopped() { return nil }
+            guard !document.data.isEmpty else {
+                onFailure?("The PDF was empty.")
+                return nil
+            }
+            if !document.shrunkPages.isEmpty {
+                allNotes.append("Some wide pages were scaled down to fit the PDF page limit.")
+            }
+            return (document.data, allNotes.joined(separator: " "))
+        } catch let error as ExportPDFCaptureError {
+            if !stopped() { onFailure?(Self.explain(error)) }
+        } catch is CancellationError {} catch {
+            if !stopped() { onFailure?("The PDF could not be created. Try again.") }
+        }
+        return nil
+    }
+
+    static func resolveFileName(source: DocumentTextChange, pathExtension: String) async -> String {
+        let text = source.text
+        let fileURL = source.fileURL
+        return await Task.detached(priority: .userInitiated) {
+            ExportFileName.make(for: fileURL, source: text, pathExtension: pathExtension)
+        }.value
+    }
+
+    static func countFailedImages(in webView: WKWebView) async -> Int {
         let script = """
         return Promise.all(
             Array.from(document.querySelectorAll('#preview-root img')).map((img) => {
@@ -348,15 +307,12 @@ final class IOSDocumentExportController: ObservableObject {
                     setTimeout(done, 1500);
                 });
             })
-        ).then((counts) => counts.reduce((sum, n) => sum + n, 0));
+        ).then((counts) => counts.reduce((sum, count) => sum + count, 0));
         """
-        guard let result = try? await webView.callAsyncJavaScript(script, contentWorld: .page) as? NSNumber else {
-            return 0
-        }
-        return result.intValue
+        return await (try? webView.callAsyncJavaScript(script, contentWorld: .page) as? NSNumber)?.intValue ?? 0
     }
 
-    private func presentPrint(_ data: Data, jobName: String, note: String, runID: UInt64) {
+    func presentPrint(_ data: Data, jobName: String, note: String, runID: UInt64) {
         let controller = UIPrintInteractionController.shared
         let info = UIPrintInfo.printInfo()
         info.outputType = .general
@@ -373,49 +329,34 @@ final class IOSDocumentExportController: ObservableObject {
                 onFailure?(error.localizedDescription)
                 return
             }
-            guard completed, !note.isEmpty else { return }
-            onNote?(note)
+            if completed, !note.isEmpty { onNote?(note) }
         }
     }
 
-    private static func explain(_ reason: String) -> String {
+    static func explain(_ reason: String) -> String {
         switch reason {
-        case "cancelled":
-            "The export was cancelled."
-        case "timeout":
-            "The preview took too long to prepare. Try again."
-        case "stale-or-missing-render":
-            "The preview was not ready to export. Try again."
-        case "invalidated", "web-content-terminated":
-            "The export was interrupted. Try again."
-        default:
-            "The export could not be completed. Try again."
+        case "cancelled": "The export was cancelled."
+        case "timeout": "The preview took too long to prepare. Try again."
+        case "stale-or-missing-render": "The preview was not ready to export. Try again."
+        case "invalidated", "web-content-terminated": "The export was interrupted. Try again."
+        default: "The export could not be completed. Try again."
         }
     }
 
-    private static func explain(_ error: ExportPDFCaptureError) -> String {
+    static func explain(_ error: ExportPDFCaptureError) -> String {
         switch error {
-        case .invalidated, .webContentProcessTerminated:
-            "The export was interrupted. Try again."
-        case .geometryUnstable:
-            "The page layout did not settle. Try again."
-        case .oversizeAtomicBox:
-            "A diagram, image, or formula is taller than one PDF page."
-        case .oversizeCaptureArea:
-            "A page is too large to export as PDF."
-        case .breakCrossesPositionedContent:
-            "A page break would cut through content that cannot be split."
-        case .pageCountMismatch:
-            "The PDF pages did not match the layout. Try again."
-        case .emptyDocument:
-            "The PDF was empty."
-        case .captureFailed:
-            "The PDF could not be created. Try again."
+        case .invalidated, .webContentProcessTerminated: "The export was interrupted. Try again."
+        case .geometryUnstable: "The page layout did not settle. Try again."
+        case .oversizeAtomicBox: "A diagram, image, or formula is taller than one PDF page."
+        case .oversizeCaptureArea: "A page is too large to export as PDF."
+        case .breakCrossesPositionedContent: "A page break would cut through content that cannot be split."
+        case .pageCountMismatch: "The PDF pages did not match the layout. Try again."
+        case .emptyDocument: "The PDF was empty."
+        case .captureFailed: "The PDF could not be created. Try again."
         }
     }
 }
 
-/// Gives the offscreen web view a real size. PDF measurement refuses a zero frame.
 @MainActor
 private final class IOSExportPreviewHost {
     private let webView: WKWebView
@@ -428,17 +369,17 @@ private final class IOSExportPreviewHost {
         guard let scene = windowScene ?? UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState != .unattached }) else { return }
-        let window = UIWindow(windowScene: scene)
-        window.frame = frame
+        let hostWindow = UIWindow(windowScene: scene)
+        hostWindow.frame = frame
         let root = UIViewController()
-        window.rootViewController = root
-        window.windowLevel = .normal - 1
-        window.alpha = 0
-        window.isHidden = false
+        hostWindow.rootViewController = root
+        hostWindow.windowLevel = .normal - 1
+        hostWindow.alpha = 0
+        hostWindow.isHidden = false
         root.view.addSubview(webView)
         webView.frame = root.view.bounds
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        self.window = window
+        window = hostWindow
     }
 
     func remove() {

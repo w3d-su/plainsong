@@ -1,9 +1,107 @@
 import SwiftUI
 import UIKit
 
-/// The document column: status chrome + banners + pane toggle + the dual-pane
-/// container + keyboard bar + toolbar + sheets. Mounted as the compact NavigationStack's pushed
-/// destination or the regular-width split view's detail.
+final class IOSDualPaneContainerView: UIView {
+    enum Mode: Equatable { case single(IOSEditorPane), sideBySide }
+
+    private(set) var mode: Mode = .single(.source)
+    private(set) var editorView: UIView?
+    private(set) var previewView: UIView?
+    private let separator = UIView()
+    var editorFraction: CGFloat = 0.5
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        separator.backgroundColor = .separator
+        separator.isHidden = true
+        addSubview(separator)
+    }
+
+    @available(*, unavailable) required init?(coder _: NSCoder) {
+        nil
+    }
+
+    func setPanes(editor: UIView?, preview: UIView?) {
+        if editorView !== editor {
+            editorView?.removeFromSuperview()
+            editorView = editor
+            if let editor { insertSubview(editor, belowSubview: separator) }
+        }
+        if previewView !== preview {
+            previewView?.removeFromSuperview()
+            previewView = preview
+            if let preview { insertSubview(preview, belowSubview: separator) }
+        }
+        updateVisibility()
+        setNeedsLayout()
+    }
+
+    func apply(mode: Mode) {
+        guard self.mode != mode else { return }
+        self.mode = mode
+        updateVisibility()
+        setNeedsLayout()
+    }
+
+    private func updateVisibility() {
+        switch mode {
+        case let .single(pane):
+            editorView?.isHidden = pane != .source
+            previewView?.isHidden = pane != .preview
+            separator.isHidden = true
+        case .sideBySide:
+            editorView?.isHidden = false
+            previewView?.isHidden = false
+            separator.isHidden = editorView == nil || previewView == nil
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        switch mode {
+        case let .single(pane):
+            (pane == .source ? editorView : previewView)?.frame = bounds
+            separator.frame = .zero
+        case .sideBySide:
+            let dividerWidth = 1.0 / max(traitCollection.displayScale, 1)
+            let editorWidth = (bounds.width - dividerWidth) * editorFraction
+            editorView?.frame = CGRect(x: 0, y: 0, width: editorWidth, height: bounds.height)
+            previewView?.frame = CGRect(
+                x: editorWidth + dividerWidth, y: 0,
+                width: bounds.width - editorWidth - dividerWidth, height: bounds.height
+            )
+            separator.frame = CGRect(x: editorWidth, y: 0, width: dividerWidth, height: bounds.height)
+        }
+    }
+}
+
+struct IOSEditorPreviewContainer: UIViewRepresentable {
+    let layout: IOSContentLayout
+    let editorView: UIView?
+    let previewView: UIView?
+
+    func makeUIView(context _: Context) -> IOSDualPaneContainerView {
+        let container = IOSDualPaneContainerView()
+        container.setPanes(editor: editorView, preview: previewView)
+        container.apply(mode: layout.containerMode)
+        return container
+    }
+
+    func updateUIView(_ container: IOSDualPaneContainerView, context _: Context) {
+        container.setPanes(editor: editorView, preview: previewView)
+        container.apply(mode: layout.containerMode)
+    }
+}
+
+extension IOSContentLayout {
+    var containerMode: IOSDualPaneContainerView.Mode {
+        switch self {
+        case let .single(pane): .single(pane)
+        case .sideBySide: .sideBySide
+        }
+    }
+}
+
 struct IOSDocumentScreen: View {
     @ObservedObject var scene: IOSShellSceneState
     @ObservedObject var router: IOSShellActionRouter
@@ -15,33 +113,26 @@ struct IOSDocumentScreen: View {
                 IOSDocumentStatusChrome(chrome: scene.chrome)
                 if let status = scene.exportStatus {
                     HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityHidden(true)
-                        Text(status)
-                            .font(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                        Text(status).font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(status)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .accessibilityElement(children: .combine).accessibilityLabel(status)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.thinMaterial)
                 }
                 IOSDocumentStateBanner(chrome: scene.chrome, scene: scene)
-                // In the navigation bar's principal slot an iPhone dropped the
-                // toggle, leaving no way to reach the preview.
                 IOSPaneToggle(scene: scene)
-                contentArea
-                    .background {
-                        // Every layout: the Find button stays in the navigation
-                        // bar while the preview shows, so ⌘G, ⇧⌘G and ⌘E must too.
-                        IOSAuthoringShortcutHosts(scene: scene, router: router, group: .find)
-                    }
-                if scene.layout != .single(.preview) {
-                    IOSAuthoringKeyboardBar(scene: scene, router: router)
+                GeometryReader { proxy in
+                    IOSEditorPreviewContainer(
+                        layout: scene.layout, editorView: scene.editorHostView, previewView: scene.previewHostView
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onAppear { updateLayout(width: proxy.size.width) }
+                    .onChange(of: proxy.size.width) { _, width in updateLayout(width: width) }
+                    .onChange(of: horizontalSizeClass) { _, _ in updateLayout(width: proxy.size.width) }
                 }
+                .background { IOSAuthoringShortcutHosts(scene: scene, router: router, group: .find) }
+                if scene.layout != .single(.preview) { IOSAuthoringKeyboardBar(scene: scene, router: router) }
             } else {
                 IOSEmptyDocumentView(hasWorkspace: scene.chrome.hasWorkspace)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -50,87 +141,33 @@ struct IOSDocumentScreen: View {
         .toolbar {
             if scene.chrome.hasDocument {
                 IOSAuthoringToolbarItems(scene: scene, router: router)
-                ToolbarItem(placement: .topBarLeading) {
-                    IOSSettingsLink()
-                }
+                ToolbarItem(placement: .topBarLeading) { IOSSettingsLink() }
             }
         }
-        .sheet(item: Binding(
-            get: { scene.presentation },
-            set: { presentation in
-                if presentation == nil {
-                    // SwiftUI-driven dismissal (swipe-down) goes through the
-                    // same cancel path as explicit Cancel buttons.
-                    scene.dismissPresentation()
-                }
-            }
-        )) { presentation in
-            sheetContent(for: presentation)
+        .sheet(item: Binding(get: { scene.presentation }, set: { if $0 == nil { scene.dismissPresentation() } })) {
+            sheetContent(for: $0)
         }
         .onChange(of: scene.layout) { _, layout in
-            // The hidden editor would keep the keyboard, and the bar with Hide
-            // Keyboard is gone while the preview shows. Resign only this scene's
-            // editor view so background scenes on iPad cannot dismiss the key scene.
-            if layout == .single(.preview) {
-                scene.editorHostView?.endEditing(true)
-            }
+            if layout == .single(.preview) { scene.editorHostView?.endEditing(true) }
         }
-        .onAppear {
-            // The document column claims the scene command route so toolbar and
-            // keyboard actions reach this scene's editor. The facade validates
-            // the expected binding; it is free to refuse.
-            scene.documentScreenDidAppear()
-        }
-        .onDisappear {
-            scene.documentScreenDidDisappear()
-        }
-    }
-
-    private var contentArea: some View {
-        GeometryReader { proxy in
-            IOSEditorPreviewContainer(
-                layout: scene.layout,
-                editorView: scene.editorHostView,
-                previewView: scene.previewHostView
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onAppear {
-                updateLayout(width: proxy.size.width)
-            }
-            .onChange(of: proxy.size.width) { _, width in
-                updateLayout(width: width)
-            }
-            .onChange(of: horizontalSizeClass) { _, _ in
-                updateLayout(width: proxy.size.width)
-            }
-        }
+        .onAppear { scene.documentScreenDidAppear() }
+        .onDisappear { scene.documentScreenDidDisappear() }
     }
 
     private func updateLayout(width: CGFloat) {
-        scene.updateLayout(
-            prefersRegularWidth: horizontalSizeClass == .regular,
-            contentWidth: width
-        )
+        scene.updateLayout(prefersRegularWidth: horizontalSizeClass == .regular, contentWidth: width)
     }
 
     @ViewBuilder
     private func sheetContent(for presentation: IOSShellPresentation) -> some View {
-        // The context was captured at presentation time; hosted content uses it
-        // for cancel semantics and never receives a commit signal on dismiss.
-        let content: AnyView? = {
-            guard let context = scene.sheetContext else { return nil }
+        let content: AnyView? = scene.sheetContext.flatMap { context in
             switch presentation {
-            case .frontmatter:
-                return scene.surfaces.makeAuthoringPanel?(.frontmatter, context)
-            case .findReplace:
-                return scene.surfaces.makeAuthoringPanel?(.findReplace, context)
-            case .imagePicker:
-                return scene.surfaces.makeImagePicker?(context)
-            case .workspaceSearch:
-                return AnyView(IOSWorkspaceSearchSheet(scene: scene))
+            case .frontmatter: scene.surfaces.makeAuthoringPanel?(.frontmatter, context)
+            case .findReplace: scene.surfaces.makeAuthoringPanel?(.findReplace, context)
+            case .imagePicker: scene.surfaces.makeImagePicker?(context)
+            case .workspaceSearch: AnyView(IOSWorkspaceSearchSheet(scene: scene))
             }
-        }()
-
+        }
         if let content {
             content
         } else {
@@ -140,11 +177,7 @@ struct IOSDocumentScreen: View {
                 } description: {
                     Text("This panel needs a provider that isn't wired in yet.")
                 }
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { scene.dismissPresentation() }
-                    }
-                }
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { scene.dismissPresentation() } } }
             }
             .presentationDetents([.medium, .large])
         }

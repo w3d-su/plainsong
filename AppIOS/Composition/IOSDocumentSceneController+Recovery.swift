@@ -4,7 +4,16 @@ import MarkdownCore
 import WorkspaceCore
 import WorkspaceKitIOS
 
-/// An immutable proposal, never authority to write the recovery record's old path.
+@MainActor
+struct IOSPendingRecentNavigation {
+    let id: UUID
+    let grant: IOSWorkspaceGrant?
+    let continuation: CheckedContinuation<Void, Error>
+    func preserves(_ current: IOSWorkspaceGrant) -> Bool {
+        grant?.workspaceID == current.workspaceID && grant?.accessGeneration == current.accessGeneration
+    }
+}
+
 @MainActor
 struct IOSRecoveryRestoreCapture {
     let record: IOSRecoveryRecord
@@ -21,13 +30,10 @@ struct IOSRecoveryRestoreCapture {
     let destinationID = UUID()
 
     var filename: String {
-        let path = String(data: record.relativePathUTF8, encoding: .utf8) ?? ""
-        let validPath = WorkspaceRelativePath(spelling: path) != nil
-        let leaf = (validPath ? (path as NSString).lastPathComponent : "") as NSString
+        let path = String(bytes: record.relativePathUTF8, encoding: .utf8) ?? ""
+        let leaf = (WorkspaceRelativePath(spelling: path) != nil ? (path as NSString)
+            .lastPathComponent : "") as NSString
         let suffix = leaf.pathExtension.lowercased() == "mdx" ? "mdx" : "md"
-        // Display metadata suggests a new leaf only; it grants no path authority.
-        // Bound UTF-8 bytes, not Character count, leaving space below NAME_MAX
-        // for the recovery marker, issuance suffix and file extension.
         let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:"))
         var stem = ""
         var byteCount = 0
@@ -44,19 +50,121 @@ struct IOSRecoveryRestoreCapture {
     }
 }
 
-/// The original writer safely closed before destination creation failed. This
-/// is distinct from an early refusal that preserves the installed document.
 struct IOSRecoveryRestoreFailure: Error {
     let cause: Error
     let previousDocumentClosed: Bool
 }
 
-/// The file and admitted writer already exist; only the Files readback failed.
-struct IOSRecoveryCreatedFileRefreshFailure: Error {
-    let cause: Error
-}
+struct IOSRecoveryCreatedFileRefreshFailure: Error { let cause: Error }
 
 extension IOSDocumentSceneController {
+    func waitForRecentTransition(preserving grant: IOSWorkspaceGrant?) async throws {
+        try Task.checkCancellation()
+        guard recentTransitionActive else { return }
+        recentTransitionSuperseded = true
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                let previous = pendingRecentNavigation
+                pendingRecentNavigation = IOSPendingRecentNavigation(id: id, grant: grant, continuation: continuation)
+                previous?.continuation.resume(throwing: CancellationError())
+            }
+            try Task.checkCancellation()
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancelRecentNavigation(id) }
+        }
+    }
+
+    func checkRecentTransition() throws {
+        try Task.checkCancellation()
+        guard !recentTransitionSuperseded else { throw CancellationError() }
+    }
+
+    func finishRecentTransition() {
+        recentTransitionActive = false
+        recentTransitionSuperseded = false
+        let pending = pendingRecentNavigation
+        pendingRecentNavigation = nil
+        finishTransition()
+        pending?.continuation.resume()
+    }
+
+    private func cancelRecentNavigation(_ id: UUID) {
+        guard let pending = pendingRecentNavigation, pending.id == id else { return }
+        pendingRecentNavigation = nil
+        pending.continuation.resume(throwing: CancellationError())
+    }
+
+    func openRecent(recordID: UUID, using access: any IOSRecentWorkspaceAccess) async throws {
+        guard workspace === access.workspaceProvider else { throw IOSWorkspaceFailure.outsideGrant }
+        guard let item = access.recentItems().first(where: { $0.recordID == recordID }) else {
+            throw IOSWorkspaceFailure.notFound
+        }
+        guard item.status == .available else { throw IOSWorkspaceFailure.permissionDenied }
+        try Task.checkCancellation()
+        try beginTransition()
+        recentTransitionActive = true
+        recentTransitionSuperseded = false
+        defer { finishRecentTransition() }
+        try await closeCurrent()
+        try checkRecentTransition()
+        guard !isShuttingDown, !isDisposed else { throw IOSDocumentFailure.unavailable }
+        let grant = try await access.restoreRecent(recordID: recordID)
+        try await adoptRecentGrant(grant, item: item, recordID: recordID, access: access)
+    }
+
+    private func adoptRecentGrant(
+        _ grant: IOSWorkspaceGrant, item: IOSRecentWorkspaceItem,
+        recordID: UUID, access: any IOSRecentWorkspaceAccess
+    ) async throws {
+        var adopted = false
+        do {
+            guard grant.scope == item.scope else { throw IOSWorkspaceFailure.outsideGrant }
+            try checkRecentTransition()
+            guard !isShuttingDown, !isDisposed else { throw IOSDocumentFailure.unavailable }
+            let fresh = try await workspace.refresh(grant)
+            try checkRecentTransition()
+            guard !isShuttingDown, !isDisposed,
+                  access.recentItems().contains(where: { $0.recordID == recordID && $0.status == .available })
+            else { throw IOSWorkspaceFailure.grantChanged }
+            try adoptCurrentGrant(grant, snapshot: fresh)
+            adopted = true
+            if grant.scope == .singleFile { try await installRecentSingleFile(grant) }
+        } catch {
+            cleanupFailedRecent(error: error, grant: grant, adopted: adopted)
+            throw error
+        }
+    }
+
+    private func installRecentSingleFile(_ grant: IOSWorkspaceGrant) async throws {
+        let location = try pickedDocumentLocation(for: grant.rootURL)
+        try await install(location, initialText: nil)
+        guard Task.isCancelled || recentTransitionSuperseded else { return }
+        do { try await closeCurrent() } catch {
+            _ = workspace.invalidate(grant.workspaceID)
+            throw error
+        }
+        if pendingRecentNavigation?.preserves(grant) != true { releaseCurrentGrant() }
+        throw CancellationError()
+    }
+
+    private func cleanupFailedRecent(error: Error, grant: IOSWorkspaceGrant, adopted: Bool) {
+        if !adopted {
+            _ = workspace.invalidate(grant.workspaceID)
+            return
+        }
+        guard handle == nil, currentGrant?.workspaceID == grant.workspaceID else { return }
+        let keepSelected = error is CancellationError && grantIsCurrent
+            && pendingRecentNavigation?.preserves(grant) == true
+        let keepPending = !Task.isCancelled && !recentTransitionSuperseded && !isShuttingDown && !isDisposed
+            && retainsPendingSelection(after: error, grant: grant)
+        if !keepSelected, !keepPending { releaseCurrentGrant() }
+    }
+
     func captureRecoveryRestore(_ record: IOSRecoveryRecord) throws -> IOSRecoveryRestoreCapture {
         guard !transitioning, !isShuttingDown, !isDisposed,
               editor.captureSnapshot()?.hasMarkedText != true else { throw IOSDocumentFailure.unavailable }
@@ -67,19 +175,15 @@ extension IOSDocumentSceneController {
             }
         }
         return IOSRecoveryRestoreCapture(
-            record: record, epoch: recoveryEpoch, session: handle?.session,
-            identity: handle?.identity, bindingID: bindingID,
-            editorGeneration: handle == nil ? nil : snapshot?.accessGeneration,
-            version: handle?.session.version, source: handle?.session.text,
-            location: handle?.location, grant: currentGrant, grantWasCurrent: grantIsCurrent
+            record: record, epoch: recoveryEpoch, session: handle?.session, identity: handle?.identity,
+            bindingID: bindingID, editorGeneration: handle == nil ? nil : snapshot?.accessGeneration,
+            version: handle?.session.version, source: handle?.session.text, location: handle?.location,
+            grant: currentGrant, grantWasCurrent: grantIsCurrent
         )
     }
 
-    /// Reads the selected draft again, safely closes the old writer, then creates
-    /// a different file through the same store. The recovery record is retained.
     func restoreRecovery(
-        _ capture: IOSRecoveryRestoreCapture,
-        in folder: URL,
+        _ capture: IOSRecoveryRestoreCapture, in folder: URL,
         loadRecord: @MainActor (UUID) async throws -> IOSRecoveryRecord,
         isCurrent: @MainActor () -> Bool
     ) async throws {
@@ -88,46 +192,67 @@ extension IOSDocumentSceneController {
         let epoch = recoveryEpoch
         updateEditorAccess()
         defer { finishTransition() }
-
         var destination: IOSWorkspaceGrant?
         var adoptedDestination = false
-        defer {
-            if !adoptedDestination, let destination {
-                _ = workspace.invalidate(destination.workspaceID)
-            }
-        }
+        defer { if !adoptedDestination, let destination { _ = workspace.invalidate(destination.workspaceID) } }
         let record = try await loadRecord(capture.record.recordID)
         try validateRecoveryOrigin(capture, epoch: epoch, afterClose: false, isCurrent: isCurrent)
-        guard record == capture.record,
-              ExactSourceText.matches(record.source, capture.record.source),
+        guard record == capture.record, ExactSourceText.matches(record.source, capture.record.source),
               ExactSourceText.matches(record.baseline, capture.record.baseline)
         else { throw IOSDocumentFailure.sourceChanged }
+        let prepared = try await prepareRecoveryDestination(
+            folder: folder, capture: capture, epoch: epoch, isCurrent: isCurrent, destination: &destination
+        )
+        try await closeCurrent()
+        try validateRecoveryOrigin(capture, epoch: epoch, afterClose: true, isCurrent: isCurrent)
+        try adoptCurrentGrant(prepared.grant, snapshot: prepared.tree)
+        adoptedDestination = true
+        try await installRecoveredDocument(
+            location: prepared.location, record: record, capture: capture, epoch: epoch, isCurrent: isCurrent
+        )
+    }
 
+    private struct RecoveryDestination {
+        let grant: IOSWorkspaceGrant
+        let tree: IOSWorkspaceSnapshot
+        let location: IOSFileLocation
+    }
+
+    private func prepareRecoveryDestination(
+        folder: URL, capture: IOSRecoveryRestoreCapture, epoch: UInt64,
+        isCurrent: @MainActor () -> Bool, destination: inout IOSWorkspaceGrant?
+    ) async throws -> RecoveryDestination {
         let grant = try await openDestinationFolder(folder)
         destination = grant
         try validateRecoveryOrigin(capture, epoch: epoch, afterClose: false, isCurrent: isCurrent)
         let tree = try await workspace.refresh(grant)
         try validateRecoveryOrigin(capture, epoch: epoch, afterClose: false, isCurrent: isCurrent)
-        let location = try recoveryDestination(capture, grant: grant, tree: tree)
-        // A synchronous lease admission proves the provisional grant is live.
+        guard tree.workspaceID == grant.workspaceID, tree.accessGeneration == grant.accessGeneration else {
+            throw IOSWorkspaceFailure.grantChanged
+        }
+        let location = IOSFileLocation(
+            workspaceID: grant.workspaceID, accessGeneration: grant.accessGeneration,
+            relativePath: capture.filename, fileURL: grant.rootURL.appendingPathComponent(capture.filename),
+            resourceID: nil
+        )
+        guard !Self.flatten(tree.entries)
+            .contains(where: { $0.location.relativePath.utf8.elementsEqual(location.relativePath.utf8) })
+        else { throw IOSDocumentFailure.access(.alreadyExists) }
         let probe = try workspace.acquireLease(for: grant)
         probe.release()
-        try await closeCurrent()
-        try validateRecoveryOrigin(capture, epoch: epoch, afterClose: true, isCurrent: isCurrent)
+        return RecoveryDestination(grant: grant, tree: tree, location: location)
+    }
 
-        // No suspension between final checks, replacing the grant and admitting
-        // the new writer. install retains any late-revoked returned handle.
-        try adoptCurrentGrant(grant, snapshot: tree)
-        adoptedDestination = true
+    private func installRecoveredDocument(
+        location: IOSFileLocation, record: IOSRecoveryRecord, capture: IOSRecoveryRestoreCapture,
+        epoch: UInt64, isCurrent: @MainActor () -> Bool
+    ) async throws {
         do {
             try await install(location, initialText: record.source)
             guard isCurrent(), recoveryEpoch == epoch, !isShuttingDown, !isDisposed else {
                 throw IOSDocumentFailure.documentChanged
             }
-            // The collision check used a pre-create snapshot. Read the destination
-            // again while this transition owns the writer so Files includes the
-            // restored leaf even when the provider emits no watcher notification.
-            try await refreshCreatedRecoveryFile()
+            do { try await refreshWorkspace() } catch { throw IOSRecoveryCreatedFileRefreshFailure(cause: error) }
             guard isCurrent(), recoveryEpoch == epoch, !isShuttingDown, !isDisposed else {
                 throw IOSDocumentFailure.documentChanged
             }
@@ -142,19 +267,8 @@ extension IOSDocumentSceneController {
         }
     }
 
-    private func refreshCreatedRecoveryFile() async throws {
-        do {
-            try await refreshWorkspace()
-        } catch {
-            throw IOSRecoveryCreatedFileRefreshFailure(cause: error)
-        }
-    }
-
     private func validateRecoveryOrigin(
-        _ capture: IOSRecoveryRestoreCapture,
-        epoch: UInt64,
-        afterClose: Bool,
-        isCurrent: @MainActor () -> Bool
+        _ capture: IOSRecoveryRestoreCapture, epoch: UInt64, afterClose: Bool, isCurrent: @MainActor () -> Bool
     ) throws {
         guard isCurrent(), recoveryEpoch == epoch, !isShuttingDown, !isDisposed else {
             throw IOSDocumentFailure.documentChanged
@@ -172,21 +286,16 @@ extension IOSDocumentSceneController {
             guard handle?.identity == capture.identity, bindingID == capture.bindingID,
                   handle?.session === capture.session else { throw IOSDocumentFailure.documentChanged }
             if let identity = capture.identity {
-                let snapshot = editor.captureSnapshot()
-                guard snapshot?.bindingID == capture.bindingID,
-                      snapshot?.revision.documentID == identity,
-                      snapshot?.revision.version == capture.version,
-                      snapshot?.accessGeneration == capture.editorGeneration
+                let editorSnap = editor.captureSnapshot()
+                guard editorSnap?.bindingID == capture.bindingID, editorSnap?.revision.documentID == identity,
+                      editorSnap?.revision.version == capture.version,
+                      editorSnap?.accessGeneration == capture.editorGeneration
                 else { throw IOSDocumentFailure.documentChanged }
             }
-            if let location = capture.location, let current = handle?.location {
-                guard Self.sameLocation(location, current) else { throw IOSDocumentFailure.documentChanged }
+            if let loc = capture.location, let cur = handle?.location, !Self.sameLocation(loc, cur) {
+                throw IOSDocumentFailure.documentChanged
             }
         }
-        try validateRecoveryGrant(capture)
-    }
-
-    private func validateRecoveryGrant(_ capture: IOSRecoveryRestoreCapture) throws {
         guard grantIsCurrent == capture.grantWasCurrent,
               currentGrant?.workspaceID == capture.grant?.workspaceID,
               currentGrant?.accessGeneration == capture.grant?.accessGeneration,
@@ -194,22 +303,5 @@ extension IOSDocumentSceneController {
               currentGrant.map({ Data($0.rootURL.path(percentEncoded: false).utf8) }) ==
               capture.grant.map({ Data($0.rootURL.path(percentEncoded: false).utf8) })
         else { throw IOSWorkspaceFailure.grantChanged }
-    }
-
-    private func recoveryDestination(_ capture: IOSRecoveryRestoreCapture, grant: IOSWorkspaceGrant,
-                                     tree: IOSWorkspaceSnapshot) throws -> IOSFileLocation
-    {
-        guard tree.workspaceID == grant.workspaceID, tree.accessGeneration == grant.accessGeneration else {
-            throw IOSWorkspaceFailure.grantChanged
-        }
-        let location = IOSFileLocation(
-            workspaceID: grant.workspaceID, accessGeneration: grant.accessGeneration,
-            relativePath: capture.filename, fileURL: grant.rootURL.appendingPathComponent(capture.filename),
-            resourceID: nil
-        )
-        guard !Self.flatten(tree.entries).contains(where: {
-            $0.location.relativePath.utf8.elementsEqual(location.relativePath.utf8)
-        }) else { throw IOSDocumentFailure.access(.alreadyExists) }
-        return location
     }
 }

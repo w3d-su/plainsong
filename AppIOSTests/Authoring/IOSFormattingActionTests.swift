@@ -249,7 +249,6 @@ final class IOSFormattingActionTests: XCTestCase {
     func testAuthoringViewDoesNotInstallKeyCommands() {
         XCTAssertFalse(IOSAuthoringCatalog.installsKeyCommands)
         let harness = AuthoringHarness(text: "hello", selection: NSRange(location: 0, length: 5))
-        _ = IOSAuthoringToolbar(controller: harness.controller, editor: harness.editor).body
         _ = IOSAuthoringFindBar(controller: harness.controller, editor: harness.editor).body
         _ = IOSAuthoringFrontmatterPanel(controller: harness.controller, editor: harness.editor).body
         harness.controller.perform(.bold, using: harness.editor)
