@@ -11,21 +11,18 @@ public enum WorkspaceAnchoredFileSystemError: Error, Sendable, Equatable {
 public enum WorkspaceNoFollowFileWriteExpectation: Sendable, Equatable {
     case existing(WorkspaceFileSystemIdentity)
     case existingContent(WorkspaceFileSystemIdentity, sha256Digest: String)
-    case missing
-    case existingOrMissing
+    case missing, existingOrMissing
 }
 
 public enum WorkspaceFileWriteArtifactState: Sendable, Equatable {
     case none
-    case retained(WorkspaceFileSystemLocation)
-    case removalIndeterminate(WorkspaceFileSystemLocation)
+    case retained(WorkspaceFileSystemLocation), removalIndeterminate(WorkspaceFileSystemLocation)
 }
 
 public struct WorkspaceNotCommittedFileWrite: Sendable, Equatable {
     public let reason: WorkspaceAnchoredFileSystemError
     public let artifactState: WorkspaceFileWriteArtifactState
     public let retainedArtifactIdentity: WorkspaceFileSystemIdentity?
-
     public init(
         reason: WorkspaceAnchoredFileSystemError,
         artifactState: WorkspaceFileWriteArtifactState,
@@ -41,7 +38,6 @@ public struct WorkspaceDurableFileWrite: Sendable, Equatable {
     public let metadata: WorkspaceCoherentFileMetadata
     public let cleanupState: WorkspaceFileWriteArtifactState
     public let sha256Digest: String?
-
     public init(
         metadata: WorkspaceCoherentFileMetadata,
         cleanupState: WorkspaceFileWriteArtifactState,
@@ -57,7 +53,6 @@ public struct WorkspaceIndeterminateFileWrite: Sendable, Equatable {
     public let reason: WorkspaceAnchoredFileSystemError
     public let preparedMetadata: WorkspaceCoherentFileMetadata?
     public let recoveryArtifact: WorkspaceFileWriteArtifactState
-
     public init(
         reason: WorkspaceAnchoredFileSystemError,
         preparedMetadata: WorkspaceCoherentFileMetadata?,
@@ -78,8 +73,7 @@ public enum WorkspaceFileWriteOutcome: Sendable, Equatable {
 public enum WorkspaceNoFollowFileWriter {
     @discardableResult
     public static func write(
-        _ data: Data,
-        to location: WorkspaceFileSystemLocation,
+        _ data: Data, to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation
     ) -> WorkspaceFileWriteOutcome {
         write(.bytes(data), to: location, expecting: expectation, hooks: .production)
@@ -87,8 +81,7 @@ public enum WorkspaceNoFollowFileWriter {
 
     @discardableResult
     public static func write(
-        text: String,
-        to location: WorkspaceFileSystemLocation,
+        text: String, to location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation
     ) -> WorkspaceFileWriteOutcome {
         write(.text(text), to: location, expecting: expectation, hooks: .production)
@@ -96,22 +89,87 @@ public enum WorkspaceNoFollowFileWriter {
 
     @discardableResult
     static func write(
-        _ data: Data,
-        to location: WorkspaceFileSystemLocation,
-        expecting expectation: WorkspaceNoFollowFileWriteExpectation,
-        hooks: WorkspaceAnchoredFileSystem.Hooks
+        _ data: Data, to location: WorkspaceFileSystemLocation,
+        expecting expectation: WorkspaceNoFollowFileWriteExpectation, hooks: WorkspaceAnchoredFileSystem.Hooks
     ) -> WorkspaceFileWriteOutcome {
         write(.bytes(data), to: location, expecting: expectation, hooks: hooks)
     }
 
     static func write(
-        _ source: WorkspaceAnchoredFileSystem.WriteSource,
-        to location: WorkspaceFileSystemLocation,
-        expecting expectation: WorkspaceNoFollowFileWriteExpectation,
-        hooks: WorkspaceAnchoredFileSystem.Hooks
+        _ source: WorkspaceAnchoredFileSystem.WriteSource, to location: WorkspaceFileSystemLocation,
+        expecting expectation: WorkspaceNoFollowFileWriteExpectation, hooks: WorkspaceAnchoredFileSystem.Hooks
     ) -> WorkspaceFileWriteOutcome {
         WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
             WorkspaceAnchoredFileSystem.write(source, to: location, expecting: expectation, hooks: hooks)
+        }
+    }
+}
+
+final class WorkspaceAnchoredDirectoryChain {
+    struct Directory {
+        let descriptor: Int32
+        let componentFromParent: String?
+        let identity: WorkspaceFileSystemIdentity
+    }
+
+    private(set) var directories: [Directory]
+    private let expectedRootIdentity: WorkspaceFileSystemIdentity
+    private let rootBindingURL: URL
+
+    init(directories: [Directory], expectedRootIdentity: WorkspaceFileSystemIdentity, rootBindingURL: URL) {
+        self.directories = directories
+        self.expectedRootIdentity = expectedRootIdentity
+        self.rootBindingURL = rootBindingURL
+    }
+
+    deinit { for dir in directories.reversed() {
+        Darwin.close(dir.descriptor)
+    } }
+
+    var parentDescriptor: Int32 {
+        directories[directories.count - 1].descriptor
+    }
+
+    func append(component: String, descriptor: consuming OwnedFD) throws {
+        let id = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(descriptor.rawValue)
+        let entry = try WorkspaceAnchoredFileSystem.entryIdentity(parentDescriptor, component)
+        guard entry.isDirectory, entry.identity == id else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
+        directories.append(.init(descriptor: descriptor.takeRawValue(), componentFromParent: component, identity: id))
+    }
+
+    func validateNamespace() throws {
+        do {
+            try revalidateRootBinding()
+            guard directories[0].identity == expectedRootIdentity else {
+                throw WorkspaceAnchoredFileSystemError.namespaceChanged
+            }
+            for (idx, dir) in directories.enumerated() {
+                guard try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(dir.descriptor) == dir.identity else {
+                    throw WorkspaceAnchoredFileSystemError.namespaceChanged
+                }
+                guard idx > 0, let comp = dir.componentFromParent else { continue }
+                let entry = try WorkspaceAnchoredFileSystem.entryIdentity(directories[idx - 1].descriptor, comp)
+                guard entry.isDirectory, entry.identity == dir.identity else {
+                    throw WorkspaceAnchoredFileSystemError.namespaceChanged
+                }
+            }
+        } catch WorkspaceAnchoredFileSystemError.cancelled {
+            throw WorkspaceAnchoredFileSystemError.cancelled
+        } catch {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+        }
+    }
+
+    private func revalidateRootBinding() throws {
+        let path = try WorkspaceLiteralFileURL.absolutePath(of: rootBindingURL)
+        guard let fd = OwnedFD(taking: DarwinFS.openat(AT_FDCWD, path, flags: O_SEARCH | O_CLOEXEC | O_NOFOLLOW)) else {
+            let code = errno
+            if code == ENOENT || code == ENOTDIR || code ==
+                ELOOP { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
+            return
+        }
+        guard try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(fd.rawValue) == expectedRootIdentity else {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
         }
     }
 }
@@ -125,10 +183,7 @@ enum WorkspaceAnchoredFileSystem {
         case rootAnchored, parentAnchored, namespaceValidated, fileOpened, separateStagingAnchored
         case temporaryFileCreated, temporaryFilePrepared, displacedEntryCaptured
         case willRollback, didRollback, bytesRead, postflight
-        case componentOpened(String)
-        case willCommit(CommitKind)
-        case didCommit(CommitKind)
-        case readChunk(Int, Int, Int)
+        case componentOpened(String), willCommit(CommitKind), didCommit(CommitKind), readChunk(Int, Int, Int)
     }
 
     enum InjectedCall: Hashable {
@@ -147,22 +202,10 @@ enum WorkspaceAnchoredFileSystem {
 
     struct Hooks {
         static let production = Hooks()
-        let eventHandler: (@Sendable (Event) -> Void)?
-        let injectedFailure: (@Sendable (InjectedCall) -> WorkspaceAnchoredFileSystemError?)?
-        let itemReplacementDirectoryProvider: (@Sendable (URL) throws -> URL)?
-        let volumeWriteCapabilitiesProvider: (@Sendable (Int32) -> VolumeWriteCapabilities?)?
-
-        init(
-            eventHandler: (@Sendable (Event) -> Void)? = nil,
-            injectedFailure: (@Sendable (InjectedCall) -> WorkspaceAnchoredFileSystemError?)? = nil,
-            itemReplacementDirectory: (@Sendable (URL) throws -> URL)? = nil,
-            volumeWriteCapabilities: (@Sendable (Int32) -> VolumeWriteCapabilities?)? = nil
-        ) {
-            self.eventHandler = eventHandler
-            self.injectedFailure = injectedFailure
-            itemReplacementDirectoryProvider = itemReplacementDirectory
-            volumeWriteCapabilitiesProvider = volumeWriteCapabilities
-        }
+        var eventHandler: (@Sendable (Event) -> Void)?
+        var injectedFailure: (@Sendable (InjectedCall) -> WorkspaceAnchoredFileSystemError?)?
+        var itemReplacementDirectory: (@Sendable (URL) throws -> URL)?
+        var volumeWriteCapabilities: (@Sendable (Int32) -> VolumeWriteCapabilities?)?
 
         var hasTestInstrumentation: Bool {
             eventHandler != nil || injectedFailure != nil
@@ -177,12 +220,12 @@ enum WorkspaceAnchoredFileSystem {
         }
 
         func volumeWriteCapabilities(descriptor: Int32) -> VolumeWriteCapabilities? {
-            if let volumeWriteCapabilitiesProvider { return volumeWriteCapabilitiesProvider(descriptor) }
+            if let provider = volumeWriteCapabilities { return provider(descriptor) }
             return DarwinFS.volumeWriteCapabilities(descriptor: descriptor)
         }
 
         func itemReplacementDirectory(for destinationURL: URL) throws -> URL {
-            if let itemReplacementDirectoryProvider { return try itemReplacementDirectoryProvider(destinationURL) }
+            if let provider = itemReplacementDirectory { return try provider(destinationURL) }
             return try FileManager.default.url(
                 for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destinationURL, create: true
             )
@@ -208,42 +251,49 @@ enum WorkspaceAnchoredFileSystem {
 
     typealias DirectoryDescriptorChain = WorkspaceAnchoredDirectoryChain
 
-    static func withSecurityScopedAccess<T>(to location: WorkspaceFileSystemLocation,
-                                            _ body: () throws -> T) rethrows -> T
-    {
-        try SecurityScopedAccess.withAccess(to: location.securityScopedURL, body)
+    static func withSecurityScopedAccess<T>(to loc: WorkspaceFileSystemLocation, _ body: () throws -> T) rethrows -> T {
+        try SecurityScopedAccess.withAccess(to: loc.securityScopedURL, body)
+    }
+
+    static func withScopedParent<T>(
+        at loc: WorkspaceFileSystemLocation, hooks: Hooks = .production,
+        _ body: (DirectoryDescriptorChain, Int32, String) throws -> T
+    ) throws -> T {
+        try withSecurityScopedAccess(to: loc) { try withAnchoredParent(at: loc, hooks: hooks, body) }
     }
 
     static func withAnchoredParent<T>(
-        at location: WorkspaceFileSystemLocation,
-        hooks: Hooks,
+        at loc: WorkspaceFileSystemLocation, hooks: Hooks,
         _ body: (DirectoryDescriptorChain, Int32, String) throws -> T
     ) throws -> T {
         try checkCancellation()
-        try location.rootAuthority.validateCanonicalBinding()
-        let expectedRootIdentity = location.rootAuthority.physicalIdentity
-        let rootFD = try location.rootAuthority.withRetainedRootDescriptor { retained in
-            let dup = Darwin.fcntl(retained, F_DUPFD_CLOEXEC, 0)
-            guard let fd = OwnedFD(taking: dup) else { throw WorkspaceAnchoredFileSystemError.unreadable }
+        try loc.rootAuthority.validateCanonicalBinding()
+        let expectedRootID = loc.rootAuthority.physicalIdentity
+        let rootFD = try loc.rootAuthority.withRetainedRootDescriptor { retained -> OwnedFD in
+            guard let fd = OwnedFD(taking: Darwin.fcntl(retained, F_DUPFD_CLOEXEC, 0)) else {
+                throw WorkspaceAnchoredFileSystemError.unreadable
+            }
             return fd
         }
-        let rootIdentity = try directoryDescriptorIdentity(rootFD.rawValue)
-        guard rootIdentity == expectedRootIdentity else { throw WorkspaceAnchoredFileSystemError.changedIdentity }
+        let rootID = try directoryDescriptorIdentity(rootFD.rawValue)
+        guard rootID == expectedRootID else { throw WorkspaceAnchoredFileSystemError.changedIdentity }
 
         let chain = DirectoryDescriptorChain(
-            directories: [.init(descriptor: rootFD.takeRawValue(), componentFromParent: nil, identity: rootIdentity)],
-            expectedRootIdentity: expectedRootIdentity,
-            rootBindingURL: location.rootAuthority.canonicalRootURL
+            directories: [.init(descriptor: rootFD.takeRawValue(), componentFromParent: nil, identity: rootID)],
+            expectedRootIdentity: expectedRootID, rootBindingURL: loc.rootAuthority.canonicalRootURL
         )
         hooks.emit(.rootAnchored)
 
-        let components = location.relativePath.splitOnPathSeparator(omittingEmptySubsequences: true).map(String.init)
-        guard let leaf = components.last else { throw WorkspaceAnchoredFileSystemError.missing }
-        for component in components.dropLast() {
+        let comps = loc.relativePath.splitOnPathSeparator(omittingEmptySubsequences: true).map(String.init)
+        guard let leaf = comps.last else { throw WorkspaceAnchoredFileSystemError.missing }
+        for comp in comps.dropLast() {
             try checkCancellation()
-            let next = try openDirectory(parentDescriptor: chain.parentDescriptor, component: component)
-            try chain.append(component: component, descriptor: next)
-            hooks.emit(.componentOpened(component))
+            let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+            try chain.append(
+                component: comp,
+                descriptor: openFile(parentDescriptor: chain.parentDescriptor, leaf: comp, flags: flags)
+            )
+            hooks.emit(.componentOpened(comp))
         }
         try checkCancellation()
         hooks.emit(.parentAnchored)
@@ -252,35 +302,79 @@ enum WorkspaceAnchoredFileSystem {
         return try body(chain, chain.parentDescriptor, leaf)
     }
 
-    static func validate(_ location: WorkspaceFileSystemLocation,
+    static func validate(_ loc: WorkspaceFileSystemLocation,
                          hooks: Hooks = .production) throws -> WorkspaceCoherentFileMetadata
     {
-        try withAnchoredParent(at: location, hooks: hooks) { chain, parent, leaf in
-            try checkCancellation()
-            let fd = try openFile(
-                parentDescriptor: parent,
-                leaf: leaf,
-                flags: O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
-            )
-            hooks.emit(.fileOpened)
-            let metadata = try regularFileMetadata(descriptor: fd.rawValue)
+        try withOpenRegularFile(at: loc, hooks: hooks) { chain, parent, leaf, fd in
+            let meta = try regularFileMetadata(descriptor: fd)
             try chain.validateNamespace()
             hooks.emit(.namespaceValidated)
-            try validateNameStillReferencesDescriptor(parentDescriptor: parent, leaf: leaf, metadata: metadata)
+            try validateLeaf(parent, leaf, meta)
             hooks.emit(.postflight)
-            let finalMetadata = try regularFileMetadata(descriptor: fd.rawValue)
-            try validateNameStillReferencesDescriptor(parentDescriptor: parent, leaf: leaf, metadata: finalMetadata)
+            let finalMeta = try regularFileMetadata(descriptor: fd)
+            try validateLeaf(parent, leaf, finalMeta)
             try chain.validateNamespace()
-            return finalMetadata
+            return finalMeta
         }
     }
 
-    static func read(
-        _ location: WorkspaceFileSystemLocation,
-        maximumByteCount: Int?,
-        hooks: Hooks = .production
+    static func read(_ loc: WorkspaceFileSystemLocation, maximumByteCount: Int?,
+                     hooks: Hooks = .production) throws -> ReadResult
+    {
+        try withOpenRegularFile(at: loc, hooks: hooks) { chain, parent, leaf, fd in
+            let before = try regularFileMetadata(descriptor: fd)
+            let data = try DarwinFS.readAllBytes(
+                descriptor: fd, maximumByteCount: maximumByteCount, hintCapacity: Int(before.byteCount), hooks: hooks
+            )
+            hooks.emit(.bytesRead)
+            let after = try regularFileMetadata(descriptor: fd)
+            try chain.validateNamespace()
+            hooks.emit(.namespaceValidated)
+            try validateLeaf(parent, leaf, after)
+            guard before == after, maximumByteCount != nil || after.byteCount == Int64(data.count) else {
+                throw WorkspaceAnchoredFileSystemError.unstable
+            }
+            hooks.emit(.postflight)
+            try validateLeaf(parent, leaf, after)
+            try chain.validateNamespace()
+            let finalMeta = try regularFileMetadata(descriptor: fd)
+            guard after == finalMeta else { throw WorkspaceAnchoredFileSystemError.unstable }
+            try validateLeaf(parent, leaf, finalMeta)
+            try chain.validateNamespace()
+            return ReadResult(data: data, metadata: finalMeta)
+        }
+    }
+
+    /// 3-syscall read-only anchored open using Darwin's kernel-atomic `O_NOFOLLOW_ANY`.
+    static func fastReadOnly(
+        rootAuthority: WorkspaceFileSystemRootAuthority, relativePath: String, maximumByteCount: Int?
     ) throws -> ReadResult {
-        try withAnchoredParent(at: location, hooks: hooks) { chain, parent, leaf in
+        try checkCancellation()
+        let fd = try openReadOnlyNoFollowAny(rootAuthority: rootAuthority, relativePath: relativePath)
+        let before = try regularFileMetadata(descriptor: fd.rawValue)
+        let data = try DarwinFS.readAllBytes(
+            descriptor: fd.rawValue, maximumByteCount: maximumByteCount, hintCapacity: Int(before.byteCount)
+        )
+        let after = try regularFileMetadata(descriptor: fd.rawValue)
+        guard before == after, maximumByteCount != nil || after.byteCount == Int64(data.count) else {
+            throw WorkspaceAnchoredFileSystemError.unstable
+        }
+        return ReadResult(data: data, metadata: after)
+    }
+
+    static func fastValidateReadOnly(
+        rootAuthority: WorkspaceFileSystemRootAuthority, relativePath: String
+    ) throws -> WorkspaceCoherentFileMetadata {
+        try checkCancellation()
+        let fd = try openReadOnlyNoFollowAny(rootAuthority: rootAuthority, relativePath: relativePath)
+        return try regularFileMetadata(descriptor: fd.rawValue)
+    }
+
+    private static func withOpenRegularFile<T>(
+        at loc: WorkspaceFileSystemLocation, hooks: Hooks,
+        _ body: (DirectoryDescriptorChain, Int32, String, Int32) throws -> T
+    ) throws -> T {
+        try withAnchoredParent(at: loc, hooks: hooks) { chain, parent, leaf in
             try checkCancellation()
             let fd = try openFile(
                 parentDescriptor: parent,
@@ -288,30 +382,19 @@ enum WorkspaceAnchoredFileSystem {
                 flags: O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
             )
             hooks.emit(.fileOpened)
-            let before = try regularFileMetadata(descriptor: fd.rawValue)
-            let data = try DarwinFS.readAllBytes(
-                descriptor: fd.rawValue,
-                maximumByteCount: maximumByteCount,
-                hintCapacity: Int(before.byteCount),
-                hooks: hooks
-            )
-            hooks.emit(.bytesRead)
-            let after = try regularFileMetadata(descriptor: fd.rawValue)
-            try chain.validateNamespace()
-            hooks.emit(.namespaceValidated)
-            try validateNameStillReferencesDescriptor(parentDescriptor: parent, leaf: leaf, metadata: after)
-            guard before == after else { throw WorkspaceAnchoredFileSystemError.unstable }
-            if maximumByteCount == nil, after.byteCount != Int64(data.count) {
-                throw WorkspaceAnchoredFileSystemError.unstable
+            return try body(chain, parent, leaf, fd.rawValue)
+        }
+    }
+
+    private static func openReadOnlyNoFollowAny(
+        rootAuthority: WorkspaceFileSystemRootAuthority, relativePath: String
+    ) throws -> OwnedFD {
+        try rootAuthority.withRetainedRootDescriptor { rootFD in
+            let raw = DarwinFS.openat(rootFD, relativePath, flags: O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
+            guard let fd = OwnedFD(taking: raw) else {
+                throw DarwinFS.openError(parentFD: rootFD, path: relativePath, code: errno)
             }
-            hooks.emit(.postflight)
-            try validateNameStillReferencesDescriptor(parentDescriptor: parent, leaf: leaf, metadata: after)
-            try chain.validateNamespace()
-            let finalMetadata = try regularFileMetadata(descriptor: fd.rawValue)
-            guard after == finalMetadata else { throw WorkspaceAnchoredFileSystemError.unstable }
-            try validateNameStillReferencesDescriptor(parentDescriptor: parent, leaf: leaf, metadata: finalMetadata)
-            try chain.validateNamespace()
-            return ReadResult(data: data, metadata: finalMetadata)
+            return fd
         }
     }
 }

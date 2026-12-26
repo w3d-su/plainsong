@@ -8,8 +8,7 @@ public struct WorkspaceFileSystemIdentity: Sendable, Hashable {
     public let inode: UInt64
 
     public init(device: UInt64, inode: UInt64) {
-        self.device = device
-        self.inode = inode
+        self.device = device; self.inode = inode
     }
 }
 
@@ -23,19 +22,13 @@ public struct WorkspaceCoherentFileMetadata: Sendable, Equatable {
     public let changeNanoseconds: Int64
 
     public init(
-        identity: WorkspaceFileSystemIdentity,
-        byteCount: Int64,
-        modificationSeconds: Int64,
-        modificationNanoseconds: Int64,
-        changeSeconds: Int64,
-        changeNanoseconds: Int64
+        identity: WorkspaceFileSystemIdentity, byteCount: Int64,
+        modificationSeconds: Int64, modificationNanoseconds: Int64,
+        changeSeconds: Int64, changeNanoseconds: Int64
     ) {
-        self.identity = identity
-        self.byteCount = byteCount
-        self.modificationSeconds = modificationSeconds
-        self.modificationNanoseconds = modificationNanoseconds
-        self.changeSeconds = changeSeconds
-        self.changeNanoseconds = changeNanoseconds
+        self.identity = identity; self.byteCount = byteCount
+        self.modificationSeconds = modificationSeconds; self.modificationNanoseconds = modificationNanoseconds
+        self.changeSeconds = changeSeconds; self.changeNanoseconds = changeNanoseconds
     }
 }
 
@@ -45,16 +38,8 @@ public struct WorkspaceCoherentFileSnapshot: Sendable, Equatable {
     public let sha256Digest: String
     public let metadata: WorkspaceCoherentFileMetadata
 
-    public init(
-        text: String,
-        exactBytes: Data,
-        sha256Digest: String,
-        metadata: WorkspaceCoherentFileMetadata
-    ) {
-        self.text = text
-        self.exactBytes = exactBytes
-        self.sha256Digest = sha256Digest
-        self.metadata = metadata
+    public init(text: String, exactBytes: Data, sha256Digest: String, metadata: WorkspaceCoherentFileMetadata) {
+        self.text = text; self.exactBytes = exactBytes; self.sha256Digest = sha256Digest; self.metadata = metadata
     }
 }
 
@@ -80,21 +65,18 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         case accessBegan, cancelled, accessEnded
         case preflight(Int), rootAnchored(Int), parentAnchored(Int), opened(Int), bytesRead(Int)
         case postflight(Int), digestChunk(Int), retry(Int)
-        case componentOpened(Int, String)
-        case readChunk(Int, Int)
+        case componentOpened(Int, String), readChunk(Int, Int)
     }
 
     let retryLimit: Int
     let eventHandler: (@Sendable (Event) -> Void)?
 
     public init(retryLimit: Int = 3) {
-        self.retryLimit = max(1, retryLimit)
-        eventHandler = nil
+        self.retryLimit = max(1, retryLimit); eventHandler = nil
     }
 
     init(retryLimit: Int = 3, eventHandler: @escaping @Sendable (Event) -> Void) {
-        self.retryLimit = max(1, retryLimit)
-        self.eventHandler = eventHandler
+        self.retryLimit = max(1, retryLimit); self.eventHandler = eventHandler
     }
 
     public func readCoherentFile(at url: URL) async -> WorkspaceCoherentFileReadOutcome {
@@ -102,48 +84,35 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         return await readCoherentFile(at: location)
     }
 
-    private enum ReadAttemptOutcome {
-        case success(WorkspaceAnchoredFileSystem.ReadResult)
-        case failure(WorkspaceCoherentFileReadOutcome)
-    }
-
     public func readCoherentFile(at location: WorkspaceFileSystemLocation) async -> WorkspaceCoherentFileReadOutcome {
-        let attemptOutcome = WorkspaceAnchoredFileSystem
-            .withSecurityScopedAccess(to: location) { () -> ReadAttemptOutcome in
+        let outcome: (WorkspaceAnchoredFileSystem.ReadResult?, WorkspaceCoherentFileReadOutcome?) =
+            WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
                 eventHandler?(.accessBegan)
                 defer { eventHandler?(.accessEnded) }
                 for attempt in 0 ..< retryLimit {
-                    if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
+                    if Task.isCancelled { eventHandler?(.cancelled); return (nil, .cancelled) }
                     eventHandler?(.preflight(attempt))
-                    if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
-                    let result = readAttempt(at: location, attempt: attempt)
-                    if case .failure(.unstable) = result, attempt + 1 < retryLimit {
-                        if Task.isCancelled { eventHandler?(.cancelled); return .failure(.cancelled) }
-                        eventHandler?(.retry(attempt))
-                        continue
-                    }
-                    return result
+                    if Task.isCancelled { eventHandler?(.cancelled); return (nil, .cancelled) }
+                    do {
+                        let hooks = anchoredHooks(for: attempt)
+                        return try (
+                            WorkspaceAnchoredFileSystem.read(location, maximumByteCount: nil, hooks: hooks),
+                            nil
+                        )
+                    } catch let error as WorkspaceAnchoredFileSystemError {
+                        let mapped = mapReadError(error)
+                        if mapped == .unstable, attempt + 1 < retryLimit {
+                            if Task.isCancelled { eventHandler?(.cancelled); return (nil, .cancelled) }
+                            eventHandler?(.retry(attempt))
+                            continue
+                        }
+                        return (nil, mapped)
+                    } catch { return (nil, .unreadable) }
                 }
-                return .failure(.unstable)
+                return (nil, .unstable)
             }
-        switch attemptOutcome {
-        case let .success(read): return prepareSnapshot(from: read)
-        case let .failure(outcome): return outcome
-        }
-    }
-
-    private func readAttempt(
-        at location: WorkspaceFileSystemLocation,
-        attempt: Int
-    ) -> ReadAttemptOutcome {
-        let hooks = anchoredHooks(for: attempt)
-        do {
-            return try .success(WorkspaceAnchoredFileSystem.read(location, maximumByteCount: nil, hooks: hooks))
-        } catch let error as WorkspaceAnchoredFileSystemError {
-            return .failure(mapReadError(error))
-        } catch {
-            return .failure(.unreadable)
-        }
+        if let read = outcome.0 { return prepareSnapshot(from: read) }
+        return outcome.1 ?? .unreadable
     }
 
     private func anchoredHooks(for attempt: Int) -> WorkspaceAnchoredFileSystem.Hooks {
@@ -164,21 +133,13 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
 
     private func mapReadError(_ error: WorkspaceAnchoredFileSystemError) -> WorkspaceCoherentFileReadOutcome {
         switch error {
-        case .missing:
-            return .missing
-        case .symbolicLink:
-            return .symbolicLink
-        case .notRegularFile:
-            return .notRegularFile
-        case .changedIdentity, .namespaceChanged:
-            return .namespaceChanged
-        case .changedContent, .unstable:
-            return .unstable
-        case .cancelled:
-            eventHandler?(.cancelled)
-            return .cancelled
-        default:
-            return .unreadable
+        case .missing: return .missing
+        case .symbolicLink: return .symbolicLink
+        case .notRegularFile: return .notRegularFile
+        case .changedIdentity, .namespaceChanged: return .namespaceChanged
+        case .changedContent, .unstable: return .unstable
+        case .cancelled: eventHandler?(.cancelled); return .cancelled
+        default: return .unreadable
         }
     }
 
@@ -192,16 +153,14 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         let digest: String
         if let handler = eventHandler {
             var hasher = SHA256()
-            let chunk = 64 * 1024
             var offset = 0
             var index = 0
             while offset < result.data.count {
                 if Task.isCancelled { handler(.cancelled); return .cancelled }
-                let end = min(offset + chunk, result.data.count)
+                let end = min(offset + 64 * 1024, result.data.count)
                 hasher.update(data: result.data[offset ..< end])
                 handler(.digestChunk(index))
-                offset = end
-                index += 1
+                offset = end; index += 1
             }
             if Task.isCancelled { handler(.cancelled); return .cancelled }
             digest = SHA256Hex.hexString(from: hasher.finalize())
@@ -209,9 +168,7 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
             digest = SHA256Hex.digest(of: result.data)
             if Task.isCancelled { return .cancelled }
         }
-        return .loaded(WorkspaceCoherentFileSnapshot(
-            text: text, exactBytes: result.data, sha256Digest: digest, metadata: result.metadata
-        ))
+        return .loaded(.init(text: text, exactBytes: result.data, sha256Digest: digest, metadata: result.metadata))
     }
 
     static func metadata(from fileStatus: stat) -> WorkspaceCoherentFileMetadata {
@@ -220,6 +177,12 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
 
     static func isRegularFile(_ fileStatus: stat) -> Bool {
         DarwinFS.isRegularFile(fileStatus)
+    }
+}
+
+extension WorkspaceFileSystemIdentity {
+    init(exportStatus status: stat) {
+        self = DarwinFS.identity(from: status)
     }
 }
 
@@ -239,36 +202,32 @@ public struct WorkspaceNoFollowFileTargetInspection: Sendable, Equatable {
     public let parentIsCaseSensitive: Bool
 
     public init(
-        state: WorkspaceNoFollowFileTargetState,
-        canonicalLocation: WorkspaceFileSystemLocation,
+        state: WorkspaceNoFollowFileTargetState, canonicalLocation: WorkspaceFileSystemLocation,
         parentIsCaseSensitive: Bool
     ) {
-        self.state = state
-        self.canonicalLocation = canonicalLocation
-        self.parentIsCaseSensitive = parentIsCaseSensitive
+        self.state = state; self.canonicalLocation = canonicalLocation; self
+            .parentIsCaseSensitive = parentIsCaseSensitive
     }
 }
 
 public enum WorkspaceNoFollowFileInspector {
-    public static func inspectFileTarget(
-        at location: WorkspaceFileSystemLocation
-    ) throws -> WorkspaceNoFollowFileTargetInspection {
+    public static func inspectFileTarget(at location: WorkspaceFileSystemLocation) throws
+        -> WorkspaceNoFollowFileTargetInspection
+    {
         try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
             try WorkspaceAnchoredFileSystem.inspectFileTarget(location)
         }
     }
 
     public static func status(at url: URL) -> WorkspaceNoFollowFileStatus {
-        guard let location = try? WorkspaceFileSystemLocation(fileURL: url) else { return .unreadable }
-        return status(at: location)
+        (try? WorkspaceFileSystemLocation(fileURL: url)).map(status(at:)) ?? .unreadable
     }
 
     public static func status(at location: WorkspaceFileSystemLocation) -> WorkspaceNoFollowFileStatus {
         do {
-            let metadata = try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
+            return try .regular(WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
                 try WorkspaceAnchoredFileSystem.validate(location)
-            }
-            return .regular(metadata.identity)
+            }.identity)
         } catch let error as WorkspaceAnchoredFileSystemError {
             return switch error {
             case .missing: .missing
@@ -276,8 +235,6 @@ public enum WorkspaceNoFollowFileInspector {
             case .notRegularFile: .notRegularFile
             default: .unreadable
             }
-        } catch {
-            return .unreadable
-        }
+        } catch { return .unreadable }
     }
 }

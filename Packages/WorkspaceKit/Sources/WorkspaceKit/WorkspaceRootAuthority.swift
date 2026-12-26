@@ -2,10 +2,7 @@ import Darwin
 import Foundation
 import WorkspaceCore
 
-/// One immutable filesystem namespace authority captured before an operation begins.
-///
-/// Opens the selected directory once, samples physical identity and canonical spelling from that
-/// descriptor, verifies that spelling still names it, and retains the descriptor via `OwnedFD`.
+/// Immutable filesystem namespace authority captured once before an operation begins.
 public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
     enum CaptureEvent: Equatable {
         case selectedRootOpened, identitySampled, canonicalPathDerived, canonicalPathVerified
@@ -13,14 +10,16 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
 
     struct CaptureHooks {
         static let production = CaptureHooks()
-        let eventHandler: (@Sendable (CaptureEvent) -> Void)?
-        init(eventHandler: (@Sendable (CaptureEvent) -> Void)? = nil) {
-            self.eventHandler = eventHandler
-        }
-
+        var eventHandler: (@Sendable (CaptureEvent) -> Void)?
         func emit(_ event: CaptureEvent) {
             eventHandler?(event)
         }
+    }
+
+    fileprivate struct CapturedDescriptor {
+        let descriptor: RetainedDescriptor
+        let canonicalURL: URL
+        let identity: WorkspaceFileSystemIdentity
     }
 
     public let canonicalRootURL: URL
@@ -41,29 +40,26 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
     init(rootURL: URL, securityScopedURL: URL? = nil, hooks: CaptureHooks) throws {
         _ = try WorkspaceLiteralFileURL.absolutePath(of: rootURL)
         let scopedURL = securityScopedURL ?? rootURL
-        let capture = try SecurityScopedAccess.withAccess(to: scopedURL) {
+        let captured = try SecurityScopedAccess.withAccess(to: scopedURL) {
             try Self.captureDescriptor(rootURL: rootURL, hooks: hooks)
         }
         originalRootURL = rootURL
         self.securityScopedURL = scopedURL
-        canonicalRootURL = capture.canonicalRootURL
-        rootComponentSpellings = [capture.canonicalRootURL, rootURL]
+        canonicalRootURL = captured.canonicalURL
+        rootComponentSpellings = [captured.canonicalURL, rootURL]
             .map { $0.path(percentEncoded: false).splitOnPathSeparator(omittingEmptySubsequences: true) }
-        physicalIdentity = capture.identity
-        descriptorLifetime = capture.descriptor
+        physicalIdentity = captured.identity
+        descriptorLifetime = captured.descriptor
     }
 
     public static func capture(
-        rootURL: URL,
-        securityScopedURL: URL? = nil
+        rootURL: URL, securityScopedURL: URL? = nil
     ) async throws -> WorkspaceFileSystemRootAuthority {
         try await withCapturedRoot(rootURL: rootURL, securityScopedURL: securityScopedURL) { $0 }
     }
 
     static func withCapturedRoot<Value: Sendable>(
-        rootURL: URL,
-        securityScopedURL: URL? = nil,
-        hooks: CaptureHooks = .production,
+        rootURL: URL, securityScopedURL: URL? = nil, hooks: CaptureHooks = .production,
         _ operation: @escaping @Sendable (WorkspaceFileSystemRootAuthority) throws -> Value
     ) async throws -> Value {
         try Task.checkCancellation()
@@ -91,9 +87,10 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         try WorkspaceAnchoredFileSystem.checkCancellation()
         try validateCanonicalBinding()
         try WorkspaceAnchoredFileSystem.checkCancellation()
-        let descriptor = try Self.openDirectory(at: selectedRootURL, noFollow: false)
-        let selectedIdentity = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(descriptor.rawValue)
-        guard selectedIdentity == physicalIdentity else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
+        let fd = try Self.openDirectory(at: selectedRootURL, noFollow: false)
+        guard try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(fd.rawValue) == physicalIdentity else {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+        }
         try WorkspaceAnchoredFileSystem.checkCancellation()
     }
 
@@ -114,19 +111,14 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
     }
 
     public func relativePath(forFileURL fileURL: URL) throws -> String {
-        let fileComponents = try WorkspaceLiteralFileURL.absolutePath(of: fileURL)
+        let fileComps = try WorkspaceLiteralFileURL.absolutePath(of: fileURL)
             .splitOnPathSeparator(omittingEmptySubsequences: true)
         guard let longest = rootComponentSpellings
-            .filter({ root in
-                fileComponents.count > root.count
-                    && zip(fileComponents, root).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
-            })
+            .filter({ fileComps.count > $0.count && zip(fileComps, $0).allSatisfy { $0.utf8.elementsEqual($1.utf8) } })
             .max(by: { $0.count < $1.count })
-        else {
-            throw WorkspaceRootContainmentError.fileOutsideRoot
-        }
+        else { throw WorkspaceRootContainmentError.fileOutsideRoot }
         return try WorkspaceRootContainment.normalizedRelativePath(
-            fileComponents.dropFirst(longest.count).joined(separator: "/")
+            fileComps.dropFirst(longest.count).joined(separator: "/")
         )
     }
 
@@ -134,51 +126,38 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         try canonicalizedLocation(relativePath: relativePath(forFileURL: fileURL))
     }
 
-    /// Follows aliases once through the retained root descriptor, returning a no-follow canonical
-    /// location under this same authority.
     func canonicalizedLocation(relativePath: String) throws -> WorkspaceFileSystemLocation {
-        let normalizedPath = try WorkspaceRootContainment.normalizedRelativePath(relativePath)
+        let normalized = try WorkspaceRootContainment.normalizedRelativePath(relativePath)
         try validateCanonicalBinding()
-        let descriptor = try descriptorLifetime.withDescriptor { rootDescriptor -> OwnedFD in
-            let raw = normalizedPath.withCStringPreservingErrno {
-                Darwin.openat(rootDescriptor, $0, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
-            }
-            guard let fd = OwnedFD(taking: raw) else {
-                throw Self.errorForFailedAliasOpen(rootDescriptor: rootDescriptor, relativePath: normalizedPath)
-            }
+        let fd = try descriptorLifetime.withDescriptor { rootFD -> OwnedFD in
+            guard let fd = OwnedFD(taking: DarwinFS.openat(
+                rootFD,
+                normalized,
+                flags: O_RDONLY | O_CLOEXEC | O_NONBLOCK
+            ))
+            else { throw DarwinFS.openError(parentFD: rootFD, path: normalized, code: errno) }
             return fd
         }
-        var status = stat()
-        guard Darwin.fstat(descriptor.rawValue, &status) == 0 else {
-            throw WorkspaceAnchoredFileSystemError.unreadable
+        guard let st = DarwinFS.fstat(fd.rawValue) else { throw WorkspaceAnchoredFileSystemError.unreadable }
+        guard DarwinFS.isRegularFile(st) else { throw WorkspaceAnchoredFileSystemError.notRegularFile }
+        let loc = try location(relativePath: self.relativePath(forFileURL: Self.descriptorURL(
+            fd.rawValue,
+            isDirectory: false
+        )))
+        guard try WorkspaceAnchoredFileSystem.validate(loc).identity == DarwinFS.identity(from: st) else {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
         }
-        guard DarwinFS.isRegularFile(status) else { throw WorkspaceAnchoredFileSystemError.notRegularFile }
-        let openedIdentity = DarwinFS.identity(from: status)
-        let canonicalURL = try Self.descriptorURL(descriptor.rawValue, isDirectory: false)
-        let location = try location(relativePath: self.relativePath(forFileURL: canonicalURL))
-        let validated = try WorkspaceAnchoredFileSystem.validate(location)
-        guard validated.identity == openedIdentity else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
-        return location
+        return loc
     }
 
     func validateCanonicalBinding() throws {
         try WorkspaceAnchoredFileSystem.checkCancellation()
-        let retainedIdentity = try descriptorLifetime.withDescriptor {
-            try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity($0)
-        }
-        guard retainedIdentity == physicalIdentity else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
+        guard try descriptorLifetime.withDescriptor(WorkspaceAnchoredFileSystem.directoryDescriptorIdentity)
+            == physicalIdentity
+        else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
         do {
             try WorkspaceAnchoredFileSystem.checkCancellation()
-            let verify = try Self.openDirectory(at: canonicalRootURL, noFollow: true)
-            let verifyIdentity = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(verify.rawValue)
-            guard verifyIdentity == physicalIdentity,
-                  try WorkspaceLiteralFileURL.pathBytesMatch(
-                      Self.descriptorURL(verify.rawValue, isDirectory: true),
-                      canonicalRootURL
-                  )
-            else {
-                throw WorkspaceAnchoredFileSystemError.namespaceChanged
-            }
+            try Self.verifyCanonicalDirectory(at: canonicalRootURL, expectedIdentity: physicalIdentity)
         } catch is CancellationError {
             throw CancellationError()
         } catch WorkspaceAnchoredFileSystemError.cancelled {
@@ -192,7 +171,6 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         try descriptorLifetime.withDescriptor(body)
     }
 
-    /// Joins a descriptor-derived parent URL and literal leaf without Foundation NFD normalization.
     func relativePath(forCanonicalDescriptorParentURL parentURL: URL, leaf: String) throws -> String {
         let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(canonicalRootURL.path(percentEncoded: false))
         let parentPath = WorkspaceRootContainment.normalizedDirectoryPath(parentURL.path(percentEncoded: false))
@@ -204,11 +182,8 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
 
     static func descriptorURL(_ descriptor: Int32, isDirectory: Bool) throws -> URL {
         var info = vnode_fdinfowithpath()
-        let result = Darwin.proc_pidfdinfo(
-            Darwin.getpid(), descriptor, PROC_PIDFDVNODEPATHINFO,
-            &info, Int32(MemoryLayout<vnode_fdinfowithpath>.size)
-        )
-        guard result == MemoryLayout<vnode_fdinfowithpath>.size else {
+        let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+        guard Darwin.proc_pidfdinfo(Darwin.getpid(), descriptor, PROC_PIDFDVNODEPATHINFO, &info, size) == size else {
             throw WorkspaceAnchoredFileSystemError.unreadable
         }
         let path = withUnsafePointer(to: &info.pvip.vip_path) {
@@ -220,56 +195,38 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
 }
 
 private extension WorkspaceFileSystemRootAuthority {
-    struct CapturedDescriptor {
-        let descriptor: RetainedDescriptor
-        let canonicalRootURL: URL
-        let identity: WorkspaceFileSystemIdentity
-    }
-
-    static func captureDescriptor(
-        rootURL: URL,
-        hooks: CaptureHooks
-    ) throws -> CapturedDescriptor {
+    static func captureDescriptor(rootURL: URL, hooks: CaptureHooks) throws -> CapturedDescriptor {
         try WorkspaceAnchoredFileSystem.checkCancellation()
-        let descriptor = try openDirectory(at: rootURL, noFollow: false)
+        let fd = try openDirectory(at: rootURL, noFollow: false)
         hooks.emit(.selectedRootOpened)
         try WorkspaceAnchoredFileSystem.checkCancellation()
-
-        let identity = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(descriptor.rawValue)
+        let identity = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(fd.rawValue)
         hooks.emit(.identitySampled)
         try WorkspaceAnchoredFileSystem.checkCancellation()
-
-        let canonicalURL = try descriptorURL(descriptor.rawValue, isDirectory: true)
+        let canonicalURL = try descriptorURL(fd.rawValue, isDirectory: true)
         hooks.emit(.canonicalPathDerived)
         try WorkspaceAnchoredFileSystem.checkCancellation()
-
-        let verification = try openDirectory(at: canonicalURL, noFollow: true)
-        let verifyIdentity = try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(verification.rawValue)
-        guard verifyIdentity == identity,
-              try WorkspaceLiteralFileURL.pathBytesMatch(
-                  descriptorURL(verification.rawValue, isDirectory: true),
-                  canonicalURL
-              )
-        else {
-            throw WorkspaceAnchoredFileSystemError.namespaceChanged
-        }
+        try verifyCanonicalDirectory(at: canonicalURL, expectedIdentity: identity)
         hooks.emit(.canonicalPathVerified)
         try WorkspaceAnchoredFileSystem.checkCancellation()
-        return CapturedDescriptor(
-            descriptor: RetainedDescriptor(descriptor),
-            canonicalRootURL: canonicalURL,
-            identity: identity
-        )
+        return CapturedDescriptor(descriptor: RetainedDescriptor(fd), canonicalURL: canonicalURL, identity: identity)
+    }
+
+    static func verifyCanonicalDirectory(at url: URL, expectedIdentity: WorkspaceFileSystemIdentity) throws {
+        let fd = try openDirectory(at: url, noFollow: true)
+        guard try WorkspaceAnchoredFileSystem.directoryDescriptorIdentity(fd.rawValue) == expectedIdentity,
+              try WorkspaceLiteralFileURL.pathBytesMatch(descriptorURL(fd.rawValue, isDirectory: true), url)
+        else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
     }
 
     static func openDirectory(at url: URL, noFollow: Bool) throws -> OwnedFD {
         let flags = O_DIRECTORY | O_CLOEXEC | (noFollow ? O_NOFOLLOW : 0)
         let path = try WorkspaceLiteralFileURL.absolutePath(of: url)
-        var raw = path.withCStringPreservingErrno { Darwin.open($0, O_RDONLY | flags) }
+        var raw = DarwinFS.openat(AT_FDCWD, path, flags: O_RDONLY | flags)
         if raw < 0, errno == EACCES || errno == EPERM {
-            raw = path.withCStringPreservingErrno { Darwin.open($0, O_SEARCH | flags) }
+            raw = DarwinFS.openat(AT_FDCWD, path, flags: O_SEARCH | flags)
         }
-        guard let descriptor = OwnedFD(taking: raw) else {
+        guard let fd = OwnedFD(taking: raw) else {
             throw switch errno {
             case ENOENT: WorkspaceAnchoredFileSystemError.missing
             case ELOOP: WorkspaceAnchoredFileSystemError.symbolicLink
@@ -277,23 +234,6 @@ private extension WorkspaceFileSystemRootAuthority {
             default: WorkspaceAnchoredFileSystemError.unreadable
             }
         }
-        return descriptor
-    }
-
-    static func errorForFailedAliasOpen(
-        rootDescriptor: Int32,
-        relativePath: String
-    ) -> WorkspaceAnchoredFileSystemError {
-        let openError = errno
-        var status = stat()
-        let result = relativePath.withCStringPreservingErrno {
-            Darwin.fstatat(rootDescriptor, $0, &status, AT_SYMLINK_NOFOLLOW)
-        }
-        if result == 0, (status.st_mode & S_IFMT) == S_IFLNK { return .symbolicLink }
-        return switch openError {
-        case ENOENT, ENOTDIR: .missing
-        case ELOOP: .symbolicLink
-        default: .unreadable
-        }
+        return fd
     }
 }

@@ -30,12 +30,6 @@ public struct ExportArtifactWriteRequest: ~Copyable, Sendable {
 
 public enum ExportArtifactOwnershipDecision: Sendable, Equatable { case permitted, refused }
 
-extension WorkspaceFileSystemIdentity {
-    init(exportStatus status: stat) {
-        self = DarwinFS.identity(from: status)
-    }
-}
-
 public struct ExportArtifactLeafInspection: Sendable, Equatable {
     public let state: WorkspaceNoFollowFileTargetState
     public let canonicalLeafURL: URL
@@ -103,10 +97,10 @@ public struct ExportArtifactIndeterminateWrite: Sendable, Equatable {
         unprovenDirectoryURLs: [URL], residueIsInPurgeableTemporaryFolder: Bool
     ) {
         self.reason = reason; self.selectedURL = selectedURL; self.destinationState = destinationState
-        self.residue = residue; self.stagingURL = stagingURL; self
-            .itemReplacementDirectoryURL = itemReplacementDirectoryURL
-        self.unprovenDirectoryURLs = unprovenDirectoryURLs; self
-            .residueIsInPurgeableTemporaryFolder = residueIsInPurgeableTemporaryFolder
+        self.residue = residue; self.stagingURL = stagingURL
+        self.itemReplacementDirectoryURL = itemReplacementDirectoryURL
+        self.unprovenDirectoryURLs = unprovenDirectoryURLs
+        self.residueIsInPurgeableTemporaryFolder = residueIsInPurgeableTemporaryFolder
     }
 }
 
@@ -145,45 +139,22 @@ struct ExportArtifactWriterCall: Equatable, Sendable {
 }
 
 struct ExportArtifactSyscallFailure: Error, Equatable { let code: Int32 }
-
 typealias ExportArtifactPathAttributes = DarwinFS.PathAttributes
 
 struct ExportArtifactWriterHooks: Sendable {
     static let production = ExportArtifactWriterHooks()
-    let itemReplacementDirectory: (@Sendable (URL) throws -> URL)?
-    let volumeCapabilities: (@Sendable (URL) -> ExportArtifactVolumeCapabilities?)?
-    let volumeRoot: (@Sendable (URL) -> Bool?)?
-    let isUbiquitous: (@Sendable (URL) -> Bool)?
-    let fileCoordinator: (@Sendable () -> NSFileCoordinator)?
-    let observer: (@Sendable (ExportArtifactWriterCall) -> Void)?
-    let kernelPathObserver: (@Sendable (String, [UInt8]) -> Void)?
-    let kernelPathOverrideForTesting: (@Sendable (String, [UInt8]) -> [UInt8])?
-    let beforeStep: (@Sendable (ExportArtifactWriterStep) -> Void)?
-    let injectedFailure: (@Sendable (ExportArtifactWriterStep) -> Int32?)?
-    let afterPreflight: (@Sendable () -> Void)?
-    let afterPublication: (@Sendable () -> Void)?
-
-    init(
-        itemReplacementDirectory: (@Sendable (URL) throws -> URL)? = nil,
-        volumeCapabilities: (@Sendable (URL) -> ExportArtifactVolumeCapabilities?)? = nil,
-        volumeRoot: (@Sendable (URL) -> Bool?)? = nil,
-        isUbiquitous: (@Sendable (URL) -> Bool)? = nil,
-        fileCoordinator: (@Sendable () -> NSFileCoordinator)? = nil,
-        observer: (@Sendable (ExportArtifactWriterCall) -> Void)? = nil,
-        kernelPathObserver: (@Sendable (String, [UInt8]) -> Void)? = nil,
-        kernelPathOverrideForTesting: (@Sendable (String, [UInt8]) -> [UInt8])? = nil,
-        beforeStep: (@Sendable (ExportArtifactWriterStep) -> Void)? = nil,
-        injectedFailure: (@Sendable (ExportArtifactWriterStep) -> Int32?)? = nil,
-        afterPreflight: (@Sendable () -> Void)? = nil,
-        afterPublication: (@Sendable () -> Void)? = nil
-    ) {
-        self.itemReplacementDirectory = itemReplacementDirectory; self.volumeCapabilities = volumeCapabilities
-        self.volumeRoot = volumeRoot; self.isUbiquitous = isUbiquitous; self.fileCoordinator = fileCoordinator
-        self.observer = observer; self.kernelPathObserver = kernelPathObserver
-        self.kernelPathOverrideForTesting = kernelPathOverrideForTesting; self.beforeStep = beforeStep
-        self.injectedFailure = injectedFailure; self.afterPreflight = afterPreflight; self
-            .afterPublication = afterPublication
-    }
+    var itemReplacementDirectory: (@Sendable (URL) throws -> URL)?
+    var volumeCapabilities: (@Sendable (URL) -> ExportArtifactVolumeCapabilities?)?
+    var volumeRoot: (@Sendable (URL) -> Bool?)?
+    var isUbiquitous: (@Sendable (URL) -> Bool)?
+    var fileCoordinator: (@Sendable () -> NSFileCoordinator)?
+    var observer: (@Sendable (ExportArtifactWriterCall) -> Void)?
+    var kernelPathObserver: (@Sendable (String, [UInt8]) -> Void)?
+    var kernelPathOverrideForTesting: (@Sendable (String, [UInt8]) -> [UInt8])?
+    var beforeStep: (@Sendable (ExportArtifactWriterStep) -> Void)?
+    var injectedFailure: (@Sendable (ExportArtifactWriterStep) -> Int32?)?
+    var afterPreflight: (@Sendable () -> Void)?
+    var afterPublication: (@Sendable () -> Void)?
 
     func perform(
         _ step: ExportArtifactWriterStep, _ op: ExportArtifactWriterCall.Operation, path: String, _ body: () -> Int32
@@ -208,20 +179,16 @@ struct ExportArtifactWriterHooks: Sendable {
     func pathAttributes(
         _ path: String, step: ExportArtifactWriterStep, options: Int32
     ) -> Result<ExportArtifactPathAttributes, ExportArtifactSyscallFailure> {
-        var request = attrlist()
-        request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
-        request.commonattr = attrgroup_t(ATTR_CMN_DEVID) | attrgroup_t(ATTR_CMN_OBJTYPE)
+        var req = attrlist()
+        req.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        req.commonattr = attrgroup_t(ATTR_CMN_DEVID) | attrgroup_t(ATTR_CMN_OBJTYPE)
             | attrgroup_t(ATTR_CMN_FILEID) | attrgroup_t(ATTR_CMN_FULLPATH)
         var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN) + 64)
         return perform(step, .fullPath, path: path) {
             buffer.withUnsafeMutableBytes { raw in
-                path.withCStringPreservingErrno { Darwin.getattrlist(
-                    $0,
-                    &request,
-                    raw.baseAddress,
-                    raw.count,
-                    UInt32(options)
-                ) }
+                path.withCStringPreservingErrno {
+                    Darwin.getattrlist($0, &req, raw.baseAddress, raw.count, UInt32(options))
+                }
             }
         }.flatMap { _ in
             buffer.withUnsafeBytes(DarwinFS.PathAttributes.parse).map { .success($0) } ?? .failure(.init(code: EIO))
@@ -243,10 +210,9 @@ struct ExportArtifactWriterHooks: Sendable {
         guard let values = try? url.resourceValues(forKeys: [
             .volumeSupportsExclusiveRenamingKey,
             .volumeSupportsSwapRenamingKey,
-        ]) else {
-            return nil
-        }
-        return ExportArtifactVolumeCapabilities(
+        ])
+        else { return nil }
+        return .init(
             exclusiveRename: values.volumeSupportsExclusiveRenaming == true,
             exchangeRename: values.volumeSupportsSwapRenaming == true
         )
@@ -266,9 +232,9 @@ struct ExportArtifactWriterHooks: Sendable {
 }
 
 public enum ExportArtifactWriter {
-    public static func inspectDestination(at destinationURL: URL,
-                                          kind: ExportArtifactKind) -> ExportArtifactDestinationInspection
-    {
+    public static func inspectDestination(
+        at destinationURL: URL, kind: ExportArtifactKind
+    ) -> ExportArtifactDestinationInspection {
         inspectDestination(at: destinationURL, kind: kind, hooks: .production)
     }
 
@@ -276,7 +242,7 @@ public enum ExportArtifactWriter {
         -> Result<ExportArtifactLeafInspection, ExportArtifactFailure>
     {
         ExportArtifactSelection.parse(destinationURL, kind: nil).flatMap { sel in
-            SecurityScopedAccess.withAccess(to: destinationURL) { inspect(sel, hooks: .production).map(\.inspection) }
+            SecurityScopedAccess.withAccess(to: destinationURL) { inspect(sel, hooks: .production).map(\.1) }
         }
     }
 
@@ -295,9 +261,9 @@ public enum ExportArtifactWriter {
             SecurityScopedAccess.withAccess(to: destinationURL) {
                 switch inspect(sel, hooks: hooks) {
                 case let .failure(failure): return .refused(failure)
-                case let .success(pre):
-                    if let fail = volumeCapabilityFailure(sel, proof: pre.proof, hooks: hooks) { return .refused(fail) }
-                    return switch pre.proof.state {
+                case let .success((proof, _)):
+                    if let fail = volumeCapabilityFailure(sel, proof: proof, hooks: hooks) { return .refused(fail) }
+                    return switch proof.state {
                     case .missing: .newLeaf
                     case let .regular(id): .existingRegularFile(id)
                     }
@@ -310,7 +276,7 @@ public enum ExportArtifactWriter {
         _ request: consuming ExportArtifactWriteRequest, appPrivateRoot: URL?,
         ownership: ExportArtifactOwnershipCheck, hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactWriteOutcome {
-        let destURL = request.destinationURL; let disp = request.disposition; let bytes = request.bytes
+        let (destURL, disp, bytes) = (request.destinationURL, request.disposition, request.bytes)
         switch ExportArtifactSelection.parse(destURL, kind: request.kind) {
         case let .failure(failure): return .notCommitted(failure)
         case let .success(sel):
