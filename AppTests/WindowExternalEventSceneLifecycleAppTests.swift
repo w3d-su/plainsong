@@ -95,6 +95,45 @@ final class WindowExternalEventSceneLifecycleAppTests: WindowExternalEventSceneT
         XCTAssertEqual(sceneRequests, 0)
     }
 
+    /// Two files from one Finder Open With while Plainsong is not running: the first opens in
+    /// the launch scene, and no scene has appeared yet to install `openWindow`.
+    func testTheSecondFileOfAColdLaunchOpensBesideTheFirst() throws {
+        let openScene = installNoOpenerYet()
+        let launch = makeScene()
+
+        try launch.openExternalURL(write("A.md", "alpha"), openScene: openScene)
+        try launch.openExternalURL(write("B.md", "beta"), openScene: openScene)
+
+        XCTAssertEqual(primary.shownSession.text, "alpha")
+        attach(launch)
+        XCTAssertEqual(attachNextScene().shownSession.text, "beta")
+        XCTAssertEqual(primary.shownSession.text, "alpha")
+    }
+
+    /// The same with a scene of its own for the second file: that scene becomes its window.
+    func testTheSecondFileOfAColdLaunchOpensInItsOwnEventScene() throws {
+        let openScene = installNoOpenerYet()
+        let launch = makeScene()
+        let event = makeScene()
+
+        try launch.openExternalURL(write("A.md", "alpha"), openScene: openScene)
+        try event.openExternalURL(write("B.md", "beta"), openScene: openScene)
+        attach(launch)
+        attach(event)
+
+        XCTAssertEqual(primary.shownSession.text, "alpha")
+        XCTAssertEqual(event.facade.shownSession.text, "beta")
+        XCTAssertEqual(pendingScenes, 0)
+    }
+
+    /// Forgets the opener the fixture installed, as before the first scene appears.
+    private func installNoOpenerYet() -> () -> Void {
+        WorkspaceSceneReopener.shared.resetForTesting()
+        WorkspaceSceneReopener.shared.remember(primary)
+        XCTAssertNil(WorkspaceSceneReopener.shared.sceneOpener)
+        return { [weak self] in self?.pendingScenes += 1 }
+    }
+
     func testLaunchRestoreDoesNotReplaceAFolderBeforeItsFirstDocumentLoads() throws {
         attachLaunchScene()
         let root = try makeRoot("blog", files: ["a.md": "alpha"])
@@ -237,6 +276,40 @@ final class WindowExternalEventSceneLifecycleAppTests: WindowExternalEventSceneT
         XCTAssertTrue(primary.isEmptyWorkspaceWindow)
         WorkspaceWindowRequests.shared.expireAllForTesting()
         XCTAssertNil(sibling.presentedError, "no open is reported as lost")
+    }
+
+    // MARK: - A window that waits to show a file
+
+    func testAnExternalOpenDoesNotTakeAWindowWaitingToShowAnotherFile() async throws {
+        attachLaunchScene()
+        try primary.open(url: write("X.md", "xray"), rememberAsLastOpened: false, preserveWorkspace: false)
+        bringToFront(primary)
+
+        let first = try deliver(write("A.md", "alpha"))
+        try closeOwnersWindow()
+        let second = try deliver(write("B.md", "beta"))
+        attach(first)
+        attach(second)
+        await settle()
+
+        XCTAssertEqual(first.facade.shownSession.text, "alpha")
+        XCTAssertEqual(second.facade.shownSession.text, "beta")
+        XCTAssertEqual(attachedFacades.count, 2)
+    }
+
+    func testANewFileDoesNotTakeAWindowWaitingToShowAnotherFile() throws {
+        attachLaunchScene()
+        try primary.open(url: write("X.md", "xray"), rememberAsLastOpened: false, preserveWorkspace: false)
+        bringToFront(primary)
+        attachesScenesImmediately = false
+        let first = try deliver(write("A.md", "alpha"))
+
+        first.facade.createNewFile(at: directory.appendingPathComponent("new.md"))
+        XCTAssertEqual(sceneRequests, 1, "the new file asks for a window of its own")
+        attach(first)
+
+        XCTAssertEqual(first.facade.shownSession.text, "alpha")
+        XCTAssertEqual(attachNextScene().shownSession.fileURL?.lastPathComponent, "new.md")
     }
 
     // MARK: - A scene that also holds a New Window request

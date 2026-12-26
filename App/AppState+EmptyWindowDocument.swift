@@ -51,4 +51,10 @@ extension AppState {
     var isEmptyWorkspaceWindow: Bool {
         workspaceRootURL == nil && isPristineEmptyDocument(shownSession)
     }
+
+    /// WD7: an empty window takes the next open, unless it already waits to show another file.
+    /// That open runs when the window attaches and would replace this one.
+    var takesNextOpenInPlace: Bool {
+        isEmptyWorkspaceWindow && !WorkspaceWindowRequests.shared.holdsOpen(for: self)
+    }
 }

@@ -156,6 +156,12 @@ final class WorkspaceWindowRequests {
         claim.request.action?(facade)
     }
 
+    /// Whether `facade`'s scene took an open that runs once its window attaches. File › New
+    /// Window has no action, so its window still counts as empty.
+    func holdsOpen(for facade: AppState) -> Bool {
+        claims.values.contains { $0.facade === facade && $0.request.action != nil }
+    }
+
     var hasWaitingRequests: Bool {
         !waiting.isEmpty || claims.values.contains { $0.facade != nil }
     }

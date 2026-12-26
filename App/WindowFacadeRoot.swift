@@ -34,7 +34,13 @@ final class WindowFacadeHolder: ObservableObject {
     /// that reaches an attached window follows the frontmost window, as before. Known limit:
     /// an OS that delivers the URL after attach leaves that window empty when WD1 or a
     /// refusal sends the open elsewhere.
-    func openExternalURL(_ url: URL) {
+    ///
+    /// `openScene` is SwiftUI's `openWindow`. At launch a URL arrives before any scene has
+    /// appeared and installed it, and without it a second file replaces the first.
+    func openExternalURL(_ url: URL, openScene: (() -> Void)? = nil) {
+        if let openScene {
+            WorkspaceSceneReopener.shared.installOpenScene(openScene)
+        }
         let router = KeyWindowRouter.shared
         let isRetired = ownerClaimToken.map { !router.isCurrentOwnerClaim($0, facade: facade) } ?? false
         guard !isRetired, !router.hasAttachedWindow(facade), WindowOpenAdmission.admits(facade.windowState) else {
@@ -72,7 +78,7 @@ struct WindowFacadeRoot: View {
             .environment(\.workspaceOwnerClaimToken, holder.ownerClaimToken)
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .onOpenURL { url in
-                holder.openExternalURL(url)
+                holder.openExternalURL(url) { openWindow(id: WorkspaceSceneReopener.sceneID) }
             }
             .onAppear {
                 WorkspaceSceneReopener.shared.installOpenScene {

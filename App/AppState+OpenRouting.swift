@@ -29,7 +29,7 @@ extension AppState {
             if !isDirectory, FileKind(url: url) == nil {
                 throw AppStateError.unsupportedFile(url)
             }
-            guard !isEmptyWorkspaceWindow,
+            guard !takesNextOpenInPlace,
                   WorkspaceWindowRequests.shared.canOpenNewWindow(for: registry)
             else {
                 // WD7: an empty window takes the open. Hosted fixtures have no scene for their

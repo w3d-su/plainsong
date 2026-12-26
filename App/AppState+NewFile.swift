@@ -88,7 +88,7 @@ extension AppState {
     func createNewFile(at url: URL) {
         let errorTitle = "Could Not Create File"
         do {
-            guard !isEmptyWorkspaceWindow,
+            guard !takesNextOpenInPlace,
                   WorkspaceWindowRequests.shared.canOpenNewWindow(for: registry)
             else {
                 try createEmptyFileAndOpen(at: url)
