@@ -178,4 +178,8 @@ python3 $evidence/analyze.py "$work/out"
 ~~~
 
 To analyse the archived launches instead: `tar -xzf $evidence/samples.tar.gz -C "$work"` and the
-last command.
+last command. `analyze.py` counts only complete pairs. It names every launch that did not finish,
+has no partner or is missing before the last file of its workload, and then ends with status 1.
+It cannot see launches missing after that file or a workload without any file, so compare the
+headings and their counts with four launches per round: 12 for `sweep` and `aimed`, 8 for `folder`
+and `steady`.

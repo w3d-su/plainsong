@@ -16,6 +16,10 @@ or more after it and is not included. The display's own latency is not included 
 "Longest pass in a pause" is the longest time the main thread was busy at once, from 150 ms after the last key of a
 burst until the next key. That is how long a key could have had to wait there. "End of a folder read" is the longest
 pass that starts 1.2 s or more after the last key.
+
+Only complete pairs of neighbouring launches are counted. Every other launch, and every number missing before the last
+file of a workload, is named first, and the status is then 1. Launches missing after the last file, or a workload
+without any file, cannot be seen here: compare the headings and their counts with what was run, four launches per round.
 """
 import glob, os, re, statistics, sys
 
@@ -81,6 +85,26 @@ def spread(values):
     return f"{statistics.median(ordered):.1f} / {ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]:.1f} / {ordered[-1]:.1f}"
 
 
+def complete_pairs(launches):
+    """The launches of one workload whose pair is complete, one pair after the other.
+
+    The order is before after after before, repeated, so the last launch of a pair and the first of the next are the same
+    build, and neighbours of different builds are a pair. There is one exception: a run that stops without a file for its
+    next launch leaves that number to the next run, which starts with before. An after and a before are therefore no pair
+    if a before comes ahead of them or an after behind them. One case is left: a run stops after the third launch of a
+    round, and the next run after its first, again without a file for the launch after it. The names are then those of a
+    run that never stopped, and the two are still taken for a pair."""
+    builds = {l["launch"]: l["build"] for l in launches}
+    runs = []
+    for one, two in zip(launches, launches[1:]):
+        number, order = one["launch"], (one["build"], two["build"])
+        planned = order == ("before", "after") or (
+            order == ("after", "before") and builds.get(number - 1) != "before" and builds.get(number + 2) != "after")
+        if planned and two["launch"] == number + 1 and one["done"] and two["done"]:
+            runs += [one, two]
+    return runs
+
+
 def compare(runs, values, middle=statistics.median, slow=True):
     """One table row: both builds, then one against the other in each pair of neighbouring launches."""
     names = BUILDS
@@ -95,20 +119,32 @@ def compare(runs, values, middle=statistics.median, slow=True):
 def main():
     launches = []
     for path in glob.glob(os.path.join(sys.argv[1], "*.txt")):
-        workload, launch, build = re.fullmatch(r"(\w+)-(\d+)-(before|after)\.txt", os.path.basename(path)).groups()
+        name = os.path.basename(path)
+        workload, launch, build = re.fullmatch(r"(\w+)-(\d+)-(before|after)\.txt", name).groups()
         text = open(path, encoding="utf-8").read()
-        if "\nDONE" not in text:
-            print("not finished:", os.path.basename(path))
-            continue
-        keys, idle, longest, ends = read(path)
-        launches.append(dict(workload=workload, launch=int(launch), build=build, keys=keys, idle=idle, longest=longest, ends=ends,
-                             load=float(re.search(r"\|load ([\d.]+)\|", text)[1])))
-    launches.sort(key=lambda l: (l["workload"], l["launch"]))
-    print("Drawn, ms: median / p95 / max; change per pair: median (range); slow keys: 16 ms or more / 33.3 ms or more")
+        launches.append(dict(name=name, workload=workload, launch=int(launch), build=build, done="\nDONE" in text))
+        if launches[-1]["done"]:
+            keys, idle, longest, ends = read(path)
+            launches[-1].update(keys=keys, idle=idle, longest=longest, ends=ends, load=float(re.search(r"\|load ([\d.]+)\|", text)[1]))
+    if not launches:
+        sys.exit(f"no launches in {sys.argv[1]}")
+    launches.sort(key=lambda l: (l["workload"], l["launch"], l["build"]))
+    paired, missing = {}, {}
     for workload in dict.fromkeys(l["workload"] for l in launches):
-        runs = [l for l in launches if l["workload"] == workload]
-        runs = runs[:len(runs) // 2 * 2]
-        print(f"\n{workload}: {len(runs)} launches, load {min(l['load'] for l in runs)}-{max(l['load'] for l in runs)}")
+        started = [l for l in launches if l["workload"] == workload]
+        numbers = {l["launch"] for l in started}
+        paired[workload] = complete_pairs(started)
+        missing[workload] = [f"no file: {workload}-{n}" for n in range(1, max(numbers)) if n not in numbers] + [
+            ("no finished partner: " if l["done"] else "not finished: ") + l["name"] for l in started if l not in paired[workload]]
+        for line in missing[workload]:
+            print(line)
+    print("Drawn, ms: median / p95 / max; change per pair: median (range); slow keys: 16 ms or more / 33.3 ms or more")
+    for workload, runs in paired.items():
+        if not runs:
+            print(f"\n{workload}: no complete pair")
+            continue
+        print(f"\n{workload}: {len(runs)} launches, load {min(l['load'] for l in runs)}-{max(l['load'] for l in runs)}"
+              + (f", INCOMPLETE: {len(missing[workload])} missing or left out" if missing[workload] else ""))
         names = list(dict.fromkeys(group(workload, k) for l in runs for k in l["keys"]))
         for name in names:
             print(f"| {name} | {compare(runs, lambda keys: [k['drawn'] for k in keys if group(workload, k) == name])} |")
@@ -132,10 +168,17 @@ def main():
             f"{b} {statistics.mean(k['drawn'] for l in runs if l['build'] == b for k in l['keys']):.1f}" for b in BUILDS))
         print("  Main thread CPU between bursts, ms per launch: " + "; ".join(
             f"{b} {statistics.median(l['idle'] for l in runs if l['build'] == b):.0f}" for b in BUILDS))
-    keys = [key for l in launches for key in l["keys"]]
+    keys = [key for runs in paired.values() for l in runs for key in l["keys"]]
     later = [key for key in keys if key["later"]]
-    print(f"\nKeys drawn in a pass after their own: {len(later)} of {len(keys)}, {sum(key['waiting'] for key in later)} of them not found. "
-          f"Longest gap before a pass on the way: {max(key['gap'] for key in later):.1f} ms.")
+    if keys:
+        print(f"\nKeys drawn in a pass after their own: {len(later)} of {len(keys)}, {sum(key['waiting'] for key in later)} of them not found. "
+              f"Longest gap before a pass on the way: {max((key['gap'] for key in later), default=0):.1f} ms.")
+    count = sum(map(len, missing.values()))
+    if count:
+        # The tables still hold for the pairs in them, but not for the whole measurement. The reasons at the top have
+        # scrolled away by now, and a script that calls this one sees only the status.
+        sys.stdout.flush()
+        sys.exit(f"INCOMPLETE. Launches missing or left out of every number above: {count}")
 
 
 main()
