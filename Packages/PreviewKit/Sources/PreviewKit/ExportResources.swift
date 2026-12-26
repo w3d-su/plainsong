@@ -7,11 +7,7 @@ import UniformTypeIdentifiers
 public enum ExportFileName {
     /// BUG-22: single canonical frontmatter title reader shared by HTML export and filename builder.
     static func frontmatterTitle(in source: String) -> String? {
-        let parsed = Frontmatter.parse(source)
-        guard !parsed.isMalformed,
-              let title = parsed.block?.fieldValues["title"]?.stringValue
-        else { return nil }
-        return title
+        Frontmatter.exportTitle(from: source)
     }
 
     public static func make(for fileURL: URL?, source: String = "", pathExtension: String = "html") -> String {

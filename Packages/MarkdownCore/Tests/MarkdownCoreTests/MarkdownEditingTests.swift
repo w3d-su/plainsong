@@ -440,7 +440,9 @@ final class MarkdownEditingTests: XCTestCase {
         XCTAssertFalse(MarkdownEditing.shouldHandleBehavior(hasMarkedText: true))
         XCTAssertTrue(MarkdownEditing.shouldHandleBehavior(hasMarkedText: false))
     }
+}
 
+extension MarkdownEditingTests {
     func testBug09Bug11Bug12Bug15AndBug18EditingRegressions() {
         // BUG-09: unquoting `> ` with caret at start of line 2 must not jump onto line 1.
         assertEdit(.format(.quote), from: "line1\n<caret>> quoted", to: "line1\n<caret>quoted")

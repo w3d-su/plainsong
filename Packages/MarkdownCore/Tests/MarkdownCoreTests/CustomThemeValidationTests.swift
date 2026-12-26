@@ -355,8 +355,10 @@ final class CustomThemeValidationTests: XCTestCase {
     private func validate(_ payload: Any) throws -> CustomThemeDocument {
         try CustomThemeValidation.validate(json(payload)).get()
     }
+}
 
-    private func base(
+private extension CustomThemeValidationTests {
+    func base(
         schema: Int = 1,
         id: String = "ink",
         name: String = "Ink",
@@ -386,7 +388,7 @@ final class CustomThemeValidationTests: XCTestCase {
         return root
     }
 
-    private func json(_ payload: Any) throws -> Data {
+    func json(_ payload: Any) throws -> Data {
         try JSONSerialization.data(withJSONObject: payload)
     }
 }

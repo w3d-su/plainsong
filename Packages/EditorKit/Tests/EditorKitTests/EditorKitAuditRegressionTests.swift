@@ -381,7 +381,9 @@ final class EditorKitAuditRegressionTests: XCTestCase {
         XCTAssertTrue(coordinator.textView(textView, shouldChangeTextIn: range, replacementString: "("))
         XCTAssertEqual(textView.text, "hello")
     }
+}
 
+extension EditorKitAuditRegressionTests {
     // MARK: - Perf Invariants: 2-range Find step & zero-decode Image Signature
 
     func testFindMatchHighlightStepUpdatesOnlyTwoMatches() {

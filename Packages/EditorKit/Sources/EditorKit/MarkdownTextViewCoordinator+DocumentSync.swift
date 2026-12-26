@@ -280,6 +280,9 @@ extension MarkdownTextViewCoordinator {
     @discardableResult
     func assignWholeSource(_ source: String, to textView: STTextView) -> NSRange {
         let currentSelection = textView.selectedRange()
+        let preservedFindRequest = appliedFindHighlightDocument == currentDocumentIdentity
+            ? appliedFindMatchHighlight
+            : nil
         isUpdating = true
         textView.text = source
         let clampedSelection = currentSelection.clamped(toLength: (source as NSString).length)
@@ -287,6 +290,19 @@ extension MarkdownTextViewCoordinator {
         isUpdating = false
         textElementCacheTrimmer.reset()
         discardPresentationBookkeepingAfterWholeSourceAssignment(in: textView)
+        if let preservedFindRequest, let textStorage = MarkdownTextView.textStorage(of: textView) {
+            let visibleRange = lastVisibleTextRange
+            appliedFindMatchHighlightSpan = EditorFindMatchHighlight.apply(
+                preservedFindRequest,
+                previous: .init(request: nil, decoratedSpan: nil, materialisation: nil),
+                visibleRange: visibleRange,
+                to: textStorage
+            )
+            appliedFindMatchHighlightMaterialisation = EditorFindMatchHighlight.materialisationRange(
+                for: visibleRange, storageLength: textStorage.length
+            )
+            appliedFindMatchHighlight = preservedFindRequest
+        }
         return clampedSelection
     }
 
