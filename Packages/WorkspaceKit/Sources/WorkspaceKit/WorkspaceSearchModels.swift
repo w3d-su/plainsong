@@ -9,8 +9,6 @@ public struct WorkspaceSearchLimits: Sendable, Equatable {
     public static let defaultMaximumConcurrentReads = 4
     public static let defaultMaximumIgnoreFileSizeBytes = 64 * 1024
     public static let defaultMaximumIgnoreFiles = 128
-    /// Ignore-file paths one plan may look for, found or not. Each probe is an anchored
-    /// walk, so a deep tree cannot make planning unbounded.
     public static let defaultMaximumIgnoreFileProbes = 1024
     public static let defaultMaximumReportedSkippedFiles = 100
     public static let defaultMaximumProgressEvents = 100
@@ -48,6 +46,107 @@ public struct WorkspaceSearchLimits: Sendable, Equatable {
     }
 }
 
+/// Stable identity for the exact UTF-8 text searched by `TextSearchEngine`.
+public struct WorkspaceSearchContentFingerprint: Sendable, Equatable, Hashable {
+    public let sha256Digest: String
+    public let utf8ByteCount: Int
+
+    public init(text: String) {
+        var contiguous = text
+        sha256Digest = contiguous.withUTF8 { SHA256Hex.digest(of: UnsafeRawBufferPointer($0)) }
+        utf8ByteCount = contiguous.utf8.count
+    }
+
+    init(utf8Data: Data) {
+        sha256Digest = SHA256Hex.digest(of: utf8Data)
+        utf8ByteCount = utf8Data.count
+    }
+}
+
+public enum WorkspaceSearchOverlayPathError: Sendable, Equatable {
+    case emptyPath, absolutePath, pathTraversal
+}
+
+public enum WorkspaceSearchOverlayValidationError: Error, Sendable, Equatable {
+    case invalidPath(path: String, reason: WorkspaceSearchOverlayPathError)
+    case keyPathMismatch(key: String, overlayRelativePath: String)
+    case normalizedCollision(relativePath: String)
+}
+
+/// Immutable unsaved text that takes precedence over on-disk workspace content.
+public struct WorkspaceSearchOverlay: Sendable, Equatable {
+    public let relativePath: String
+    public let text: String
+
+    public init(relativePath: String, text: String) throws {
+        self.relativePath = try WorkspaceSearchOverlayCollection.normalizedPath(relativePath)
+        self.text = text
+    }
+}
+
+/// Validated, normalized dirty overlays for one search request.
+public struct WorkspaceSearchOverlayCollection: Sendable, Equatable {
+    public static let empty = WorkspaceSearchOverlayCollection(storage: [:])
+
+    private let storage: [WorkspacePathByteKey: WorkspaceSearchOverlay]
+
+    public init(_ overlays: [WorkspaceSearchOverlay]) throws {
+        var storage: [WorkspacePathByteKey: WorkspaceSearchOverlay] = [:]
+        for overlay in overlays.sorted(by: {
+            WorkspacePathByteKey($0.relativePath) < WorkspacePathByteKey($1.relativePath)
+        }) {
+            let pathKey = WorkspacePathByteKey(overlay.relativePath)
+            guard storage.updateValue(overlay, forKey: pathKey) == nil else {
+                throw WorkspaceSearchOverlayValidationError.normalizedCollision(relativePath: overlay.relativePath)
+            }
+        }
+        self.storage = storage
+    }
+
+    public init(validating overlays: [String: WorkspaceSearchOverlay]) throws {
+        var storage: [WorkspacePathByteKey: WorkspaceSearchOverlay] = [:]
+        for key in overlays.keys.sorted(by: { WorkspacePathByteKey($0) < WorkspacePathByteKey($1) }) {
+            guard let overlay = overlays[key] else { continue }
+            let normalizedKey = try Self.normalizedPath(key)
+            let pathKey = WorkspacePathByteKey(normalizedKey)
+            guard pathKey == WorkspacePathByteKey(overlay.relativePath) else {
+                throw WorkspaceSearchOverlayValidationError.keyPathMismatch(
+                    key: key,
+                    overlayRelativePath: overlay.relativePath
+                )
+            }
+            guard storage.updateValue(overlay, forKey: pathKey) == nil else {
+                throw WorkspaceSearchOverlayValidationError.normalizedCollision(relativePath: normalizedKey)
+            }
+        }
+        self.storage = storage
+    }
+
+    public var overlays: [WorkspaceSearchOverlay] {
+        storage.sorted { $0.key < $1.key }.map(\.value)
+    }
+
+    subscript(relativePath: String) -> WorkspaceSearchOverlay? {
+        storage[WorkspacePathByteKey(relativePath)]
+    }
+
+    fileprivate init(storage: [WorkspacePathByteKey: WorkspaceSearchOverlay]) {
+        self.storage = storage
+    }
+
+    static func normalizedPath(_ path: String) throws -> String {
+        do {
+            return try WorkspaceRootContainment.normalizedRelativePath(path)
+        } catch WorkspaceRootContainmentError.emptyRelativePath {
+            throw WorkspaceSearchOverlayValidationError.invalidPath(path: path, reason: .emptyPath)
+        } catch WorkspaceRootContainmentError.absolutePath {
+            throw WorkspaceSearchOverlayValidationError.invalidPath(path: path, reason: .absolutePath)
+        } catch {
+            throw WorkspaceSearchOverlayValidationError.invalidPath(path: path, reason: .pathTraversal)
+        }
+    }
+}
+
 /// Immutable input for one workspace search.
 public struct WorkspaceSearchRequest: Sendable, Equatable {
     public let rootAuthority: WorkspaceFileSystemRootAuthority
@@ -59,18 +158,10 @@ public struct WorkspaceSearchRequest: Sendable, Equatable {
     public let dirtyOverlays: WorkspaceSearchOverlayCollection
     public let limits: WorkspaceSearchLimits
 
-    /// Derived canonical root spelling from `rootAuthority`. This is not an independent
-    /// namespace selector; filesystem work always uses the retained authority.
     public var rootURL: URL {
         rootAuthority.canonicalRootURL
     }
 
-    /// Creates a request from a pre-captured root authority.
-    ///
-    /// - Important: Phase 3 intentional public API break. The previous nonthrowing
-    ///   `WorkspaceSearchRequest(rootURL:...)` initializer accepted an independent root URL
-    ///   and is removed. Callers must capture `WorkspaceFileSystemRootAuthority` first and
-    ///   pass that value; do not reintroduce an unsafe free-standing request root.
     public init(
         rootAuthority: WorkspaceFileSystemRootAuthority,
         rootIdentity: String? = nil,
@@ -82,8 +173,7 @@ public struct WorkspaceSearchRequest: Sendable, Equatable {
         limits: WorkspaceSearchLimits = .init()
     ) {
         self.rootAuthority = rootAuthority
-        self.rootIdentity = rootIdentity
-            ?? rootAuthority.canonicalRootURL.path(percentEncoded: false)
+        self.rootIdentity = rootIdentity ?? rootAuthority.canonicalRootURL.path(percentEncoded: false)
         self.snapshot = snapshot
         self.workspaceGeneration = workspaceGeneration
         self.queryGeneration = queryGeneration
@@ -92,12 +182,6 @@ public struct WorkspaceSearchRequest: Sendable, Equatable {
         self.limits = limits
     }
 
-    /// Optional pure spelling check against a pre-captured authority.
-    ///
-    /// Accepts `rootURL` only when it equals the authority's original or canonical spelling.
-    /// This is not a source-compatible replacement for the removed independent-root
-    /// initializer: it still requires `rootAuthority` and can throw, and it never opens or
-    /// re-resolves the URL as filesystem authority.
     public init(
         rootURL: URL,
         rootAuthority: WorkspaceFileSystemRootAuthority,
@@ -131,7 +215,6 @@ public enum WorkspaceSearchRequestError: Error, Sendable, Equatable {
     case rootAuthorityMismatch
 }
 
-/// Stable identity attached to every event from a search request.
 public struct WorkspaceSearchContext: Sendable, Equatable {
     public let rootIdentity: String
     public let workspaceGeneration: UInt64
@@ -144,19 +227,11 @@ public struct WorkspaceSearchContext: Sendable, Equatable {
     }
 }
 
-/// Exact physical file searched beneath an immutable root authority.
-///
-/// Activation must use `location` together with `identity` rather than deriving a new
-/// path authority from `relativePath`. The identity is sampled from the same descriptor
-/// used for the production bounded read or overlay eligibility validation.
 public struct WorkspaceSearchFileAuthority: Sendable, Equatable {
     public let location: WorkspaceFileSystemLocation
     public let identity: WorkspaceFileSystemIdentity
 
-    public init(
-        location: WorkspaceFileSystemLocation,
-        identity: WorkspaceFileSystemIdentity
-    ) {
+    public init(location: WorkspaceFileSystemLocation, identity: WorkspaceFileSystemIdentity) {
         self.location = location
         self.identity = identity
     }
@@ -185,18 +260,11 @@ public struct WorkspaceSearchFileResult: Sendable, Equatable {
 }
 
 public enum WorkspaceSearchSkipReason: Sendable, Equatable {
-    case disappeared
-    case unreadable
-    case invalidUTF8
+    case disappeared, unreadable, invalidUTF8
     case oversized(byteCount: Int)
-    case emptyPath
-    case absolutePath
-    case pathTraversal
-    case symlinkEscape
-    case unsupportedPhysicalFileKind
+    case emptyPath, absolutePath, pathTraversal, symlinkEscape, unsupportedPhysicalFileKind
 }
 
-/// A nonfatal file-level failure. Search continues after every skipped file.
 public struct WorkspaceSearchSkippedFile: Sendable, Equatable {
     public let relativePath: String
     public let reason: WorkspaceSearchSkipReason
@@ -217,7 +285,6 @@ public struct WorkspaceSearchProgress: Sendable, Equatable {
     }
 }
 
-/// Resource observations from a completed request, useful for deterministic tests and tuning.
 public struct WorkspaceSearchReadInstrumentation: Sendable, Equatable {
     public let diskReadCount: Int
     public let diskReadByteCount: Int
@@ -295,12 +362,10 @@ public enum WorkspaceSearchValidationError: Sendable, Equatable {
     case overlongQuery(maximumUTF16Length: Int)
 }
 
-/// Typed terminal failure for an unexpected producer-level fault.
 public enum WorkspaceSearchServiceFailure: Error, Sendable, Equatable {
     case unexpectedProducerFailure
 }
 
-/// Ordered events from a cancellable workspace-search request.
 public enum WorkspaceSearchEvent: Sendable, Equatable {
     case fileResult(WorkspaceSearchContext, WorkspaceSearchFileResult)
     case skippedFile(WorkspaceSearchContext, WorkspaceSearchSkippedFile)

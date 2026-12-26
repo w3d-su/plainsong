@@ -18,14 +18,69 @@ public struct MarkdownFileReadResult: Sendable, Equatable {
     public let metadata: WorkspaceCoherentFileMetadata
     public let sha256Digest: String
 
-    public init(
-        file: MarkdownFile,
-        metadata: WorkspaceCoherentFileMetadata,
-        sha256Digest: String
-    ) {
+    public init(file: MarkdownFile, metadata: WorkspaceCoherentFileMetadata, sha256Digest: String) {
         self.file = file
         self.metadata = metadata
         self.sha256Digest = sha256Digest
+    }
+}
+
+public struct WorkspacePreparedMarkdownSave: Sendable {
+    let bytes: Data
+    let digest: String
+    let previous: WorkspaceSavedText?
+
+    public init(text: String, previousText: String?) {
+        bytes = Data(text.utf8)
+        digest = SHA256Hex.digest(of: bytes)
+        previous = previousText.map { WorkspaceSavedText($0, knownDigest: nil) }
+    }
+
+    /// Skips re-hashing `previousText` when the caller already knows its SHA-256 digest.
+    public init(text: String, previousText: String?, previousSHA256Digest: String?) {
+        bytes = Data(text.utf8)
+        digest = SHA256Hex.digest(of: bytes)
+        previous = previousText.map { WorkspaceSavedText($0, knownDigest: previousSHA256Digest) }
+    }
+}
+
+struct WorkspaceSavedText: Sendable {
+    private let text: String
+    let sha256Digest: String
+
+    init(_ text: String, knownDigest: String? = nil) {
+        var contiguous = text
+        if let knownDigest {
+            contiguous.makeContiguousUTF8()
+            sha256Digest = knownDigest
+        } else {
+            sha256Digest = contiguous.withUTF8 { SHA256Hex.digest(of: UnsafeRawBufferPointer($0)) }
+        }
+        self.text = contiguous
+    }
+
+    func matches(descriptor: Int32) throws -> Bool {
+        var contiguous = text
+        return try contiguous.withUTF8 {
+            try WorkspaceAnchoredFileSystem.fileContentsMatch(
+                descriptor: descriptor,
+                expected: UnsafeRawBufferPointer($0)
+            )
+        }
+    }
+}
+
+extension WorkspaceAnchoredFileSystem {
+    enum OriginalContent {
+        case digest(String)
+        case text(WorkspaceSavedText)
+
+        func matches(descriptor: Int32) throws -> Bool {
+            switch self {
+            case let .digest(expected): try WorkspaceAnchoredFileSystem.sha256Digest(descriptor: descriptor) == expected
+            case let .text(saved): try saved.matches(descriptor: descriptor)
+            }
+        }
     }
 }
 
@@ -33,23 +88,15 @@ public enum MarkdownFileStoreError: LocalizedError, Equatable {
     case unsupportedExtension(URL)
     case unreadable(URL)
     case unwritable(URL)
-    /// Proven not committed: the volume cannot publish the save with an atomic rename (exFAT
-    /// and FAT32 for every save, Mac OS Extended for a replacement).
     case unsupportedVolume(URL)
-    /// Proven not committed: the disk or the user's quota is full.
     case insufficientSpace(URL)
-    /// Proven not committed: the volume is mounted read-only.
     case readOnlyVolume(URL)
-    /// Proven not committed: the file system or the App Sandbox refused the write.
     case writeNotPermitted(URL)
     case changedIdentity(URL)
     case writeNotCommittedWithCleanupRequired(URL, WorkspaceNotCommittedFileWrite)
     case committedWithCleanupRequired(URL, WorkspaceDurableFileWrite)
     case writeRequiresReconciliation(URL, WorkspaceIndeterminateFileWrite)
 
-    /// The error for a proven non-commit. A remaining artifact is always reported; otherwise a
-    /// writer reason the user can act on picks its own case, and any other reason stays
-    /// `unwritable`.
     public static func notCommitted(
         _ result: WorkspaceNotCommittedFileWrite,
         destinationURL: URL
@@ -68,22 +115,14 @@ public enum MarkdownFileStoreError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case let .unsupportedExtension(url):
-            "\(url.lastPathComponent) is not a supported Markdown or MDX file."
-        case let .unreadable(url):
-            "Could not read \(url.lastPathComponent) as UTF-8 Markdown."
-        case let .unwritable(url):
-            "Could not save changes to \(url.lastPathComponent)."
-        case let .unsupportedVolume(url):
-            Self.refusalDescription(destinationURL: url, reason: .unsupportedVolume)
-        case let .insufficientSpace(url):
-            Self.refusalDescription(destinationURL: url, reason: .insufficientSpace)
-        case let .readOnlyVolume(url):
-            Self.refusalDescription(destinationURL: url, reason: .readOnlyVolume)
-        case let .writeNotPermitted(url):
-            Self.refusalDescription(destinationURL: url, reason: .writeNotPermitted)
-        case let .changedIdentity(url):
-            "\(url.lastPathComponent) changed before it could be opened."
+        case let .unsupportedExtension(url): "\(url.lastPathComponent) is not a supported Markdown or MDX file."
+        case let .unreadable(url): "Could not read \(url.lastPathComponent) as UTF-8 Markdown."
+        case let .unwritable(url): "Could not save changes to \(url.lastPathComponent)."
+        case let .unsupportedVolume(url): Self.refusalDescription(destinationURL: url, reason: .unsupportedVolume)
+        case let .insufficientSpace(url): Self.refusalDescription(destinationURL: url, reason: .insufficientSpace)
+        case let .readOnlyVolume(url): Self.refusalDescription(destinationURL: url, reason: .readOnlyVolume)
+        case let .writeNotPermitted(url): Self.refusalDescription(destinationURL: url, reason: .writeNotPermitted)
+        case let .changedIdentity(url): "\(url.lastPathComponent) changed before it could be opened."
         case let .writeNotCommittedWithCleanupRequired(url, result):
             Self.artifactDescription(
                 destinationURL: url,
@@ -127,8 +166,7 @@ public enum MarkdownFileStoreError: LocalizedError, Equatable {
             "\(name) was not replaced"
         }
         return switch artifactState {
-        case .none:
-            outcome
+        case .none: outcome
         case let .retained(location):
             "\(outcome), but a recovery artifact was retained at \(location.fileURL.path)."
         case let .removalIndeterminate(location):
@@ -137,9 +175,7 @@ public enum MarkdownFileStoreError: LocalizedError, Equatable {
     }
 }
 
-/// The cause and next step shown for a writer reason the user can act on.
 private struct WriteRefusal {
-    /// Completes "Could not save changes to post.md because …".
     let cause: String
     let nextStep: String
 
@@ -147,9 +183,9 @@ private struct WriteRefusal {
         switch reason {
         case .unsupportedVolume:
             cause = "its disk cannot replace files safely"
-            nextStep = "Plainsong saves by swapping in a complete new copy in one step, which disks " +
-                "formatted as exFAT, FAT32, or Mac OS Extended do not support. Copy the file to a " +
-                "folder on your Mac or to an APFS disk and edit it there."
+            nextStep = "Plainsong saves by swapping in a complete new copy in one step, which disks "
+                + "formatted as exFAT, FAT32, or Mac OS Extended do not support. Copy the file to a "
+                + "folder on your Mac or to an APFS disk and edit it there."
         case .insufficientSpace:
             cause = "its disk is full"
             nextStep = "Free up space on the disk, then save again."
@@ -158,8 +194,8 @@ private struct WriteRefusal {
             nextStep = "Copy the file to a folder you can write to and edit it there."
         case .writeNotPermitted:
             cause = "writing to it is not permitted"
-            nextStep = "The file may be locked, its permissions may have changed, or access to its " +
-                "folder may have been revoked. Check the file with Get Info in the Finder, or open it again."
+            nextStep = "The file may be locked, its permissions may have changed, or access to its "
+                + "folder may have been revoked. Check the file with Get Info in the Finder, or open it again."
         default:
             return nil
         }
@@ -171,33 +207,23 @@ public struct MarkdownFileStore: Sendable {
 
     public func load(url: URL) throws -> MarkdownFile {
         _ = try Self.validatedFileKind(for: url)
-
         do {
             let location = try WorkspaceFileSystemLocation(fileURL: url)
             let file = try load(at: location)
             return MarkdownFile(url: url, text: file.text, fileKind: file.fileKind)
-        } catch is MarkdownFileStoreError {
-            // The URL compatibility facade preserves the caller's display spelling even though
-            // the typed location below exposes its descriptor-canonical lexical spelling.
-            throw MarkdownFileStoreError.unreadable(url)
         } catch {
             throw MarkdownFileStoreError.unreadable(url)
         }
     }
 
-    /// Loads through a caller-established root authority, walking every relative path
-    /// component with `O_NOFOLLOW` and reading from the same verified descriptor.
     public func load(at location: WorkspaceFileSystemLocation) throws -> MarkdownFile {
         try loadResult(at: location).file
     }
 
-    /// Preserves metadata sampled from the same descriptor that supplied the returned bytes.
     public func loadResult(at location: WorkspaceFileSystemLocation) throws -> MarkdownFileReadResult {
         try performLoadResult(at: location, expectedIdentity: nil)
     }
 
-    /// Loads and validates `expectedIdentity` against metadata sampled from the same
-    /// descriptor that supplied the returned bytes. No path is inspected or reopened.
     public func load(
         at location: WorkspaceFileSystemLocation,
         expecting expectedIdentity: WorkspaceFileSystemIdentity
@@ -211,16 +237,10 @@ public struct MarkdownFileStore: Sendable {
     ) throws -> MarkdownFileReadResult {
         let url = location.fileURL
         let fileKind = try Self.validatedFileKind(for: url)
-
         do {
             return try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-                let result = try WorkspaceAnchoredFileSystem.read(
-                    location,
-                    maximumByteCount: nil
-                )
-                if let expectedIdentity,
-                   result.metadata.identity != expectedIdentity
-                {
+                let result = try WorkspaceAnchoredFileSystem.read(location, maximumByteCount: nil)
+                if let expectedIdentity, result.metadata.identity != expectedIdentity {
                     throw MarkdownFileStoreError.changedIdentity(url)
                 }
                 guard let text = String(data: result.data, encoding: .utf8) else {
@@ -229,12 +249,10 @@ public struct MarkdownFileStore: Sendable {
                 return MarkdownFileReadResult(
                     file: MarkdownFile(url: url, text: text, fileKind: fileKind),
                     metadata: result.metadata,
-                    sha256Digest: WorkspaceAnchoredFileSystem.sha256Digest(result.data)
+                    sha256Digest: SHA256Hex.digest(of: result.data)
                 )
             }
         } catch WorkspaceAnchoredFileSystemError.missing {
-            // App-owned external-change arbitration needs to distinguish deletion from an
-            // unreadable replacement without reopening the retained path for a second probe.
             throw WorkspaceAnchoredFileSystemError.missing
         } catch let error as MarkdownFileStoreError {
             throw error
@@ -245,21 +263,11 @@ public struct MarkdownFileStore: Sendable {
 
     public func save(text: String, to url: URL) throws {
         _ = try Self.validatedFileKind(for: url)
-
         do {
-            // The synchronous URL facade predates typed cancellation outcomes. Existing
-            // callers can cancel their scheduling task while entering save, so finish this
-            // transaction—including authority capture for the location—and map its proven
-            // outcome instead of misreporting non-commit.
-            let outcome = try WorkspaceAnchoredFileSystem.$ignoresInheritedTaskCancellation
-                .withValue(true) {
-                    let location = try WorkspaceFileSystemLocation(fileURL: url)
-                    return try save(
-                        text: text,
-                        at: location,
-                        expecting: .existingOrMissing
-                    )
-                }
+            let outcome = try WorkspaceAnchoredFileSystem.$ignoresInheritedTaskCancellation.withValue(true) {
+                let location = try WorkspaceFileSystemLocation(fileURL: url)
+                return try save(text: text, at: location, expecting: .existingOrMissing)
+            }
             try Self.mapLegacySaveOutcome(outcome, destinationURL: url)
         } catch let error as MarkdownFileStoreError {
             throw error
@@ -268,10 +276,7 @@ public struct MarkdownFileStore: Sendable {
         }
     }
 
-    static func mapLegacySaveOutcome(
-        _ outcome: WorkspaceFileWriteOutcome,
-        destinationURL: URL
-    ) throws {
+    static func mapLegacySaveOutcome(_ outcome: WorkspaceFileWriteOutcome, destinationURL: URL) throws {
         switch outcome {
         case let .committedAndDurable(result):
             guard result.cleanupState != .none else { return }
@@ -279,25 +284,17 @@ public struct MarkdownFileStore: Sendable {
         case let .notCommitted(result):
             throw MarkdownFileStoreError.notCommitted(result, destinationURL: destinationURL)
         case let .committedButIndeterminate(indeterminate):
-            throw MarkdownFileStoreError.writeRequiresReconciliation(
-                destinationURL,
-                indeterminate
-            )
+            throw MarkdownFileStoreError.writeRequiresReconciliation(destinationURL, indeterminate)
         }
     }
 
-    /// Preserves the writer's exact commit state for callers that own reconciliation.
     public func save(
         text: String,
         at location: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceNoFollowFileWriteExpectation
     ) throws -> WorkspaceFileWriteOutcome {
         _ = try Self.validatedFileKind(for: location.fileURL)
-        return WorkspaceNoFollowFileWriter.write(
-            text: text,
-            to: location,
-            expecting: expectation
-        )
+        return WorkspaceNoFollowFileWriter.write(text: text, to: location, expecting: expectation)
     }
 
     public func save(

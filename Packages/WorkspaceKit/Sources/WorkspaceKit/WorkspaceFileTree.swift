@@ -1,6 +1,7 @@
 import Foundation
 import WorkspaceCore
 
+typealias WorkspacePathByteKey = WorkspaceCore.WorkspacePathByteKey
 public typealias WorkspaceFileKind = WorkspaceCore.WorkspaceFileKind
 
 public struct WorkspaceFileSnapshot: Sendable, Equatable {
@@ -33,9 +34,6 @@ public struct WorkspaceFileSnapshot: Sendable, Equatable {
             let components = path
                 .splitOnPathSeparator(omittingEmptySubsequences: true)
                 .joined(separator: "/")
-            // Preserve an absolute-path marker until the consumer performs containment
-            // validation. Dropping it here would turn a hostile snapshot entry into a
-            // seemingly safe workspace-relative path.
             return path.hasLeadingPathSeparator ? "/\(components)" : components
         }
     }
@@ -98,10 +96,11 @@ public struct WorkspaceFileTree: Sendable, Equatable {
     public private(set) var root: WorkspaceFileNode
     public private(set) var expandedNodeIDs: Set<WorkspaceFileNode.ID>
     public private(set) var selectedNodeID: WorkspaceFileNode.ID?
+    private let nodesByID: [WorkspaceFileNode.ID: WorkspaceFileNode]
 
     public var selectedNode: WorkspaceFileNode? {
         guard let selectedNodeID else { return nil }
-        return node(id: selectedNodeID)
+        return nodesByID[selectedNodeID]
     }
 
     public init(
@@ -112,6 +111,15 @@ public struct WorkspaceFileTree: Sendable, Equatable {
         self.root = root
         self.expandedNodeIDs = expandedNodeIDs
         self.selectedNodeID = selectedNodeID
+        var index: [WorkspaceFileNode.ID: WorkspaceFileNode] = [:]
+        Self.indexNodes(root, into: &index)
+        nodesByID = index
+    }
+
+    public static func == (lhs: WorkspaceFileTree, rhs: WorkspaceFileTree) -> Bool {
+        lhs.root == rhs.root
+            && lhs.expandedNodeIDs == rhs.expandedNodeIDs
+            && lhs.selectedNodeID == rhs.selectedNodeID
     }
 
     public static func reconcile(
@@ -119,10 +127,30 @@ public struct WorkspaceFileTree: Sendable, Equatable {
         snapshot: WorkspaceFileSnapshot,
         options: Options
     ) -> WorkspaceFileTree {
-        WorkspaceCoreAdapter.reconcile(
-            previous: previous,
-            snapshot: snapshot,
-            options: options
+        let entries = snapshot.entries
+        func pureEntry(at index: Int) -> WorkspacePureEntry {
+            let entry = entries[index]
+            return WorkspacePureEntry(
+                relativePath: entry.relativePath,
+                kind: entry.kind,
+                identity: entry.identity,
+                contentModificationDate: entry.contentModificationDate,
+                sidecarIndex: index
+            )
+        }
+        let projected = options.showAllFiles ? entries.indices.map(pureEntry) : entries.indices.compactMap { index in
+            entries[index].kind.isVisibleByDefault ? pureEntry(at: index) : nil
+        }
+        let pure = WorkspacePureTree.reconcile(
+            previousExpandedNodeIDs: previous?.expandedNodeIDs ?? [],
+            previousSelectedNodeID: previous?.selectedNodeID,
+            entries: projected,
+            options: WorkspacePureTree.Options(showAllFiles: options.showAllFiles)
+        )
+        return WorkspaceFileTree(
+            root: makeNode(pure.root, entries: entries),
+            expandedNodeIDs: pure.expandedNodeIDs,
+            selectedNodeID: pure.selectedNodeID
         )
     }
 
@@ -143,22 +171,126 @@ public struct WorkspaceFileTree: Sendable, Equatable {
     }
 
     public func node(id nodeID: WorkspaceFileNode.ID) -> WorkspaceFileNode? {
-        root.firstNode(id: nodeID)
+        nodesByID[nodeID]
+    }
+
+    private static func makeNode(
+        _ node: WorkspacePureNode,
+        entries: [WorkspaceFileSnapshot.Entry]
+    ) -> WorkspaceFileNode {
+        let index = node.sidecarIndex
+        return WorkspaceFileNode(
+            id: node.id,
+            name: node.name,
+            relativePath: node.relativePath,
+            kind: node.kind,
+            contentModificationDate: node.contentModificationDate,
+            mutationExpectation: entries.indices.contains(index) ? entries[index].mutationExpectation : nil,
+            children: node.children.map { makeNode($0, entries: entries) }
+        )
+    }
+
+    private static func indexNodes(
+        _ node: WorkspaceFileNode,
+        into index: inout [WorkspaceFileNode.ID: WorkspaceFileNode]
+    ) {
+        if index[node.id] == nil {
+            index[node.id] = node
+        }
+        for child in node.children {
+            indexNodes(child, into: &index)
+        }
     }
 }
 
-private extension WorkspaceFileNode {
-    func firstNode(id nodeID: WorkspaceFileNode.ID) -> WorkspaceFileNode? {
-        if id == nodeID {
-            return self
-        }
+/// Generated, vendored and tool directories (`node_modules`, `dist`, `.next`, …) skipped by default.
+public enum WorkspaceIgnoredDirectories {
+    /// Lowercased directory names, compared case-insensitively.
+    public static let names: Set<String> = [
+        ".git", "node_modules", ".build", ".next", ".astro", "deriveddata", "dist", "build",
+    ]
 
-        for child in children {
-            if let found = child.firstNode(id: nodeID) {
-                return found
+    public static func contains(_ name: String) -> Bool {
+        names.contains(asciiLowercased(name))
+    }
+
+    static func asciiLowercased(_ value: String) -> String {
+        guard value.utf8.contains(where: { $0 >= 0x41 && $0 <= 0x5A }) else { return value }
+        return value.lowercased()
+    }
+}
+
+/// How a workspace scan treats `WorkspaceIgnoredDirectories`.
+public enum WorkspaceScanPruning: Sendable, Equatable {
+    /// Enumerate everything ("Show all files").
+    case none
+    /// Skip ignored directories and everything under them, except the chain of directories
+    /// down to a retained root-relative path and that path itself.
+    case ignoredDirectories(retaining: Set<String>)
+
+    func skipsEntry(named name: String, relativePath: String, isDirectory: Bool) -> Bool {
+        guard case .ignoredDirectories = self else { return false }
+        return PreparedScanPruning(self).skipsEntry(
+            named: name,
+            relativePath: relativePath,
+            isDirectory: isDirectory,
+            insideIgnoredSubtree: Self.hasIgnoredAncestor(relativePath)
+        )
+    }
+
+    private static func hasIgnoredAncestor(_ relativePath: String) -> Bool {
+        relativePath.splitOnPathSeparator().dropLast().contains {
+            WorkspaceIgnoredDirectories.contains(String($0))
+        }
+    }
+}
+
+/// O(1) hash-indexed pruning state built once per directory scan or watcher filter.
+struct PreparedScanPruning: Sendable {
+    let isActive: Bool
+    let retainedExact: Set<WorkspacePathByteKey>
+    let retainedAncestors: Set<WorkspacePathByteKey>
+
+    init(_ pruning: WorkspaceScanPruning) {
+        guard case let .ignoredDirectories(retained) = pruning else {
+            isActive = false
+            retainedExact = []
+            retainedAncestors = []
+            return
+        }
+        isActive = true
+        var exact = Set<WorkspacePathByteKey>()
+        var ancestors = Set<WorkspacePathByteKey>()
+        exact.reserveCapacity(retained.count)
+        for path in retained {
+            let trimmed = path.splitOnPathSeparator(omittingEmptySubsequences: true).joined(separator: "/")
+            guard !trimmed.isEmpty else { continue }
+            exact.insert(WorkspacePathByteKey(trimmed))
+            var prefix = ""
+            let parts = trimmed.splitOnPathSeparator(omittingEmptySubsequences: true)
+            for component in parts.dropLast() {
+                prefix = prefix.isEmpty ? String(component) : "\(prefix)/\(component)"
+                ancestors.insert(WorkspacePathByteKey(prefix))
             }
         }
+        retainedExact = exact
+        retainedAncestors = ancestors
+    }
 
-        return nil
+    func isRetainedOrAncestor(_ relativePath: String) -> Bool {
+        let key = WorkspacePathByteKey(relativePath)
+        return retainedExact.contains(key) || retainedAncestors.contains(key)
+    }
+
+    func skipsEntry(
+        named name: String,
+        relativePath: String,
+        isDirectory: Bool,
+        insideIgnoredSubtree: Bool
+    ) -> Bool {
+        guard isActive else { return false }
+        let isIgnoredDir = isDirectory && WorkspaceIgnoredDirectories.contains(name)
+        guard isIgnoredDir || insideIgnoredSubtree else { return false }
+        return !isRetainedOrAncestor(relativePath)
     }
 }

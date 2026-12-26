@@ -11,10 +11,6 @@ public enum WorkspaceRootContainmentError: Error, Equatable, Sendable {
 }
 
 /// Shared component-safe workspace-root containment rules.
-///
-/// Callers derive a contained URL immediately before opening a file. Every path is
-/// standardized and symlink-resolved before the root-prefix check so escapes cannot hide
-/// behind relative components or link chains.
 public enum WorkspaceRootContainment {
     public static func normalizedRelativePath(_ path: String) throws -> String {
         guard !path.isEmpty else {
@@ -35,15 +31,11 @@ public enum WorkspaceRootContainment {
         var components: [Substring] = []
         for component in path.splitOnPathSeparator(omittingEmptySubsequences: true) {
             switch component {
-            case ".":
-                continue
-            case "..":
-                throw WorkspaceRootContainmentError.traversal(path)
-            default:
-                components.append(component)
+            case ".": continue
+            case "..": throw WorkspaceRootContainmentError.traversal(path)
+            default: components.append(component)
             }
         }
-
         guard !components.isEmpty else {
             throw WorkspaceRootContainmentError.emptyRelativePath
         }
@@ -55,19 +47,19 @@ public enum WorkspaceRootContainment {
     public static func containedURL(rootURL: URL, relativePath: String) throws -> URL {
         let normalizedPath = try normalizedRelativePath(relativePath)
         let root = resolvedRootURL(rootURL)
-        let candidate = root.appendingPathComponent(normalizedPath, isDirectory: false)
+        let rootPath = normalizedDirectoryPath(root.path(percentEncoded: false))
+        let resolvedCandidate = root.appendingPathComponent(normalizedPath, isDirectory: false)
             .standardizedFileURL
-        let resolvedCandidate = candidate.resolvingSymlinksInPath()
-
-        guard isContained(resolvedCandidate, in: root) else {
+            .resolvingSymlinksInPath()
+        let candidatePath = normalizedDirectoryPath(resolvedCandidate.path(percentEncoded: false))
+        guard isResolvedPathContained(candidatePath, in: rootPath) else {
             throw WorkspaceRootContainmentError.symlinkEscape(relativePath)
         }
         return resolvedCandidate
     }
 
     /// Resolves a document-relative Markdown image source against a base directory that is
-    /// itself under the workspace root. Allows intermediate `..` only while the final
-    /// symlink-resolved URL remains contained.
+    /// itself under the workspace root.
     public static func containedURL(
         rootURL: URL,
         baseDirectoryRelativePath: String,
@@ -80,20 +72,25 @@ public enum WorkspaceRootContainment {
         guard !trimmedSource.hasLeadingPathSeparator else {
             throw WorkspaceRootContainmentError.absolutePath(trimmedSource)
         }
+        guard !trimmedSource.utf8.contains(0) else {
+            throw WorkspaceRootContainmentError.traversal(trimmedSource)
+        }
 
         let root = resolvedRootURL(rootURL)
+        let rootPath = normalizedDirectoryPath(root.path(percentEncoded: false))
         let baseDirectory = try baseDirectoryURL(
-            rootURL: root,
+            resolvedRoot: root,
+            rootPath: rootPath,
             baseDirectoryRelativePath: baseDirectoryRelativePath
         )
 
         var components = baseDirectory.standardizedFileURL.pathComponents
+        let rootComponentCount = root.pathComponents.count
         for component in trimmedSource.splitOnPathSeparator(omittingEmptySubsequences: true) {
             switch component {
-            case ".":
-                continue
+            case ".": continue
             case "..":
-                guard components.count > root.pathComponents.count else {
+                guard components.count > rootComponentCount else {
                     throw WorkspaceRootContainmentError.traversal(trimmedSource)
                 }
                 components.removeLast()
@@ -102,43 +99,38 @@ public enum WorkspaceRootContainment {
             }
         }
 
-        let candidate = URL(fileURLWithPath: NSString.path(withComponents: components))
+        let resolvedCandidate = URL(fileURLWithPath: NSString.path(withComponents: components))
             .standardizedFileURL
-        let resolvedCandidate = candidate.resolvingSymlinksInPath()
-        guard isContained(resolvedCandidate, in: root) else {
+            .resolvingSymlinksInPath()
+        let candidatePath = normalizedDirectoryPath(resolvedCandidate.path(percentEncoded: false))
+        guard isResolvedPathContained(candidatePath, in: rootPath) else {
             throw WorkspaceRootContainmentError.symlinkEscape(trimmedSource)
         }
 
-        let workspaceRelativePath = try relativePath(for: resolvedCandidate, rootURL: root)
+        let workspaceRelativePath = try relativePathFromResolved(
+            filePath: candidatePath,
+            rootPath: rootPath
+        )
         return (resolvedCandidate, workspaceRelativePath)
     }
 
     public static func relativePath(for fileURL: URL, rootURL: URL) throws -> String {
-        let root = resolvedRootURL(rootURL)
-        let resolvedFile = fileURL.standardizedFileURL.resolvingSymlinksInPath()
-        guard isContained(resolvedFile, in: root) else {
+        let rootPath = normalizedDirectoryPath(resolvedRootURL(rootURL).path(percentEncoded: false))
+        let filePath = normalizedDirectoryPath(
+            fileURL.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
+        )
+        guard isResolvedPathContained(filePath, in: rootPath) else {
             throw WorkspaceRootContainmentError.fileOutsideRoot
         }
-
-        let rootPath = normalizedDirectoryPath(root.path(percentEncoded: false))
-        let filePath = normalizedDirectoryPath(resolvedFile.path(percentEncoded: false))
-        if rootPath == "/" {
-            return try normalizedRelativePath(String(filePath.dropFirst()))
-        }
-        return try normalizedRelativePath(String(filePath.utf8.dropFirst(rootPath.utf8.count + 1)) ?? "")
+        return try relativePathFromResolved(filePath: filePath, rootPath: rootPath)
     }
 
     public static func isContained(_ candidateURL: URL, in rootURL: URL) -> Bool {
-        let rootPath = normalizedDirectoryPath(
-            rootURL.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
-        )
+        let rootPath = normalizedDirectoryPath(resolvedRootURL(rootURL).path(percentEncoded: false))
         let candidatePath = normalizedDirectoryPath(
             candidateURL.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
         )
-        if rootPath == "/" {
-            return candidatePath.hasLeadingPathSeparator
-        }
-        return candidatePath == rootPath || candidatePath.utf8.starts(with: "\(rootPath)/".utf8)
+        return isResolvedPathContained(candidatePath, in: rootPath)
     }
 
     public static func resolvedRootURL(_ rootURL: URL) -> URL {
@@ -154,19 +146,42 @@ public enum WorkspaceRootContainment {
         return result
     }
 
+    private static func isResolvedPathContained(_ candidatePath: String, in rootPath: String) -> Bool {
+        if rootPath == "/" {
+            return candidatePath.hasLeadingPathSeparator
+        }
+        return candidatePath == rootPath
+            || (candidatePath.utf8.count > rootPath.utf8.count
+                && candidatePath.utf8.starts(with: rootPath.utf8)
+                && candidatePath.utf8[candidatePath.utf8.index(
+                    candidatePath.utf8.startIndex,
+                    offsetBy: rootPath.utf8.count
+                )] == 0x2F)
+    }
+
+    private static func relativePathFromResolved(filePath: String, rootPath: String) throws -> String {
+        if rootPath == "/" {
+            return try normalizedRelativePath(String(filePath.dropFirst()))
+        }
+        let remainder = String(filePath.utf8.dropFirst(rootPath.utf8.count + 1)) ?? ""
+        return try normalizedRelativePath(remainder)
+    }
+
     private static func baseDirectoryURL(
-        rootURL: URL,
+        resolvedRoot: URL,
+        rootPath: String,
         baseDirectoryRelativePath: String
     ) throws -> URL {
         let trimmed = baseDirectoryRelativePath.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed == "." {
-            return rootURL
+            return resolvedRoot
         }
         let normalized = try normalizedRelativePath(trimmed)
-        let directory = rootURL.appendingPathComponent(normalized, isDirectory: true)
+        let directory = resolvedRoot.appendingPathComponent(normalized, isDirectory: true)
             .standardizedFileURL
             .resolvingSymlinksInPath()
-        guard isContained(directory, in: rootURL) else {
+        let directoryPath = normalizedDirectoryPath(directory.path(percentEncoded: false))
+        guard isResolvedPathContained(directoryPath, in: rootPath) else {
             throw WorkspaceRootContainmentError.symlinkEscape(trimmed)
         }
         return directory

@@ -276,11 +276,13 @@ extension ExportArtifactWriterTests {
         queriedPath: String,
         _ message: String
     ) throws {
-        let unsupported: [ExportArtifactVolumeCapabilities?] = [
+        var unsupported: [ExportArtifactVolumeCapabilities?] = [
             ExportArtifactVolumeCapabilities(exclusiveRename: false, exchangeRename: true),
-            ExportArtifactVolumeCapabilities(exclusiveRename: true, exchangeRename: false),
             nil,
         ]
+        if case .replaceConfirmed = disposition {
+            unsupported.append(ExportArtifactVolumeCapabilities(exclusiveRename: true, exchangeRename: false))
+        }
         let queried = URLRecorder()
         for capabilities in unsupported {
             let probe = ExportBoundaryProbe()
@@ -302,6 +304,24 @@ extension ExportArtifactWriterTests {
         }
         XCTAssertFalse(queried.values.isEmpty, message)
         XCTAssertTrue(queried.values.allSatisfy { $0.path(percentEncoded: false) == queriedPath }, message)
+    }
+
+    func testCreateNewAllowsExclusiveOnlyVolumeCapabilities() throws {
+        let fixture = try makeExportFixture()
+        let probe = ExportBoundaryProbe()
+        let hooks = probe.hooks(volumeCapabilities: { _ in
+            ExportArtifactVolumeCapabilities(exclusiveRename: true, exchangeRename: false)
+        })
+        guard case .committed = export(
+            "fresh",
+            to: fixture.destination,
+            disposition: .createNew,
+            probe: probe,
+            hooks: hooks
+        ) else {
+            return XCTFail("Expected createNew export to succeed on exclusive-rename-only volume")
+        }
+        XCTAssertEqual(try text(at: fixture.destination), "fresh")
     }
 
     func testRealVolumeKeysReportBothRenameSemanticsOnTheTestVolume() throws {
