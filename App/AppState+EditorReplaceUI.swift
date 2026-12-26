@@ -5,8 +5,7 @@ import MarkdownCore
 
 /// Replacement-row intents (`docs/editor-replace-gates.md` §5.1, R8): disclosure, the owned
 /// field's value, Edit ▸ Find and Replace… / Replace / Replace All, and the bar's own Replace,
-/// Replace All and Cancel. Mutation still goes only through `performEditorReplace` and
-/// `performEditorReplaceAll`, with every PR D–G fence; this file adds presentation and routing.
+/// Replace All and Cancel. The batch path owns validation, preparation and commit.
 @MainActor
 extension AppState {
     var editorReplaceActivity: EditorReplaceActivity {
@@ -224,9 +223,8 @@ extension AppState {
         return result
     }
 
-    /// Starts the bar's Replace All task. The plan is captured when the task first runs, one
-    /// main turn later, so the task re-checks that nothing reset the row in between: a
-    /// collapse, close, value edit, or lifecycle reset advances the serial and drops it.
+    /// A press must never wait out a write fence, composition or a missing Find session.
+    /// Capture the command now. Only the still-current command may start preparation.
     private func startEditorReplaceAll(invocation: EditorReplaceInvocation) -> Bool {
         installEditorReplacePresentationIfNeeded()
         let serial = advanceEditorReplaceStatusSerial()
@@ -234,20 +232,47 @@ extension AppState {
         editorFindHost.traceReplaceBarAction(
             "startReplaceAll invocation=\(invocation) serial=\(serial)"
         )
+        let start: EditorReplaceBatchCapture
+        switch planEditorReplaceAll(replacement: replacement, invocation: invocation) {
+        case let .refused(result):
+            editorFindHost.traceReplaceBarAction("replaceAllReturn \(result.replaceBatchTraceSummary)")
+            editorFindHost.replaceAllTask = nil
+            publishEditorReplaceStatus(EditorReplaceStatusText.status(for: result), serial: serial)
+            return true
+        case let .ready(value): start = value
+        }
+
+        // A selection can move away and back before preparation installs its observer.
+        let observation = EditorReplaceCommandDispatcher.observeBatchSelectionChanges { [weak self] in
+            guard let self, editorFindHost.replaceStatusSerial == serial else { return }
+            advanceEditorReplaceAuthorityGeneration()
+        }
+        guard let observation else { return false }
         editorFindHost.replaceAllTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let guardHolds = editorFindHost.replaceStatusSerial == serial
-                && editorFindHost.ui.isReplaceRowActive
+            observation.stop()
+            guard let self, !Task.isCancelled else { return }
+            let guardHolds = editorFindHost.replaceStatusSerial == serial && canStartEditorReplaceAll(start)
             editorFindHost.traceReplaceBarAction(
                 "replaceAllTaskFirstRun holds=\(guardHolds) expectedSerial=\(serial) "
                     + "actualSerial=\(editorFindHost.replaceStatusSerial) "
                     + "rowActive=\(editorFindHost.ui.isReplaceRowActive)"
             )
-            guard guardHolds else { return }
-            let result = await performEditorReplaceAll(replacement: replacement, invocation: invocation)
+            guard guardHolds, let result = await performEditorReplaceAllIfCurrent(start) else { return }
             publishEditorReplaceStatus(EditorReplaceStatusText.status(for: result), serial: serial)
         }
         return true
+    }
+
+    private func canStartEditorReplaceAll(_ start: EditorReplaceBatchCapture) -> Bool {
+        let ui = editorFindHost.ui
+        let request = start.plan.request
+        guard hasOpenDocument, ui.isReplaceRowActive, ui.replacementValidity == .valid,
+              let window = editorFindKeyWindow(), ObjectIdentifier(window) == start.plan.editorStamp.window,
+              ui.makeSearchQuery() == request.session.query,
+              ExactSourceText.matches(ui.queryText, request.session.query.pattern),
+              ExactSourceText.matches(ui.replacementText, request.replacement)
+        else { return false }
+        return start.invocation == .barControl || isEditorFindCommandContextActive()
     }
 
     private func advanceEditorReplaceStatusSerial(
