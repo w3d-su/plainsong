@@ -11,6 +11,35 @@ describe("markdown preview pipeline", () => {
     await expect(renderMarkdown(kitchenSink)).resolves.toMatchSnapshot();
   });
 
+  it.each([
+    ["<https://example.com/x)y?q=1>", "https://example.com/x)y?q=1"],
+    ["<https://example.com/a\\<b\\>c>", "https://example.com/a%3Cb%3Ec"],
+    ["<https://example.com/a\\\\>", "https://example.com/a%5C"],
+  ])("keeps the whole smart-paste destination %s in a single link", async (destination, expected) => {
+    const container = document.createElement("div");
+    container.innerHTML = await renderMarkdown("[讀🧪](" + destination + ") more");
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe(expected);
+    expect(container.textContent?.trim()).toBe("讀🧪 more");
+  });
+
+  it.each([
+    ["assets/a%0Ab.png", "assets/a\nb.png"],
+    ["assets/a%250Ab.png", "assets/a%0Ab.png"],
+    ["assets/a%5Cb.png", "assets/a\\b.png"],
+    ["<assets/a%5Cb).png>", "assets/a\\b).png"],
+    ["<assets/50%25 off.png>", "assets/50% off.png"],
+  ])("points the inserted image %s at its own file in MD and MDX", async (destination, path) => {
+    for (const render of [renderMarkdown, renderMdx]) {
+      const container = document.createElement("div");
+      container.innerHTML = await render(`![](${destination})`);
+      rewriteImageSources(container, null, false, "root-1");
+      const source = container.querySelector("img")?.getAttribute("src") ?? "";
+      expect(source.startsWith("asset://assets/")).toBe(true);
+      expect(decodeURIComponent(source.slice("asset://".length, source.indexOf("?")))).toBe(path);
+    }
+  });
+
   it("adds data-line attributes to block elements", async () => {
     const html = await renderMarkdown("# Title\n\nParagraph\n\n- [ ] Task\n");
 

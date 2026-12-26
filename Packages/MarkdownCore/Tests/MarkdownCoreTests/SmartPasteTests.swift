@@ -51,6 +51,53 @@ final class SmartPasteTests: XCTestCase {
         XCTAssertNil(SmartPaste.linkReplacement(selection: "Selected text", url: "plain text"))
     }
 
+    func testLinkReplacementQuotesDestinationsWithMarkdownDelimiters() {
+        for (url, destination) in [
+            ("https://example.com/search?q=(swift)#results", "<https://example.com/search?q=(swift)#results>"),
+            ("https://example.com/a)b", "<https://example.com/a)b>"),
+            ("https://example.com/a(b", "<https://example.com/a(b>"),
+            ("file:///Users/me/a).md", "<file:///Users/me/a).md>"),
+            ("https://example.com/a<b>c", "<https://example.com/a\\<b\\>c>"),
+            ("https://example.com/a\\", "<https://example.com/a\\\\>"),
+            ("https://example.com/a\\>b", "<https://example.com/a\\\\\\>b>"),
+            ("https://example.com/a\\\\", "<https://example.com/a\\\\\\\\>"),
+        ] {
+            let replacement = SmartPaste.linkReplacement(selection: "Read 🧪", url: url)
+            XCTAssertEqual(replacement, "[Read 🧪](\(destination))", url)
+            XCTAssertEqual(replacement.flatMap(MarkdownLinkSelection.label(in:)), "Read 🧪", url)
+        }
+    }
+
+    func testQueriesAndFragmentsStayBareAndControlCharactersFallThrough() {
+        for url in ["https://example.com/post?tag=swift#results", "obsidian://open?vault=notes", "tel:+886212345678"] {
+            XCTAssertEqual(SmartPaste.linkReplacement(selection: "Read", url: url), "[Read](\(url))")
+        }
+        XCTAssertNil(SmartPaste.linkReplacement(selection: "Read", url: "https://example.com/a\u{1}b"))
+    }
+
+    func testImageDestinationEscapesEachDelimiterIndependently() {
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a<b>c\\"), "![](<a\\<b\\>c%5C>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\r\nb.png"), "![](a%0D%0Ab.png)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\\b).png"), "![](<a%5Cb).png>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "50% off.png"), "![](<50%25 off.png>)")
+    }
+
+    func testImageInsertionEncodesPercentAndBackslashInFileNames() {
+        for (path, destination) in [
+            ("a%0Ab.png", "a%250Ab.png"), ("a\nb.png", "a%0Ab.png"),
+            ("a%20b.png", "a%2520b.png"), ("100%.png", "100%25.png"),
+            ("assets/a\\b.png", "assets/a%5Cb.png"),
+        ] {
+            XCTAssertEqual(SmartPaste.imageInsertion(relativePath: path), "![](\(destination))", path)
+        }
+    }
+
+    func testPastedURLKeepsItsOwnPercentEscapes() {
+        for url in ["https://example.com/a%20b%0Ac%5Cd?q=100%25", "file:///Users/me/a%20b.md"] {
+            XCTAssertEqual(SmartPaste.linkReplacement(selection: "Read", url: url), "[Read](\(url))")
+        }
+    }
+
     func testImageInsertionTextUsesPlainRelativePath() {
         XCTAssertEqual(
             SmartPaste.imageInsertion(relativePath: "assets/hero.png"),
