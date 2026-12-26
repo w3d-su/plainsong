@@ -137,27 +137,18 @@ final class IOSProductionSurfaceTests: XCTestCase {
     }
 
     func testPerformanceProbeRequiresAVisibleMountedPreviewPane() throws {
-        let runtime = try makeHarness { _, _ in }.runtime
-        runtime.editor.attach(IOSSourceEditorDocumentBinding(
-            bindingID: UUID(), identity: IOSDocumentIdentity(rawValue: UUID()),
-            session: DocumentSession(text: "Preview", fileKind: .markdown), accessGeneration: 1, canWrite: true
-        ))
+        let (runtime, container, preview) = try makeMountedPreviewPane()
         let target = try XCTUnwrap(runtime.performanceProbe.target())
-        let window = try makeHostedTestWindow()
-        let controller = UIViewController()
-        let container = IOSDualPaneContainerView(frame: window.bounds)
-        let preview = try XCTUnwrap(runtime.scene.previewHostView)
-        container.setPanes(editor: runtime.scene.editorHostView, preview: preview)
-        controller.view.addSubview(container)
-        window.rootViewController = controller
-        window.isHidden = false
-        defer { window.isHidden = true }
+        let window = try XCTUnwrap(preview.window)
 
-        XCTAssertTrue(preview.window === window)
         XCTAssertFalse(target.previewIsVisible(), "The source-only layout leaves the preview mounted")
         runtime.scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
         XCTAssertFalse(target.previewIsVisible(), "UIKit has not shown the pane yet")
         container.apply(mode: runtime.scene.layout.containerMode)
+        XCTAssertFalse(preview.isHidden)
+        XCTAssertFalse(target.previewIsVisible(), "The pane has no frame before the next layout pass")
+        XCTAssertTrue(preview.bounds.isEmpty, "Asking must not lay the pane out")
+        container.layoutIfNeeded()
         XCTAssertTrue(target.previewIsVisible())
         container.isHidden = true
         XCTAssertFalse(target.previewIsVisible())
@@ -171,6 +162,44 @@ final class IOSProductionSurfaceTests: XCTestCase {
         container.apply(mode: runtime.scene.layout.containerMode)
         XCTAssertTrue(preview.window === window)
         XCTAssertFalse(target.previewIsVisible())
+    }
+
+    func testPerformanceProbeRequiresAnAreaInsideTheWindowAndClippingAncestors() throws {
+        let (runtime, container, preview) = try makeMountedPreviewPane()
+        let target = try XCTUnwrap(runtime.performanceProbe.target())
+        let window = try XCTUnwrap(preview.window)
+        runtime.scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
+        container.apply(mode: runtime.scene.layout.containerMode)
+        container.layoutIfNeeded()
+
+        preview.frame.origin.x = window.bounds.maxX - 1
+        XCTAssertTrue(target.previewIsVisible(), "A partly visible pane counts")
+        preview.frame.origin.x = window.bounds.maxX
+        XCTAssertFalse(target.previewIsVisible(), "The pane only touches the window's edge")
+
+        container.frame.size.width = 100
+        preview.frame.origin.x = 100
+        XCTAssertTrue(target.previewIsVisible(), "The container does not clip")
+        container.clipsToBounds = true
+        XCTAssertFalse(target.previewIsVisible(), "The container clips the whole pane")
+        preview.frame.origin.x = 99
+        XCTAssertTrue(target.previewIsVisible())
+
+        // Clipping has to follow the content offset, which is the scroll view's bounds origin.
+        let scrollView = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
+        container.superview?.addSubview(scrollView)
+        scrollView.addSubview(container)
+        container.frame.origin.y = 400
+        XCTAssertFalse(target.previewIsVisible(), "The pane is below the scrolled area")
+        scrollView.contentOffset.y = 400
+        XCTAssertTrue(target.previewIsVisible())
+
+        container.transform = CGAffineTransform(scaleX: CGFloat.nan, y: 1)
+        XCTAssertFalse(target.previewIsVisible(), "A broken transform cannot show an area")
+        container.transform = .identity
+        XCTAssertTrue(target.previewIsVisible())
+        preview.frame.size.height = 0
+        XCTAssertFalse(target.previewIsVisible(), "A pane without an area shows nothing")
     }
 
     func testHostedViewsRetainTheInjectedNativeProviders() throws {
@@ -334,6 +363,27 @@ final class IOSProductionSurfaceTests: XCTestCase {
         }
         XCTFail("Timed out waiting for binding-specific command focus")
         throw IOSDocumentFailure.unavailable
+    }
+
+    /// The production preview pane mounted in a shown window, still in the source-only layout.
+    private func makeMountedPreviewPane() throws
+        -> (runtime: IOSProductionRuntime, container: IOSDualPaneContainerView, preview: UIView)
+    {
+        let runtime = try makeHarness { _, _ in }.runtime
+        runtime.editor.attach(IOSSourceEditorDocumentBinding(
+            bindingID: UUID(), identity: IOSDocumentIdentity(rawValue: UUID()),
+            session: DocumentSession(text: "Preview", fileKind: .markdown), accessGeneration: 1, canWrite: true
+        ))
+        let window = try makeHostedTestWindow()
+        let controller = UIViewController()
+        let container = IOSDualPaneContainerView(frame: window.bounds)
+        let preview = try XCTUnwrap(runtime.scene.previewHostView)
+        container.setPanes(editor: runtime.scene.editorHostView, preview: preview)
+        controller.view.addSubview(container)
+        window.rootViewController = controller
+        window.isHidden = false
+        addTeardownBlock { @MainActor in window.isHidden = true }
+        return (runtime, container, preview)
     }
 
     private func makeHarness(
