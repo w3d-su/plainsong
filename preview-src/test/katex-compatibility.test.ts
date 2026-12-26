@@ -37,8 +37,11 @@ Unsafe $\href{https://example.invalid}{link} + \htmlStyle{position:fixed}{x}$.`;
       expect(root.querySelector(".katex-accent")).not.toBeNull();
       expect(root.querySelector(".katex-overlay")).not.toBeNull();
       expect(root.querySelector("a, img")).toBeNull();
-      expect(root.textContent).toContain("\\href");
-      expect(root.textContent).toContain("\\htmlStyle");
+      expect(root.querySelector("[style*='fixed']")).toBeNull();
+      // The annotation always repeats the source, so read only the drawn formulas.
+      const drawn = Array.from(root.querySelectorAll(".katex-html"), (html) => html.textContent).join("");
+      expect(drawn).toContain("\\href");
+      expect(drawn).toContain("\\htmlStyle");
     }
   });
 
@@ -56,7 +59,12 @@ Unsafe $\href{https://example.invalid}{link} + \htmlStyle{position:fixed}{x}$.`;
     }
   });
 
-  it("renders Mermaid math labels from the offline production script", async () => {
+  // WebKit has MathML, so the app's own settings draw labels as MathML alone. A diagram can still
+  // ask for KaTeX's HTML with an init directive, and that needs the stylesheet's class names.
+  it.each([
+    { mode: "MathML", directive: "", htmlLabels: 0 },
+    { mode: "HTML", directive: '%%{init: {"forceLegacyMathML": true}}%%\n', htmlLabels: 2 },
+  ])("renders Mermaid math labels as $mode from the offline production script", async ({ directive, htmlLabels }) => {
     vi.stubGlobal("MathMLElement", Element);
     const oldGetBBox = Object.getOwnPropertyDescriptor(SVGElement.prototype, "getBBox");
     Object.defineProperty(SVGElement.prototype, "getBBox", {
@@ -72,11 +80,10 @@ Unsafe $\href{https://example.invalid}{link} + \htmlStyle{position:fixed}{x}$.`;
         suppressErrorRendering: true,
         secure: MERMAID_SECURE_KEYS,
         theme: "default",
-        forceLegacyMathML: true,
       });
       const { svg } = await api.render(
         "compatibility",
-        String.raw`flowchart TD
+        directive + String.raw`flowchart TD
   A["$$x^2$$"] --> B["$$\\frac{1}{2}$$"]`,
       );
       const root = document.createElement("main");
@@ -84,6 +91,7 @@ Unsafe $\href{https://example.invalid}{link} + \htmlStyle{position:fixed}{x}$.`;
 
       expect(root.querySelectorAll("math")).toHaveLength(2);
       expect(root.querySelector("mfrac")).not.toBeNull();
+      expect(root.querySelectorAll(".katex-html .katex-base")).toHaveLength(htmlLabels);
       expect(root.querySelectorAll("script, img, foreignObject img")).toHaveLength(0);
     } finally {
       if (oldGetBBox) {
