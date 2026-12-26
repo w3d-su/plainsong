@@ -521,7 +521,12 @@ replacement local to EditorKit.
   angle brackets and escapes each literal angle bracket and backslash. Ordinary queries
   and fragments keep their source spelling. A URL with ASCII control characters falls
   through to ordinary paste. Pasting an image from clipboard saves it to `assets/` (configurable, relative to the file) and
-  inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
+  inserts `![](path)`. The path percent-encodes a percent sign, backslash, CR and LF in the
+  file name, so `a%0Ab.png` and a name with a line feed stay two different images. Any other
+  delimiter uses angle brackets as above. The preview and the WYSIWYG thumbnail decode an
+  image path once. When the decoded file is missing, the thumbnail tries the path as written,
+  so an existing `![](a%20b.png)` still shows a file with that literal name. The decoded path
+  must stay inside the workspace. For a TIFF-only clipboard, the PNG contains the first TIFF
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
   `assets/` if outside the workspace). A URL here is `http(s)://` with a host, another

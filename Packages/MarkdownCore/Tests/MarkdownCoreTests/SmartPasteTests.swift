@@ -76,9 +76,26 @@ final class SmartPasteTests: XCTestCase {
     }
 
     func testImageDestinationEscapesEachDelimiterIndependently() {
-        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a<b>c\\"), "![](<a\\<b\\>c\\\\>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a<b>c\\"), "![](<a\\<b\\>c%5C>)")
         XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\r\nb.png"), "![](a%0D%0Ab.png)")
-        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\\b).png"), "![](<a\\\\b).png>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\\b).png"), "![](<a%5Cb).png>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "50% off.png"), "![](<50%25 off.png>)")
+    }
+
+    func testImageInsertionEncodesPercentAndBackslashInFileNames() {
+        for (path, destination) in [
+            ("a%0Ab.png", "a%250Ab.png"), ("a\nb.png", "a%0Ab.png"),
+            ("a%20b.png", "a%2520b.png"), ("100%.png", "100%25.png"),
+            ("assets/a\\b.png", "assets/a%5Cb.png"),
+        ] {
+            XCTAssertEqual(SmartPaste.imageInsertion(relativePath: path), "![](\(destination))", path)
+        }
+    }
+
+    func testPastedURLKeepsItsOwnPercentEscapes() {
+        for url in ["https://example.com/a%20b%0Ac%5Cd?q=100%25", "file:///Users/me/a%20b.md"] {
+            XCTAssertEqual(SmartPaste.linkReplacement(selection: "Read", url: url), "[Read](\(url))")
+        }
     }
 
     func testImageInsertionTextUsesPlainRelativePath() {
