@@ -122,10 +122,31 @@ final class WindowState: ObservableObject {
         set { currentDocument = newValue }
     }
 
-    /// The files whose saving this window's external-change or missing-file prompt blocks
-    /// (§3.4 I3).
     var saveBlockingPromptURLs: [URL] {
         [externalChangePrompt?.fileURL, missingFilePrompt?.fileURL].compactMap(\.self)
+    }
+
+    func clearFilePrompts(matching predicate: (URL) -> Bool) {
+        if let url = externalChangePrompt?.fileURL, predicate(url) { externalChangePrompt = nil }
+        if let url = missingFilePrompt?.fileURL, predicate(url) { missingFilePrompt = nil }
+    }
+
+    func clearFilePrompts(matching targetURL: URL) {
+        clearFilePrompts { $0.matchesPath(targetURL) }
+    }
+
+    func clearAllFilePrompts() {
+        externalChangePrompt = nil
+        missingFilePrompt = nil
+    }
+
+    func relocateFilePrompts(from oldURL: URL, to newURL: URL) {
+        if externalChangePrompt?.fileURL.matchesPath(oldURL) == true {
+            externalChangePrompt = AppState.ExternalChangePrompt(fileURL: newURL)
+        }
+        if missingFilePrompt?.fileURL.matchesPath(oldURL) == true {
+            missingFilePrompt = AppState.MissingFilePrompt(fileURL: newURL)
+        }
     }
 
     func noteEditorReplaceAuthorityInputDidChange(fileID: StaticString = #fileID, line: UInt = #line) {

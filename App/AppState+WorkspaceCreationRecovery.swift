@@ -6,66 +6,54 @@ import WorkspaceKit
 @MainActor
 extension AppState {
     func performWorkspaceCreation(named name: String, kind: WorkspaceCreationKind, directoryID: WorkspaceFileNode.ID?) {
-        do {
+        presentError(title: "Workspace Operation Failed") {
             try validateWorkspaceMutationRecoveryStoresLoaded()
-            guard registry.workspaceMutationNamespaceDepth == 0 else {
-                throw WorkspaceMutationError.operationAlreadyInProgress
-            }
-            guard workspaceRootContext.workspaceImageAssetInsertionCount == 0 else {
-                throw WorkspaceMutationError.imageInsertionInProgress
-            }
-            guard let tree = workspaceTree, let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+            guard registry.workspaceMutationNamespaceDepth == 0 else { throw MutErr.operationAlreadyInProgress }
+            guard workspaceRootContext.workspaceImageAssetInsertionCount == 0
+            else { throw MutErr.imageInsertionInProgress }
+            guard let tree = workspaceTree, let rootAuth = workspaceRootContext.workspaceSearchRootAuthority,
                   workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
-            else { throw WorkspaceMutationError.unavailableWorkspaceDirectory }
-
-            let dir = try workspaceCreationDirectory(directoryID: directoryID, tree: tree, rootAuthority: rootAuthority)
+            else { throw MutErr.unavailableWorkspaceDirectory }
+            let dir = try workspaceCreationDirectory(directoryID: directoryID, tree: tree, rootAuthority: rootAuth)
             let plan = kind == .file
                 ? try registry.fileOperations.makeFileCreationPlan(
-                    named: name, inDirectoryRelativePath: dir.relativePath,
-                    rootAuthority: rootAuthority, expectingDirectory: dir.expectation
+                    named: name, inDirectoryRelativePath: dir.relativePath, rootAuthority: rootAuth,
+                    expectingDirectory: dir.expectation
                 )
                 : try registry.fileOperations.makeFolderCreationPlan(
-                    named: name, inDirectoryRelativePath: dir.relativePath,
-                    rootAuthority: rootAuthority, expectingDirectory: dir.expectation
+                    named: name, inDirectoryRelativePath: dir.relativePath, rootAuthority: rootAuth,
+                    expectingDirectory: dir.expectation
                 )
             try validateWorkspaceMutationDestinationOwnership(plan.destination)
-            try beginWorkspaceNamespaceMutation([] as [DocumentSession])
-            var mutationEnded = false
-            defer {
-                if !mutationEnded {
-                    endWorkspaceNamespaceMutation([] as [DocumentSession])
-                    drainWorkspaceMutationRefreshIfNeeded()
+            let (outcome, intent): (WorkspaceItemCreationOutcome, WorkspaceCreationRecoveryContext) =
+                try withWorkspaceNamespaceMutation([]) {
+                    var intent = try prepareWorkspaceCreationRecoveryIntent(plan: plan, kind: kind)
+                    let rec: (WorkspacePreparedItemCreationArtifact) throws -> Void = {
+                        try self.recordWorkspaceCreatedArtifact($0, recoveryIntent: &intent)
+                    }
+                    let outcome = kind == .file
+                        ? registry.fileOperations.createFile(using: plan, recordingCreatedArtifact: rec)
+                        : registry.fileOperations.createFolder(using: plan, recordingCreatedArtifact: rec)
+                    return (outcome, intent)
                 }
-            }
-            var intent = try prepareWorkspaceCreationRecoveryIntent(plan: plan, kind: kind)
-            let recordArtifact: (WorkspacePreparedItemCreationArtifact) throws -> Void = {
-                try self.recordWorkspaceCreatedArtifact($0, recoveryIntent: &intent)
-            }
-            let outcome = kind == .file
-                ? registry.fileOperations.createFile(using: plan, recordingCreatedArtifact: recordArtifact)
-                : registry.fileOperations.createFolder(using: plan, recordingCreatedArtifact: recordArtifact)
-            endWorkspaceNamespaceMutation([] as [DocumentSession])
-            mutationEnded = true
-            drainWorkspaceMutationRefreshIfNeeded()
             try finishWorkspaceCreation(outcome, recoveryIntent: intent)
-        } catch { present(error, title: "Workspace Operation Failed") }
+        }
     }
 
     func installWorkspaceCreationRecovery(
-        _ indeterminate: WorkspaceIndeterminateItemCreation, kind: WorkspaceCreationKind, recoveryID: UUID = UUID()
+        _ ind: WorkspaceIndeterminateItemCreation, kind: WorkspaceCreationKind, recoveryID: UUID = UUID()
     ) {
-        let recovery: WorkspaceMutationRecoveryContext = .creation(.init(
-            id: recoveryID, destination: indeterminate.destination, kind: kind, parentExpectation: nil,
-            isPlanned: false, expectedCreatedItem: indeterminate.createdExpectation,
-            reason: indeterminate.reason, recoveryState: indeterminate.recoveryState,
-            recoveryExpectation: indeterminate.recoveryExpectation,
-            publicationSource: indeterminate.publicationSource,
-            actualPublishedExpectation: indeterminate.actualPublishedExpectation
-        ))
-        do { try persistAndInstallWorkspaceMutationRecovery(recovery) } catch {
-            registry.workspaceMutationRecoveries[recoveryID] = recovery
-            present(error, title: "Could Not Preserve Workspace Recovery")
-        }
+        persistAndInstallOrRetainRecovery(.creation(.init(
+            id: recoveryID, destination: ind.destination,
+            data: .init(
+                destinationRelativePath: ind.destination.relativePath, kind: kind == .file ? .file : .folder,
+                isPlanned: false, expectedCreatedItem: ind.createdExpectation?.recordExpectation,
+                reason: ind.reason, recoveryState: creationRecordRecoveryState(ind.recoveryState),
+                recoveryExpectation: ind.recoveryExpectation?.recordExpectation,
+                publicationSourceRelativePath: ind.publicationSource?.relativePath,
+                actualPublishedExpectation: ind.actualPublishedExpectation?.recordExpectation
+            )
+        )), failureTitle: "Could Not Preserve Workspace Recovery")
         refreshWorkspaceMutationReconciliationPrompt()
     }
 
@@ -76,325 +64,257 @@ extension AppState {
             throw WorkspaceMutationOperationRecoveryError.invalidRecord(plan.destination.fileURL)
         }
         let parent = try captureWorkspaceMutationParentAuthority(
-            for: plan.destination, expecting: plan.parentExpectation
+            for: plan.destination,
+            expecting: plan.parentExpectation
         )
-        let context = WorkspaceCreationRecoveryContext(
-            id: UUID(), destination: plan.destination, kind: kind, parentExpectation: plan.parentExpectation,
-            destinationParentBookmarkData: parent.bookmarkData, destinationParentDisplayURL: parent.displayURL,
-            destinationLeafName: parent.location.relativePath,
-            destinationParentAuthorityExpectation: plan.parentExpectation,
-            destinationParentAuthorityLocation: parent.location,
-            publicationState: .planned, isPlanned: true, expectedCreatedItem: nil,
-            reason: .namespaceChanged, recoveryState: .none, recoveryExpectation: nil,
-            publicationSource: staging, actualPublishedExpectation: nil
+        let exp = plan.parentExpectation.recordExpectation
+        let ctx = WorkspaceCreationRecoveryContext(
+            id: UUID(), destination: plan.destination,
+            data: .init(
+                destinationRelativePath: plan.destination.relativePath, kind: kind == .file ? .file : .folder,
+                parentExpectation: exp, destinationParentBookmarkData: parent.bookmarkData,
+                destinationParentDisplayURL: parent.displayURL, destinationLeafName: parent.location.relativePath,
+                destinationParentAuthorityExpectation: exp, publicationPhase: .planned, isPlanned: true,
+                expectedCreatedItem: nil, reason: .namespaceChanged, recoveryState: .none,
+                recoveryExpectation: nil, publicationSourceRelativePath: staging.relativePath,
+                actualPublishedExpectation: nil
+            ),
+            locations: [.creationDestParent: parent.location]
         )
-        try persistWorkspaceMutationRecoveryIntent(.creation(context))
-        return context
+        try persistWorkspaceMutationRecoveryIntent(.creation(ctx)); return ctx
     }
 
     func recordWorkspaceCreatedArtifact(
         _ artifact: WorkspacePreparedItemCreationArtifact, recoveryIntent: inout WorkspaceCreationRecoveryContext
     ) throws {
         var updated = recoveryIntent
-        guard let publicationSource = updated.publicationSource, artifact.location == publicationSource else {
-            throw WorkspaceMutationError.unexpectedDestination(artifact.location.fileURL)
+        guard let source = updated.publicationSource, artifact.location == source else {
+            throw MutErr.unexpectedDestination(artifact.location.fileURL)
         }
-        let itemAuth = try captureWorkspaceMutationItemBookmarkAuthority(
-            at: artifact.location.fileURL, expecting: artifact.expectation
+        let auth = try captureWorkspaceMutationItemBookmarkAuthority(
+            at: artifact.location.fileURL,
+            expecting: artifact.expectation
         )
-        updated.expectedCreatedItem = artifact.expectation
-        updated.recoveryState = .retained(artifact.location)
-        updated.recoveryExpectation = artifact.expectation
-        updated.publicationSource = artifact.location
-        updated.createdItemBookmarkData = itemAuth.bookmarkData
-        updated.createdItemDisplayURL = itemAuth.displayURL
-        updated.createdItemAuthorityLocation = itemAuth.location
-        updated.publicationState = .prepared
-        recoveryIntent = updated
-        try persistWorkspaceMutationRecoveryIntent(.creation(updated))
+        let exp = artifact.expectation.recordExpectation
+        updated.data.expectedCreatedItem = exp; updated.data
+            .recoveryState = .retained(relativePath: artifact.location.relativePath)
+        updated.data.recoveryExpectation = exp; updated.data.publicationSourceRelativePath = artifact.location
+            .relativePath
+        updated.data.createdItemBookmarkData = auth.bookmarkData; updated.data.createdItemDisplayURL = auth.displayURL
+        updated.locations[.creationItem] = auth.location; updated.data.publicationPhase = .prepared
+        recoveryIntent = updated; try persistWorkspaceMutationRecoveryIntent(.creation(updated))
     }
 
-    // swiftlint:disable:next function_body_length
     func finishWorkspaceCreation(
-        _ outcome: WorkspaceItemCreationOutcome, recoveryIntent: WorkspaceCreationRecoveryContext
+        _ outcome: WorkspaceItemCreationOutcome,
+        recoveryIntent: WorkspaceCreationRecoveryContext
     ) throws {
+        var ctx = recoveryIntent; ctx.data.isPlanned = false
         switch outcome {
         case let .notCreated(failure):
-            var context = recoveryIntent
-            context.isPlanned = false
-            context.expectedCreatedItem = nil
-            context.reason = failure
-            context.recoveryState = .none
-            context.recoveryExpectation = nil
-            context.actualPublishedExpectation = nil
-            try persistCreationOrInstall(context)
-            do { try releaseWorkspaceMutationRecovery(id: context.id, knownRecovery: .creation(context)) } catch {
-                installCreationRecoveryContext(context); throw error
+            ctx.data.expectedCreatedItem = nil; ctx.data.reason = failure; ctx.data.recoveryState = .none
+            ctx.data.recoveryExpectation = nil; ctx.data.actualPublishedExpectation = nil
+            try persistCreationOrInstall(ctx)
+            do { try releaseWorkspaceMutationRecovery(id: ctx.id, knownRecovery: .creation(ctx)) } catch {
+                installCreationRecoveryContext(ctx); throw error
             }
-            throw WorkspaceMutationError.operationFailed(failure, context.destination.fileURL)
-
+            throw MutErr.operationFailed(failure, ctx.destination.fileURL)
         case let .createdAndDurable(created):
-            var context = recoveryIntent
-            context.isPlanned = false
-            context.expectedCreatedItem = created.expectation
-            context.reason = .namespaceChanged
-            context.recoveryState = .none
-            context.recoveryExpectation = nil
-            context.actualPublishedExpectation = nil
+            ctx.data.expectedCreatedItem = created.expectation.recordExpectation; ctx.data.reason = .namespaceChanged
+            ctx.data.recoveryState = .none; ctx.data.recoveryExpectation = nil; ctx.data
+                .actualPublishedExpectation = nil
             do {
-                context = try resolveWorkspaceCreationAuthorities(context)
-                try requirePublishedWorkspaceCreation(context, expecting: created.expectation)
-                context.publicationState = .committed
-                try persistCreationOrInstall(context)
-                try commitVerifiedWorkspaceCreation(&context, expecting: created.expectation)
-            } catch {
-                installCreationRecoveryContext(context)
-                throw error
-            }
-
-        case let .creationStateIndeterminate(indeterminate):
-            guard indeterminate.destination == recoveryIntent.destination else {
-                throw WorkspaceMutationError.unexpectedDestination(indeterminate.destination.fileURL)
-            }
-            var context = recoveryIntent
-            context.isPlanned = false
-            context.expectedCreatedItem = indeterminate.createdExpectation ?? recoveryIntent.expectedCreatedItem
-            context.reason = indeterminate.reason
-            context.recoveryState = indeterminate.recoveryState
-            context.recoveryExpectation = indeterminate.recoveryExpectation ?? recoveryIntent.recoveryExpectation
-            context.publicationSource = indeterminate.publicationSource ?? recoveryIntent.publicationSource
-            let actual = indeterminate.actualPublishedExpectation ?? recoveryIntent.actualPublishedExpectation
-            context.actualPublishedExpectation = actual == context.expectedCreatedItem ? nil : actual
-            captureMissingCreationItemAuthority(context: &context)
-            do { try persistAndInstallWorkspaceMutationRecovery(.creation(context)) } catch {
-                installCreationRecoveryContext(context); throw error
-            }
-            refreshWorkspaceMutationReconciliationPrompt()
-            throw WorkspaceMutationError.indeterminateOperation(indeterminate.destination.fileURL, indeterminate.reason)
+                ctx = try resolveWorkspaceCreationAuthorities(ctx)
+                try requirePublishedCreation(ctx, expecting: created.expectation)
+                ctx.data.publicationPhase = .committedCleanup
+                try persistCreationOrInstall(ctx); try commitVerifiedCreation(&ctx, expecting: created.expectation)
+            } catch { installCreationRecoveryContext(ctx); throw error }
+        case let .creationStateIndeterminate(ind): try finishIndeterminateCreation(ind, base: ctx)
         }
     }
 
-    func resolveWorkspaceCreationAuthorities(
-        _ installedContext: WorkspaceCreationRecoveryContext
-    ) throws -> WorkspaceCreationRecoveryContext {
-        guard let record = registry.workspaceMutationOperationRecoveryRecords[installedContext.id],
-              case .creation = record.payload
-        else {
-            var unavailable = installedContext
-            unavailable.destinationParentAuthorityLocation = nil
-            unavailable.createdItemAuthorityLocation = nil
-            registry.workspaceMutationRecoveries[unavailable.id] = .creation(unavailable)
-            return unavailable
-        }
-        let restored = restoreRecordBookmarkLocators(record)
-        if restored.didUpdate {
-            try registry.workspaceMutationOperationRecoveryStore.upsert(restored.record)
-            registry.workspaceMutationOperationRecoveryRecords[restored.record.id] = restored.record
-        }
-        guard case let .creation(durable) = restored.record.payload else {
-            throw WorkspaceMutationOperationRecoveryError.invalidRecord(installedContext.destination.fileURL)
-        }
-        var updated = installedContext
-        updated.destinationParentBookmarkData = durable.destinationParentBookmarkData
-        updated.destinationParentDisplayURL = durable.destinationParentDisplayURL
-        updated.destinationLeafName = durable.destinationLeafName
-        updated.destinationParentAuthorityExpectation = durable.destinationLocatorParentExpectation?.runtimeValue
-        updated.destinationParentAuthorityLocation = restored.authorities.creationDestinationParentLocation
-        updated.publicationState = switch durable.publicationPhase {
-        case nil: .unknown
-        case .planned?: .planned
-        case .prepared?: .prepared
-        case .committedCleanup?: .committed
-        }
-        updated.createdItemBookmarkData = durable.createdItemBookmarkData
-        updated.createdItemDisplayURL = durable.createdItemDisplayURL
-        updated.createdItemAuthorityLocation = restored.authorities.creationCreatedItemLocation
-        registry.workspaceMutationRecoveries[updated.id] = .creation(updated)
-        return updated
-    }
-
-    func reconcileWorkspaceCreation(
-        _ installedContext: WorkspaceCreationRecoveryContext
-    ) throws -> WorkspaceReconciliationResult {
-        var context = try resolveWorkspaceCreationAuthorities(installedContext)
-        switch context.publicationState {
-        case .unknown:
-            throw WorkspaceMutationError.indeterminateOperation(context.destination.fileURL, context.reason)
-        case .planned:
-            guard workspaceCreationPlannedIntentIsEmpty(context) else {
-                throw WorkspaceMutationError.indeterminateOperation(context.destination.fileURL, context.reason)
-            }
-            try releaseWorkspaceMutationRecovery(id: context.id, knownRecovery: .creation(context))
-            refreshWorkspaceAfterFileSystemChange()
-            return .creation
-        case .prepared:
-            guard let expectation = context.expectedCreatedItem,
-                  workspaceCreationPreparedPublicationIsProven(context, expecting: expectation)
-            else { throw WorkspaceMutationError.indeterminateOperation(context.destination.fileURL, context.reason) }
-            context.isPlanned = false
-            context.recoveryState = .none
-            context.recoveryExpectation = nil
-            context.publicationState = .committed
-            try persistWorkspaceMutationRecoveryUpdate(.creation(context))
-        case .committed:
-            break
-        }
-        guard let expectation = context.expectedCreatedItem else {
-            throw WorkspaceMutationError.indeterminateOperation(context.destination.fileURL, context.reason)
-        }
-        do { try commitVerifiedWorkspaceCreation(&context, expecting: expectation) } catch {
-            installCreationRecoveryContext(context)
-            throw error
+    private func finishIndeterminateCreation(
+        _ ind: WorkspaceIndeterminateItemCreation,
+        base: WorkspaceCreationRecoveryContext
+    ) throws {
+        guard ind.destination == base.destination else { throw MutErr.unexpectedDestination(ind.destination.fileURL) }
+        var ctx = base
+        ctx.data.expectedCreatedItem = ind.createdExpectation?.recordExpectation ?? base.data.expectedCreatedItem
+        ctx.data.reason = ind.reason; ctx.data.recoveryState = creationRecordRecoveryState(ind.recoveryState)
+        ctx.data.recoveryExpectation = ind.recoveryExpectation?.recordExpectation ?? base.data.recoveryExpectation
+        ctx.data.publicationSourceRelativePath = ind.publicationSource?.relativePath ?? base.data
+            .publicationSourceRelativePath
+        let actual = ind.actualPublishedExpectation?.recordExpectation ?? base.data.actualPublishedExpectation
+        ctx.data.actualPublishedExpectation = actual == ctx.data.expectedCreatedItem ? nil : actual
+        captureMissingCreationItemAuthority(&ctx)
+        do { try persistAndInstallWorkspaceMutationRecovery(.creation(ctx)) } catch {
+            installCreationRecoveryContext(ctx); throw error
         }
         refreshWorkspaceMutationReconciliationPrompt()
-        refreshWorkspaceAfterFileSystemChange()
-        return .creation
+        throw MutErr.indeterminateOperation(ind.destination.fileURL, ind.reason)
     }
 
-    func requirePublishedWorkspaceCreation(
-        _ context: WorkspaceCreationRecoveryContext, expecting expectation: WorkspaceItemMutationExpectation
-    ) throws {
-        guard workspaceCreationPublishedOutcomeIsProven(context, expecting: expectation) else {
-            throw WorkspaceMutationError.indeterminateOperation(context.destination.fileURL, context.reason)
+    func resolveWorkspaceCreationAuthorities(_ installedContext: WorkspaceCreationRecoveryContext) throws
+        -> WorkspaceCreationRecoveryContext
+    {
+        var ctx = installedContext
+        if let restored = try restorePersistedOperationRecord(id: ctx.id),
+           case let .creation(durable) = restored.record.payload
+        {
+            ctx.data.applyDurableLocators(from: durable); ctx.locations = restored.authorities.locations
+        } else { ctx.locations.removeAll() }
+        registry.mutationRecoveries[ctx.id] = .creation(ctx); return ctx
+    }
+
+    func reconcileWorkspaceCreation(_ installedContext: WorkspaceCreationRecoveryContext) throws
+        -> WorkspaceReconciliationResult
+    {
+        var ctx = try resolveWorkspaceCreationAuthorities(installedContext)
+        switch ctx.publicationState {
+        case .unknown: throw MutErr.indeterminateOperation(ctx.destination.fileURL, ctx.data.reason)
+        case .planned:
+            guard isCreationPlannedEmpty(ctx) else { throw MutErr.indeterminateOperation(
+                ctx.destination.fileURL,
+                ctx.data.reason
+            ) }
+            try releaseWorkspaceMutationRecovery(id: ctx.id, knownRecovery: .creation(ctx))
+            refreshWorkspaceAfterFileSystemChange(); return .creation
+        case .prepared:
+            guard let exp = ctx.data.expectedCreatedItem?.runtimeValue, isCreationPrepared(ctx, expecting: exp) else {
+                throw MutErr.indeterminateOperation(ctx.destination.fileURL, ctx.data.reason)
+            }
+            ctx.data.isPlanned = false; ctx.data.recoveryState = .none
+            ctx.data.recoveryExpectation = nil; ctx.data.publicationPhase = .committedCleanup
+            try persistWorkspaceMutationRecoveryUpdate(.creation(ctx))
+        case .committed: break
         }
-    }
-
-    func workspaceCreationPublishedOutcomeIsProven(
-        _ context: WorkspaceCreationRecoveryContext, expecting expectation: WorkspaceItemMutationExpectation
-    ) -> Bool {
-        provenTwice {
-            context.expectedCreatedItem == expectation && context.actualPublishedExpectation == nil
-                && (context.publicationState == .prepared || context.publicationState == .committed)
-                && context.recoveryState == .none && context.recoveryExpectation == nil
-                && creationPublicationAuthorityIsProven(context, expecting: expectation)
+        guard let exp = ctx.data.expectedCreatedItem?.runtimeValue else {
+            throw MutErr.indeterminateOperation(ctx.destination.fileURL, ctx.data.reason)
         }
+        do { try commitVerifiedCreation(&ctx, expecting: exp) } catch {
+            installCreationRecoveryContext(ctx); throw error
+        }
+        refreshWorkspaceMutationReconciliationPrompt(); refreshWorkspaceAfterFileSystemChange(); return .creation
     }
 
-    func workspaceCreationPlannedIntentIsEmpty(_ context: WorkspaceCreationRecoveryContext) -> Bool {
-        provenTwice {
-            guard context.publicationState == .planned,
-                  context.expectedCreatedItem == nil, context.createdItemBookmarkData == nil,
-                  context.recoveryState == .none, context.recoveryExpectation == nil,
-                  context.actualPublishedExpectation == nil,
-                  let parentExp = context.parentExpectation, context.destinationParentAuthorityExpectation == parentExp,
-                  !context.destinationParentAuthorityIsUnresolved,
-                  let destAuth = context.destinationParentAuthorityLocation,
-                  creationEntryAddress(destAuth, matches: context.destination, parentExpectation: parentExp)
+    private func requirePublishedCreation(_ ctx: WorkspaceCreationRecoveryContext, expecting exp: ItemExp) throws {
+        guard mutationProvenTwice({
+            ctx.data.expectedCreatedItem?.runtimeValue == exp && ctx.data.actualPublishedExpectation == nil
+                && (ctx.publicationState == .prepared || ctx.publicationState == .committed)
+                && ctx.data.recoveryState == .none && ctx.data.recoveryExpectation == nil
+                && hasCreationPublicationAuthority(ctx, expecting: exp)
+        }) else { throw MutErr.indeterminateOperation(ctx.destination.fileURL, ctx.data.reason) }
+    }
+
+    private func isCreationPlannedEmpty(_ ctx: WorkspaceCreationRecoveryContext) -> Bool {
+        mutationProvenTwice {
+            guard ctx.publicationState == .planned, ctx.data.expectedCreatedItem == nil,
+                  ctx.data.createdItemBookmarkData == nil, ctx.data.recoveryState == .none,
+                  ctx.data.recoveryExpectation == nil, ctx.data.actualPublishedExpectation == nil,
+                  let parentExp = ctx.data.parentExpectation?.runtimeValue,
+                  ctx.data.destinationLocatorParentExpectation?.runtimeValue == parentExp,
+                  !ctx.destParentUnresolved, let destAuth = ctx.locations[.creationDestParent],
+                  creationEntryAddress(destAuth, matches: ctx.destination, parentExp: parentExp)
             else { return false }
-            return [context.destination, context.publicationSource, context.recoveryState.location]
-                .compactMap(\.self).allSatisfy(creationCandidateIsMissing)
+            return [ctx.destination, ctx.publicationSource, ctx.recoveryLocation].compactMap(\.self).allSatisfy {
+                do { _ = try WorkspaceNoFollowItemInspector.inspect(at: $0); return false } catch
+                WorkspaceAnchoredFileSystemError.missing { return true } catch { return false }
+            }
         }
     }
 
-    func workspaceCreationPreparedPublicationIsProven(
-        _ context: WorkspaceCreationRecoveryContext, expecting expectation: WorkspaceItemMutationExpectation
-    ) -> Bool {
-        provenTwice {
-            context.publicationState == .prepared && context.expectedCreatedItem == expectation
-                && context.actualPublishedExpectation == nil
-                && creationPublicationAuthorityIsProven(context, expecting: expectation)
+    private func isCreationPrepared(_ ctx: WorkspaceCreationRecoveryContext, expecting exp: ItemExp) -> Bool {
+        mutationProvenTwice {
+            ctx.publicationState == .prepared && ctx.data.expectedCreatedItem?.runtimeValue == exp
+                && ctx.data.actualPublishedExpectation == nil && hasCreationPublicationAuthority(ctx, expecting: exp)
         }
     }
 
-    private func commitVerifiedWorkspaceCreation(
-        _ context: inout WorkspaceCreationRecoveryContext, expecting expectation: WorkspaceItemMutationExpectation
-    ) throws {
-        context = try resolveWorkspaceCreationAuthorities(context)
-        guard context.publicationState == .committed else {
-            throw WorkspaceMutationError.indeterminateOperation(context.destination.fileURL, .namespaceChanged)
-        }
-        try requirePublishedWorkspaceCreation(context, expecting: expectation)
-        let prepared: PreparedAnchoredFileSessionActivation?
-        if context.kind == .file, FileKind(url: context.destination.fileURL) != nil {
-            let read = try prepareEditorImageAssetDocumentRead(
-                fileStore: registry.fileStore, at: context.destination, expecting: expectation.identity
-            )
-            prepared = try prepareAnchoredFileSessionActivation(
-                file: read.result.file, at: context.destination, metadata: read.result.metadata,
-                sha256Digest: read.result.sha256Digest, preparedImageAssetAuthority: read.preparedAuthority,
-                excludingRecoveryID: context.id
-            )
-        } else { prepared = nil }
-        context = try resolveWorkspaceCreationAuthorities(context)
-        try requirePublishedWorkspaceCreation(context, expecting: expectation)
+    private func commitVerifiedCreation(_ ctx: inout WorkspaceCreationRecoveryContext, expecting exp: ItemExp) throws {
+        ctx = try resolveWorkspaceCreationAuthorities(ctx)
+        guard ctx.publicationState == .committed else { throw MutErr.indeterminateOperation(
+            ctx.destination.fileURL,
+            .namespaceChanged
+        ) }
+        try requirePublishedCreation(ctx, expecting: exp)
+        let prepared: PreparedAnchoredFileSessionActivation? =
+            if ctx.data.kind == .file, FileKind(url: ctx.destination.fileURL) != nil {
+                try {
+                    let read = try prepareEditorImageAssetDocumentRead(
+                        fileStore: registry.fileStore, at: ctx.destination, expecting: exp.identity
+                    )
+                    return try prepareAnchoredFileSessionActivation(
+                        file: read.result.file, at: ctx.destination, metadata: read.result.metadata,
+                        sha256Digest: read.result.sha256Digest, preparedImageAssetAuthority: read.preparedAuthority,
+                        excludingRecoveryID: ctx.id
+                    )
+                }()
+            } else { nil }
+        ctx = try resolveWorkspaceCreationAuthorities(ctx)
+        try requirePublishedCreation(ctx, expecting: exp)
         if let prepared { commitAnchoredFileSessionActivation(prepared) }
-        try releaseWorkspaceMutationRecovery(id: context.id, knownRecovery: .creation(context))
+        try releaseWorkspaceMutationRecovery(id: ctx.id, knownRecovery: .creation(ctx))
     }
 
-    private func provenTwice(_ check: () -> Bool) -> Bool {
-        check() && check()
-    }
-
-    private func creationPublicationAuthorityIsProven(
-        _ context: WorkspaceCreationRecoveryContext, expecting expectation: WorkspaceItemMutationExpectation
-    ) -> Bool {
-        guard let source = context.publicationSource, let parentExp = context.parentExpectation,
-              context.destinationParentAuthorityExpectation == parentExp,
-              !context.destinationParentAuthorityIsUnresolved,
-              let destAuth = context.destinationParentAuthorityLocation,
-              !context.createdItemAuthorityIsUnresolved, let itemAuth = context.createdItemAuthorityLocation,
-              context.kind == .file ? expectation.kind == .regularFile : expectation.kind == .directory,
-              creationEntryAddress(destAuth, matches: context.destination, parentExpectation: parentExp),
-              creationEntryAddress(itemAuth, matches: context.destination, parentExpectation: parentExp),
-              workspaceMutationExactExpectationState(
-                  at: context.destination,
-                  expecting: expectation,
-                  parentExpectation: parentExp
-              ) == .expected,
-              workspaceMutationExactExpectationState(
-                  at: itemAuth,
-                  expecting: expectation,
-                  parentExpectation: parentExp
-              ) == .expected,
-              workspaceMutationExactExpectationState(
+    private func hasCreationPublicationAuthority(_ ctx: WorkspaceCreationRecoveryContext,
+                                                 expecting exp: ItemExp) -> Bool
+    {
+        guard let source = ctx.publicationSource, let parentExp = ctx.data.parentExpectation?.runtimeValue,
+              ctx.data.destinationLocatorParentExpectation?.runtimeValue == parentExp,
+              !ctx.destParentUnresolved, let destAuth = ctx.locations[.creationDestParent],
+              !ctx.createdItemUnresolved, let itemAuth = ctx.locations[.creationItem],
+              ctx.data.kind == .file ? exp.kind == .regularFile : exp.kind == .directory,
+              creationEntryAddress(destAuth, matches: ctx.destination, parentExp: parentExp),
+              creationEntryAddress(itemAuth, matches: ctx.destination, parentExp: parentExp),
+              mutationExpectationState(at: ctx.destination, expecting: exp, parent: parentExp) == .expected,
+              mutationExpectationState(at: itemAuth, expecting: exp, parent: parentExp) == .expected,
+              mutationExpectationState(
                   at: source,
-                  expecting: expectation,
-                  parentExpectation: source.rootAuthority.directoryMutationExpectation
-              ) == .missing
+                  expecting: exp,
+                  parent: source.rootAuthority.directoryMutationExpectation
+              )
+              == .missing
         else { return false }
         return true
     }
 
-    private func creationEntryAddress(
-        _ authority: WorkspaceFileSystemLocation, matches logical: WorkspaceFileSystemLocation,
-        parentExpectation: WorkspaceItemMutationExpectation
-    ) -> Bool {
-        workspaceMutationExactEntryAddressMatches(authority, logical)
-            && (try? WorkspaceNoFollowItemInspector.inspectParent(of: authority)) == parentExpectation
+    private func creationEntryAddress(_ auth: FSLocation, matches logical: FSLocation, parentExp: ItemExp) -> Bool {
+        mutationEntryAddressMatches(auth, logical) && (try? WorkspaceNoFollowItemInspector.inspectParent(of: auth)) ==
+            parentExp
     }
 
-    private func creationCandidateIsMissing(_ location: WorkspaceFileSystemLocation) -> Bool {
-        do { _ = try WorkspaceNoFollowItemInspector.inspect(at: location); return false
-        } catch WorkspaceAnchoredFileSystemError.missing { return true } catch { return false }
-    }
-
-    private func captureMissingCreationItemAuthority(context: inout WorkspaceCreationRecoveryContext) {
-        if let expected = context.expectedCreatedItem, let source = context.publicationSource,
-           context.createdItemBookmarkData == nil
+    private func captureMissingCreationItemAuthority(_ ctx: inout WorkspaceCreationRecoveryContext) {
+        if let expected = ctx.data.expectedCreatedItem?.runtimeValue, let source = ctx.publicationSource,
+           ctx.data.createdItemBookmarkData == nil
         {
             do {
                 let auth = try captureWorkspaceMutationItemBookmarkAuthority(at: source.fileURL, expecting: expected)
-                context.createdItemBookmarkData = auth.bookmarkData
-                context.createdItemDisplayURL = auth.displayURL
-                context.createdItemAuthorityLocation = auth.location
-                context.publicationState = .prepared
-            } catch {
-                context.createdItemAuthorityLocation = nil
-                context.publicationState = .unknown
-            }
-        } else if context.expectedCreatedItem != nil, context.createdItemBookmarkData == nil {
-            context.publicationState = .unknown
+                ctx.data.createdItemBookmarkData = auth.bookmarkData; ctx.data.createdItemDisplayURL = auth.displayURL
+                ctx.locations[.creationItem] = auth.location; ctx.data.publicationPhase = .prepared
+            } catch { ctx.locations[.creationItem] = nil; ctx.data.publicationPhase = nil }
+        } else if ctx.data.expectedCreatedItem != nil, ctx.data.createdItemBookmarkData == nil {
+            ctx.data.publicationPhase = nil
         }
     }
 
-    private func persistCreationOrInstall(_ context: WorkspaceCreationRecoveryContext) throws {
-        do { try persistWorkspaceMutationRecoveryIntent(.creation(context)) } catch {
-            installCreationRecoveryContext(context); throw error
+    private func creationRecordRecoveryState(_ state: WorkspaceItemCreationRecoveryState) -> OpRecord
+        .CreationRecoveryState
+    {
+        switch state {
+        case .none: .none
+        case let .removalIndeterminate(loc): .removalIndeterminate(relativePath: loc.relativePath)
+        case let .retained(loc): .retained(relativePath: loc.relativePath)
+        case .unknown: .unknown
         }
     }
 
-    private func installCreationRecoveryContext(_ context: WorkspaceCreationRecoveryContext) {
-        registry.workspaceMutationRecoveries[context.id] = .creation(context)
-        refreshWorkspaceMutationReconciliationPrompt()
+    private func persistCreationOrInstall(_ ctx: WorkspaceCreationRecoveryContext) throws {
+        do { try persistWorkspaceMutationRecoveryIntent(.creation(ctx)) } catch {
+            installCreationRecoveryContext(ctx); throw error
+        }
+    }
+
+    private func installCreationRecoveryContext(_ ctx: WorkspaceCreationRecoveryContext) {
+        registry.mutationRecoveries[ctx.id] = .creation(ctx); refreshWorkspaceMutationReconciliationPrompt()
     }
 }

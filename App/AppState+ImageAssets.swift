@@ -111,7 +111,7 @@ extension AppState {
         guard workspaceRootURL != nil,
               !hasWorkspaceMutationRecoveryLoadFailure,
               registry.workspaceMutationNamespaceDepth == 0,
-              registry.workspaceMutationRecoveries.isEmpty,
+              registry.mutationRecoveries.isEmpty,
               registry.table[session: id].indeterminateWrite == nil,
               registry.table[session: id].indeterminateWriteContext == nil,
               !registry.table[session: id].hasIndeterminateMutation,

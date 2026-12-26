@@ -5,17 +5,11 @@ import MarkdownCore
 import WorkspaceKit
 
 /// File-scoped and app-global state (`docs/window-state-gates.md` §3.2, §3.4 I1–I6).
-///
-/// Consolidates the 24 former parallel per-session / per-URL dictionaries into
-/// `ManagedSessionTable` (`sessions` + `urls`) while preserving exact Replace-authority and
-/// menu-enablement notifications on every mutation.
 @MainActor
 final class AppDocumentRegistry: ObservableObject {
     var onEditorReplaceAuthorityInputChange: @MainActor (StaticString, UInt) -> Void = { fileID, line in
         UnwiredContainerHook.report(
-            "AppDocumentRegistry.onEditorReplaceAuthorityInputChange",
-            fileID: fileID,
-            line: line
+            "AppDocumentRegistry.onEditorReplaceAuthorityInputChange", fileID: fileID, line: line
         )
     }
 
@@ -37,8 +31,8 @@ final class AppDocumentRegistry: ObservableObject {
     let workspaceSearchLimits: WorkspaceSearchLimits
     let workspaceSearchDebounceNanoseconds: UInt64
     let fileOperations: WorkspaceFileOperations
-    let workspaceMutationOperationRecoveryStore: any WorkspaceOperationRecoveryPersisting
-    let workspaceMutationTextRecoveryStore: any WorkspaceMutationTextRecoveryPersisting
+    let opRecoveryStore: any WorkspaceOperationRecoveryPersisting
+    let textRecoveryStore: any WorkspaceMutationTextRecoveryPersisting
     let reportedTrashBookmarkAccess: any ReportedTrashBookmarkAccessing
     let userDefaults: UserDefaults
     let editorImageThumbnailAdapter: WorkspaceEditorImageThumbnailAdapter
@@ -53,10 +47,8 @@ final class AppDocumentRegistry: ObservableObject {
     var isWYSIWYGMechanismHealthy = true
     var workspaceScopeStarter: (URL) -> SecurityScopedResourceAccess = SecurityScopedAccess.startAccessing
 
-    /// Unified per-session & per-URL state (replaces 24 parallel dictionaries).
     var table = ManagedSessionTable()
 
-    /// Editor installation & multi-window registry maps.
     var editorDocumentBindingSessions: [EditorDocumentBindingID: DocumentSession] = [:]
     var editorBindingInstallations: [EditorDocumentBindingInstallation: DocumentSession] = [:] {
         didSet { noteEditorReplaceAuthorityInputDidChange() }
@@ -78,23 +70,17 @@ final class AppDocumentRegistry: ObservableObject {
     var sessionPolicy = WorkspaceSessionLRUPolicy(limit: 8)
     var workspaceMutationNamespaceDepth = 0
 
-    var workspaceMutationRecoveries: [UUID: WorkspaceMutationRecoveryContext] = [:]
-    // swiftlint:disable:next identifier_name
-    var workspaceMutationOperationRecoveryRecords: [UUID: WorkspaceMutationOperationRecoveryRecord] = [:]
-    // swiftlint:disable:next identifier_name
-    var workspaceMutationOperationRecoveryIDsWithUnpromotedText: Set<UUID> = []
-    var workspaceMutationTextRecoverySessions: [UUID: DocumentSession] = [:]
-    // swiftlint:disable:next identifier_name
-    var pendingWorkspaceMutationTextRecoveryRecords: [WorkspaceMutationTextRecoveryRecord] = []
-    // swiftlint:disable:next identifier_name
-    var pendingWorkspaceMutationOperationRecoveryRecords: [WorkspaceMutationOperationRecoveryRecord] = []
-    var workspaceMutationRecoveryLoadErrors: [Error] = []
-    // swiftlint:disable:next identifier_name
-    var workspaceMutationOperationRecoveryLoadError: Error?
-    var workspaceMutationTextRecoveryLoadError: Error?
-    // swiftlint:disable:next identifier_name
-    @Published var workspaceMutationOperationRecoveryLoadFailed = false
-    @Published var workspaceMutationTextRecoveryLoadFailed = false
+    var mutationRecoveries: [UUID: WorkspaceMutationRecoveryContext] = [:]
+    var opRecoveryRecords: [UUID: WorkspaceMutationOperationRecoveryRecord] = [:]
+    var unpromotedTextOpIDs: Set<UUID> = []
+    var textRecoverySessions: [UUID: DocumentSession] = [:]
+    var pendingTextRecoveryRecords: [WorkspaceMutationTextRecoveryRecord] = []
+    var pendingOpRecoveryRecords: [WorkspaceMutationOperationRecoveryRecord] = []
+    var recoveryLoadErrors: [Error] = []
+    var opRecoveryLoadError: Error?
+    var textRecoveryLoadError: Error?
+    @Published var opRecoveryLoadFailed = false
+    @Published var textRecoveryLoadFailed = false
 
     init(
         fileStore: MarkdownFileStore,
@@ -126,32 +112,43 @@ final class AppDocumentRegistry: ObservableObject {
         self.workspaceSearchDebounceNanoseconds = workspaceSearchDebounceNanoseconds
         self.editorImageThumbnailAdapter = editorImageThumbnailAdapter
         self.fileOperations = fileOperations
-        self.workspaceMutationOperationRecoveryStore = workspaceMutationOperationRecoveryStore
-        self.workspaceMutationTextRecoveryStore = workspaceMutationTextRecoveryStore
+        opRecoveryStore = workspaceMutationOperationRecoveryStore
+        textRecoveryStore = workspaceMutationTextRecoveryStore
         self.reportedTrashBookmarkAccess = reportedTrashBookmarkAccess
         self.userDefaults = userDefaults
         self.shouldRestoreLastOpenedFile = shouldRestoreLastOpenedFile
         self.preferences = preferences
         recentItemURLs = (try? recentItemStore.restore()) ?? []
-        do {
-            pendingWorkspaceMutationOperationRecoveryRecords = try workspaceMutationOperationRecoveryStore.load()
-        } catch {
-            workspaceMutationOperationRecoveryLoadFailed = true
-            workspaceMutationOperationRecoveryLoadError = error
-            workspaceMutationRecoveryLoadErrors.append(error)
+        do { pendingOpRecoveryRecords = try opRecoveryStore.load() } catch {
+            opRecoveryLoadFailed = true
+            opRecoveryLoadError = error
+            recoveryLoadErrors.append(error)
         }
-        do {
-            pendingWorkspaceMutationTextRecoveryRecords = try workspaceMutationTextRecoveryStore.load()
-        } catch {
-            workspaceMutationTextRecoveryLoadFailed = true
-            workspaceMutationTextRecoveryLoadError = error
-            workspaceMutationRecoveryLoadErrors.append(error)
+        do { pendingTextRecoveryRecords = try textRecoveryStore.load() } catch {
+            textRecoveryLoadFailed = true
+            textRecoveryLoadError = error
+            recoveryLoadErrors.append(error)
         }
     }
 
     deinit {
         autosaveTask?.cancel()
         table.cancelAllTasksAndStopRetiredOwners()
+    }
+
+    subscript(_ session: DocumentSession) -> ManagedSessionRecord {
+        get { table[session: ObjectIdentifier(session)] }
+        set { table[session: ObjectIdentifier(session)] = newValue }
+    }
+
+    subscript(_ id: ObjectIdentifier) -> ManagedSessionRecord {
+        get { table[session: id] }
+        set { table[session: id] = newValue }
+    }
+
+    subscript(_ url: URL) -> ManagedURLRecord {
+        get { table[url: url] }
+        set { table[url: url] = newValue }
     }
 
     func noteEditorReplaceAuthorityInputDidChange(fileID: StaticString = #fileID, line: UInt = #line) {
@@ -169,141 +166,112 @@ final class AppDocumentRegistry: ObservableObject {
 @MainActor
 extension AppDocumentRegistry {
     func setPendingExternalText(_ value: String?, for url: URL) {
-        table[url: url].pendingExternalText = value
+        self[url].pendingExternalText = value
         noteEditorReplaceAuthorityInputDidChange()
     }
 
     func setPendingExternalFileVersion(_ value: ObservedRetainedFileVersion?, for url: URL) {
-        table[url: url].pendingExternalFileVersion = value
+        self[url].pendingExternalFileVersion = value
         noteEditorReplaceAuthorityInputDidChange()
     }
 
     func setDeferredExternalResolution(_ value: DeferredExternalChangeResolution?, for url: URL) {
-        table[url: url].deferredExternalResolution = value
+        self[url].deferredExternalResolution = value
         noteEditorReplaceAuthorityInputDidChange()
     }
 
     func setDetached(_ isDetached: Bool, for url: URL) {
-        let wasDetached = table[url: url].isDetached
-        table[url: url].isDetached = isDetached
+        let wasDetached = self[url].isDetached
+        self[url].isDetached = isDetached
         noteEditorReplaceAuthorityInputDidChange()
-        if wasDetached, !isDetached {
-            table.clearCleanDetachedRecords(forStateURL: url)
-        }
+        if wasDetached, !isDetached { table.clearCleanDetachedRecords(forStateURL: url) }
     }
 
     func setExternalReloadTask(_ value: ExternalReloadTask?, for id: ObjectIdentifier) {
-        table[session: id].externalReloadTask = value
+        self[id].externalReloadTask = value
         noteEditorReplaceAuthorityInputDidChange()
     }
 
     func setExternalDiskInspectionTask(_ value: ExternalDiskInspectionTask?, for id: ObjectIdentifier) {
-        table[session: id].externalDiskInspectionTask = value
+        self[id].externalDiskInspectionTask = value
         noteEditorReplaceAuthorityInputDidChange()
     }
 
     func setPendingExternalReloadApplication(_ value: PendingExternalReloadApplication?, for id: ObjectIdentifier) {
-        table[session: id].pendingExternalReloadApplication = value
+        self[id].pendingExternalReloadApplication = value
         noteEditorReplaceAuthorityInputDidChange()
     }
 
     func setIndeterminateWrite(_ value: WorkspaceIndeterminateFileWrite?, for id: ObjectIdentifier) {
-        table[session: id].indeterminateWrite = value
+        self[id].indeterminateWrite = value
         noteEditorReplaceAuthorityInputDidChange()
-        noteMenuEnablementDidChange()
     }
 
     func setMutationWriteFence(_ value: Bool, for id: ObjectIdentifier) {
-        table[session: id].hasMutationWriteFence = value
+        self[id].hasMutationWriteFence = value
         noteEditorReplaceAuthorityInputDidChange()
-        noteMenuEnablementDidChange()
     }
 
     func setIndeterminateMutation(_ value: Bool, for id: ObjectIdentifier) {
-        table[session: id].hasIndeterminateMutation = value
+        self[id].hasIndeterminateMutation = value
         noteEditorReplaceAuthorityInputDidChange()
-        noteMenuEnablementDidChange()
     }
 
     func cancelExternalReloadTask(for id: ObjectIdentifier) {
-        let task = table[session: id].externalReloadTask
-        table[session: id].externalReloadTask = nil
+        let task = self[id].externalReloadTask
+        self[id].externalReloadTask = nil
         noteEditorReplaceAuthorityInputDidChange()
         task?.task.cancel()
     }
 
     func cancelExternalDiskInspectionTask(for id: ObjectIdentifier) {
-        let task = table[session: id].externalDiskInspectionTask
-        table[session: id].externalDiskInspectionTask = nil
+        let task = self[id].externalDiskInspectionTask
+        self[id].externalDiskInspectionTask = nil
         noteEditorReplaceAuthorityInputDidChange()
         task?.task.cancel()
     }
 
+    func cancelTextRecoveryTask(for id: ObjectIdentifier) {
+        let task = self[id].textRecoveryTask
+        self[id].textRecoveryTask = nil
+        task?.cancel()
+    }
+
     func clearAllMutationWriteFences() {
-        for id in Array(table.sessions.keys) where table[session: id].hasMutationWriteFence {
-            table[session: id].hasMutationWriteFence = false
+        for id in Array(table.sessions.keys) where self[id].hasMutationWriteFence {
+            self[id].hasMutationWriteFence = false
         }
         noteEditorReplaceAuthorityInputDidChange()
-        noteMenuEnablementDidChange()
     }
 
     func pruneRetainedState(keepingURLs retainedURLs: Set<URL>, keepingSessions retainedIDs: Set<ObjectIdentifier>) {
         for url in Array(table.urls.keys) where !retainedURLs.contains(url) {
-            let wasDetached = table[url: url].isDetached
-            var record = table[url: url]
-            record.pendingExternalText = nil
-            record.pendingExternalFileVersion = nil
-            record.deferredExternalResolution = nil
-            record.externalResolutionIntentCapture = nil
-            record.lastKnownDiskHash = nil
-            record.lastKnownDiskModificationDate = nil
-            record.isDetached = false
-            table[url: url] = record
+            let wasDetached = self[url].isDetached
+            self[url].clearExternalState()
             if wasDetached { table.clearCleanDetachedRecords(forStateURL: url) }
         }
         for id in Array(table.sessions.keys) where !retainedIDs.contains(id) {
-            var record = table[session: id]
-            record.anchoredFileBinding = nil
-            record.unanchoredOwnershipProof = nil
-            record.imageAssetAuthority = nil
-            record.indeterminateWrite = nil
-            record.indeterminateWriteContext = nil
-            record.hasIndeterminateMutation = false
-            table[session: id] = record
+            self[id].clearRetainedOwnership()
         }
         noteEditorReplaceAuthorityInputDidChange()
-        noteMenuEnablementDidChange()
     }
 
-    func clearExactURLState(matching target: URL, matcher: (URL, URL) -> Bool) {
+    func clearExactURLState(matching target: URL, matcher: (URL, URL) -> Bool = { $0.matchesPath($1) }) {
         for url in Array(table.urls.keys) where matcher(url, target) {
-            let wasDetached = table[url: url].isDetached
-            var record = table[url: url]
+            let wasDetached = self[url].isDetached
+            var record = self[url]
             record.warmSession = nil
             record.retiredSession = nil
-            record.lastKnownDiskHash = nil
-            record.lastKnownDiskModificationDate = nil
-            record.pendingExternalText = nil
-            record.pendingExternalFileVersion = nil
-            record.deferredExternalResolution = nil
-            record.externalResolutionIntentCapture = nil
-            record.isDetached = false
-            table[url: url] = record
+            record.clearExternalState()
+            self[url] = record
             if wasDetached { table.clearCleanDetachedRecords(forStateURL: url) }
         }
         noteEditorReplaceAuthorityInputDidChange()
     }
 
-    func exactURLRecord(matching target: URL, matcher: (URL, URL) -> Bool) -> ManagedURLRecord? {
-        if let exact = table.urls.first(where: { matcher($0.key, target) }) {
-            return exact.value
-        }
-        return nil
-    }
-
-    func cancelTextRecoveryTask(for id: ObjectIdentifier) {
-        let task = table[session: id].textRecoveryTask
-        table[session: id].textRecoveryTask = nil
-        task?.cancel()
+    func exactURLRecord(matching target: URL,
+                        matcher: (URL, URL) -> Bool = { $0.matchesPath($1) }) -> ManagedURLRecord?
+    {
+        table.urls.first { matcher($0.key, target) }?.value
     }
 }

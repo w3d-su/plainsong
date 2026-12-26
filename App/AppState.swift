@@ -92,6 +92,11 @@ final class AppState: ObservableObject {
         isWYSIWYGMechanismHealthy = isHealthy
     }
 
+    @discardableResult
+    func presentError(title: String, _ body: () throws -> Void) -> Bool {
+        do { try body(); return true } catch { present(error, title: title); return false }
+    }
+
     init(
         shownSession: DocumentSession = DocumentSession(),
         fileStore: MarkdownFileStore = MarkdownFileStore(),

@@ -211,7 +211,7 @@ extension AppState {
 
     func nextWorkspaceMutationRecoveryBlockingClosure() -> WorkspaceMutationRecoveryContext? {
         let authority = workspaceRootContext.workspaceSearchRootAuthority
-        return registry.workspaceMutationRecoveries.values.filter { recovery in
+        return registry.mutationRecoveries.values.filter { recovery in
             if case .unavailable = recovery { return true }
             if let authority,
                recovery.retainedCandidateLocations.contains(where: { $0.rootAuthority == authority }) { return true }

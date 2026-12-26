@@ -26,16 +26,13 @@ extension AppState {
 
     var canSave: Bool {
         guard let url = sessionStateURL(for: shownSession) else { return false }
-        let id = ObjectIdentifier(shownSession)
-        return !hasWorkspaceMutationRecoveryLoadFailure && !registry.isSaving
-            && !registry.table[session: id].isSaveAsPanelOpen && !hasPendingEditorSource(for: shownSession)
-            && registry.table[session: id].externalReloadTask == nil && registry.table[session: id]
-            .externalDiskInspectionTask == nil
-            && registry.table[session: id].indeterminateWrite == nil && !registry.table[session: id]
-            .hasMutationWriteFence
-            && !registry.table[session: id].hasIndeterminateMutation && !registry.table[url: url].isDetached
-            && registry.table[url: url].pendingExternalText == nil && registry.table[url: url]
-            .pendingExternalFileVersion == nil
+        let rec = registry[shownSession]
+        let urlRec = registry[url]
+        return !hasWorkspaceMutationRecoveryLoadFailure && !registry.isSaving && !rec.isSaveAsPanelOpen
+            && !hasPendingEditorSource(for: shownSession) && rec.externalReloadTask == nil
+            && rec.externalDiskInspectionTask == nil && rec.indeterminateWrite == nil
+            && !rec.hasMutationWriteFence && !rec.hasIndeterminateMutation && !urlRec.isDetached
+            && urlRec.pendingExternalText == nil && urlRec.pendingExternalFileVersion == nil
             && !isSaveBlockedByWindowPrompt(at: url)
     }
 
@@ -49,13 +46,13 @@ extension AppState {
         registry.didAttemptRestore = true
         restoreWorkspaceMutationOperationRecoveryIfNeeded()
         restoreWorkspaceMutationTextRecoveryIfNeeded()
-        if let error = registry.workspaceMutationRecoveryLoadErrors.first {
+        if let error = registry.recoveryLoadErrors.first {
             present(error, title: "Could Not Load Workspace Recovery")
             return
         }
-        guard registry.workspaceMutationRecoveries.isEmpty,
-              registry.pendingWorkspaceMutationOperationRecoveryRecords.isEmpty,
-              registry.pendingWorkspaceMutationTextRecoveryRecords.isEmpty,
+        guard registry.mutationRecoveries.isEmpty,
+              registry.pendingOpRecoveryRecords.isEmpty,
+              registry.pendingTextRecoveryRecords.isEmpty,
               !registry.table.sessions.values.contains(where: { $0.textRecoveryContext != nil }),
               registry.shouldRestoreLastOpenedFile, shownSession.fileURL == nil
         else { return }

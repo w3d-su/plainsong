@@ -162,7 +162,7 @@ struct WorkspaceMutationRecoveryBanner: View {
 
     private var message: String {
         if appState.hasWorkspaceMutationRecoveryLoadFailure {
-            return appState.workspaceMutationRecoveryLoadFailureMessage
+            return appState.mutationRecoveryLoadFailureMessage
         }
         guard let prompt = appState.registry.workspaceMutationReconciliationPrompt else {
             return "Workspace item location must be reconciled."

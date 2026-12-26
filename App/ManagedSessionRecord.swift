@@ -3,7 +3,14 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
-/// Per-session state consolidated onto `AppDocumentRegistry` instead of parallel dictionaries.
+extension URL {
+    func matchesPath(_ other: URL) -> Bool {
+        isFileURL && other.isFileURL
+            && path(percentEncoded: false).utf8.elementsEqual(other.path(percentEncoded: false).utf8)
+    }
+}
+
+/// Per-session state consolidated onto `AppDocumentRegistry`.
 struct ManagedSessionRecord {
     var bindingID: EditorDocumentBindingID?
     var writerInstallation: EditorDocumentBindingInstallation?
@@ -39,6 +46,15 @@ struct ManagedSessionRecord {
             && mutationRecoveryID == nil && textRecoveryContext == nil
             && textRecoveryTask == nil && retainedAuthorityOwners.isEmpty
     }
+
+    mutating func clearRetainedOwnership() {
+        anchoredFileBinding = nil
+        unanchoredOwnershipProof = nil
+        imageAssetAuthority = nil
+        indeterminateWrite = nil
+        indeterminateWriteContext = nil
+        hasIndeterminateMutation = false
+    }
 }
 
 /// Per-URL external-change & disk-metadata state consolidated onto `AppDocumentRegistry`.
@@ -58,6 +74,16 @@ struct ManagedURLRecord {
             && lastKnownDiskModificationDate == nil && pendingExternalText == nil
             && pendingExternalFileVersion == nil && deferredExternalResolution == nil
             && externalResolutionIntentCapture == nil && !isDetached
+    }
+
+    mutating func clearExternalState() {
+        pendingExternalText = nil
+        pendingExternalFileVersion = nil
+        deferredExternalResolution = nil
+        externalResolutionIntentCapture = nil
+        lastKnownDiskHash = nil
+        lastKnownDiskModificationDate = nil
+        isDetached = false
     }
 }
 
@@ -96,14 +122,12 @@ struct ManagedSessionTable {
             record.autosaveTask?.task.cancel()
             record.textRecoveryTask?.cancel()
         }
-        var stoppedOwners: Set<ObjectIdentifier> = []
+        var stopped: Set<ObjectIdentifier> = []
         for record in urls.values {
-            if let retirement = record.retiredSession {
-                for owner in retirement.securityScopedAuthorityOwners
-                    where stoppedOwners.insert(ObjectIdentifier(owner)).inserted
-                {
-                    owner.stop()
-                }
+            for owner in record.retiredSession?.securityScopedAuthorityOwners ?? []
+                where stopped.insert(ObjectIdentifier(owner)).inserted
+            {
+                owner.stop()
             }
         }
     }
