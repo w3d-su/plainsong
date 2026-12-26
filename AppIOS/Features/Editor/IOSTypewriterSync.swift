@@ -1,13 +1,7 @@
 import Foundation
 
-/// Keeps the editor and preview on the same source line.
-///
-/// The side that moved last owns sync for a short decay, so a programmatic
-/// scroll does not bounce back and forth. Navigation and editing stay on the
-/// editor; this type only forwards line numbers.
 @MainActor
 final class IOSTypewriterSync {
-    /// Matches the macOS scroll-owner decay.
     static let ownerDecayNanoseconds: UInt64 = 100_000_000
 
     private(set) var isEnabled = false
@@ -51,9 +45,5 @@ final class IOSTypewriterSync {
         deadline = now() &+ Self.ownerDecayNanoseconds
     }
 
-    private enum Owner {
-        case editor
-        case preview
-        case none
-    }
+    private enum Owner { case editor, preview, none }
 }
