@@ -495,11 +495,17 @@ window, editor installation and selection, session, query, navigation and
 authority generations, and command eligibility before starting a worker.
 A stale press produces no progress, undo or late row message. Clearing a fence
 or finishing composition requires a fresh press. Selection observation starts
-at the press and ends before commit or on early return.
+at the press and ends before commit or on early return. Windows of one registry
+share the authority generation, so a selection event advances it only while its
+own plan's generation is current; a late one cannot drop a newer press in
+another window.
 
 `AppTests/EditorReplaceUIHostedStartTests.swift` covers this interval under
 `EditorFindHostedGateTests`. It sends the mounted button action or the Edit
 menu command and changes state in the same turn before awaiting the task.
+`AppTests/EditorReplaceUIHostedCrossWindowStartTests.swift` presses two windows
+of one registry in turn, then sends the older one a late selection notification
+before its first turn and while it prepares, with a control that sends none.
 
 Replace All has two phases:
 

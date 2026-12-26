@@ -250,7 +250,7 @@ extension AppState {
             // is unchanged. Only a real stamp change invalidates this captured command.
             guard EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() != .success(start.plan.editorStamp)
             else { return }
-            advanceEditorReplaceAuthorityGeneration()
+            supersedeEditorReplacePlan(start.plan)
         }
         guard let observation else { return false }
         editorFindHost.replaceAllTask = Task { @MainActor [weak self] in

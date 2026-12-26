@@ -257,7 +257,7 @@ extension EditorFindHostedGateTests {
 
     /// Send the mounted button's target/action synchronously, without a click animation
     /// or nested run loop between the action and the event under test.
-    private func pressReplaceAll(_ button: NSButton, file: StaticString = #filePath, line: UInt = #line) throws {
+    func pressReplaceAll(_ button: NSButton, file: StaticString = #filePath, line: UInt = #line) throws {
         XCTAssertTrue(button.isEnabled, file: file, line: line)
         let action = try XCTUnwrap(button.action, file: file, line: line)
         let target = try XCTUnwrap(button.target, file: file, line: line)
