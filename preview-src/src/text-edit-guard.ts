@@ -4,6 +4,8 @@
 
 import { headingIDPrefix } from "./heading-anchors";
 import type { ActiveBlock } from "./text-edit-active";
+import { domOwnTextPieces } from "./text-edit-dom";
+import type { Pending } from "./text-edit-view";
 
 export const textEditGuard = {
   active: undefined as ActiveBlock | undefined,
@@ -28,10 +30,22 @@ export const textEditGuard = {
 
 export function shouldUpdateEditedBlock(block: Element, rendered: Element): boolean {
   const next = rendered.querySelectorAll("[data-line]");
-  const snapshot = textEditGuard.active?.composition?.snapshot;
-  if (!syncDescendantLines(snapshot ?? block, next)) return true;
-  if (snapshot) syncDescendantLines(block, next);
-  takeLine(block, rendered);
+  const active = textEditGuard.active;
+  const composition = active?.composition;
+  const snapshot = composition?.snapshot;
+  const target = snapshot ?? block;
+  if (!syncDescendantLines(target, next)) return true;
+  syncLinkTargets(target, rendered, composition ? composition.pending : active?.kind === "text" ? active.pending : undefined);
+  // A nested block can have been edited just before this one.
+  target.querySelectorAll("[data-line]").forEach((nested, index) => syncLinkTargets(nested, next[index]));
+  if (snapshot) {
+    syncDescendantLines(block, next);
+    // Marked text moves the links in the page, so they are matched to the snapshot's by order.
+    const links = snapshot.querySelectorAll("a");
+    const shown = block.querySelectorAll("a");
+    if (shown.length === links.length) shown.forEach((link, index) => takeAttribute(link, links[index], "href"));
+  }
+  takeAttribute(block, rendered, "data-line");
   if (rendered.id) block.id = rendered.id;
   else block.removeAttribute("id");
   return false;
@@ -42,14 +56,36 @@ export function syncDescendantLines(target: Element, next: NodeListOf<Element>):
   if (current.length !== next.length || Array.from(current).some((element, index) => element.tagName !== next[index].tagName)) {
     return false;
   }
-  current.forEach((element, index) => takeLine(element, next[index]));
+  current.forEach((element, index) => takeAttribute(element, next[index], "data-line"));
   return true;
 }
 
-function takeLine(element: Element, source: Element): void {
-  const line = source.getAttribute("data-line");
-  if (line === null) element.removeAttribute("data-line");
-  else if (element.getAttribute("data-line") !== line) element.setAttribute("data-line", line);
+/** A bare URL or e-mail address is its own link target, so typing in one changes where its
+ * link goes. Each link of the edited block takes the target of the render's link at the same
+ * place in the text. Text that is no link in the render any more opens nothing. */
+function syncLinkTargets(block: Element, rendered: Element, pending?: Pending): void {
+  if (!block.querySelector("a")) return;
+  const next = linksByPlace(rendered);
+  for (const [place, link] of linksByPlace(block, pending)) takeAttribute(link, next.get(place), "href");
+}
+
+/** The links in a block's own text by the place their text starts at. `pending` whitespace
+ * is in the page only, and does not count. */
+function linksByPlace(block: Element, pending?: Pending): Map<number, Element> {
+  const links = new Map<number, Element>();
+  let last: Element | null = null;
+  for (const { node, textStart } of domOwnTextPieces(block)) {
+    const link = node.parentElement?.closest("a") ?? null;
+    if (link && link !== last) links.set(pending && textStart > pending.offset ? textStart - pending.length : textStart, link);
+    last = link;
+  }
+  return links;
+}
+
+function takeAttribute(element: Element, source: Element | undefined, name: string): void {
+  const value = source?.getAttribute(name) ?? null;
+  if (value === null) element.removeAttribute(name);
+  else if (element.getAttribute(name) !== value) element.setAttribute(name, value);
 }
 
 /** Marks what the editing session puts in the page that no render has (§2.10): an empty

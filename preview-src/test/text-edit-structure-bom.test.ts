@@ -45,7 +45,7 @@ async function plans(kind: PreviewFileKind, source: string): Promise<unknown[]> 
       found.push([text, at, outcome(source, planReturn(model, at)), outcome(source, planBreak(model, at, undefined, at === text.length ? "x" : ""))]);
     }
     const wide = scopeForBlock(kind, region, blockAt, undefined, 1)!;
-    found.push([text, outcome(source, planJoin(wide, blockAt)), outcome(source, planRemove(wide, blockAt))]);
+    found.push([text, outcome(source, planJoin(wide, blockAt)), outcome(source, planRemove(wide, blockAt, text))]);
   }
   return found;
 }

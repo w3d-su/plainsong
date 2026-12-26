@@ -140,7 +140,7 @@ export class StructureKeys {
    * stays in the page without it. */
   removeText(active: ActiveText): boolean {
     const scope = holdsOnlyText(active.block) ? this.session.neighbourScope(active.model.key) : undefined;
-    const plan = scope && planRemove(scope, active.model.key);
+    const plan = scope && planRemove(scope, active.model.key, active.model.text);
     if (plan?.kind !== "removed") return false;
     this.clear();
     this.session.send(plan, "own");

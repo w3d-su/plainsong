@@ -137,6 +137,42 @@ describe("Return in the middle of a block", () => {
     expect(await split("# A **b c**\n", "A b c", "A b", ["H1:A b", "P:c"])).toBe("# A **b**\n\n**c**\n");
   });
 
+  it("puts a blank line after the paragraph when the line after the heading has text", async () => {
+    for (const mark of ["#", "##", "###", "####", "#####", "######"]) {
+      expect(await split(`${mark} Title rest\nBody\n`, "Title rest", "Title", [`H${mark.length}:Title`, "P:rest", "P:Body"]))
+        .toBe(`${mark} Title\n\nrest\n\nBody\n`);
+    }
+    const under = async (below: string, expected: string[]) => {
+      for (const eol of ["\n", "\r\n", "\r"]) {
+        const source = `# Title rest\n${below}`.replaceAll("\n", eol);
+        expect(await split(source, "Title rest", "Title", ["H1:Title", "P:rest", ...expected]))
+          .toBe(`# Title\n\nrest\n\n${below}`.replaceAll("\n", eol));
+      }
+    };
+    await under("Next\n====\n", ["H1:Next"]);
+    await under("Next\n----\n", ["H2:Next"]);
+    await under("---\n", []);
+    await under("2. two\n", ["LI:two"]);
+    await under("    code\n", []);
+    await under("[x]: y\nBody\n", ["P:Body"]);
+    await under("| a |\n|---|\n| b |\n", ["TH:a", "TD:b"]);
+  });
+
+  it("puts the blank line in the block quote the heading is in", async () => {
+    expect(await split("> # Title rest\n> Body\n", "Title rest", "Title", ["H1:Title", "P:rest", "P:Body"]))
+      .toBe("> # Title\n>\n> rest\n>\n> Body\n");
+    // Without it, the line after the quote would go on with the paragraph in the quote.
+    expect(await split("> # Title rest\nBody\n", "Title rest", "Title", ["H1:Title", "P:rest", "P:Body"]))
+      .toBe("> # Title\n>\n> rest\n>\nBody\n");
+  });
+
+  it("adds no blank line where there is one, or nothing follows the heading", async () => {
+    expect(await split("# Title rest", "Title rest", "Title", ["H1:Title", "P:rest"])).toBe("# Title\n\nrest");
+    expect(await split("# Title rest\n", "Title rest", "Title", ["H1:Title", "P:rest"])).toBe("# Title\n\nrest\n");
+    expect(await split("> # Title rest\n>\n> Body\n", "Title rest", "Title", ["H1:Title", "P:rest", "P:Body"]))
+      .toBe("> # Title\n>\n> rest\n>\n> Body\n");
+  });
+
   it("makes a new item of the text after the caret in a list item", async () => {
     expect(await split("- one two\n- three\n", "one two", "one", ["LI:one", "LI:two", "LI:three"])).toBe("- one\n- two\n- three\n");
     expect(await split("- [x] done more\n", "done more", "done", ["LI:done", "LI:more"])).toBe("- [x] done\n- [ ] more\n");
@@ -168,6 +204,7 @@ describe("Return in the middle of a block", () => {
     await refused("# Title here #\n", "Title here", 5);
     await refused("- a b\n  - nested\n", "a b", 1);
     await refused("- a b\n\n  second paragraph\n", "a b", 1);
+    await refused("- a\n\n  # Title here\n  Body\n", "Title here", 5);
   });
 });
 
@@ -211,6 +248,19 @@ describe("Return at the end of a block", () => {
     const quote = "> a\n\nTail\n";
     const plan = planFill(await pendingAfter(quote, "a"), "x");
     expect(await expectShows(quote, plan, ["P:a", "P:x", "P:Tail"])).toBe("> a\n>\n> x\n\nTail\n");
+  });
+
+  it("puts a blank line after the paragraph when the line after the heading or list has text", async () => {
+    const heading = "# Title\nBody\n";
+    expect(await expectShows(heading, planFill(await pendingAfter(heading, "Title"), "x"), ["H1:Title", "P:x", "P:Body"]))
+      .toBe("# Title\n\nx\n\nBody\n");
+    const quote = "> # Title\r\nBody\r\n";
+    expect(await expectShows(quote, planFill(await pendingAfter(quote, "Title"), "x"), ["H1:Title", "P:x", "P:Body"]))
+      .toBe("> # Title\r\n>\r\n> x\r\n>\r\nBody\r\n");
+    // Dashes right under the paragraph would make it a heading.
+    const list = "- one\n---\n";
+    expect(await expectShows(list, planFill((await pendingAfter(list, "one")).leaving!, "x"), ["LI:one", "P:x"]))
+      .toBe("- one\n\nx\n\n---\n");
   });
 
   it("starts a list item after a list item", async () => {
@@ -410,7 +460,7 @@ describe("Backspace at the start of a paragraph", () => {
 describe("a block left without text", () => {
   async function removed(source: string, text: string, expected: string[]): Promise<{ edited: string; pending: PendingBlock }> {
     const { key, model } = await block(source, text, 1);
-    const plan = planRemove(model.scope, key);
+    const plan = planRemove(model.scope, key, text);
     if (plan.kind !== "removed") throw new Error(`not removed: ${JSON.stringify(plan)}`);
     return { edited: await expectShows(source, plan, expected), pending: plan.block };
   }
@@ -485,10 +535,16 @@ describe("a block left without text", () => {
   it("stays when removing it would change what is around it", async () => {
     const refused = async (source: string, text: string) => {
       const { key, model } = await block(source, text, 1);
-      expect(planRemove(model.scope, key)).toMatchObject({ kind: "rejected" });
+      expect(planRemove(model.scope, key, text)).toMatchObject({ kind: "rejected" });
     };
     // Two lists that would become one.
     await refused("- a\n\nP\n\n- b\n", "P");
     await refused("| a |\n|---|\n| c |\n", "c");
+  });
+
+  it("stays when the source has more text there than the page shows", async () => {
+    const { key, model } = await block("One\n\nTwo\nThree\n", "Two\nThree", 1);
+    expect(planRemove(model.scope, key, "Two")).toMatchObject({ kind: "rejected" });
+    expect(planRemove(model.scope, key, "Two\nThree")).toMatchObject({ kind: "removed" });
   });
 });

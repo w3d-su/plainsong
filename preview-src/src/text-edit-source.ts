@@ -42,6 +42,9 @@ export interface EditScope extends SourceRegion {
   definitions: string;
   /** The line ending the document uses here. An edit that adds a line adds this one. */
   eol: string;
+  /** Whether the line after `source` has text. The scope does not have that text, which
+   * could go on with a paragraph written at its end. */
+  followed?: boolean;
   /** How the page shows a soft line break (`project-reference.md` §7.2). With `preserve`
    * it is a `<br>`, which holds no text, so the block's own text leaves it out (§2.3).
    * Missing is `standard`. */
@@ -189,6 +192,7 @@ export function scopeForBlock(
     definitions: Array.from(definitions).join("\n\n"),
     // The ending of the scope's last line, or the first there is when it is the last line.
     eol: (lineEnding.exec(source.slice(end)) ?? lineEnding.exec(source))?.[0] ?? "\n",
+    followed: /^(?:\r\n|\r|\n)[ \t]*[^ \t\r\n]/.test(source.slice(end)),
   };
 }
 

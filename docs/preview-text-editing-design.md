@@ -186,8 +186,11 @@ that text typed where plain text meets bold text has the formatting the source g
 A render must not touch the edited block: the control in §4.2 shows a render removing the
 editing attribute, the marked text and the composition. The patch therefore skips the
 session's block in `morphdom` (`onBeforeElUpdated`), except for what the render changed
-around its text: a heading's `id`, which follows the text rendered, and the `data-line`s of
-the block and of the elements nested in it, paired in document order. Left behind, a line
+around its text: a heading's `id`, which follows the text rendered, the targets of its
+links, and the `data-line`s of the block and of the elements nested in it, paired in
+document order. A bare URL or e-mail address is its own target, so an edit changes where it
+leads: each link takes the target of the render's link that starts at the same place in the
+block's text, and one the render has no link for loses its target. Left behind, a line
 would name another block once the render's edits had moved the lines (§2.2), and the session
 would write into that block. When deleting the text of a loose list item leaves its
 marker, the planner takes the item's key from the source tree. The paragraph may
@@ -202,7 +205,9 @@ children with old line numbers before composition ends, the session copies the
 saved lines back onto matching descendants. A mismatch restores the saved
 children and rejects the composition. If composition deletes the last character,
 the following input goes to the new empty block, even when the loose item's
-paragraph has left the page. A count or tag mismatch against the saved subtree, or
+paragraph has left the page. Input that comes after a composition in an empty block,
+before the page has read it, keeps the range it names or the caret it was typed at.
+A count or tag mismatch against the saved subtree, or
 against the live subtree outside composition, ends the session. A change to the
 outer tag also ends the session. While editing, `morphdom` matches headings by
 position so a changing `id` cannot cause it to replace the active heading.
@@ -334,12 +339,16 @@ was. A plan that fails is refused and the key does nothing.
   ends before the cut and starts again after it (`**a b**` becomes `**a**` and `**b**`);
   at the edge of formatting the cut is outside it. Text that would start another block
   after the cut (`# `, `- `, `1. `, `> `) is escaped. New lines get the document's line
-  ending.
+  ending. A heading ends with its line, so the text on the next line can be another block.
+  It would go on with the new paragraph, so a blank line goes between them
+  (`docs/decisions/2026-12-27-preview-return-separates-the-next-line.md`).
 - **Return at the end of a block** writes nothing: the page gets an empty block, a
   paragraph after a paragraph or heading and an item after an item. Markdown has no empty
-  paragraph. The block's first text writes it.
+  paragraph. The block's first text writes it, after a heading with the same blank line
+  before text on the next line.
 - **Return in an empty item at the end of its list** leaves the list: the empty item
-  becomes an empty paragraph after the list.
+  becomes an empty paragraph after the list. Text on the line after the list is kept out
+  of it by a blank line too.
 - **Return at the start of a block** writes nothing either, as in Typora: the page gets an
   empty block before it, a paragraph before a paragraph or heading and an item before an
   item, and the caret stays at the start of the block's text. The empty block is in the
@@ -359,7 +368,8 @@ was. A plan that fails is refused and the key does nothing.
   endings and the `>` around it stay in the source. A heading or a list item keeps its marker in the source (`## `, `- `), as in
   Typora, and Backspace in it then removes the marker too. Where the marker cannot stay
   without text (the box of a task item is text unless something follows it) the item goes
-  whole and is written back with its marker.
+  whole and is written back with its marker. Only a block whose text in the source is the
+  text the page showed goes: the source may have more there than the page.
 - **During a composition** Return belongs to the input method and never splits.
 
 **The page's side** (`text-edit-structure-keys.ts`, `text-edit-structure-dom.ts`). The keys

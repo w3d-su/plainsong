@@ -1,4 +1,4 @@
-import { type Unit, linePrefix, nextMarker, renumberedTail, startOf } from "./text-edit-blocks";
+import { type Unit, endOf, linePrefix, nextMarker, renumberedTail, startOf } from "./text-edit-blocks";
 import type { BlockKey } from "./text-edit-dom";
 import type { BlockTextModel } from "./text-edit-plan";
 import { type EditScope, type SourceNode, collectRuns, parseScope } from "./text-edit-source";
@@ -23,7 +23,7 @@ export interface PendingBlock {
   /** Whether the preview wraps the text of the item in a paragraph. */
   loose: boolean;
   /** The source after `at` that is written again with the block: the numbers of the items
-   * after a new one. */
+   * after a new one, or a blank line that keeps the next line's text out of it. */
   tail?: { end: number; text: string };
   /** For an item at the end of its list: the paragraph after the list that Return in the
    * empty item makes of it. */
@@ -102,8 +102,24 @@ export function leadAfter(unit: Unit, scope: EditScope): string {
   return `${scope.eol}${unit.parent.spread === true ? `${prefix.trimEnd()}${scope.eol}` : ""}${prefix}${marker}`;
 }
 
-/** The numbers of the items after `unit`, counted on from the item a Return adds. */
-export function tailAfter(unit: Unit, source: string, from: number): PendingBlock["tail"] {
+/**
+ * The blank line a new paragraph after `node`, a heading or a list, needs when the next line
+ * has text: that text ended the heading or list, and would go on with the paragraph.
+ */
+export function blankLineAfter(node: SourceNode, scope: EditScope): string {
+  const next = /^[ \t]*(?:\r\n|\r|\n)([^\r\n]*)/.exec(scope.source.slice(endOf(node)));
+  if (next ? !/[^ \t>]/.test(next[1]) : !scope.followed) return "";
+  return `${scope.eol}${linePrefix(scope.source, startOf(node)).trimEnd()}`;
+}
+
+/** What is written again after the block a Return adds after `unit`: the numbers of the items
+ * after it, counted on, or the rest of a heading from `from`, and the blank line it needs. */
+export function tailAfter(unit: Unit, scope: EditScope, from: number): PendingBlock["tail"] {
+  const source = scope.source;
+  if (unit.kind === "heading") {
+    const [end, blank] = [endOf(unit.node), blankLineAfter(unit.node, scope)];
+    return blank === "" ? undefined : { end, text: source.slice(from, end) + blank };
+  }
   if (unit.kind !== "item") return undefined;
   const number = /^\d{1,9}/.exec(source.slice(startOf(unit.node), startOf(unit.node) + 9));
   const index = (unit.parent.children ?? []).indexOf(unit.node);

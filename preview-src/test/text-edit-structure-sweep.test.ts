@@ -133,7 +133,7 @@ async function checkJoin(sample: Sample, counts: Record<string, number>): Promis
 }
 
 async function checkRemove(sample: Sample, counts: Record<string, number>): Promise<void> {
-  const plan = planRemove(sample.wide.scope, sample.key);
+  const plan = planRemove(sample.wide.scope, sample.key, sample.wide.text);
   count(counts, "remove", plan);
   if (plan.kind !== "removed") return;
   const without = applied(sample.source, plan);

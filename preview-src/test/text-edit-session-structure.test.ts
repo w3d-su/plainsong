@@ -318,6 +318,42 @@ describe("preview text edit structure keys", () => {
     expect(applied(source)).toBe("Hello\n\n" + kept + "中\n");
   });
 
+  // The composition is committed, and the page has not read it yet.
+  it.each([
+    { does: "replaces the range it names", caretAt: 2, range: [0, 1], text: "台", expected: "台北" },
+    { does: "goes to the caret", caretAt: 0, range: undefined, text: "新", expected: "新臺北" },
+    { does: "goes after the text", caretAt: 2, range: undefined, text: "市", expected: "臺北市" },
+  ])("input before the first composition timer $does", async ({ caretAt, range, text, expected }) => {
+    const source = "Hello\n";
+    await render(1, source);
+    press(block("p"));
+    caret(block("p").firstChild!, 5);
+    key(block("p"), "Enter");
+    const empty = editing();
+    const node = document.createTextNode("臺北");
+    compose(empty, () => {
+      empty.replaceChildren(node);
+      caret(node, caretAt);
+    });
+    input(empty, range ? "insertReplacementText" : "insertText", text, range && [node, range[0], node, range[1]]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(applied(source)).toBe(`Hello\n\n${expected}\n`);
+    expect(editing().textContent).toBe(expected);
+    expect(edits().map((edit) => edit.undoStep)).toEqual(["first", undefined]);
+  });
+
+  it("starts the block with input after a first composition that wrote nothing", async () => {
+    const source = "Hello\n";
+    await render(1, source);
+    press(block("p"));
+    caret(block("p").firstChild!, 5);
+    key(block("p"), "Enter");
+    compose(editing(), () => editing().replaceChildren());
+    type(editing(), "x");
+    expect(applied(source)).toBe("Hello\n\nx\n");
+    expect(edits()).toHaveLength(1);
+  });
+
   it("writes a waiting break with the composition after it", async () => {
     const source = "Hello\n";
     await render(1, source);

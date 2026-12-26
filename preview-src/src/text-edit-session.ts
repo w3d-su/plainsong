@@ -234,7 +234,7 @@ export class TextEditSession implements StructureSession {
       this.structure.lineKey(event.inputType === "insertParagraph" ? "return" : "break");
       return;
     }
-    if (active.kind === "empty" && (!active.composition || isInsertion(event))) {
+    if (active.kind === "empty" && !active.composition) {
       this.emptyInput(event);
       return;
     }
@@ -243,8 +243,8 @@ export class TextEditSession implements StructureSession {
     const shown = ownText(active.block);
     const change = changeFor(event, active.block);
     this.readComposition();
-    // A first composition fills the block and replaces its text nodes. Backspace
-    // still targets the range captured above, even if a loose item gained a paragraph.
+    // A first composition fills the block and replaces its text nodes. The input still
+    // targets the range captured above, even if a loose item gained a paragraph.
     const current = this.active;
     if (!current) return;
     if (current.kind === "empty") {
@@ -257,17 +257,11 @@ export class TextEditSession implements StructureSession {
 
   /** Input in an empty block: its first text, or Backspace that removes it. */
   private emptyInput(event: InputEvent): void {
-    const text = isInsertion(event) ? insertedText(event) : "";
-    this.readComposition();
     const active = this.active;
-    if (active?.kind === "empty") {
-      if (text !== "") this.structure.fill(active, text);
-      else if (event.inputType === "deleteContentBackward") this.structure.dropEmpty(active);
-      return;
-    }
-    // The composition wrote the block: the text goes after it.
-    const caret = active && text !== "" ? caretOffset(active.block) : undefined;
-    if (active && caret !== undefined) this.apply(active, { start: caret, end: caret, text });
+    if (active?.kind !== "empty") return;
+    const text = isInsertion(event) ? insertedText(event) : "";
+    if (text !== "") this.structure.fill(active, text);
+    else if (event.inputType === "deleteContentBackward") this.structure.dropEmpty(active);
   }
 
   private compositionStart(): void {

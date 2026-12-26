@@ -741,7 +741,10 @@ range and shifts the retained suffix's source lines after insertions or deletion
 See `docs/decisions/2026-12-01-preview-markdown-dom.md`.
 
 During preview text editing, each applied render updates the active block's `data-line`
-and `id` without replacing its text or moving the caret. An empty list item retains
+and `id`, and the targets of its links, without replacing its text or moving the caret.
+Return in a heading, or out of a list, writes a blank line after the new paragraph when the
+next line has text, so the two stay separate blocks. The last character of a block removes
+the block only when the source has no other text in it. An empty list item retains
 the marker's source line even when its paragraph started on the following line.
 Backspace looks up that marker again and checks that removing the empty item
 preserves the rest of the outline.
@@ -749,7 +752,8 @@ During composition the saved children determine whether nested elements pair by
 count and tag. Both full and segmented patches update their lines even while WebKit
 has detached live children. When WebKit restores those children, the session
 copies their latest lines from the saved subtree before accepting input. If a
-composition emptied a block, the next input uses the new empty block. A mismatch
+composition emptied a block, the next input uses the new empty block. Input right after
+the first composition in an empty block goes to the range it names. A mismatch
 in the saved structure, or in the live structure outside composition, ends editing
 and installs the rendered block. Blocks without IDs share a temporary morphdom
 key during the patch without adding an ID to the page.

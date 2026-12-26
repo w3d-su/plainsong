@@ -33,6 +33,7 @@ import {
   type Parsed,
   type PendingBlock,
   type StructurePlan,
+  blankLineAfter,
   leadAfter,
   ownText,
   parse,
@@ -77,7 +78,7 @@ export function planReturn(model: BlockTextModel, caret: number, preferredRun?: 
     // Nothing would stay before the cut, or nothing would move.
     if (cut.from <= first || cut.to >= last) continue;
     for (const { skip, guard } of cut.open ? [{ skip: 0, guard: "" }] : lineStartGuards(source.slice(cut.to, cut.to + 12))) {
-      const tail = tailAfter(unit, source, cut.to + skip);
+      const tail = tailAfter(unit, model.scope, cut.to + skip);
       const edit = {
         from: cut.from,
         to: tail?.end ?? cut.to + skip,
@@ -139,13 +140,14 @@ function pendingAfter(unit: Unit, parsed: Parsed, lead: string): PendingBlock {
     trail: "",
     kind: unit.kind === "item" ? "item" : "paragraph",
     loose: unit.kind === "item" && isLoose(unit.parent),
-    tail: tailAfter(unit, scope.source, at),
+    tail: tailAfter(unit, scope, at),
   };
   const items = unit.parent.children ?? [];
   if (unit.kind === "item" && items[items.length - 1] === unit.node) {
     const prefix = linePrefix(scope.source, startOf(unit.parent));
     const lead = `${scope.eol}${prefix.trimEnd()}${scope.eol}${prefix}`;
-    block.leaving = { scope, at, lead, trail: "", kind: "paragraph", loose: false };
+    const tail = { end: at, text: blankLineAfter(unit.parent, scope) };
+    block.leaving = { scope, at, lead, trail: "", kind: "paragraph", loose: false, tail };
   }
   return block;
 }
@@ -338,14 +340,16 @@ export function planJoin(scope: EditScope, key: BlockKey): StructurePlan {
  * beside it, or cannot go without changing what is around it, loses its text only. A
  * heading or a list item loses its text too, and keeps its marker in the source. Where the
  * marker cannot stay (a task item's box needs text after it), the heading or item goes
- * whole. `scope` has the block's neighbours.
+ * whole. `scope` has the block's neighbours. `text` is what the page shows in the block: a
+ * source block with other text keeps it.
  */
-export function planRemove(scope: EditScope, key: BlockKey): StructurePlan {
+export function planRemove(scope: EditScope, key: BlockKey, text: string): StructurePlan {
   const source = scope.source;
   const before = parse(scope);
   const block = before && findSourceBlock(before.tree, key, scope.line);
   const unit = before && block && unitOf(before.tree, block, source);
-  if (!before || !unit) return rejected("the block cannot be left empty");
+  if (!before || !block || !unit) return rejected("the block cannot be left empty");
+  if (ownText(block, scope) !== text) return rejected("the source has other text there than the page");
   const removal = (from: number, to: number, gone: SourceNode[], pending: Pick<PendingBlock, "at" | "lead" | "trail" | "marker">) => {
     const after = parse(scope, replaced(source, from, to, ""));
     if (!after || outline(before.tree, new Set(), new Set(gone)) !== outline(after.tree, new Set())) return undefined;
