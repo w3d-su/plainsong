@@ -1,9 +1,13 @@
 # User-Facing WYSIWYG Release Checklist
 
-> **Status: BLOCKING CHECKLIST. WYSIWYG is Experimental and off by default.**
-> This document defines every gate that must be green before Plainsong promotes WYSIWYG beyond
-> the off-by-default Experimental mode. Until every checkbox in this file is checked with linked
-> evidence, WYSIWYG stays behind the Experimental Settings flag and must not become default/stable.
+> **Status: PROMOTION PREPARED, NOT SIGNED OFF.** Draft #213 offers the layout by default.
+> On `main`, WYSIWYG remains Experimental and off by default. The [promotion audit](wysiwyg-promotion-audit.md)
+> includes the 2026-12-12 reruns with main `7df339a`. The owner must still complete
+> [dogfood and the actual Zhuyin rerun](wysiwyg-dogfood-checklist.md) for B1, I5 and L5.
+> B2 needs no rerun since Pinyin was dropped on 2026-11-17. Check D.4 only with that
+> evidence and the dated Decision Log entry. In the same change set record the approval
+> date and decision link here and change the two WYSIWYG rows of `docs/acceptance-matrix.md`
+> from pending to accepted. Close R12 at merge.
 >
 > This checklist started as a specification and now records implementation evidence as gates
 > turn green. The zero-width mechanism and B1-B13 rerun gates are green as of 2026-06-26, the
@@ -11,7 +15,6 @@
 > §D AppState/persistence/recovery/manual UI gates are green as of 2026-06-27, the §C.5
 > inline-link visual-folding sub-gate is green and included in Experimental WYSIWYG as of
 > 2026-07-06, and image-thumbnail gates I0–I10 joined that Experimental mode as of 2026-07-12.
-> Final stable/default promotion remains blocked by the explicit unchecked promotion gate below.
 
 Created 2026-06-26 as the deliverable for `docs/codex-handoff.md` Goal 5, after the native
 interaction gates (IME §12/§13, keyboard selection/copy/paste/accessibility §12, pointer/
@@ -30,7 +33,7 @@ selection-edge §14 in `docs/wysiwyg-design.md`) passed for the attribute-only d
   *replacement* zero-width mechanism from A, not against `baselineOffset(-1000)`. Re-running
   the matrix against the dev-hook mechanism does **not** satisfy B.
 
-## 1. Why WYSIWYG is still blocked
+## 1. Why WYSIWYG was blocked, and what the promotion keeps
 
 What already passed (attribute-only dev hook, see `docs/wysiwyg-design.md`):
 
@@ -42,15 +45,16 @@ What already passed (attribute-only dev hook, see `docs/wysiwyg-design.md`):
 - True pointer click-to-caret and pointer-extend (drag) selection across folded spans, with
   reveal-on-touch and exact raw-Markdown copy.
 
-What still blocks promotion beyond Experimental:
+What the D.4 promotion keeps:
 
-1. **Stable/default promotion has not been approved.** WYSIWYG remains Experimental until the
-   unchecked D.4 promotion gate is completed with a Decision Log entry.
-2. **WYSIWYG must remain off by default.** The App may pass
-   `_developmentPresentation: .inlineFoldRevealWithLinkFolding` only when the Experimental flag
-   is enabled, the current layout mode is WYSIWYG, and the mechanism has not failed. The App may
-   additionally supply `_developmentImageThumbnails` only under those same gates and only for a
-   contained document in an open folder workspace.
+1. **Promotion needs the owner's sign-off.** D.4 links the audit. The owner record
+   and the dated promotion decision are still pending.
+2. **The same App gates.** Draft #213 defaults the WYSIWYG switch
+   (`Plainsong.settings.experimentalWYSIWYGEnabled`) to on. The App still passes
+   `_developmentPresentation: .inlineFoldRevealWithLinkFolding` only when that switch is on, the
+   current layout mode is WYSIWYG, and the mechanism has not failed, and supplies
+   `_developmentImageThumbnails` only under those same gates and only for a contained document in
+   an open folder workspace.
 3. **Remaining deferred constructs stay blocked.** Completing the inline-link and image-thumbnail
    sub-gates does not authorize fenced-code custom fragments, tables, Mermaid/math widgets, or
    real MDX rendering in the editor surface. Reference links, autolinks, remote/SVG/reference
@@ -153,7 +157,7 @@ baseline-offset mechanism.
 | B7 | Copy = exact raw Markdown policy | `WYSIWYGNativeInteractionGateTests.testPartialFoldedSpanCopyPolicyUsesExactRawSelection` | Re-run; entire spans include delimiters, content-only copies content, boundary copies exact `NSRange` | - [x] `WYSIWYGNativeInteractionGateTests.testPartialFoldedSpanCopyPolicyUsesExactRawSelection` and `...testNativeShiftSelectionAcrossFoldedBoldStrikeAndInlineCodeCopiesRawMarkdown` |
 | B8 | Paste through folded/revealed regions | `...testPasteIntoFoldedAndRevealedRegionsMutatesBackingSourceOnly` | Re-run; backing string mutates normally, no ORC/presentation-only text inserted | - [x] `WYSIWYGNativeInteractionGateTests.testPasteIntoFoldedAndRevealedRegionsMutatesBackingSourceOnly` |
 | B9 | Accessibility value / role | `...testAccessibilityValueRemainsRawMarkdownSource` | Re-run; `AXTextArea` value is exact raw Markdown under the new mechanism (critical for attachment fallback) | - [x] `WYSIWYGNativeInteractionGateTests.testAccessibilityValueRemainsRawMarkdownSource` |
-| B10 | Large-document visible-range performance | `MarkdownEditorViewTests.testWYSIWYGVisibleRangeFoldRecomputeStaysUnderHighlightBudget` (≤ 50 ms, §12) | Re-run on the 1 MB fixture against new mechanism; record a new result in `docs/perf/YYYY-MM-DD-<slug>.md` | - [x] `MarkdownEditorViewTests.testWYSIWYGVisibleRangeFoldRecomputeStaysUnderHighlightBudget` recorded `WYSIWYG visible-range fold highlight/apply: 26.964 ms`; see `docs/perf-log.md` |
+| B10 | Large-document visible-range performance | `MarkdownEditorViewTests.testWYSIWYGVisibleRangeFoldRecomputeStaysUnderHighlightBudget` (≤ 50 ms, §12) | Re-run on the 1 MB fixture against new mechanism; record a new result in `docs/perf/YYYY-MM-DD-<slug>.md` | - [x] `MarkdownEditorViewTests.testWYSIWYGVisibleRangeFoldRecomputeStaysUnderHighlightBudget` recorded `WYSIWYG visible-range fold highlight/apply: 26.964 ms`; see `docs/perf-log.md` and the [December rerun](perf/2026-12-12-wysiwyg-promotion.md) |
 | B11 | Undo / redo | `MarkdownEditorViewTests.testWYSIWYGUndoRecomputesFoldRevealStateWithoutUndoingPresentation` | Re-run; presentation never enters undo, stale presentation rejected, fold state recomputed | - [x] `MarkdownEditorViewTests.testAttributeOnlyPresentationDoesNotEnterUndoOrRedoStack` and `...testWYSIWYGUndoRecomputesFoldRevealStateWithoutUndoingPresentation` |
 | B12 | Source-only / source+preview regression | source-only + source+preview existing EditorKit/App tests | Re-run full `make test`; confirm A.3 "unchanged" invariants hold with the mechanism present | - [x] 2026-06-26: full `make test` passed, including package tests, Xcode `Plainsong` scheme, and preview-src Vitest |
 | B13 | Layout-geometry sanity (new) | none (new gate for the new mechanism) | New test: folded-line fragment height ≈ unfolded-line height; multi-line fold does not displace the viewport (closes R18) | - [x] `WYSIWYGNativePointerGateTests.testFoldedLineGeometryMatchesUnfoldedLineAndKeepsSiblingLinesInViewport` |
@@ -238,7 +242,7 @@ for the dev hook.
 
 ### C.5 Link visual folding included through its completed sub-gate
 
-- [x] Inline links `[text](url)` visually fold only in the off-by-default Experimental WYSIWYG
+- [x] Inline links `[text](url)` visually fold only in WYSIWYG
    mode after the dedicated L1-L9 sub-gate completed. Link text remains visible and styled;
    plain click places the caret and reveals the raw link (Typora-style), while reference links
    and autolinks stay raw. Image thumbnails are governed separately by the completed §E/I0-I10
@@ -251,9 +255,9 @@ for the dev hook.
 
 ## D. Mode integration
 
-Today the App exposes a **binary** preview toggle: `AppState.isPreviewVisible` (⌘⇧P), persisted
-under `UserDefaults` key `Plainsong.preview.isVisible` (`App/AppState.swift`). WYSIWYG turns
-this into a **three-state** cycle per `project-reference.md` §13.
+Before §D the App exposed a **binary** preview toggle: `AppState.isPreviewVisible` (⌘⇧P),
+persisted under `UserDefaults` key `Plainsong.preview.isVisible` (`App/AppState.swift`). WYSIWYG
+turned this into a **three-state** cycle per `project-reference.md` §13.
 
 ### D.1 `⌘⇧P` cycle
 
@@ -265,8 +269,10 @@ this into a **three-state** cycle per `project-reference.md` §13.
   WYSIWYG stop appears in the cycle. Evidence:
   `AppStateTests.testLayoutModeCycleSkipsWYSIWYGWhenExperimentalFlagIsDisabled` and
   `AppStateTests.testWYSIWYGMechanismFailureFallsBackToSourceOnlyWithoutChangingText`.
-- [x] The View menu and toolbar control reflect the current mode in manual UI validation.
-  Evidence: 2026-06-27 Debug app sign-off verified:
+  Candidate regression: `WYSIWYGPromotionAppStateTests.testMechanismFailureSkipsWYSIWYGWithoutPersistingAnOptOut`.
+- [x] The 2026-06-27 Debug app sign-off verified the View menu and toolbar actions for
+  the Experimental build. The candidate's toolbar picker needs a new owner check (§9).
+  The historical cycle and action labels were:
   disabled flag cycle `sourcePreview -> sourceOnly -> sourcePreview` with menu/toolbar labels
   `Show Source Only` / `Source Only` then `Show Preview` / `Preview`; enabled flag cycle
   `sourcePreview -> sourceOnly -> wysiwyg -> sourcePreview` with labels
@@ -289,9 +295,10 @@ this into a **three-state** cycle per `project-reference.md` §13.
 
 ### D.3 Failure / disable recovery
 
-- [x] An explicit **kill switch** exists (the off-by-default
-  `Plainsong.settings.experimentalWYSIWYGEnabled` `UserDefaults` flag) that disables WYSIWYG
-  entirely without removing source-only/source+preview. Evidence:
+- [x] An explicit **kill switch** exists (the
+  `Plainsong.settings.experimentalWYSIWYGEnabled` `UserDefaults` flag, off by default on
+  main and on by default in the D.4 candidate) that disables WYSIWYG entirely without removing
+  source-only/source+preview. Evidence:
   `AppStateTests.testLayoutModeCycleSkipsWYSIWYGWhenExperimentalFlagIsDisabled`.
 - [x] If the WYSIWYG mechanism fails to initialize or is disabled at launch, a persisted
   `.wysiwyg` mode **falls back deterministically** to `.sourceOnly` (safest: pure text, no
@@ -301,18 +308,38 @@ this into a **three-state** cycle per `project-reference.md` §13.
   is canonical and untouched), and the failure is logged/exposed through AppState recovery state,
   not silently swallowed. Evidence:
   `AppStateTests.testWYSIWYGMechanismFailureFallsBackToSourceOnlyWithoutChangingText`.
+- [x] Turning off the switch restores every WYSIWYG window to source only without
+  disturbing a source + preview window. A direct request while disabled shows the same
+  fallback notice. Evidence: `WYSIWYGPromotionAppStateTests`.
 
 ### D.4 Experimental vs stable labeling
 
-- [x] Until **every** gate in this document is green, WYSIWYG ships (if at all) behind an
-  **Experimental** Settings toggle and is **off by default**. Evidence:
-  `AppStateTests.testSettingsPreferencesPersistThroughUserDefaults` verifies the preference default
-  and persistence.
-- [x] The Experimental label is manually verified in Settings UI and user-facing docs/README.
-  Evidence: 2026-06-27 Settings UI sign-off verified `WYSIWYG mode (Experimental)` with value `0`
-  by default, and README states WYSIWYG is Experimental/off by default.
+The two checked items record the **Experimental release**. Only the third item can
+authorize promotion. The local #213 candidate remains owner-only until the owner closes it.
+
+- [x] WYSIWYG shipped behind an **Experimental** Settings toggle, **off by default**.
+  On `main`, `AppStateTests.testSettingsPreferencesPersistThroughUserDefaults` checks the
+  `false` default and persistence of an explicit opt-in.
+- [x] The 2026-06-27 Settings UI sign-off verified `WYSIWYG mode (Experimental)` with
+  value `0` by default. The README described that Experimental, opt-in behavior.
 - [ ] Promotion from experimental to stable (on by default / no experimental label) requires
   this checklist fully green and a Decision Log entry recording the promotion.
+  Check this box only once the owner record and dated decision are linked here.
+  The audit reviewed gate evidence and reran selected checks against `origin/main` `1428bf1` on 2026-10-24
+  (`docs/wysiwyg-promotion-audit.md`, `docs/perf/2026-10-24-wysiwyg-promotion-gates.md`) and
+  after merging `origin/main` `d9dc9221` on 2026-11-13
+  (`docs/perf/2026-11-13-wysiwyg-promotion-gates-after-main-merge.md`,
+  `docs/perf/2026-11-13-wysiwyg-viewport-gate-leftover-windows.md`; merge `78da1a41`, then
+  `1c777b12` with the test-window fix); the click-layout fix #214 (pointer gates reran
+  green on the merged branch, 2026-10-26); and the [December rerun](perf/2026-12-12-wysiwyg-promotion.md)
+  on the candidate with main `7df339a`.
+  **Pending:** [owner dogfood and actual-IME sign-off](wysiwyg-dogfood-checklist.md#record)
+  and a dated decision in `docs/decisions/` ([draft](wysiwyg-leaves-experimental-decision-draft.md)).
+  In the draft, the switch defaults on and first launch stays source-only.
+  `WYSIWYGPromotionAppStateTests` covers layout availability, stored opt-outs, the
+  menu command and the fallback message. The owner still needs to check the displayed
+  labels. Both READMEs retain Experimental for `main` until #213 merges, per the
+  [1.0 scope decision](decisions/2026-11-11-release-1.0-scope-v3-wysiwyg.md).
 
 ---
 
@@ -322,13 +349,13 @@ User-facing WYSIWYG v1 stays inline-first. Included: **headings, emphasis/strong
 strikethrough, inline code, list/quote marker styling, inline links `[text](url)`, and bounded
 thumbnails for eligible local raster images in folder workspaces**. Inline-link folding completed
 its L1-L9 gate (see C.5), and image thumbnails completed I0-I10 in
-`docs/image-thumbnail-gates.md`; both are available only in off-by-default Experimental WYSIWYG.
+`docs/image-thumbnail-gates.md`; both are available only in the WYSIWYG layout.
 Reference-style links, autolinks, and ineligible images stay raw. The remaining constructs are
 **deferred** and must not be added as part of this scope:
 
-- [x] Inline link visual folding — included only in Experimental WYSIWYG after the completed C.5 sub-gate.
+- [x] Inline link visual folding — included only in WYSIWYG after the completed C.5 sub-gate.
 - [x] Reference-style links and autolinks — stay raw.
-- [x] Image thumbnails — included only in Experimental WYSIWYG after I0-I10 passed. Limited to
+- [x] Image thumbnails — included only in WYSIWYG after I0-I10 passed. Limited to
   PNG/JPEG/GIF/WebP ≤ 10 MiB inside an open folder workspace; remote/SVG/reference/outside-root/
   single-file images stay raw, and animated GIF is first-frame-only with no playback.
 - [x] Fenced-code custom layout fragments — deferred.
@@ -343,8 +370,8 @@ copy/accessibility/performance) against the §A mechanism before it becomes user
 
 ## F. Final release sign-off
 
-WYSIWYG may be promoted beyond off-by-default Experimental only when **all** of the following are
-checked:
+The original Experimental release satisfied the checks below. Promotion also requires D.4;
+these historical checks do not replace owner sign-off on the candidate.
 
 - [x] **A** — Replacement zero-width mechanism landed; A.3 invariants proven; `baselineOffset(-1000)`
   removed/demoted; mechanism recorded in Decision Log.
@@ -353,21 +380,22 @@ checked:
 - [x] **C** — Reveal-on-touch, edge-snapping, selection/copy, and inline-link policies implemented
   and tested. Edge-snapping and selection/copy gates are covered by `WYSIWYGEdgeSnappingGateTests`
   and native interaction tests; the completed link sub-gate and 2026-07-06 owner actual-IME run
-  cover inline-link folding in Experimental WYSIWYG.
+  cover inline-link folding in WYSIWYG.
 - [x] **D** — Three-state `⌘⇧P` cycle, persisted enum + migration, kill switch + recovery, and
   experimental labeling implemented and tested. Automated AppState tests cover persistence/recovery;
   2026-06-27 manual sign-off covers Settings label/default, View menu, toolbar, enabled/disabled
   cycles, and disable-from-WYSIWYG fallback.
 - [x] **E** — Inline links and eligible folder-workspace image thumbnails are included through
-  their completed sub-gates only in Experimental WYSIWYG; all remaining deferred constructs stay
+  their completed sub-gates only in WYSIWYG; all remaining deferred constructs stay
   deferred, and reference links/autolinks plus ineligible/single-file images remain raw.
 - [x] **Docs** — `docs/wysiwyg-design.md`, `docs/risk-register.md` (R18 closed only when B13 +
   A complete), `docs/codex-handoff.md`, README/Settings copy, and `agent.md` Decision Log all
   synchronized with the shipped behavior.
 
-Until the stable-promotion gate is checked, the only valid WYSIWYG surfaces are the off-by-default
-Experimental mode (using `.inlineFoldRevealWithLinkFolding`, with the folder-scoped thumbnail
-loader supplied only under the same App gates) and non-user-facing development hooks.
+Once the D.4 promotion merges, the user-facing WYSIWYG surface is the WYSIWYG layout mode, on
+by default behind its Settings kill switch (using `.inlineFoldRevealWithLinkFolding`, with the
+folder-scoped thumbnail loader supplied only under the same App gates). Each deferred construct
+in §E still needs its own gate pass.
 
 ---
 
@@ -383,5 +411,5 @@ loader supplied only under the same App gates) and non-user-facing development h
 - `Packages/EditorKit/Tests/EditorKitTests/WYSIWYGNativePointerGateTests.swift`,
   `WYSIWYGNativeInteractionGateTests.swift`, `WYSIWYGActualIMEEventGateTests.swift`,
   `WYSIWYGIMESpikeTests.swift`, `WYSIWYGSelectionMappingSpikeTests.swift` — gate evidence.
-- `App/AppState.swift` — three-state layout mode, migration, Experimental gate, and fallback behavior.
+- `App/AppState.swift` and `App/AppState+LayoutMode.swift` — layout, migration, switch and fallback.
 - `project-reference.md` §13, §17, Decision Log — Phase 2 scope, layering, and decision history.

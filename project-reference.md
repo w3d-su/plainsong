@@ -608,7 +608,7 @@ Format Table advances the restored caret to the end of a scalar if the new paddi
 | Paragraph | ⌘0 | strip heading prefix |
 | Quote | ⌘⇧Q | toggle `> `; removing a quote keeps the caret on its line, mapping positions inside the marker to its start and preserving preceding indentation |
 | Code fence | ⌘⇧K | wrap selection in fences |
-| Toggle preview pane | ⌘⇧P | show/hide right pane |
+| Cycle layout | ⌘⇧P | source + preview → source only → WYSIWYG (while the WYSIWYG switch is on) → source + preview |
 | Toggle sidebar | ⌃⌘S | native View › Show/Hide Sidebar (`SidebarCommands`; macOS 27+ split view only) |
 | Toggle inspector | ⌃⌘I | View › Show/Hide Inspector (`InspectorToggleCommands`, key window) |
 | Appearance | (View menu submenu, no shortcut) | System / Light / Dark for the whole app (§11); enabled with no document open |
@@ -1190,7 +1190,11 @@ format. The 2026-10-18 profile above, and every earlier budget, stay in that arc
 
 ---
 
-## 13. Phase 2 — Typora-Style WYSIWYG (Experimental; gates in `docs/wysiwyg-release-checklist.md`)
+## 13. Phase 2 — Typora-Style WYSIWYG
+
+On `main` WYSIWYG is Experimental and off by default. Draft #213 offers the layout by
+default, preserves stored opt-outs and keeps first launch source-only. Promotion requires
+owner dogfood, actual Zhuyin sign-off and a dated decision (`docs/wysiwyg-release-checklist.md` D.4).
 
 Approach: stay on TextKit 2 (no contentEditable). The source text remains the model; the
 editor *folds* markdown tokens via rendering, not text mutation:
@@ -1198,8 +1202,8 @@ editor *folds* markdown tokens via rendering, not text mutation:
 - Parse → for each inline/block node, when the selection/cursor is **outside** the node,
   apply "rendered" presentation: hide delimiter tokens (zero-width via TextKit 2 layout
   fragment customization or attribute folding), apply real styles (heading size, bold,
-  italic), replace image links with `NSTextAttachment` thumbnails, render fences with a
-  framed code block (custom `NSTextLayoutFragment`).
+  italic), and project eligible folder-workspace images as `NSTextAttachment` thumbnails.
+  Custom layout fragments for fenced code remain deferred (§E of the release checklist).
 - A projected U+200B that ends a line (fold or image padding) lays out at x = 0, so the
   projection turns it into a 0.01 pt space with a negative kern that cancels its advance.
   The content before it keeps its segment, caret and IME rects (`WYSIWYGLineEndHangingSpace`).
@@ -1221,7 +1225,10 @@ editor *folds* markdown tokens via rendering, not text mutation:
   areas — write exploratory tests early. **IME correctness is non-negotiable: test with
   Traditional Chinese Zhuyin marked text at every change.** Pinyin is not tested
   (`docs/decisions/2026-11-17-zhuyin-only-ime-testing.md`).
-- Experimental single Replace edits raw UTF-16 source only. When the current match is
+- Document installation can wait for composition to end. When the thumbnail controller
+  tears down or changes context, it retires the image generation immediately. If text is
+  marked, remove stale image attributes after composition and before applying new markers.
+- WYSIWYG single Replace edits raw UTF-16 source only. When the current match is
   not the selection, the action only selects it and synchronously removes any image
   marker over it; folded owners reveal later through the existing debounced
   selection-driven reparse. An action whose selection already is the match (even the
@@ -1236,7 +1243,7 @@ editor *folds* markdown tokens via rendering, not text mutation:
   reset presentation caches and request one fresh derivation; real-IME and full
   performance acceptance remain open.
 - The two-pane mode remains available behind a toggle forever (⌘⇧P cycles: source+preview
-  / source only / WYSIWYG once it ships; the toolbar layout picker selects a mode directly).
+  / source only / WYSIWYG; the toolbar layout picker selects a mode directly).
 
 ---
 
