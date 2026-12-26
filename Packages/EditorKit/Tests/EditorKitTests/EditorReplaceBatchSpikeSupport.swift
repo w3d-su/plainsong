@@ -23,11 +23,13 @@ enum EditorReplaceBatchSpikeSupport {
         var activeWriterInstallation: EditorDocumentBindingInstallation?
         var writerActivations = 0
         var onWriterActivation: (() -> Void)?
+        var onSourceSynchronized: (() -> Void)?
         var publications: [String] = []
         let bindingID = EditorDocumentBindingID()
         /// PR D publication knobs. Defaults keep the R0 accept-and-advance-by-one model.
         var rejectsPublications = false
         var rejectsWriterActivations = false
+        var activationResult: EditorDocumentWriterEventResult?
         var revisionStep = 1
         /// Accepts a different source than published, as an App reconciliation would.
         var reconcilesPublication: ((String) -> String)?
@@ -66,12 +68,14 @@ enum EditorReplaceBatchSpikeSupport {
                         self.activeWriterInstallation = installation
                         self.writerActivations += 1
                         self.onWriterActivation?()
-                        return .activated(self.snapshot)
+                        return self.activationResult ?? .activated(self.snapshot)
                     case .release:
                         return .released
                     }
                 },
-                pendingSource: { _ in },
+                pendingSource: { event in
+                    if case .synchronized = event { self.onSourceSynchronized?() }
+                },
                 publish: { publication in
                     self.publications.append(publication.source)
                     if self.rejectsPublications {

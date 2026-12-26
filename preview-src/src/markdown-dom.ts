@@ -1,6 +1,7 @@
 import morphdom from "morphdom";
 import { shouldUpdatePreviewElement } from "./mermaid-renderer";
 import { type MarkdownDOMSegment, markdownRangeHTML } from "./segmented-render";
+import { keepsPageOnlyNode, pageOnlyAttribute, previewNodeKey, textEditGuard } from "./text-edit-guard";
 
 export function patchMarkdownSegments(
   root: HTMLElement,
@@ -11,6 +12,8 @@ export function patchMarkdownSegments(
   if (!previous.length || !segments.length) return false;
   const nodeCount = previous[previous.length - 1].endNode;
   if (nodeCount !== root.childNodes.length) return false;
+  // A block the editing session put in the page only is no segment's node.
+  if (textEditGuard.active && root.querySelector(`:scope > [${pageOnlyAttribute}]`)) return false;
 
   const limit = Math.min(previous.length, segments.length);
   let prefix = 0;
@@ -37,7 +40,11 @@ export function patchMarkdownSegments(
       } else {
         const sibling: ChildNode | null = live.nextSibling;
         if (live.nodeName === node.nodeName) {
-          morphdom(live, node, { onBeforeElUpdated: shouldUpdatePreviewElement });
+          morphdom(live, node, {
+            getNodeKey: previewNodeKey,
+            onBeforeElUpdated: shouldUpdatePreviewElement,
+            onBeforeNodeDiscarded: keepsPageOnlyNode,
+          });
         } else {
           live.replaceWith(node);
         }
@@ -64,11 +71,17 @@ function matches(previous: MarkdownDOMSegment, next: MarkdownDOMSegment): boolea
 }
 
 function shiftSourceLines(start: ChildNode, delta: number): void {
+  const active = textEditGuard.active;
   for (let node: ChildNode | null = start; node; node = node.nextSibling) {
     if (!(node instanceof HTMLElement)) continue;
     if (node.hasAttribute("data-line")) shiftLine(node, delta);
-    for (const element of node.querySelectorAll<HTMLElement>("[data-line]")) shiftLine(element, delta);
+    shiftDescendants(node, delta);
+    if (active?.composition && node.contains(active.block)) shiftDescendants(active.composition.snapshot, delta);
   }
+}
+
+function shiftDescendants(block: HTMLElement, delta: number): void {
+  for (const element of block.querySelectorAll<HTMLElement>("[data-line]")) shiftLine(element, delta);
 }
 
 function shiftLine(element: HTMLElement, delta: number): void {

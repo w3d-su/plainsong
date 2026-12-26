@@ -118,24 +118,38 @@ extension MarkdownTextViewCoordinator {
         in textView: STTextView,
         retryingAfterSynchronization: Bool = false
     ) -> Bool {
+        let bindingID = installedDocument.installedBindingID
+        let prepared = installedDocument.preparedCandidateGeneration
+        let installed = installedDocument.installedCandidateGeneration
         guard let result = installedDocument.requestWriterActivation(
             installationID: documentBindingInstallationID
         ) else {
             return true
         }
 
+        // The installation ID belongs to this coordinator. A synchronous transition
+        // can restore the same binding or leave a candidate waiting to install.
+        // Even a rejection carries a snapshot that belongs to the old generation.
+        func isCurrentInstallation() -> Bool {
+            installedDocument.installedBindingID == bindingID &&
+                installedDocument.preparedCandidateGeneration == prepared &&
+                installedDocument.installedCandidateGeneration == installed
+        }
+        guard isCurrentInstallation() else { return false }
+
         switch result {
         case let .activated(snapshot):
             acceptWriterActivation(snapshot)
             return true
         case let .synchronize(snapshot):
-            return synchronizeWriterActivation(
-                snapshot,
-                in: textView,
-                retryingAfterSynchronization: retryingAfterSynchronization
-            )
+            // Settling pending source calls the host synchronously. Only a rekey
+            // with identical text on the original installation may retry once.
+            guard synchronizeWriterActivation(snapshot, in: textView),
+                  !retryingAfterSynchronization, isCurrentInstallation()
+            else { return false }
+            return requestWriterActivation(in: textView, retryingAfterSynchronization: true)
         case let .rejected(snapshot):
-            rejectWriterActivation(snapshot, in: textView)
+            _ = synchronizeWriterActivation(snapshot, in: textView)
             return false
         case .released, .releaseRejected:
             assertionFailure("Writer activation returned a release result")
@@ -153,8 +167,7 @@ extension MarkdownTextViewCoordinator {
 
     private func synchronizeWriterActivation(
         _ snapshot: EditorDocumentSourceSnapshot,
-        in textView: STTextView,
-        retryingAfterSynchronization: Bool
+        in textView: STTextView
     ) -> Bool {
         let isExactViewBase = nativeTextMatches(textView, snapshot.source)
         if !isExactViewBase {
@@ -164,30 +177,7 @@ extension MarkdownTextViewCoordinator {
         isNativeSourceSynchronized = true
         settleSourceSynchronizationPending()
         scheduleDeferredDocumentTransitionRetry()
-
-        // A URL or file-kind rekey can advance the session revision without changing
-        // its exact source. Reacquire before the native mutation; content-stale views
-        // still reject this event.
-        guard isExactViewBase, !retryingAfterSynchronization else {
-            return false
-        }
-        return requestWriterActivation(
-            in: textView,
-            retryingAfterSynchronization: true
-        )
-    }
-
-    private func rejectWriterActivation(
-        _ snapshot: EditorDocumentSourceSnapshot,
-        in textView: STTextView
-    ) {
-        if !nativeTextMatches(textView, snapshot.source) {
-            applyReconciledSource(snapshot.source, replacing: "", in: textView)
-        }
-        installedDocument.synchronizeSourceSnapshot(snapshot)
-        isNativeSourceSynchronized = true
-        settleSourceSynchronizationPending()
-        scheduleDeferredDocumentTransitionRetry()
+        return isExactViewBase
     }
 
     func beginSourceSynchronizationPending() {

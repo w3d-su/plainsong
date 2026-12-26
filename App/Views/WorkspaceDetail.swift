@@ -113,6 +113,20 @@ struct EditorWorkspace: View {
                 editor: scrollCoordinator.editorCommandProxy
             )
         }
+        controller.onTextEdited = { [weak controller] edit, session in
+            // The write can move the editor's viewport; that must not scroll the preview
+            // someone is typing in.
+            scrollCoordinator.previewWillEditText()
+            return appState.applyPreviewTextEdit(edit, in: session, window: controller?.hostWindow)
+        }
+        controller.textEditUndoManagerProvider = { [weak controller] in
+            // The stack the edits went to: an editor showing the session they are written to.
+            guard let window = controller?.hostWindow else { return nil }
+            return EditorSourceEditDispatcher.undoManager(
+                ofEditorIn: window,
+                installations: appState.liveEditorDocumentBindingInstallations(for: appState.shownSession)
+            )
+        }
         controller.onLinkClicked = { href in
             appState.openPreviewLink(href)
         }
@@ -209,6 +223,7 @@ private struct PreviewPane: View {
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setLineBreaks(appState.preferences.previewLineBreaks)
+            controller.setTextEditingEnabled(appState.preferences.previewTextEditingEnabled)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
@@ -235,6 +250,7 @@ private struct PreviewPane: View {
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setLineBreaks(appState.preferences.previewLineBreaks)
+            controller.setTextEditingEnabled(appState.preferences.previewTextEditingEnabled)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             await controller.observe(session)
         }
