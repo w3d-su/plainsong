@@ -431,7 +431,10 @@ publish: once for the window's content, and again when the App scene sets the sa
 Those updates can read the old selection from the binding, even a few milliseconds after the
 write. Only the editor writes this binding, so for the installed document its latest selection
 counts, not the binding (`EditorInstalledDocumentState.latestSelection`, 2026-12-26). The
-document is recognized by its binding ID; without one the binding counts. Hosted tests have no
+document is recognized by its binding ID; without one the binding counts. The editor view stays
+when its window shows another document, so `MarkdownEditorView` keeps one selection per binding
+ID (`EditorDocumentSelections`): a document shown for the first time starts at 0, and going back
+restores its own (`docs/decisions/2026-12-27-selection-per-document.md`). Hosted tests have no
 App scene: check a change here in a launched Release copy, with key events as well as menu
 commands.
 

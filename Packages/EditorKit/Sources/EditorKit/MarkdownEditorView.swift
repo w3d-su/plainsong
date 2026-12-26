@@ -12,7 +12,8 @@ public struct MarkdownEditorView: View {
     @Binding private var text: String
     @State private var styledText: HighlightedText?
     @State private var highlightRevision = 0
-    @State private var selection: NSRange?
+    @State private var selections = EditorDocumentSelections()
+    @State private var lateEdits = 0
     #if DEBUG
         @StateObject private var debugNavigationProbe = EditorNavigationDebugProbe.shared
     #endif
@@ -114,11 +115,22 @@ public struct MarkdownEditorView: View {
                 get: { text },
                 set: { newValue in
                     text = newValue
+                    // A composition that ends after a switch edits the document before it. A
+                    // request made here would replace the shown document's, so the view asks again.
+                    guard highlightScheduler.shownBindingID == documentBindingID else {
+                        lateEdits += 1
+                        return
+                    }
                     scheduleHighlight(localEdit: newValue)
                 }
             ),
             styledText: styledText,
-            selection: $selection,
+            // The view stays while its window switches documents, and a write can arrive after the
+            // switch. This binding belongs to the document it was made for.
+            selection: Binding(
+                get: { selection },
+                set: { selections[documentBindingID] = $0 }
+            ),
             showsLineNumbers: showsLineNumbers,
             editorTheme: configuration.editorTheme,
             syntaxTheme: syntaxTheme,
@@ -169,11 +181,18 @@ public struct MarkdownEditorView: View {
         .onChange(of: documentIdentity) { _, _ in
             scheduleHighlight()
         }
+        .onChange(of: documentBindingID) { _, shown in
+            highlightScheduler.shownBindingID = shown
+        }
+        .onChange(of: lateEdits) { _, _ in
+            scheduleHighlight()
+        }
         .onChange(of: selection) { _, _ in
             guard configuration.presentation.enablesInlineFoldReveal else { return }
             scheduleHighlight()
         }
         .onAppear {
+            highlightScheduler.shownBindingID = documentBindingID
             highlightScheduler.activate()
             highlightScheduler.configuration = configuration
             activeCommandProxy.update(fileKind: configuration.fileKind)
@@ -208,6 +227,10 @@ public struct MarkdownEditorView: View {
 }
 
 extension MarkdownEditorView {
+    private var selection: NSRange? {
+        selections[documentBindingID]
+    }
+
     /// Every text/settings change or viewport leaving its padded window bumps the revision and restarts the
     /// debounced request directly, so rapid typing cancels stale visible-range work
     /// before it reaches the parser and the final request always starts. The `@State`
