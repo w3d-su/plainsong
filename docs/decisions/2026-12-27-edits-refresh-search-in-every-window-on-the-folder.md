@@ -18,8 +18,11 @@ replaces a waiting task in each of those windows. It publishes nothing there and
 for a window without a query, so the [shared-root rule](2026-10-30-windows-shared-root-lifecycle.md)
 against fanning body edits out still holds. Reload restarts the search at once in the same windows.
 
-The cost is one more folder search per typing pause for every other window that is searching.
-The typing record that `project-reference.md` §17 rule 8 asks for is still open.
+The cost is one more folder search per typing pause for every other window that is searching. A
+key that lands on that refresh, about half a second after the last one, takes up to 34 ms instead of
+11 ms, as it already does with a search in its own window. Continuous typing does not change
+([measurements](../perf/2026-12-27-shared-folder-search-typing.md)). The owner has not accepted that
+cost yet.
 
 Alternatives: leave it to the next save (rejected: it never comes in the two cases above, and
 `docs/window-state-gates.md` §2.3 asks for each affected window's refresh); restart the other
