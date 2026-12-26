@@ -622,8 +622,8 @@ private extension AppState {
         cancelAutosave(for: session)
         if session === shownSession {
             scheduleCompletionWorkspaceRefresh()
-            restartActiveWorkspaceSearchWithFreshOverlays()
         }
+        restartActiveWorkspaceSearchesAfterReload()
         finishRetiredEditorDocumentSessionIfPossible(for: session)
         editorReplaceExternalResolutionDidComplete(for: session)
     }

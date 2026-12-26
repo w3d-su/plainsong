@@ -339,7 +339,8 @@ revision.
   error for any other casing of the UUID or extension and preserves the files for review.
 - An active workspace search refreshes for document edits only after a 500 ms typing
   pause, and only while the Search navigator shows (an edit made while Files shows
-  refreshes when Search shows again); typing never resets the search state.
+  refreshes when Search shows again); typing never resets the search state. An edit or a
+  Reload in one window refreshes every window on the same folder that has a query.
 - An open iOS folder search reuses cached reads on root refreshes with the same tree,
   debouncing provider notices. A per-file content notice drops only that path; changed
   trees and explicit searches read again. In-flight reads cannot restore an invalidated

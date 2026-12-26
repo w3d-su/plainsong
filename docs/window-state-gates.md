@@ -142,7 +142,8 @@ Additional consumers of `currentDocument` / `sessionCache` that I2 must migrate:
 B2 moved every consumer in both tables onto the registry, keeping each consumer's sources,
 order, and filters (W1 bullet 3 evidence). The inventories use `AppDocumentRegistry.sessions(from:)`;
 the membership checks use `isShownByAnyWindow` and the warm-cache predicates. D1b filters
-the release set by root and prunes only those sessions. Per-window search refresh stays with D1c.
+the release set by root and prunes only those sessions. D1c refreshes every window's search after
+a folder read, and D2 after an edit or a Reload in any window on the folder (W6 evidence).
 
 ### 2.4 Packages
 
@@ -893,6 +894,7 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
   - Bullet 9: `WindowSharedRootMutationAppTests/testNamespaceTransactionIsGlobalWhileImagePlacementCountStaysPerRoot` pins the app-wide namespace fence and per-root image count.
   - `WindowSharedRootAppTests/testBodyEditsDoNotFanOutPublishesOrScansToTheOtherWindow` performs 200 body edits with zero peer facade publishes or scans. Debug typing A/B is recorded in `docs/perf/2026-10-30-windows-d1c-typing-ab.md`; four-window W12 and Release/residency acceptance remain G.
   - Bullet 8b (D2), `WindowOpenRoutingAppTests`: `testAFileInsideAnOpenRootThatAWindowShowsFocusesThatWindow` (WD1 first), `testAFileInsideAnOpenRootReusesAnEmptyFrontmostWindow` and `testAFileInsideAnOpenRootOpensAsThatRootsDocumentInANewWindow` (WD7). The chosen window attaches to the shared root context and shows the file anchored in that root.
+  - Search across windows (D2), `WindowSharedRootSearchAppTests`: an edit refreshes both windows' searches (`testAnEditRefreshesTheSearchInBothWindows`), also when only the other window has a query (`testAnEditRefreshesTheOtherWindowWhenOnlyItIsSearching`), waits while that window shows Files (`testAnEditWaitsForSearchToShowInTheOtherWindow`), and leaves another folder's search alone (`testAnEditLeavesTheSearchOfAnotherFolderAlone`). 200 edits publish nothing in the other window and refresh it once after the pause (`testTypingPublishesNothingInTheOtherWindowAndRefreshesItOnce`). `testReloadRefreshesTheSearchInTheOtherWindow` covers Reload, which no folder event follows.
   - Limits: `make lint` reported 0 serious violations and `make test-preview` passed 229 tests. The full hosted run `/tmp/plainsong-d1c-evidence/full-hosted-1.xcresult` was interrupted after native UI timeouts while the screen was locked; it is not a complete suite result. The same AX filename failure reproduces on `main`, while fresh-host WKWebView and Save Panel cases passed on both trees (`main-ui-counterprobe-1.xcresult`, `d1c-ui-counterprobe-1.xcresult`).
 
 ### W7 — Window close lifecycle

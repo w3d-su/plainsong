@@ -55,8 +55,19 @@ extension AppState {
         startWorkspaceSearch(query, cancellingPendingEditorNavigation: false)
     }
 
+    /// Reload discards unsaved text that every window on the folder searched, and it writes
+    /// nothing, so no folder event would refresh the other windows.
+    func restartActiveWorkspaceSearchesAfterReload() {
+        for facade in sharedWorkspaceFacades {
+            facade.restartActiveWorkspaceSearchWithFreshOverlays()
+        }
+    }
+
+    /// Every window on the folder searches the same unsaved text, so an edit here refreshes each
+    /// one with a query after its own typing pause. Nothing is published per key.
     func restartActiveWorkspaceSearchAfterRelevantEdit(in session: DocumentSession) {
-        guard workspaceSearchState.activeQuery != nil,
+        let searchingFacades = sharedWorkspaceFacades.filter { $0.workspaceSearchState.activeQuery != nil }
+        guard !searchingFacades.isEmpty,
               let rootAuthority = workspaceSearchRootAuthority,
               workspaceSearchAuthorityMatchesCurrentRoot(rootAuthority),
               registry.isShownByAnyWindow(session) || registry.isWarmSession(session)
@@ -83,7 +94,9 @@ extension AppState {
             return
         }
 
-        scheduleEditDrivenWorkspaceSearchRefresh()
+        for facade in searchingFacades where facade.workspaceSearchAuthorityMatchesCurrentRoot(rootAuthority) {
+            facade.scheduleEditDrivenWorkspaceSearchRefresh()
+        }
     }
 
     func invalidateWorkspaceSearchForWorkspaceGenerationAdvance() {
