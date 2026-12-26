@@ -1,0 +1,33 @@
+--- a/Packages/EditorKit/Sources/EditorKit/EditorInstalledDocumentState.swift
++++ b/Packages/EditorKit/Sources/EditorKit/EditorInstalledDocumentState.swift
+@@ -1,5 +1,12 @@
++import QuartzCore
+ import SwiftUI
+ 
++func jumpTrace(_ what: String) {
++    guard let path = ProcessInfo.processInfo.environment["JUMP_OUT"], let file = fopen(path + ".trace", "a") else { return }
++    fputs(String(format: "%.5f ", CACurrentMediaTime()) + what + "\n", file)
++    fclose(file)
++}
++
+ @MainActor
+ struct EditorInstalledDocumentState {
+     private var textBinding: Binding<String>
+@@ -29,6 +36,7 @@
+     var selection: NSRange? {
+         get { selectionBinding.wrappedValue }
+         set {
++            jumpTrace("write \(String(describing: newValue))")
+             latestSelection = newValue
+             selectionBinding.wrappedValue = newValue
+         }
+@@ -71,6 +79,9 @@
+         let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
+         let preparedSource = preparedSourceSnapshot?.source ?? text.wrappedValue
+         let latestSelection = isInstalledDocument(documentBinding) ? latestSelection : nil
++        if let latestSelection, selection.wrappedValue != latestSelection {
++            jumpTrace("old read \(String(describing: selection.wrappedValue)), kept \(latestSelection)")
++        }
+ 
+         return EditorDocumentTransitionCandidate(
+             generation: nextCandidateGeneration,
