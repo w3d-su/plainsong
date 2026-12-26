@@ -169,6 +169,11 @@ extension MarkdownTextViewCoordinator {
             if performNavigation(request, in: textView) {
                 navigationState.markHandled(request)
                 cancelPendingNavigationTasks()
+                if let markdownTextView = textView as? MarkdownSTTextView,
+                   highlightConfiguration?.developmentPresentation.enablesInlineFoldReveal == true
+                {
+                    scheduleDirectHighlight(in: markdownTextView)
+                }
             } else if schedulesRetry {
                 scheduleNavigationRetry(for: request, in: textView)
             }
