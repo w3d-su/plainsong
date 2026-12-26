@@ -5,12 +5,10 @@ public struct WorkspaceSearchFileReadResult: Sendable, Equatable {
     public let fileAuthority: WorkspaceSearchFileAuthority?
 
     public init(data: Data, fileAuthority: WorkspaceSearchFileAuthority?) {
-        self.data = data
-        self.fileAuthority = fileAuthority
+        (self.data, self.fileAuthority) = (data, fileAuthority)
     }
 }
 
-/// Sendable boundary for bounded search reads. Tests can inject failures, delays, and order.
 public protocol WorkspaceSearchFileReading: Sendable {
     func physicalPreflightError(at url: URL) -> WorkspaceSearchFileReadError?
     func readFile(at url: URL, maximumByteCount: Int) async throws -> Data
@@ -18,30 +16,24 @@ public protocol WorkspaceSearchFileReading: Sendable {
     func readFile(at location: WorkspaceFileSystemLocation, maximumByteCount: Int) async throws -> Data
     func validateFileAuthority(at location: WorkspaceFileSystemLocation) async throws -> WorkspaceSearchFileAuthority?
     func readFileWithAuthority(
-        at location: WorkspaceFileSystemLocation,
-        maximumByteCount: Int
+        at location: WorkspaceFileSystemLocation, maximumByteCount: Int
     ) async throws -> WorkspaceSearchFileReadResult
 }
 
 public extension WorkspaceSearchFileReading {
     func physicalPreflightError(at url: URL) -> WorkspaceSearchFileReadError? {
         guard FileManager.default.fileExists(atPath: url.path) else { return .disappeared }
-        guard FileManager.default.isReadableFile(atPath: url.path),
-              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-        else { return .unreadable }
-        return nil
+        let regular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        return FileManager.default.isReadableFile(atPath: url.path) && regular ? nil : .unreadable
     }
 
     func validateFile(at location: WorkspaceFileSystemLocation) async throws {
         switch WorkspaceNoFollowFileInspector.status(at: location) {
-        case .regular: break
+        case .regular: if let err = physicalPreflightError(at: location.fileURL) { throw err }
         case .missing: throw WorkspaceSearchFileReadError.disappeared
         case .symbolicLink: throw WorkspaceSearchFileReadError.symbolicLink
         case .notRegularFile: throw WorkspaceSearchFileReadError.notRegularFile
         case .unreadable: throw WorkspaceSearchFileReadError.unreadable
-        }
-        if let error = physicalPreflightError(at: location.fileURL) {
-            throw error
         }
     }
 
@@ -55,13 +47,9 @@ public extension WorkspaceSearchFileReading {
     }
 
     func readFileWithAuthority(
-        at location: WorkspaceFileSystemLocation,
-        maximumByteCount: Int
+        at location: WorkspaceFileSystemLocation, maximumByteCount: Int
     ) async throws -> WorkspaceSearchFileReadResult {
-        try await WorkspaceSearchFileReadResult(
-            data: readFile(at: location, maximumByteCount: maximumByteCount),
-            fileAuthority: nil
-        )
+        try await .init(data: readFile(at: location, maximumByteCount: maximumByteCount), fileAuthority: nil)
     }
 }
 
@@ -69,31 +57,30 @@ public enum WorkspaceSearchFileReadError: Error, Sendable, Equatable {
     case disappeared, unreadable, symbolicLink, notRegularFile
 }
 
-/// Anchored no-follow bounded reader used by production workspace search.
-///
-/// Uses the 3-syscall `openat(O_NOFOLLOW_ANY)` fast path when no instrumentation callback
-/// is attached, and preserves the full per-step event stream for race/authority tests.
+/// Anchored no-follow bounded reader; uses 3-syscall `openat(O_NOFOLLOW_ANY)` fast path in production.
 public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
+    enum Event: Equatable {
+        case rootAnchored(Int, String), parentAnchored(Int, String), fileOpened(Int, String)
+        case componentOpened(Int, String, String), readChunk(Int, Int, Int, Int, String)
+        case postflight(Int, String), retry(Int, String)
+    }
+
     let retryLimit: Int
     let eventHandler: (@Sendable (Event) -> Void)?
-
     var supportsFastCache: Bool {
         eventHandler == nil
     }
 
     public init() {
-        retryLimit = 3
-        eventHandler = nil
+        (retryLimit, eventHandler) = (3, nil)
     }
 
     init(retryLimit: Int = 3, eventHandler: @escaping @Sendable (Event) -> Void) {
-        self.retryLimit = max(1, retryLimit)
-        self.eventHandler = eventHandler
+        (self.retryLimit, self.eventHandler) = (max(1, retryLimit), eventHandler)
     }
 
     public func readFile(at url: URL, maximumByteCount: Int) async throws -> Data {
-        let location = try WorkspaceFileSystemLocation(fileURL: url)
-        return try await readFile(at: location, maximumByteCount: maximumByteCount)
+        try await readFile(at: WorkspaceFileSystemLocation(fileURL: url), maximumByteCount: maximumByteCount)
     }
 
     public func validateFile(at location: WorkspaceFileSystemLocation) async throws {
@@ -105,24 +92,20 @@ public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
     ) async throws -> WorkspaceSearchFileAuthority? {
         try Task.checkCancellation()
         do {
-            let metadata: WorkspaceCoherentFileMetadata = if eventHandler == nil {
+            let meta = if eventHandler == nil {
                 try WorkspaceAnchoredFileSystem.fastValidateReadOnly(
-                    rootAuthority: location.rootAuthority,
-                    relativePath: location.relativePath
+                    rootAuthority: location.rootAuthority, relativePath: location.relativePath
                 )
             } else {
                 try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
                     try WorkspaceAnchoredFileSystem.validate(
-                        location,
-                        hooks: .init(eventHandler: { emit($0, attempt: 0, locationPath: location.relativePath) })
+                        location, hooks: .init(eventHandler: { emit($0, 0, location.relativePath) })
                     )
                 }
             }
             try Task.checkCancellation()
-            return WorkspaceSearchFileAuthority(location: location, identity: metadata.identity)
-        } catch {
-            throw Self.searchError(from: error)
-        }
+            return WorkspaceSearchFileAuthority(location: location, identity: meta.identity)
+        } catch { throw Self.searchError(from: error) }
     }
 
     public func readFile(at location: WorkspaceFileSystemLocation, maximumByteCount: Int) async throws -> Data {
@@ -130,105 +113,63 @@ public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
     }
 
     public func readFileWithAuthority(
-        at location: WorkspaceFileSystemLocation,
-        maximumByteCount: Int
+        at location: WorkspaceFileSystemLocation, maximumByteCount: Int
     ) async throws -> WorkspaceSearchFileReadResult {
         try Task.checkCancellation()
-        let byteCap = max(0, maximumByteCount)
+        let cap = max(0, maximumByteCount)
         do {
-            if eventHandler == nil {
-                return try readFileFastPath(at: location, byteCap: byteCap)
+            let res: WorkspaceAnchoredFileSystem.ReadResult = if eventHandler == nil {
+                try Self.fastRead(location.rootAuthority, location.relativePath, maxBytes: cap, retries: retryLimit)
+            } else {
+                try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
+                    try Self.retry(retryLimit, onRetry: { eventHandler?(.retry($0, location.relativePath)) }, body: {
+                        try WorkspaceAnchoredFileSystem.read(
+                            location, maximumByteCount: cap,
+                            hooks: .init(eventHandler: { [attempt = $0] in emit($0, attempt, location.relativePath) })
+                        )
+                    })
+                }
             }
-            return try readFileInstrumented(at: location, byteCap: byteCap)
-        } catch {
-            throw Self.searchError(from: error)
-        }
+            return .init(data: res.data, fileAuthority: .init(location: location, identity: res.metadata.identity))
+        } catch { throw Self.searchError(from: error) }
     }
 
-    private func readFileFastPath(
-        at location: WorkspaceFileSystemLocation,
-        byteCap: Int
-    ) throws -> WorkspaceSearchFileReadResult {
-        for attempt in 0 ..< retryLimit {
-            do {
-                let result = try WorkspaceAnchoredFileSystem.fastReadOnly(
-                    rootAuthority: location.rootAuthority,
-                    relativePath: location.relativePath,
-                    maximumByteCount: byteCap
+    static func fastRead(
+        _ root: WorkspaceFileSystemRootAuthority, _ path: String, maxBytes: Int, retries: Int = 3
+    ) throws -> WorkspaceAnchoredFileSystem.ReadResult {
+        do {
+            return try retry(retries, body: { _ in
+                try WorkspaceAnchoredFileSystem.fastReadOnly(
+                    rootAuthority: root,
+                    relativePath: path,
+                    maximumByteCount: maxBytes
                 )
-                return WorkspaceSearchFileReadResult(
-                    data: result.data,
-                    fileAuthority: WorkspaceSearchFileAuthority(
-                        location: location,
-                        identity: result.metadata.identity
-                    )
-                )
-            } catch WorkspaceAnchoredFileSystemError.unstable where attempt + 1 < retryLimit {
-                continue
+            })
+        } catch { throw searchError(from: error) }
+    }
+
+    private static func retry<T>(_ limit: Int, onRetry: ((Int) -> Void)? = nil, body: (Int) throws -> T) throws -> T {
+        for attempt in 0 ..< limit {
+            do { return try body(attempt) } catch WorkspaceAnchoredFileSystemError.unstable where attempt + 1 < limit {
+                onRetry?(attempt)
             }
         }
         throw WorkspaceAnchoredFileSystemError.unstable
     }
 
-    private func readFileInstrumented(
-        at location: WorkspaceFileSystemLocation,
-        byteCap: Int
-    ) throws -> WorkspaceSearchFileReadResult {
-        try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-            for attempt in 0 ..< retryLimit {
-                do {
-                    let result = try WorkspaceAnchoredFileSystem.read(
-                        location,
-                        maximumByteCount: byteCap,
-                        hooks: .init(eventHandler: {
-                            emit($0, attempt: attempt, locationPath: location.relativePath)
-                        })
-                    )
-                    return WorkspaceSearchFileReadResult(
-                        data: result.data,
-                        fileAuthority: WorkspaceSearchFileAuthority(
-                            location: location,
-                            identity: result.metadata.identity
-                        )
-                    )
-                } catch WorkspaceAnchoredFileSystemError.unstable where attempt + 1 < retryLimit {
-                    eventHandler?(.retry(attempt, location.relativePath))
-                    continue
-                }
-            }
-            throw WorkspaceAnchoredFileSystemError.unstable
-        }
-    }
-}
-
-extension WorkspaceSearchDiskFileReader {
-    enum Event: Equatable {
-        case rootAnchored(Int, String)
-        case componentOpened(Int, String, String)
-        case parentAnchored(Int, String)
-        case fileOpened(Int, String)
-        case readChunk(Int, Int, Int, Int, String)
-        case postflight(Int, String)
-        case retry(Int, String)
-    }
-
-    private func emit(_ event: WorkspaceAnchoredFileSystem.Event, attempt: Int, locationPath: String) {
+    private func emit(_ event: WorkspaceAnchoredFileSystem.Event, _ attempt: Int, _ path: String) {
         switch event {
-        case .rootAnchored: eventHandler?(.rootAnchored(attempt, locationPath))
-        case let .componentOpened(component): eventHandler?(.componentOpened(attempt, component, locationPath))
-        case .parentAnchored: eventHandler?(.parentAnchored(attempt, locationPath))
-        case .fileOpened: eventHandler?(.fileOpened(attempt, locationPath))
-        case let .readChunk(chunk, requested, returned):
-            eventHandler?(.readChunk(attempt, chunk, requested, returned, locationPath))
-        case .postflight: eventHandler?(.postflight(attempt, locationPath))
-        case .separateStagingAnchored, .temporaryFileCreated, .temporaryFilePrepared,
-             .willCommit, .didCommit, .displacedEntryCaptured, .willRollback,
-             .didRollback, .namespaceValidated, .bytesRead:
-            break
+        case .rootAnchored: eventHandler?(.rootAnchored(attempt, path))
+        case let .componentOpened(comp): eventHandler?(.componentOpened(attempt, comp, path))
+        case .parentAnchored: eventHandler?(.parentAnchored(attempt, path))
+        case .fileOpened: eventHandler?(.fileOpened(attempt, path))
+        case let .readChunk(chunk, req, ret): eventHandler?(.readChunk(attempt, chunk, req, ret, path))
+        case .postflight: eventHandler?(.postflight(attempt, path))
+        default: break
         }
     }
 
-    private static func searchError(from error: Error) -> Error {
+    static func searchError(from error: Error) -> Error {
         guard let anchored = error as? WorkspaceAnchoredFileSystemError else { return error }
         return switch anchored {
         case .missing: WorkspaceSearchFileReadError.disappeared

@@ -7,8 +7,7 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
     private static let teardownQueue = DispatchQueue(label: "Plainsong.workspace-events.teardown")
 
     private let rootURL: URL
-    private let debounceNanoseconds: UInt64
-    private let maximumDelayNanoseconds: UInt64
+    private let debounceNS, maxDelayNS: UInt64
     private let eventHandler: @Sendable () -> Void
     private let queue = DispatchQueue(label: "Plainsong.workspace-events")
     private let queueMarker = DispatchSpecificKey<Void>()
@@ -16,7 +15,7 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private var debounceTimer: DispatchSourceTimer?
     private var pendingSince: UInt64?
-    private var eventPathFilter: WorkspaceEventPathFilter?
+    private var filter: WorkspaceEventPathFilter?
     private var stopped = true
 
     public var isStopped: Bool {
@@ -24,136 +23,79 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
     }
 
     public init(
-        rootURL: URL,
-        debounceNanoseconds: UInt64 = 300_000_000,
-        maximumDelayNanoseconds: UInt64 = 2_000_000_000,
+        rootURL: URL, debounceNanoseconds: UInt64 = 300_000_000, maximumDelayNanoseconds: UInt64 = 2_000_000_000,
         eventHandler: @escaping @Sendable () -> Void
     ) {
-        self.rootURL = rootURL.standardizedFileURL
-        self.debounceNanoseconds = debounceNanoseconds
-        self.maximumDelayNanoseconds = max(maximumDelayNanoseconds, debounceNanoseconds)
-        self.eventHandler = eventHandler
+        (self.rootURL, self.eventHandler) = (rootURL.standardizedFileURL, eventHandler)
+        (debounceNS, maxDelayNS) = (debounceNanoseconds, max(maximumDelayNanoseconds, debounceNanoseconds))
         queue.setSpecific(key: queueMarker, value: ())
     }
 
-    deinit {
-        stop()
-    }
+    deinit { stop() }
 
     private func runOnQueue<T>(_ work: () -> T) -> T {
-        if DispatchQueue.getSpecific(key: queueMarker) != nil {
-            return work()
-        }
-        return queue.sync(execute: work)
+        DispatchQueue.getSpecific(key: queueMarker) != nil ? work() : queue.sync(execute: work)
     }
 
     public func setEventPathFilter(_ filter: WorkspaceEventPathFilter?) {
-        runOnQueue { eventPathFilter = filter }
+        runOnQueue { self.filter = filter }
     }
 
     public func start() {
         guard stream == nil else { return }
-
         let box = Unmanaged.passRetained(WeakWatcherBox(self))
         defer { box.release() }
-        var context = FSEventStreamContext(
-            version: 0,
-            info: box.toOpaque(),
-            retain: { info in
-                guard let info else { return nil }
-                _ = Unmanaged<WeakWatcherBox>.fromOpaque(info).retain()
-                return info
-            },
-            release: { info in
-                guard let info else { return }
-                Unmanaged<WeakWatcherBox>.fromOpaque(info).release()
-            },
-            copyDescription: nil
+        var ctx = FSEventStreamContext(
+            version: 0, info: box.toOpaque(),
+            retain: { $0.map { _ = Unmanaged<WeakWatcherBox>.fromOpaque($0).retain(); return $0 } },
+            release: { if let info = $0 { Unmanaged<WeakWatcherBox>.fromOpaque(info).release() } }, copyDescription: nil
         )
-        let flags = UInt32(
-            kFSEventStreamCreateFlagFileEvents
-                | kFSEventStreamCreateFlagNoDefer
-                | kFSEventStreamCreateFlagUseCFTypes
-        )
-        // Small kernel coalesce window avoids double-debouncing on top of the timer below.
-        let kernelLatency = min(0.05, Double(debounceNanoseconds) / 1_000_000_000)
-
-        guard let stream = FSEventStreamCreate(
-            nil,
-            WorkspaceEventWatcher.eventCallback,
-            &context,
-            [rootURL.path] as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            kernelLatency,
-            flags
-        ) else {
-            return
-        }
-
-        self.stream = stream
-        FSEventStreamSetDispatchQueue(stream, queue)
+        let flags =
+            UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer |
+                kFSEventStreamCreateFlagUseCFTypes)
+        let latency = min(0.05, Double(debounceNS) / 1_000_000_000)
+        guard let ref = FSEventStreamCreate(
+            nil, Self.eventCallback, &ctx, [rootURL.path] as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags
+        ) else { return }
+        stream = ref
+        FSEventStreamSetDispatchQueue(ref, queue)
         runOnQueue { stopped = false }
-        guard FSEventStreamStart(stream) else {
-            stop()
-            return
-        }
+        if !FSEventStreamStart(ref) { stop() }
     }
 
     public func stop() {
-        let activeStream = stream
-        stream = nil
-        if let activeStream {
+        if let active = stream {
+            stream = nil
             if DispatchQueue.getSpecific(key: queueMarker) != nil {
-                // Never tear down an FSEventStream synchronously on its own callback queue.
-                nonisolated(unsafe) let ref = activeStream
-                Self.teardownQueue.async {
-                    FSEventStreamStop(ref)
-                    FSEventStreamInvalidate(ref)
-                    FSEventStreamRelease(ref)
-                }
-            } else {
-                FSEventStreamStop(activeStream)
-                FSEventStreamInvalidate(activeStream)
-                FSEventStreamRelease(activeStream)
-            }
+                nonisolated(unsafe) let ref = active
+                Self.teardownQueue.async { Self.tearDown(ref) }
+            } else { Self.tearDown(active) }
         }
-        runOnQueue {
-            stopped = true
-            debounceTimer?.cancel()
-            debounceTimer = nil
-            pendingSince = nil
-        }
+        runOnQueue { stopped = true; debounceTimer?.cancel(); (debounceTimer, pendingSince) = (nil, nil) }
     }
 
-    private func handleDeliveredEvents(_ events: [WorkspaceEventPathFilter.Event]) {
-        guard !stopped else { return }
-        if let eventPathFilter, !eventPathFilter.isRelevant(events) { return }
-        scheduleDebouncedHandler()
+    private static func tearDown(_ stream: FSEventStreamRef) {
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
     }
 
-    private func scheduleDebouncedHandler() {
+    private func handle(_ events: [WorkspaceEventPathFilter.Event]) {
+        guard !stopped, filter?.isRelevant(events) ?? true else { return }
         debounceTimer?.cancel()
         debounceTimer = nil
-
-        let now = DispatchTime.now().uptimeNanoseconds
-        let firstPending = pendingSince ?? now
-        pendingSince = firstPending
-        let (deadline, overflowed) = firstPending.addingReportingOverflow(maximumDelayNanoseconds)
-        if !overflowed, deadline <= now {
-            pendingSince = nil
-            eventHandler()
-            return
-        }
-        let remaining = overflowed ? debounceNanoseconds : (deadline - now)
-        let delay = min(debounceNanoseconds, remaining)
-
+        let now = DispatchTime.now().uptimeNanoseconds, first = pendingSince ?? now
+        pendingSince = first
+        let (deadline, overflow) = first.addingReportingOverflow(maxDelayNS)
+        if !overflow, deadline <= now { pendingSince = nil; eventHandler(); return }
+        let delay = min(debounceNS, overflow ? debounceNS : (deadline - now))
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: DispatchTime(uptimeNanoseconds: now &+ delay))
         timer.setEventHandler { [weak self] in
             guard let self, !self.stopped else { return }
             debounceTimer?.cancel()
-            debounceTimer = nil
-            pendingSince = nil
+            (debounceTimer, pendingSince) = (nil, nil)
             eventHandler()
         }
         debounceTimer = timer
@@ -165,33 +107,22 @@ public final class WorkspaceEventWatcher: @unchecked Sendable {
     }
 
     func simulateDeliveredEventsForTesting(_ events: [WorkspaceEventPathFilter.Event]) {
-        queue.async { [weak self] in
-            self?.handleDeliveredEvents(events)
-        }
+        queue.async { [weak self] in self?.handle(events) }
     }
 
     func simulateDeliveredEventForTesting(pendingSinceNanosecondsAgo age: UInt64) {
         queue.async { [weak self] in
             guard let self else { return }
             pendingSince = DispatchTime.now().uptimeNanoseconds &- age
-            handleDeliveredEvents([])
+            handle([])
         }
     }
 
-    private static let eventCallback: FSEventStreamCallback = { _, info, eventCount, eventPaths, eventFlags, _ in
+    private static let eventCallback: FSEventStreamCallback = { _, info, count, rawPaths, flags, _ in
         guard let info,
-              let watcher = Unmanaged<WeakWatcherBox>.fromOpaque(info).takeUnretainedValue().watcher
-        else { return }
-        let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as? [String] ?? []
-        var events: [WorkspaceEventPathFilter.Event] = []
-        events.reserveCapacity(eventCount)
-        for index in 0 ..< eventCount {
-            events.append(.init(
-                path: index < paths.count ? paths[index] : nil,
-                flags: eventFlags[index]
-            ))
-        }
-        watcher.handleDeliveredEvents(events)
+              let watcher = Unmanaged<WeakWatcherBox>.fromOpaque(info).takeUnretainedValue().watcher else { return }
+        let paths = Unmanaged<CFArray>.fromOpaque(rawPaths).takeUnretainedValue() as? [String] ?? []
+        watcher.handle((0 ..< count).map { .init(path: $0 < paths.count ? paths[$0] : nil, flags: flags[$0]) })
     }
 }
 
@@ -202,67 +133,53 @@ private final class WeakWatcherBox {
     }
 }
 
-/// Filters delivered FSEvents paths against the active scan pruning policy.
 public struct WorkspaceEventPathFilter: Sendable {
     public struct Event: Sendable, Equatable {
         public let path: String?
         public let flags: FSEventStreamEventFlags
-
         public init(path: String?, flags: FSEventStreamEventFlags = 0) {
-            self.path = path
-            self.flags = flags
+            (self.path, self.flags) = (path, flags)
         }
     }
 
-    private static let alwaysRelevantFlags = FSEventStreamEventFlags(
-        kFSEventStreamEventFlagMustScanSubDirs
-            | kFSEventStreamEventFlagUserDropped
-            | kFSEventStreamEventFlagKernelDropped
-            | kFSEventStreamEventFlagEventIdsWrapped
-            | kFSEventStreamEventFlagRootChanged
-            | kFSEventStreamEventFlagMount
-            | kFSEventStreamEventFlagUnmount
+    private static let alwaysRelevant = FSEventStreamEventFlags(
+        kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
+            | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagEventIdsWrapped
+            | kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMount | kFSEventStreamEventFlagUnmount
     )
-
-    private static let fileFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile)
-    private static let dirFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir)
+    private static let fileFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile),
+                       dirFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir)
 
     private let rootPrefixes: [String]
     private let pruning: PreparedScanPruning
 
     public init(rootURL: URL, pruning: WorkspaceScanPruning) {
-        let spellings = [rootURL.standardizedFileURL, rootURL.resolvingSymlinksInPath()]
+        var seen = Set<WorkspacePathByteKey>()
+        rootPrefixes = [rootURL.standardizedFileURL, rootURL.resolvingSymlinksInPath()]
             .map { $0.path(percentEncoded: false) }
             .map { $0.hasTrailingPathSeparator ? $0 : $0 + "/" }
-        var unique: [String] = []
-        var seen = Set<WorkspacePathByteKey>()
-        for spelling in spellings where seen.insert(WorkspacePathByteKey(spelling)).inserted {
-            unique.append(spelling)
-        }
-        rootPrefixes = unique
-        self.pruning = PreparedScanPruning(pruning)
+            .filter { seen.insert(.init($0)).inserted }
+        self.pruning = .init(pruning)
     }
 
     func isRelevant(_ events: [Event]) -> Bool {
         guard pruning.isActive, !events.isEmpty else { return true }
-        return events.contains { event in
-            guard event.flags & Self.alwaysRelevantFlags == 0, let path = event.path else { return true }
-            let isRegularFileLeaf = (event.flags & Self.fileFlag) != 0 && (event.flags & Self.dirFlag) == 0
-            return isRelevant(path: path, isRegularFileLeaf: isRegularFileLeaf)
+        return events.contains { ev in
+            guard ev.flags & Self.alwaysRelevant == 0, let path = ev.path else { return true }
+            return isRelevant(
+                path: path,
+                isRegularFileLeaf: (ev.flags & Self.fileFlag) != 0 && (ev.flags & Self.dirFlag) == 0
+            )
         }
     }
 
     func isRelevant(path: String, isRegularFileLeaf: Bool = false) -> Bool {
         guard pruning.isActive,
-              let prefix = rootPrefixes.first(where: { path.utf8.starts(with: $0.utf8) })
-        else { return true }
-        let relativePath = String(path.utf8.dropFirst(prefix.utf8.count)) ?? ""
-        let components = relativePath.splitOnPathSeparator(omittingEmptySubsequences: true)
-        let directoryComponents = isRegularFileLeaf ? components.dropLast() : components[...]
-        guard directoryComponents.contains(where: { WorkspaceIgnoredDirectories.contains(String($0)) }) else {
-            return true
-        }
-        let normalized = components.joined(separator: "/")
-        return pruning.isRetainedOrAncestor(normalized)
+              let pfx = rootPrefixes.first(where: { path.utf8.starts(with: $0.utf8) }) else { return true }
+        let parts = (String(path.utf8.dropFirst(pfx.utf8.count)) ?? "")
+            .splitOnPathSeparator(omittingEmptySubsequences: true)
+        let dirs = isRegularFileLeaf ? parts.dropLast() : parts[...]
+        guard dirs.contains(where: { WorkspaceIgnoredDirectories.contains(String($0)) }) else { return true }
+        return pruning.isRetainedOrAncestor(parts.joined(separator: "/"))
     }
 }

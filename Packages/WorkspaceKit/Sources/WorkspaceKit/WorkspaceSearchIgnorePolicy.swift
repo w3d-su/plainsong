@@ -6,86 +6,59 @@ struct WorkspaceSearchIgnorePolicy: Sendable {
     private let rules: [WorkspaceSearchIgnoreRule]
 
     static func load(
-        rootAuthority: WorkspaceFileSystemRootAuthority,
-        candidatePaths: [String],
-        limits: WorkspaceSearchLimits,
-        reader: any WorkspaceSearchFileReading
+        rootAuthority: WorkspaceFileSystemRootAuthority, candidatePaths: [String],
+        limits: WorkspaceSearchLimits, reader: any WorkspaceSearchFileReading
     ) async throws -> WorkspaceSearchIgnorePolicy {
-        guard limits.maximumIgnoreFiles > 0, limits.maximumIgnoreFileSizeBytes >= 0 else {
-            return WorkspaceSearchIgnorePolicy(rules: [])
-        }
-
-        let directories = ancestorDirectories(for: candidatePaths)
-        let readLimit = limits.maximumIgnoreFileSizeBytes < Int.max
-            ? limits.maximumIgnoreFileSizeBytes + 1
-            : limits.maximumIgnoreFileSizeBytes
-        var reads = 0
-        var probes = 0
-        var rules: [WorkspaceSearchIgnoreRule] = []
-
-        outer: for directory in directories {
-            for filename in [".gitignore", ".ignore"] {
-                guard reads < limits.maximumIgnoreFiles,
-                      probes < limits.maximumIgnoreFileProbes
-                else { break outer }
+        guard limits.maximumIgnoreFiles > 0, limits.maximumIgnoreFileSizeBytes >= 0 else { return .init(rules: []) }
+        let cap = limits.maximumIgnoreFileSizeBytes < Int.max
+            ? limits.maximumIgnoreFileSizeBytes + 1 : limits.maximumIgnoreFileSizeBytes
+        var reads = 0, probes = 0, rules: [WorkspaceSearchIgnoreRule] = []
+        outer: for dir in ancestorDirs(for: candidatePaths) {
+            for name in [".gitignore", ".ignore"] {
+                guard reads < limits.maximumIgnoreFiles, probes < limits.maximumIgnoreFileProbes else { break outer }
                 try Task.checkCancellation()
                 probes += 1
-
-                let relativePath = directory.isEmpty ? filename : "\(directory)/\(filename)"
-                guard let location = try? rootAuthority.location(relativePath: relativePath) else {
-                    continue
-                }
-
+                guard let loc = try? rootAuthority.location(relativePath: dir.isEmpty ? name : "\(dir)/\(name)")
+                else { continue }
                 let data: Data
                 do {
-                    data = try await reader.readFile(at: location, maximumByteCount: readLimit)
-                } catch let error as CancellationError {
-                    throw error
-                } catch WorkspaceSearchFileReadError.disappeared {
+                    data = try await reader.readFile(at: loc, maximumByteCount: cap)
+                } catch let err as CancellationError { throw err } catch WorkspaceSearchFileReadError.disappeared {
                     continue
-                } catch {
-                    reads += 1
-                    continue
-                }
+                } catch { reads += 1; continue }
                 reads += 1
                 guard data.count <= limits.maximumIgnoreFileSizeBytes,
-                      let contents = String(data: data, encoding: .utf8)
-                else { continue }
+                      let body = String(data: data, encoding: .utf8) else { continue }
                 try Task.checkCancellation()
-                rules.append(contentsOf: WorkspaceSearchIgnoreRule.parse(contents, baseDirectory: directory))
+                rules.append(contentsOf: WorkspaceSearchIgnoreRule.parse(body, baseDir: dir))
             }
         }
-
-        return WorkspaceSearchIgnorePolicy(rules: rules)
+        return .init(rules: rules)
     }
 
     func isIgnored(relativePath: String) -> Bool {
-        guard !rules.isEmpty else { return false }
         var ignored = false
-        for rule in rules where rule.matches(relativePath: relativePath) {
+        for rule in rules where rule.matches(relativePath) {
             ignored = !rule.isNegated
         }
         return ignored
     }
 
-    private static func ancestorDirectories(for paths: [String]) -> [String] {
-        var directories = [WorkspacePathByteKey(""): ""]
+    private static func ancestorDirs(for paths: [String]) -> [String] {
+        var dirs = [WorkspacePathByteKey(""): ""]
         for path in paths {
-            let components = path.splitOnPathSeparator(omittingEmptySubsequences: true)
-            guard components.count > 1 else { continue }
-            var directory = ""
-            for component in components.dropLast() {
-                directory = directory.isEmpty ? String(component) : "\(directory)/\(component)"
-                directories[WorkspacePathByteKey(directory)] = directory
+            let parts = path.splitOnPathSeparator(omittingEmptySubsequences: true)
+            guard parts.count > 1 else { continue }
+            var dir = ""
+            for part in parts.dropLast() {
+                dir = dir.isEmpty ? String(part) : "\(dir)/\(part)"
+                dirs[WorkspacePathByteKey(dir)] = dir
             }
         }
-
-        return directories.values.sorted { first, second in
-            let firstDepth = first.utf8.reduce(into: 0) { if $1 == 0x2F { $0 += 1 } } + (first.isEmpty ? 0 : 1)
-            let secondDepth = second.utf8.reduce(into: 0) { if $1 == 0x2F { $0 += 1 } } + (second.isEmpty ? 0 : 1)
-            return firstDepth == secondDepth
-                ? WorkspacePathByteKey(first) < WorkspacePathByteKey(second)
-                : firstDepth < secondDepth
+        return dirs.values.sorted { lhs, rhs in
+            let ld = lhs.isEmpty ? 0 : lhs.utf8.reduce(1) { $0 + ($1 == 0x2F ? 1 : 0) }
+            let rd = rhs.isEmpty ? 0 : rhs.utf8.reduce(1) { $0 + ($1 == 0x2F ? 1 : 0) }
+            return ld == rd ? WorkspacePathByteKey(lhs) < WorkspacePathByteKey(rhs) : ld < rd
         }
     }
 }
@@ -93,202 +66,89 @@ struct WorkspaceSearchIgnorePolicy: Sendable {
 private struct WorkspaceSearchIgnoreRule: Sendable {
     let basePrefixUTF8: [UInt8]
     let pattern: String
-    let patternComponents: [String]
-    let isNegated: Bool
-    let isRooted: Bool
-    let isDirectoryOnly: Bool
-    let hasPathSeparator: Bool
+    let components: [String]
+    let isNegated, isDirOnly, matchPath: Bool
 
-    static func parse(_ contents: String, baseDirectory: String) -> [WorkspaceSearchIgnoreRule] {
-        // Strip leading UTF-8 BOM so rule 1 is never corrupted.
+    static func parse(_ contents: String, baseDir: String) -> [Self] {
         let body = contents.first == "\u{FEFF}" ? contents.dropFirst() : contents[...]
-        let basePrefixUTF8 = baseDirectory.isEmpty ? [] : Array("\(baseDirectory)/".utf8)
+        let prefix = baseDir.isEmpty ? [] : Array("\(baseDir)/".utf8)
         return body.split(separator: "\n", omittingEmptySubsequences: false).compactMap { rawLine in
-            var line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty, !line.hasPrefix("#") else { return nil }
-
-            let isNegated = line.removeFirstIfPresent("!")
-            let isRooted = line.removeFirstIfPresent("/")
-            let isDirectoryOnly = line.removeLastIfPresent("/")
+            let neg = line.first == "!" ? (line.removeFirst(), true).1 : false
+            let rooted = line.first == "/" ? (line.removeFirst(), true).1 : false
+            let dirOnly = line.last == "/" ? (line.removeLast(), true).1 : false
             guard !line.isEmpty else { return nil }
-
-            let hasPathSeparator = line.containsPathSeparator
-            let components = (isRooted || hasPathSeparator)
-                ? line.splitOnPathSeparator(omittingEmptySubsequences: false).map(String.init)
-                : [line]
-            return WorkspaceSearchIgnoreRule(
-                basePrefixUTF8: basePrefixUTF8,
+            let matchPath = rooted || line.containsPathSeparator
+            let comps = matchPath ? line.splitOnPathSeparator(omittingEmptySubsequences: false).map(String.init) : []
+            return Self(
+                basePrefixUTF8: prefix,
                 pattern: line,
-                patternComponents: components,
-                isNegated: isNegated,
-                isRooted: isRooted,
-                isDirectoryOnly: isDirectoryOnly,
-                hasPathSeparator: hasPathSeparator
+                components: comps,
+                isNegated: neg,
+                isDirOnly: dirOnly,
+                matchPath: matchPath
             )
         }
     }
 
-    func matches(relativePath: String) -> Bool {
-        let localPath: Substring
+    func matches(_ path: String) -> Bool {
+        let local: Substring
         if basePrefixUTF8.isEmpty {
-            localPath = relativePath[...]
+            local = path[...]
         } else {
-            guard relativePath.utf8.starts(with: basePrefixUTF8) else { return false }
-            let start = relativePath.utf8.index(relativePath.startIndex, offsetBy: basePrefixUTF8.count)
-            localPath = relativePath[start...]
+            guard path.utf8.starts(with: basePrefixUTF8) else { return false }
+            local = path[path.utf8.index(path.startIndex, offsetBy: basePrefixUTF8.count)...]
         }
-
-        if !isDirectoryOnly, matchesTarget(localPath) {
-            return true
-        }
-        // Only non-negated rules exclude all descendants of a matching directory; `!docs/`
-        // must not un-ignore arbitrary files under `docs/` that were excluded by file rules.
+        if !isDirOnly, matchesTarget(local) { return true }
         guard !isNegated else { return false }
-        return matchesAnyDirectoryPrefix(of: localPath)
-    }
-
-    private func matchesAnyDirectoryPrefix(of path: Substring) -> Bool {
-        let utf8 = path.utf8
-        var index = utf8.startIndex
-        while index < utf8.endIndex {
-            if utf8[index] == 0x2F {
-                let prefix = path[..<index]
-                if !prefix.isEmpty, matchesTarget(prefix) {
-                    return true
-                }
-            }
-            index = utf8.index(after: index)
+        var idx = local.utf8.startIndex
+        while idx < local.utf8.endIndex {
+            if local.utf8[idx] == 0x2F, idx > local.utf8.startIndex, matchesTarget(local[..<idx]) { return true }
+            idx = local.utf8.index(after: idx)
         }
         return false
     }
 
     private func matchesTarget(_ path: Substring) -> Bool {
-        if isRooted || hasPathSeparator {
-            return WorkspaceSearchGlob.matches(patternComponents: patternComponents, path: path)
-        }
-        for component in path.splitOnPathSeparator(omittingEmptySubsequences: true)
-            where WorkspaceSearchGlob.matchesComponent(pattern: pattern, value: component)
-        {
-            return true
-        }
-        return false
-    }
-}
-
-private enum WorkspaceSearchGlob {
-    /// Iterative two-pointer backtracking for `**` path globs (zero dictionary/heap allocations).
-    static func matches(patternComponents: [String], path: Substring) -> Bool {
-        let pathComponents = path.splitOnPathSeparator(omittingEmptySubsequences: false)
-        var patIdx = 0
-        var pathIdx = 0
-        var doubleStarPat: Int?
-        var doubleStarPath = 0
-
-        while pathIdx < pathComponents.count {
-            if patIdx < patternComponents.count, patternComponents[patIdx] == "**" {
-                doubleStarPat = patIdx
-                patIdx += 1
-                doubleStarPath = pathIdx
-            } else if patIdx < patternComponents.count,
-                      matchesComponent(pattern: patternComponents[patIdx], value: pathComponents[pathIdx])
-            {
-                patIdx += 1
-                pathIdx += 1
-            } else if let star = doubleStarPat {
-                doubleStarPath += 1
-                pathIdx = doubleStarPath
-                patIdx = star + 1
-            } else {
-                return false
+        if matchPath {
+            return Self.matchWildcard(
+                components,
+                path.splitOnPathSeparator(omittingEmptySubsequences: false),
+                star: "**"
+            ) {
+                Self.matchComp($0, $1)
             }
         }
-        while patIdx < patternComponents.count, patternComponents[patIdx] == "**" {
-            patIdx += 1
-        }
-        return patIdx == patternComponents.count
+        return path.splitOnPathSeparator(omittingEmptySubsequences: true).contains { Self.matchComp(pattern, $0) }
     }
 
-    static func matchesComponent(pattern: String, value: Substring) -> Bool {
-        let patUTF8 = pattern.utf8
-        let valUTF8 = value.utf8
-        // Fast pure-ASCII byte matcher (zero allocations).
-        if !patUTF8.contains(where: { $0 >= 0x80 }), !valUTF8.contains(where: { $0 >= 0x80 }) {
-            return matchesASCII(pattern: patUTF8, value: valUTF8)
+    private static func matchComp(_ pat: String, _ val: Substring) -> Bool {
+        let pu = pat.utf8, vu = val.utf8
+        if !pu.contains(where: { $0 >= 0x80 }), !vu.contains(where: { $0 >= 0x80 }) {
+            return matchWildcard(pu, vu, star: 0x2A) { $0 == 0x3F || $0 == $1 }
         }
-        // Unicode-aware wildcard `?` (grapheme) with byte-exact literal matching (NFC != NFD).
-        let patChars = Array(pattern)
-        let valChars = Array(value)
-        var patIdx = 0
-        var valIdx = 0
-        var starIdx: Int?
-        var retryValIdx = 0
-
-        while valIdx < valChars.count {
-            if patIdx < patChars.count, patChars[patIdx] == "*" {
-                starIdx = patIdx
-                patIdx += 1
-                retryValIdx = valIdx
-            } else if patIdx < patChars.count,
-                      patChars[patIdx] == "?"
-                      || String(patChars[patIdx]).utf8.elementsEqual(String(valChars[valIdx]).utf8)
-            {
-                patIdx += 1
-                valIdx += 1
-            } else if let star = starIdx {
-                patIdx = star + 1
-                retryValIdx += 1
-                valIdx = retryValIdx
-            } else {
-                return false
-            }
+        return matchWildcard(Array(pat), Array(val), star: "*") {
+            $0 == "?" || String($0).utf8.elementsEqual(String($1).utf8)
         }
-        while patIdx < patChars.count, patChars[patIdx] == "*" {
-            patIdx += 1
-        }
-        return patIdx == patChars.count
     }
 
-    private static func matchesASCII(pattern: String.UTF8View, value: Substring.UTF8View) -> Bool {
-        var patIdx = pattern.startIndex
-        var valIdx = value.startIndex
-        var starPat: String.UTF8View.Index?
-        var starVal = value.startIndex
-
-        while valIdx < value.endIndex {
-            if patIdx < pattern.endIndex, pattern[patIdx] == 0x2A { // '*'
-                starPat = patIdx
-                patIdx = pattern.index(after: patIdx)
-                starVal = valIdx
-            } else if patIdx < pattern.endIndex,
-                      pattern[patIdx] == 0x3F || pattern[patIdx] == value[valIdx] // '?'
-            {
-                patIdx = pattern.index(after: patIdx)
-                valIdx = value.index(after: valIdx)
-            } else if let star = starPat {
-                patIdx = pattern.index(after: star)
-                starVal = value.index(after: starVal)
-                valIdx = starVal
-            } else {
-                return false
-            }
+    private static func matchWildcard<P: Collection, V: Collection>(
+        _ pat: P, _ val: V, star: P.Element, matches: (P.Element, V.Element) -> Bool
+    ) -> Bool where P.Element: Equatable {
+        var pi = pat.startIndex, vi = val.startIndex, sv = val.startIndex
+        var sp: P.Index?
+        while vi < val.endIndex {
+            if pi < pat.endIndex, pat[pi] == star { (sp, pi, sv) = (pi, pat.index(after: pi), vi) }
+            else if pi < pat.endIndex, matches(pat[pi], val[vi]) { (pi, vi) = (
+                pat.index(after: pi),
+                val.index(after: vi)
+            ) } else if let saved = sp { sv = val.index(after: sv); (pi, vi) = (pat.index(after: saved), sv) }
+            else { return false }
         }
-        while patIdx < pattern.endIndex, pattern[patIdx] == 0x2A {
-            patIdx = pattern.index(after: patIdx)
+        while pi < pat.endIndex, pat[pi] == star {
+            pi = pat.index(after: pi)
         }
-        return patIdx == pattern.endIndex
-    }
-}
-
-private extension String {
-    mutating func removeFirstIfPresent(_ character: Character) -> Bool {
-        guard first == character else { return false }
-        removeFirst()
-        return true
-    }
-
-    mutating func removeLastIfPresent(_ character: Character) -> Bool {
-        guard last == character else { return false }
-        removeLast()
-        return true
+        return pi == pat.endIndex
     }
 }
