@@ -278,6 +278,30 @@ final class AppOverhaulRegressionTests: XCTestCase {
         XCTAssertEqual(stateBefore, stateAfter)
     }
 
+    // MARK: - BUG-17: Image asset document authorities pin zero permanent open FDs
+
+    func testWarmSessionsRetainZeroPermanentOpenFileDescriptorsInImageAuthority() throws {
+        let rootAuthority = try WorkspaceFileSystemRootAuthority(rootURL: directory)
+        let beforeFDs = openFileDescriptorCount()
+        var authorities: [PreparedEditorImageAssetDocumentAuthority] = []
+        for index in 0 ..< 16 {
+            let sub = directory.appendingPathComponent("dir-\(index)/nested", isDirectory: true)
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            let file = sub.appendingPathComponent("doc.md")
+            try Data("doc \(index)\n".utf8).write(to: file)
+            let location = try rootAuthority.canonicalizedLocation(forFileURL: file)
+            authorities.append(try prepareEditorImageAssetDocumentAuthority(at: location))
+        }
+        let afterFDs = openFileDescriptorCount()
+        XCTAssertEqual(authorities.count, 16)
+        // Old implementation pinned 3+ FDs per session (48+ FDs); value-based lineage pins 0.
+        XCTAssertLessThanOrEqual(afterFDs - beforeFDs, 2)
+    }
+
+    private func openFileDescriptorCount() -> Int {
+        (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0
+    }
+
     private func makePrimary() -> AppState {
         AppState(shouldRestoreLastOpenedFile: false, userDefaults: defaults)
     }

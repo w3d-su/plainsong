@@ -6,7 +6,7 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
         private var didHandleDebugFixtureRequest = false
         private var debugEditorFindFixture: DebugEditorFindFixture.CreatedFixture?
         private var debugEditorFindCleanupToken: String?
-        private var debugEditorFindCleanupRequestTimer: Timer?
+        private var debugEditorFindCleanupTask: Task<Void, Never>?
         private var debugFixtureURL: URL?
     #endif
 
@@ -156,33 +156,32 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
         }
 
         private func startPollingForDebugEditorFindCleanupRequests() {
-            guard debugEditorFindCleanupRequestTimer == nil,
-                  let debugEditorFindCleanupToken,
-                  !debugEditorFindCleanupToken.isEmpty
+            guard debugEditorFindCleanupTask == nil,
+                  let token = debugEditorFindCleanupToken,
+                  !token.isEmpty
             else {
                 return
             }
-            let timer = Timer(
-                timeInterval: 0.05,
-                target: self,
-                selector: #selector(handleDebugEditorFindCleanupRequestTimer(_:)),
-                userInfo: nil,
-                repeats: true
-            )
-            RunLoop.main.add(timer, forMode: .common)
-            debugEditorFindCleanupRequestTimer = timer
+            debugEditorFindCleanupTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled, let self else { return }
+                    if checkForDebugEditorFindCleanupRequest() {
+                        NSApplication.shared.terminate(nil)
+                        return
+                    }
+                }
+            }
         }
 
         private func stopPollingForDebugEditorFindCleanupRequests() {
-            debugEditorFindCleanupRequestTimer?.invalidate()
-            debugEditorFindCleanupRequestTimer = nil
+            debugEditorFindCleanupTask?.cancel()
+            debugEditorFindCleanupTask = nil
         }
 
         /// The UI runner supplies only the nonce-bound identity for its own app-created
         /// handle. The app still owns cleanup authority and enters normal termination.
-        @objc private func handleDebugEditorFindCleanupRequestTimer(
-            _: Timer
-        ) {
+        private func checkForDebugEditorFindCleanupRequest() -> Bool {
             guard let fixture = debugEditorFindFixture,
                   let cleanupToken = debugEditorFindCleanupToken,
                   let request = debugEditorFindCleanupPasteboard(
@@ -198,9 +197,9 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
                       request: request
                   )
             else {
-                return
+                return false
             }
-            NSApplication.shared.terminate(nil)
+            return true
         }
 
         /// Graceful Quit cleanup is synchronous. A receipt is published only after the

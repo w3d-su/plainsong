@@ -297,7 +297,6 @@ extension AppState {
                         assets: assets,
                         assetFolderRelativePath: assetFolderRelativePath,
                         documentAuthority: documentAuthority,
-                        eventHandler: nil,
                         managesSecurityScope: false
                     )
                 }
@@ -305,7 +304,7 @@ extension AppState {
 
             refreshWorkspaceAfterFileSystemChange()
             let cleanupSecurityScopedURL = placement.createdAssets.first?
-                .directory.rootAuthority.securityScopedURL
+                .published.location.securityScopedURL
                 ?? placement.documentAuthority.location.securityScopedURL
             return EditorImageAssetInsertion(
                 relativePaths: placement.relativePaths,
