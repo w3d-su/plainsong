@@ -516,8 +516,11 @@ replacement local to EditorKit.
   the same binding without replacing the source preserves fence tracking.
   On iOS, if UIKit reports no selection, use the storage edit range for fence
   tracking without recording a keystroke range.
-- **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
-  image from clipboard saves it to `assets/` (configurable, relative to the file) and
+- **Smart paste:** pasting a URL over selected text creates `[selection](url)`. A
+  URL containing parentheses, angle brackets or backslashes quotes the destination in
+  angle brackets and escapes each literal angle bracket and backslash. Ordinary queries
+  and fragments keep their source spelling. A URL with ASCII control characters falls
+  through to ordinary paste. Pasting an image from clipboard saves it to `assets/` (configurable, relative to the file) and
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into

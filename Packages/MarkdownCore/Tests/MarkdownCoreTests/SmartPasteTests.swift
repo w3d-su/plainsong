@@ -52,10 +52,33 @@ final class SmartPasteTests: XCTestCase {
     }
 
     func testLinkReplacementQuotesDestinationsWithMarkdownDelimiters() {
-        let url = "https://example.com/search?q=(swift)#results"
-        let replacement = SmartPaste.linkReplacement(selection: "Selected text", url: url)
-        XCTAssertEqual(replacement, "[Selected text](<https://example.com/search?q=(swift)#results>)")
-        XCTAssertEqual(replacement.flatMap(MarkdownLinkSelection.label(in:)), "Selected text")
+        for (url, destination) in [
+            ("https://example.com/search?q=(swift)#results", "<https://example.com/search?q=(swift)#results>"),
+            ("https://example.com/a)b", "<https://example.com/a)b>"),
+            ("https://example.com/a(b", "<https://example.com/a(b>"),
+            ("file:///Users/me/a).md", "<file:///Users/me/a).md>"),
+            ("https://example.com/a<b>c", "<https://example.com/a\\<b\\>c>"),
+            ("https://example.com/a\\", "<https://example.com/a\\\\>"),
+            ("https://example.com/a\\>b", "<https://example.com/a\\\\\\>b>"),
+            ("https://example.com/a\\\\", "<https://example.com/a\\\\\\\\>"),
+        ] {
+            let replacement = SmartPaste.linkReplacement(selection: "Read 🧪", url: url)
+            XCTAssertEqual(replacement, "[Read 🧪](\(destination))", url)
+            XCTAssertEqual(replacement.flatMap(MarkdownLinkSelection.label(in:)), "Read 🧪", url)
+        }
+    }
+
+    func testQueriesAndFragmentsStayBareAndControlCharactersFallThrough() {
+        for url in ["https://example.com/post?tag=swift#results", "obsidian://open?vault=notes", "tel:+886212345678"] {
+            XCTAssertEqual(SmartPaste.linkReplacement(selection: "Read", url: url), "[Read](\(url))")
+        }
+        XCTAssertNil(SmartPaste.linkReplacement(selection: "Read", url: "https://example.com/a\u{1}b"))
+    }
+
+    func testImageDestinationEscapesEachDelimiterIndependently() {
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a<b>c\\"), "![](<a\\<b\\>c\\\\>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\r\nb.png"), "![](<a%0D%0Ab.png>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\\b).png"), "![](<a\\\\b).png>)")
     }
 
     func testImageInsertionTextUsesPlainRelativePath() {
