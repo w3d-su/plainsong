@@ -140,7 +140,9 @@ final class WindowSharedRootAppTests: SharedRootAppTestCase {
         let secondTree = second.workspaceTree
         let secondSession = second.shownSession
         var publishes = 0
-        let probe = second.objectWillChange.sink { publishes += 1 }
+        // The file tree publishes on its own, not through the window.
+        let probe = second.objectWillChange.merge(with: second.windowState.workspaceTreeStore.objectWillChange)
+            .sink { publishes += 1 }
         defer { probe.cancel() }
 
         for index in 0 ..< 200 {

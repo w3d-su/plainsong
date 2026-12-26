@@ -118,6 +118,8 @@ extension AppState {
             previousSnapshot: previousSnapshot,
             currentSnapshot: snapshot
         )
+        // Last: the tree is the only one of these that publishes, and the Search navigator reads
+        // the others when it does.
         workspaceTree = tree
         scheduleCompletionWorkspaceRefresh(workspaceGeneration: generation)
         // A newer explicit pre-authority query is resumed first and clears any older retained

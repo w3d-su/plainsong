@@ -5,7 +5,8 @@ import AppKit
 import XCTest
 
 /// Images dropped on the mounted editor go through the inserter that `DocumentEditor` last handed it.
-/// Reading the folder again would hand it a new one too, only later, so the watcher is stopped here.
+/// Stop the watcher to isolate the immediate update from the save. A later folder read can
+/// republish the session if image authority changes, as covered by `ImageDropAfterFolderReadHostedTests`.
 @MainActor
 extension EditorFindHostedGateTests {
     /// A save replaces the file, and an inserter works only for the file it was made for. Saving an

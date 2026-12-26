@@ -39,7 +39,10 @@ final class WindowState: ObservableObject {
         }
     }
 
-    @Published var workspaceTree: WorkspaceFileTree?
+    /// The file tree publishes on its own, so storing it at the end of a folder read does not
+    /// re-evaluate the whole window. The Files navigator draws it from this store, and the Search
+    /// navigator listens to it to learn that a read has ended. Other code uses `workspaceTree`.
+    let workspaceTreeStore = WorkspaceTreeStore()
     /// Bumped when a file opened from outside the sidebar (a preview link) must be revealed,
     /// so the sidebar re-expands a collapsed root disclosure.
     @Published var workspaceTreeRevealRequest: UInt64 = 0
@@ -132,6 +135,12 @@ final class WindowState: ObservableObject {
     /// (§3.4 I3).
     var saveBlockingPromptURLs: [URL] {
         [externalChangePrompt?.fileURL, missingFilePrompt?.fileURL].compactMap(\.self)
+    }
+
+    /// This window's file tree. Changing it publishes `workspaceTreeStore`, not this object.
+    var workspaceTree: WorkspaceFileTree? {
+        get { workspaceTreeStore.tree }
+        _modify { yield &workspaceTreeStore.tree }
     }
 
     func noteEditorReplaceAuthorityInputDidChange(fileID: StaticString = #fileID, line: UInt = #line) {

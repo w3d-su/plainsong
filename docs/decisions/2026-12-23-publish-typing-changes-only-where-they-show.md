@@ -64,10 +64,11 @@ latency, whatever it adds. It covers the measured cost only: 3 to 4 ms on the se
 key after a save, in plain typing. **On 2026-12-26 the owner also accepted** the 2 to 3 ms on the
 third key of a Zhuyin phrase typed right after a commit, which this note had first denied.
 
-Some typing still updates the whole window: every edit while the Find bar is open, even with an
-empty query (behind a closed bar, #417 [stopped it](../editor-find-gates.md)); the pause after a
-heading or an MDX component name changed; and, with a folder open, the folder read that follows
-every save. Each needs its own change.
+Every edit while the Find bar is open, even with an empty query, and the pause after a
+heading or MDX component name changes can still update the whole window. Behind a closed
+bar, #417 [stopped those Find updates](../editor-find-gates.md). After a save, the folder
+read now [publishes the file tree separately](2026-12-24-publish-the-file-tree-on-its-own.md).
+A change in image insertion authority also updates the affected editor.
 
 Alternatives: moving `AppState` to the Observation framework, which tracks each property a
 view reads (deferred: every view, container hook and publisher test changes, for the same
