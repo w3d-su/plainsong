@@ -15,6 +15,7 @@ final class IOSRecoveryController: ObservableObject {
     typealias Restore = @MainActor (
         IOSRecoveryRestoreCapture, URL, @escaping @MainActor () -> Bool
     ) async throws -> Void
+    typealias Discard = @MainActor (IOSRecoveryRecord) async throws -> Void
 
     @Published var isPresented = false
     @Published private(set) var records: [IOSRecoveryRecord] = []
@@ -22,6 +23,7 @@ final class IOSRecoveryController: ObservableObject {
     @Published private(set) var detail: IOSRecoveryRecord?
     @Published private(set) var isLoading = false
     @Published private(set) var isRestoring = false
+    @Published private(set) var isDiscarding = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var pickerRequest: IOSRecoveryPickerRequest?
     var onRestored: (() -> Void)?
@@ -32,25 +34,36 @@ final class IOSRecoveryController: ObservableObject {
     private let load: @MainActor (UUID) async throws -> IOSRecoveryRecord
     private let capture: @MainActor (IOSRecoveryRecord) throws -> IOSRecoveryRestoreCapture
     private let restore: Restore
+    private let discardHandler: Discard?
     private var readID = UUID()
     private var activeRestoreID: UUID?
+    private var restoreTask: Task<Void, Never>?
     private(set) var presentationID: UUID?
     private var hasAppeared = false
     private var restoredPresentationID: UUID?
+
+    var canDiscard: Bool {
+        discardHandler != nil
+    }
 
     init(
         list: @escaping @MainActor () async -> IOSRecoveryList,
         load: @escaping @MainActor (UUID) async throws -> IOSRecoveryRecord,
         capture: @escaping @MainActor (IOSRecoveryRecord) throws -> IOSRecoveryRestoreCapture,
-        restore: @escaping Restore
+        restore: @escaping Restore,
+        discard: Discard? = nil
     ) {
         self.list = list
         self.load = load
         self.capture = capture
         self.restore = restore
+        discardHandler = discard
     }
 
     func present() {
+        if presentationID != nil, !isPresented, !hasAppeared {
+            presentationID = nil
+        }
         guard presentationID == nil, !isRestoring else { return }
         onPresent?()
         presentationID = UUID()
@@ -92,18 +105,37 @@ final class IOSRecoveryController: ObservableObject {
         isLoading = true
         let result = await list()
         guard readID == request else { return }
-        records = result.records.sorted {
-            let first = Self.filename($0), second = Self.filename($1)
-            if !first.utf8.elementsEqual(second.utf8) {
-                return first.utf8.lexicographicallyPrecedes(second.utf8)
+        records = result.records
+            .map { (record: $0, name: Self.filename($0)) }
+            .sorted {
+                if !$0.name.utf8.elementsEqual($1.name.utf8) {
+                    return $0.name.utf8.lexicographicallyPrecedes($1.name.utf8)
+                }
+                if $0.record.revisionVersion != $1.record.revisionVersion {
+                    return $0.record.revisionVersion > $1.record.revisionVersion
+                }
+                return $0.record.recordID.uuidString < $1.record.recordID.uuidString
             }
-            if $0.revisionVersion != $1.revisionVersion {
-                return $0.revisionVersion > $1.revisionVersion
-            }
-            return $0.recordID.uuidString < $1.recordID.uuidString
-        }
+            .map(\.record)
         corruptCount = result.corruptNames.count
         isLoading = false
+    }
+
+    func discard(_ record: IOSRecoveryRecord) async {
+        guard let discardHandler, !isRestoring, !isDiscarding else { return }
+        cancelPicker()
+        isDiscarding = true
+        errorMessage = nil
+        defer { isDiscarding = false }
+        do {
+            try await discardHandler(record)
+            if detail?.recordID == record.recordID {
+                detail = nil
+            }
+            await refresh()
+        } catch {
+            errorMessage = "This recovery draft could not be discarded."
+        }
     }
 
     func select(_ recordID: UUID) async {
@@ -163,6 +195,8 @@ final class IOSRecoveryController: ObservableObject {
     func dismiss() {
         readID = UUID()
         isLoading = false
+        restoreTask?.cancel()
+        restoreTask = nil
         cancelPicker()
         restoredPresentationID = nil
         isPresented = false
@@ -180,10 +214,11 @@ final class IOSRecoveryController: ObservableObject {
             return nil
         }
         isRestoring = true
-        return Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
                 isRestoring = false
+                restoreTask = nil
                 if activeRestoreID == request.id {
                     activeRestoreID = nil
                 }
@@ -192,14 +227,20 @@ final class IOSRecoveryController: ObservableObject {
                 try await restore(request.capture, folder) { [weak self] in
                     self?.activeRestoreID == request.id && self?.presentationID == request.presentationID
                 }
-                guard activeRestoreID == request.id, presentationID == request.presentationID else { return }
+                guard !Task.isCancelled, activeRestoreID == request.id, presentationID == request.presentationID else {
+                    return
+                }
                 restoredPresentationID = request.presentationID
                 isPresented = false
             } catch {
-                guard activeRestoreID == request.id, presentationID == request.presentationID else { return }
+                guard !Task.isCancelled, activeRestoreID == request.id, presentationID == request.presentationID else {
+                    return
+                }
                 errorMessage = Self.message(for: error)
             }
         }
+        restoreTask = task
+        return task
     }
 
     private static func filename(_ record: IOSRecoveryRecord) -> String {

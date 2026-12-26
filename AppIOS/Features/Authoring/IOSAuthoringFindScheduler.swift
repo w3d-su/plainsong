@@ -20,10 +20,15 @@ final class IOSAuthoringDetachedFindScheduler: IOSAuthoringFindScheduling {
         let deliver: @MainActor (EditorFindSession) -> Void
     }
 
+    private let debounceNanoseconds: UInt64
     private var generation: UInt64 = 0
     private var pending: Work?
     private var worker: Task<EditorFindSession, Never>?
     private var runner: Task<Void, Never>?
+
+    init(debounceNanoseconds: UInt64 = 0) {
+        self.debounceNanoseconds = debounceNanoseconds
+    }
 
     func schedule(
         operation: @escaping @Sendable () -> EditorFindSession,
@@ -47,6 +52,12 @@ final class IOSAuthoringDetachedFindScheduler: IOSAuthoringFindScheduling {
     private func drain() async {
         while let work = pending {
             pending = nil
+            if debounceNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: debounceNanoseconds)
+                if generation != work.generation {
+                    continue
+                }
+            }
             let scan = Task.detached(priority: .userInitiated, operation: work.operation)
             worker = scan
             let session = await scan.value

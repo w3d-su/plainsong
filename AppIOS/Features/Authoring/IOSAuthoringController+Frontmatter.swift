@@ -21,6 +21,7 @@ extension IOSAuthoringController {
                 guard frontmatter.projectedSnapshot?.bindingID == bindingID else { return }
                 frontmatter.projectedSnapshot = nil
                 frontmatter.acceptedText = ""
+                frontmatter.acceptedDeterminingPrefix = ""
                 frontmatter.acceptedHeadLength = nil
                 frontmatter.acceptedParse = FrontmatterParseResult(block: nil)
                 frontmatter.liveParse = frontmatter.acceptedParse
@@ -69,21 +70,35 @@ extension IOSAuthoringController {
     }
 
     private func projectFrontmatter(_ snapshot: IOSSourceEditorSnapshot) {
-        let changed = frontmatter.projectedSnapshot?.bindingID != snapshot.bindingID ||
-            frontmatter.projectedSnapshot?.revision != snapshot.revision ||
-            !ExactSourceText.matches(frontmatter.acceptedText, snapshot.document.text)
-        frontmatter.projectedSnapshot = snapshot
-        if changed {
-            let text = snapshot.document.text
-            let sharesHead = frontmatter.acceptedHeadLength.map {
-                IOSFrontmatterHead.isShared($0, by: frontmatter.acceptedText, and: text)
-            } ?? false
-            frontmatter.acceptedText = text
-            if !sharesHead {
-                frontmatter.acceptedParse = Frontmatter.parse(text)
-                frontmatter.liveParse = frontmatter.acceptedParse
-                frontmatter.acceptedHeadLength = IOSFrontmatterHead.length(of: text, parse: frontmatter.acceptedParse)
+        let text = snapshot.document.text
+        let prefix = Frontmatter.determiningPrefix(of: text)
+        let sameIdentity = frontmatter.projectedSnapshot?.bindingID == snapshot.bindingID &&
+            frontmatter.projectedSnapshot?.revision == snapshot.revision
+        let samePrefix = frontmatter.projectedSnapshot != nil &&
+            frontmatter.acceptedDeterminingPrefix.utf8.elementsEqual(prefix.utf8)
+
+        if sameIdentity, samePrefix, frontmatter.acceptedText.utf8.count == text.utf8.count {
+            if frontmatter.projectedSnapshot?.selection == snapshot.selection,
+               frontmatter.projectedSnapshot?.selectionGeneration == snapshot.selectionGeneration,
+               !frontmatter.drafts.isEmpty || frontmatter.capture?.revision == snapshot.revision
+            {
+                return
             }
+            frontmatter.projectedSnapshot = snapshot
+            if frontmatter.drafts.isEmpty {
+                frontmatter.capture = snapshot
+                frontmatter.needsRecapture = false
+            }
+            return
+        }
+
+        frontmatter.projectedSnapshot = snapshot
+        frontmatter.acceptedText = text
+        if !samePrefix {
+            frontmatter.acceptedDeterminingPrefix = String(prefix)
+            frontmatter.acceptedParse = Frontmatter.parse(text)
+            frontmatter.liveParse = frontmatter.acceptedParse
+            frontmatter.acceptedHeadLength = IOSFrontmatterHead.length(of: text, parse: frontmatter.acceptedParse)
         }
         if frontmatter.drafts.isEmpty {
             frontmatter.capture = snapshot
@@ -163,8 +178,8 @@ extension IOSAuthoringController {
         }
         frontmatter.capture = snapshot
         frontmatter.needsRecapture = false
-        let parsed = Frontmatter.parse(snapshot.document.text)
-        let current = frontmatter.drafts[key] ?? parsed.block?.fieldValues[key]
+        projectFrontmatter(snapshot)
+        let current = frontmatter.drafts[key] ?? frontmatter.acceptedParse.block?.fieldValues[key]
         let next: Bool = if case let .bool(value) = current {
             !value
         } else {
@@ -176,7 +191,7 @@ extension IOSAuthoringController {
     func insertDefaultFrontmatter(date: String, using editor: any IOSSourceEditorControlling) {
         guard let snapshot = editor.captureSnapshot() else { return }
         projectFrontmatter(snapshot)
-        let parsed = Frontmatter.parse(snapshot.document.text)
+        let parsed = frontmatter.acceptedParse
         guard parsed.block == nil, parsed.error == nil else {
             statusMessage = "Frontmatter already exists in this document."
             return

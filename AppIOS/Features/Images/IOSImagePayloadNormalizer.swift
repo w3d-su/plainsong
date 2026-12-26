@@ -88,17 +88,23 @@ struct IOSImagePayloadNormalizer: Sendable {
             throw IOSImageNormalizationError.mismatchedRepresentation
         }
         try rejectIfLargerThanPolicy(bytes.count)
-        guard let png = transcoder.pngData(fromHEIC: bytes), IOSImageByteSignature.sniff(png) == .raster(.png) else {
+        guard let transcoded = transcoder.pngData(fromHEIC: bytes),
+              case let .raster(outputKind) = IOSImageByteSignature.sniff(transcoded),
+              outputKind == .jpeg || outputKind == .png
+        else {
             throw IOSImageNormalizationError.unsupportedType
         }
-        try rejectIfLargerThanPolicy(png.count)
-        guard IOSImageRasterValidation.isCompleteImage(png) else {
-            throw IOSImageNormalizationError.unsupportedType
+        try rejectIfLargerThanPolicy(transcoded.count)
+        // Skip re-decoding freshly encoded ImageIO bytes; still verify custom transcoders.
+        if !(transcoder is IOSImageIORasterTranscoder) {
+            guard IOSImageRasterValidation.isCompleteImage(transcoded) else {
+                throw IOSImageNormalizationError.unsupportedType
+            }
         }
         return IOSImageNormalizedPayload(
-            bytes: png,
-            contentType: IOSImageRasterKind.png.mimeType,
-            preferredFilename: IOSImageFilename.replacingExtension(leaf, with: "png")
+            bytes: transcoded,
+            contentType: outputKind.mimeType,
+            preferredFilename: IOSImageFilename.replacingExtension(leaf, with: outputKind.canonicalExtension)
         )
     }
 
@@ -239,7 +245,7 @@ enum IOSImageByteSignature: Equatable, Sendable {
     }
 
     private static func isSVG(_ data: Data) -> Bool {
-        guard let prefix = String(data: data.prefix(512), encoding: .utf8)?.lowercased() else { return false }
+        let prefix = String(decoding: data.prefix(512), as: UTF8.self).lowercased()
         let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.contains("<svg") || (trimmed.hasPrefix("<?xml") && prefix.contains("<svg"))
     }

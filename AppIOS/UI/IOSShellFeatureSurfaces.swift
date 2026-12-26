@@ -104,6 +104,8 @@ struct IOSShellFeatureSurfaces {
     /// Directory-grant read used by workspace search. Nil means search cannot
     /// read files; the sheet explains that instead of scanning arbitrary URLs.
     var readWorkspaceDocument: (@MainActor (IOSFileLocation) async throws -> String)?
+    /// Optional single-lease off-main search session used by production folder search.
+    var beginWorkspaceSearchSession: (@MainActor () throws -> IOSWorkspaceSearchSession)?
 
     /// Conflict "Save a Copy" needs a destination picker + lease owned by
     /// composition; nil hides that button (W14).

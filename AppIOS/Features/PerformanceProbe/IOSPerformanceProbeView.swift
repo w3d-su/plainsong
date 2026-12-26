@@ -75,8 +75,10 @@ private struct IOSPerformanceReportShareLink: View {
                 }
             }
         }
-        .onChange(of: report, initial: true) {
-            file = IOSPerformanceReportFile(report: report)
+        .task(id: report) {
+            file = await Task.detached(priority: .utility) {
+                IOSPerformanceReportFile(report: report)
+            }.value
         }
     }
 }

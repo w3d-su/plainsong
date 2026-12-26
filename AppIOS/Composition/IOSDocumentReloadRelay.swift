@@ -23,9 +23,12 @@ final class IOSDocumentReloadRelay {
     private var installation: Installation?
     private var epoch: UInt64 = 0
     private var pending: Pending?
-    // Operation IDs are opaque, so evicting an arbitrary old ID would authorize
-    // replay after a same-document rebind. Keep tombstones for this relay's lifetime.
+    private static let maximumRetiredOperations = 4096
+    // Bounded FIFO tombstones prevent replay after same-document rebinds
+    // without unbounded memory growth over long sessions.
     private var retiredOperations: Set<UUID> = []
+    private var retiredOrder: [UUID] = []
+    private var retiredHead = 0
     private var documentObservation: (any IOSObservation)?
     private var editorObservation: (any IOSObservation)?
     private var isProcessing = false
@@ -68,10 +71,10 @@ final class IOSDocumentReloadRelay {
         epoch &+= 1
         installation = nil
         if let pending {
-            retiredOperations.insert(pending.proposal.operationID)
+            retire(pending.proposal.operationID)
         }
         if let activeOperationID {
-            retiredOperations.insert(activeOperationID)
+            retire(activeOperationID)
         }
         pending = nil
         let oldDocumentObservation = documentObservation
@@ -91,7 +94,7 @@ final class IOSDocumentReloadRelay {
         else { return }
         if let pending, pending.proposal.operationID != proposal.operationID {
             // The store superseded its earlier read; it must not be retried later.
-            retiredOperations.insert(pending.proposal.operationID)
+            retire(pending.proposal.operationID)
         }
         pending = Pending(proposal: proposal, epoch: capturedEpoch)
         drain()
@@ -128,7 +131,7 @@ final class IOSDocumentReloadRelay {
             let snapshot = editor.captureSnapshot()
             guard candidate.epoch == epoch else { continue }
             if let pending, pending.proposal.operationID != candidate.proposal.operationID {
-                retiredOperations.insert(candidate.proposal.operationID)
+                retire(candidate.proposal.operationID)
                 continue
             }
             let outcome = install(candidate.proposal, snapshot: snapshot, installation: installation)
@@ -140,7 +143,7 @@ final class IOSDocumentReloadRelay {
                     pending = candidate
                 }
             } else {
-                retiredOperations.insert(candidate.proposal.operationID)
+                retire(candidate.proposal.operationID)
             }
             // This synchronous pair deliberately has no Task or await between calls.
             documents.acknowledgeExternalReload(operationID: candidate.proposal.operationID, outcome: outcome)
@@ -170,6 +173,19 @@ final class IOSDocumentReloadRelay {
                 return .refused(refusal)
             }
             return editor.installExternalReload(proposal)
+        }
+    }
+
+    private func retire(_ operationID: UUID) {
+        guard retiredOperations.insert(operationID).inserted else { return }
+        retiredOrder.append(operationID)
+        while retiredOperations.count > Self.maximumRetiredOperations, retiredHead < retiredOrder.count {
+            retiredOperations.remove(retiredOrder[retiredHead])
+            retiredHead += 1
+        }
+        if retiredHead > 1024, retiredHead * 2 >= retiredOrder.count {
+            retiredOrder.removeFirst(retiredHead)
+            retiredHead = 0
         }
     }
 

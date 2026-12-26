@@ -37,12 +37,19 @@ final class IOSShellActionRouter: ObservableObject {
         scene.surfaces.authoring?.actions ?? []
     }
 
+    private static let readOnlyActions: Set<IOSAuthoringActionID> = [
+        .find, .nextMatch, .previousMatch, .useSelectionForFind,
+    ]
+
     /// Toolbar/keyboard enablement, driven by the provider's rule over the
     /// latest observed editor snapshot (nil snapshot → provider decides).
-    /// The merged chrome flag vetoes first: a conflicted/unavailable/read-only
-    /// document disables every source mutation regardless of snapshot staleness.
+    /// The merged chrome flag vetoes mutations first: a conflicted/unavailable/read-only
+    /// document disables every source mutation regardless of snapshot staleness, while
+    /// read-only find navigation stays available.
     func isEnabled(_ action: IOSAuthoringActionID) -> Bool {
-        guard scene.chrome.editorCanWrite else { return false }
+        if !Self.readOnlyActions.contains(action) {
+            guard scene.chrome.editorCanWrite else { return false }
+        }
         guard let provider = scene.surfaces.authoring else { return false }
         return provider.isEnabled(action, snapshot: scene.editorSnapshot)
     }
@@ -70,8 +77,10 @@ final class IOSShellActionRouter: ObservableObject {
         guard let snapshot = scene.editorSnapshot, snapshot.isFocused else {
             return .notFocused
         }
-        guard scene.chrome.editorCanWrite else {
-            return .disabled
+        if !Self.readOnlyActions.contains(action) {
+            guard scene.chrome.editorCanWrite else {
+                return .disabled
+            }
         }
         guard provider.isEnabled(action, snapshot: snapshot) else {
             return .disabled

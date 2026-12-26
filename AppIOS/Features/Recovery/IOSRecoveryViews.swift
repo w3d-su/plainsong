@@ -32,6 +32,7 @@ struct IOSRecoveryEntry: View {
 
 private struct IOSRecoveryView: View {
     @ObservedObject var controller: IOSRecoveryController
+    @State private var confirmingDiscard: IOSRecoveryRecord?
 
     var body: some View {
         NavigationStack {
@@ -111,13 +112,38 @@ private struct IOSRecoveryView: View {
                     .accessibilityIdentifier("plainsong.ios.recovery.source")
                 Button("Restore as New File", action: controller.requestRestore)
                     .buttonStyle(.borderedProminent)
-                    .disabled(controller.isRestoring)
+                    .disabled(controller.isRestoring || controller.isDiscarding)
                     .accessibilityIdentifier("plainsong.ios.recovery.restore")
+                if controller.canDiscard {
+                    Button("Discard Draft", role: .destructive) {
+                        confirmingDiscard = record
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(controller.isRestoring || controller.isDiscarding)
+                    .accessibilityIdentifier("plainsong.ios.recovery.discard")
+                }
                 if controller.isRestoring {
                     ProgressView("Restoring…")
+                } else if controller.isDiscarding {
+                    ProgressView("Discarding…")
                 }
             }
             .padding()
+        }
+        .confirmationDialog(
+            "Discard this recovery draft?",
+            isPresented: Binding(
+                get: { confirmingDiscard != nil },
+                set: { if !$0 { confirmingDiscard = nil } }
+            ),
+            presenting: confirmingDiscard
+        ) { target in
+            Button("Discard Draft", role: .destructive) {
+                confirmingDiscard = nil
+                Task { await controller.discard(target) }
+            }
+        } message: { _ in
+            Text("This permanently removes the recovered draft. Your saved files are unchanged.")
         }
     }
 

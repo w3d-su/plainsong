@@ -8,8 +8,9 @@ import WorkspaceKitIOS
 extension IOSDocumentSceneController {
     func publish() {
         let value = snapshot
-        for observer in Array(observers.values) {
-            observer.handler?(value)
+        let list = observers
+        for entry in list {
+            entry.observation.handler?(value)
         }
     }
 
@@ -61,6 +62,9 @@ extension IOSDocumentSceneController {
     }
 
     func workspaceEvent(_ event: IOSWorkspaceEvent) {
+        if case let .invalidated(identity, _) = event, identity == provisionalGrantID {
+            provisionalGrantInvalidated = true
+        }
         guard let grant = currentGrant else { return }
         switch event {
         case let .snapshotChanged(value) where value.workspaceID == grant.workspaceID &&

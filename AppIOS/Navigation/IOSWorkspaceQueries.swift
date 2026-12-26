@@ -21,12 +21,16 @@ extension [IOSWorkspaceEntry] {
 extension IOSFileLocation {
     var parentDirectoryLocation: IOSFileLocation? {
         guard !relativePath.isEmpty else { return nil }
-        var trimmed = relativePath
-        while trimmed.hasSuffix("/") {
-            trimmed.removeLast()
+        var bytes = Array(relativePath.utf8)
+        while bytes.last == UInt8(ascii: "/") {
+            bytes.removeLast()
         }
-        guard !trimmed.isEmpty else { return nil }
-        let parentPath = (trimmed as NSString).deletingLastPathComponent
+        guard !bytes.isEmpty else { return nil }
+        let parentPath = if let slash = bytes.lastIndex(of: UInt8(ascii: "/")) {
+            String(decoding: bytes[..<slash], as: UTF8.self)
+        } else {
+            ""
+        }
         return IOSFileLocation(
             workspaceID: workspaceID,
             accessGeneration: accessGeneration,

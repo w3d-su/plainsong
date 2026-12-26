@@ -130,6 +130,10 @@ final class IOSPerformanceProbe: ObservableObject {
             throw failure
         }
 
+        let digest = await Task.detached(priority: .utility) {
+            SHA256.hash(data: Data(original.utf8)).map { String(format: "%02x", $0) }.joined()
+        }.value
+
         var report = IOSPerformanceReport(
             environment: Self.environment(
                 clock: clock,
@@ -143,7 +147,7 @@ final class IOSPerformanceProbe: ObservableObject {
                 fileKind: target.fileKind,
                 utf8Bytes: original.utf8.count,
                 utf16Length: original.utf16.count,
-                sha256: SHA256.hash(data: Data(original.utf8)).map { String(format: "%02x", $0) }.joined(),
+                sha256: digest,
                 caretUTF16Offset: offset
             ),
             configuration: configuration,
@@ -319,8 +323,8 @@ private final class Session {
         }
     }
 
-    /// Deletes exactly the characters this run typed and reports whether the text is the
-    /// starting text again.
+    /// Deletes exactly the characters this run typed in a single range replacement
+    /// and reports whether the text is the starting text again.
     func restore(offset: Int, original: String) -> Bool {
         guard inserted > 0, textView.markedTextRange == nil else {
             return (textView.text ?? "") == original
@@ -328,12 +332,13 @@ private final class Session {
         let typed = NSRange(location: offset, length: inserted)
         let source = (textView.text ?? "") as NSString
         if NSMaxRange(typed) <= source.length,
-           source.substring(with: typed) == String(repeating: "x", count: inserted)
+           source.substring(with: typed) == String(repeating: "x", count: inserted),
+           let start = textView.position(from: textView.beginningOfDocument, offset: typed.location),
+           let end = textView.position(from: start, offset: typed.length),
+           let range = textView.textRange(from: start, to: end)
         {
-            textView.selectedRange = NSRange(location: NSMaxRange(typed), length: 0)
-            for _ in 0 ..< inserted {
-                textView.deleteBackward()
-            }
+            textView.replace(range, withText: "")
+            textView.selectedRange = NSRange(location: offset, length: 0)
         }
         inserted = 0
         return (textView.text ?? "") == original

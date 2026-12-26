@@ -2,7 +2,9 @@ import Foundation
 import MarkdownCore
 import WorkspaceKitIOS
 
-struct IOSCloudVersionReopenFailure: Error {}
+struct IOSCloudVersionReopenFailure: Error {
+    let cause: any Error
+}
 
 extension IOSDocumentSceneController {
     func reviewVersions(_ identity: IOSDocumentIdentity) async throws -> IOSCloudVersionReview {
@@ -10,6 +12,8 @@ extension IOSDocumentSceneController {
             throw IOSDocumentFailure.documentChanged
         }
         try beginTransition()
+        updateEditorAccess()
+        publish()
         defer { finishTransition() }
         return try await store.reviewCloudVersions(for: identity)
     }
@@ -18,6 +22,8 @@ extension IOSDocumentSceneController {
         guard let handle, handle.identity == review.revision.documentID, let store = documents as? IOSUIDocumentStore
         else { throw IOSDocumentFailure.documentChanged }
         try beginTransition()
+        updateEditorAccess()
+        publish()
         defer { finishTransition() }
         try await store.applyCloudVersion(id, from: review)
         // Reopen from the provider under the existing grant, with a fresh editor
@@ -26,7 +32,7 @@ extension IOSDocumentSceneController {
             try await closeCurrent()
             try await install(handle.location, initialText: nil)
         } catch {
-            throw IOSCloudVersionReopenFailure()
+            throw IOSCloudVersionReopenFailure(cause: error)
         }
     }
 }

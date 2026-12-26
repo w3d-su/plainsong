@@ -16,6 +16,7 @@ struct IOSCloudVersionPicker: View {
     @State private var selected: IOSCloudVersionChoice?
     @State private var confirming = false
     @State private var applying = false
+    @State private var applyTask: Task<Void, Never>?
     @State private var error: String?
     @State private var refresh = UUID()
 
@@ -73,13 +74,19 @@ struct IOSCloudVersionPicker: View {
                 Button("Use Selected Version", role: .destructive) {
                     guard let review, let selected, !applying else { return }
                     applying = true
-                    Task {
-                        defer { applying = false }
+                    applyTask?.cancel()
+                    applyTask = Task {
+                        defer {
+                            applying = false
+                            applyTask = nil
+                        }
                         do {
                             try await apply(selected.id, review)
                             dismiss()
                         } catch {
-                            self.error = IOSOperationFeedback.message(for: error)
+                            if !Task.isCancelled {
+                                self.error = IOSOperationFeedback.message(for: error)
+                            }
                         }
                     }
                 }
@@ -88,6 +95,10 @@ struct IOSCloudVersionPicker: View {
                     "Your current editor text will be kept in Recovered Drafts. The other listed iCloud versions will be marked resolved."
                 )
             }
+        }
+        .onDisappear {
+            applyTask?.cancel()
+            applyTask = nil
         }
         .task(id: refresh) {
             review = nil

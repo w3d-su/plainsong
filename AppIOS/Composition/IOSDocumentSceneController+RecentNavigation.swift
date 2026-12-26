@@ -24,7 +24,11 @@ extension IOSDocumentSceneController {
         recentTransitionSuperseded = true
         let id = UUID()
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 let previous = pendingRecentNavigation
                 pendingRecentNavigation = IOSPendingRecentNavigation(id: id, grant: grant,
                                                                      continuation: continuation)

@@ -36,7 +36,9 @@ final class IOSProductionRuntime: ObservableObject {
     let editor: IOSSourceEditorController
     let preview: PreviewController
     let scene: IOSShellSceneState
-    let authoring = IOSAuthoringController()
+    let authoring = IOSAuthoringController(
+        findScheduler: IOSAuthoringDetachedFindScheduler(debounceNanoseconds: 120_000_000)
+    )
     let images: IOSImageInsertionController
     let recovery: IOSRecoveryController?
     let conflictCopy: IOSConflictCopyCoordinator?
@@ -174,7 +176,7 @@ final class IOSProductionRuntime: ObservableObject {
 
     func stopObserving() {
         stopObservingEditingBegan()
-        exporter.cancel()
+        editor.textView.isUserInteractionEnabled = true
         editorObservation?.cancel()
         editorObservation = nil
         focusTask?.cancel()
@@ -186,8 +188,8 @@ final class IOSProductionRuntime: ObservableObject {
         guard !isShutDown else { return }
         exporter.windowScene = scene
         if disconnectObserver == nil {
-            disconnectObserver = IOSWindowSceneDisconnectObserver { [self] in
-                await shutdownDisconnectedScene()
+            disconnectObserver = IOSWindowSceneDisconnectObserver { [weak self] in
+                await self?.shutdownDisconnectedScene()
             }
         }
         disconnectObserver?.bind(to: scene)
@@ -195,7 +197,8 @@ final class IOSProductionRuntime: ObservableObject {
 
     func shutdownDisconnectedScene() async {
         var delay = 1
-        while await !shutdown() {
+        for _ in 0 ..< 12 {
+            if await shutdown() { return }
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             delay = min(delay * 2, 60)
         }
@@ -203,10 +206,12 @@ final class IOSProductionRuntime: ObservableObject {
 
     func shutdown() async -> Bool {
         exporter.cancel()
+        conflictCopy?.cancelInFlightCopy()
         pendingOpen = nil
         retirePicker()
         recentPresentation.cancel()
         recovery?.dismiss()
+        editor.textView.isUserInteractionEnabled = true
         if isShutDown {
             return true
         }
@@ -548,6 +553,8 @@ extension IOSProductionRuntime {
         authoring.linkDraft = nil
         authoring.stopObservingFrontmatter()
         authoring.findScheduler.cancel()
+        authoring.replaceAllTask?.cancel()
+        authoring.replaceAllTask = nil
         authoring.find = IOSFindModel()
     }
 
@@ -569,13 +576,15 @@ extension IOSProductionRuntime {
         focusTask = nil
         scene.releaseCommandFocus()
         retireAuthoringCapture()
-        // The modal does not always take first responder (an iPad sheet with no
-        // text input). Resigning makes the next tap in the source begin editing,
-        // which claims the route again. It does not isolate a hardware keyboard:
-        // on iPad, keys still reach the source behind the Recents sheet.
-        // A composition is left alone: resigning would commit its marked text.
-        if editor.textView.isFirstResponder, editor.textView.markedTextRange == nil {
-            editor.textView.resignFirstResponder()
+        // Disable interaction while a read-only modal is presented so iPad
+        // hardware-keyboard focus cannot fall back onto the editor behind the sheet.
+        // A composition is left alone: resigning or disabling interaction would
+        // drop first responder and commit marked text.
+        if editor.textView.markedTextRange == nil {
+            if editor.textView.isFirstResponder {
+                editor.textView.resignFirstResponder()
+            }
+            editor.textView.isUserInteractionEnabled = false
         }
     }
 
@@ -583,7 +592,9 @@ extension IOSProductionRuntime {
     /// binding that yielded it, once no other read-only modal is up and the scene is active;
     /// a document switch or restore installs a new binding, which claims focus by itself.
     func restoreCommandFocusAfterReadOnlyPresentation() {
-        guard let focus = readOnlyYieldedFocus, isSceneActive, !isReadOnlyPresentationActive else { return }
+        guard !isReadOnlyPresentationActive else { return }
+        editor.textView.isUserInteractionEnabled = true
+        guard let focus = readOnlyYieldedFocus, isSceneActive else { return }
         readOnlyYieldedFocus = nil
         guard let current = editor.captureSnapshot(),
               current.revision.documentID == focus.identity,

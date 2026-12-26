@@ -39,6 +39,18 @@ struct IOSProductionComposition {
         else { throw IOSWorkspaceFailure.grantChanged }
         let lease = try access.acquireLease(for: grant)
         defer { lease.release() }
+        return try await readSearchDocument(location, grant: grant, lease: lease, access: access)
+    }
+
+    nonisolated static func readSearchDocument(
+        _ location: IOSFileLocation,
+        grant: IOSWorkspaceGrant,
+        lease: any IOSWorkspaceAccessLease,
+        access: IOSWorkspaceAccessService
+    ) async throws -> String {
+        guard location.workspaceID == grant.workspaceID,
+              location.accessGeneration == grant.accessGeneration
+        else { throw IOSWorkspaceFailure.grantChanged }
         let payload: Data
         do {
             payload = try await access.read(
@@ -50,10 +62,32 @@ struct IOSProductionComposition {
         } catch let failure as IOSWorkspaceFailure where failure == .tooLarge {
             throw IOSWorkspaceSearchReadError.tooLarge
         }
-        guard let decoded = IOSDocumentTextCodec.decode(payload) else {
+        let decoded = await Task.detached(priority: .userInitiated) {
+            IOSDocumentTextCodec.decode(payload)
+        }.value
+        guard let decoded else {
             throw IOSWorkspaceSearchReadError.unsupportedEncoding
         }
         return decoded
+    }
+
+    /// Acquires one lease for an entire folder-search pass and reads + decodes off-main.
+    static func beginSearchSession(
+        controller: IOSDocumentSceneController,
+        access: IOSWorkspaceAccessService
+    ) throws -> IOSWorkspaceSearchSession {
+        guard controller.grantIsCurrent, let grant = controller.currentGrant, grant.scope == .directory else {
+            throw IOSWorkspaceFailure.grantChanged
+        }
+        let lease = try access.acquireLease(for: grant)
+        return IOSWorkspaceSearchSession(
+            read: { location in
+                try await readSearchDocument(location, grant: grant, lease: lease, access: access)
+            },
+            finish: {
+                lease.release()
+            }
+        )
     }
 
     /// The real providers share one access service and one UIDocument-backed store.
@@ -85,6 +119,14 @@ struct IOSProductionComposition {
                     capture, in: folder,
                     loadRecord: { try await documents.loadRecovery(recordID: $0) }, isCurrent: isCurrent
                 )
+            },
+            discard: { record in
+                try await documents.discardRecovery(
+                    recordID: record.recordID,
+                    persistedText: record.source,
+                    liveText: record.source,
+                    liveVersion: record.revisionVersion
+                )
             }
         )
         let readWorkspaceDocument: @MainActor (IOSFileLocation) async throws -> String = { [
@@ -112,6 +154,10 @@ struct IOSProductionComposition {
             conflictCopy: IOSConflictCopyCoordinator(controller: controller),
             readWorkspaceDocument: readWorkspaceDocument
         )
+        runtime.scene.surfaces.beginWorkspaceSearchSession = { [weak controller, weak access] in
+            guard let controller, let access else { throw IOSWorkspaceFailure.grantChanged }
+            return try beginSearchSession(controller: controller, access: access)
+        }
         runtime.scene.surfaces.reviewCloudVersions = { [weak controller, weak runtime] id in
             guard let controller else { throw IOSDocumentFailure.unavailable }
             runtime?.beginCloudVersionReview()

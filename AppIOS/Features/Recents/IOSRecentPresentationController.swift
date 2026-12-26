@@ -46,6 +46,9 @@ final class IOSRecentPresentationController: ObservableObject {
     }
 
     func present() {
+        if isActive, !isPresented, !hasAppeared {
+            retireUnpresentedRequest()
+        }
         guard !isActive, let runtime, runtime.canPresentRecentItems,
               let presenter, !presenter.isBusy else { return }
         runtime.prepareForReadOnlyPresentation()

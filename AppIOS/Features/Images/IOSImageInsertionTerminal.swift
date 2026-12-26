@@ -92,6 +92,7 @@ final class IOSImageOperationState {
     var phase: Phase = .captured
     var cancelRequested = false
     var staged: IOSStagedImageAsset?
+    var activeTask: Task<Void, Never>?
     var terminalTask: Task<IOSImageAssetTerminal, Never>?
     var earlyOutcome: IOSImageInsertionOutcome?
 }

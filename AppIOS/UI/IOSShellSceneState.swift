@@ -37,6 +37,7 @@ final class IOSShellSceneState: ObservableObject {
     private(set) var sceneSnapshot: IOSAppSceneSnapshot
     private(set) var sheetContext: IOSShellSheetContext?
     let hostedViews = IOSSceneHostedViews()
+    lazy var actionRouter = IOSShellActionRouter(scene: self)
 
     private var facadeObservation: (any IOSObservation)?
     private var editorObservation: (any IOSObservation)?
@@ -45,6 +46,9 @@ final class IOSShellSceneState: ObservableObject {
     private var lastContentWidth: CGFloat = 0
     private var lastPrefersRegularWidth = false
     private var isObserving = false
+    private var isActivatingWorkspaceSearch = false
+    private var documentScreenMountCount = 0
+    private var backgroundFlushTask: Task<Void, Never>?
 
     init(
         facade: any IOSAppSceneControlling,
@@ -99,7 +103,11 @@ final class IOSShellSceneState: ObservableObject {
         if previousIdentity != identity {
             // A pending sheet proposal is bound to the old document's capture;
             // leaving it up would only produce refusals against the new one.
-            dismissPresentation()
+            // Keep workspace search up while its cross-file reveal is in flight
+            // so a reveal failure is reported in-place rather than silently dropped.
+            if !(isActivatingWorkspaceSearch && presentation == .workspaceSearch) {
+                dismissPresentation()
+            }
             if identity == nil {
                 navigationPath = []
             }
@@ -261,6 +269,18 @@ final class IOSShellSceneState: ObservableObject {
         )
     }
 
+    func documentScreenDidAppear() {
+        documentScreenMountCount += 1
+        claimCommandFocus()
+    }
+
+    func documentScreenDidDisappear() {
+        documentScreenMountCount = max(0, documentScreenMountCount - 1)
+        if documentScreenMountCount == 0 {
+            releaseCommandFocus()
+        }
+    }
+
     // MARK: Sheets
 
     /// The current sheet's context (for hosted content factories).
@@ -395,11 +415,29 @@ final class IOSShellSceneState: ObservableObject {
 
     @discardableResult
     func flushForBackground(assertion: IOSBackgroundFlushAssertion = .init()) -> Task<Void, Never> {
-        assertion.begin()
-        return Task { @MainActor in
-            defer { assertion.end() }
+        if let existing = backgroundFlushTask {
+            return existing
+        }
+        var expired = false
+        var taskBox: Task<Void, Never>?
+        assertion.begin {
+            expired = true
+            taskBox?.cancel()
+        }
+        let task = Task { @MainActor [weak self] in
+            defer {
+                self?.backgroundFlushTask = nil
+                assertion.end()
+            }
+            guard let self else { return }
             _ = await facade.flushForBackground()
         }
+        taskBox = task
+        backgroundFlushTask = task
+        if expired {
+            task.cancel()
+        }
+        return task
     }
 
     @discardableResult
@@ -424,8 +462,18 @@ final class IOSShellSceneState: ObservableObject {
 }
 
 extension IOSShellSceneState {
+    var canSearchWorkspace: Bool {
+        guard chrome.hasWorkspace else { return false }
+        guard let currentGrant = surfaces.currentGrant else { return true }
+        guard let grant = currentGrant(), let tree = workspaceSnapshot,
+              grant.workspaceID == tree.workspaceID,
+              grant.accessGeneration == tree.accessGeneration
+        else { return false }
+        return grant.scope == .directory
+    }
+
     func presentWorkspaceSearch() {
-        guard chrome.hasWorkspace else { return }
+        guard canSearchWorkspace else { return }
         present(.workspaceSearch)
     }
 
@@ -464,6 +512,8 @@ extension IOSShellSceneState {
     }
 
     private func activateWorkspaceSearch(_ hit: IOSWorkspaceSearchHit, location: IOSFileLocation) async {
+        isActivatingWorkspaceSearch = true
+        defer { isActivatingWorkspaceSearch = false }
         let alreadyOpen = sceneSnapshot.document.map { sameWorkspacePath($0.location, location) } ?? false
         if !alreadyOpen {
             do {
@@ -529,7 +579,8 @@ extension IOSShellSceneState {
             scope: scope,
             entries: tree?.entries ?? [],
             openDocument: open,
-            read: surfaces.readWorkspaceDocument ?? { _ in throw IOSWorkspaceFailure.unavailable }
+            read: surfaces.readWorkspaceDocument ?? { _ in throw IOSWorkspaceFailure.unavailable },
+            beginSession: surfaces.beginWorkspaceSearchSession
         )
     }
 
@@ -562,8 +613,9 @@ final class IOSBackgroundFlushAssertion {
         self.release = release
     }
 
-    func begin() {
+    func begin(onExpire: (@MainActor () -> Void)? = nil) {
         id = acquire { [weak self] in
+            onExpire?()
             self?.end()
         }
     }

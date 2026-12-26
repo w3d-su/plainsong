@@ -19,7 +19,7 @@ struct IOSShellRootView: View {
     init(scene: IOSShellSceneState, recovery: IOSRecoveryController? = nil) {
         self.recovery = recovery
         _scene = ObservedObject(wrappedValue: scene)
-        _router = ObservedObject(wrappedValue: IOSShellActionRouter(scene: scene))
+        _router = ObservedObject(wrappedValue: scene.actionRouter)
     }
 
     init(scene: IOSShellSceneState, router: IOSShellActionRouter, recovery: IOSRecoveryController? = nil) {

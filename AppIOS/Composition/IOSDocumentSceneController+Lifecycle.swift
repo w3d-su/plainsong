@@ -37,7 +37,8 @@ extension IOSDocumentSceneController {
         updateEditorAccess()
         let deadline = ContinuousClock.now.advanced(by: transitionWait)
         while transitioning {
-            guard ContinuousClock.now < deadline else {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else {
                 // A provider may still be draining. Keep its writer admission
                 // and observers; scene disconnect must not wait indefinitely.
                 isShuttingDown = false
@@ -45,8 +46,8 @@ extension IOSDocumentSceneController {
                 publish()
                 return false
             }
-            do { try await Task.sleep(nanoseconds: 10_000_000) }
-            catch {
+            let finished = await waitForTransitionSignal(timeout: remaining)
+            if !finished, Task.isCancelled {
                 isShuttingDown = false
                 updateEditorAccess()
                 return false
@@ -59,6 +60,10 @@ extension IOSDocumentSceneController {
             updateEditorAccess()
             return false
         }
+        if let pending = pendingRecentNavigation {
+            pendingRecentNavigation = nil
+            pending.continuation.resume(throwing: CancellationError())
+        }
         releaseCurrentGrant()
         renderTask?.cancel()
         reloadRelay.detach()
@@ -69,6 +74,36 @@ extension IOSDocumentSceneController {
         preview.invalidate()
         isDisposed = true
         return true
+    }
+
+    private func waitForTransitionSignal(timeout: Duration) async -> Bool {
+        guard transitioning else { return true }
+        let waiterID = UUID()
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.resumeTransitionWaiter(waiterID)
+        }
+        defer { timeoutTask.cancel() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if !transitioning || Task.isCancelled {
+                    continuation.resume()
+                    return
+                }
+                transitionWaiters.append((id: waiterID, continuation: continuation))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.resumeTransitionWaiter(waiterID)
+            }
+        }
+        return !transitioning
+    }
+
+    private func resumeTransitionWaiter(_ id: UUID) {
+        guard let index = transitionWaiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = transitionWaiters.remove(at: index)
+        waiter.continuation.resume()
     }
 
     func newDocumentLocation(in parent: IOSFileLocation) throws -> IOSFileLocation {

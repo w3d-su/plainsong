@@ -146,6 +146,9 @@ final class IOSDocumentExportController: ObservableObject {
         runID &+= 1
         isRunning = false
         status = nil
+        file = nil
+        completionNote = nil
+        isPresented = false
     }
 
     func begin(
@@ -176,7 +179,10 @@ final class IOSDocumentExportController: ObservableObject {
     }
 
     func finishPresentation(_ result: Result<URL, Error>) {
-        defer { completionNote = nil }
+        defer {
+            completionNote = nil
+            file = nil
+        }
         switch result {
         case .success:
             if let completionNote, !completionNote.isEmpty {
@@ -200,8 +206,9 @@ final class IOSDocumentExportController: ObservableObject {
         assetReader: (any PreviewAssetReading)?,
         isCurrent: @MainActor () -> Bool
     ) async {
+        var keepRunningForPrint = false
         defer {
-            if self.runID == runID {
+            if self.runID == runID, !keepRunningForPrint {
                 isRunning = false
                 status = nil
             }
@@ -246,28 +253,38 @@ final class IOSDocumentExportController: ObservableObject {
             return
         }
 
-        let html = await preview.exportHTML(matchingRenderID: renderID)
-        if stopped() { return }
-        guard case let .ready(markup, _, _) = html else {
-            if case let .failed(reason, _, _) = html {
-                onFailure?(Self.explain(reason))
-            }
-            return
-        }
-
         let bytes: Data
         var notes: [String] = []
-        if html.omittedImageCount > 0 {
-            let count = html.omittedImageCount
-            notes.append(count == 1
-                ? "1 image was replaced with a placeholder."
-                : "\(count) images were replaced with placeholders.")
-        }
         switch kind {
         case .html:
+            let html = await preview.exportHTML(matchingRenderID: renderID)
+            if stopped() { return }
+            guard case let .ready(markup, _, _) = html else {
+                if case let .failed(reason, _, _) = html {
+                    onFailure?(Self.explain(reason))
+                }
+                return
+            }
+            if html.omittedImageCount > 0 {
+                let count = html.omittedImageCount
+                notes.append(count == 1
+                    ? "1 image was replaced with a placeholder."
+                    : "\(count) images were replaced with placeholders.")
+            }
             bytes = Data(markup.utf8)
         case .pdf, .print:
+            if kind == .print, presentPrintOverride == nil, !UIPrintInteractionController.isPrintingAvailable {
+                onFailure?("Printing is not available on this device.")
+                return
+            }
             status = kind == .print ? "Preparing to print…" : "Creating PDF…"
+            let omittedCount = await Self.countFailedImages(in: preview.webView)
+            if stopped() { return }
+            if omittedCount > 0 {
+                notes.append(omittedCount == 1
+                    ? "1 image could not be loaded."
+                    : "\(omittedCount) images could not be loaded.")
+            }
             let aspect: CGFloat? = kind == .print ? IOSPrintPage.defaultImageableAspect() : nil
             if let aspect { onPrintAspect?(aspect) }
             do {
@@ -309,7 +326,8 @@ final class IOSDocumentExportController: ObservableObject {
             if let presentPrintOverride {
                 presentPrintOverride(bytes, visibleJob, note)
             } else {
-                presentPrint(bytes, jobName: visibleJob, note: note)
+                keepRunningForPrint = true
+                presentPrint(bytes, jobName: visibleJob, note: note, runID: runID)
             }
             return
         }
@@ -318,7 +336,27 @@ final class IOSDocumentExportController: ObservableObject {
         isPresented = true
     }
 
-    private func presentPrint(_ data: Data, jobName: String, note: String) {
+    private static func countFailedImages(in webView: WKWebView) async -> Int {
+        let script = """
+        return Promise.all(
+            Array.from(document.querySelectorAll('#preview-root img')).map((img) => {
+                if (img.complete) return img.naturalWidth > 0 ? 0 : 1;
+                return new Promise((resolve) => {
+                    const done = () => resolve(img.naturalWidth > 0 ? 0 : 1);
+                    img.addEventListener('load', done, { once: true });
+                    img.addEventListener('error', done, { once: true });
+                    setTimeout(done, 1500);
+                });
+            })
+        ).then((counts) => counts.reduce((sum, n) => sum + n, 0));
+        """
+        guard let result = try? await webView.callAsyncJavaScript(script, contentWorld: .page) as? NSNumber else {
+            return 0
+        }
+        return result.intValue
+    }
+
+    private func presentPrint(_ data: Data, jobName: String, note: String, runID: UInt64) {
         let controller = UIPrintInteractionController.shared
         let info = UIPrintInfo.printInfo()
         info.outputType = .general
@@ -326,12 +364,17 @@ final class IOSDocumentExportController: ObservableObject {
         controller.printInfo = info
         controller.printingItem = data
         controller.present(animated: true) { [weak self] _, completed, error in
+            guard let self else { return }
+            if self.runID == runID {
+                isRunning = false
+                status = nil
+            }
             if let error {
-                self?.onFailure?(error.localizedDescription)
+                onFailure?(error.localizedDescription)
                 return
             }
             guard completed, !note.isEmpty else { return }
-            self?.onNote?(note)
+            onNote?(note)
         }
     }
 

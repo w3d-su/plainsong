@@ -212,9 +212,8 @@ final class IOSFormattingActionTests: XCTestCase {
         }
         XCTAssertEqual(commandE.map(\.id), [.useSelectionForFind])
         let inlineCode = try XCTUnwrap(IOSAuthoringCatalog.actions.first { $0.id == .inlineCode })
-        let code = try XCTUnwrap(IOSAuthoringCatalog.actions.first { $0.id == .code })
         XCTAssertNil(inlineCode.keyboardInput)
-        XCTAssertNil(code.keyboardInput)
+        XCTAssertNil(IOSAuthoringCatalog.actions.first { $0.id == .code })
     }
 
     @MainActor
@@ -242,8 +241,8 @@ final class IOSFormattingActionTests: XCTestCase {
                 false
             }
         }
-        XCTAssertEqual(codeGroup.map(\.id), [.code, .inlineCode, .codeFence])
-        XCTAssertEqual(IOSAuthoringCatalog.actions.count, 25)
+        XCTAssertEqual(codeGroup.map(\.id), [.inlineCode, .codeFence])
+        XCTAssertEqual(IOSAuthoringCatalog.actions.count, 24)
     }
 
     @MainActor

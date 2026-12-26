@@ -13,6 +13,8 @@ struct IOSLinkDraft: Identifiable {
 
 struct IOSFrontmatterModel {
     var acceptedText = ""
+    /// Leading slice that alone determines the frontmatter parse.
+    var acceptedDeterminingPrefix = ""
     /// `IOSFrontmatterHead.length` of `acceptedText`.
     var acceptedHeadLength: Int?
     var projectedSnapshot: IOSSourceEditorSnapshot?
@@ -67,6 +69,7 @@ struct IOSFindModel {
     var context: IOSAuthoringFindContext?
     var queryGeneration: UInt64 = 0
     var pendingSteps = 0
+    var hasRevealedCurrentMatch = false
     var editorSelection = NSRange(location: 0, length: 0)
     var hasEditorSelection = false
 }

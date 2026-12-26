@@ -42,7 +42,7 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
     var grantIsCurrent = false
     var workspaceSnapshot: IOSWorkspaceSnapshot?
     var unavailableReason: String?
-    var observers: [UUID: IOSSceneObservation] = [:]
+    var observers: [(id: UUID, observation: IOSSceneObservation)] = []
     var documentObservation: (any IOSObservation)?
     var workspaceObservation: (any IOSObservation)?
     var editorObservation: (any IOSObservation)?
@@ -50,6 +50,12 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
     var renderTask: Task<Void, Never>?
     var pendingRenderRevision: IOSDocumentRevision?
     var renderedRevision: IOSDocumentRevision?
+    var lastEditorRevision: IOSDocumentRevision?
+    var lastEditorDirty: Bool?
+    var isOpeningDocument = false
+    var provisionalGrantID: IOSWorkspaceIdentity?
+    var provisionalGrantInvalidated = false
+    var transitionWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
     lazy var reloadRelay = IOSDocumentReloadRelay(documents: documents, editor: editor)
     /// `md` or `mdx`. Anything else stays Markdown so a bad setting cannot invent a type.
     var preferredNewDocumentExtension = "md"
@@ -95,17 +101,25 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
             guard let self, case let .snapshotChanged(snapshot) = event,
                   snapshot.revision.documentID == handle?.identity,
                   snapshot.bindingID == bindingID else { return }
-            publish()
-            requestRender()
+            let changedDocument = snapshot.revision != lastEditorRevision
+                || snapshot.document.isDirty != lastEditorDirty
+            if changedDocument {
+                lastEditorRevision = snapshot.revision
+                lastEditorDirty = snapshot.document.isDirty
+                publish()
+                requestRender()
+            }
         }
         previewObservation = preview.observe { [weak self] in self?.previewEvent($0) }
     }
 
     var snapshot: IOSAppSceneSnapshot {
         let stored = handle.flatMap { documents.snapshot(for: $0.identity) }
+        let state = handle.flatMap { documents.state(for: $0.identity) }
+            ?? (isOpeningDocument ? currentGrant.map { .opening(accessGeneration: $0.accessGeneration) } : nil)
         return IOSAppSceneSnapshot(
             document: stored,
-            documentState: handle.flatMap { documents.state(for: $0.identity) },
+            documentState: state,
             workspace: workspaceSnapshot,
             unavailableReason: unavailableReason
         )
@@ -118,39 +132,75 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
         try beginTransition()
         defer { finishTransition() }
         try await closeCurrent()
-        if let old = currentGrant {
-            _ = workspace.invalidate(old.workspaceID)
-        }
-        currentGrant = nil
-        grantIsCurrent = false
-        workspaceSnapshot = nil
-        publish()
+        let oldGrant = currentGrant
         let grant = try await workspace.open(selectedURL: url, scope: scope)
-        currentGrant = grant
-        grantIsCurrent = true
+        provisionalGrantID = grant.workspaceID
+        provisionalGrantInvalidated = false
+        defer {
+            provisionalGrantID = nil
+            provisionalGrantInvalidated = false
+        }
+        let fresh: IOSWorkspaceSnapshot
         do {
-            let fresh = try await workspace.refresh(grant)
-            guard grantIsCurrent, currentGrant?.workspaceID == grant.workspaceID,
-                  currentGrant?.accessGeneration == grant.accessGeneration
+            fresh = try await workspace.refresh(grant)
+            guard !provisionalGrantInvalidated,
+                  fresh.workspaceID == grant.workspaceID,
+                  fresh.accessGeneration == grant.accessGeneration
             else {
                 throw IOSWorkspaceFailure.grantChanged
             }
-            workspaceSnapshot = fresh
-            // The new grant has passed refresh; retire errors from the old scope.
-            // Clear before install can suspend and receive a new revocation.
-            clearUnavailableReasonForCurrentGrant()
-            if scope == .singleFile {
-                let location = try pickedDocumentLocation(for: url)
-                try await install(location, initialText: nil)
-            }
         } catch {
-            if handle == nil, !retainsPendingSelection(after: error, grant: grant) {
-                _ = workspace.invalidate(grant.workspaceID)
-                currentGrant = nil
-                grantIsCurrent = false
-                workspaceSnapshot = nil
-            }
+            _ = workspace.invalidate(grant.workspaceID)
             throw error
+        }
+        let pickedLocation: IOSFileLocation?
+        if scope == .singleFile {
+            do {
+                pickedLocation = try pickedDocumentLocation(for: url, in: fresh)
+            } catch {
+                if retainsPendingSelection(after: error, grant: grant, invalidated: provisionalGrantInvalidated) {
+                    if let old = oldGrant, old.workspaceID != grant.workspaceID {
+                        _ = workspace.invalidate(old.workspaceID)
+                    }
+                    currentGrant = grant
+                    grantIsCurrent = true
+                    workspaceSnapshot = fresh
+                    clearUnavailableReasonForCurrentGrant()
+                    publish()
+                } else {
+                    _ = workspace.invalidate(grant.workspaceID)
+                }
+                throw error
+            }
+        } else {
+            pickedLocation = nil
+        }
+        if let old = oldGrant, old.workspaceID != grant.workspaceID {
+            _ = workspace.invalidate(old.workspaceID)
+        }
+        guard !provisionalGrantInvalidated else {
+            _ = workspace.invalidate(grant.workspaceID)
+            throw IOSWorkspaceFailure.grantChanged
+        }
+        currentGrant = grant
+        grantIsCurrent = true
+        workspaceSnapshot = fresh
+        // The new grant has passed refresh; retire errors from the old scope.
+        // Clear before install can suspend and receive a new revocation.
+        clearUnavailableReasonForCurrentGrant()
+        publish()
+        if let location = pickedLocation {
+            do {
+                try await install(location, initialText: nil)
+            } catch {
+                if handle == nil, !retainsPendingSelection(after: error, grant: grant) {
+                    _ = workspace.invalidate(grant.workspaceID)
+                    currentGrant = nil
+                    grantIsCurrent = false
+                    workspaceSnapshot = nil
+                }
+                throw error
+            }
         }
     }
 
@@ -174,8 +224,13 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
         defer { finishTransition() }
         try await closeCurrent()
         try await install(location, initialText: "")
-        if let grant = currentGrant {
-            workspaceSnapshot = try await workspace.refresh(grant)
+        if grantIsCurrent, let grant = currentGrant,
+           let fresh = try? await workspace.refresh(grant),
+           grantIsCurrent,
+           currentGrant?.workspaceID == grant.workspaceID,
+           currentGrant?.accessGeneration == grant.accessGeneration
+        {
+            workspaceSnapshot = fresh
         }
     }
 
@@ -228,8 +283,10 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
 
     func observe(_ handler: @escaping @MainActor (IOSAppSceneSnapshot) -> Void) -> any IOSObservation {
         let token = UUID()
-        let observation = IOSSceneObservation(handler: handler) { [weak self] in self?.observers[token] = nil }
-        observers[token] = observation
+        let observation = IOSSceneObservation(handler: handler) { [weak self] in
+            self?.observers.removeAll { $0.id == token }
+        }
+        observers.append((id: token, observation: observation))
         handler(snapshot)
         return observation
     }
@@ -245,6 +302,11 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
 
     func finishTransition() {
         transitioning = false
+        let waiters = transitionWaiters
+        transitionWaiters.removeAll()
+        for waiter in waiters {
+            waiter.continuation.resume()
+        }
         updateEditorAccess()
         publish()
     }
@@ -292,6 +354,9 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
             }
         }
         let lease = try workspace.acquireLease(for: grant)
+        isOpeningDocument = true
+        publish()
+        defer { isOpeningDocument = false }
         let opened: IOSDocumentHandle
         do {
             if let initialText {
@@ -307,7 +372,8 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
         // the store-issued identity. The store is the sole session constructor.
         admission.end(reservation)
         guard case let .success(ticket) = admission.begin(documentID: opened.identity) else {
-            preconditionFailure("Writer admission changed inside synchronous installation")
+            _ = try? await documents.close(opened.identity)
+            throw IOSDocumentFailure.unavailable
         }
         ownedTicket = ticket
         adopted = true
@@ -315,6 +381,8 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
         let binding = UUID()
         bindingID = binding
         let state = documents.state(for: opened.identity)
+        lastEditorRevision = IOSDocumentRevision(documentID: opened.identity, version: opened.session.version)
+        lastEditorDirty = opened.session.isDirty
         editor.attach(IOSSourceEditorDocumentBinding(
             bindingID: binding, identity: opened.identity, session: opened.session,
             accessGeneration: state?.accessGeneration ?? location.accessGeneration,
@@ -378,6 +446,8 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
         handle = nil
         bindingID = nil
         renderedRevision = nil
+        lastEditorRevision = nil
+        lastEditorDirty = nil
     }
 
     func documentLocation(for url: URL) -> IOSFileLocation? {
@@ -388,15 +458,32 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
     func documentEntry(for url: URL) -> IOSWorkspaceEntry? {
         guard grantIsCurrent, let grant = currentGrant, let tree = workspaceSnapshot,
               tree.workspaceID == grant.workspaceID, tree.accessGeneration == grant.accessGeneration else { return nil }
-        return Self.flatten(tree.entries).first {
+        return Self.documentEntry(for: url, in: tree)
+    }
+
+    static func documentEntry(for url: URL, in tree: IOSWorkspaceSnapshot) -> IOSWorkspaceEntry? {
+        guard url.isFileURL else { return nil }
+        let targetPath = url.path(percentEncoded: false)
+        return flatten(tree.entries).first {
             guard case .document = $0.kind else { return false }
-            return $0.location.fileURL.isFileURL && url.isFileURL &&
-                $0.location.fileURL.path(percentEncoded: false).utf8.elementsEqual(url.path(percentEncoded: false).utf8)
+            return $0.location.fileURL.isFileURL &&
+                $0.location.fileURL.path(percentEncoded: false).utf8.elementsEqual(targetPath.utf8)
         }
     }
 
     static func flatten(_ entries: [IOSWorkspaceEntry]) -> [IOSWorkspaceEntry] {
-        entries.flatMap { [$0] + flatten($0.children) }
+        var result: [IOSWorkspaceEntry] = []
+        result.reserveCapacity(entries.count)
+        func walk(_ list: [IOSWorkspaceEntry]) {
+            for entry in list {
+                result.append(entry)
+                if !entry.children.isEmpty {
+                    walk(entry.children)
+                }
+            }
+        }
+        walk(entries)
+        return result
     }
 
     static func sameLocation(_ lhs: IOSFileLocation, _ rhs: IOSFileLocation) -> Bool {
@@ -406,8 +493,9 @@ final class IOSDocumentSceneController: IOSAppSceneControlling {
 }
 
 extension IOSDocumentSceneController {
-    func pickedDocumentLocation(for url: URL) throws -> IOSFileLocation {
-        guard let entry = documentEntry(for: url) else { throw IOSDocumentFailure.access(.unsupportedType) }
+    func pickedDocumentLocation(for url: URL, in tree: IOSWorkspaceSnapshot? = nil) throws -> IOSFileLocation {
+        let entry = tree.map { Self.documentEntry(for: url, in: $0) } ?? documentEntry(for: url)
+        guard let entry else { throw IOSDocumentFailure.access(.unsupportedType) }
         switch entry.availability {
         case .available: return entry.location
         case .downloading: throw IOSDocumentFailure.access(.downloading)
@@ -417,7 +505,11 @@ extension IOSDocumentSceneController {
         }
     }
 
-    func retainsPendingSelection(after error: Error, grant: IOSWorkspaceGrant) -> Bool {
+    func retainsPendingSelection(
+        after error: Error,
+        grant: IOSWorkspaceGrant,
+        invalidated: Bool = false
+    ) -> Bool {
         let failure: IOSWorkspaceFailure? = if let documentFailure = error as? IOSDocumentFailure,
                                                case let .access(reason) = documentFailure
         {
@@ -425,10 +517,13 @@ extension IOSDocumentSceneController {
         } else {
             error as? IOSWorkspaceFailure
         }
-        // A cloud download is not a type or permission failure. Retain only the
-        // still-current explicit selection so Files can refresh and retry it.
-        return (failure == .downloading || failure == .offline) && grant.scope == .singleFile && grantIsCurrent &&
-            currentGrant?.workspaceID == grant.workspaceID && currentGrant?.accessGeneration == grant.accessGeneration
+        guard failure == .downloading || failure == .offline, grant.scope == .singleFile, !invalidated else {
+            return false
+        }
+        if currentGrant?.workspaceID == grant.workspaceID {
+            return grantIsCurrent && currentGrant?.accessGeneration == grant.accessGeneration
+        }
+        return true
     }
 }
 

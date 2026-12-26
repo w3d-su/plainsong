@@ -4,28 +4,33 @@ import ImageIO
 import UniformTypeIdentifiers
 
 protocol IOSImageRasterTranscoding: Sendable {
-    /// Decode a HEIC/HEIF payload and return newly encoded PNG bytes.
+    /// Decode a HEIC/HEIF payload and return newly encoded JPEG or PNG bytes.
     func pngData(fromHEIC data: Data) -> Data?
 }
 
-/// ImageIO writes a PNG container. Renaming a HEIC file is not conversion.
+/// ImageIO writes an upright JPEG container (0.88 quality) so camera photos stay
+/// well under the 10 MiB asset cap instead of bloating to 20+ MiB PNGs.
 struct IOSImageIORasterTranscoder: IOSImageRasterTranscoding {
+    static let jpegQuality: CGFloat = 0.88
+
     func pngData(fromHEIC data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        guard IOSImageRasterValidation.hasSafeDimensions(source) else { return nil }
         guard let image = uprightImage(from: source) else { return nil }
         let encoded = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             encoded,
-            UTType.png.identifier as CFString,
+            UTType.jpeg.identifier as CFString,
             1,
             nil
         ) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
+        let options = [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
+        CGImageDestinationAddImage(destination, image, options)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return encoded as Data
     }
 
-    /// A camera HEIC stores the sensor's pixels plus an EXIF orientation, and the PNG
+    /// A camera HEIC stores the sensor's pixels plus an EXIF orientation, and the JPEG
     /// written here carries no orientation, so the rotation is applied to the pixels.
     private func uprightImage(from source: CGImageSource) -> CGImage? {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]

@@ -1,7 +1,7 @@
 import Foundation
 import WorkspaceCore
 
-/// Bounded text of files read by earlier searches, keyed by grant generation and path.
+/// Bounded LRU text cache of files read by earlier searches, keyed by grant generation and path.
 /// Only successful reads and size or encoding refusals are kept; anything else retries.
 struct IOSWorkspaceSearchReadCache {
     static let maximumBytes = 32 * 1024 * 1024
@@ -15,7 +15,16 @@ struct IOSWorkspaceSearchReadCache {
         let path: [UInt8]
     }
 
-    private var entries: [Key: IOSWorkspaceSearchController.Load] = [:]
+    private struct Node {
+        var load: IOSWorkspaceSearchController.Load
+        var size: Int
+        var prev: Key?
+        var next: Key?
+    }
+
+    private var entries: [Key: Node] = [:]
+    private var head: Key?
+    private var tail: Key?
     private var bytes = 0
     /// Bumped when any entry is dropped, so a read already in flight cannot cache
     /// the text it fetched before that drop.
@@ -31,12 +40,17 @@ struct IOSWorkspaceSearchReadCache {
 
     mutating func removeAll() {
         entries.removeAll()
+        head = nil
+        tail = nil
         bytes = 0
         revision &+= 1
     }
 
-    func load(_ location: IOSFileLocation) -> IOSWorkspaceSearchController.Load? {
-        entries[Self.key(location.workspaceID, location.accessGeneration, location.relativePath)]
+    mutating func load(_ location: IOSFileLocation) -> IOSWorkspaceSearchController.Load? {
+        let key = Self.key(location.workspaceID, location.accessGeneration, location.relativePath)
+        guard let node = entries[key] else { return nil }
+        moveToHead(key)
+        return node.load
     }
 
     mutating func store(_ load: IOSWorkspaceSearchController.Load, for location: IOSFileLocation) {
@@ -45,12 +59,22 @@ struct IOSWorkspaceSearchReadCache {
         } else {
             0
         }
-        guard bytes + size <= Self.maximumBytes else { return }
+        guard size <= Self.maximumBytes else { return }
         let key = Self.key(location.workspaceID, location.accessGeneration, location.relativePath)
-        if let previous = entries[key], case let .text(text) = previous {
-            bytes -= text.utf8.count
+        if entries[key] != nil {
+            unlinkAndDelete(key)
         }
-        entries[key] = load
+        while bytes + size > Self.maximumBytes, let evicted = tail {
+            unlinkAndDelete(evicted)
+        }
+        let oldHead = head
+        entries[key] = Node(load: load, size: size, prev: nil, next: oldHead)
+        if let oldHead {
+            entries[oldHead]?.prev = key
+        } else {
+            tail = key
+        }
+        head = key
         bytes += size
     }
 
@@ -59,28 +83,54 @@ struct IOSWorkspaceSearchReadCache {
     mutating func remove(_ open: IOSWorkspaceSearchOpenDocument) {
         let workspace = open.workspaceID.rawValue
         let path = Array(open.relativePath.utf8)
-        var removed = false
-        for key in entries.keys where key.workspace == workspace && key.path == path {
-            if case let .text(text) = entries.removeValue(forKey: key) {
-                bytes -= text.utf8.count
-            }
-            removed = true
+        let matching = entries.keys.filter { $0.workspace == workspace && $0.path == path }
+        guard !matching.isEmpty else { return }
+        for key in matching {
+            unlinkAndDelete(key)
         }
-        if removed {
-            revision &+= 1
-        }
+        revision &+= 1
     }
 
     mutating func remove(_ location: IOSFileLocation) {
         let key = Self.key(location.workspaceID, location.accessGeneration, location.relativePath)
-        guard let previous = entries.removeValue(forKey: key) else {
-            revision &+= 1
-            return
-        }
-        if case let .text(text) = previous {
-            bytes -= text.utf8.count
+        if entries[key] != nil {
+            unlinkAndDelete(key)
         }
         revision &+= 1
+    }
+
+    private mutating func moveToHead(_ key: Key) {
+        guard head != key, let node = entries[key] else { return }
+        if let prev = node.prev {
+            entries[prev]?.next = node.next
+        }
+        if let next = node.next {
+            entries[next]?.prev = node.prev
+        } else {
+            tail = node.prev
+        }
+        let oldHead = head
+        entries[key]?.prev = nil
+        entries[key]?.next = oldHead
+        if let oldHead {
+            entries[oldHead]?.prev = key
+        }
+        head = key
+    }
+
+    private mutating func unlinkAndDelete(_ key: Key) {
+        guard let node = entries.removeValue(forKey: key) else { return }
+        bytes -= node.size
+        if let prev = node.prev {
+            entries[prev]?.next = node.next
+        } else {
+            head = node.next
+        }
+        if let next = node.next {
+            entries[next]?.prev = node.prev
+        } else {
+            tail = node.prev
+        }
     }
 
     private static func key(_ workspace: IOSWorkspaceIdentity, _ generation: UInt64, _ path: String) -> Key {

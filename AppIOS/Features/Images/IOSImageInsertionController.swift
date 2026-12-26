@@ -41,7 +41,9 @@ final class IOSImageInsertionController: IOSImageInsertionControlling {
     }
 
     func cancel(operationID: UUID) {
-        operations[operationID]?.cancelRequested = true
+        guard let state = operations[operationID] else { return }
+        state.cancelRequested = true
+        state.activeTask?.cancel()
     }
 
     /// Load failed or the picker closed before persistence. No leaf exists to roll back.
@@ -49,6 +51,7 @@ final class IOSImageInsertionController: IOSImageInsertionControlling {
         guard let state = operations[operationID], state.phase == .captured, state.staged == nil else { return }
         state.cancelRequested = true
         state.phase = .finished
+        operations.removeValue(forKey: operationID)
     }
 
     func insert(
@@ -60,6 +63,11 @@ final class IOSImageInsertionController: IOSImageInsertionControlling {
     ) async -> IOSImageInsertionOutcome {
         guard let state = operations[context.operationID], state.phase == .captured else {
             return .cancelled
+        }
+        defer {
+            if state.phase == .finished {
+                operations.removeValue(forKey: context.operationID)
+            }
         }
         state.phase = .importing
         if cancellationRequested(state) {
@@ -122,7 +130,19 @@ final class IOSImageInsertionController: IOSImageInsertionControlling {
         )
         let staged: IOSStagedImageAsset
         do {
-            staged = try await writer.stage(request, grant: context.grant)
+            let stageTask = Task { [writer] in
+                try await writer.stage(request, grant: context.grant)
+            }
+            state.activeTask = Task { _ = try? await stageTask.value }
+            defer { state.activeTask = nil }
+            if state.cancelRequested {
+                stageTask.cancel()
+            }
+            staged = try await withTaskCancellationHandler {
+                try await stageTask.value
+            } onCancel: {
+                stageTask.cancel()
+            }
         } catch let failure as IOSAssetStageFailure {
             state.phase = .finished
             return stageOutcome(failure)

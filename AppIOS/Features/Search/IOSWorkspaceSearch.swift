@@ -25,11 +25,19 @@ struct IOSWorkspaceSearchOpenDocument: Equatable {
     let text: String
 }
 
+/// Holds one workspace lease for the lifetime of a search pass and performs
+/// file reads + UTF-8 decoding off the main actor.
+struct IOSWorkspaceSearchSession: Sendable {
+    let read: @Sendable (IOSFileLocation) async throws -> String
+    let finish: @MainActor () -> Void
+}
+
 struct IOSWorkspaceSearchEnvironment {
     var scope: IOSWorkspaceScope?
     var entries: [IOSWorkspaceEntry]
     var openDocument: IOSWorkspaceSearchOpenDocument?
     var read: @MainActor (IOSFileLocation) async throws -> String
+    var beginSession: (@MainActor () throws -> IOSWorkspaceSearchSession)?
 }
 
 struct IOSWorkspaceSearchHit: Identifiable, Equatable {
@@ -221,6 +229,7 @@ final class IOSWorkspaceSearchController: ObservableObject {
         }
         if let wholeWord, wholeWord != self.wholeWord { self.wholeWord = wholeWord }
         task?.cancel()
+        task = nil
         generation &+= 1
         let token = generation
         let textQuery = TextSearchQuery(
@@ -281,6 +290,7 @@ final class IOSWorkspaceSearchController: ObservableObject {
 
     func cancel() {
         task?.cancel()
+        task = nil
         generation &+= 1
         readCache.removeAll()
         if isSearching { isSearching = false }
@@ -319,6 +329,9 @@ final class IOSWorkspaceSearchController: ObservableObject {
         var probesAfterCap = 0
     }
 
+    private static let concurrentBatchSize = 6
+    private static let publishInterval: Duration = .milliseconds(50)
+
     private func run(
         token: UInt64,
         query: TextSearchQuery,
@@ -334,17 +347,65 @@ final class IOSWorkspaceSearchController: ObservableObject {
         if let open = environment.openDocument {
             readCache.remove(open)
         }
-        for entry in ready {
+        var session: IOSWorkspaceSearchSession?
+        if let beginSession = environment.beginSession {
+            do {
+                session = try beginSession()
+            } catch {
+                if let failure = error as? IOSWorkspaceFailure,
+                   failure == .grantChanged || failure == .outsideGrant
+                {
+                    pass.folderChanged = true
+                }
+                publish(
+                    token: token,
+                    sections: pass.produced,
+                    progress: progress(pass, searching: false, stoppedAfterFileLimit: stoppedAfterFileLimit)
+                )
+                return
+            }
+        }
+        defer { session?.finish() }
+
+        var nextPublish = ContinuousClock.now.advanced(by: Self.publishInterval)
+        var index = 0
+        while index < ready.count {
             if Task.isCancelled || generation != token { return }
-            let keepGoing = await visit(
-                entry,
-                token: token,
-                query: query,
-                environment: environment,
-                stoppedAfterFileLimit: stoppedAfterFileLimit,
-                pass: &pass
-            )
-            if !keepGoing { break }
+            let remainingMatches = maximumMatchesPerQuery - pass.matchCount
+            if let session, remainingMatches > Self.concurrentBatchSize {
+                let batchEnd = min(ready.count, index + Self.concurrentBatchSize)
+                let slice = Array(ready[index ..< batchEnd])
+                let keepGoing = await visitConcurrentBatch(
+                    slice,
+                    session: session,
+                    token: token,
+                    query: query,
+                    environment: environment,
+                    pass: &pass
+                )
+                index = batchEnd
+                if !keepGoing { break }
+            } else {
+                let keepGoing = await visit(
+                    ready[index],
+                    session: session,
+                    token: token,
+                    query: query,
+                    environment: environment,
+                    pass: &pass
+                )
+                index += 1
+                if !keepGoing { break }
+            }
+            let now = ContinuousClock.now
+            if now >= nextPublish {
+                publish(
+                    token: token,
+                    sections: pass.produced,
+                    progress: progress(pass, searching: true, stoppedAfterFileLimit: stoppedAfterFileLimit)
+                )
+                nextPublish = now.advanced(by: Self.publishInterval)
+            }
         }
         publish(
             token: token,
@@ -395,7 +456,7 @@ final class IOSWorkspaceSearchController: ObservableObject {
         statusText = IOSWorkspaceSearchStatus.describe(progress)
     }
 
-    enum Load {
+    enum Load: Sendable {
         case text(String)
         case tooLarge
         case unsupportedEncoding
@@ -405,8 +466,38 @@ final class IOSWorkspaceSearchController: ObservableObject {
         case cancelled
     }
 
+    private nonisolated static func classifyReadError(_ error: Error) -> Load {
+        if error is CancellationError { return .cancelled }
+        if let readError = error as? IOSWorkspaceSearchReadError {
+            switch readError {
+            case .tooLarge: return .tooLarge
+            case .unsupportedEncoding: return .unsupportedEncoding
+            }
+        }
+        if let failure = error as? IOSWorkspaceFailure {
+            switch failure {
+            case .tooLarge: return .tooLarge
+            case .downloading, .offline, .unavailable, .notFound: return .unavailable
+            case .grantChanged, .outsideGrant: return .folderChanged
+            default: return .failed
+            }
+        }
+        return .failed
+    }
+
+    private func cacheIfValid(_ loaded: Load, for location: IOSFileLocation, token: UInt64, epoch: UInt64) {
+        guard !Task.isCancelled, generation == token, readCache.epoch == epoch else { return }
+        switch loaded {
+        case .text, .tooLarge, .unsupportedEncoding:
+            readCache.store(loaded, for: location)
+        default:
+            break
+        }
+    }
+
     private func load(
         _ entry: IOSWorkspaceEntry,
+        session: IOSWorkspaceSearchSession?,
         environment: IOSWorkspaceSearchEnvironment,
         token: UInt64
     ) async -> Load {
@@ -417,51 +508,173 @@ final class IOSWorkspaceSearchController: ObservableObject {
             return cached
         }
         let epoch = readCache.epoch
+        let loaded: Load
         do {
-            let text = try await environment.read(entry.location)
+            let text: String = if let session {
+                try await session.read(entry.location)
+            } else {
+                try await environment.read(entry.location)
+            }
             if Task.isCancelled || generation != token { return .cancelled }
-            // A provider change during this read wins. Returning the text still lets
-            // this pass publish, and the rescheduled search reads the file again.
-            guard readCache.epoch == epoch else { return .text(text) }
-            readCache.store(.text(text), for: entry.location)
-            return .text(text)
-        } catch is CancellationError {
-            return .cancelled
-        } catch IOSWorkspaceSearchReadError.tooLarge {
-            if generation == token, readCache.epoch == epoch {
-                readCache.store(.tooLarge, for: entry.location)
-            }
-            return .tooLarge
-        } catch IOSWorkspaceSearchReadError.unsupportedEncoding {
-            if generation == token, readCache.epoch == epoch {
-                readCache.store(.unsupportedEncoding, for: entry.location)
-            }
-            return .unsupportedEncoding
-        } catch let failure as IOSWorkspaceFailure {
-            switch failure {
-            case .tooLarge:
-                return .tooLarge
-            case .downloading, .offline, .unavailable, .notFound:
-                return .unavailable
-            case .grantChanged, .outsideGrant:
-                return .folderChanged
-            default:
-                return .failed
-            }
+            loaded = .text(text)
         } catch {
-            return .failed
+            loaded = Self.classifyReadError(error)
         }
+        cacheIfValid(loaded, for: entry.location, token: token, epoch: epoch)
+        return loaded
     }
 }
 
 extension IOSWorkspaceSearchController {
-    /// Returns false when the search should stop. A capped file is only probed.
-    private func visit(
-        _ entry: IOSWorkspaceEntry,
+    private struct BatchItemResult: Sendable {
+        let index: Int
+        let loaded: Load
+        let cacheable: Bool
+        let hits: [IOSWorkspaceSearchHit]
+        let truncated: Bool
+    }
+
+    private func visitConcurrentBatch(
+        _ entries: [IOSWorkspaceEntry],
+        session: IOSWorkspaceSearchSession,
         token: UInt64,
         query: TextSearchQuery,
         environment: IOSWorkspaceSearchEnvironment,
-        stoppedAfterFileLimit: Bool,
+        pass: inout SearchPass
+    ) async -> Bool {
+        let epoch = readCache.epoch
+        let perFile = maximumMatchesPerFile
+        var preloaded: [(index: Int, entry: IOSWorkspaceEntry, cached: Load?, isOpen: Bool)] = []
+        preloaded.reserveCapacity(entries.count)
+        for (offset, entry) in entries.enumerated() {
+            if let open = environment.openDocument, IOSWorkspaceSearchIndex.sameFile(open, entry.location) {
+                preloaded.append((offset, entry, .text(open.text), true))
+            } else if let cached = readCache.load(entry.location) {
+                preloaded.append((offset, entry, cached, false))
+            } else {
+                preloaded.append((offset, entry, nil, false))
+            }
+        }
+        let results: [BatchItemResult] = await withTaskGroup(of: BatchItemResult.self) { group in
+            for item in preloaded {
+                let location = item.entry.location
+                let cached = item.cached
+                let isOpen = item.isOpen
+                let read = session.read
+                group.addTask(priority: .userInitiated) {
+                    let loaded: Load
+                    if let cached {
+                        loaded = cached
+                    } else {
+                        do {
+                            let text = try await read(location)
+                            loaded = Task.isCancelled ? .cancelled : .text(text)
+                        } catch {
+                            loaded = Self.classifyReadError(error)
+                        }
+                    }
+                    if case let .text(text) = loaded, !Task.isCancelled {
+                        let found = IOSWorkspaceTextSearch.hits(
+                            in: text,
+                            query: query,
+                            fileLimit: perFile,
+                            remaining: perFile
+                        )
+                        return BatchItemResult(
+                            index: item.index,
+                            loaded: loaded,
+                            cacheable: cached == nil && !isOpen,
+                            hits: found.hits,
+                            truncated: found.truncated
+                        )
+                    }
+                    return BatchItemResult(
+                        index: item.index,
+                        loaded: loaded,
+                        cacheable: cached == nil && !isOpen,
+                        hits: [],
+                        truncated: false
+                    )
+                }
+            }
+            var collected: [BatchItemResult] = []
+            collected.reserveCapacity(preloaded.count)
+            for await item in group {
+                collected.append(item)
+            }
+            return collected.sorted { $0.index < $1.index }
+        }
+        guard !Task.isCancelled, generation == token else { return false }
+        for item in results {
+            let entry = entries[item.index]
+            if item.cacheable {
+                cacheIfValid(item.loaded, for: entry.location, token: token, epoch: epoch)
+            }
+            if pass.matchCount >= maximumMatchesPerQuery {
+                if pass.probesAfterCap >= IOSWorkspaceSearchLimits.truncationProbeFiles {
+                    pass.stoppedBeforeRemainingFiles = true
+                    return false
+                }
+                pass.probesAfterCap += 1
+                switch item.loaded {
+                case .cancelled:
+                    return false
+                case .folderChanged:
+                    pass.folderChanged = true
+                    return false
+                case .text:
+                    if !item.hits.isEmpty {
+                        pass.queryTruncated = true
+                        return false
+                    }
+                default:
+                    break
+                }
+                continue
+            }
+            switch item.loaded {
+            case .cancelled:
+                return false
+            case .folderChanged:
+                pass.folderChanged = true
+                return false
+            case .tooLarge:
+                pass.skippedLarge += 1
+            case .unsupportedEncoding:
+                pass.skippedEncoding += 1
+            case .unavailable:
+                pass.skippedUnavailable += 1
+            case .failed:
+                pass.skippedOther += 1
+            case .text:
+                let remaining = maximumMatchesPerQuery - pass.matchCount
+                let took = Array(item.hits.prefix(remaining))
+                let exceededQuery = item.hits.count > remaining || (item.truncated && remaining <= perFile)
+                pass.matchCount += took.count
+                if exceededQuery {
+                    pass.queryTruncated = true
+                }
+                if !took.isEmpty {
+                    pass.produced.append(Self.section(
+                        entry,
+                        hits: took,
+                        truncated: item.truncated && pass.matchCount < maximumMatchesPerQuery,
+                        seenPaths: &pass.seenPaths
+                    ))
+                }
+                if pass.queryTruncated { return false }
+            }
+        }
+        return !pass.folderChanged && !pass.queryTruncated
+    }
+
+    /// Returns false when the search should stop. A capped file is only probed.
+    private func visit(
+        _ entry: IOSWorkspaceEntry,
+        session: IOSWorkspaceSearchSession?,
+        token: UInt64,
+        query: TextSearchQuery,
+        environment: IOSWorkspaceSearchEnvironment,
         pass: inout SearchPass
     ) async -> Bool {
         let capped = pass.matchCount >= maximumMatchesPerQuery
@@ -470,16 +683,11 @@ extension IOSWorkspaceSearchController {
             return false
         }
         if capped { pass.probesAfterCap += 1 }
-        let loaded = await load(entry, environment: environment, token: token)
+        let loaded = await load(entry, session: session, environment: environment, token: token)
         if capped {
             return await probe(loaded, query: query, token: token, pass: &pass)
         }
         guard await record(loaded, entry: entry, query: query, token: token, pass: &pass) else { return false }
-        publish(
-            token: token,
-            sections: pass.produced,
-            progress: progress(pass, searching: true, stoppedAfterFileLimit: stoppedAfterFileLimit)
-        )
         return !pass.folderChanged && !pass.queryTruncated
     }
 

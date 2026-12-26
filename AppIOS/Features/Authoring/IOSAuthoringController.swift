@@ -7,6 +7,7 @@ final class IOSAuthoringController: ObservableObject, IOSAuthoringActionProvidin
     let actions = IOSAuthoringCatalog.actions
     let findScheduler: any IOSAuthoringFindScheduling
     var frontmatterObservation: (any IOSObservation)?
+    var replaceAllTask: Task<Void, Never>?
 
     @Published var statusMessage = ""
     @Published var linkDraft: IOSLinkDraft?

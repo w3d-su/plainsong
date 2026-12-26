@@ -55,8 +55,26 @@ struct IOSShellChromeSnapshot: Equatable {
 
         guard let stored = scene.document else {
             editorCanWrite = false
-            status = .noDocument
             statistics = nil
+            switch scene.documentState {
+            case .opening:
+                status = .opening
+            case let .conflict(_, recovery):
+                status = .conflict
+                statusDetail = recovery == nil
+                    ? "The file changed outside this editor."
+                    : "The file changed outside this editor. A recovery copy of your edits was saved."
+            case let .unavailable(_, reason):
+                status = .unavailable
+                hasCloudVersionConflict = reason == .conflict
+                statusDetail = hasCloudVersionConflict
+                    ? "iCloud has conflicting versions. Review the versions and choose which one to keep."
+                    : IOSShellChromeSnapshot.describe(reason)
+            case .closed:
+                status = .closed
+            case .ready, .saving, nil:
+                status = .noDocument
+            }
             return
         }
         statistics = stored.document.availableStatistics

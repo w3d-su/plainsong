@@ -22,6 +22,7 @@ struct IOSAuthoringToolbar<Editor: IOSSourceEditorControlling>: View {
                         controller.perform(item.id, using: editor)
                     }
                     .accessibilityLabel(item.accessibilityLabel)
+                    .disabled(!controller.isEnabled(item.id, snapshot: snapshot))
                 }
             }
             Menu("Code") {
@@ -236,9 +237,11 @@ private struct CommitField: View {
         TextField(key, text: $text)
             .focused($isFocused)
             .accessibilityLabel(key)
-            .onChange(of: isFocused) {
-                _, focused in if focused {
+            .onChange(of: isFocused) { _, focused in
+                if focused {
                     begin()
+                } else if text != initial {
+                    commit(text)
                 }
             }
             .onChange(of: text) {
@@ -248,6 +251,11 @@ private struct CommitField: View {
             }
             .onChange(of: initial) { _, value in text = value }
             .onSubmit { commit(text) }
+            .onDisappear {
+                if isFocused, text != initial {
+                    commit(text)
+                }
+            }
     }
 }
 

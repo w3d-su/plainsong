@@ -101,10 +101,10 @@ struct IOSImageInsertionView: View {
             session.pickerDismissed()
             return
         }
-        Task { @MainActor in
+        session.trackImportTask(Task { @MainActor in
             let loaded = await IOSImagePhotoPayloadLoader.load(result)
             await session.finishImport(loaded, context: context)
-        }
+        })
     }
 
     private func handleFiles(_ urls: [URL], operationID: UUID) {
@@ -112,9 +112,9 @@ struct IOSImageInsertionView: View {
             session.cancelFilesPicker(operationID: operationID)
             return
         }
-        Task { @MainActor in
+        session.trackImportTask(Task { @MainActor in
             let loaded = await IOSImagePickedFileBytes.load(url: url)
             await session.finishImport(loaded, context: context)
-        }
+        })
     }
 }

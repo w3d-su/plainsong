@@ -234,19 +234,25 @@ struct IOSWindowSceneDisconnectAnchor: UIViewRepresentable {
     }
 }
 
-/// Intentionally retains its runtime callback until terminal shutdown. A view
-/// disappearing or moving out of a window must not remove the disconnect
-/// observation before UIKit posts that scene's notification. A retained draft
-/// also keeps this callback alive so its admitted writer cannot be abandoned.
+/// Observes this view's `UIWindowScene` disconnection without creating a
+/// NotificationCenter retain cycle. `runtime` owns this observer until terminal
+/// shutdown; when disconnection fires, the disconnect task retains its async
+/// callback until bounded shutdown retries complete.
 @MainActor
 final class IOSWindowSceneDisconnectObserver {
     private weak var scene: UIWindowScene?
-    private var token: (any NSObjectProtocol)?
+    private nonisolated(unsafe) var token: (any NSObjectProtocol)?
     private var disconnectTask: Task<Void, Never>?
     private let onDisconnect: @MainActor () async -> Void
 
     init(onDisconnect: @escaping @MainActor () async -> Void) {
         self.onDisconnect = onDisconnect
+    }
+
+    deinit {
+        if let token {
+            NotificationCenter.default.removeObserver(token)
+        }
     }
 
     func bind(to scene: UIWindowScene) {
@@ -255,10 +261,11 @@ final class IOSWindowSceneDisconnectObserver {
         self.scene = scene
         token = NotificationCenter.default.addObserver(
             forName: UIScene.didDisconnectNotification, object: scene, queue: .main
-        ) { [self] _ in
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard self.disconnectTask == nil else { return }
-                self.disconnectTask = Task { await self.onDisconnect() }
+                guard let self, self.disconnectTask == nil else { return }
+                let callback = self.onDisconnect
+                self.disconnectTask = Task { await callback() }
             }
         }
     }

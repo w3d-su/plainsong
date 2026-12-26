@@ -20,7 +20,6 @@ enum IOSAuthoringCatalog {
         action(.heading(4), "Heading 4", .toolbarGroup("Heading"), "4", .command),
         action(.heading(5), "Heading 5", .toolbarGroup("Heading"), "5", .command),
         action(.heading(6), "Heading 6", .toolbarGroup("Heading"), "6", .command),
-        action(.code, "Code", .toolbarGroup("Code"), nil, []),
         action(.inlineCode, "Inline Code", .toolbarGroup("Code"), nil, []),
         action(.codeFence, "Code Fence", .toolbarGroup("Code"), "k", [.command, .shift]),
         action(.strikethrough, "Strikethrough", .formatMenu, "x", [.control, .command]),
@@ -39,7 +38,8 @@ enum IOSAuthoringCatalog {
     ]
 
     static func title(for id: IOSAuthoringActionID) -> String {
-        actions.first { $0.id == id }?.title ?? "Edit"
+        if id == .code { return "Inline Code" }
+        return actions.first { $0.id == id }?.title ?? "Edit"
     }
 
     static func keyboardIdentity(_ action: IOSAuthoringAction) -> String? {

@@ -16,8 +16,17 @@ struct IOSConflictCopyPresenter: View {
                 IOSConflictCopyNameSheet(coordinator: coordinator, draft: draft)
                     .onAppear { presentedDraftID = draft.id }
             }
-            .alert(item: noticeBinding) { notice in
-                Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("OK")))
+            .alert(
+                coordinator.notice?.title ?? "",
+                isPresented: Binding(
+                    get: { coordinator.draft == nil && coordinator.notice != nil },
+                    set: { if !$0 { coordinator.notice = nil } }
+                ),
+                presenting: coordinator.notice
+            ) { _ in
+                Button("OK", role: .cancel) { coordinator.notice = nil }
+            } message: { notice in
+                Text(notice.message)
             }
     }
 
@@ -34,10 +43,6 @@ struct IOSConflictCopyPresenter: View {
                 coordinator.cancelDraft(draft.id)
             }
         })
-    }
-
-    private var noticeBinding: Binding<IOSConflictCopyNotice?> {
-        Binding(get: { coordinator.draft == nil ? coordinator.notice : nil }, set: { coordinator.notice = $0 })
     }
 }
 
@@ -94,11 +99,17 @@ private struct IOSConflictCopyNameSheet: View {
                 onCancel: { coordinator.cancelPicker(request.id) }
             )
         }
-        .alert(item: Binding(
-            get: { coordinator.validationNotice },
-            set: { coordinator.validationNotice = $0 }
-        )) { notice in
-            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("OK")))
+        .alert(
+            coordinator.validationNotice?.title ?? "",
+            isPresented: Binding(
+                get: { coordinator.validationNotice != nil },
+                set: { if !$0 { coordinator.validationNotice = nil } }
+            ),
+            presenting: coordinator.validationNotice
+        ) { _ in
+            Button("OK", role: .cancel) { coordinator.validationNotice = nil }
+        } message: { notice in
+            Text(notice.message)
         }
     }
 
@@ -126,14 +137,17 @@ private struct IOSConflictCopyFolderPicker: UIViewControllerRepresentable {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         picker.allowsMultipleSelection = false
         picker.delegate = context.coordinator
+        picker.presentationController?.delegate = context.coordinator
         return picker
     }
 
     func updateUIViewController(_: UIDocumentPickerViewController, context _: Context) {}
 
-    final class Delegate: NSObject, UIDocumentPickerDelegate {
+    @MainActor
+    final class Delegate: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
         private let onPick: ([URL]) -> Void
         private let onCancel: () -> Void
+        private var delivered = false
 
         init(onPick: @escaping ([URL]) -> Void, onCancel: @escaping () -> Void) {
             self.onPick = onPick
@@ -141,10 +155,22 @@ private struct IOSConflictCopyFolderPicker: UIViewControllerRepresentable {
         }
 
         func documentPicker(_: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard !delivered else { return }
+            delivered = true
             onPick(urls)
         }
 
         func documentPickerWasCancelled(_: UIDocumentPickerViewController) {
+            deliverCancel()
+        }
+
+        func presentationControllerDidDismiss(_: UIPresentationController) {
+            deliverCancel()
+        }
+
+        private func deliverCancel() {
+            guard !delivered else { return }
+            delivered = true
             onCancel()
         }
     }

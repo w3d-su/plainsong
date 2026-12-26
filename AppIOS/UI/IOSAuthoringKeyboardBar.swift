@@ -42,12 +42,24 @@ struct IOSAuthoringKeyboardBar: View {
         .background {
             IOSAuthoringShortcutHosts(scene: scene, router: router, group: .formatting)
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            guard isKeyboardEventForThisScene(note) else { return }
             keyboardIsUp = true
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+            guard isKeyboardEventForThisScene(note) else { return }
             keyboardIsUp = false
         }
+    }
+
+    private func isKeyboardEventForThisScene(_ note: Notification) -> Bool {
+        if let local = note.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool, !local {
+            return false
+        }
+        if let windowScene = scene.editorHostView?.window?.windowScene {
+            return windowScene.activationState == .foregroundActive
+        }
+        return true
     }
 
     private var commands: some View {

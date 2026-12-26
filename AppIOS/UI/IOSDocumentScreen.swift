@@ -79,10 +79,10 @@ struct IOSDocumentScreen: View {
             // The document column claims the scene command route so toolbar and
             // keyboard actions reach this scene's editor. The facade validates
             // the expected binding; it is free to refuse.
-            scene.claimCommandFocus()
+            scene.documentScreenDidAppear()
         }
         .onDisappear {
-            scene.releaseCommandFocus()
+            scene.documentScreenDidDisappear()
         }
     }
 

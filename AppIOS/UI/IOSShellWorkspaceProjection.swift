@@ -7,11 +7,19 @@ import WorkspaceCore
 enum IOSShellWorkspaceProjection {
     static func matches(_ lhs: IOSWorkspaceSnapshot?, _ rhs: IOSWorkspaceSnapshot?) -> Bool {
         switch (lhs, rhs) {
-        case (nil, nil): true
+        case (nil, nil):
+            return true
         case let (lhs?, rhs?):
-            lhs.workspaceID == rhs.workspaceID && lhs.accessGeneration == rhs.accessGeneration &&
+            if lhs.workspaceID == rhs.workspaceID,
+               lhs.accessGeneration == rhs.accessGeneration,
+               lhs.requestID == rhs.requestID
+            {
+                return true
+            }
+            return lhs.workspaceID == rhs.workspaceID && lhs.accessGeneration == rhs.accessGeneration &&
                 matches(lhs.entries, rhs.entries)
-        default: false
+        default:
+            return false
         }
     }
 

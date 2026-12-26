@@ -2,6 +2,7 @@ import Foundation
 import MarkdownCore
 import PhotosUI
 import SwiftUI
+import Synchronization
 import UniformTypeIdentifiers
 
 struct IOSImagePhotoPicker: UIViewControllerRepresentable {
@@ -61,11 +62,22 @@ struct IOSImageFilePicker: UIViewControllerRepresentable {
     final class Host: UIViewController, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
         private static let contentTypes: [UTType] = [.png, .jpeg, .gif, .webP, .heic, .heif]
         private var lastRequest: UUID?
+        private var pendingRequest: (operationID: UUID, onURLs: (UUID, [URL]) -> Void)?
         private var picker: UIDocumentPickerViewController?
         private var onURLs: ((UUID, [URL]) -> Void)?
 
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            presentPendingIfReady()
+        }
+
         func presentPicker(operationID: UUID, onURLs: @escaping (UUID, [URL]) -> Void) {
-            guard lastRequest != operationID, picker == nil, viewIfLoaded?.window != nil else { return }
+            guard lastRequest != operationID, picker == nil else { return }
+            guard viewIfLoaded?.window != nil else {
+                pendingRequest = (operationID, onURLs)
+                return
+            }
+            pendingRequest = nil
             lastRequest = operationID
             self.onURLs = onURLs
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: Self.contentTypes, asCopy: true)
@@ -75,6 +87,12 @@ struct IOSImageFilePicker: UIViewControllerRepresentable {
             picker.presentationController?.delegate = self
             self.picker = picker
             present(picker, animated: true)
+        }
+
+        private func presentPendingIfReady() {
+            guard let pending = pendingRequest, viewIfLoaded?.window != nil else { return }
+            pendingRequest = nil
+            presentPicker(operationID: pending.operationID, onURLs: pending.onURLs)
         }
 
         func documentPicker(_ picker: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -167,14 +185,18 @@ enum IOSImagePhotoPayloadLoader {
     @MainActor
     private static func dataRepresentation(_ provider: NSItemProvider, identifier: String) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            let box = ResumeOnce()
+            let resumed = Mutex(false)
             provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in
-                box.resume {
-                    if let data {
-                        continuation.resume(returning: data)
-                    } else {
-                        continuation.resume(throwing: CocoaError(.fileReadUnknown))
-                    }
+                let shouldResume = resumed.withLock { already -> Bool in
+                    guard !already else { return false }
+                    already = true
+                    return true
+                }
+                guard shouldResume else { return }
+                if let data {
+                    continuation.resume(returning: data)
+                } else {
+                    continuation.resume(throwing: CocoaError(.fileReadUnknown))
                 }
             }
         }
@@ -195,24 +217,9 @@ enum IOSImagePhotoPayloadLoader {
     }
 }
 
-private final class ResumeOnce: @unchecked Sendable {
-    private let lock = NSLock()
-    private var resumed = false
-
-    func resume(_ body: () -> Void) {
-        lock.lock()
-        if resumed {
-            lock.unlock()
-            return
-        }
-        resumed = true
-        lock.unlock()
-        body()
-    }
-}
-
 enum IOSImagePickedFileBytes {
-    /// Reads the document picker's temporary copy. It does not write the workspace asset.
+    /// Reads the document picker's temporary copy with a strict byte ceiling.
+    /// It does not write the workspace asset.
     static func load(url: URL) async -> Result<IOSImagePickedPayload, IOSImagePickFailure> {
         await Task.detached {
             let accessed = url.startAccessingSecurityScopedResource()
@@ -221,13 +228,19 @@ enum IOSImagePickedFileBytes {
                     url.stopAccessingSecurityScopedResource()
                 }
             }
+            let limit = Int(MarkdownImageAssetPolicy.maximumFileSizeBytes)
             if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                Int64(size) > MarkdownImageAssetPolicy.maximumFileSizeBytes
             {
                 return .failure(.tooLarge)
             }
             do {
-                let bytes = try Data(contentsOf: url)
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let bytes = try handle.read(upToCount: limit + 1) ?? Data()
+                if bytes.count > limit {
+                    return .failure(.tooLarge)
+                }
                 let ext = url.pathExtension
                 let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? ""
                 return .success(

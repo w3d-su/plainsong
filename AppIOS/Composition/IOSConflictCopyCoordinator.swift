@@ -34,7 +34,11 @@ final class IOSConflictCopyCoordinator: ObservableObject {
 
     @discardableResult
     func requestSaveCopy() -> Bool {
-        guard draft == nil, !isSaving, awaitingDismissalID == nil else { return false }
+        guard draft == nil, !isSaving else { return false }
+        // Clear any orphaned dismissal token if SwiftUI dropped onDismiss for a prior sheet.
+        awaitingDismissalID = nil
+        dismissedDraftID = nil
+        pendingTerminalNotice = nil
         let id = UUID()
         do {
             let capture = try IOSConflictCopyOrigin(controller: controller, draftID: id)

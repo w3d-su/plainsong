@@ -109,7 +109,7 @@ struct IOSAuthoringToolbarItems: ToolbarContent {
         } label: {
             Label("Search in Workspace", systemImage: "text.magnifyingglass")
         }
-        .disabled(!scene.chrome.hasWorkspace)
+        .disabled(!scene.canSearchWorkspace)
         .keyboardShortcut("f", modifiers: [.command, .shift])
         .accessibilityIdentifier("plainsong.ios.toolbar.workspaceSearch")
         .accessibilityHint("Search Markdown files in the open folder")

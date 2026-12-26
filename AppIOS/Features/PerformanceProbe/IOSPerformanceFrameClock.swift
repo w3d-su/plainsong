@@ -9,6 +9,11 @@ final class IOSPerformanceFrameClock: NSObject {
     private let screen: UIScreen?
     private var link: CADisplayLink?
     private var refreshWaiters: [(after: CFTimeInterval, continuation: CheckedContinuation<CFTimeInterval, Never>)] = []
+    private var commitWaiters: [(
+        id: UUID,
+        observer: CFRunLoopObserver,
+        continuation: CheckedContinuation<CFTimeInterval, Never>
+    )] = []
     private(set) var lastFrameInterval: CFTimeInterval?
 
     let maximumFramesPerSecond: Int
@@ -34,9 +39,15 @@ final class IOSPerformanceFrameClock: NSObject {
     func stop() {
         link?.invalidate()
         link = nil
+        let now = CACurrentMediaTime()
+        let commits = commitWaiters
+        commitWaiters = []
+        for waiter in commits {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), waiter.observer, .commonModes)
+            waiter.continuation.resume(returning: now)
+        }
         let waiters = refreshWaiters
         refreshWaiters = []
-        let now = CACurrentMediaTime()
         for waiter in waiters {
             waiter.continuation.resume(returning: now)
         }
@@ -46,17 +57,42 @@ final class IOSPerformanceFrameClock: NSObject {
     /// before-waiting observer committed the pending transaction. Layout and drawing for
     /// an edit made in this turn are done by then.
     func afterCommit() async -> CFTimeInterval {
-        await withCheckedContinuation { continuation in
-            let observer = CFRunLoopObserverCreateWithHandler(
-                kCFAllocatorDefault,
-                CFRunLoopActivity.beforeWaiting.rawValue,
-                false,
-                CFIndex.max
-            ) { _, _ in
-                continuation.resume(returning: CACurrentMediaTime())
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: CACurrentMediaTime())
+                    return
+                }
+                let created = CFRunLoopObserverCreateWithHandler(
+                    kCFAllocatorDefault,
+                    CFRunLoopActivity.beforeWaiting.rawValue,
+                    false,
+                    CFIndex.max
+                ) { [weak self] _, _ in
+                    MainActor.assumeIsolated {
+                        self?.resolveCommitWaiter(id, time: CACurrentMediaTime())
+                    }
+                }
+                guard let observer = created else {
+                    continuation.resume(returning: CACurrentMediaTime())
+                    return
+                }
+                commitWaiters.append((id: id, observer: observer, continuation: continuation))
+                CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
             }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.resolveCommitWaiter(id, time: CACurrentMediaTime())
+            }
         }
+    }
+
+    private func resolveCommitWaiter(_ id: UUID, time: CFTimeInterval) {
+        guard let index = commitWaiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = commitWaiters.remove(at: index)
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), waiter.observer, .commonModes)
+        waiter.continuation.resume(returning: time)
     }
 
     /// The timestamp of the first display refresh at or after `time`.

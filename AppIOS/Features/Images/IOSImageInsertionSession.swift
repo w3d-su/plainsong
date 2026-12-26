@@ -58,6 +58,7 @@ final class IOSImageInsertionSession: ObservableObject {
     private let grant: IOSWorkspaceGrant
     private let onRequestDirectoryGrant: () -> Void
     private var inFlight: IOSImageInsertionContext?
+    private var loadTask: Task<Void, Never>?
     private var importing = false
     private var finishing = false
 
@@ -118,7 +119,14 @@ final class IOSImageInsertionSession: ObservableObject {
         abandonPicking()
     }
 
+    func trackImportTask(_ task: Task<Void, Never>) {
+        loadTask?.cancel()
+        loadTask = task
+    }
+
     func teardown() {
+        loadTask?.cancel()
+        loadTask = nil
         guard let inFlight else { return }
         controller.cancel(operationID: inFlight.operationID)
         abandonPicking()
@@ -133,6 +141,7 @@ final class IOSImageInsertionSession: ObservableObject {
         defer {
             finishing = false
             importing = false
+            loadTask = nil
             if inFlight?.operationID == context.operationID {
                 inFlight = nil
             }
