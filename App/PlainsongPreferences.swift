@@ -125,8 +125,8 @@ final class PlainsongPreferences: ObservableObject {
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
         previewLineBreaks = userDefaults.string(forKey: Keys.previewLineBreaks)
             .flatMap(PreviewLineBreaks.init(rawValue:)) ?? .standard
-        // On by default since WYSIWYG left Experimental; a stored `false` (someone who turned
-        // the Experimental mode off) is kept.
+        // Draft #213 offers the layout by default while preserving a stored Experimental opt-out.
+        // First-launch layout is a separate choice in AppState.restoreLayoutMode.
         experimentalWYSIWYGEnabled = userDefaults.object(forKey: Keys.experimentalWYSIWYGEnabled) as? Bool ?? true
         assetFolderRelativePath = Self.normalizedAssetFolder(
             userDefaults.string(forKey: Keys.assetFolderRelativePath)

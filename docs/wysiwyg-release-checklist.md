@@ -1,13 +1,13 @@
 # User-Facing WYSIWYG Release Checklist
 
-> **Status: PROMOTION PREPARED, NOT SIGNED OFF.** The [promotion audit](wysiwyg-promotion-audit.md)
-> includes the 2026-12-12 reruns with main `7df339a`. The promotion makes WYSIWYG a normal layout choice, on
-> by default, with the Settings switch as its kill switch. The click-layout fix landed in #214;
-> it waits for the owner's dogfood and actual-IME rerun (`docs/wysiwyg-dogfood-checklist.md`; B1,
-> I5 and L5 need that rerun, and B2 needs none since Pinyin was dropped on 2026-11-17). Check
-> D.4 only with that evidence and the dated Decision Log entry, and in the same change set
-> record the approval date and decision link here and change the two WYSIWYG rows of
-> `docs/acceptance-matrix.md` from pending to accepted. Close R12 at merge.
+> **Status: PROMOTION PREPARED, NOT SIGNED OFF.** Draft #213 offers the layout by default.
+> On `main`, WYSIWYG remains Experimental and off by default. The [promotion audit](wysiwyg-promotion-audit.md)
+> includes the 2026-12-12 reruns with main `7df339a`. The owner must still complete
+> [dogfood and the actual Zhuyin rerun](wysiwyg-dogfood-checklist.md) for B1, I5 and L5.
+> B2 needs no rerun since Pinyin was dropped on 2026-11-17. Check D.4 only with that
+> evidence and the dated Decision Log entry. In the same change set record the approval
+> date and decision link here and change the two WYSIWYG rows of `docs/acceptance-matrix.md`
+> from pending to accepted. Close R12 at merge.
 >
 > This checklist started as a specification and now records implementation evidence as gates
 > turn green. The zero-width mechanism and B1-B13 rerun gates are green as of 2026-06-26, the
@@ -15,7 +15,6 @@
 > §D AppState/persistence/recovery/manual UI gates are green as of 2026-06-27, the §C.5
 > inline-link visual-folding sub-gate is green and included in Experimental WYSIWYG as of
 > 2026-07-06, and image-thumbnail gates I0–I10 joined that Experimental mode as of 2026-07-12.
-> The D.4 promotion gate is checked once the owner's dogfood sign-off is recorded.
 
 Created 2026-06-26 as the deliverable for `docs/codex-handoff.md` Goal 5, after the native
 interaction gates (IME §12/§13, keyboard selection/copy/paste/accessibility §12, pointer/
@@ -48,11 +47,10 @@ What already passed (attribute-only dev hook, see `docs/wysiwyg-design.md`):
 
 What the D.4 promotion keeps:
 
-1. **Promotion needs the owner's sign-off.** D.4 records the 2026-10-24 re-verification
-   (`docs/wysiwyg-promotion-audit.md`), the dogfood sign-off (`docs/wysiwyg-dogfood-checklist.md`)
-   and the Decision Log entry.
-2. **The same App gates.** The WYSIWYG switch (`Plainsong.settings.experimentalWYSIWYGEnabled`)
-   is now on by default. The App still passes
+1. **Promotion needs the owner's sign-off.** D.4 links the audit. The owner record
+   and the dated promotion decision are still pending.
+2. **The same App gates.** Draft #213 defaults the WYSIWYG switch
+   (`Plainsong.settings.experimentalWYSIWYGEnabled`) to on. The App still passes
    `_developmentPresentation: .inlineFoldRevealWithLinkFolding` only when that switch is on, the
    current layout mode is WYSIWYG, and the mechanism has not failed, and supplies
    `_developmentImageThumbnails` only under those same gates and only for a contained document in
@@ -271,8 +269,10 @@ turned this into a **three-state** cycle per `project-reference.md` §13.
   WYSIWYG stop appears in the cycle. Evidence:
   `AppStateTests.testLayoutModeCycleSkipsWYSIWYGWhenExperimentalFlagIsDisabled` and
   `AppStateTests.testWYSIWYGMechanismFailureFallsBackToSourceOnlyWithoutChangingText`.
-- [x] The View menu and toolbar control reflect the current mode in manual UI validation.
-  Evidence: 2026-06-27 Debug app sign-off verified:
+  Candidate regression: `WYSIWYGPromotionAppStateTests.testMechanismFailureSkipsWYSIWYGWithoutPersistingAnOptOut`.
+- [x] The 2026-06-27 Debug app sign-off verified the View menu and toolbar actions for
+  the Experimental build. The candidate's toolbar picker needs a new owner check (§9).
+  The historical cycle and action labels were:
   disabled flag cycle `sourcePreview -> sourceOnly -> sourcePreview` with menu/toolbar labels
   `Show Source Only` / `Source Only` then `Show Preview` / `Preview`; enabled flag cycle
   `sourcePreview -> sourceOnly -> wysiwyg -> sourcePreview` with labels
@@ -314,19 +314,18 @@ turned this into a **three-state** cycle per `project-reference.md` §13.
 
 ### D.4 Experimental vs stable labeling
 
-- [x] Until **every** gate in this document is green, WYSIWYG ships (if at all) behind an
-  **Experimental** Settings toggle and is **off by default**. Evidence: before the
-  promotion, `AppStateTests.testSettingsPreferencesPersistThroughUserDefaults` asserted the
-  `false` default and its persistence. The promotion flipped that assertion to `true`, so it
-  merges only together with the checked promotion box below.
-- [x] The Experimental label is manually verified in Settings UI and user-facing docs/README.
-  Evidence (before the promotion): 2026-06-27 Settings UI sign-off verified
-  `WYSIWYG mode (Experimental)` with value `0` by default, and README states WYSIWYG is
-  Experimental/off by default. The promotion removes the label (box below).
+The two checked items record the **Experimental release**. Only the third item can
+authorize promotion. The local #213 candidate remains owner-only until the owner closes it.
+
+- [x] WYSIWYG shipped behind an **Experimental** Settings toggle, **off by default**.
+  On `main`, `AppStateTests.testSettingsPreferencesPersistThroughUserDefaults` checks the
+  `false` default and persistence of an explicit opt-in.
+- [x] The 2026-06-27 Settings UI sign-off verified `WYSIWYG mode (Experimental)` with
+  value `0` by default. The README described that Experimental, opt-in behavior.
 - [ ] Promotion from experimental to stable (on by default / no experimental label) requires
   this checklist fully green and a Decision Log entry recording the promotion.
   Check this box only once the owner record and dated decision are linked here.
-  Evidence: every gate re-verified against `origin/main` `1428bf1` on 2026-10-24
+  The audit reviewed gate evidence and reran selected checks against `origin/main` `1428bf1` on 2026-10-24
   (`docs/wysiwyg-promotion-audit.md`, `docs/perf/2026-10-24-wysiwyg-promotion-gates.md`) and
   after merging `origin/main` `d9dc9221` on 2026-11-13
   (`docs/perf/2026-11-13-wysiwyg-promotion-gates-after-main-merge.md`,
@@ -336,11 +335,11 @@ turned this into a **three-state** cycle per `project-reference.md` §13.
   on the candidate with main `7df339a`.
   **Pending:** [owner dogfood and actual-IME sign-off](wysiwyg-dogfood-checklist.md#record)
   and a dated decision in `docs/decisions/` ([draft](wysiwyg-leaves-experimental-decision-draft.md)).
-  The switch defaults on, the
-  first-launch layout is unchanged (`WYSIWYGPromotionAppStateTests` covers the default layout
-  choice and the kept opt-out), and Settings, the View menu, the toolbar, the fallback banner
-  and both READMEs drop the Experimental label. Tests check the menu command and disabled
-  banner; dogfood covers the displayed Settings and toolbar labels.
+  In the draft, the switch defaults on and first launch stays source-only.
+  `WYSIWYGPromotionAppStateTests` covers layout availability, stored opt-outs, the
+  menu command and the fallback message. The owner still needs to check the displayed
+  labels. Both READMEs retain Experimental for `main` until #213 merges, per the
+  [1.0 scope decision](decisions/2026-11-11-release-1.0-scope-v3-wysiwyg.md).
 
 ---
 

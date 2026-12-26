@@ -36,14 +36,14 @@ Features is on `main`; a published build can lag behind it.
   network unless you turn on **Allow remote images** in Settings, and update checks start
   only after you allow them or choose **Check for Updates…**.
 
-Phase 2 WYSIWYG is a layout choice beside source-only and source+preview: pick it in the toolbar
-or cycle layouts from the **View** menu (`⌘⇧P`). Its release gates are in
-[`docs/wysiwyg-release-checklist.md`](docs/wysiwyg-release-checklist.md). Turning off **Settings ▸
-Editor ▸ WYSIWYG mode** (on by default) removes it from the layouts, and it falls back to
-source-only if the editor mechanism is unavailable, without altering source text. It folds inline Markdown,
-inline links, and eligible local image thumbnails in folder workspaces; reference links, autolinks,
-ineligible/single-file images, fenced-code custom fragments, tables, Mermaid/math widgets, and real
-MDX rendering remain raw/deferred.
+**WYSIWYG is Experimental and off by default on `main`.** Enable **Settings ▸ Editor ▸
+WYSIWYG mode**, then choose it in the toolbar or cycle layouts from **View** (`⌘⇧P`).
+If the editor mechanism is unavailable, the editor falls back to source-only without
+changing the text. See [Known limitations](#known-limitations) for what folds in place.
+
+**Draft #213** offers WYSIWYG by default unless you previously turned it off. First launch
+still opens in source-only mode. Promotion requires the owner's dogfood and Zhuyin sign-off
+and a dated decision under [release gate D.4](docs/wysiwyg-release-checklist.md#d4-experimental-vs-stable-labeling).
 
 ## Installing
 
@@ -151,7 +151,7 @@ supported. Live fixture coverage: `Fixtures/math.md`.
   list/quote styling, inline `[text](url)` links, and thumbnails for local PNG/JPEG/GIF/WebP
   images up to 10 MiB in a folder workspace). Reference links, autolinks, remote/SVG/
   single-file images, tables, code fences, and Mermaid/math stay as raw Markdown in the
-  editor; the preview pane renders everything.
+  editor. Use the preview pane for rendered tables, code blocks, Mermaid and math.
 - **Very large documents (about 1 MiB):** typing and scrolling work but are not instant.
   After each typing pause the preview re-renders only the blocks you changed; a document
   with link reference definitions or footnotes still re-renders whole.

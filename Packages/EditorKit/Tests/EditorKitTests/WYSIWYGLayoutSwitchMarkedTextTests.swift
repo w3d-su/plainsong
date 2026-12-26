@@ -49,6 +49,51 @@ final class WYSIWYGLayoutSwitchMarkedTextTests: XCTestCase {
         }
     }
 
+    func testFreshThumbnailPlanSurvivesDeferredCleanupAfterLayoutSwitch() throws {
+        typealias Fixture = WYSIWYGImageThumbnailGateSupport
+        let end = Fixture.source.utf16.count
+        let editor = try Fixture.makeWindowedEditor(selection: NSRange(location: end, length: 0))
+        let textView = editor.textView
+        let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: textView))
+        let original = try XCTUnwrap(Fixture.imageMarker(in: textView, range: Fixture.imageRange))
+        textView.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+
+        for enabled in [false, true] {
+            XCTAssertTrue(textView.setWYSIWYGZeroWidthFoldingEnabled(enabled))
+            editor.coordinator.updateImageThumbnailPresentationConfiguration(
+                enabled ? editor.configuration : nil,
+                documentIdentity: EditorDocumentIdentity(rawValue: "test-document"),
+                isPresentationEnabled: enabled,
+                in: textView
+            )
+        }
+        XCTAssertEqual(textView.markedRange(), NSRange(location: end, length: 1))
+        XCTAssertNil(textView.wysiwygZeroWidthContentStorageDelegate?.imagePresentationGeneration)
+        XCTAssertTrue(Fixture.imageMarker(in: textView, range: Fixture.imageRange) === original)
+
+        // Stay on this actor turn so the new plan wins the race with the queued cleanup.
+        textView.insertText("竹", replacementRange: .notFound)
+        XCTAssertFalse(textView.hasMarkedText())
+        let selection = NSRange(location: end + 1, length: 0)
+        XCTAssertEqual(textView.selectedRange(), selection)
+        Fixture.applyPresentation(
+            source: Fixture.source + "竹",
+            selection: selection,
+            coordinator: editor.coordinator,
+            textView: textView
+        )
+        let fresh = try XCTUnwrap(Fixture.imageMarker(in: textView, range: Fixture.imageRange))
+        XCTAssertNotEqual(fresh.generation, original.generation)
+
+        // Run the same removal callback as the yielded task, before a loader can mask a lost marker.
+        textView.flushDeferredImageMarkerRemoval()
+        XCTAssertTrue(Fixture.imageMarker(in: textView, range: Fixture.imageRange) === fresh)
+        XCTAssertEqual(textView.wysiwygZeroWidthContentStorageDelegate?.imagePresentationGeneration, fresh.generation)
+        try Fixture.assertLiveAttachment(in: textView, imageRange: Fixture.imageRange)
+        XCTAssertEqual(storage.string, Fixture.source + "竹")
+        XCTAssertEqual(textView.selectedRange(), selection)
+    }
+
     func testSwitchingLayoutWhileComposingZhuyinKeepsTheMarkedTextAndCommit() throws {
         let source = "Intro **bold** and [a link](https://example.com) tail\n"
         // Right after the hidden `](https://example.com)` while folded.

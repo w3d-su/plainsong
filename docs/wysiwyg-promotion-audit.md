@@ -39,7 +39,7 @@ again after merging `origin/main` `d9dc9221` on 2026-11-13. Most evidence dates 
 June-July; the editor changed a lot since. This audit asks, per gate: does the cited
 evidence still run, does it still pass, and could a later change have invalidated it?
 
-**October–November result:** every functional gate still passes, and B10, L8 and I8 pass alone and in the
+**October–November result:** the cited automated functional gates that were rerun passed, and B10, L8 and I8 pass alone and in the
 full suite. The click-layout fix landed in #214 and its pointer gates pass on the merged
 branch. One blocker remains: the owner's dogfood sign-off
 (`docs/wysiwyg-dogfood-checklist.md`), which includes the owner-run actual-IME harness. No WYSIWYG product bug was found. Four test

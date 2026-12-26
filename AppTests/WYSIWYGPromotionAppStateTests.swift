@@ -3,9 +3,8 @@ import MarkdownCore
 @testable import Plainsong
 import XCTest
 
-/// WYSIWYG left Experimental (docs/wysiwyg-release-checklist.md D.4): it is a normal layout
-/// choice by default, the first-launch layout is unchanged, and the Settings switch stays
-/// as the kill switch, keeping an opt-out recorded before the promotion.
+/// Draft #213 offers WYSIWYG in the layout cycle while keeping the initial layout and
+/// stored opt-outs. Owner approval is still required by docs/wysiwyg-release-checklist.md D.4.
 @MainActor
 final class WYSIWYGPromotionAppStateTests: XCTestCase {
     func testWYSIWYGIsALayoutChoiceByDefaultWithoutChangingTheFirstLaunchLayout() throws {
@@ -28,6 +27,34 @@ final class WYSIWYGPromotionAppStateTests: XCTestCase {
         let relaunched = AppState(userDefaults: defaults)
         XCTAssertEqual(relaunched.layoutMode, .wysiwyg)
         XCTAssertNil(relaunched.wysiwygFallbackMessage)
+    }
+
+    func testMechanismFailureSkipsWYSIWYGWithoutPersistingAnOptOut() throws {
+        let (defaults, suiteName) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let state = AppState(userDefaults: defaults)
+        state.cycleLayoutMode()
+        XCTAssertEqual(state.layoutMode, .wysiwyg)
+
+        state.handleWYSIWYGMechanismFailure("test failure")
+
+        XCTAssertTrue(state.preferences.experimentalWYSIWYGEnabled)
+        XCTAssertFalse(state.isExperimentalWYSIWYGAvailable)
+        XCTAssertEqual(state.layoutMode, .sourceOnly)
+        XCTAssertEqual(MenuBarSnapshot(appState: state).layoutModeCommandTitle, "Show Preview")
+        state.cycleLayoutMode()
+        XCTAssertEqual(state.layoutMode, .sourcePreview)
+        XCTAssertEqual(MenuBarSnapshot(appState: state).layoutModeCommandTitle, "Show Source Only")
+        state.cycleLayoutMode()
+        XCTAssertEqual(state.layoutMode, .sourceOnly)
+
+        // A new registry retries the mechanism. Only the fallback layout should persist.
+        XCTAssertNil(defaults.object(forKey: "Plainsong.settings.experimentalWYSIWYGEnabled"))
+        let relaunched = AppState(userDefaults: defaults)
+        XCTAssertEqual(relaunched.layoutMode, .sourceOnly)
+        XCTAssertEqual(MenuBarSnapshot(appState: relaunched).layoutModeCommandTitle, "Show WYSIWYG")
+        relaunched.cycleLayoutMode()
+        XCTAssertTrue(relaunched.shouldUseWYSIWYGPresentation)
     }
 
     func testOptOutStoredBeforeThePromotionStillTurnsWYSIWYGOff() throws {

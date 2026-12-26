@@ -15,7 +15,8 @@ click or arrow to, or the app stalls.
 **Setup:** a folder workspace with a real post that has headings, `**bold**`, `*italic*`,
 `~~strike~~`, `` `code` ``, lists, quotes, inline `[links](https://…)`, a local PNG or JPEG
 image `![alt](assets/x.png)`, and a reference link `[text][ref]`. Settings › Editor ›
-WYSIWYG mode is on (the new default). Select WYSIWYG from the toolbar layout picker.
+WYSIWYG mode is on by default in draft #213 unless a previous opt-out is stored.
+Verify the switch is on, then select WYSIWYG from the toolbar layout picker.
 
 ## 1. IME at fold boundaries (blocking)
 
@@ -29,9 +30,10 @@ WYSIWYG mode is on (the new default). Select WYSIWYG from the toolbar layout pic
   the commit.
 - [ ] **Harness rerun (owner-run, R9):**
   `cd Packages/EditorKit && PLAINSONG_RUN_ACTUAL_IME=1 swift test --filter WYSIWYGActualIMEEventGateTests`
-  with Zhuyin enabled. Pass: 7 tests, 0 failures, none skipped. Pinyin is not tested
-  (`docs/decisions/2026-11-17-zhuyin-only-ime-testing.md`). The last owner run was 2026-07-12,
-  before STTextView 2.4.1.
+  with Zhuyin enabled. Require all tests to pass with zero skips. The suite now has 8
+  tests including `testActualZhuyinEventStreamDismissesCompletion` (#395). Recheck the
+  heading boundary on a fresh launch given the [December VM result](wysiwyg-promotion-audit.md).
+  Pinyin is excluded by the [2026-11-17 decision](decisions/2026-11-17-zhuyin-only-ime-testing.md).
 
 ## 2. Pointer (blocking)
 
@@ -98,16 +100,19 @@ WYSIWYG mode is on (the new default). Select WYSIWYG from the toolbar layout pic
   before it closes the bar.
 - [ ] Find (⌘F) a word inside folded bold and inside link text. Pass: matches highlight
   and Return walks through them.
-- [ ] Replace on a match inside a folded span: the first press selects and reveals it, the
-  next press replaces it. Pass: only that raw text changes, and Undo restores it.
+- [ ] Replace a match inside a folded span. If the match is unselected, Replace only
+  selects it and requests reveal. While it is still hidden, Replace must leave the text
+  unchanged. Once selected and revealed, the next press edits only that match, even on
+  the first press after Find. Undo restores the original text.
 - [ ] Replace All for a word that occurs in plain, bold, link and image-alt text. Pass:
   one Undo step reverts everything; folds and thumbnails return.
 
 ## 9. Switching layouts
 
-- [ ] ⌘⇧P cycles source + preview → source only → WYSIWYG → source + preview, and the
-  View menu item and toolbar picker show the current mode. No "Experimental" label appears
-  anywhere (Settings, View menu, toolbar).
+- [ ] ⌘⇧P cycles source + preview → source only → WYSIWYG → source + preview. The
+  toolbar picker shows the current layout. The View command names the next layout
+  ("Show Source Only", "Show WYSIWYG", "Show Source + Preview", respectively).
+  Confirm Settings, View and the toolbar omit "Experimental" in the draft build.
 - [ ] Switch layouts while text is selected. Pass: no text change or lost selection.
 - [ ] In a document with a thumbnail, start composing Zhuyin, switch between source and
   WYSIWYG in each direction before committing, then choose a candidate. Repeat with Esc.
