@@ -12,13 +12,13 @@ extension MarkdownSTTextView {
         if Self.shouldReserveMarkedTextKeyForInputContext(event, hasMarkedText: hasMarkedText()) {
             let markedSnapshot = markedTextSnapshot()
             if let inputContext {
-                _ = inputContext.handleEvent(event)
+                inputUndo.perform { _ = inputContext.handleEvent(event) }
                 restoreMarkedTextIfInputContextDiscarded(markedSnapshot, after: event)
             }
             return
         }
 
-        super.keyDown(with: event)
+        inputUndo.perform { super.keyDown(with: event) }
     }
 
     private func markedTextSnapshot() -> MarkedTextSnapshot? {
@@ -34,7 +34,7 @@ extension MarkdownSTTextView {
     }
 
     private func restoreMarkedTextIfInputContextDiscarded(_ snapshot: MarkedTextSnapshot?, after event: NSEvent) {
-        guard let snapshot,
+        guard isEditable, let snapshot,
               !hasMarkedText(),
               let currentText = plainText(),
               let replacementLength = discardedReplacementLength(
@@ -52,7 +52,7 @@ extension MarkdownSTTextView {
             return
         }
 
-        super.insertText(snapshot.markedText, replacementRange: replacementRange)
+        insertNativeText(snapshot.markedText, replacementRange: replacementRange)
     }
 
     private func discardedReplacementLength(

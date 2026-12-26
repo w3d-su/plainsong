@@ -17,6 +17,11 @@ extension MarkdownTextViewCoordinator {
         }
         guard !isUpdating else { return }
 
+        if let textView {
+            (textView as? MarkdownSTTextView)?.inputUndo.resumeRegistration()
+            acquireWriterForDirectEdit(in: textView)
+        }
+        isChangingNativeText = true
         if let textView = textView as? MarkdownSTTextView {
             textView.capturePotentialMarkedTextReplacementRange(textView.selectedRange())
         }
@@ -29,7 +34,13 @@ extension MarkdownTextViewCoordinator {
             return
         }
 
+        defer { isChangingNativeText = false }
+        if !textView.isEditable, textView.hasMarkedText(), let view = textView as? MarkdownSTTextView {
+            cancelReadOnlyComposition(in: view)
+            return
+        }
         isUserEditing = true
+        guard multiRangeUndo == nil else { return }
         syncTextFromTextViewIfNeeded(textView)
         if let textView = textView as? MarkdownSTTextView {
             imageThumbnailPresentationController.documentTextDidChange(in: textView)
@@ -80,6 +91,13 @@ extension MarkdownTextViewCoordinator {
         shouldChangeTextIn affectedCharRange: NSTextRange,
         replacementString: String?
     ) -> Bool {
+        isNextNativeEditPreflighted = false
+        // STTextView checks every range before replacing any of them. A single-range
+        // behavior can insert or move the selection here and cancel all other carets.
+        // Use the native command for the full set and never queue per-caret completion.
+        if multiRangeUndo != nil {
+            return authorizeMultiRangeReplacement(affectedCharRange, with: replacementString, in: textView)
+        }
         if !isUpdating, editingBehaviorGuard.isApplying {
             return authorizeReentrantReplacement(in: textView)
         }
@@ -187,6 +205,7 @@ extension MarkdownTextViewCoordinator {
             (textView as? MarkdownSTTextView)?
                 .discardUnconfirmedMarkedTextReplacementRange()
         }
+        isNextNativeEditPreflighted = shouldAllowNativeInput && !isUpdating
 
         return shouldAllowNativeInput
     }
@@ -196,11 +215,14 @@ extension MarkdownTextViewCoordinator {
         didChangeTextIn _: NSTextRange,
         replacementString _: String
     ) {
-        guard !isUpdating else {
+        // A late IME update is removed by textViewDidChangeText immediately
+        // after this callback. Keep the installed thumbnail plan and navigation.
+        guard !isUpdating, textView.isEditable || !textView.hasMarkedText() else {
             return
         }
 
         isUserEditing = true
+        guard multiRangeUndo == nil else { return }
         syncTextFromTextViewIfNeeded(textView)
         if let textView = textView as? MarkdownSTTextView {
             imageThumbnailPresentationController.documentTextDidChange(in: textView)
@@ -215,7 +237,9 @@ extension MarkdownTextViewCoordinator {
         if completionAfterEdit == nil, completionRequest?.matches(textView) != true {
             cancelCompletionRequest(in: textView)
         }
-        guard !isUpdating else { return }
+        guard !isUpdating, multiRangeUndo == nil, textView.isEditable || !textView.hasMarkedText() else {
+            return
+        }
 
         if syncTextFromTextViewIfNeeded(textView) {
             isUserEditing = true

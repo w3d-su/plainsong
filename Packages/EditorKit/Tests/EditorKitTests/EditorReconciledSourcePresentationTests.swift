@@ -120,14 +120,13 @@ final class EditorReconciledSourcePresentationTests: XCTestCase {
         XCTAssertEqual(driver.requestCount, 1)
         XCTAssertFalse(fixture.textView.hasMarkedText())
         XCTAssertEqual(EditorReplaceBatchSpikeSupport.viewText(in: fixture.textView), source)
-        let couldUndo = fixture.textView.undoManager?.canUndo
-        let couldRedo = fixture.textView.undoManager?.canRedo
+        let history = try XCTUnwrap(fixture.textView.undoManager)
+        XCTAssertFalse(history.canUndo)
+        XCTAssertFalse(history.canRedo)
         try await driver.releaseAndWaitForApply()
         try await EditorReconciledPresentationTestDriver.assertMatchesFreshParse(
-            in: fixture, presentation: .source, includesImage: false, assertsNoUndoStep: false
+            in: fixture, presentation: .source, includesImage: false
         )
-        XCTAssertEqual(fixture.textView.undoManager?.canUndo, couldUndo)
-        XCTAssertEqual(fixture.textView.undoManager?.canRedo, couldRedo)
     }
 
     func testReconciliationRejectsOlderPresentationRevisionBeforeAndAfterFreshApply() async throws {

@@ -48,7 +48,8 @@ extension MarkdownTextViewCoordinator {
         // existing non-overlapping three-way reconciliation.
         if allowsPendingStalePublication,
            isSourceSynchronizationPending,
-           !installedDocument.isSourceRevisionCurrent()
+           !installedDocument.isSourceRevisionCurrent(),
+           !replacesSeveralRangesAfterCancelledComposition(in: textView)
         {
             return true
         }
@@ -58,6 +59,44 @@ extension MarkdownTextViewCoordinator {
             cancelCompletionRequest(in: textView)
             return false
         }
+        return true
+    }
+
+    /// A cancelled composition also leaves its base behind. Only a composition
+    /// commit may reuse that base with several selections in the view.
+    private func replacesSeveralRangesAfterCancelledComposition(in textView: STTextView) -> Bool {
+        (textView as? MarkdownSTTextView)?.isCommittingMarkedText != true
+            && textView.textLayoutManager.textSelections.flatMap(\.textRanges).count > 1
+    }
+
+    /// Undo and Redo replace text without calling shouldChangeText. Rename, Move and an
+    /// identical Reload release the writer and keep the text, so ask here or that first
+    /// edit is refused and its refusal discards the history.
+    func acquireWriterForDirectEdit(in textView: STTextView) {
+        let wasPreflighted = isNextNativeEditPreflighted
+        isNextNativeEditPreflighted = false
+        // STTextView has already chosen the range to replace, so never install another
+        // source here. Publication handles a stale revision or a refused activation.
+        guard !wasPreflighted,
+              writerAuthorizedTextMutationDepth == 0,
+              !textView.hasMarkedText(),
+              adoptNewerRevisionOfSameSource(in: textView),
+              case let .activated(snapshot)? = installedDocument.requestWriterActivation(
+                  installationID: documentBindingInstallationID
+              )
+        else { return }
+        acceptWriterActivation(snapshot)
+    }
+
+    /// Rename and Move advance App's revision, and Undo can arrive before SwiftUI delivers
+    /// it. The whole text is compared only then; at a current revision this is one integer
+    /// check. A different source stays uninstalled and its base stays as it was.
+    private func adoptNewerRevisionOfSameSource(in textView: STTextView) -> Bool {
+        if installedDocument.isSourceRevisionCurrent() { return true }
+        guard let current = installedDocument.currentAppSnapshot,
+              nativeTextMatches(textView, current.source)
+        else { return false }
+        installedDocument.synchronizeSourceSnapshot(current)
         return true
     }
 
@@ -96,7 +135,7 @@ extension MarkdownTextViewCoordinator {
         scheduleDeferredDocumentTransitionRetry()
     }
 
-    private func withWriterAuthorizedTextMutation<Result>(
+    func withWriterAuthorizedTextMutation<Result>(
         in textView: STTextView,
         _ mutation: () -> Result
     ) -> Result {

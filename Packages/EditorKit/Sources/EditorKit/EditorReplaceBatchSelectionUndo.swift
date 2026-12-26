@@ -14,10 +14,10 @@ final class EditorReplaceBatchSelectionUndo {
     }
 
     func register(priorSelection: NSRange, postSelection: NSRange) {
-        // The undo manager keeps only an unowned reference to its target, and nothing
-        // else retains this object; the handler must capture it strongly. Reading the
-        // handler's target parameter instead hands back whatever reused the freed memory.
-        textView?.undoManager?.registerUndo(withTarget: self) { [self] _ in
+        // Use the same target as the native edit so clearing the view's history
+        // also removes its selection actions. The handler retains this helper.
+        guard let textView else { return }
+        textView.undoManager?.registerUndo(withTarget: textView) { [self] _ in
             MainActor.assumeIsolated {
                 self.restoreAfterNativeGroup(priorSelection, inverse: postSelection)
             }
@@ -38,7 +38,7 @@ final class EditorReplaceBatchSelectionUndo {
                 view?.textSelection = selection
             }
         }
-        manager.registerUndo(withTarget: self) { [self] _ in
+        manager.registerUndo(withTarget: view) { [self] _ in
             MainActor.assumeIsolated {
                 self.restoreAfterNativeGroup(inverse, inverse: selection)
             }

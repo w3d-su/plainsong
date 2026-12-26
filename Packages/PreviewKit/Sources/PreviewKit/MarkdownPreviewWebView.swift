@@ -5,17 +5,22 @@ import SwiftUI
 
     public struct MarkdownPreviewWebView: NSViewRepresentable {
         private let controller: PreviewController
+        private let undoTarget: (@MainActor (NSWindow) -> NSResponder?)?
 
-        public init(controller: PreviewController) {
+        public init(controller: PreviewController, undoTarget: (@MainActor (NSWindow) -> NSResponder?)? = nil) {
             self.controller = controller
+            self.undoTarget = undoTarget
         }
 
         public func makeNSView(context _: Context) -> PreviewWebHostView {
-            PreviewWebHostView(webView: controller.webView)
+            let host = PreviewWebHostView(webView: controller.webView)
+            host.undoTarget = undoTarget
+            return host
         }
 
         public func updateNSView(_ nsView: PreviewWebHostView, context _: Context) {
             nsView.attach(webView: controller.webView)
+            nsView.undoTarget = undoTarget
         }
     }
 
@@ -25,6 +30,21 @@ import SwiftUI
     /// sizes the page.
     public final class PreviewWebHostView: NSView {
         private weak var hostedWebView: WKWebView?
+        fileprivate var undoTarget: (@MainActor (NSWindow) -> NSResponder?)?
+
+        /// Leave validation, action titles and delivery to the same responder as in Source.
+        override public func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+            if action == Selector(("undo:")) || action == Selector(("redo:")),
+               let window, window.isKeyWindow,
+               let webView = hostedWebView, webView.superview === self,
+               let focus = window.firstResponder as? NSView,
+               focus === webView || focus.isDescendant(of: webView),
+               let target = undoTarget?(window), target.responds(to: action)
+            {
+                return target
+            }
+            return super.supplementalTarget(forAction: action, sender: sender)
+        }
 
         init(webView: WKWebView) {
             super.init(frame: .zero)

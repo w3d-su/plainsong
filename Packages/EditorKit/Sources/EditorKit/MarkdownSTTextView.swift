@@ -4,12 +4,35 @@ import STTextView
 
 @MainActor
 final class MarkdownSTTextView: STTextView {
+    let inputUndo = EditorInputUndo()
+    override var isEditable: Bool {
+        didSet {
+            if oldValue, !isEditable { cancelComplete(nil) }
+            guard !isEditable, hasMarkedText() else { return }
+            // The read-only view no longer exposes its input context. Notify the
+            // context that owned the composition only on the editable transition.
+            let context = oldValue ? super.inputContext : nil
+            if let coordinator = textDelegate as? MarkdownTextViewCoordinator {
+                coordinator.cancelReadOnlyComposition(in: self, discarding: context)
+            } else {
+                context?.discardMarkedText()
+                if hasMarkedText() { unmarkText() }
+            }
+        }
+    }
+
+    override var inputContext: NSTextInputContext? {
+        isEditable ? super.inputContext : nil
+    }
+
     var pasteHandler: ((MarkdownSTTextView, NSPasteboard) -> Bool)?
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
     var completionPresentation: EditorCompletionPresentation?
     var completionWindowObserver: CoordinatorNotificationObserver?
     private(set) var isSuppressingIntermediateMarkedTextRemoval = false
+    /// The current insertText call commits marked text, which is always one replacement.
+    private(set) var isCommittingMarkedText = false
     private var markedTextReplacementRange: NSRange?
     private var isMarkedTextReplacementRangeConfirmed = false
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
@@ -181,6 +204,11 @@ final class MarkdownSTTextView: STTextView {
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard isEditable else { return }
+        let wasCommittingMarkedText = isCommittingMarkedText
+        isCommittingMarkedText = hasMarkedText()
+        defer { isCommittingMarkedText = wasCommittingMarkedText }
+
         if replacementRange == .notFound, hasMarkedText() {
             let markedRange = markedRange()
             if markedRange.location != NSNotFound {
@@ -195,7 +223,7 @@ final class MarkdownSTTextView: STTextView {
                 markedTextReplacementRange = nil
                 isMarkedTextReplacementRangeConfirmed = false
                 let lengthBeforeInsertion = (textContentManager as? NSTextContentStorage)?.textStorage?.length
-                super.insertText(string, replacementRange: effectiveReplacementRange)
+                insertNativeText(string, replacementRange: effectiveReplacementRange)
                 ensureInsertionPointAfterInsertedText(
                     string,
                     replacing: effectiveReplacementRange,
@@ -209,26 +237,15 @@ final class MarkdownSTTextView: STTextView {
             ensureInsertionPointIfNeeded()
         }
 
-        super.insertText(string, replacementRange: replacementRange)
+        insertNativeText(string, replacementRange: replacementRange)
     }
 
-    private func focusForMouseInteractionIfNeeded() {
-        guard acceptsFirstResponder,
-              window?.firstResponder !== self
-        else {
-            return
+    func insertNativeText(_ string: Any, replacementRange: NSRange) {
+        if replacementRange == .notFound, hasMultipleTextRanges, !isCommittingMarkedText {
+            performDirectEdit { super.insertText(string, replacementRange: replacementRange) }
+        } else {
+            inputUndo.perform { super.insertText(string, replacementRange: replacementRange) }
         }
-
-        ensureInsertionPointIfNeeded()
-        window?.makeFirstResponder(self)
-    }
-
-    private func ensureInsertionPointIfNeeded() {
-        guard selectedRange().location == NSNotFound else {
-            return
-        }
-
-        textSelection = NSRange(location: 0, length: 0)
     }
 
     override func moveLeft(_ sender: Any?) {
@@ -262,6 +279,27 @@ final class MarkdownSTTextView: STTextView {
     private func wysiwygZeroWidthCharacterIndex(at pointInView: CGPoint) -> Int? {
         let point = CGPoint(x: pointInView.x - (gutterView?.frame.width ?? 0), y: pointInView.y)
         return WYSIWYGPointerHitTest.characterIndex(at: point, in: self).offset
+    }
+}
+
+private extension MarkdownSTTextView {
+    func focusForMouseInteractionIfNeeded() {
+        guard acceptsFirstResponder,
+              window?.firstResponder !== self
+        else {
+            return
+        }
+
+        ensureInsertionPointIfNeeded()
+        window?.makeFirstResponder(self)
+    }
+
+    func ensureInsertionPointIfNeeded() {
+        guard selectedRange().location == NSNotFound else {
+            return
+        }
+
+        textSelection = NSRange(location: 0, length: 0)
     }
 }
 

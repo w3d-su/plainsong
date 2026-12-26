@@ -710,6 +710,49 @@ the rendered slug.
 
 ### 7.1 Web view setup
 
+- In macOS split view, Undo and Redo from the focused preview use the same native
+  history and Edit menu validation as Source, without moving focus. Only the editor
+  that published the current document revision and still owns the writer for
+  that window is eligible. Menu lookup never acquires the writer. Marked text,
+  an external resolution in progress, writer release (even on identical Reload)
+  and adoption by another window all block routing.
+  A whole-source write does not register an undo step. Switching document bindings
+  or installing different source from outside the editor (an App whole-source write,
+  reload, writer activation or reconciliation) discards stale undo and redo ranges,
+  including the edit still being published.
+  Rename, Move and an identical Reload release the writer but keep the text and its
+  history. In Source, the next Undo, Redo, paste, text drop from another view,
+  Services, yank or word-case edit takes the writer back before it changes the text,
+  as typing does, even if the view has not received the new revision yet.
+  A read-only editor or an active composition blocks paste, drop, Services insertion,
+  yank and word-case edits before writer activation. A blocked paste or drop cannot
+  start image placement. An outstanding placement checks editability again at commit.
+  Disabling input cancels marked text and restores any source it temporarily replaced.
+  Thumbnails recover without another keystroke. Navigation waiting for composition
+  retries when selection is available. A late IME update leaves both undisturbed.
+  A refused Services insertion or external text drop reports failure even if the
+  pasteboard read succeeded.
+  Paste, Services, yank, word-case commands and text dropped from another view first catch
+  up with App's revision. If the source has changed, the whole command is refused at every
+  caret, never applied to some of them. Typing or pressing Delete at several carets after a
+  cancelled composition follows the same rule; a commit still merges from its retained base.
+  When one native command edits several ranges, Source submits the result once.
+  Typing and keyboard deletion at several carets use native text replacement.
+  Decomposing Backspace removes one component at each insertion point and retains
+  each distinct resulting caret.
+  If two keyboard deletion ranges overlap, Source refuses the entire command
+  before changing the text. Adjacent ranges remain valid.
+  Single-selection behaviors such as pairing, skip-over, list continuation and
+  automatic completion do not run in the middle of a multi-range command.
+  An exact rollback restores every selection and keeps earlier Undo and Redo.
+  An accepted command is one Undo step, and Undo and Redo each submit once
+  ([multi-range history](docs/decisions/2026-12-23-multi-range-source-history.md)).
+  Cut and Edit > Delete do not have this guard: they check each selection separately.
+  A rejected publication revokes Preview's target even when the text already
+  matches. Keep Mine with unchanged source preserves prior Undo and Redo. So do
+  refused typing, paste, text drops from another view, Services, yank, word-case and math commands, composition
+  commits and Replace operations that restore their exact starting revision and text; the
+  refusal itself is not registered. Formatting and Find remain focus-specific.
 - One `WKWebView` per editor pane loads the bundled `index.html` once and
   stays alive (re-render via JS, never reload the page per keystroke). Only the editor
   view's `@StateObject` state owns its `PreviewController`: closures stored on the
@@ -842,12 +885,12 @@ separate in-flight table with the same 64-entry bound. Failed renders remain
 reinitializes Mermaid, clears both tables, and re-renders every visible diagram because
 the theme is baked into its SVG. Checkbox inputs remain enabled and clickable. A click
 reaches a mounted editor as a native one-character edit (`EditorCommandProxy.replace`),
-its own ⌘Z step once the editor has focus (the click leaves focus in the preview), with
-the caret after it. A refused insertion or rejected publication preserves the selection
-and leaves no undo step. The editor takes it only with the clicked session's binding
-installed at the clicked revision, the expected character in place, and no WYSIWYG
-projection, marked text, pending writer lease or deferred document switch. The editor
-checks the binding, revision and expected UTF-16 text again after writer activation.
+its own ⌘Z step, with the caret after it. The click leaves focus in the preview, which
+routes Undo and Redo to that step (§7.1). A refused insertion or rejected publication
+preserves the selection and leaves no undo step. The editor takes it only with the clicked
+session's binding installed at the clicked revision, the expected character in place, and
+no WYSIWYG projection, marked text, pending writer lease or deferred document switch. The
+editor checks the binding, revision and expected UTF-16 text again after writer activation.
 If the editor is absent or refuses the click, App uses the same source range for a
 whole-source update. After a refusal, App rechecks that the same session is still
 shown at the clicked revision and that neither an external reload nor Keep Mine
