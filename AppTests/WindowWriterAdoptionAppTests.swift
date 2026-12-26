@@ -1,6 +1,7 @@
+import Combine
 @testable import EditorKit
 import Foundation
-import MarkdownCore
+@testable import MarkdownCore
 @testable import Plainsong
 import XCTest
 
@@ -118,6 +119,78 @@ final class WindowWriterAdoptionAppTests: SharedRootAppTestCase {
         XCTAssertEqual(oldBinding.sourceContract.writer(.activate(old, from: current)), .rejected(current))
         XCTAssertEqual(binding.sourceContract.writer(.activate(adopted, from: current)), .activated(current))
         XCTAssertEqual(primary.editorWriterInstallations[ObjectIdentifier(session)], adopted)
+    }
+
+    /// The writer can synchronize and retry before the Inspector's count finishes. Only the
+    /// session can tell the other window about the final source when all counts stay equal.
+    func testInspectorPublicationSurvivesAnAuthorizedEditFromAnotherWindow() async throws {
+        let original = "---\ndate: 2026-12-23\n---\nalpha\n"
+        let inspected = "---\ndate: 2026-12-24\n---\nalpha\n"
+        let edited = "---\ndate: 2026-12-24\n---\nbravo\n"
+        let root = try makeRoot("shared", files: ["post.md": "saved"])
+        try primary.activateFileSession(url: root.appendingPathComponent("post.md"))
+        let session = primary.shownSession
+        session.replaceText(original)
+        second.setCurrentDocument(session, requestingEditorFocus: false)
+        XCTAssertTrue(session.isDirty)
+        XCTAssertTrue(second.shownSession === session)
+        let binding = second.editorDocumentBinding(for: session)
+        let writer = installation(binding)
+        binding.onLifecycle(.installed(writer))
+        defer { binding.onLifecycle(.revoked(writer)) }
+        await primary.completionWorkspaceTask?.value
+        await second.completionWorkspaceTask?.value
+        XCTAssertEqual(session.availableStatistics, TextStatistics(text: inspected))
+        XCTAssertEqual(session.availableStatistics, TextStatistics(text: edited))
+
+        var received: [EditorDocumentSourceSnapshot] = []
+        var windowUpdates = 0
+        let sessionProbe = session.objectWillChange.sink { received.append(binding.sourceContract.snapshot()) }
+        let firstProbe = primary.objectWillChange.sink { windowUpdates += 1 }
+        let secondProbe = second.objectWillChange.sink { windowUpdates += 1 }
+        defer {
+            sessionProbe.cancel()
+            firstProbe.cancel()
+            secondProbe.cancel()
+        }
+
+        // Stay on the main actor until the second count is scheduled, so the first cannot finish.
+        let stale = snapshot(session)
+        primary.replaceDocumentText(inspected, in: session)
+        let superseded = try XCTUnwrap(session.statisticsTask)
+        let current = snapshot(session)
+        XCTAssertEqual(current, EditorDocumentSourceSnapshot(source: inspected, revision: stale.revision + 1))
+        XCTAssertEqual(binding.sourceContract.writer(.activate(writer, from: stale)), .synchronize(current))
+        XCTAssertEqual(binding.sourceContract.writer(.activate(writer, from: current)), .activated(current))
+        let latest = EditorDocumentSourceSnapshot(source: edited, revision: current.revision + 1)
+        XCTAssertEqual(
+            binding.sourceContract.publish(publication(writer, session: session, text: edited)),
+            .accepted(latest, sourceWasReconciled: false)
+        )
+        primary.cancelAutosave(for: session)
+        let finalCount = try XCTUnwrap(session.statisticsTask)
+        XCTAssertTrue(superseded.isCancelled)
+        XCTAssertTrue(received.isEmpty)
+        await finalCount.value
+        await superseded.value
+        XCTAssertEqual(received, [latest])
+        XCTAssertEqual(snapshot(session), latest)
+        XCTAssertEqual(session.availableStatistics, TextStatistics(text: edited))
+        XCTAssertNil(session.statisticsTask)
+
+        let next = edited.replacingOccurrences(of: "bravo", with: "delta")
+        XCTAssertEqual(
+            binding.sourceContract.publish(publication(writer, session: session, text: next)),
+            .accepted(EditorDocumentSourceSnapshot(source: next, revision: latest.revision + 1),
+                      sourceWasReconciled: false)
+        )
+        primary.cancelAutosave(for: session)
+        let editorCount = try XCTUnwrap(session.statisticsTask)
+        await editorCount.value
+        await primary.completionWorkspaceTask?.value
+        await second.completionWorkspaceTask?.value
+        XCTAssertEqual(received, [latest], "Editor-only typing must not repeat the Inspector notification")
+        XCTAssertEqual(windowUpdates, 0)
     }
 
     func testLateInstallFromPreviousWindowCannotAcquireWriterOnEitherSideOfAdopterInstall() throws {
