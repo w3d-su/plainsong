@@ -14,7 +14,7 @@
 | Commit | 主執行緒完成該次編輯的版面、繪製與送出 | 16 ms |
 | Refresh | commit 之後第一次螢幕更新 | — |
 | Highlight | 該次按鍵的可視範圍上色完成 | 50 ms |
-| Preview render | 交給 JavaScript 到 `renderComplete`，不含 150 ms 防抖 | 100 ms（100 KB 文件） |
+| Preview render | 交給 JavaScript 到 `renderComplete`，不含 150 ms 防抖 | p95 < 100 ms（預覽可見的 100 KB 文件） |
 
 **Commit 不等於「按鍵到畫面」。** 字實際亮在面板上的時間通常比 Refresh 再晚一次螢幕
 更新，App 內部量不到。所以 Commit 的 p95 低於 16 ms 表示 App 沒有拖慢那一格，不能
@@ -54,11 +54,18 @@
 
 ## 怎麼讀結果
 
-- 預算比的是 p95。`budgets` 陣列列出每個有樣本的指標是否在預算內。
+- `budgets` 只列出有樣本且適用預算的指標。p95 必須嚴格低於門檻，等於門檻也算超標。
+- `preview render` 以開始量測前的 UTF-8 內容判定工作量。100 KB 指 100,000 bytes，
+  也包含專案的 `perf-100kb.md`（91,486 bytes，SHA-256 須與[素材清單](../../IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt)一致）。
+  拷貝改名不影響判定，探針暫時插入的字元也不計入。
 - `highlightMissing` 是等待時間內沒有上色完成的按鍵數。不為零表示上色慢於等待上限
   （預設 500 ms）或被後續按鍵取代，要看原始樣本。
-- `previewWasVisible` 為 false 時，預覽不在畫面上，WebKit 可能降速，Preview render 的
-  數字只能參考。iPhone 的原始碼模式就是這種情況。
+- 探針在每次預覽取樣前、等待期間與回報完成時檢查窗格。只要有一次隱藏，
+  `environment.previewWasVisible` 就是 `false`。iPhone 原始碼模式的預覽仍掛在視窗中，
+  也算隱藏。舊報告只在結束時檢查視窗掛載，無法據此確認取樣期間的可見性。
+- 預覽隱藏或文件大小不符時，`preview` 原始樣本、`previewRender` 統計和
+  `previewTimeouts` 仍供診斷。`budgets` 省略整組預覽判定，輸入與上色照常評估。
+  缺少預覽判定時，該關卡仍為 OPEN。
 - `frameIntervalMilliseconds` 約 16.7 表示這次以 60 Hz 取樣。iPhone 即使是 120 Hz 面板
   也是如此，因為 App 沒有在 Info.plist 要求更高更新率。
 - `large-1mb.md` 驗的是內容正確與能否順暢編輯，不套用 100 KB 的預覽預算。

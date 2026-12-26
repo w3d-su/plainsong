@@ -95,6 +95,7 @@ struct IOSPerformanceEnvironment: Codable, Equatable {
     var thermalStateAtEnd: String
     var lowPowerMode: Bool
     var editorWasFirstResponder: Bool
+    /// True only when the preview was visible throughout the probe's sampling checks.
     var previewWasVisible: Bool
     var startedAt: Date
 }
@@ -106,6 +107,14 @@ struct IOSPerformanceDocument: Codable, Equatable {
     var utf16Length: Int
     var sha256: String
     var caretUTF16Offset: Int
+
+    /// Use the original UTF-8 workload before the probe inserts its temporary characters.
+    /// The canonical 100 KB fixture is 91,486 bytes. Match its content even on renamed copies
+    /// (IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt).
+    var isPreviewBudgetWorkload: Bool {
+        utf8Bytes == 100_000 || (utf8Bytes == 91486 &&
+            sha256 == "abf647e3d51a8c7828aa9fcd6ea8078b55e2c3bfe332a797198712ef66df3297")
+    }
 }
 
 /// Budgets from docs/release-performance.md. A comparison is reported only for a metric that has samples.
@@ -150,10 +159,12 @@ struct IOSPerformanceReport: Codable, Equatable {
         highlight = .of(highlights)
         highlightMissing = typing.count - highlights.count
         previewRender = .of(preview.map(\.renderMilliseconds))
+        // Keep the complete distribution for diagnostics, including mixed-visibility runs.
+        let comparePreview = environment.previewWasVisible && document.isPreviewBudgetWorkload
         budgets = [
             budget("keystroke commit", 16, commit),
             budget("visible highlight", 50, highlight),
-            budget("preview render", 100, previewRender),
+            budget("preview render", 100, comparePreview ? previewRender : nil),
         ].compactMap { $0 }
         inadmissibleReasons = Self.reasons(for: self)
     }

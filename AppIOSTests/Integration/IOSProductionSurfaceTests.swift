@@ -136,6 +136,43 @@ final class IOSProductionSurfaceTests: XCTestCase {
         XCTAssertTrue(harness.runtime.scene.navigationPath.isEmpty)
     }
 
+    func testPerformanceProbeRequiresAVisibleMountedPreviewPane() throws {
+        let runtime = try makeHarness { _, _ in }.runtime
+        runtime.editor.attach(IOSSourceEditorDocumentBinding(
+            bindingID: UUID(), identity: IOSDocumentIdentity(rawValue: UUID()),
+            session: DocumentSession(text: "Preview", fileKind: .markdown), accessGeneration: 1, canWrite: true
+        ))
+        let target = try XCTUnwrap(runtime.performanceProbe.target())
+        let window = try makeHostedTestWindow()
+        let controller = UIViewController()
+        let container = IOSDualPaneContainerView(frame: window.bounds)
+        let preview = try XCTUnwrap(runtime.scene.previewHostView)
+        container.setPanes(editor: runtime.scene.editorHostView, preview: preview)
+        controller.view.addSubview(container)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        XCTAssertTrue(preview.window === window)
+        XCTAssertFalse(target.previewIsVisible(), "The source-only layout leaves the preview mounted")
+        runtime.scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
+        XCTAssertFalse(target.previewIsVisible(), "UIKit has not shown the pane yet")
+        container.apply(mode: runtime.scene.layout.containerMode)
+        XCTAssertTrue(target.previewIsVisible())
+        container.isHidden = true
+        XCTAssertFalse(target.previewIsVisible())
+        container.isHidden = false
+        window.isHidden = true
+        XCTAssertFalse(target.previewIsVisible())
+        window.isHidden = false
+        XCTAssertTrue(target.previewIsVisible())
+        runtime.scene.updateLayout(prefersRegularWidth: false, contentWidth: 390)
+        XCTAssertFalse(target.previewIsVisible(), "The layout has already switched back to source")
+        container.apply(mode: runtime.scene.layout.containerMode)
+        XCTAssertTrue(preview.window === window)
+        XCTAssertFalse(target.previewIsVisible())
+    }
+
     func testHostedViewsRetainTheInjectedNativeProviders() throws {
         let harness = try makeHarness { _, _ in }
         XCTAssertTrue(harness.runtime.scene.editorHostView === harness.runtime.editor.textView)

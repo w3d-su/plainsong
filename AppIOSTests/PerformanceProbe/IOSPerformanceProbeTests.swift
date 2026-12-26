@@ -1,4 +1,6 @@
 @testable import PlainsongIOS
+import PreviewKit
+import QuartzCore
 import UIKit
 import XCTest
 
@@ -53,6 +55,129 @@ final class IOSPerformanceProbeTests: XCTestCase {
         let decoded = try JSONDecoder.iso8601.decode(IOSPerformanceReport.self, from: report.encodedJSON())
         XCTAssertEqual(decoded.typing, report.typing)
         XCTAssertEqual(decoded.budgets, report.budgets)
+    }
+
+    func testVisiblePreviewUsesRenderP95AndStrictBudgetBoundaries() throws {
+        var report = makeReport(samples: 60, commit: 16, highlight: 50)
+        report.environment.previewWasVisible = true
+        report.summarize()
+        XCTAssertNil(report.previewRender)
+        XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight"])
+
+        for milliseconds in [99.99, 100, 100.01] {
+            report.preview = (0 ..< 20).map { index in
+                previewSample(index: index, milliseconds: index == 19 ? 400 : milliseconds)
+            }
+            report.summarize()
+
+            XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight", "preview render"])
+            XCTAssertEqual(report.budgets.map(\.budgetMilliseconds), [16, 50, 100])
+            XCTAssertEqual(report.budgets.map(\.withinBudget), [false, false, milliseconds < 100])
+            let result = try XCTUnwrap(report.budgets.last)
+            XCTAssertEqual(result.p95Milliseconds, milliseconds)
+            XCTAssertEqual(report.previewRender?.maximum, 400)
+        }
+    }
+
+    func testPreviewRecognizesTheCommittedFixtureByContentAcrossRenames() {
+        var report = makeReport(samples: 60)
+        report.environment.previewWasVisible = true
+        report.preview = [previewSample(index: 0, milliseconds: 110)]
+        report.document.name = "copy.md"
+        report.document.utf8Bytes = 91486
+        report.document.sha256 = "abf647e3d51a8c7828aa9fcd6ea8078b55e2c3bfe332a797198712ef66df3297"
+        report.summarize()
+        XCTAssertEqual(report.budgets.last?.metric, "preview render")
+        XCTAssertEqual(report.budgets.last?.withinBudget, false)
+
+        report.document.sha256 = String(repeating: "0", count: 64)
+        report.summarize()
+        XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight"])
+    }
+
+    func testHiddenOrWrongSizePreviewKeepsDiagnosticsAndOtherBudgets() throws {
+        for (visible, bytes) in [(false, 100_000), (true, 1_048_962), (true, 100_001), (true, 42)] {
+            var report = makeReport(samples: 60)
+            report.environment.previewWasVisible = visible
+            report.document.utf8Bytes = bytes
+            let samples = [previewSample(index: 0, milliseconds: 80), previewSample(index: 1, milliseconds: 140)]
+            report.preview = samples
+            report.previewTimeouts = 1
+            report.summarize()
+
+            XCTAssertTrue(report.isAdmissible)
+            XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight"])
+            XCTAssertEqual(report.budgets.map(\.withinBudget), [true, true])
+            XCTAssertEqual(report.previewRender?.p95, 140)
+            XCTAssertEqual(report.preview, samples)
+            XCTAssertEqual(report.previewTimeouts, 1)
+            let decoded = try JSONDecoder.iso8601.decode(IOSPerformanceReport.self, from: report.encodedJSON())
+            XCTAssertEqual(decoded, report)
+        }
+    }
+
+    func testLegacyReportPreservesRecordedVerdictUntilResummarized() throws {
+        var legacy = makeReport(samples: 60)
+        legacy.schema = 1
+        legacy.preview = [previewSample(index: 0, milliseconds: 90)]
+        legacy.summarize()
+        legacy.budgets.append(IOSPerformanceBudgetResult(
+            metric: "preview render", budgetMilliseconds: 100, p95Milliseconds: 90, withinBudget: true
+        ))
+        var decoded = try JSONDecoder.iso8601.decode(IOSPerformanceReport.self, from: legacy.encodedJSON())
+        XCTAssertEqual(decoded, legacy)
+        decoded.summarize()
+        XCTAssertEqual(decoded.budgets.map(\.metric), ["keystroke commit", "visible highlight"])
+        XCTAssertEqual(decoded.previewRender, legacy.previewRender)
+    }
+
+    func testHiddenRenderStaysDiagnosticWhenPreviewReturnsBeforeTheRunEnds() async throws {
+        let host = try ProbeHost(text: String(repeating: "123456789\n", count: 10000))
+        var render: (@MainActor (PreviewRenderTiming) -> Void)?
+        var visible = true
+        var target = host.target()
+        target.setRenderObserver = { render = $0 }
+        target.previewIsVisible = { visible }
+        let probe = IOSPerformanceProbe()
+        probe.target = { target }
+        probe.configuration = .fast(samples: 0)
+        probe.configuration.warmUpCount = 0
+        probe.configuration.previewSampleCount = 2
+        var version = 0
+        host.onChange = {
+            guard let render else { return }
+            version += 1
+            visible = version != 1
+            let now = CACurrentMediaTime()
+            render(PreviewRenderTiming(renderID: version, version: version, sentUptime: now, completedUptime: now))
+            visible = true
+        }
+
+        let report = try await probe.run()
+        XCTAssertTrue(visible)
+        XCTAssertFalse(report.environment.previewWasVisible)
+        XCTAssertEqual(report.document.utf8Bytes, 100_000)
+        XCTAssertEqual(report.preview.map(\.version), [1, 2])
+        XCTAssertEqual(report.previewRender?.count, 2)
+        XCTAssertFalse(report.budgets.contains { $0.metric == "preview render" })
+        XCTAssertTrue(report.documentRestored)
+        XCTAssertNil(render)
+
+        // Only the first completion was hidden. A new run on the same copy starts fresh.
+        let control = try await probe.run()
+        XCTAssertTrue(control.environment.previewWasVisible)
+        XCTAssertEqual(control.previewRender?.count, 2)
+        XCTAssertEqual(control.budgets.last?.metric, "preview render")
+        XCTAssertEqual(control.budgets.last?.withinBudget, true)
+        XCTAssertTrue(control.documentRestored)
+        XCTAssertNil(render)
+    }
+
+    private func previewSample(index: Int, milliseconds: Double) -> IOSPerformancePreviewSample {
+        IOSPerformancePreviewSample(
+            index: index, version: index + 1, renderMilliseconds: milliseconds,
+            editToCompleteMilliseconds: milliseconds + 150
+        )
     }
 
     func testRunTypesMeasuresAndRestoresTheDocument() async throws {

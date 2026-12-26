@@ -127,7 +127,17 @@ extension IOSProductionRuntime {
                 editor.onHighlightApplied = observer.map { painted in { _ in painted() } }
             },
             setRenderObserver: { preview.renderTimingObserver = $0 },
-            previewIsVisible: { preview.webView.window != nil }
+            previewIsVisible: { [weak scene, weak preview] in
+                // The dual-pane container keeps both views mounted in source-only mode.
+                guard scene?.layout.showsPreview == true, let view = preview?.webView,
+                      view.window != nil else { return false }
+                var ancestor: UIView? = view
+                while let current = ancestor {
+                    guard !current.isHidden, current.alpha > 0 else { return false }
+                    ancestor = current.superview
+                }
+                return true
+            }
         )
     }
 }
