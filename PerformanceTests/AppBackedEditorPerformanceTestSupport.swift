@@ -87,10 +87,13 @@ extension AppBackedEditorPerformanceTests {
         let appState = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
         let location = try authority.location(relativePath: fileName)
         let read = try MarkdownFileStore().loadResult(at: location)
-        appState.anchoredSessionFileBindings[ObjectIdentifier(session)] = AnchoredWorkspaceSessionFileBinding(
-            location: location, identity: read.metadata.identity, sha256Digest: read.sha256Digest
-        )
-        appState.registry.sessionCache[documentURL.standardizedFileURL] = session
+        appState.registry.table[session: ObjectIdentifier(session)]
+            .anchoredFileBinding = AnchoredWorkspaceSessionFileBinding(
+                location: location,
+                identity: read.metadata.identity,
+                sha256Digest: read.sha256Digest
+            )
+        appState.registry.setWarmSession(session, at: documentURL.standardizedFileURL)
         appState.recordKnownDiskText(source, for: documentURL)
         let binding = appState.editorDocumentBinding(for: session)
         let editor = MarkdownEditorView(
@@ -157,18 +160,18 @@ extension AppBackedEditorPerformanceTests {
 
     func tearDownAppFixture(_ fixture: AppFixture) {
         tearDownFixture(fixture.editor)
-        fixture.appState.autosaveTask?.cancel()
+        fixture.appState.registry.autosaveTask?.cancel()
         fixture.appState.shownSession.statisticsTask?.cancel()
-        fixture.appState.completionWorkspaceTask?.cancel()
+        fixture.appState.windowState.completionWorkspaceTask?.cancel()
         try? FileManager.default.removeItem(at: fixture.rootURL)
     }
 
     func cancelScheduledAppWork(in appState: AppState) {
-        appState.autosaveTask?.cancel()
-        appState.autosaveTask = nil
+        appState.registry.autosaveTask?.cancel()
+        appState.registry.autosaveTask = nil
         appState.shownSession.statisticsTask?.cancel()
-        appState.completionWorkspaceTask?.cancel()
-        appState.completionWorkspaceTask = nil
+        appState.windowState.completionWorkspaceTask?.cancel()
+        appState.windowState.completionWorkspaceTask = nil
     }
 
     func assertHostedAppStateStaleIMEBoundary(
@@ -202,7 +205,7 @@ extension AppBackedEditorPerformanceTests {
         let suffix = String(fixture.session.text.dropFirst(basePrefix.count))
         let currentSource = "A\u{1F9EA}B" + suffix
         let expectedSource = expectedPrefix + suffix
-        fixture.appState.editorDocumentSourceFullComparisonCounts.removeAll()
+        fixture.appState.registry.editorDocumentSourceFullComparisonCounts.removeAll()
         fixture.editor.textView.textSelection = NSRange(location: caretLocation, length: 0)
         fixture.editor.textView.setMarkedText(
             "\u{310A}",
@@ -238,14 +241,14 @@ extension AppBackedEditorPerformanceTests {
             line: line
         )
         XCTAssertGreaterThan(
-            fixture.appState.editorDocumentSourceFullComparisonCounts[.applicationSource, default: 0],
+            fixture.appState.registry.editorDocumentSourceFullComparisonCounts[.applicationSource, default: 0],
             0,
             "App-source calibration did not observe its production stale comparison",
             file: file,
             line: line
         )
         XCTAssertGreaterThan(
-            fixture.appState.editorDocumentSourceFullComparisonCounts[.nativeView, default: 0],
+            fixture.appState.registry.editorDocumentSourceFullComparisonCounts[.nativeView, default: 0],
             0,
             "Native-source calibration did not observe its production reconciliation comparison",
             file: file,
@@ -259,13 +262,13 @@ extension AppBackedEditorPerformanceTests {
         line: UInt = #line
     ) {
         XCTAssertEqual(
-            appState.editorDocumentSourceFullComparisonCounts[.applicationSource, default: 0],
+            appState.registry.editorDocumentSourceFullComparisonCounts[.applicationSource, default: 0],
             0,
             file: file,
             line: line
         )
         XCTAssertEqual(
-            appState.editorDocumentSourceFullComparisonCounts[.nativeView, default: 0],
+            appState.registry.editorDocumentSourceFullComparisonCounts[.nativeView, default: 0],
             0,
             file: file,
             line: line

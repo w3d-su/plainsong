@@ -17,6 +17,34 @@ protocol RecentItemPersisting: AnyObject {
 
 extension RecentItemStore: RecentItemPersisting {}
 
+protocol WorkspaceDirectoryScanning: Sendable {
+    func snapshotCapture(root: URL) async throws -> WorkspaceDirectorySnapshotCapture
+    func snapshotCapture(root: URL, pruning: WorkspaceScanPruning) async throws -> WorkspaceDirectorySnapshotCapture
+}
+
+extension WorkspaceDirectoryScanning {
+    func snapshotCapture(root: URL, pruning _: WorkspaceScanPruning) async throws -> WorkspaceDirectorySnapshotCapture {
+        try await snapshotCapture(root: root)
+    }
+}
+
+extension WorkspaceDirectoryScanner: WorkspaceDirectoryScanning {}
+
+enum WorkspaceSelectionFocus {
+    @TaskLocal static var requestsEditorFocus = true
+}
+
+@MainActor
+enum UnwiredContainerHook {
+    static var reportOverrideForTesting: (@MainActor (_ hook: StaticString, _ fileID: StaticString, _ line: UInt)
+        -> Void)?
+
+    static func report(_ hook: StaticString, fileID: StaticString, line: UInt) {
+        if let reportOverrideForTesting { reportOverrideForTesting(hook, fileID, line); return }
+        assertionFailure("\(hook) was called before AppState connected it, from \(fileID):\(line)")
+    }
+}
+
 protocol ExternalReloadApplicationPreparing: Sendable {
     func prepare(
         snapshot: WorkspaceCoherentFileSnapshot,
@@ -24,6 +52,7 @@ protocol ExternalReloadApplicationPreparing: Sendable {
     ) async -> ExternalReloadApplicationPayload?
 }
 
+// swiftlint:disable:next type_name
 struct ProductionExternalReloadApplicationPreparer: ExternalReloadApplicationPreparing {
     private let willPrepare: (@Sendable () -> Void)?
     private let didPrepare: (@Sendable () -> Void)?
@@ -89,12 +118,14 @@ struct FileWriteArtifactNotice: Identifiable, Equatable {
     }
 }
 
+// swiftlint:disable:next type_name
 enum IndeterminateFileWriteReconciliationState: Equatable {
     case symbolicLink
     case notRegularFile
     case unreadable
 }
 
+// swiftlint:disable:next type_name
 struct IndeterminateFileWriteReconciliationPrompt: Equatable {
     let fileURL: URL
     let state: IndeterminateFileWriteReconciliationState

@@ -74,6 +74,7 @@ final class WindowState: ObservableObject {
         didSet { noteEditorReplaceAuthorityInputDidChange() }
     }
 
+    // swiftlint:disable:next identifier_name
     @Published var indeterminateFileWriteReconciliationPrompt:
         IndeterminateFileWriteReconciliationPrompt?
     @Published var wysiwygFallbackMessage: String?
@@ -138,4 +139,13 @@ final class WindowState: ObservableObject {
     ) {
         onExportHTMLContextChange(reason, fileID, line)
     }
+}
+
+@MainActor
+final class EditorNavigationChannelState {
+    var generation: UInt64 = 0
+    var lastWorkspaceSearchNavigationID: UInt64?
+    #if DEBUG
+        var writeHistory: [String] = []
+    #endif
 }

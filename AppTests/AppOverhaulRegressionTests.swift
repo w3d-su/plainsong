@@ -290,7 +290,7 @@ final class AppOverhaulRegressionTests: XCTestCase {
             let file = sub.appendingPathComponent("doc.md")
             try Data("doc \(index)\n".utf8).write(to: file)
             let location = try rootAuthority.canonicalizedLocation(forFileURL: file)
-            authorities.append(try prepareEditorImageAssetDocumentAuthority(at: location))
+            try authorities.append(prepareEditorImageAssetDocumentAuthority(at: location))
         }
         let afterFDs = openFileDescriptorCount()
         XCTAssertEqual(authorities.count, 16)

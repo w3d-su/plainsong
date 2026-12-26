@@ -4,7 +4,6 @@ import MarkdownCore
 import PreviewKit
 import SwiftUI
 
-/// Document column: jump bar, notices, Find bar, editor (+ preview), status bar.
 struct EditorWorkspace: View {
     @EnvironmentObject private var appState: AppState
     @StateObject private var preview = LazyPreviewController()
@@ -17,7 +16,7 @@ struct EditorWorkspace: View {
                 fileURL: appState.shownSession.fileURL,
                 relativePathInWorkspace: appState.currentDocumentRelativePathInWorkspace,
                 fileKind: appState.shownSession.fileKind,
-                isSaving: appState.isSaving,
+                isSaving: appState.registry.isSaving,
                 workspaceTree: { [appState] in appState.workspaceTree },
                 openNode: { [appState] in appState.selectWorkspaceNode(id: $0) }
             )
@@ -27,22 +26,20 @@ struct EditorWorkspace: View {
 
             if appState.workspaceMutationRecoveryBannerPlacement == .editor {
                 WorkspaceMutationRecoveryBanner().columnRow()
-            } else if appState.indeterminateFileWriteReconciliationPrompt != nil {
+            } else if appState.windowState.indeterminateFileWriteReconciliationPrompt != nil {
                 FileWriteReconciliationBanner().columnRow()
-            } else if appState.missingFilePrompt != nil {
+            } else if appState.windowState.missingFilePrompt != nil {
                 MissingFileBanner().columnRow()
-            } else if appState.externalChangePrompt != nil {
+            } else if appState.windowState.externalChangePrompt != nil {
                 ExternalChangeBanner().columnRow()
             }
 
             if let fallbackMessage = appState.wysiwygFallbackMessage {
                 WYSIWYGFallbackBanner(message: fallbackMessage).columnRow()
             }
-
             if let themeNotice = appState.preferences.editorThemeFallbackNotice {
                 EditorThemeFallbackBanner(message: themeNotice).columnRow()
             }
-
             if appState.editorFindHost.ui.isBarVisible {
                 EditorFindBar().columnRow()
             }
@@ -57,8 +54,6 @@ struct EditorWorkspace: View {
                     scrollCoordinator: scrollCoordinator
                 )
                 .environmentObject(appState)
-                // No minimum: a window narrower than Split squeezes both panes evenly, and a
-                // short window shortens them.
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 .workspaceFrameProbe("editor")
                 .clipped()
@@ -66,7 +61,6 @@ struct EditorWorkspace: View {
 
                 if appState.isPreviewVisible {
                     Divider()
-
                     PreviewPane(
                         session: appState.shownSession,
                         controller: preview.controller { [appState, scrollCoordinator] controller in
@@ -81,27 +75,17 @@ struct EditorWorkspace: View {
             }
 
             Divider()
-
-            WorkspaceStatusBar(session: appState.shownSession)
-                .columnRow()
+            WorkspaceStatusBar(session: appState.shownSession).columnRow()
         }
-        // Top-aligned: in a window shorter than the chrome, the status bar leaves first.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
 
-    /// Wires a controller created on the first preview show (`LazyPreviewController`).
-    /// Closures that outlive this body (the controller's callbacks, the jump bar's AppKit
-    /// menu targets) capture `appState` and the coordinator, never `self`: a copy of this
-    /// view holds the `@StateObject` storage, so capturing it retains the controller and its
-    /// web view from the controller itself, and from any removed view still autoreleased.
-    /// Static, so it cannot capture `self` by accident.
     private static func configure(
         _ controller: PreviewController,
         appState: AppState,
         scrollCoordinator: EditorPreviewScrollCoordinator
     ) {
         scrollCoordinator.connect(previewController: controller)
-
         controller.onPreviewScrolled = { line in
             guard appState.preferences.typewriterSyncEnabled else { return }
             scrollCoordinator.previewScrolled(to: line)
@@ -109,9 +93,7 @@ struct EditorWorkspace: View {
         controller.onCheckboxToggled = { line, checked, version, session in
             appState.setTaskCheckbox(line: line, checked: checked, version: version, in: session)
         }
-        controller.onLinkClicked = { href in
-            appState.openPreviewLink(href)
-        }
+        controller.onLinkClicked = { appState.openPreviewLink($0) }
     }
 }
 
@@ -124,10 +106,7 @@ private struct DocumentEditor: View {
 
     var body: some View {
         let editorBinding = appState.editorDocumentBinding(for: session)
-        let presentation = EditorPresentationPolicy.resolve(
-            usesWYSIWYGPresentation: usesWYSIWYGPresentation
-        )
-
+        let presentation = EditorPresentationPolicy.resolve(usesWYSIWYGPresentation: usesWYSIWYGPresentation)
         MarkdownEditorView(
             text: editorBinding.text,
             fileKind: session.fileKind,
@@ -143,39 +122,38 @@ private struct DocumentEditor: View {
             documentBindingID: editorBinding.id,
             onDocumentBindingLifecycle: editorBinding.onLifecycle,
             documentSourceContract: editorBinding.sourceContract,
-            navigationCommand: appState.editorNavigationCommand,
+            navigationCommand: appState.windowState.editorNavigationCommand,
             findMatchHighlight: appState.editorFindMatchHighlight,
             scrollProxy: scrollCoordinator.editorProxy,
-            completionWorkspace: appState.completionWorkspace,
+            completionWorkspace: appState.windowState.completionWorkspace,
             imageAssetInserter: appState.editorImageAssetInserter,
             imageAssetContextID: appState.sessionStateURL(for: session)?.path(percentEncoded: false),
             _developmentPresentation: presentation,
             _developmentImageThumbnails: appState.editorImageThumbnailConfiguration(
-                for: session,
-                presentation: presentation
+                for: session, presentation: presentation
             ),
-            onWYSIWYGMechanismFailure: { reason in
-                appState.handleWYSIWYGMechanismFailure(reason)
-            }
+            onWYSIWYGMechanismFailure: { appState.handleWYSIWYGMechanismFailure($0) }
         )
-        .onAppear {
-            scrollCoordinator
-                .setEditorScrollForwardingEnabled(isPreviewVisible && appState.preferences.typewriterSyncEnabled)
+        .onAppear { syncScrollForwarding(
+            isVisible: isPreviewVisible,
+            enabled: appState.preferences.typewriterSyncEnabled
+        ) }
+        .onChange(of: isPreviewVisible) { _, visible in
+            syncScrollForwarding(isVisible: visible, enabled: appState.preferences.typewriterSyncEnabled)
         }
-        .onChange(of: isPreviewVisible) { _, isVisible in
-            scrollCoordinator.setEditorScrollForwardingEnabled(isVisible && appState.preferences.typewriterSyncEnabled)
-        }
-        .onChange(of: appState.preferences.typewriterSyncEnabled) { _, isEnabled in
-            scrollCoordinator.setEditorScrollForwardingEnabled(isPreviewVisible && isEnabled)
+        .onChange(of: appState.preferences.typewriterSyncEnabled) { _, enabled in
+            syncScrollForwarding(isVisible: isPreviewVisible, enabled: enabled)
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+    }
+
+    private func syncScrollForwarding(isVisible: Bool, enabled: Bool) {
+        scrollCoordinator.setEditorScrollForwardingEnabled(isVisible && enabled)
     }
 }
 
 enum EditorPresentationPolicy {
-    static func resolve(
-        usesWYSIWYGPresentation: Bool
-    ) -> MarkdownEditorDevelopmentPresentation {
+    static func resolve(usesWYSIWYGPresentation: Bool) -> MarkdownEditorDevelopmentPresentation {
         usesWYSIWYGPresentation ? .inlineFoldRevealWithLinkFolding : .source
     }
 }
@@ -200,11 +178,7 @@ private struct PreviewPane: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .onAppear {
-            controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
-            controller.setTheme(appState.preferences.livePreviewTheme)
-            controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
-            controller.setLineBreaks(appState.preferences.previewLineBreaks)
-            controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
+            syncController()
             controller.render(session.currentTextChange, for: session)
         }
         .onChange(of: appState.previewAssetRootURL) { _, rootURL in
@@ -215,23 +189,133 @@ private struct PreviewPane: View {
             controller.setPresentedDocumentIdentifier(identity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
-        .onChange(of: appState.preferences.livePreviewTheme) { _, theme in
-            controller.setTheme(theme)
-        }
-        .onChange(of: appState.preferences.allowsRemoteImages) { _, allowsRemoteImages in
-            controller.setAllowsRemoteImages(allowsRemoteImages)
-        }
+        .onChange(of: appState.preferences.livePreviewTheme) { _, theme in controller.setTheme(theme) }
+        .onChange(of: appState.preferences.allowsRemoteImages) { _, allows in controller.setAllowsRemoteImages(allows) }
         .onChange(of: appState.preferences.previewLineBreaks) { _, lineBreaks in
             controller.setLineBreaks(lineBreaks)
             controller.render(session.currentTextChange, for: session)
         }
         .task(id: ObjectIdentifier(session)) {
-            controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
-            controller.setTheme(appState.preferences.livePreviewTheme)
-            controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
-            controller.setLineBreaks(appState.preferences.previewLineBreaks)
-            controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
+            syncController()
             await controller.observe(session)
         }
     }
+
+    private func syncController() {
+        controller.setWorkspaceAssetRoot(appState.previewAssetRootURL)
+        controller.setTheme(appState.preferences.livePreviewTheme)
+        controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
+        controller.setLineBreaks(appState.preferences.previewLineBreaks)
+        controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
+    }
+}
+
+@MainActor
+final class EditorPreviewScrollCoordinator: ObservableObject {
+    typealias Clock = @MainActor () -> UInt64
+    static let ownerDecayNanoseconds: UInt64 = 100_000_000
+    let editorProxy = EditorScrollProxy()
+    private weak var previewController: PreviewController?
+    private(set) var previewScrollDeliveryReceipt: PreviewScrollDeliveryReceipt?
+    private var claimedScrollOwner: ScrollOwner = .none
+    private var scrollOwnerDeadline: UInt64 = 0
+    private var isEditorScrollForwardingEnabled = false
+    private var previewScrollRequestID: UInt64 = 0
+    private var previewScrollDeliveryOverride: ((Int, Bool, String?, @escaping @MainActor (Bool) -> Void) -> Void)?
+    private var now: Clock = { DispatchTime.now().uptimeNanoseconds }
+
+    var scrollOwner: ScrollOwner {
+        now() < scrollOwnerDeadline ? claimedScrollOwner : .none
+    }
+
+    #if DEBUG
+        weak static var latestDebugInstance: EditorPreviewScrollCoordinator?
+        var previewControllerForTesting: PreviewController? {
+            previewController
+        }
+    #endif
+
+    init() {
+        editorProxy.onScrollIntent = { [weak self] in self?.handleEditorScrollIntent($0) }
+        #if DEBUG
+            Self.latestDebugInstance = self
+        #endif
+    }
+
+    func connect(previewController: PreviewController) {
+        self.previewController = previewController
+    }
+
+    func setEditorScrollForwardingEnabled(_ isEnabled: Bool) {
+        isEditorScrollForwardingEnabled = isEnabled
+    }
+
+    func previewScrolled(to line: Int) {
+        guard scrollOwner != .editor else { return }
+        setScrollOwner(.preview)
+        editorProxy.scrollToLine(line)
+    }
+
+    private func handleEditorScrollIntent(_ intent: EditorScrollIntent) {
+        switch intent {
+        case let .viewportChanged(line):
+            guard isEditorScrollForwardingEnabled, scrollOwner != .preview else { return }
+            setScrollOwner(.editor)
+            if let override = previewScrollDeliveryOverride {
+                override(line, false, nil) { _ in }
+            } else {
+                previewController?.scrollToLine(line, animated: false)
+            }
+        case let .navigation(line, documentIdentity):
+            if scrollOwner == .preview { setScrollOwner(.preview) }
+            deliverNavigationScroll(to: line, documentIdentifier: documentIdentity.rawValue)
+        }
+    }
+
+    private func deliverNavigationScroll(to line: Int, documentIdentifier: String) {
+        previewScrollRequestID &+= 1
+        let requestID = previewScrollRequestID
+        let ownerAtDispatch = scrollOwner
+        let completion: @MainActor (Bool) -> Void = { [weak self] succeeded in
+            guard let self, requestID == previewScrollRequestID else { return }
+            previewScrollDeliveryReceipt = PreviewScrollDeliveryReceipt(
+                requestID: requestID, line: line, documentIdentifier: documentIdentifier,
+                ownerAtDispatch: ownerAtDispatch, succeeded: succeeded
+            )
+        }
+        if let override = previewScrollDeliveryOverride {
+            override(line, false, documentIdentifier, completion)
+        } else if let previewController {
+            previewController.scrollToLine(
+                line, animated: false, documentIdentifier: documentIdentifier, completion: completion
+            )
+        } else {
+            completion(false)
+        }
+    }
+
+    func installPreviewScrollDeliveryOverrideForTesting(
+        _ delivery: @escaping (Int, Bool, String?, @escaping @MainActor (Bool) -> Void) -> Void
+    ) {
+        previewScrollDeliveryOverride = delivery
+    }
+
+    func installClockForTesting(_ clock: @escaping Clock) {
+        now = clock
+    }
+
+    private func setScrollOwner(_ owner: ScrollOwner) {
+        claimedScrollOwner = owner
+        scrollOwnerDeadline = now() &+ Self.ownerDecayNanoseconds
+    }
+
+    enum ScrollOwner: Equatable { case editor, preview, none }
+}
+
+struct PreviewScrollDeliveryReceipt: Equatable {
+    let requestID: UInt64
+    let line: Int
+    let documentIdentifier: String?
+    let ownerAtDispatch: EditorPreviewScrollCoordinator.ScrollOwner
+    let succeeded: Bool
 }

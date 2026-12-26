@@ -40,10 +40,10 @@ extension AppState {
         do {
             try validateWorkspaceMutationRecoveryStoresLoaded(at: location.fileURL)
             let sessionState = workspaceNodeSelectionSessionState(at: location)
-            let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: location)
+            let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: location)
             return try commitWorkspaceNodeSelection(
                 PreparedWorkspaceNodeSelection(
-                    nodeID: nodeID, generation: workspaceGeneration, location: location,
+                    nodeID: nodeID, generation: workspaceRootContext.workspaceGeneration, location: location,
                     read: read, sessionState: sessionState
                 ),
                 requestingEditorFocus: requestingEditorFocus
@@ -62,9 +62,9 @@ extension AppState {
     ) async throws -> PreparedWorkspaceNodeSelection? {
         guard let location = workspaceNodeSelectionLocation(id: nodeID) else { return nil }
         try validateWorkspaceMutationRecoveryStoresLoaded(at: location.fileURL)
-        let generation = workspaceGeneration
+        let generation = workspaceRootContext.workspaceGeneration
         let sessionState = workspaceNodeSelectionSessionState(at: location)
-        let fileStore = fileStore
+        let fileStore = registry.fileStore
         return try await withThrowingTaskGroup(of: PreparedWorkspaceNodeSelection.self) { group in
             group.addTask(priority: .userInitiated) {
                 try Task.checkCancellation()
@@ -86,8 +86,8 @@ extension AppState {
         _ prepared: PreparedWorkspaceNodeSelection,
         requestingEditorFocus: Bool
     ) throws -> Bool {
-        guard prepared.generation == workspaceGeneration,
-              workspaceInstalledCaptureGeneration == prepared.generation,
+        guard prepared.generation == workspaceRootContext.workspaceGeneration,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == prepared.generation,
               let location = workspaceNodeSelectionLocation(id: prepared.nodeID),
               location == prepared.location,
               workspaceNodeSelectionSessionState(at: location) == prepared.sessionState
@@ -113,7 +113,7 @@ extension AppState {
         at location: WorkspaceFileSystemLocation
     ) -> WorkspaceNodeSelectionSessionState {
         let session = registry.warmSession(at: location.fileURL)
-            ?? retiredEditorDocumentSessions[location.fileURL]?.session
+            ?? registry.table[url: location.fileURL].retiredSession?.session
         let binding = session.flatMap { anchoredSessionFileBinding(for: $0) }
         return WorkspaceNodeSelectionSessionState(
             session: session,
@@ -131,8 +131,8 @@ extension AppState {
     ) -> WorkspaceFileSystemLocation? {
         guard let node = workspaceTree?.node(id: nodeID),
               node.isEditableMarkdown,
-              let rootAuthority = workspaceSearchRootAuthority,
-              workspaceInstalledCaptureGeneration == workspaceGeneration
+              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
         else {
             return nil
         }

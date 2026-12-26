@@ -58,7 +58,7 @@ extension AppBackedEditorPerformanceTests {
             }
             let scheduled = start + .milliseconds(offset + schedule[position])
             try await Task.sleep(until: scheduled, tolerance: .zero, clock: .continuous)
-            let active = app.appState.exportHTMLOperations.activeOperationID == operation.operationID
+            let active = app.appState.windowState.exportHTMLOperations.activeOperationID == operation.operationID
             await samples.append(timeExportTypingKeystroke(
                 in: app,
                 position: position,
@@ -112,8 +112,8 @@ extension AppBackedEditorPerformanceTests {
         let handler = await measureHostedUpdate(in: app.editor) {
             app.editor.textView.insertText("a", replacementRange: .notFound)
             // Read in both arms so the timed work is the same; only the export arm can differ.
-            let operationID = app.appState.exportHTMLOperations.activeOperationID
-            let cancelled = app.appState.exportHTMLOperations.activeTask?.isCancelled == true
+            let operationID = app.appState.windowState.exportHTMLOperations.activeOperationID
+            let cancelled = app.appState.windowState.exportHTMLOperations.activeTask?.isCancelled == true
             untouched = operationID == exportOperationID && !cancelled
         }
         let cpu = ExportTypingBusyMonitor.threadCPUMilliseconds() - cpuBefore
@@ -135,15 +135,15 @@ extension AppBackedEditorPerformanceTests {
         in app: AppFixture
     ) async throws -> ExportTypingOperation {
         let box = ExportTypingResultBox()
-        app.appState.exportHTMLOperations.destinationChooser = { _ in destination }
-        app.appState.exportHTMLOperations.didFinishOperation = { _, result in
+        app.appState.windowState.exportHTMLOperations.destinationChooser = { _ in destination }
+        app.appState.windowState.exportHTMLOperations.didFinishOperation = { _, result in
             box.result = result
             box.finishedAt = .now
         }
         // A snapshot is refused while editor input is still synchronizing; settle and retry.
         for _ in 0 ..< 50 {
             if let task = app.appState.beginExport(product),
-               let operationID = app.appState.exportHTMLOperations.activeOperationID
+               let operationID = app.appState.windowState.exportHTMLOperations.activeOperationID
             {
                 return ExportTypingOperation(task: task, operationID: operationID, box: box)
             }

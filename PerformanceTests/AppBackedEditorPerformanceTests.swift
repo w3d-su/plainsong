@@ -99,7 +99,7 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
         cancelScheduledAppWork(in: appFixture.appState)
         try await Task.sleep(nanoseconds: 100_000_000)
         await settleScheduledSwiftUIUpdate(in: fixture)
-        appFixture.appState.editorDocumentSourceFullComparisonCounts.removeAll()
+        appFixture.appState.registry.editorDocumentSourceFullComparisonCounts.removeAll()
         assertNoFullSourceComparisons(in: appFixture.appState)
         fixture.textView.textSelection = NSRange(location: 0, length: 0)
 
@@ -271,7 +271,7 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
         XCTAssertTrue(fixture.window.makeFirstResponder(fixture.textView))
         fixture.textView.textSelection = NSRange(location: 1, length: 0)
         await settleScheduledSwiftUIUpdate(in: fixture)
-        appFixture.appState.editorDocumentSourceFullComparisonCounts.removeAll()
+        appFixture.appState.registry.editorDocumentSourceFullComparisonCounts.removeAll()
 
         fixture.textView.insertText(")", replacementRange: .notFound)
         await settleScheduledSwiftUIUpdate(in: fixture)
@@ -281,7 +281,7 @@ final class AppBackedEditorPerformanceTests: XCTestCase {
         XCTAssertEqual(appFixture.session.text, source)
         XCTAssertEqual(appFixture.session.version, 0)
         XCTAssertFalse(appFixture.session.isDirty)
-        XCTAssertNil(appFixture.appState.autosaveTask)
+        XCTAssertNil(appFixture.appState.registry.autosaveTask)
         XCTAssertEqual(try String(contentsOf: appFixture.documentURL, encoding: .utf8), source)
         assertNoFullSourceComparisons(in: appFixture.appState)
     }

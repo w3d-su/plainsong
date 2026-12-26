@@ -7,28 +7,28 @@ extension AppState {
     var workspaceMutationRecoveryBannerPlacement: WorkspaceMutationRecoveryBannerPlacement {
         guard KeyWindowRouter.shared.isHome(self) else { return .hidden }
         if hasWorkspaceMutationRecoveryLoadFailure { return .global }
-        guard workspaceMutationReconciliationPrompt != nil else { return .hidden }
+        guard registry.workspaceMutationReconciliationPrompt != nil else { return .hidden }
         return hasOpenDocument ? .editor : .global
     }
 
     var hasWorkspaceMutationRecoveryLoadFailure: Bool {
-        workspaceMutationOperationRecoveryLoadFailed || workspaceMutationTextRecoveryLoadFailed
+        registry.workspaceMutationOperationRecoveryLoadFailed || registry.workspaceMutationTextRecoveryLoadFailed
     }
 
+    // swiftlint:disable:next identifier_name
     var workspaceMutationRecoveryLoadFailureMessage: String {
-        switch (workspaceMutationOperationRecoveryLoadFailed, workspaceMutationTextRecoveryLoadFailed) {
-        case (true, true):
-            "Workspace operation and editor-text recovery could not be loaded. " +
-                "File access is paused until the unreadable recovery is preserved separately."
-        case (true, false):
-            "Workspace operation recovery could not be loaded. " +
-                "File access is paused until the unreadable recovery is preserved separately."
-        case (false, true):
-            "Editor-text recovery could not be loaded. " +
-                "File access is paused until the unreadable recovery is preserved separately."
-        case (false, false):
-            "Workspace recovery is available."
+        let prefix = switch (
+            registry.workspaceMutationOperationRecoveryLoadFailed,
+            registry.workspaceMutationTextRecoveryLoadFailed
+        ) {
+        case (true, true): "Workspace operation and editor-text recovery"
+        case (true, false): "Workspace operation recovery"
+        case (false, true): "Editor-text recovery"
+        case (false, false): ""
         }
+        guard !prefix.isEmpty else { return "Workspace recovery is available." }
+        return "\(prefix) could not be loaded. " +
+            "File access is paused until the unreadable recovery is preserved separately."
     }
 
     func validateWorkspaceMutationRecoveryStoresLoaded(at url: URL? = nil) throws {
@@ -41,34 +41,33 @@ extension AppState {
     }
 
     func stopTrackingWorkspaceMutationRecoveryLoadFailure() {
-        guard hasWorkspaceMutationRecoveryLoadFailure else {
-            refreshWorkspaceMutationReconciliationPrompt()
-            return
-        }
-        let textLoadHadFailed = workspaceMutationTextRecoveryLoadFailed
-        let operationRecordsWerePending = !pendingWorkspaceMutationOperationRecoveryRecords.isEmpty
+        guard hasWorkspaceMutationRecoveryLoadFailure else { refreshWorkspaceMutationReconciliationPrompt(); return }
+        let textLoadHadFailed = registry.workspaceMutationTextRecoveryLoadFailed
+        let operationRecordsWerePending = !registry.pendingWorkspaceMutationOperationRecoveryRecords.isEmpty
         do {
-            if workspaceMutationOperationRecoveryLoadFailed {
-                try workspaceMutationOperationRecoveryStore.quarantineAfterLoadFailure()
-                workspaceMutationOperationRecoveryLoadFailed = false
-                workspaceMutationOperationRecoveryLoadError = nil
+            if registry.workspaceMutationOperationRecoveryLoadFailed {
+                try registry.workspaceMutationOperationRecoveryStore.quarantineAfterLoadFailure()
+                registry.workspaceMutationOperationRecoveryLoadFailed = false
+                registry.workspaceMutationOperationRecoveryLoadError = nil
             }
-            if workspaceMutationTextRecoveryLoadFailed {
-                try workspaceMutationTextRecoveryStore.quarantineAfterLoadFailure()
-                workspaceMutationTextRecoveryLoadFailed = false
-                workspaceMutationTextRecoveryLoadError = nil
+            if registry.workspaceMutationTextRecoveryLoadFailed {
+                try registry.workspaceMutationTextRecoveryStore.quarantineAfterLoadFailure()
+                registry.workspaceMutationTextRecoveryLoadFailed = false
+                registry.workspaceMutationTextRecoveryLoadError = nil
             }
             refreshWorkspaceMutationRecoveryLoadErrors()
             restoreWorkspaceMutationOperationRecoveryIfNeeded()
             if textLoadHadFailed, !operationRecordsWerePending {
                 mergeAndPromoteBundledWorkspaceMutationTextRecoveryRecords(
-                    from: workspaceMutationOperationRecoveryRecords.values.sorted {
+                    from: registry.workspaceMutationOperationRecoveryRecords.values.sorted {
                         $0.updatedAt != $1.updatedAt ? $0.updatedAt < $1.updatedAt : $0.id.uuidString < $1.id.uuidString
                     }
                 )
             }
             restoreWorkspaceMutationTextRecoveryIfNeeded()
-            if presentedError?.title == "Could Not Load Workspace Recovery" { presentedError = nil }
+            if windowState.presentedError?.title == "Could Not Load Workspace Recovery" {
+                windowState.presentedError = nil
+            }
             refreshWorkspaceMutationReconciliationPrompt()
         } catch {
             refreshWorkspaceMutationRecoveryLoadErrors()
@@ -77,10 +76,10 @@ extension AppState {
     }
 
     func refreshWorkspaceMutationRecoveryLoadErrors() {
-        workspaceMutationRecoveryLoadErrors = [
-            workspaceMutationOperationRecoveryLoadError,
-            workspaceMutationTextRecoveryLoadError,
-        ].compactMap { $0 }
+        registry.workspaceMutationRecoveryLoadErrors = [
+            registry.workspaceMutationOperationRecoveryLoadError,
+            registry.workspaceMutationTextRecoveryLoadError,
+        ].compactMap(\.self)
     }
 
     func workspaceMutationRetainedRecoverySessions() -> [DocumentSession] {
@@ -88,7 +87,7 @@ extension AppState {
     }
 
     func nextWorkspaceMutationRecovery() -> WorkspaceMutationRecoveryContext? {
-        workspaceMutationRecoveries.values.sorted {
+        registry.workspaceMutationRecoveries.values.sorted {
             $0.sourceURL.absoluteString == $1.sourceURL.absoluteString
                 ? $0.id.uuidString < $1.id.uuidString
                 : $0.sourceURL.absoluteString < $1.sourceURL.absoluteString
@@ -97,31 +96,34 @@ extension AppState {
 
     func releaseWorkspaceMutationRecoverySession(_ session: DocumentSession) throws {
         let id = ObjectIdentifier(session)
-        guard let recoveryID = workspaceMutationRecoveryIDBySession[id] else {
-            indeterminateWorkspaceMutationSessions.remove(id)
+        guard let recoveryID = registry.table[session: id].mutationRecoveryID else {
+            registry.setIndeterminateMutation(false, for: id)
             return
         }
-        guard let recovery = workspaceMutationRecoveries[recoveryID] else { return }
+        guard let recovery = registry.workspaceMutationRecoveries[recoveryID] else { return }
         let updated: WorkspaceMutationRecoveryContext
         switch recovery {
         case .creation, .unavailable: return
-        case var .relocation(c): c.remainingSessionIDs.remove(id); updated = .relocation(c)
-        case var .trash(c): c.remainingSessionIDs.remove(id); updated = .trash(c)
+        case var .relocation(relocation):
+            relocation.remainingSessionIDs.remove(id)
+            updated = .relocation(relocation)
+        case var .trash(trash):
+            trash.remainingSessionIDs.remove(id)
+            updated = .trash(trash)
         }
         try persistWorkspaceMutationRecoveryUpdate(updated)
-        workspaceMutationRecoveryIDBySession[id] = nil
-        indeterminateWorkspaceMutationSessions.remove(id)
+        registry.table[session: id].mutationRecoveryID = nil
+        registry.setIndeterminateMutation(false, for: id)
     }
 
     func isWorkspaceMutationRecoveryCandidate(
-        _ location: WorkspaceFileSystemLocation,
-        excludingRecoveryID: UUID? = nil
+        _ location: WorkspaceFileSystemLocation, excludingRecoveryID: UUID? = nil
     ) -> Bool {
         isWorkspaceMutationRecoveryCandidate(fileURL: location.fileURL, excludingRecoveryID: excludingRecoveryID)
     }
 
     func isWorkspaceMutationRecoveryCandidate(fileURL: URL, excludingRecoveryID: UUID? = nil) -> Bool {
-        workspaceMutationRecoveries.values.contains { recovery in
+        registry.workspaceMutationRecoveries.values.contains { recovery in
             guard recovery.id != excludingRecoveryID else { return false }
             if case .unavailable = recovery { return true }
             return recovery.retainedCandidateLocations.contains { candidate in
@@ -141,10 +143,10 @@ extension AppState {
     func quarantineWorkspaceMutationSessions(recoveryID: UUID, sessions: [DocumentSession]) {
         for session in sessions {
             let id = ObjectIdentifier(session)
-            workspaceMutationRecoveryIDBySession[id] = recoveryID
-            indeterminateWorkspaceMutationSessions.insert(id)
+            registry.table[session: id].mutationRecoveryID = recoveryID
+            registry.setIndeterminateMutation(true, for: id)
             cancelAutosave(for: session)
-            externalDiskInspectionTasks.removeValue(forKey: id)?.task.cancel()
+            registry.cancelExternalDiskInspectionTask(for: id)
             supersedeExternalResolutionRead(for: session)
             discardEditorImageAssetDocumentAuthority(for: session)
         }
@@ -152,30 +154,32 @@ extension AppState {
     }
 
     func reconcileWorkspaceMutationRecovery(id recoveryID: UUID) throws -> WorkspaceReconciliationResult {
-        guard let recovery = workspaceMutationRecoveries[recoveryID] else {
+        guard let recovery = registry.workspaceMutationRecoveries[recoveryID] else {
             throw WorkspaceMutationError.indeterminateOperation(URL(fileURLWithPath: "/"), .namespaceChanged)
         }
         switch recovery {
-        case let .creation(c): return try reconcileWorkspaceCreation(c)
-        case let .relocation(r): return try reconcileWorkspaceRelocation(r)
-        case let .trash(t): return try reconcileWorkspaceTrash(t)
-        case let .unavailable(u):
-            workspaceMutationRecoveries[recoveryID] = try restoreWorkspaceMutationOperationRecovery(u.record)
+        case let .creation(creation): return try reconcileWorkspaceCreation(creation)
+        case let .relocation(relocation): return try reconcileWorkspaceRelocation(relocation)
+        case let .trash(trash): return try reconcileWorkspaceTrash(trash)
+        case let .unavailable(unavailable):
+            registry.workspaceMutationRecoveries[recoveryID] = try restoreWorkspaceMutationOperationRecovery(
+                unavailable.record
+            )
             return try reconcileWorkspaceMutationRecovery(id: recoveryID)
         }
     }
 
     func releaseWorkspaceMutationRecovery(
-        id recoveryID: UUID,
-        knownRecovery: WorkspaceMutationRecoveryContext? = nil
+        id recoveryID: UUID, knownRecovery: WorkspaceMutationRecoveryContext? = nil
     ) throws {
-        guard let recovery = workspaceMutationRecoveries[recoveryID] ?? knownRecovery else { return }
+        guard let recovery = registry.workspaceMutationRecoveries[recoveryID] ?? knownRecovery else { return }
         do {
             try ensureWorkspaceMutationRecoveryTextIsDurable(recovery)
             try removePersistedWorkspaceMutationRecovery(id: recoveryID)
         } catch {
-            do { try persistAndInstallWorkspaceMutationRecovery(recovery) }
-            catch { workspaceMutationRecoveries[recoveryID] = recovery }
+            do { try persistAndInstallWorkspaceMutationRecovery(recovery) } catch {
+                registry.workspaceMutationRecoveries[recoveryID] = recovery
+            }
             refreshWorkspaceMutationReconciliationPrompt()
             throw error
         }
@@ -183,37 +187,41 @@ extension AppState {
     }
 
     func clearInstalledWorkspaceMutationRecovery(
-        id recoveryID: UUID,
-        knownRecovery: WorkspaceMutationRecoveryContext? = nil
+        id recoveryID: UUID, knownRecovery: WorkspaceMutationRecoveryContext? = nil
     ) {
-        let recovery = workspaceMutationRecoveries[recoveryID] ?? knownRecovery
-        workspaceMutationRecoveries[recoveryID] = nil
+        let recovery = registry.workspaceMutationRecoveries[recoveryID] ?? knownRecovery
+        registry.workspaceMutationRecoveries[recoveryID] = nil
         for id in recovery?.remainingSessionIDs ?? [] {
-            if workspaceMutationRecoveryIDBySession[id] == recoveryID {
-                workspaceMutationRecoveryIDBySession[id] = nil
+            if registry.table[session: id].mutationRecoveryID == recoveryID {
+                registry.table[session: id].mutationRecoveryID = nil
             }
-            indeterminateWorkspaceMutationSessions.remove(id)
+            registry.setIndeterminateMutation(false, for: id)
         }
         refreshWorkspaceMutationReconciliationPrompt()
     }
 
     func refreshWorkspaceMutationReconciliationPrompt() {
         let id = ObjectIdentifier(shownSession)
-        if let recovery = workspaceMutationRecoveryIDBySession[id].flatMap({ workspaceMutationRecoveries[$0] })
+        if let recovery = registry.table[session: id].mutationRecoveryID
+            .flatMap({ registry.workspaceMutationRecoveries[$0] })
             ?? nextWorkspaceMutationRecovery()
         {
             let action: WorkspaceMutationRecoverySecondaryAction =
-                if workspaceMutationRecoveryIDBySession[id] == recovery.id { .keepEditorCopy }
-                else if !recovery.remainingSessions.isEmpty { .showEditorCopy }
-                else { .stopTracking }
-            workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
+                if registry.table[session: id].mutationRecoveryID == recovery.id {
+                    .keepEditorCopy
+                } else if !recovery.remainingSessions.isEmpty {
+                    .showEditorCopy
+                } else {
+                    .stopTracking
+                }
+            registry.workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
                 recoveryID: recovery.id, operation: recovery.operation,
                 sourceURL: recovery.sourceURL, secondaryAction: action
             )
             return
         }
-        if let textRec = workspaceMutationTextRecoveryContexts[id], textRec.requiresExplicitStopTracking {
-            workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
+        if let textRec = registry.table[session: id].textRecoveryContext, textRec.requiresExplicitStopTracking {
+            registry.workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
                 recoveryID: textRec.recoveryID, operation: .textRecovery,
                 sourceURL: textRec.originalURL, secondaryAction: .stopTracking
             )
@@ -221,39 +229,43 @@ extension AppState {
         }
         if !isActionableWorkspaceMutationTextRecoverySession(shownSession),
            let nextSession = nextWorkspaceMutationTextRecoverySession(),
-           let textRec = workspaceMutationTextRecoveryContexts[ObjectIdentifier(nextSession)]
+           let textRec = registry.table[session: ObjectIdentifier(nextSession)].textRecoveryContext
         {
-            workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
+            registry.workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
                 recoveryID: textRec.recoveryID, operation: .textRecovery,
                 sourceURL: textRec.originalURL, secondaryAction: .showEditorCopy
             )
             return
         }
-        workspaceMutationReconciliationPrompt = nil
+        registry.workspaceMutationReconciliationPrompt = nil
     }
 
     func reconcileCurrentWorkspaceMutationRecovery() {
-        guard let recoveryID = workspaceMutationRecoveryIDBySession[ObjectIdentifier(shownSession)]
-            ?? workspaceMutationReconciliationPrompt?.recoveryID
+        guard let recoveryID = registry.table[session: ObjectIdentifier(shownSession)].mutationRecoveryID
+            ?? registry.workspaceMutationReconciliationPrompt?.recoveryID
             ?? nextWorkspaceMutationRecovery()?.id,
-            let recovery = workspaceMutationRecoveries[recoveryID]
+            let recovery = registry.workspaceMutationRecoveries[recoveryID]
         else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
         if let pending = recovery.remainingSessions.first(where: { hasPendingEditorSource(for: $0) }) {
             present(
-                AppStateError.pendingEditorSource(sessionStateURL(for: pending) ?? pending.fileURL ?? recovery.sourceURL),
+                AppStateError
+                    .pendingEditorSource(sessionStateURL(for: pending) ?? pending.fileURL ?? recovery.sourceURL),
                 title: "Could Not Reconcile Workspace Item"
             )
             return
         }
-        do { try beginWorkspaceNamespaceMutation(recovery.remainingSessions, allowingExistingRecovery: true) }
-        catch { present(error, title: "Could Not Reconcile Workspace Item"); return }
+        do { try beginWorkspaceNamespaceMutation(recovery.remainingSessions, allowingExistingRecovery: true) } catch {
+            present(
+                error,
+                title: "Could Not Reconcile Workspace Item"
+            ); return
+        }
 
         let completion: WorkspaceReconciliationResult
-        do { completion = try reconcileWorkspaceMutationRecovery(id: recoveryID) }
-        catch {
+        do { completion = try reconcileWorkspaceMutationRecovery(id: recoveryID) } catch {
             endWorkspaceNamespaceMutation(recovery.remainingSessions)
             drainWorkspaceMutationRefreshIfNeeded()
             present(error, title: "Could Not Reconcile Workspace Item")
@@ -276,13 +288,14 @@ extension AppState {
         promoteNextWorkspaceMutationRecoverySessionIfNeeded()
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     func performWorkspaceMutationRecoverySecondaryAction() {
-        guard let prompt = workspaceMutationReconciliationPrompt else {
+        guard let prompt = registry.workspaceMutationReconciliationPrompt else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
         if prompt.operation == .textRecovery {
-            guard let session = workspaceMutationTextRecoverySessions[prompt.recoveryID] else {
+            guard let session = registry.workspaceMutationTextRecoverySessions[prompt.recoveryID] else {
                 refreshWorkspaceMutationReconciliationPrompt()
                 return
             }
@@ -293,7 +306,7 @@ extension AppState {
             }
             return
         }
-        guard let recovery = workspaceMutationRecoveries[prompt.recoveryID] else {
+        guard let recovery = registry.workspaceMutationRecoveries[prompt.recoveryID] else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
@@ -309,8 +322,10 @@ extension AppState {
             guard recovery.remainingSessions.isEmpty else {
                 refreshWorkspaceMutationReconciliationPrompt(); return
             }
-            do { try releaseWorkspaceMutationRecovery(id: recovery.id) }
-            catch { present(error, title: "Could Not Stop Tracking Workspace Recovery"); return }
+            do { try releaseWorkspaceMutationRecovery(id: recovery.id) } catch { present(
+                error,
+                title: "Could Not Stop Tracking Workspace Recovery"
+            ); return }
             drainWorkspaceMutationRefreshIfNeeded()
             promoteNextWorkspaceMutationRecoverySessionIfNeeded()
         }
@@ -319,17 +334,13 @@ extension AppState {
     func keepCurrentWorkspaceMutationEditorCopy() {
         let session = shownSession
         let id = ObjectIdentifier(session)
-        guard workspaceMutationRecoveryIDBySession[id] != nil, let oldURL = sessionStateURL(for: session) else {
+        guard registry.table[session: id].mutationRecoveryID != nil, let oldURL = sessionStateURL(for: session) else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
-        do {
-            try persistWorkspaceMutationTextRecovery(for: session)
+        do { try persistWorkspaceMutationTextRecovery(for: session)
             try releaseWorkspaceMutationRecoverySession(session)
-        } catch {
-            present(error, title: "Could Not Preserve Recovery Copy")
-            return
-        }
+        } catch { present(error, title: "Could Not Preserve Recovery Copy"); return }
         discardEditorImageAssetDocumentAuthority(for: session)
         markSessionDetachedFromMissingFile(session, url: oldURL)
         refreshWorkspaceMutationReconciliationPrompt()
@@ -337,48 +348,46 @@ extension AppState {
     }
 
     func promoteNextWorkspaceMutationRecoverySessionIfNeeded() {
-        guard workspaceMutationRecoveryIDBySession[ObjectIdentifier(shownSession)] == nil,
+        guard registry.table[session: ObjectIdentifier(shownSession)].mutationRecoveryID == nil,
               !isActionableWorkspaceMutationTextRecoverySession(shownSession)
-        else {
-            refreshWorkspaceMutationReconciliationPrompt()
-            return
-        }
+        else { refreshWorkspaceMutationReconciliationPrompt(); return }
         if let recovery = nextWorkspaceMutationRecovery() {
-            if let next = recovery.remainingSessions.first { showRecoverySession(next) }
-            else { refreshWorkspaceMutationReconciliationPrompt() }
+            if let next = recovery.remainingSessions.first {
+                showRecoverySession(next)
+            } else {
+                refreshWorkspaceMutationReconciliationPrompt()
+            }
             return
         }
         if let next = nextWorkspaceMutationTextRecoverySession() {
             showRecoverySession(next)
             return
         }
-        workspaceMutationReconciliationPrompt = nil
+        registry.workspaceMutationReconciliationPrompt = nil
         restoreWorkspaceMutationTextRecoveryIfNeeded()
     }
 
     func nextWorkspaceMutationTextRecoverySession() -> DocumentSession? {
-        workspaceMutationTextRecoverySessions.values
-            .filter { $0 !== shownSession && workspaceMutationTextRecoveryContexts[ObjectIdentifier($0)] != nil && isActionableWorkspaceMutationTextRecoverySession($0) }
-            .sorted {
-                (workspaceMutationTextRecoveryContexts[ObjectIdentifier($0)]?.originalURL.absoluteString ?? "")
-                    < (workspaceMutationTextRecoveryContexts[ObjectIdentifier($1)]?.originalURL.absoluteString ?? "")
+        registry.workspaceMutationTextRecoverySessions.values
+            .filter {
+                $0 !== shownSession
+                    && registry.table[session: ObjectIdentifier($0)].textRecoveryContext != nil
+                    && isActionableWorkspaceMutationTextRecoverySession($0)
+            }
+            .sorted { first, second in
+                let firstPath = registry.table[session: ObjectIdentifier(first)].textRecoveryContext?.originalURL
+                    .absoluteString ?? ""
+                let secondPath = registry.table[session: ObjectIdentifier(second)].textRecoveryContext?.originalURL
+                    .absoluteString ?? ""
+                return firstPath < secondPath
             }
             .first
     }
 
-    func isActionableWorkspaceMutationTextRecoverySession(_ session: DocumentSession) -> Bool {
-        let id = ObjectIdentifier(session)
-        guard let context = workspaceMutationTextRecoveryContexts[id], let stateURL = sessionStateURL(for: session) else {
-            return false
-        }
-        if context.requiresExplicitStopTracking { return true }
-        if detachedSessionURLs.contains(where: { exactFileURLSpellingMatches($0, stateURL) }) { return true }
-        if case .some(.unavailable) = unanchoredManagedSessionOwnershipProofs[id] { return true }
-        return false
-    }
-
     func inspectReconciledWorkspaceSessions(_ sessions: [DocumentSession]) {
-        for session in sessions { handleExternalChange(for: session, advancingDiskEvent: false) }
+        for session in sessions {
+            handleExternalChange(for: session, advancingDiskEvent: false)
+        }
         restoreRecoveryPrompt(for: shownSession)
     }
 

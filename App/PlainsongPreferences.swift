@@ -6,34 +6,30 @@ import MarkdownCore
 import PreviewKit
 import WorkspaceKit
 
+struct EditorThemeChoice: Identifiable, Equatable {
+    var id: String
+    var name: String
+}
+
 @MainActor
 final class PlainsongPreferences: ObservableObject {
     enum PreviewTheme: String, CaseIterable, Identifiable {
-        case system
-        case light
-        case dark
-
+        case system, light, dark
         var id: String {
             rawValue
         }
 
         var displayName: String {
             switch self {
-            case .system:
-                // Follows `appAppearance`, which is the macOS setting unless it is overridden.
-                "Automatic"
-            case .light:
-                "Light"
-            case .dark:
-                "Dark"
+            case .system: "Automatic"
+            case .light: "Light"
+            case .dark: "Dark"
             }
         }
     }
 
     enum DefaultFileExtension: String, CaseIterable, Identifiable {
-        case md
-        case mdx
-
+        case md, mdx
         var id: String {
             rawValue
         }
@@ -50,88 +46,73 @@ final class PlainsongPreferences: ObservableObject {
     static let minimumEditorFontSize = 10.0
     static let maximumEditorFontSize = 24.0
 
-    @Published private(set) var defaultFolderURL: URL?
-    @Published private(set) var autosaveIntervalSeconds: Double
-    @Published private(set) var appAppearance: AppAppearance
-    @Published private(set) var editorFontName: String
-    @Published private(set) var editorFontSize: Double
-    @Published private(set) var showsLineNumbers: Bool
-    @Published private(set) var typewriterSyncEnabled: Bool
-    @Published private(set) var editorTheme: MarkdownEditorTheme
-    @Published private(set) var editorThemeIdentifier: String
-    @Published private(set) var importedEditorThemes: [CustomThemeDocument]
-    @Published private(set) var resolvedEditorSyntaxTheme: MarkdownSyntaxTheme
-    @Published private(set) var editorThemeFallbackNotice: String?
-    /// Reduce Motion, Reduce Transparency and Increase Contrast, which change how the
-    /// selected theme's backdrop is drawn (`themeBackdrop`).
-    @Published private(set) var themeAccessibility: EditorThemeAccessibility
-    @Published private(set) var previewTheme: PreviewTheme
-    @Published private(set) var allowsRemoteImages: Bool
-    /// How the preview, HTML and PDF export, and Print show a single line break inside a
-    /// paragraph (project-reference.md §11). Never changes the source or the editor.
-    @Published private(set) var previewLineBreaks: PreviewLineBreaks
-    @Published private(set) var experimentalWYSIWYGEnabled: Bool
-    @Published private(set) var assetFolderRelativePath: String
-    @Published private(set) var defaultFileExtension: DefaultFileExtension
+    @Published var defaultFolderURL: URL?
+    @Published var autosaveIntervalSeconds: Double
+    @Published var appAppearance: AppAppearance
+    @Published var editorFontName: String
+    @Published var editorFontSize: Double
+    @Published var showsLineNumbers: Bool
+    @Published var typewriterSyncEnabled: Bool
+    @Published var editorTheme: MarkdownEditorTheme
+    @Published var editorThemeIdentifier: String
+    @Published var importedEditorThemes: [CustomThemeDocument]
+    @Published var resolvedEditorSyntaxTheme: MarkdownSyntaxTheme
+    @Published var editorThemeFallbackNotice: String?
+    @Published var themeAccessibility: EditorThemeAccessibility
+    @Published var previewTheme: PreviewTheme
+    @Published var allowsRemoteImages: Bool
+    @Published var previewLineBreaks: PreviewLineBreaks
+    @Published var experimentalWYSIWYGEnabled: Bool
+    @Published var assetFolderRelativePath: String
+    @Published var defaultFileExtension: DefaultFileExtension
 
     var onChange: (() -> Void)?
     var confirmEditorThemeReplacement: (String, String) -> Bool
     var revealEditorThemeFile: (URL) -> Void
-
     let userDefaults: UserDefaults
     let editorThemeLibrary: EditorThemeLibrary
     var editorThemeRevision = 0
     var editorThemeContrastObservation: EditorThemeContrastObservation?
 
-    init(
-        userDefaults: UserDefaults = .standard,
-        editorThemeLibrary: EditorThemeLibrary = .production()
-    ) {
+    init(userDefaults: UserDefaults = .standard, editorThemeLibrary: EditorThemeLibrary = .production()) {
         self.userDefaults = userDefaults
         self.editorThemeLibrary = editorThemeLibrary
-        confirmEditorThemeReplacement = { identifier, name in
-            CustomThemeReplacePrompt.confirm(identifier: identifier, name: name)
-        }
-        revealEditorThemeFile = { url in
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
+        confirmEditorThemeReplacement = { CustomThemeReplacePrompt.confirm(identifier: $0, name: $1) }
+        revealEditorThemeFile = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         defaultFolderURL = Self.resolveDefaultFolderURL(from: userDefaults)
-        autosaveIntervalSeconds = Self.clampedAutosaveInterval(
-            userDefaults.object(forKey: Keys.autosaveIntervalSeconds) as? Double
-                ?? Self.defaultAutosaveIntervalSeconds
+        autosaveIntervalSeconds = Self.clamped(
+            userDefaults.object(forKey: Keys.autosaveIntervalSeconds) as? Double ?? Self.defaultAutosaveIntervalSeconds,
+            in: Self.minimumAutosaveIntervalSeconds ... Self.maximumAutosaveIntervalSeconds
         )
-        appAppearance = userDefaults.string(forKey: Keys.appAppearance)
-            .flatMap(AppAppearance.init(rawValue:)) ?? .system
+        appAppearance = userDefaults.string(forKey: Keys.appAppearance).flatMap(AppAppearance.init) ?? .system
         editorFontName = userDefaults.string(forKey: Keys.editorFontName)
             ?? MarkdownSyntaxHighlighter.systemMonospacedFontName
-        editorFontSize = Self.clampedEditorFontSize(
+        editorFontSize = Self.clamped(
             userDefaults.object(forKey: Keys.editorFontSize) as? Double
-                ?? Double(MarkdownSyntaxHighlighter.defaultFont.pointSize)
+                ?? Double(MarkdownSyntaxHighlighter.defaultFont.pointSize),
+            in: Self.minimumEditorFontSize ... Self.maximumEditorFontSize
         )
         showsLineNumbers = userDefaults.object(forKey: Keys.showsLineNumbers) as? Bool ?? true
         typewriterSyncEnabled = userDefaults.object(forKey: Keys.typewriterSyncEnabled) as? Bool ?? true
-        let storedTheme = StoredEditorTheme.load(
-            library: editorThemeLibrary,
-            identifier: userDefaults.string(forKey: Keys.editorTheme)
+        let stored = StoredEditorTheme.load(
+            library: editorThemeLibrary, identifier: userDefaults.string(forKey: Keys.editorTheme)
         )
-        importedEditorThemes = storedTheme.themes
-        editorThemeIdentifier = storedTheme.identifier
-        editorTheme = storedTheme.theme
-        resolvedEditorSyntaxTheme = storedTheme.syntaxTheme
-        editorThemeFallbackNotice = storedTheme.notice
+        importedEditorThemes = stored.themes
+        editorThemeIdentifier = stored.identifier
+        editorTheme = stored.theme
+        resolvedEditorSyntaxTheme = stored.syntaxTheme
+        editorThemeFallbackNotice = stored.notice
         themeAccessibility = EditorThemeAccessibility.current
-        previewTheme = userDefaults.string(forKey: Keys.previewTheme)
-            .flatMap(PreviewTheme.init(rawValue:)) ?? .system
+        previewTheme = userDefaults.string(forKey: Keys.previewTheme).flatMap(PreviewTheme.init) ?? .system
         allowsRemoteImages = userDefaults.object(forKey: Keys.allowsRemoteImages) as? Bool ?? false
         previewLineBreaks = userDefaults.string(forKey: Keys.previewLineBreaks)
-            .flatMap(PreviewLineBreaks.init(rawValue:)) ?? .standard
+            .flatMap(PreviewLineBreaks.init) ?? .standard
         experimentalWYSIWYGEnabled = userDefaults.object(forKey: Keys.experimentalWYSIWYGEnabled) as? Bool ?? false
         assetFolderRelativePath = Self.normalizedAssetFolder(
-            userDefaults.string(forKey: Keys.assetFolderRelativePath)
-                ?? Self.defaultAssetFolderRelativePath
+            userDefaults.string(forKey: Keys.assetFolderRelativePath) ?? Self.defaultAssetFolderRelativePath
         )
         defaultFileExtension = userDefaults.string(forKey: Keys.defaultFileExtension)
-            .flatMap(DefaultFileExtension.init(rawValue:)) ?? .md
+            .flatMap(DefaultFileExtension.init) ?? .md
         observeEditorThemeAccessibilityChanges()
     }
 
@@ -143,6 +124,57 @@ final class PlainsongPreferences: ObservableObject {
         "\(editorThemeIdentifier)#\(editorThemeRevision):\(editorFontName):\(editorFontSize)"
     }
 
+    var themeBackdrop: EditorThemeBackdrop {
+        MarkdownEditorTheme(rawValue: editorThemeIdentifier)?.backdrop(for: themeAccessibility) ?? .none
+    }
+
+    var livePreviewTheme: String {
+        guard themeBackdrop != .none, let theme = MarkdownEditorTheme(rawValue: editorThemeIdentifier) else {
+            return previewTheme.rawValue
+        }
+        return theme.rawValue
+    }
+
+    var canManageSelectedEditorThemeFile: Bool {
+        MarkdownEditorTheme(rawValue: editorThemeIdentifier) == nil
+            && editorThemeLibrary.existingFileURL(identifier: editorThemeIdentifier) != nil
+    }
+
+    var selectedCustomEditorTheme: CustomThemeDocument? {
+        guard MarkdownEditorTheme(rawValue: editorThemeIdentifier) == nil else { return nil }
+        return importedEditorThemes.first { $0.id == editorThemeIdentifier }
+    }
+
+    var editorThemePickerChoices: [EditorThemeChoice] {
+        var choices = MarkdownEditorTheme.allCases.map { EditorThemeChoice(id: $0.rawValue, name: $0.displayName) }
+        let imported = importedEditorThemes.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+        let nameCounts = imported.reduce(into: [String: Int]()) { $0[themeNameKey($1.name), default: 0] += 1 }
+        let builtInNames = Set(MarkdownEditorTheme.allCases.map { themeNameKey($0.displayName) })
+        choices += imported.map { theme in
+            let key = themeNameKey(theme.name)
+            let label = builtInNames.contains(key) || nameCounts[key, default: 0] > 1
+                ? "\(theme.name) (\(theme.id))" : theme.name
+            return EditorThemeChoice(id: theme.id, name: label)
+        }
+        if !choices.contains(where: { $0.id == editorThemeIdentifier }) {
+            choices.append(EditorThemeChoice(id: editorThemeIdentifier, name: "\(editorThemeIdentifier) (unavailable)"))
+        }
+        return choices
+    }
+
+    var editorThemePickerSections: (builtIn: [EditorThemeChoice], imported: [EditorThemeChoice]) {
+        let choices = editorThemePickerChoices
+        return (
+            choices.filter { MarkdownEditorTheme(rawValue: $0.id) != nil },
+            choices.filter { MarkdownEditorTheme(rawValue: $0.id) == nil }
+        )
+    }
+}
+
+@MainActor
+extension PlainsongPreferences {
     func setDefaultFolderURL(_ url: URL?) throws {
         guard let url else {
             userDefaults.removeObject(forKey: Keys.defaultFolderBookmarkData)
@@ -150,87 +182,86 @@ final class PlainsongPreferences: ObservableObject {
             notifyDidChange()
             return
         }
-
-        let standardizedURL = url.standardizedFileURL
-        let bookmarkData = try SecurityScopedAccess.withAccess(to: standardizedURL) {
-            try standardizedURL.bookmarkData(
+        let standardized = url.standardizedFileURL
+        let bookmark = try SecurityScopedAccess.withAccess(to: standardized) {
+            try standardized.bookmarkData(
                 options: [.withSecurityScope],
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
             )
         }
-        userDefaults.set(bookmarkData, forKey: Keys.defaultFolderBookmarkData)
-        defaultFolderURL = standardizedURL
+        userDefaults.set(bookmark, forKey: Keys.defaultFolderBookmarkData)
+        defaultFolderURL = standardized
         notifyDidChange()
     }
 
     func setAutosaveIntervalSeconds(_ seconds: Double) {
-        let clamped = Self.clampedAutosaveInterval(seconds)
-        guard autosaveIntervalSeconds != clamped else { return }
-
-        autosaveIntervalSeconds = clamped
-        userDefaults.set(clamped, forKey: Keys.autosaveIntervalSeconds)
-        notifyDidChange()
-    }
-
-    func setAppAppearance(_ appearance: AppAppearance) {
-        guard appAppearance != appearance else { return }
-
-        appAppearance = appearance
-        userDefaults.set(appearance.rawValue, forKey: Keys.appAppearance)
-        notifyDidChange()
-    }
-
-    func setEditorFontName(_ fontName: String) {
-        let normalized = fontName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let next = normalized.isEmpty ? MarkdownSyntaxHighlighter.systemMonospacedFontName : normalized
-        guard editorFontName != next else { return }
-
-        editorFontName = next
-        userDefaults.set(next, forKey: Keys.editorFontName)
-        notifyDidChange()
-    }
-
-    func setEditorFontSize(_ fontSize: Double) {
-        let clamped = Self.clampedEditorFontSize(fontSize)
-        guard editorFontSize != clamped else { return }
-
-        editorFontSize = clamped
-        userDefaults.set(clamped, forKey: Keys.editorFontSize)
-        notifyDidChange()
-    }
-
-    func setShowsLineNumbers(_ showsLineNumbers: Bool) {
-        guard self.showsLineNumbers != showsLineNumbers else { return }
-
-        self.showsLineNumbers = showsLineNumbers
-        userDefaults.set(showsLineNumbers, forKey: Keys.showsLineNumbers)
-        notifyDidChange()
-    }
-
-    func setTypewriterSyncEnabled(_ isEnabled: Bool) {
-        guard typewriterSyncEnabled != isEnabled else { return }
-
-        typewriterSyncEnabled = isEnabled
-        userDefaults.set(isEnabled, forKey: Keys.typewriterSyncEnabled)
-        notifyDidChange()
-    }
-
-    func setEditorTheme(_ theme: MarkdownEditorTheme) {
-        guard editorTheme != theme || editorThemeIdentifier != theme.rawValue else { return }
-        applyEditorThemeSelection(
-            identifier: theme.rawValue,
-            theme: theme,
-            syntaxTheme: .builtIn(theme),
-            notice: nil
+        update(
+            \.autosaveIntervalSeconds,
+            to: Self.clamped(seconds, in: Self.minimumAutosaveIntervalSeconds ... Self.maximumAutosaveIntervalSeconds),
+            key: Keys.autosaveIntervalSeconds
         )
     }
 
+    func setAppAppearance(_ appearance: AppAppearance) {
+        updateRaw(\.appAppearance, to: appearance, key: Keys.appAppearance)
+    }
+
+    func setEditorFontName(_ fontName: String) {
+        let trimmed = fontName.trimmingCharacters(in: .whitespacesAndNewlines)
+        update(
+            \.editorFontName,
+            to: trimmed.isEmpty ? MarkdownSyntaxHighlighter.systemMonospacedFontName : trimmed,
+            key: Keys.editorFontName
+        )
+    }
+
+    func setEditorFontSize(_ size: Double) {
+        update(
+            \.editorFontSize,
+            to: Self.clamped(size, in: Self.minimumEditorFontSize ... Self.maximumEditorFontSize),
+            key: Keys.editorFontSize
+        )
+    }
+
+    func setShowsLineNumbers(_ value: Bool) {
+        update(\.showsLineNumbers, to: value, key: Keys.showsLineNumbers)
+    }
+
+    func setTypewriterSyncEnabled(_ value: Bool) {
+        update(
+            \.typewriterSyncEnabled,
+            to: value,
+            key: Keys.typewriterSyncEnabled
+        )
+    }
+
+    func setPreviewTheme(_ value: PreviewTheme) {
+        updateRaw(\.previewTheme, to: value, key: Keys.previewTheme)
+    }
+
+    func setAllowsRemoteImages(_ value: Bool) {
+        update(\.allowsRemoteImages, to: value, key: Keys.allowsRemoteImages)
+    }
+
+    func setPreviewLineBreaks(_ value: PreviewLineBreaks) {
+        updateRaw(\.previewLineBreaks, to: value, key: Keys.previewLineBreaks)
+    }
+
+    func setExperimentalWYSIWYGEnabled(_ value: Bool) {
+        update(\.experimentalWYSIWYGEnabled, to: value, key: Keys.experimentalWYSIWYGEnabled)
+    }
+
+    func setAssetFolderRelativePath(_ path: String) {
+        update(\.assetFolderRelativePath, to: Self.normalizedAssetFolder(path), key: Keys.assetFolderRelativePath)
+    }
+
+    func setDefaultFileExtension(_ value: DefaultFileExtension) {
+        updateRaw(\.defaultFileExtension, to: value, key: Keys.defaultFileExtension)
+    }
+
     func applyEditorThemeSelection(
-        identifier: String,
-        theme: MarkdownEditorTheme,
-        syntaxTheme: MarkdownSyntaxTheme,
-        notice: String?
+        identifier: String, theme: MarkdownEditorTheme, syntaxTheme: MarkdownSyntaxTheme, notice: String?
     ) {
         editorTheme = theme
         editorThemeIdentifier = identifier
@@ -241,79 +272,30 @@ final class PlainsongPreferences: ObservableObject {
         notifyDidChange()
     }
 
-    func setImportedEditorThemes(_ themes: [CustomThemeDocument]) {
-        importedEditorThemes = themes
-    }
-
-    func clearEditorThemeFallbackNotice() {
-        editorThemeFallbackNotice = nil
-    }
-
-    func setThemeAccessibility(_ accessibility: EditorThemeAccessibility) {
-        guard themeAccessibility != accessibility else { return }
-        themeAccessibility = accessibility
-        notifyDidChange()
-    }
-
-    func setPreviewTheme(_ theme: PreviewTheme) {
-        guard previewTheme != theme else { return }
-
-        previewTheme = theme
-        userDefaults.set(theme.rawValue, forKey: Keys.previewTheme)
-        notifyDidChange()
-    }
-
-    func setAllowsRemoteImages(_ allowsRemoteImages: Bool) {
-        guard self.allowsRemoteImages != allowsRemoteImages else { return }
-
-        self.allowsRemoteImages = allowsRemoteImages
-        userDefaults.set(allowsRemoteImages, forKey: Keys.allowsRemoteImages)
-        notifyDidChange()
-    }
-
-    func setPreviewLineBreaks(_ lineBreaks: PreviewLineBreaks) {
-        guard previewLineBreaks != lineBreaks else { return }
-
-        previewLineBreaks = lineBreaks
-        userDefaults.set(lineBreaks.rawValue, forKey: Keys.previewLineBreaks)
-        notifyDidChange()
-    }
-
-    func setExperimentalWYSIWYGEnabled(_ isEnabled: Bool) {
-        guard experimentalWYSIWYGEnabled != isEnabled else { return }
-
-        experimentalWYSIWYGEnabled = isEnabled
-        userDefaults.set(isEnabled, forKey: Keys.experimentalWYSIWYGEnabled)
-        notifyDidChange()
-    }
-
-    func setAssetFolderRelativePath(_ path: String) {
-        let normalized = Self.normalizedAssetFolder(path)
-        guard assetFolderRelativePath != normalized else { return }
-
-        assetFolderRelativePath = normalized
-        userDefaults.set(normalized, forKey: Keys.assetFolderRelativePath)
-        notifyDidChange()
-    }
-
-    func setDefaultFileExtension(_ fileExtension: DefaultFileExtension) {
-        guard defaultFileExtension != fileExtension else { return }
-
-        defaultFileExtension = fileExtension
-        userDefaults.set(fileExtension.rawValue, forKey: Keys.defaultFileExtension)
-        notifyDidChange()
-    }
-
     func notifyDidChange() {
         onChange?()
     }
 
-    private static func clampedAutosaveInterval(_ seconds: Double) -> Double {
-        min(max(seconds, minimumAutosaveIntervalSeconds), maximumAutosaveIntervalSeconds)
+    private func update<Value: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<PlainsongPreferences, Value>, to value: Value, key: String
+    ) {
+        guard self[keyPath: keyPath] != value else { return }
+        self[keyPath: keyPath] = value
+        userDefaults.set(value, forKey: key)
+        notifyDidChange()
     }
 
-    private static func clampedEditorFontSize(_ size: Double) -> Double {
-        min(max(size, minimumEditorFontSize), maximumEditorFontSize)
+    private func updateRaw<Value: RawRepresentable & Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<PlainsongPreferences, Value>, to value: Value, key: String
+    ) {
+        guard self[keyPath: keyPath] != value else { return }
+        self[keyPath: keyPath] = value
+        userDefaults.set(value.rawValue, forKey: key)
+        notifyDidChange()
+    }
+
+    private static func clamped(_ value: Double, in range: ClosedRange<Double>) -> Double {
+        min(max(value, range.lowerBound), range.upperBound)
     }
 
     private static func normalizedAssetFolder(_ path: String) -> String {
@@ -322,30 +304,18 @@ final class PlainsongPreferences: ObservableObject {
     }
 
     private static func resolveDefaultFolderURL(from userDefaults: UserDefaults) -> URL? {
-        guard let bookmarkData = userDefaults.data(forKey: Keys.defaultFolderBookmarkData) else {
-            return nil
-        }
-
+        guard let data = userDefaults.data(forKey: Keys.defaultFolderBookmarkData) else { return nil }
         var isStale = false
         guard let resolved = try? URL(
-            resolvingBookmarkData: bookmarkData,
-            options: [.withSecurityScope],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ) else {
-            return nil
-        }
-        if isStale,
-           let refreshed = try? SecurityScopedAccess.withAccess(to: resolved, {
-               try resolved.bookmarkData(
-                   options: [.withSecurityScope],
-                   includingResourceValuesForKeys: nil,
-                   relativeTo: nil
-               )
-           })
-        {
-            userDefaults.set(refreshed, forKey: Keys.defaultFolderBookmarkData)
-        }
+            resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale
+        ) else { return nil }
+        if isStale, let refreshed = try? SecurityScopedAccess.withAccess(to: resolved, {
+            try resolved.bookmarkData(
+                options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        }) { userDefaults.set(refreshed, forKey: Keys.defaultFolderBookmarkData) }
         return resolved
     }
 

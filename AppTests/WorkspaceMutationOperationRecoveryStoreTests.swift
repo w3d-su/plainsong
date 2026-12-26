@@ -2504,10 +2504,12 @@ private final class DurableEventRecorder: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         events.append(event)
     }
+
     func clear() {
         lock.lock(); defer { lock.unlock() }
         events.removeAll()
     }
+
     func snapshot() -> [DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>.Event] {
         lock.lock(); defer { lock.unlock() }
         return events

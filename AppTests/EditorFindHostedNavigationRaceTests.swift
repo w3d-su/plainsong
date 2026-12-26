@@ -189,7 +189,10 @@ extension EditorFindHostedGateTests {
             let hopEntry = trace[hopIndex]
             let siteStart = try XCTUnwrap(hopEntry.range(of: " (", options: .backwards)).lowerBound
             let hopSite = String(hopEntry[siteStart...])
-            XCTAssertTrue(hopSite.hasPrefix(" (Plainsong/AppState+WorkspaceWatcher.swift:"), "hop site: \(hopSite)")
+            XCTAssertTrue(
+                hopSite.hasPrefix(" (Plainsong/AppState+SharedWorkspaceRoot.swift:"),
+                "hop site: \(hopSite)"
+            )
             XCTAssertTrue(
                 entry.hasSuffix(hopSite),
                 "the producer is the watcher hop's own call site\(hopSite); got: \(entry)"

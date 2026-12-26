@@ -41,8 +41,9 @@ extension AppState {
         advanceEditorReplaceAuthorityGeneration()
     }
 
-    /// Two phases: a bounded worker prepares B1, then one synchronous turn commits it.
-    /// Missing/recomputing sessions never retain an intent for a future Find result.
+    // Two phases: a bounded worker prepares B1, then one synchronous turn commits it.
+    // Missing/recomputing sessions never retain an intent for a future Find result.
+    // swiftlint:disable:next function_body_length
     func performEditorReplaceAll(
         replacement: String,
         invocation: EditorReplaceInvocation = .menu
@@ -253,7 +254,8 @@ extension AppState {
             && EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() == .success(capture.plan.editorStamp)
     }
 
-    /// No await from this recheck through authorization, writer preflight and native insert.
+    // No await from this recheck through authorization, writer preflight and native insert.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func commitEditorReplaceBatch(
         _ batch: EditorReplacePreparedBatch,
         capture: EditorReplaceBatchCapture

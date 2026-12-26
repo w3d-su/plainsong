@@ -3,20 +3,6 @@ import WorkspaceKit
 
 @MainActor
 extension AppState {
-    struct ResolvedRelocationAuthorities {
-        var context: WorkspaceRelocationRecoveryContext
-        let sourceParentResolvedFromBookmark, destinationParentResolvedFromBookmark: Bool
-    }
-    enum RelocationAuthoritySlot: Equatable { case source, destination, relocatedItem }
-    struct RelocationEntryAuthority {
-        let slot: RelocationAuthoritySlot; let location: WorkspaceFileSystemLocation
-        let parentExpectation: WorkspaceItemMutationExpectation; let resolvedFromBookmark: Bool
-    }
-    struct RelocationTargetEntry {
-        let location: WorkspaceFileSystemLocation
-        let parentExpectation: WorkspaceItemMutationExpectation; let leafName: String
-    }
-
     func installWorkspaceRelocationRecovery(
         plan: WorkspaceRelocationPlan,
         sourceParentExpectation: WorkspaceItemMutationExpectation,
@@ -25,17 +11,24 @@ extension AppState {
         actualMovedExpectation: WorkspaceItemMutationExpectation? = nil
     ) {
         let srcAuth = try? captureWorkspaceMutationParentAuthority(for: plan.source, expecting: sourceParentExpectation)
-        let dstAuth = try? captureWorkspaceMutationParentAuthority(for: plan.destination, expecting: destinationParentExpectation)
-        let itemAuth = (try? captureWorkspaceMutationItemBookmarkAuthority(at: plan.source.fileURL, expecting: plan.expectation))
-            ?? (try? captureWorkspaceMutationItemBookmarkAuthority(at: plan.destination.fileURL, expecting: plan.expectation))
+        let dstAuth = try? captureWorkspaceMutationParentAuthority(
+            for: plan.destination, expecting: destinationParentExpectation
+        )
+        let itemAuth = (try? captureWorkspaceMutationItemBookmarkAuthority(
+            at: plan.source.fileURL, expecting: plan.expectation
+        )) ?? (try? captureWorkspaceMutationItemBookmarkAuthority(
+            at: plan.destination.fileURL, expecting: plan.expectation
+        ))
         installWorkspaceMutationTextRecovery(for: plan.records, reason: .indeterminateMutation)
         let context = makeRelocationRecoveryContext(
             plan: plan, sourceParent: (sourceParentExpectation, srcAuth),
             destinationParent: (destinationParentExpectation, dstAuth), relocatedItem: itemAuth
         )
         installWorkspaceRelocationRecovery(context, reason: reason, actualMovedExpectation: actualMovedExpectation)
-        do { try persistWorkspaceMutationTextRecovery(for: plan.records.map(\.session)) }
-        catch { present(error, title: "Could Not Preserve Recovery Copy") }
+        do { try persistWorkspaceMutationTextRecovery(for: plan.records.map(\.session)) } catch { present(
+            error,
+            title: "Could Not Preserve Recovery Copy"
+        ) }
     }
 
     func prepareWorkspaceRelocationRecoveryIntent(
@@ -44,14 +37,16 @@ extension AppState {
         destinationParentExpectation: WorkspaceItemMutationExpectation
     ) throws -> WorkspaceRelocationRecoveryContext {
         let srcAuth = try captureWorkspaceMutationParentAuthority(for: plan.source, expecting: sourceParentExpectation)
-        let itemAuth = try captureWorkspaceMutationItemBookmarkAuthority(at: plan.source.fileURL, expecting: plan.expectation)
-        let dstAuth = try captureWorkspaceMutationParentAuthority(for: plan.destination, expecting: destinationParentExpectation)
+        let itemAuth = try captureWorkspaceMutationItemBookmarkAuthority(
+            at: plan.source.fileURL, expecting: plan.expectation
+        )
+        let dstAuth = try captureWorkspaceMutationParentAuthority(
+            for: plan.destination, expecting: destinationParentExpectation
+        )
         installWorkspaceMutationTextRecovery(for: plan.records, reason: .indeterminateMutation)
         let context = makeRelocationRecoveryContext(
-            plan: plan,
-            sourceParent: (sourceParentExpectation, srcAuth),
-            destinationParent: (destinationParentExpectation, dstAuth),
-            relocatedItem: itemAuth
+            plan: plan, sourceParent: (sourceParentExpectation, srcAuth),
+            destinationParent: (destinationParentExpectation, dstAuth), relocatedItem: itemAuth
         )
         try persistRelocationRecoveryIntent(context)
         return context
@@ -59,58 +54,53 @@ extension AppState {
 
     func installWorkspaceRelocationRecovery(
         _ installedContext: WorkspaceRelocationRecoveryContext,
-        reason: WorkspaceItemMutationFailure,
-        actualMovedExpectation: WorkspaceItemMutationExpectation?
+        reason: WorkspaceItemMutationFailure, actualMovedExpectation: WorkspaceItemMutationExpectation?
     ) {
         var context = installedContext
         context.reason = reason
         context.actualMovedExpectation = actualMovedExpectation
-        do { try persistAndInstallWorkspaceMutationRecovery(.relocation(context)) }
-        catch {
-            workspaceMutationRecoveries[context.id] = .relocation(context)
-            present(error, title: "Could Not Preserve Workspace Recovery")
-        }
-        quarantineWorkspaceMutationSessions(recoveryID: context.id, sessions: context.records.map(\.session))
+        persistOrRetainRelocation(context, failureTitle: "Could Not Preserve Workspace Recovery")
     }
 
     func installWorkspaceRelocationCleanupRecovery(_ context: WorkspaceRelocationRecoveryContext) {
-        do { try persistAndInstallWorkspaceMutationRecovery(.relocation(context)) }
-        catch {
-            workspaceMutationRecoveries[context.id] = .relocation(context)
-            present(error, title: "Workspace Recovery Cleanup Needs Attention")
-        }
-        quarantineWorkspaceMutationSessions(recoveryID: context.id, sessions: context.records.map(\.session))
+        persistOrRetainRelocation(context, failureTitle: "Workspace Recovery Cleanup Needs Attention")
         refreshWorkspaceMutationReconciliationPrompt()
     }
 
-    func resolveRelocationAuthorities(_ context: WorkspaceRelocationRecoveryContext) throws -> ResolvedRelocationAuthorities {
-        guard let record = workspaceMutationOperationRecoveryRecords[context.id], case .relocation = record.payload else {
-            return ResolvedRelocationAuthorities(
-                context: context, sourceParentResolvedFromBookmark: false, destinationParentResolvedFromBookmark: false
-            )
-        }
+    func resolveRelocationAuthorities(
+        _ context: WorkspaceRelocationRecoveryContext
+    ) throws -> ResolvedRelocationAuthorities {
+        guard let record = registry.workspaceMutationOperationRecoveryRecords[context.id],
+              case .relocation = record.payload
+        else { return ResolvedRelocationAuthorities(context: context) }
         let restored = restoreRecordBookmarkLocators(record)
         let auth = restored.authorities
         guard case let .relocation(durable) = restored.record.payload else {
-            return ResolvedRelocationAuthorities(context: context, sourceParentResolvedFromBookmark: false, destinationParentResolvedFromBookmark: false)
+            return ResolvedRelocationAuthorities(context: context)
         }
         var updated = context
-        updated.sourceParentAuthorityLocation = auth.sourceParentLocation
-            ?? revalidatedParentLocation(context.sourceParentAuthorityLocation, expecting: context.sourceParentAuthorityExpectation)
-        updated.destinationParentAuthorityLocation = auth.destinationParentLocation
-            ?? revalidatedParentLocation(context.destinationParentAuthorityLocation, expecting: context.destinationParentAuthorityExpectation)
+        updated.sourceParentAuthorityLocation = auth.sourceParentLocation ?? revalidatedLocation(
+            context.sourceParentAuthorityLocation, parentExpectation: context.sourceParentAuthorityExpectation
+        )
+        updated.destinationParentAuthorityLocation = auth.destinationParentLocation ?? revalidatedLocation(
+            context.destinationParentAuthorityLocation, parentExpectation: context.destinationParentAuthorityExpectation
+        )
         updated.relocatedItemAuthorityLocation = auth.relocatedItemLocation
-            ?? revalidatedItemLocation(context.relocatedItemAuthorityLocation, expecting: context.expectation)
+            ?? context.relocatedItemAuthorityLocation.flatMap {
+                workspaceMutationExactExpectationState(at: $0, expecting: context.expectation, parentExpectation: nil)
+                    == .expected ? $0 : nil
+            }
         updated.sourceParentBookmarkData = durable.sourceParentBookmarkData ?? updated.sourceParentBookmarkData
         updated.sourceParentDisplayURL = durable.sourceParentDisplayURL ?? updated.sourceParentDisplayURL
-        updated.destinationParentBookmarkData = durable.destinationParentBookmarkData ?? updated.destinationParentBookmarkData
+        updated.destinationParentBookmarkData = durable.destinationParentBookmarkData
+            ?? updated.destinationParentBookmarkData
         updated.destinationParentDisplayURL = durable.destinationParentDisplayURL ?? updated.destinationParentDisplayURL
         updated.relocatedItemBookmarkData = durable.relocatedItemBookmarkData ?? updated.relocatedItemBookmarkData
         updated.relocatedItemDisplayURL = durable.relocatedItemDisplayURL ?? updated.relocatedItemDisplayURL
         if restored.didUpdate {
             try persistWorkspaceMutationRecoveryUpdate(.relocation(updated))
         } else {
-            workspaceMutationRecoveries[updated.id] = .relocation(updated)
+            registry.workspaceMutationRecoveries[updated.id] = .relocation(updated)
         }
         return ResolvedRelocationAuthorities(
             context: updated,
@@ -119,31 +109,35 @@ extension AppState {
         )
     }
 
-    func reconcileWorkspaceRelocation(_ installedContext: WorkspaceRelocationRecoveryContext) throws -> WorkspaceReconciliationResult {
-        let recovered = try restoreEscapedRelocationEntryIfNeeded(installedContext)
-        let context = try reconcileUnexpectedRelocationEntryIfNeeded(recovered)
+    func reconcileWorkspaceRelocation(
+        _ installedContext: WorkspaceRelocationRecoveryContext
+    ) throws -> WorkspaceReconciliationResult {
+        let context = try reconcileUnexpectedRelocationEntryIfNeeded(
+            restoreEscapedRelocationEntryIfNeeded(installedContext)
+        )
         let records = context.records.filter { context.remainingSessionIDs.contains(ObjectIdentifier($0.session)) }
-
-        let targetURL: URL
-        let prepared: [ObjectIdentifier: PreparedEditorImageAssetDocumentAuthority]
-        switch context.sessionCommitState {
-        case .pending where workspaceRelocationPhaseTargetIsProven(context):
-            targetURL = context.source.fileURL
-            prepared = try prepareRelocationImageAuthorities(records, committed: false)
-        case .committed where workspaceRelocationPhaseTargetIsProven(context):
-            targetURL = context.destination.fileURL
-            prepared = try prepareRelocationImageAuthorities(records, committed: true)
-        default:
+        guard context.sessionCommitState != .unknown, workspaceRelocationPhaseTargetIsProven(context) else {
             throw WorkspaceMutationError.indeterminateOperation(context.destination.fileURL, context.reason)
+        }
+        let isCommitted = context.sessionCommitState == .committed
+        let targetURL = isCommitted ? context.destination.fileURL : context.source.fileURL
+        var prepared: [ObjectIdentifier: PreparedEditorImageAssetDocumentAuthority] = [:]
+        for record in records {
+            let expectedURL = isCommitted ? record.newURL : record.oldURL
+            guard let binding = anchoredSessionFileBinding(for: record.session),
+                  binding.identity == record.identity,
+                  exactFileURLSpellingMatches(binding.location.fileURL, expectedURL)
+            else { throw WorkspaceMutationError.unprovenSessionAuthority(expectedURL) }
+            prepared[ObjectIdentifier(record.session)] = try prepareEditorImageAssetDocumentAuthority(
+                at: isCommitted ? record.newLocation : binding.location, expecting: record.identity
+            )
         }
         guard workspaceRelocationPhaseTargetIsProven(context) else {
             throw WorkspaceMutationError.indeterminateOperation(targetURL, context.reason)
         }
         for record in records {
             let id = ObjectIdentifier(record.session)
-            if let auth = prepared[id] {
-                editorImageAssetDocumentAuthorities[id] = RetainedEditorImageAssetDocumentAuthority(auth)
-            }
+            if let auth = prepared[id] { registry.table[session: id].imageAssetAuthority = .init(auth) }
         }
         try releaseWorkspaceMutationRecovery(id: context.id)
         clearResolvedWorkspaceMutationTextRecovery(for: records.map(\.session))
@@ -154,9 +148,7 @@ extension AppState {
         guard context.actualMovedExpectation == nil || context.actualMovedExpectation == context.expectation else {
             return false
         }
-        let empty = ResolvedRelocationAuthorities(
-            context: context, sourceParentResolvedFromBookmark: false, destinationParentResolvedFromBookmark: false
-        )
+        let empty = ResolvedRelocationAuthorities(context: context)
         for _ in 0 ..< 2 {
             guard let target = workspaceRelocationTargetEntry(context),
                   workspaceMutationExactExpectationState(
@@ -165,18 +157,25 @@ extension AppState {
             else { return false }
             let authorities = relocationEntryAuthorities(empty)
             let opposite = context.sessionCommitState == .pending ? context.destination : context.source
-            let oppositeState = workspaceMutationExactExpectationState(at: opposite, expecting: context.expectation, parentExpectation: nil)
+            let oppositeState = workspaceMutationExactExpectationState(
+                at: opposite, expecting: context.expectation, parentExpectation: nil
+            )
             let matchesTarget: (RelocationEntryAuthority) -> Bool = { self.relocationAuthority($0, matches: target) }
             guard authorities.count == 2,
                   authorities.contains(where: {
-                      matchesTarget($0) && workspaceMutationExactExpectationState(
-                          at: $0.location, expecting: context.expectation, parentExpectation: $0.parentExpectation
+                      guard let loc = $0.location else { return false }
+                      return matchesTarget($0) && workspaceMutationExactExpectationState(
+                          at: loc, expecting: context.expectation, parentExpectation: $0.parentExpectation
                       ) == .expected
                   }),
                   authorities.allSatisfy({
-                      matchesTarget($0) || relocationExpectationStateIsClear(workspaceMutationExactExpectationState(
-                          at: $0.location, expecting: context.expectation, parentExpectation: $0.parentExpectation
-                      ))
+                      guard let loc = $0.location else { return false }
+                      return matchesTarget($0) ||
+                          relocationExpectationStateIsClear(workspaceMutationExactExpectationState(
+                              at: loc,
+                              expecting: context.expectation,
+                              parentExpectation: $0.parentExpectation
+                          ))
                   }),
                   relocationExpectationStateIsClear(oppositeState),
                   relocatedItemAuthorityMatchesPhaseTarget(context, target: target)
@@ -185,15 +184,27 @@ extension AppState {
         return true
     }
 
+    private func persistOrRetainRelocation(_ context: WorkspaceRelocationRecoveryContext, failureTitle: String) {
+        do { try persistAndInstallWorkspaceMutationRecovery(.relocation(context)) } catch {
+            registry.workspaceMutationRecoveries[context.id] = .relocation(context)
+            present(error, title: failureTitle)
+        }
+        quarantineWorkspaceMutationSessions(recoveryID: context.id, sessions: context.records.map(\.session))
+    }
+
     private func makeRelocationRecoveryContext(
         plan: WorkspaceRelocationPlan,
         sourceParent: (expectation: WorkspaceItemMutationExpectation, authority: WorkspaceMutationBookmarkAuthority?),
-        destinationParent: (expectation: WorkspaceItemMutationExpectation, authority: WorkspaceMutationBookmarkAuthority?),
+        destinationParent: (
+            expectation: WorkspaceItemMutationExpectation,
+            authority: WorkspaceMutationBookmarkAuthority?
+        ),
         relocatedItem: WorkspaceMutationBookmarkAuthority?
     ) -> WorkspaceRelocationRecoveryContext {
         WorkspaceRelocationRecoveryContext(
             id: UUID(), source: plan.source, destination: plan.destination, expectation: plan.expectation,
-            sourceParentExpectation: sourceParent.expectation, destinationParentExpectation: destinationParent.expectation,
+            sourceParentExpectation: sourceParent.expectation,
+            destinationParentExpectation: destinationParent.expectation,
             sourceParentBookmarkData: sourceParent.authority?.bookmarkData,
             sourceParentDisplayURL: sourceParent.authority?.displayURL,
             sourceLeafName: sourceParent.authority?.location.relativePath,
@@ -207,7 +218,8 @@ extension AppState {
             relocatedItemBookmarkData: relocatedItem?.bookmarkData,
             relocatedItemDisplayURL: relocatedItem?.displayURL,
             relocatedItemAuthorityLocation: relocatedItem?.location,
-            sessionCommitState: (sourceParent.authority != nil && destinationParent.authority != nil) ? .pending : .unknown,
+            sessionCommitState: (sourceParent.authority != nil && destinationParent.authority != nil)
+                ? .pending : .unknown,
             reason: .namespaceChanged, actualMovedExpectation: nil,
             records: plan.records, remainingSessionIDs: Set(plan.records.map { ObjectIdentifier($0.session) })
         )
@@ -220,11 +232,10 @@ extension AppState {
         var textError: Error?
         var seen: Set<ObjectIdentifier> = []
         for session in sessions where seen.insert(ObjectIdentifier(session)).inserted {
-            do { try persistWorkspaceMutationTextRecovery(for: session) }
-            catch { textError = textError ?? error }
+            do { try persistWorkspaceMutationTextRecovery(for: session) } catch { textError = textError ?? error }
         }
         if let opError {
-            workspaceMutationRecoveries[context.id] = .relocation(context)
+            registry.workspaceMutationRecoveries[context.id] = .relocation(context)
             if textError == nil {
                 quarantineWorkspaceMutationSessions(recoveryID: context.id, sessions: sessions)
             } else if let textError {
@@ -240,23 +251,22 @@ extension AppState {
         _ context: WorkspaceRelocationRecoveryContext
     ) throws -> WorkspaceRelocationRecoveryContext {
         guard context.sessionCommitState == .pending,
-              let actual = context.actualMovedExpectation,
-              actual != context.expectation
+              let actual = context.actualMovedExpectation, actual != context.expectation
         else { return context }
         let resolved = try resolveRelocationAuthorities(context).context
-        let dstState = workspaceMutationExactExpectationState(
+        let dstClear = relocationExpectationStateIsClear(workspaceMutationExactExpectationState(
             at: resolved.destination, expecting: actual, parentExpectation: resolved.destinationParentExpectation
-        )
+        ))
         let srcExpected = workspaceMutationExactExpectationState(
             at: resolved.source, expecting: actual, parentExpectation: resolved.sourceParentExpectation
         ) == .expected
-        if srcExpected, relocationExpectationStateIsClear(dstState) {
-            var updated = resolved
-            updated.actualMovedExpectation = nil
-            try persistWorkspaceMutationRecoveryUpdate(.relocation(updated))
-            return updated
+        guard srcExpected, dstClear else {
+            throw WorkspaceMutationError.indeterminateOperation(resolved.destination.fileURL, resolved.reason)
         }
-        throw WorkspaceMutationError.indeterminateOperation(resolved.destination.fileURL, resolved.reason)
+        var updated = resolved
+        updated.actualMovedExpectation = nil
+        try persistWorkspaceMutationRecoveryUpdate(.relocation(updated))
+        return updated
     }
 
     private func restoreEscapedRelocationEntryIfNeeded(
@@ -280,17 +290,18 @@ extension AppState {
                   at: target.location, expecting: context.expectation, parentExpectation: target.parentExpectation
               ) == .missing
         else { return context }
-
-        let matching = relocationEntryAuthorities(resolved, expecting: context.expectation, requiringBookmarkResolution: true)
-        guard matching.count == 1, let current = matching.first,
+        let matching = relocationEntryAuthorities(
+            resolved, expecting: context.expectation, requiringBookmarkResolution: true
+        )
+        guard matching.count == 1, let current = matching.first, let currentLoc = current.location,
               let destination = relocationEntryAuthorities(resolved).first(where: {
                   $0.resolvedFromBookmark && relocationAuthority($0, matches: target)
               }), destination.slot != current.slot
         else { return context }
-
         switch WorkspaceAnchoredItemMutator.restoreIndeterminateRelocation(
-            from: current.location, to: target.location, expecting: context.expectation,
-            sourceParentExpectation: current.parentExpectation, destinationParentExpectation: destination.parentExpectation
+            from: currentLoc, to: target.location, expecting: context.expectation,
+            sourceParentExpectation: current.parentExpectation,
+            destinationParentExpectation: destination.parentExpectation
         ) {
         case .movedAndDurable:
             context = try resolveRelocationAuthorities(resolved.context).context
@@ -312,70 +323,61 @@ extension AppState {
         throw WorkspaceMutationError.indeterminateOperation(target.location.fileURL, context.reason)
     }
 
-    private func prepareRelocationImageAuthorities(
-        _ records: [WorkspaceSessionRelocationRecord],
-        committed: Bool
-    ) throws -> [ObjectIdentifier: PreparedEditorImageAssetDocumentAuthority] {
-        var prepared: [ObjectIdentifier: PreparedEditorImageAssetDocumentAuthority] = [:]
-        for record in records {
-            let expectedURL = committed ? record.newURL : record.oldURL
-            guard let binding = anchoredSessionFileBinding(for: record.session),
-                  binding.identity == record.identity,
-                  exactFileURLSpellingMatches(binding.location.fileURL, expectedURL)
-            else { throw WorkspaceMutationError.unprovenSessionAuthority(expectedURL) }
-            let location = committed ? record.newLocation : binding.location
-            prepared[ObjectIdentifier(record.session)] = try prepareEditorImageAssetDocumentAuthority(
-                at: location, expecting: record.identity
-            )
-        }
-        return prepared
-    }
-
-    private func revalidatedParentLocation(
-        _ location: WorkspaceFileSystemLocation?, expecting parentExpectation: WorkspaceItemMutationExpectation
+    private func revalidatedLocation(
+        _ location: WorkspaceFileSystemLocation?, parentExpectation: WorkspaceItemMutationExpectation
     ) -> WorkspaceFileSystemLocation? {
         location.flatMap { (try? WorkspaceNoFollowItemInspector.inspectParent(of: $0)) == parentExpectation ? $0 : nil }
     }
 
-    private func revalidatedItemLocation(
-        _ location: WorkspaceFileSystemLocation?, expecting expectation: WorkspaceItemMutationExpectation
-    ) -> WorkspaceFileSystemLocation? {
-        location.flatMap {
-            workspaceMutationExactExpectationState(at: $0, expecting: expectation, parentExpectation: nil) == .expected ? $0 : nil
-        }
-    }
-
     private func relocationEntryAuthorities(
         _ resolved: ResolvedRelocationAuthorities,
-        expecting expectation: WorkspaceItemMutationExpectation? = nil,
-        requiringBookmarkResolution: Bool = false
+        expecting expectation: WorkspaceItemMutationExpectation? = nil, requiringBookmarkResolution: Bool = false
     ) -> [RelocationEntryAuthority] {
-        let c = resolved.context
-        let pairs: [(RelocationAuthoritySlot, WorkspaceFileSystemLocation?, WorkspaceItemMutationExpectation, Bool)] = [
-            (.source, c.sourceParentAuthorityLocation, c.sourceParentAuthorityExpectation, resolved.sourceParentResolvedFromBookmark),
-            (.destination, c.destinationParentAuthorityLocation, c.destinationParentAuthorityExpectation, resolved.destinationParentResolvedFromBookmark),
+        let ctx = resolved.context
+        let entries = [
+            RelocationEntryAuthority(
+                slot: .source, location: ctx.sourceParentAuthorityLocation,
+                parentExpectation: ctx.sourceParentAuthorityExpectation,
+                resolvedFromBookmark: resolved.sourceParentResolvedFromBookmark
+            ),
+            RelocationEntryAuthority(
+                slot: .destination, location: ctx.destinationParentAuthorityLocation,
+                parentExpectation: ctx.destinationParentAuthorityExpectation,
+                resolvedFromBookmark: resolved.destinationParentResolvedFromBookmark
+            ),
         ]
-        return pairs.compactMap { slot, loc, exp, fromBookmark in
-            guard let loc, !requiringBookmarkResolution || fromBookmark else { return nil }
-            if let expectation,
-               workspaceMutationExactExpectationState(at: loc, expecting: expectation, parentExpectation: exp) != .expected
-            { return nil }
-            return RelocationEntryAuthority(slot: slot, location: loc, parentExpectation: exp, resolvedFromBookmark: fromBookmark)
+        return entries.compactMap { entry in
+            guard let loc = entry.location, !requiringBookmarkResolution || entry.resolvedFromBookmark else {
+                return nil
+            }
+            if let expectation, workspaceMutationExactExpectationState(
+                at: loc, expecting: expectation, parentExpectation: entry.parentExpectation
+            ) != .expected {
+                return nil
+            }
+            return entry
         }
     }
 
     private func relocatedItemAuthorityMatchesPhaseTarget(
         _ context: WorkspaceRelocationRecoveryContext, target: RelocationTargetEntry
     ) -> Bool {
-        guard context.relocatedItemBookmarkData != nil || context.relocatedItemAuthorityLocation != nil else { return true }
+        guard context.relocatedItemBookmarkData != nil || context.relocatedItemAuthorityLocation != nil else {
+            return true
+        }
         guard let loc = context.relocatedItemAuthorityLocation else { return false }
         let exp = loc.rootAuthority.directoryMutationExpectation
-        let auth = RelocationEntryAuthority(slot: .relocatedItem, location: loc, parentExpectation: exp, resolvedFromBookmark: false)
+        let auth = RelocationEntryAuthority(
+            slot: .relocatedItem, location: loc, parentExpectation: exp, resolvedFromBookmark: false
+        )
         return relocationAuthority(auth, matches: target)
-            && workspaceMutationExactExpectationState(at: loc, expecting: context.expectation, parentExpectation: exp) == .expected
+            && workspaceMutationExactExpectationState(at: loc, expecting: context.expectation, parentExpectation: exp)
+            == .expected
     }
 
-    private func workspaceRelocationTargetEntry(_ context: WorkspaceRelocationRecoveryContext) -> RelocationTargetEntry? {
+    private func workspaceRelocationTargetEntry(
+        _ context: WorkspaceRelocationRecoveryContext
+    ) -> RelocationTargetEntry? {
         let (location, parentExp): (WorkspaceFileSystemLocation, WorkspaceItemMutationExpectation)
         switch context.sessionCommitState {
         case .unknown: return nil
@@ -388,8 +390,11 @@ extension AppState {
         return RelocationTargetEntry(location: location, parentExpectation: parentExp, leafName: leaf)
     }
 
-    private func relocationAuthority(_ authority: RelocationEntryAuthority, matches target: RelocationTargetEntry) -> Bool {
-        authority.parentExpectation == target.parentExpectation
-            && authority.location.relativePath.utf8.elementsEqual(target.leafName.utf8)
+    private func relocationAuthority(_ authority: RelocationEntryAuthority,
+                                     matches target: RelocationTargetEntry) -> Bool
+    {
+        guard let loc = authority.location else { return false }
+        return authority.parentExpectation == target.parentExpectation
+            && loc.relativePath.utf8.elementsEqual(target.leafName.utf8)
     }
 }

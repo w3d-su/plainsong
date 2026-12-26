@@ -4,6 +4,7 @@ import MarkdownCore
 import WorkspaceKit
 
 extension AppState {
+    // swiftlint:disable:next function_body_length
     func openWorkspace(url: URL, rememberAsLastOpened: Bool) throws {
         try refuseWindowFileOpenIfNeeded()
         if let shared = matchingWorkspaceRoot(for: url) {
@@ -41,7 +42,7 @@ extension AppState {
         let context = workspaceRootContext
         context.registrationAuthority = authority
         registry.workspaceRoots[authority] = WorkspaceRootReference(context: context)
-        workspaceAccess = access
+        workspaceRootContext.workspaceAccess = access
         workspaceRootURL = url
         context.attach(self)
         workspaceTree = WorkspaceFileTree(
@@ -87,7 +88,7 @@ extension AppState {
         if retiredSessionMatch(for: key, matching: location) != nil {
             return nil
         }
-        let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: location)
+        let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: location)
         // Closing the workspace saves this window's dirty copy of the file, so activation reads
         // the saved file instead.
         let shownURL = sessionStateURL(for: shownSession)
@@ -99,6 +100,7 @@ extension AppState {
         return PreparedReplacementFileRead(location: location, read: read)
     }
 
+    // swiftlint:disable:next function_body_length
     func activateFileSession(
         url: URL,
         preparedRead replacementRead: PreparedReplacementFileRead? = nil
@@ -147,8 +149,9 @@ extension AppState {
             return
         }
 
-        let loadLocation = if let installedAuthority = workspaceSearchRootAuthority,
-                              workspaceInstalledCaptureGeneration == workspaceGeneration,
+        let loadLocation = if let installedAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+                              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext
+                                  .workspaceGeneration,
                               let installedLocation = try? installedAuthority.canonicalizedLocation(
                                   forFileURL: requestedURL
                               )
@@ -161,7 +164,7 @@ extension AppState {
             replacementRead.read
         } else {
             try prepareEditorImageAssetDocumentRead(
-                fileStore: fileStore,
+                fileStore: registry.fileStore,
                 at: loadLocation
             )
         }
@@ -181,11 +184,11 @@ extension AppState {
             preparedImageAssetAuthority: preparedRead.preparedAuthority
         )
         registry.setWarmSession(session, at: key)
-        detachedSessionURLs.remove(key)
-        if let prompt = missingFilePrompt,
+        registry.setDetached(false, for: key)
+        if let prompt = windowState.missingFilePrompt,
            exactFileURLSpellingMatches(prompt.fileURL, key)
         {
-            missingFilePrompt = nil
+            windowState.missingFilePrompt = nil
         }
         recordKnownDiskText(file.text, for: key)
         setCurrentDocument(session)
@@ -213,7 +216,7 @@ extension AppState {
         refreshWorkspaceWatcherEventFilter()
         clearPromptsNotMatchingCurrentDocument()
         restoreRecoveryPrompt(for: session)
-        if indeterminateSessionWrites[ObjectIdentifier(session)] != nil {
+        if registry.table[session: ObjectIdentifier(session)].indeterminateWrite != nil {
             refreshIndeterminateFileWriteReconciliation(for: session)
         }
         observeCurrentDocument()
@@ -222,7 +225,7 @@ extension AppState {
     }
 
     func handleSessionAccess(url: URL, isDirty: Bool) {
-        let evictions = sessionPolicy.access(
+        let evictions = registry.sessionPolicy.access(
             url,
             isDirty: isDirty,
             protectedURLs: protectedSessionURLs(),
@@ -251,7 +254,7 @@ extension AppState {
 
     func rememberLastOpenedFile(_ url: URL) {
         do {
-            try lastOpenedFileStore.save(url)
+            try registry.lastOpenedFileStore.save(url)
         } catch {
             present(error, title: "Could Not Remember Last File")
         }
@@ -259,10 +262,10 @@ extension AppState {
 
     func rememberRecentItem(_ url: URL) {
         do {
-            try recentItemStore.save(url)
-            recentItemURLs = try recentItemStore.restore()
+            try registry.recentItemStore.save(url)
+            registry.recentItemURLs = try registry.recentItemStore.restore()
         } catch {
-            recentItemURLs = (try? recentItemStore.restore()) ?? recentItemURLs
+            registry.recentItemURLs = (try? registry.recentItemStore.restore()) ?? registry.recentItemURLs
         }
     }
 }

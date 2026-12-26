@@ -1,125 +1,145 @@
 import AppKit
 import EditorKit
+import Foundation
+import MarkdownCore
 
-/// Delivers in-document find commands via the AppKit responder chain (gate §6.3),
-/// matching Format commands and the F0 `sendAction` proof path.
-///
-/// The selectors and the concrete editor type live behind `EditorFindCommandDispatcher` in
-/// EditorKit (project-reference.md §6.1); App only consumes the delivered/not-delivered result.
-///
-/// Falls back to the key window's façade whenever the editor is not on the responder path
-/// but the command is still eligible — the owned query field or its field editor holds
-/// focus, **or** SwiftUI focus sits on the bar's own chrome. A hook invoked from a text
-/// view passes that view's window, so the command cannot land on a different façade.
+enum EditorFindAppliedSelectionPolicy {
+    static func accepts(
+        _ applied: EditorAppliedSelection, identity: EditorDocumentIdentity?,
+        revision: Int, textUTF16Length: Int
+    ) -> Bool {
+        applied.isDocumentInstalled
+            && applied.documentIdentity != nil
+            && applied.documentIdentity == identity
+            && applied.sourceRevision == revision
+            && applied.range.fits(inUTF16Length: textUTF16Length)
+    }
+}
+
+enum EditorFindResponderSupport {
+    @MainActor
+    static func keyWindowHasEditorOrFindField(override: (() -> NSWindow?)? = nil) -> Bool {
+        let keyWindow = override != nil ? override?() : NSApp.keyWindow
+        guard let window = keyWindow else { return false }
+        return windowHasEditorOrFindChrome(window)
+    }
+
+    @MainActor
+    static func windowHasEditorOrFindChrome(_ window: NSWindow) -> Bool {
+        if EditorSelectionProbe.hasEditorFocus(in: window) { return true }
+        guard let first = window.firstResponder else { return false }
+        return matchesEditorOrFindFieldResponder(first)
+    }
+
+    @MainActor
+    static func ownedView(_ identifier: String, under root: NSView) -> NSView? {
+        if root.accessibilityIdentifier() == identifier { return root }
+        return root.subviews.lazy.compactMap { ownedView(identifier, under: $0) }.first
+    }
+
+    @MainActor
+    private static func matchesEditorOrFindFieldResponder(_ first: NSResponder) -> Bool {
+        if let view = first as? NSView, matchesEditorOrFindField(view) { return true }
+        guard let textView = first as? NSTextView else { return false }
+        if textView.enclosingScrollView?.documentView?.accessibilityIdentifier() == EditorAccessibility
+            .textViewIdentifier
+        {
+            return true
+        }
+        if let doc = textView.enclosingScrollView?.documentView as? NSView, matchesEditorOrFindField(doc) {
+            return true
+        }
+        var view = textView.superview
+        while let current = view {
+            if matchesEditorOrFindField(current) { return true }
+            view = current.superview
+        }
+        if let field = textView.delegate as? NSTextField,
+           isOwnedFindFieldIdentifier(field.accessibilityIdentifier())
+        {
+            return true
+        }
+        return false
+    }
+
+    @MainActor
+    private static func matchesEditorOrFindField(_ view: NSView) -> Bool {
+        let identifier = view.accessibilityIdentifier()
+        if identifier == EditorAccessibility.textViewIdentifier || isOwnedFindFieldIdentifier(identifier) {
+            return true
+        }
+        return (view as? NSTextField).map { isOwnedFindFieldIdentifier($0.accessibilityIdentifier()) } ?? false
+    }
+
+    private static func isOwnedFindFieldIdentifier(_ identifier: String?) -> Bool {
+        switch identifier {
+        case EditorFindAccessibility.queryField, EditorFindAccessibility.replacementField,
+             EditorFindAccessibility.replaceDisclosure, EditorFindAccessibility.replaceButton,
+             EditorFindAccessibility.replaceAllButton, EditorFindAccessibility.replaceCancelButton:
+            true
+        default: false
+        }
+    }
+}
+
 @MainActor
 enum EditorFindCommandDelivery {
     static func installHooks() {
-        EditorFindActionHooks.showFind = { window in
-            facade(for: window)?.showOrRefocusEditorFind()
-        }
-        EditorFindActionHooks.findNext = { window in
-            facade(for: window)?.editorFindNext()
-        }
-        EditorFindActionHooks.findPrevious = { window in
-            facade(for: window)?.editorFindPrevious()
-        }
-        EditorFindActionHooks.useSelectionForFind = { window in
-            facade(for: window)?.useSelectionForEditorFind()
-        }
-        EditorFindActionHooks.cancelFind = { window in
-            facade(for: window)?.closeEditorFindBarFromEditorEscape() ?? false
-        }
+        EditorFindActionHooks.showFind = { facade(for: $0)?.showOrRefocusEditorFind() }
+        EditorFindActionHooks.findNext = { facade(for: $0)?.editorFindNext() }
+        EditorFindActionHooks.findPrevious = { facade(for: $0)?.editorFindPrevious() }
+        EditorFindActionHooks.useSelectionForFind = { facade(for: $0)?.useSelectionForEditorFind() }
+        EditorFindActionHooks.cancelFind = { facade(for: $0)?.closeEditorFindBarFromEditorEscape() ?? false }
     }
 
     @discardableResult
     static func performShowFind() -> Bool {
-        if EditorFindCommandDispatcher.send(.show) {
-            return true
-        }
-        guard let appState = menuFacade(),
-              appState.isEditorFindCommandContextActive()
-        else {
-            return false
-        }
-        appState.showOrRefocusEditorFind()
-        return true
+        perform(.show) { $0.showOrRefocusEditorFind() }
     }
 
     @discardableResult
     static func performFindNext() -> Bool {
-        if EditorFindCommandDispatcher.send(.next) {
-            return true
-        }
-        guard let appState = menuFacade(),
-              appState.isEditorFindCommandContextActive()
-        else {
-            return false
-        }
-        appState.editorFindNext()
-        return true
+        perform(.next) { $0.editorFindNext() }
     }
 
     @discardableResult
     static func performFindPrevious() -> Bool {
-        if EditorFindCommandDispatcher.send(.previous) {
-            return true
-        }
-        guard let appState = menuFacade(),
-              appState.isEditorFindCommandContextActive()
-        else {
-            return false
-        }
-        appState.editorFindPrevious()
-        return true
+        perform(.previous) { $0.editorFindPrevious() }
     }
 
-    /// Edit ▸ Find and Replace…. Uses ⌘F's eligibility and the existing query-focus receipt;
-    /// there is no EditorKit selector because the App intent decides everything it needs.
+    @discardableResult
+    static func performUseSelectionForFind() -> Bool {
+        perform(.useSelection) { $0.useSelectionForEditorFind() }
+    }
+
     @discardableResult
     static func performShowFindAndReplace() -> Bool {
-        guard let appState = menuFacade(),
-              appState.hasOpenDocument,
-              appState.isEditorFindCommandContextActive()
-        else {
+        guard let appState = menuFacade(), appState.hasOpenDocument, appState.isEditorFindCommandContextActive() else {
             return false
         }
         appState.showOrRefocusEditorFindAndReplace()
         return true
     }
 
-    /// Edit ▸ Replace. Eligible only from the key window's editor or owned field editors with
-    /// the bar visible and the row expanded; delivery reaches only that window's editor.
     @discardableResult
     static func performReplace() -> Bool {
         menuFacade()?.performEditorReplaceMenuCommand() != nil
     }
 
-    /// Edit ▸ Replace All, with the same eligibility as Replace.
     @discardableResult
     static func performReplaceAll() -> Bool {
         menuFacade()?.performEditorReplaceAllMenuCommand() ?? false
     }
 
-    @discardableResult
-    static func performUseSelectionForFind() -> Bool {
-        if EditorFindCommandDispatcher.send(.useSelection) {
-            return true
-        }
-        guard let appState = menuFacade(),
-              appState.isEditorFindCommandContextActive()
-        else {
-            return false
-        }
-        appState.useSelectionForEditorFind()
+    private static func perform(_ command: EditorFindCommand, fallback: (AppState) -> Void) -> Bool {
+        if EditorFindCommandDispatcher.send(command) { return true }
+        guard let appState = menuFacade(), appState.isEditorFindCommandContextActive() else { return false }
+        fallback(appState)
         return true
     }
 
-    /// The text view's window wins. Menu fallbacks, which have no originating editor, use the
-    /// key façade and do not fall back to a main window.
     private static func facade(for window: NSWindow?) -> AppState? {
-        if let window, let facade = KeyWindowRouter.shared.facade(for: window) {
-            return facade
-        }
+        if let window, let facade = KeyWindowRouter.shared.facade(for: window) { return facade }
         return menuFacade()
     }
 

@@ -43,11 +43,11 @@ enum EditorFindPerformanceSupport {
         let defaultsSuiteName: String
 
         func cancelScheduledAppWork() {
-            appState.autosaveTask?.cancel()
-            appState.autosaveTask = nil
+            appState.registry.autosaveTask?.cancel()
+            appState.registry.autosaveTask = nil
             appState.shownSession.statisticsTask?.cancel()
-            appState.completionWorkspaceTask?.cancel()
-            appState.completionWorkspaceTask = nil
+            appState.windowState.completionWorkspaceTask?.cancel()
+            appState.windowState.completionWorkspaceTask = nil
         }
 
         func cleanUp() {

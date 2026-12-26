@@ -13,11 +13,12 @@ extension AppState {
         }
     }
 
+    // swiftlint:disable:next function_body_length
     func closeWorkspaceForReplacement() throws {
         try validateWorkspaceMutationRecoveryStoresLoaded(
             at: workspaceRootURL ?? sessionStateURL(for: shownSession)
         )
-        guard workspaceMutationNamespaceDepth == 0 else {
+        guard registry.workspaceMutationNamespaceDepth == 0 else {
             throw AppStateError.workspaceMutationInProgress(
                 workspaceRootURL ?? sessionStateURL(for: shownSession) ?? shownSession.fileURL
                     ?? URL(fileURLWithPath: "/")
@@ -38,7 +39,7 @@ extension AppState {
             isPreservedForAnotherWindow($0) && sessionBelongsToClosingRoot($0)
         }
         if let quarantinedSession = rootSessions.first(where: {
-            indeterminateWorkspaceMutationSessions.contains(ObjectIdentifier($0))
+            registry.table[session: ObjectIdentifier($0)].hasIndeterminateMutation
         }) {
             throw WorkspaceMutationError.indeterminateSession(
                 sessionStateURL(for: quarantinedSession)
@@ -51,8 +52,9 @@ extension AppState {
         var retiringSessionIdentities = Set(retirementPlans.map {
             ObjectIdentifier($0.session)
         })
-        retiringSessionIdentities.formUnion(retiredEditorDocumentSessions.values.compactMap { retirement in
-            sessionsToClose.contains { $0 === retirement.session } ? ObjectIdentifier(retirement.session) : nil
+        retiringSessionIdentities.formUnion(registry.table.urls.values.compactMap { record in
+            guard let retirement = record.retiredSession else { return nil }
+            return sessionsToClose.contains { $0 === retirement.session } ? ObjectIdentifier(retirement.session) : nil
         })
 
         if let conflictURL = firstUnretirableExternalConflict(
@@ -64,11 +66,11 @@ extension AppState {
 
         if let quarantinedSession = rootSessions.first(where: { session in
             !retiringSessionIdentities.contains(ObjectIdentifier(session))
-                && indeterminateSessionWrites[ObjectIdentifier(session)] != nil
+                && registry.table[session: ObjectIdentifier(session)].indeterminateWrite != nil
         }) {
             let sessionIdentity = ObjectIdentifier(quarantinedSession)
-            let result = indeterminateSessionWrites[sessionIdentity]!
-            guard let context = indeterminateSessionWriteContexts[sessionIdentity] else {
+            let result = registry.table[session: sessionIdentity].indeterminateWrite!
+            guard let context = registry.table[session: sessionIdentity].indeterminateWriteContext else {
                 throw AppStateError.invalidSessionIdentity(
                     sessionStateURL(for: quarantinedSession)
                         ?? quarantinedSession.fileURL
@@ -81,7 +83,7 @@ extension AppState {
             )
         }
         if let detachedPlan = retirementPlans.first(where: { plan in
-            detachedSessionURLs.contains(plan.canonicalURL)
+            registry.table[url: plan.canonicalURL].isDetached
         }) {
             throw AppStateError.missingFile(detachedPlan.canonicalURL)
         }
@@ -113,7 +115,7 @@ extension AppState {
         }) {
             return true
         }
-        return editorBindingInstallations.contains { installation, owner in
+        return registry.editorBindingInstallations.contains { installation, owner in
             guard owner === session,
                   let window = registry.editorInstallationWindows[installation]?.window,
                   window !== windowState
@@ -150,7 +152,7 @@ private extension AppState {
     func workspaceRetirementPlans(
         for sessions: [DocumentSession]
     ) -> [EditorDocumentRetirementPlan] {
-        let workspaceAuthority = workspaceSearchRootAuthority
+        let workspaceAuthority = workspaceRootContext.workspaceSearchRootAuthority
         return sessions.compactMap { session in
             let sessionIdentity = ObjectIdentifier(session)
             guard let canonicalURL = sessionStateURL(for: session),
@@ -159,13 +161,13 @@ private extension AppState {
                 return nil
             }
 
-            let installations = editorBindingInstallations.reduce(
+            let installations = registry.editorBindingInstallations.reduce(
                 into: Set<EditorDocumentBindingInstallation>()
             ) { result, entry in
                 let (installation, owner) = entry
                 guard owner === session,
-                      editorDocumentBindingIDs[sessionIdentity] == installation.bindingID,
-                      editorDocumentBindingSessions[installation.bindingID] === session
+                      registry.table[session: sessionIdentity].bindingID == installation.bindingID,
+                      registry.editorDocumentBindingSessions[installation.bindingID] === session
                 else {
                     return
                 }
@@ -175,14 +177,14 @@ private extension AppState {
             let requiresWorkspaceAuthority: Bool = if retainedLocation.rootAuthority == workspaceAuthority {
                 true
             } else if case let .proven(proof)? =
-                unanchoredManagedSessionOwnershipProofs[sessionIdentity]
+                registry.table[session: sessionIdentity].unanchoredOwnershipProof
             {
                 proof.installedWorkspaceLocation?.rootAuthority ==
                     workspaceAuthority
             } else {
                 false
             }
-            if let existingRetirement = retiredEditorDocumentSessions[canonicalURL],
+            if let existingRetirement = registry.table[url: canonicalURL].retiredSession,
                existingRetirement.session === session,
                installations.isSubset(of: existingRetirement.awaitingInstallations),
                !requiresWorkspaceAuthority
@@ -208,12 +210,12 @@ private extension AppState {
         preserving preservedSessions: [DocumentSession]
     ) {
         _ = advanceWorkspaceGeneration()
-        workspaceReloadTask?.cancel()
-        workspaceReloadTask = nil
-        completionWorkspaceTask?.cancel()
-        completionWorkspaceTask = nil
-        workspaceWatcher?.stop()
-        workspaceWatcher = nil
+        workspaceRootContext.workspaceReloadTask?.cancel()
+        workspaceRootContext.workspaceReloadTask = nil
+        windowState.completionWorkspaceTask?.cancel()
+        windowState.completionWorkspaceTask = nil
+        workspaceRootContext.workspaceWatcher?.stop()
+        workspaceRootContext.workspaceWatcher = nil
         transferWorkspaceAuthority(to: retirementPlans, preserving: preservedSessions)
         clearClosedWorkspaceState(
             sessions: sessions,
@@ -244,8 +246,8 @@ private extension AppState {
         to retirementPlans: [EditorDocumentRetirementPlan],
         preserving preservedSessions: [DocumentSession]
     ) {
-        let activeAuthority = workspaceAccess
-        workspaceAccess = nil
+        let activeAuthority = workspaceRootContext.workspaceAccess
+        workspaceRootContext.workspaceAccess = nil
         let authorityOwner = activeAuthority.map(RetiredWorkspaceAuthorityOwner.init(authority:))
 
         if let authorityOwner {
@@ -273,12 +275,12 @@ private extension AppState {
     ) {
         workspaceRootURL = nil
         workspaceTree = nil
-        workspaceSnapshot = nil
-        workspaceSearchRootAuthority = nil
-        workspaceInstalledCaptureGeneration = nil
-        workspaceSearchRefreshIntent = nil
-        completionWorkspace = .empty
-        completionWorkspaceBaseCache = nil
+        workspaceRootContext.workspaceSnapshot = nil
+        workspaceRootContext.workspaceSearchRootAuthority = nil
+        workspaceRootContext.workspaceInstalledCaptureGeneration = nil
+        windowState.workspaceSearchRefreshIntent = nil
+        windowState.completionWorkspace = .empty
+        windowState.completionWorkspaceBaseCache = nil
         // Close/switch clears query chrome and mode; Files/Search mode flip does not.
         resetWorkspaceSearchUIState()
         notifyEditorFindWorkspaceDidClose()
@@ -313,8 +315,8 @@ private extension AppState {
         closesRoot: Bool
     ) {
         let releasesShownSession = closesRoot || sessions.contains { $0 === shownSession }
-        let retainedSessionIdentities = Set(retiredEditorDocumentSessions.values.map {
-            ObjectIdentifier($0.session)
+        let retainedSessionIdentities = Set(registry.table.urls.values.compactMap {
+            $0.retiredSession.map { ObjectIdentifier($0.session) }
         })
         var proofRetainedSessionIdentities = retainedSessionIdentities
         for session in registry.sessions(from: [.fileBackedWindowDocuments]) {
@@ -325,23 +327,25 @@ private extension AppState {
         }
         for session in sessions where !retainedSessionIdentities.contains(ObjectIdentifier(session)) {
             let sessionIdentity = ObjectIdentifier(session)
-            sessionAutosaveTasks.removeValue(forKey: sessionIdentity)?.task.cancel()
+            let autosave = registry.table[session: sessionIdentity].autosaveTask
+            registry.table[session: sessionIdentity].autosaveTask = nil
+            autosave?.task.cancel()
             removeEditorDocumentBindingRegistration(for: session)
         }
         for session in sessions {
             guard let url = sessionStateURL(for: session) else { continue }
             registry.setWarmSession(nil, at: url)
-            sessionPolicy.remove(url)
+            registry.sessionPolicy.remove(url)
         }
         for session in sessions
             where !proofRetainedSessionIdentities.contains(ObjectIdentifier(session))
         {
             let sessionIdentity = ObjectIdentifier(session)
-            anchoredSessionFileBindings[sessionIdentity] = nil
-            unanchoredManagedSessionOwnershipProofs[sessionIdentity] = nil
+            registry.table[session: sessionIdentity].anchoredFileBinding = nil
+            registry.table[session: sessionIdentity].unanchoredOwnershipProof = nil
             discardEditorImageAssetDocumentAuthority(for: session)
-            indeterminateSessionWrites[sessionIdentity] = nil
-            indeterminateSessionWriteContexts[sessionIdentity] = nil
+            registry.setIndeterminateWrite(nil, for: sessionIdentity)
+            registry.table[session: sessionIdentity].indeterminateWriteContext = nil
         }
         pruneMetadataAfterRootRelease(releasing: sessions)
         if releasesShownSession {
@@ -361,17 +365,17 @@ private extension AppState {
     func cancelForegroundWorkForClosedShownDocument(retaining retainedSessionIdentities: Set<ObjectIdentifier>) {
         guard !retainedSessionIdentities.contains(ObjectIdentifier(shownSession)) else { return }
         if (KeyWindowRouter.shared.home(for: registry) ?? self) === self {
-            autosaveTask?.cancel()
-            autosaveTask = nil
+            registry.autosaveTask?.cancel()
+            registry.autosaveTask = nil
         }
     }
 
     func resetWindowPromptsAfterClosure() {
-        externalChangePrompt = nil
-        missingFilePrompt = nil
-        indeterminateFileWriteReconciliationPrompt = nil
+        windowState.externalChangePrompt = nil
+        windowState.missingFilePrompt = nil
+        windowState.indeterminateFileWriteReconciliationPrompt = nil
         restoreRecoveryPrompt(for: shownSession)
-        if indeterminateSessionWrites[ObjectIdentifier(shownSession)] != nil {
+        if registry.table[session: ObjectIdentifier(shownSession)].indeterminateWrite != nil {
             refreshIndeterminateFileWriteReconciliation(for: shownSession)
         }
     }

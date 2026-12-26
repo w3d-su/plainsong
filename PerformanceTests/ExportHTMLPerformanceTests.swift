@@ -50,10 +50,10 @@ final class ExportHTMLPerformanceTests: XCTestCase {
                 try source.write(to: document, atomically: true, encoding: .utf8)
                 let app = try makeApp(document: document, root: root, source: source)
                 let destination = root.appendingPathComponent("\(path)-\(sample).html")
-                app.exportHTMLOperations.destinationChooser = { _ in destination }
+                app.windowState.exportHTMLOperations.destinationChooser = { _ in destination }
                 let start = DispatchTime.now().uptimeNanoseconds
                 let task = try XCTUnwrap(app.exportCurrentDocumentAsHTML())
-                while app.exportHTMLOperations.activeOperationID != nil {
+                while app.windowState.exportHTMLOperations.activeOperationID != nil {
                     peakHostRSS = max(peakHostRSS, Self.hostRSS())
                     try await Task.sleep(nanoseconds: 5_000_000)
                 }
@@ -104,13 +104,16 @@ final class ExportHTMLPerformanceTests: XCTestCase {
         let session = DocumentSession(text: source, url: document)
         let app = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
         app.workspaceRootURL = authority.canonicalRootURL
-        app.anchoredSessionFileBindings[ObjectIdentifier(session)] = AnchoredWorkspaceSessionFileBinding(
-            location: location, identity: read.metadata.identity, sha256Digest: read.sha256Digest
-        )
+        app.registry.table[session: ObjectIdentifier(session)]
+            .anchoredFileBinding = AnchoredWorkspaceSessionFileBinding(
+                location: location,
+                identity: read.metadata.identity,
+                sha256Digest: read.sha256Digest
+            )
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 800, height: 600),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        app.exportHTMLOperations.panelWindowProvider = { window }
+        app.windowState.exportHTMLOperations.panelWindowProvider = { window }
         return app
     }
 

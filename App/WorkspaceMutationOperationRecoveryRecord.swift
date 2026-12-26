@@ -56,13 +56,13 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
     struct Creation: Codable, Equatable, Sendable {
         let destinationRelativePath: String
         let kind: CreationKind
-        let parentExpectation: Expectation?
+        var parentExpectation: Expectation?
         var destinationParentBookmarkData: Data?
         var destinationParentDisplayURL: URL?
         var destinationLeafName: String?
         var destinationParentAuthorityExpectation: Expectation?
-        let publicationPhase: CreationPublicationPhase?
-        let isPlanned: Bool?
+        var publicationPhase: CreationPublicationPhase?
+        var isPlanned: Bool?
         let expectedCreatedItem: Expectation?
         var createdItemBookmarkData: Data?
         var createdItemDisplayURL: URL?
@@ -71,44 +71,6 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
         let recoveryExpectation: Expectation?
         let publicationSourceRelativePath: String?
         let actualPublishedExpectation: Expectation?
-
-        init(
-            destinationRelativePath: String,
-            kind: CreationKind,
-            parentExpectation: Expectation? = nil,
-            destinationParentBookmarkData: Data? = nil,
-            destinationParentDisplayURL: URL? = nil,
-            destinationLeafName: String? = nil,
-            destinationParentAuthorityExpectation: Expectation? = nil,
-            publicationPhase: CreationPublicationPhase? = nil,
-            isPlanned: Bool? = nil,
-            expectedCreatedItem: Expectation?,
-            createdItemBookmarkData: Data? = nil,
-            createdItemDisplayURL: URL? = nil,
-            reason: WorkspaceItemMutationFailure,
-            recoveryState: CreationRecoveryState,
-            recoveryExpectation: Expectation?,
-            publicationSourceRelativePath: String?,
-            actualPublishedExpectation: Expectation?
-        ) {
-            self.destinationRelativePath = destinationRelativePath
-            self.kind = kind
-            self.parentExpectation = parentExpectation
-            self.destinationParentBookmarkData = destinationParentBookmarkData
-            self.destinationParentDisplayURL = destinationParentDisplayURL
-            self.destinationLeafName = destinationLeafName
-            self.destinationParentAuthorityExpectation = destinationParentAuthorityExpectation
-            self.publicationPhase = publicationPhase
-            self.isPlanned = isPlanned
-            self.expectedCreatedItem = expectedCreatedItem
-            self.createdItemBookmarkData = createdItemBookmarkData
-            self.createdItemDisplayURL = createdItemDisplayURL
-            self.reason = reason
-            self.recoveryState = recoveryState
-            self.recoveryExpectation = recoveryExpectation
-            self.publicationSourceRelativePath = publicationSourceRelativePath
-            self.actualPublishedExpectation = actualPublishedExpectation
-        }
 
         var destinationLocatorParentExpectation: Expectation? {
             destinationParentAuthorityExpectation ?? parentExpectation
@@ -131,49 +93,9 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
         var destinationParentAuthorityExpectation: Expectation?
         var relocatedItemBookmarkData: Data?
         var relocatedItemDisplayURL: URL?
-        let sessionCommitPhase: RelocationSessionCommitPhase?
+        var sessionCommitPhase: RelocationSessionCommitPhase?
         let reason: WorkspaceItemMutationFailure
         let actualMovedExpectation: Expectation?
-
-        init(
-            sourceRelativePath: String,
-            destinationRelativePath: String,
-            expectation: Expectation,
-            sourceParentExpectation: Expectation,
-            destinationParentExpectation: Expectation,
-            sourceParentBookmarkData: Data? = nil,
-            sourceParentDisplayURL: URL? = nil,
-            sourceLeafName: String? = nil,
-            sourceParentAuthorityExpectation: Expectation? = nil,
-            destinationParentBookmarkData: Data? = nil,
-            destinationParentDisplayURL: URL? = nil,
-            destinationLeafName: String? = nil,
-            destinationParentAuthorityExpectation: Expectation? = nil,
-            relocatedItemBookmarkData: Data? = nil,
-            relocatedItemDisplayURL: URL? = nil,
-            sessionCommitPhase: RelocationSessionCommitPhase? = nil,
-            reason: WorkspaceItemMutationFailure,
-            actualMovedExpectation: Expectation?
-        ) {
-            self.sourceRelativePath = sourceRelativePath
-            self.destinationRelativePath = destinationRelativePath
-            self.expectation = expectation
-            self.sourceParentExpectation = sourceParentExpectation
-            self.destinationParentExpectation = destinationParentExpectation
-            self.sourceParentBookmarkData = sourceParentBookmarkData
-            self.sourceParentDisplayURL = sourceParentDisplayURL
-            self.sourceLeafName = sourceLeafName
-            self.sourceParentAuthorityExpectation = sourceParentAuthorityExpectation
-            self.destinationParentBookmarkData = destinationParentBookmarkData
-            self.destinationParentDisplayURL = destinationParentDisplayURL
-            self.destinationLeafName = destinationLeafName
-            self.destinationParentAuthorityExpectation = destinationParentAuthorityExpectation
-            self.relocatedItemBookmarkData = relocatedItemBookmarkData
-            self.relocatedItemDisplayURL = relocatedItemDisplayURL
-            self.sessionCommitPhase = sessionCommitPhase
-            self.reason = reason
-            self.actualMovedExpectation = actualMovedExpectation
-        }
 
         var sourceLocatorParentExpectation: Expectation {
             sourceParentAuthorityExpectation ?? sourceParentExpectation
@@ -194,7 +116,7 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
         var sourceParentAuthorityExpectation: Expectation?
         var expectedItemBookmarkData: Data?
         var expectedItemDisplayURL: URL?
-        let sessionCommitPhase: TrashSessionCommitPhase?
+        var sessionCommitPhase: TrashSessionCommitPhase?
         let reason: WorkspaceItemMutationFailure
         let recoveryRelativePath: String?
         var reportedTrashURL: URL?
@@ -202,44 +124,6 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
         let cleanupState: TrashCleanupState
         let actualStagedExpectation: Expectation?
         let actualStagedEntryRecoveryRelativePath: String?
-
-        init(
-            sourceRelativePath: String,
-            expectation: Expectation,
-            sourceParentExpectation: Expectation,
-            sourceParentBookmarkData: Data? = nil,
-            sourceParentDisplayURL: URL? = nil,
-            sourceLeafName: String? = nil,
-            sourceParentAuthorityExpectation: Expectation? = nil,
-            expectedItemBookmarkData: Data? = nil,
-            expectedItemDisplayURL: URL? = nil,
-            sessionCommitPhase: TrashSessionCommitPhase? = nil,
-            reason: WorkspaceItemMutationFailure,
-            recoveryRelativePath: String?,
-            reportedTrashURL: URL?,
-            reportedTrashBookmarkData: Data?,
-            cleanupState: TrashCleanupState,
-            actualStagedExpectation: Expectation?,
-            actualStagedEntryRecoveryRelativePath: String?
-        ) {
-            self.sourceRelativePath = sourceRelativePath
-            self.expectation = expectation
-            self.sourceParentExpectation = sourceParentExpectation
-            self.sourceParentBookmarkData = sourceParentBookmarkData
-            self.sourceParentDisplayURL = sourceParentDisplayURL
-            self.sourceLeafName = sourceLeafName
-            self.sourceParentAuthorityExpectation = sourceParentAuthorityExpectation
-            self.expectedItemBookmarkData = expectedItemBookmarkData
-            self.expectedItemDisplayURL = expectedItemDisplayURL
-            self.sessionCommitPhase = sessionCommitPhase
-            self.reason = reason
-            self.recoveryRelativePath = recoveryRelativePath
-            self.reportedTrashURL = reportedTrashURL
-            self.reportedTrashBookmarkData = reportedTrashBookmarkData
-            self.cleanupState = cleanupState
-            self.actualStagedExpectation = actualStagedExpectation
-            self.actualStagedEntryRecoveryRelativePath = actualStagedEntryRecoveryRelativePath
-        }
 
         var sourceLocatorParentExpectation: Expectation {
             sourceParentAuthorityExpectation ?? sourceParentExpectation
@@ -263,10 +147,10 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
     }
 
     var sourceURL: URL {
-        let relativePath = switch payload {
-        case let .creation(c): c.destinationRelativePath
-        case let .relocation(r): r.sourceRelativePath
-        case let .trash(t): t.sourceRelativePath
+        let relativePath: String = switch payload {
+        case let .creation(creation): creation.destinationRelativePath
+        case let .relocation(relocation): relocation.sourceRelativePath
+        case let .trash(trash): trash.sourceRelativePath
         }
         return rootDisplayURL.appendingPathComponent(relativePath, isDirectory: false)
     }
@@ -275,34 +159,34 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
         var relativePaths: [String] = []
         var retained: [URL] = []
         switch payload {
-        case let .creation(c):
-            relativePaths = [c.destinationRelativePath]
-            if case let .removalIndeterminate(p) = c.recoveryState { relativePaths.append(p) }
-            if case let .retained(p) = c.recoveryState { relativePaths.append(p) }
-            if let src = c.publicationSourceRelativePath { relativePaths.append(src) }
-            if let item = c.createdItemDisplayURL { retained.append(item) }
-            if let dir = c.destinationParentDisplayURL, let leaf = c.destinationLeafName {
-                retained.append(dir.appendingPathComponent(leaf, isDirectory: c.kind == .folder))
+        case let .creation(creation):
+            relativePaths = [creation.destinationRelativePath]
+            if case let .removalIndeterminate(path) = creation.recoveryState { relativePaths.append(path) }
+            if case let .retained(path) = creation.recoveryState { relativePaths.append(path) }
+            if let source = creation.publicationSourceRelativePath { relativePaths.append(source) }
+            if let item = creation.createdItemDisplayURL { retained.append(item) }
+            if let dir = creation.destinationParentDisplayURL, let leaf = creation.destinationLeafName {
+                retained.append(dir.appendingPathComponent(leaf, isDirectory: creation.kind == .folder))
             }
-        case let .relocation(r):
-            relativePaths = [r.sourceRelativePath, r.destinationRelativePath]
-            if let dir = r.sourceParentDisplayURL, let leaf = r.sourceLeafName {
+        case let .relocation(relocation):
+            relativePaths = [relocation.sourceRelativePath, relocation.destinationRelativePath]
+            if let dir = relocation.sourceParentDisplayURL, let leaf = relocation.sourceLeafName {
                 retained.append(dir.appendingPathComponent(leaf))
             }
-            if let dir = r.destinationParentDisplayURL, let leaf = r.destinationLeafName {
+            if let dir = relocation.destinationParentDisplayURL, let leaf = relocation.destinationLeafName {
                 retained.append(dir.appendingPathComponent(leaf))
             }
-            if let item = r.relocatedItemDisplayURL { retained.append(item) }
-        case let .trash(t):
-            relativePaths = [t.sourceRelativePath]
-            if let rec = t.recoveryRelativePath { relativePaths.append(rec) }
-            if case let .removalIndeterminate(p) = t.cleanupState { relativePaths.append(p) }
-            if let staged = t.actualStagedEntryRecoveryRelativePath { relativePaths.append(staged) }
-            if let dir = t.sourceParentDisplayURL, let leaf = t.sourceLeafName {
+            if let item = relocation.relocatedItemDisplayURL { retained.append(item) }
+        case let .trash(trash):
+            relativePaths = [trash.sourceRelativePath]
+            if let recoveryPath = trash.recoveryRelativePath { relativePaths.append(recoveryPath) }
+            if case let .removalIndeterminate(path) = trash.cleanupState { relativePaths.append(path) }
+            if let staged = trash.actualStagedEntryRecoveryRelativePath { relativePaths.append(staged) }
+            if let dir = trash.sourceParentDisplayURL, let leaf = trash.sourceLeafName {
                 retained.append(dir.appendingPathComponent(leaf))
             }
-            if let item = t.expectedItemDisplayURL { retained.append(item) }
-            if let trashURL = t.reportedTrashURL { retained.append(trashURL) }
+            if let item = trash.expectedItemDisplayURL { retained.append(item) }
+            if let trashURL = trash.reportedTrashURL { retained.append(trashURL) }
         }
         return relativePaths.map { rootDisplayURL.appendingPathComponent($0, isDirectory: false) }
             + retained + textRecoveryRecords.map(\.originalURL)
@@ -314,29 +198,19 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
         updatedAt: Date = Date()
     ) -> Self {
         Self(
-            id: id,
-            updatedAt: updatedAt,
-            rootBookmarkData: rootBookmarkData,
-            rootDisplayURL: rootDisplayURL,
-            rootExpectation: rootExpectation,
-            payload: payload,
-            textRecoveryRecords: textRecoveryRecords
+            id: id, updatedAt: updatedAt, rootBookmarkData: rootBookmarkData,
+            rootDisplayURL: rootDisplayURL, rootExpectation: rootExpectation,
+            payload: payload, textRecoveryRecords: textRecoveryRecords
         )
     }
 
     func replacingRootBookmark(
-        _ rootBookmarkData: Data,
-        rootDisplayURL: URL,
-        updatedAt: Date = Date()
+        _ rootBookmarkData: Data, rootDisplayURL: URL, updatedAt: Date = Date()
     ) -> Self {
         Self(
-            id: id,
-            updatedAt: updatedAt,
-            rootBookmarkData: rootBookmarkData,
-            rootDisplayURL: rootDisplayURL,
-            rootExpectation: rootExpectation,
-            payload: payload,
-            textRecoveryRecords: textRecoveryRecords
+            id: id, updatedAt: updatedAt, rootBookmarkData: rootBookmarkData,
+            rootDisplayURL: rootDisplayURL, rootExpectation: rootExpectation,
+            payload: payload, textRecoveryRecords: textRecoveryRecords
         )
     }
 }

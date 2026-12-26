@@ -1,6 +1,58 @@
+import Carbon
 import EditorKit
 import MarkdownCore
+import PreviewKit
 import SwiftUI
+
+enum PlainsongMenuKeyBinding {
+    static let ansiFKeyCode = UInt32(kVK_ANSI_F)
+    static let carbonModifiers = UInt32(cmdKey | shiftKey)
+}
+
+extension PreviewLineBreaks {
+    var displayName: String {
+        self == .standard ? "Standard Markdown" : "Preserve Single Line Breaks"
+    }
+}
+
+struct ThemeMenus: View {
+    @ObservedObject var preferences: PlainsongPreferences
+
+    var body: some View {
+        Picker("Appearance", selection: Binding(
+            get: { preferences.appAppearance }, set: { preferences.setAppAppearance($0) }
+        )) {
+            ForEach(AppAppearance.allCases) { Text($0.displayName).tag($0) }
+        }
+        .pickerStyle(.menu)
+
+        let choices = preferences.editorThemePickerSections
+        Picker("Editor Theme", selection: Binding(
+            get: { preferences.editorThemeIdentifier }, set: { preferences.selectEditorTheme(identifier: $0) }
+        )) {
+            Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }
+            if !choices.imported.isEmpty {
+                Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } }
+            }
+        }
+        .pickerStyle(.menu)
+    }
+}
+
+struct LineBreakMenu: View {
+    @ObservedObject var preferences: PlainsongPreferences
+
+    var body: some View {
+        Menu("Line Breaks") {
+            Picker("Show Single Line Breaks", selection: Binding(
+                get: { preferences.previewLineBreaks }, set: { preferences.setPreviewLineBreaks($0) }
+            )) {
+                ForEach(PreviewLineBreaks.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.inline)
+        }
+    }
+}
 
 /// App menu commands (File additions, Save, View, Format).
 ///
@@ -217,7 +269,7 @@ struct PlainsongCommands: Commands {
         _ title: String,
         _ command: MarkdownEditCommand,
         key: KeyEquivalent,
-        modifiers: EventModifiers
+        modifiers: SwiftUI.EventModifiers
     ) -> some View {
         Button(title) {
             EditorCommandDispatcher.perform(command)

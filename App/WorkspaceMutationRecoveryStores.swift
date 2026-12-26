@@ -9,11 +9,7 @@ protocol WorkspaceMutationRecoveryRecord: DurablePlistRecord {
 
 struct WorkspaceMutationTextRecoveryRecord: WorkspaceMutationRecoveryRecord, Equatable {
     static let recoveryDirectoryName = "WorkspaceMutationTextRecovery"
-
-    enum Reason: String, Codable, Sendable {
-        case trash
-        case indeterminateMutation
-    }
+    enum Reason: String, Codable, Sendable { case trash, indeterminateMutation }
 
     let id: UUID
     let originalURL: URL
@@ -28,13 +24,8 @@ struct WorkspaceMutationTextRecoveryRecord: WorkspaceMutationRecoveryRecord, Equ
     }
 
     init(
-        id: UUID = UUID(),
-        originalURL: URL,
-        fileKind: FileKind,
-        source: String,
-        revision: Int,
-        updatedAt: Date = Date(),
-        reason: Reason
+        id: UUID = UUID(), originalURL: URL, fileKind: FileKind, source: String,
+        revision: Int, updatedAt: Date = Date(), reason: Reason
     ) {
         self.id = id
         self.originalURL = originalURL
@@ -56,9 +47,7 @@ struct WorkspaceMutationTextRecoveryRecord: WorkspaceMutationRecoveryRecord, Equ
         let sourceUTF8 = try container.decode(Data.self, forKey: .sourceUTF8)
         guard let decoded = String(data: sourceUTF8, encoding: .utf8) else {
             throw DecodingError.dataCorruptedError(
-                forKey: .sourceUTF8,
-                in: container,
-                debugDescription: "Recovery source is not valid UTF-8"
+                forKey: .sourceUTF8, in: container, debugDescription: "Recovery source is not valid UTF-8"
             )
         }
         source = decoded
@@ -76,24 +65,15 @@ struct WorkspaceMutationTextRecoveryRecord: WorkspaceMutationRecoveryRecord, Equ
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id
-            && lhs.originalURL == rhs.originalURL
-            && lhs.fileKind == rhs.fileKind
-            && lhs.revision == rhs.revision
-            && lhs.updatedAt == rhs.updatedAt
-            && lhs.reason == rhs.reason
-            && ExactSourceText.matches(lhs.source, rhs.source)
+        lhs.id == rhs.id && lhs.originalURL == rhs.originalURL && lhs.fileKind == rhs.fileKind
+            && lhs.revision == rhs.revision && lhs.updatedAt == rhs.updatedAt
+            && lhs.reason == rhs.reason && ExactSourceText.matches(lhs.source, rhs.source)
     }
 
     func replacingOriginalURL(_ originalURL: URL, updatedAt: Date = Date()) -> Self {
         Self(
-            id: id,
-            originalURL: originalURL,
-            fileKind: FileKind(url: originalURL) ?? fileKind,
-            source: source,
-            revision: revision,
-            updatedAt: updatedAt,
-            reason: reason
+            id: id, originalURL: originalURL, fileKind: FileKind(url: originalURL) ?? fileKind,
+            source: source, revision: revision, updatedAt: updatedAt, reason: reason
         )
     }
 }
@@ -105,9 +85,7 @@ protocol WorkspaceOperationRecoveryPersisting: AnyObject {
     func quarantineAfterLoadFailure() throws
 }
 
-extension WorkspaceOperationRecoveryPersisting {
-    func quarantineAfterLoadFailure() throws {}
-}
+extension WorkspaceOperationRecoveryPersisting { func quarantineAfterLoadFailure() throws {} }
 
 protocol WorkspaceMutationTextRecoveryPersisting: AnyObject {
     func load() throws -> [WorkspaceMutationTextRecoveryRecord]
@@ -117,14 +95,16 @@ protocol WorkspaceMutationTextRecoveryPersisting: AnyObject {
     func quarantineAfterLoadFailure() throws
 }
 
-extension WorkspaceMutationTextRecoveryPersisting {
-    func quarantineAfterLoadFailure() throws {}
-}
+extension WorkspaceMutationTextRecoveryPersisting { func quarantineAfterLoadFailure() throws {} }
 
-/// Durable recovery plist store backed directly by `WorkspaceKit.DurablePlistStore`.
 final class WorkspaceMutationRecoveryRecordStore<Record: WorkspaceMutationRecoveryRecord> {
-    static var applicationSupportDirectoryName: String { "Plainsong" }
-    static var recoveryDirectoryName: String { Record.recoveryDirectoryName }
+    static var applicationSupportDirectoryName: String {
+        "Plainsong"
+    }
+
+    static var recoveryDirectoryName: String {
+        Record.recoveryDirectoryName
+    }
 
     private let store: DurablePlistStore<Record>
 
@@ -140,16 +120,12 @@ final class WorkspaceMutationRecoveryRecordStore<Record: WorkspaceMutationRecove
 
     init(directoryURL: URL, fileManager _: FileManager = .default, directoryDurabilityBoundaryURL: URL? = nil) {
         store = DurablePlistStore(
-            directoryURL: directoryURL,
-            directoryDurabilityBoundaryURL: directoryDurabilityBoundaryURL
+            directoryURL: directoryURL, directoryDurabilityBoundaryURL: directoryDurabilityBoundaryURL
         )
     }
 
     func load() throws -> [Record] {
-        try store.loadAll().sorted { lhs, rhs in
-            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt < rhs.updatedAt }
-            return lhs.id.uuidString.utf8.lexicographicallyPrecedes(rhs.id.uuidString.utf8)
-        }
+        try sortRecoveryRecords(store.loadAll())
     }
 
     func upsert(_ record: Record) throws {
@@ -183,7 +159,6 @@ typealias WorkspaceMutationTextRecoveryStore =
 
 extension WorkspaceMutationRecoveryRecordStore: WorkspaceOperationRecoveryPersisting
     where Record == WorkspaceMutationOperationRecoveryRecord {}
-
 extension WorkspaceMutationRecoveryRecordStore: WorkspaceMutationTextRecoveryPersisting
     where Record == WorkspaceMutationTextRecoveryRecord {}
 
@@ -192,25 +167,38 @@ final class TransientMutationRecoveryStore<Record: WorkspaceMutationRecoveryReco
     private var quarantinedRecords: [UUID: Record] = [:]
 
     func load() -> [Record] {
-        records.values.sorted { lhs, rhs in
-            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt < rhs.updatedAt }
-            return lhs.id.uuidString.utf8.lexicographicallyPrecedes(rhs.id.uuidString.utf8)
-        }
+        sortRecoveryRecords(Array(records.values))
     }
 
-    func upsert(_ record: Record) { records[record.id] = record }
-    func remove(id: UUID) { records.removeValue(forKey: id) }
-    func quarantine(id: UUID) { quarantinedRecords[id] = records.removeValue(forKey: id) }
-    func quarantineAfterLoadFailure() { records.removeAll() }
+    func upsert(_ record: Record) {
+        records[record.id] = record
+    }
+
+    func remove(id: UUID) {
+        records.removeValue(forKey: id)
+    }
+
+    func quarantine(id: UUID) {
+        quarantinedRecords[id] = records.removeValue(forKey: id)
+    }
+
+    func quarantineAfterLoadFailure() {
+        records.removeAll()
+    }
 }
 
-typealias TransientMutationOperationStore =
-    TransientMutationRecoveryStore<WorkspaceMutationOperationRecoveryRecord>
-typealias TransientMutationTextStore =
-    TransientMutationRecoveryStore<WorkspaceMutationTextRecoveryRecord>
+typealias TransientMutationOperationStore = TransientMutationRecoveryStore<WorkspaceMutationOperationRecoveryRecord>
+typealias TransientMutationTextStore = TransientMutationRecoveryStore<WorkspaceMutationTextRecoveryRecord>
 
 extension TransientMutationRecoveryStore: WorkspaceOperationRecoveryPersisting
     where Record == WorkspaceMutationOperationRecoveryRecord {}
-
 extension TransientMutationRecoveryStore: WorkspaceMutationTextRecoveryPersisting
     where Record == WorkspaceMutationTextRecoveryRecord {}
+
+private func sortRecoveryRecords<Record: WorkspaceMutationRecoveryRecord>(_ records: [Record]) -> [Record] {
+    records.sorted { lhs, rhs in
+        lhs.updatedAt != rhs.updatedAt
+            ? lhs.updatedAt < rhs.updatedAt
+            : lhs.id.uuidString.utf8.lexicographicallyPrecedes(rhs.id.uuidString.utf8)
+    }
+}

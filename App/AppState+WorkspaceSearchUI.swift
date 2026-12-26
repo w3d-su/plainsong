@@ -15,8 +15,8 @@ extension AppState {
     /// window records a generation-scoped pending resume instead of calling `startWorkspaceSearch`.
     var isWorkspaceSearchReady: Bool {
         guard canUseWorkspaceSearch,
-              workspaceSnapshot != nil,
-              let rootAuthority = workspaceSearchRootAuthority
+              workspaceRootContext.workspaceSnapshot != nil,
+              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority
         else {
             return false
         }
@@ -30,10 +30,10 @@ extension AppState {
         if mode == .search, !canUseWorkspaceSearch {
             return
         }
-        guard workspaceSearchUI.mode != mode else { return }
-        var ui = workspaceSearchUI
+        guard windowState.workspaceSearchUI.mode != mode else { return }
+        var ui = windowState.workspaceSearchUI
         ui.mode = mode
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
         resumeEditDrivenWorkspaceSearchRefreshIfNeeded()
     }
 
@@ -42,10 +42,10 @@ extension AppState {
     func focusWorkspaceSearch() {
         guard canUseWorkspaceSearch else { return }
         advanceEditorReplaceAuthorityGeneration()
-        var ui = workspaceSearchUI
+        var ui = windowState.workspaceSearchUI
         ui.mode = .search
         ui.focusRequestID &+= 1
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
         resumeEditDrivenWorkspaceSearchRefreshIfNeeded()
         // Abandon pending Find-field focus so an older ⌘F async closure cannot steal
         // after ⇧⌘F (F7). Does not advance Find focusRequestID (token independence).
@@ -56,7 +56,7 @@ extension AppState {
     /// A key window whose sidebar is hidden shows neither, so the press opens Search there.
     func toggleWorkspaceSearch() {
         guard canUseWorkspaceSearch else { return }
-        if workspaceSearchUI.mode == .search, !isWorkspaceSidebarHiddenInKeyWindow {
+        if windowState.workspaceSearchUI.mode == .search, !isWorkspaceSidebarHiddenInKeyWindow {
             selectWorkspaceSidebarMode(.files)
         } else {
             focusWorkspaceSearch()
@@ -66,14 +66,14 @@ extension AppState {
     /// Records whether `window`'s split-view sidebar is hidden. The `HStack` shell never hides it.
     func setWorkspaceSidebarHidden(_ isHidden: Bool, in window: NSWindow) {
         if isHidden {
-            workspaceSidebarHiddenWindows.add(window)
+            windowState.workspaceSidebarHiddenWindows.add(window)
         } else {
-            workspaceSidebarHiddenWindows.remove(window)
+            windowState.workspaceSidebarHiddenWindows.remove(window)
         }
     }
 
     var isWorkspaceSidebarHiddenInKeyWindow: Bool {
-        workspaceSidebarHiddenWindows.allObjects.contains { isWorkspaceSearchFocusKeyWindow($0) }
+        windowState.workspaceSidebarHiddenWindows.allObjects.contains { isWorkspaceSearchFocusKeyWindow($0) }
     }
 
     /// Marks a focus request as consumed after the **key** window's owned Search `NSTextField`
@@ -82,19 +82,19 @@ extension AppState {
     /// Background windows that share AppState must not call this for tokens they ignored.
     /// Idempotent for older or already-applied tokens.
     func markWorkspaceSearchFocusApplied(_ requestID: UInt64) {
-        guard requestID == workspaceSearchUI.focusRequestID,
+        guard requestID == windowState.workspaceSearchUI.focusRequestID,
               WorkspaceSearchFocusArbitration.shouldApplyFocus(
                   requestID: requestID,
-                  appliedID: workspaceSearchUI.focusAppliedID,
-                  supersededID: workspaceSearchUI.focusSupersededID,
+                  appliedID: windowState.workspaceSearchUI.focusAppliedID,
+                  supersededID: windowState.workspaceSearchUI.focusSupersededID,
                   isKeyWindow: true
               )
         else {
             return
         }
-        var ui = workspaceSearchUI
+        var ui = windowState.workspaceSearchUI
         ui.focusAppliedID = requestID
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
     }
 
     /// Resolves an unapplied focus request as superseded by a newer Tab traversal. Unlike an
@@ -104,15 +104,15 @@ extension AppState {
     /// request after the originating view-local controller is canceled. Every live retry
     /// re-reads this receipt after each suspension.
     func supersedeWorkspaceSearchFocusRequest(_ requestID: UInt64) {
-        guard requestID == workspaceSearchUI.focusRequestID,
-              requestID > workspaceSearchUI.focusAppliedID,
-              requestID > workspaceSearchUI.focusSupersededID
+        guard requestID == windowState.workspaceSearchUI.focusRequestID,
+              requestID > windowState.workspaceSearchUI.focusAppliedID,
+              requestID > windowState.workspaceSearchUI.focusSupersededID
         else {
             return
         }
-        var ui = workspaceSearchUI
+        var ui = windowState.workspaceSearchUI
         ui.focusSupersededID = requestID
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
     }
 
     /// Live key-window eligibility for a hosting `NSWindow`.
@@ -121,8 +121,8 @@ extension AppState {
     /// `NSWindow.isKeyWindow`; tests may install `workspaceSearchFocusKeyWindowCheck`.
     func isWorkspaceSearchFocusKeyWindow(_ window: NSWindow?) -> Bool {
         guard let window else { return false }
-        if let workspaceSearchFocusKeyWindowCheck {
-            return workspaceSearchFocusKeyWindowCheck(window)
+        if let check = windowState.workspaceSearchFocusKeyWindowCheck {
+            return check(window)
         }
         return window.isKeyWindow
     }
@@ -130,30 +130,30 @@ extension AppState {
     /// Notifies Search sidebars to re-evaluate pending focus after key eligibility changes
     /// without a new shortcut token (e.g. window activation or a test override flip).
     func refreshWorkspaceSearchFocusKeyRouting() {
-        workspaceSearchFocusKeyEpoch &+= 1
+        windowState.workspaceSearchFocusKeyEpoch &+= 1
     }
 
     /// Updates the search field and publishes through the existing debounced query contract.
     func updateWorkspaceSearchQueryText(_ text: String) {
-        var ui = workspaceSearchUI
+        var ui = windowState.workspaceSearchUI
         ui.queryText = text
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
         publishWorkspaceSearchQueryFromUI()
     }
 
     func setWorkspaceSearchMatchCase(_ matchCase: Bool) {
-        guard workspaceSearchUI.matchCase != matchCase else { return }
-        var ui = workspaceSearchUI
+        guard windowState.workspaceSearchUI.matchCase != matchCase else { return }
+        var ui = windowState.workspaceSearchUI
         ui.matchCase = matchCase
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
         publishWorkspaceSearchQueryFromUI()
     }
 
     func setWorkspaceSearchWholeWord(_ wholeWord: Bool) {
-        guard workspaceSearchUI.wholeWord != wholeWord else { return }
-        var ui = workspaceSearchUI
+        guard windowState.workspaceSearchUI.wholeWord != wholeWord else { return }
+        var ui = windowState.workspaceSearchUI
         ui.wholeWord = wholeWord
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
         publishWorkspaceSearchQueryFromUI()
     }
 
@@ -164,7 +164,7 @@ extension AppState {
     /// workspace generation so only that install may auto-resume. Ordinary reload refresh is
     /// separately armed only by a query that was actually active, never by UI text alone.
     func publishWorkspaceSearchQueryFromUI() {
-        let text = workspaceSearchUI.queryText
+        let text = windowState.workspaceSearchUI.queryText
         guard !text.isEmpty else {
             clearPendingWorkspaceSearchUIResume()
             clearWorkspaceSearch()
@@ -176,13 +176,13 @@ extension AppState {
             return
         }
         guard isWorkspaceSearchReady else {
-            var ui = workspaceSearchUI
-            ui.pendingResumeGeneration = workspaceGeneration
-            workspaceSearchUI = ui
+            var ui = windowState.workspaceSearchUI
+            ui.pendingResumeGeneration = workspaceRootContext.workspaceGeneration
+            windowState.workspaceSearchUI = ui
             return
         }
         clearPendingWorkspaceSearchUIResume()
-        setWorkspaceSearchQuery(workspaceSearchUI.makeTextSearchQuery())
+        setWorkspaceSearchQuery(windowState.workspaceSearchUI.makeTextSearchQuery())
     }
 
     /// Resumes a generation-scoped pending UI query after authority install.
@@ -192,32 +192,32 @@ extension AppState {
     /// query field is non-empty after an ordinary reload; active-query refresh uses a separate,
     /// root-bound intent installed only after the newest successful capture.
     func resumePendingWorkspaceSearchFromUIIfNeeded() {
-        guard let pendingGeneration = workspaceSearchUI.pendingResumeGeneration else { return }
+        guard let pendingGeneration = windowState.workspaceSearchUI.pendingResumeGeneration else { return }
         guard isWorkspaceSearchReady else { return }
-        guard pendingGeneration == workspaceGeneration else {
+        guard pendingGeneration == workspaceRootContext.workspaceGeneration else {
             clearPendingWorkspaceSearchUIResume()
             return
         }
-        guard !workspaceSearchUI.queryText.isEmpty else {
+        guard !windowState.workspaceSearchUI.queryText.isEmpty else {
             clearPendingWorkspaceSearchUIResume()
             return
         }
         clearPendingWorkspaceSearchUIResume()
-        setWorkspaceSearchQuery(workspaceSearchUI.makeTextSearchQuery())
+        setWorkspaceSearchQuery(windowState.workspaceSearchUI.makeTextSearchQuery())
     }
 
     /// Rebinds an already-pending resume to the new workspace generation after a gen advance
     /// that still has not installed authority (open-scan cancellation / replacement scan).
     /// Does not create a new pending resume from a bare non-empty query field.
     func rebindPendingWorkspaceSearchUIResumeAfterGenerationAdvance() {
-        guard workspaceSearchUI.pendingResumeGeneration != nil else { return }
-        var ui = workspaceSearchUI
+        guard windowState.workspaceSearchUI.pendingResumeGeneration != nil else { return }
+        var ui = windowState.workspaceSearchUI
         if ui.queryText.isEmpty {
             ui.pendingResumeGeneration = nil
         } else {
-            ui.pendingResumeGeneration = workspaceGeneration
+            ui.pendingResumeGeneration = workspaceRootContext.workspaceGeneration
         }
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
     }
 
     /// Clears search chrome and returns to Files. Used on workspace close/switch only —
@@ -225,8 +225,8 @@ extension AppState {
     ///
     /// Focus tokens are marked fully applied so a later Search picker entry cannot replay them.
     func resetWorkspaceSearchUIState() {
-        let requestID = workspaceSearchUI.focusRequestID
-        workspaceSearchUI = WorkspaceSearchUIState(
+        let requestID = windowState.workspaceSearchUI.focusRequestID
+        windowState.workspaceSearchUI = WorkspaceSearchUIState(
             focusRequestID: requestID,
             focusAppliedID: requestID,
             pendingResumeGeneration: nil
@@ -234,9 +234,44 @@ extension AppState {
     }
 
     private func clearPendingWorkspaceSearchUIResume() {
-        guard workspaceSearchUI.pendingResumeGeneration != nil else { return }
-        var ui = workspaceSearchUI
+        guard windowState.workspaceSearchUI.pendingResumeGeneration != nil else { return }
+        var ui = windowState.workspaceSearchUI
         ui.pendingResumeGeneration = nil
-        workspaceSearchUI = ui
+        windowState.workspaceSearchUI = ui
+    }
+
+    func scheduleEditDrivenWorkspaceSearchRefresh() {
+        windowState.workspaceSearchEditRefresh.task?.cancel()
+        windowState.workspaceSearchEditRefresh.task = nil
+        guard windowState.workspaceSearchUI.mode == .search else {
+            windowState.workspaceSearchEditRefresh.isPendingUntilSearchShows = true
+            return
+        }
+        let delay = windowState.workspaceSearchEditRefresh.delayNanoseconds
+        windowState.workspaceSearchEditRefresh.task = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: delay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            windowState.workspaceSearchEditRefresh.task = nil
+            restartActiveWorkspaceSearchWithFreshOverlays()
+        }
+    }
+
+    func resumeEditDrivenWorkspaceSearchRefreshIfNeeded() {
+        guard windowState.workspaceSearchUI.mode == .search,
+              windowState.workspaceSearchEditRefresh.isPendingUntilSearchShows else { return }
+        windowState.workspaceSearchEditRefresh.isPendingUntilSearchShows = false
+        restartActiveWorkspaceSearchWithFreshOverlays()
+    }
+}
+
+struct WorkspaceSearchEditRefresh {
+    var delayNanoseconds: UInt64 = 500_000_000
+    var task: Task<Void, Never>?
+    var isPendingUntilSearchShows = false
+
+    mutating func cancel() {
+        task?.cancel()
+        task = nil
+        isPendingUntilSearchShows = false
     }
 }

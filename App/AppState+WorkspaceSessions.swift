@@ -6,50 +6,30 @@ import WorkspaceKit
 @MainActor
 extension AppState {
     func canonicalSessionURL(for url: URL) throws -> URL {
-        // Standalone sessions establish their descriptor-bound parent authority in
-        // `activateFileSession`. Do not normalize the panel URL first:
-        // `standardizedFileURL` silently decomposes NFC path components to NFD before that
-        // capture can preserve the literal leaf spelling.
-        guard workspaceRootURL != nil else {
-            return url
-        }
+        guard workspaceRootURL != nil else { return url }
         let resolvedURL = url.standardizedFileURL.resolvingSymlinksInPath()
-        if let workspaceRootURL {
-            _ = try WorkspaceRootContainment.relativePath(
-                for: resolvedURL,
-                rootURL: workspaceRootURL
-            )
-        }
+        if let workspaceRootURL { _ = try WorkspaceRootContainment.relativePath(
+            for: resolvedURL,
+            rootURL: workspaceRootURL
+        ) }
         return resolvedURL
     }
 
-    /// `revealingAncestors` also expands the folders above the row, as a sidebar click on it
-    /// would have needed.
-    func synchronizeWorkspaceTreeSelection(
-        for session: DocumentSession,
-        revealingAncestors: Bool = false
-    ) {
-        guard let rootAuthority = workspaceSearchRootAuthority,
-              workspaceInstalledCaptureGeneration == workspaceGeneration,
+    func synchronizeWorkspaceTreeSelection(for session: DocumentSession, revealingAncestors: Bool = false) {
+        guard let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
               let location = retainedManagedSessionLocation(for: session),
               location.rootAuthority == rootAuthority,
               var tree = workspaceTree
-        else {
-            return
-        }
+        else { return }
         guard let node = firstNode(
             in: tree.root,
             canonicalRelativePath: location.relativePath,
             rootURL: rootAuthority.originalRootURL
         ) else {
-            // A file the scan leaves out (a hidden file) has no row; don't keep the old one lit.
-            if revealingAncestors {
-                tree.selectNode(id: nil)
-                workspaceTree = tree
-            }
+            if revealingAncestors { tree.selectNode(id: nil); workspaceTree = tree }
             return
         }
-
         tree.selectNode(id: node.id)
         if revealingAncestors {
             var ancestorPath = ""
@@ -59,173 +39,135 @@ extension AppState {
                     tree.setExpanded(true, for: ancestor.id)
                 }
             }
-            workspaceTreeRevealRequest &+= 1
+            windowState.workspaceTreeRevealRequest &+= 1
         }
         workspaceTree = tree
     }
 
     func beginEditorDocumentSessionRetirement(
-        canonicalURL: URL,
-        session: DocumentSession,
+        canonicalURL: URL, session: DocumentSession,
         installations: Set<EditorDocumentBindingInstallation>,
         securityScopedAuthorityOwner: RetiredWorkspaceAuthorityOwner?
     ) {
-        let sessionIdentity = ObjectIdentifier(session)
-        let shouldRestartDiskInspection = externalDiskInspectionTasks[sessionIdentity] != nil
+        let shouldRestart = registry.table[session: ObjectIdentifier(session)].externalDiskInspectionTask != nil
         let bindingIDs = Set(installations.map(\.bindingID))
         var retirement: RetiredEditorDocumentSession
-        if let existing = retiredEditorDocumentSessions[canonicalURL] {
+        if let existing = registry.table[url: canonicalURL].retiredSession {
             guard existing.session === session else {
-                assertionFailure("Duplicate active/retired session ownership for \(canonicalURL.path)")
-                return
+                assertionFailure("Duplicate active/retired session ownership for \(canonicalURL.path)"); return
             }
             retirement = existing
             retirement.bindingIDs.formUnion(bindingIDs)
             retirement.awaitingInstallations.formUnion(installations)
         } else {
             retirement = RetiredEditorDocumentSession(
-                canonicalURL: canonicalURL,
-                session: session,
-                bindingIDs: bindingIDs,
-                awaitingInstallations: installations,
-                securityScopedAuthorityOwners: []
+                canonicalURL: canonicalURL, session: session, bindingIDs: bindingIDs,
+                awaitingInstallations: installations, securityScopedAuthorityOwners: []
             )
         }
-
-        if let securityScopedAuthorityOwner,
-           !retirement.securityScopedAuthorityOwners.contains(where: {
-               $0 === securityScopedAuthorityOwner
-           })
+        if let owner = securityScopedAuthorityOwner,
+           !retirement.securityScopedAuthorityOwners.contains(where: { $0 === owner })
         {
-            securityScopedAuthorityOwner.retain(session)
-            retirement.securityScopedAuthorityOwners.append(securityScopedAuthorityOwner)
+            owner.retain(session)
+            retirement.securityScopedAuthorityOwners.append(owner)
         }
-        retiredEditorDocumentSessions[canonicalURL] = retirement
+        registry.table[url: canonicalURL].retiredSession = retirement
         _ = advanceSessionLifecycle(for: session)
-        if shouldRestartDiskInspection || deferredExternalChangeResolutions[canonicalURL] != nil {
+        if shouldRestart || registry.table[url: canonicalURL].deferredExternalResolution != nil {
             handleExternalChange(for: session, advancingDiskEvent: false)
         }
         moveCurrentAutosaveToBackground(for: session)
     }
 
-    func retiredEditorDocumentSession(
-        for canonicalURL: URL
-    ) -> RetiredEditorDocumentSession? {
-        retiredEditorDocumentSessions[canonicalURL]
+    func retiredEditorDocumentSession(for canonicalURL: URL) -> RetiredEditorDocumentSession? {
+        registry.table[url: canonicalURL].retiredSession
     }
 
-    func validateCanonicalSessionOwnership(
-        at canonicalURL: URL,
-        cachedSession: DocumentSession?
-    ) throws {
-        guard let retirement = retiredEditorDocumentSessions[canonicalURL] else { return }
+    func validateCanonicalSessionOwnership(at canonicalURL: URL, cachedSession: DocumentSession?) throws {
+        guard let retirement = registry.table[url: canonicalURL].retiredSession else { return }
         if let cachedSession, cachedSession !== retirement.session {
             assertionFailure("Duplicate active and retired sessions share one physical URL")
             throw AppStateError.duplicateSessionOwnership(canonicalURL)
         }
         if registry.sessions(from: [.windowDocuments]).contains(where: { shown in
-            shown !== retirement.session
-                && sessionStateURL(for: shown).map { exactFileURLSpellingMatches($0, canonicalURL) } == true
+            shown !== retirement.session && sessionStateURL(for: shown).map { exactFileURLSpellingMatches(
+                $0,
+                canonicalURL
+            ) } == true
         }) {
             assertionFailure("Current and retired sessions share one physical URL")
             throw AppStateError.duplicateSessionOwnership(canonicalURL)
         }
     }
 
-    func discardRetiredEditorDocumentSession(
-        _ session: DocumentSession,
-        canonicalURL: URL
-    ) {
-        let sessionIdentity = ObjectIdentifier(session)
-        guard !indeterminateWorkspaceMutationSessions.contains(sessionIdentity) else {
-            cancelAutosave(for: session)
-            return
-        }
-        if let retirement = retiredEditorDocumentSessions[canonicalURL],
-           retirement.session === session
-        {
-            retiredEditorDocumentSessions[canonicalURL] = nil
+    func discardRetiredEditorDocumentSession(_ session: DocumentSession, canonicalURL: URL) {
+        let id = ObjectIdentifier(session)
+        guard !registry.table[session: id].hasIndeterminateMutation else { cancelAutosave(for: session); return }
+        if let retirement = registry.table[url: canonicalURL].retiredSession, retirement.session === session {
+            registry.table[url: canonicalURL].retiredSession = nil
             for owner in retirement.securityScopedAuthorityOwners {
                 owner.release(session)
             }
         }
-
-        let discardedInstallations = Set(editorBindingInstallations.compactMap { installation, owner in
-            owner === session ? installation : nil
-        })
-        for installation in discardedInstallations {
-            pendingEditorSourceInstallations[installation] = nil
-            editorBindingInstallations[installation] = nil
+        for installation in registry.editorBindingInstallations.compactMap({ $0.value === session ? $0.key : nil }) {
+            registry.pendingEditorSourceInstallations[installation] = nil
+            registry.editorBindingInstallations[installation] = nil
             registry.editorInstallationWindows[installation] = nil
             supersededEditorWriterInstallations.remove(installation)
         }
-        editorWriterInstallations[sessionIdentity] = nil
-        externalDiskInspectionTasks.removeValue(forKey: sessionIdentity)?.task.cancel()
-        externalReloadTasks.removeValue(forKey: sessionIdentity)?.task.cancel()
-        pendingExternalReloadApplications[sessionIdentity] = nil
-        deferredExternalChangeResolutions[canonicalURL] = nil
-        externalResolutionIntentCaptures[canonicalURL] = nil
+        registry.table[session: id].writerInstallation = nil
+        registry.cancelExternalDiskInspectionTask(for: id)
+        registry.cancelExternalReloadTask(for: id)
+        registry.setPendingExternalReloadApplication(nil, for: id)
+        registry.setDeferredExternalResolution(nil, for: canonicalURL)
+        registry.table[url: canonicalURL].externalResolutionIntentCapture = nil
         clearExternalChangeConflict(at: canonicalURL)
-        detachedSessionURLs.remove(canonicalURL)
-        anchoredSessionFileBindings[sessionIdentity] = nil
-        unanchoredManagedSessionOwnershipProofs[sessionIdentity] = nil
+        registry.setDetached(false, for: canonicalURL)
+        registry.table[session: id].anchoredFileBinding = nil
+        registry.table[session: id].unanchoredOwnershipProof = nil
         discardEditorImageAssetDocumentAuthority(for: session)
-        indeterminateSessionWrites[sessionIdentity] = nil
-        indeterminateSessionWriteContexts[sessionIdentity] = nil
-        indeterminateWorkspaceMutationSessions.remove(sessionIdentity)
+        registry.setIndeterminateWrite(nil, for: id)
+        registry.table[session: id].indeterminateWriteContext = nil
+        registry.setIndeterminateMutation(false, for: id)
         removeEditorDocumentBindingRegistration(for: session)
     }
 
     func firstUnretirableExternalConflict(
-        excluding retiredSessions: Set<ObjectIdentifier>,
-        among candidates: [DocumentSession]? = nil
+        excluding retiredSessions: Set<ObjectIdentifier>, among candidates: [DocumentSession]? = nil
     ) -> URL? {
         let pool = candidates ?? registry.sessions(from: [.warmCache, .fileBackedWindowDocuments])
-        return pool
-            .filter { !retiredSessions.contains(ObjectIdentifier($0)) }
-            .compactMap { session -> URL? in
-                guard session.isDirty,
-                      let url = sessionStateURL(for: session),
-                      pendingExternalTexts[url] != nil || pendingExternalFileVersions[url] != nil
-                else {
-                    return nil
-                }
-                return url
-            }
-            .sorted { $0.absoluteString < $1.absoluteString }
-            .first
+        return pool.filter { !retiredSessions.contains(ObjectIdentifier($0)) }.compactMap { session -> URL? in
+            guard session.isDirty, let url = sessionStateURL(for: session),
+                  registry.table[url: url].pendingExternalText != nil || registry.table[url: url]
+                      .pendingExternalFileVersion != nil
+            else { return nil }
+            return url
+        }.sorted { $0.absoluteString < $1.absoluteString }.first
     }
 
-    /// The one retired session `recoverRetiredSession` would activate, without releasing it.
     func retiredSessionMatch(
-        for canonicalURL: URL,
-        matching candidateLocation: WorkspaceFileSystemLocation
+        for canonicalURL: URL, matching candidateLocation: WorkspaceFileSystemLocation
     ) -> (key: URL, retirement: RetiredEditorDocumentSession)? {
-        let matches = retiredEditorDocumentSessions.compactMap { key, retirement in
-            if retainedManagedSessionLocation(for: retirement.session) == candidateLocation,
-               let retiredURL = sessionStateURL(for: retirement.session),
-               exactFileURLSpellingMatches(retiredURL, canonicalURL)
-            {
-                return (key, retirement)
-            }
-            return nil
+        let matches = registry.table.urls.compactMap { key, record -> (
+            URL,
+            RetiredEditorDocumentSession
+        )? in
+            guard let retirement = record.retiredSession,
+                  retainedManagedSessionLocation(for: retirement.session) == candidateLocation,
+                  let retiredURL = sessionStateURL(for: retirement.session),
+                  exactFileURLSpellingMatches(retiredURL, canonicalURL)
+            else { return nil }
+            return (key, retirement)
         }
-        guard matches.count == 1, let match = matches.first else { return nil }
-        return (match.0, match.1)
+        return matches.count == 1 ? matches[0] : nil
     }
 
     func recoverRetiredSession(
-        for canonicalURL: URL,
-        matching candidateLocation: WorkspaceFileSystemLocation
+        for canonicalURL: URL, matching candidateLocation: WorkspaceFileSystemLocation
     ) -> DocumentSession? {
-        guard let match = retiredSessionMatch(for: canonicalURL, matching: candidateLocation) else {
-            return nil
-        }
-        // #85 releases a fully ended standalone retirement at activation. WS3B's
-        // multi-window extension keeps the record only while exact installations
-        // are still live, so their late commits and revocations remain authorized.
+        guard let match = retiredSessionMatch(for: canonicalURL, matching: candidateLocation) else { return nil }
         if match.1.awaitingInstallations.isEmpty {
-            retiredEditorDocumentSessions[match.0] = nil
+            registry.table[url: match.0].retiredSession = nil
             for owner in match.1.securityScopedAuthorityOwners {
                 owner.release(match.1.session)
             }
@@ -233,193 +175,118 @@ extension AppState {
         return match.1.session
     }
 
-    /// `pendingExternal*` and `detachedSessionURLs` intentionally use the exact retained URL
-    /// spelling as their App-state key. Before another session can use that same lexical key,
-    /// prove that any stateful owner has the same retained authority; a replacement parent B
-    /// must never inherit or clear A's conflict/detachment/quarantine state merely because the
-    /// pathname is identical.
     func hasStatefulRetainedAuthorityCollision(
-        at canonicalURL: URL,
-        candidateLocation: WorkspaceFileSystemLocation,
-        excludingRecoveryID: UUID? = nil
+        at canonicalURL: URL, candidateLocation: WorkspaceFileSystemLocation, excludingRecoveryID: UUID? = nil
     ) -> Bool {
-        if isWorkspaceMutationRecoveryCandidate(
-            candidateLocation,
-            excludingRecoveryID: excludingRecoveryID
-        ) {
+        if isWorkspaceMutationRecoveryCandidate(candidateLocation, excludingRecoveryID: excludingRecoveryID) {
             return true
         }
-        let hasURLKeyedState = pendingExternalTexts[canonicalURL] != nil
-            || pendingExternalFileVersions[canonicalURL] != nil
-            || detachedSessionURLs.contains(canonicalURL)
+        let hasURLState = registry.table[url: canonicalURL].pendingExternalText != nil
+            || registry.table[url: canonicalURL].pendingExternalFileVersion != nil || registry.table[url: canonicalURL]
+            .isDetached
         let sessions = registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery, .fileBackedWindowDocuments,
         ])
-
-        var foundURLKeyedStateOwner = false
+        var foundOwner = false
         for session in sessions {
-            let sessionIdentity = ObjectIdentifier(session)
+            let id = ObjectIdentifier(session)
             guard let stateURL = sessionStateURL(for: session),
-                  exactFileURLSpellingMatches(stateURL, canonicalURL)
-            else {
-                continue
-            }
-            if hasURLKeyedState {
-                foundURLKeyedStateOwner = true
-            }
-            let hasSessionState = hasURLKeyedState
-                || indeterminateSessionWrites[sessionIdentity] != nil
-                || indeterminateSessionWriteContexts[sessionIdentity] != nil
-                || indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
+                  exactFileURLSpellingMatches(stateURL, canonicalURL) else { continue }
+            if hasURLState { foundOwner = true }
+            let hasSessionState = hasURLState || registry.table[session: id].indeterminateWrite != nil
+                || registry.table[session: id].indeterminateWriteContext != nil || registry.table[session: id]
+                .hasIndeterminateMutation
             guard hasSessionState else { continue }
-
-            if indeterminateWorkspaceMutationSessions.contains(sessionIdentity) {
-                return true
-            }
-
-            guard let retainedLocation = retainedManagedSessionLocation(for: session) else {
-                // An unavailable proof cannot establish that B is distinct from the stateful A.
-                return true
-            }
-            if retainedLocation != candidateLocation {
-                return true
-            }
+            if registry.table[session: id].hasIndeterminateMutation { return true }
+            guard let retained = retainedManagedSessionLocation(for: session),
+                  retained == candidateLocation else { return true }
         }
-        // A URL-keyed fence with no retained owner is itself unprovable authority state; do not
-        // let a new capture consume it just because no mutable session URL happened to match.
-        return hasURLKeyedState && !foundURLKeyedStateOwner
+        return hasURLState && !foundOwner
     }
 
-    /// The only authority location eligible to identify an already-managed session. This never
-    /// reconstructs a location from the mutable display URL: a cache/retirement hit without a
-    /// retained proof must fail closed rather than bind a replacement namespace.
-    func retainedManagedSessionLocation(
-        for session: DocumentSession
-    ) -> WorkspaceFileSystemLocation? {
-        if let location = retainedAnchoredSessionLocation(for: session) {
-            return location
-        }
-        if case let .proven(proof)? = unanchoredManagedSessionOwnershipProofs[
-            ObjectIdentifier(session)
-        ] {
+    func retainedManagedSessionLocation(for session: DocumentSession) -> WorkspaceFileSystemLocation? {
+        if let location = retainedAnchoredSessionLocation(for: session) { return location }
+        if case let .proven(proof)? = registry.table[session: ObjectIdentifier(session)].unanchoredOwnershipProof {
             return proof.location
         }
         return nil
     }
 
     func hasConflictingPhysicalSessionOwnership(
-        _ expectedIdentity: WorkspaceFileSystemIdentity,
-        excluding candidateSession: DocumentSession
+        _ expectedIdentity: WorkspaceFileSystemIdentity, excluding candidateSession: DocumentSession
     ) -> Bool {
         let sessions = registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .fileBackedWindowDocuments,
         ])
-
-        for session in sessions where session !== candidateSession {
-            let sessionIdentity = ObjectIdentifier(session)
-            if anchoredSessionFileBindings[sessionIdentity]?.identity == expectedIdentity {
-                return true
-            }
-            if case let .proven(proof)? =
-                unanchoredManagedSessionOwnershipProofs[sessionIdentity],
-               proof.identity == expectedIdentity
-            {
-                return true
-            }
+        return sessions.contains { session in
+            guard session !== candidateSession else { return false }
+            let id = ObjectIdentifier(session)
+            if registry.table[session: id].anchoredFileBinding?.identity == expectedIdentity { return true }
+            if case let .proven(proof)? = registry.table[session: id].unanchoredOwnershipProof,
+               proof.identity == expectedIdentity { return true }
+            return false
         }
-        return false
     }
 
     func handleSessionEvictions(_ evictions: [WorkspaceSessionEviction]) {
         var pending = evictions
-        var nextIndex = 0
+        var idx = 0
         var retainedURLs: Set<URL> = []
-        while nextIndex < pending.count {
-            let eviction = pending[nextIndex]
-            nextIndex += 1
+        while idx < pending.count {
+            let eviction = pending[idx]; idx += 1
             guard let session = registry.warmSession(at: eviction.url) else { continue }
             if finishSessionEviction(eviction, session: session) { continue }
-
-            // A failed or fenced candidate stays protected for this entire pass without
-            // promoting it to MRU so it remains first to evict once its block clears.
             retainedURLs.insert(eviction.url)
-            let existingOrder = sessionPolicy.warmURLsInLeastRecentOrder
-            var rebuilt = WorkspaceSessionLRUPolicy(limit: sessionPolicy.limit)
-            let allURLs = Set(existingOrder).union([eviction.url])
-            _ = rebuilt.access(
-                eviction.url,
-                isDirty: session.isDirty,
-                protectedURLs: allURLs,
-                installedURLs: []
-            )
-            for url in existingOrder {
-                let isDirty = sessionPolicy.dirtyState(for: url) ?? false
+            let order = registry.sessionPolicy.warmURLsInLeastRecentOrder
+            var rebuilt = WorkspaceSessionLRUPolicy(limit: registry.sessionPolicy.limit)
+            let allURLs = Set(order).union([eviction.url])
+            _ = rebuilt.access(eviction.url, isDirty: session.isDirty, protectedURLs: allURLs, installedURLs: [])
+            for url in order {
                 _ = rebuilt.access(
                     url,
-                    isDirty: isDirty,
+                    isDirty: registry.sessionPolicy.dirtyState(for: url) ?? false,
                     protectedURLs: allURLs,
                     installedURLs: []
                 )
             }
-            sessionPolicy = rebuilt
-            pending.append(contentsOf: sessionPolicy.trim(
-                protectedURLs: protectedSessionURLs().union(retainedURLs),
-                installedURLs: installedSessionURLs()
+            registry.sessionPolicy = rebuilt
+            pending.append(contentsOf: registry.sessionPolicy.trim(
+                protectedURLs: protectedSessionURLs().union(retainedURLs), installedURLs: installedSessionURLs()
             ))
         }
     }
 
     func reconcileSessionPolicyAfterEditorLeaseChange() {
-        handleSessionEvictions(sessionPolicy.trim(
+        handleSessionEvictions(registry.sessionPolicy.trim(
             protectedURLs: protectedSessionURLs(),
             installedURLs: installedSessionURLs()
         ))
     }
 
-    /// Editor-binding installations, plus every connected window's shown session.
-    /// These stay warm without consuming the eight-session capacity.
     func installedSessionURLs() -> Set<URL> {
-        var urls: Set<URL> = []
-        for session in editorBindingInstallations.values {
-            if let installedURL = sessionStateURL(for: session) {
-                urls.insert(installedURL)
-            }
-        }
-        for session in registry.sessions(from: [.windowDocuments]) {
-            if let shownURL = sessionStateURL(for: session) {
-                urls.insert(shownURL)
-            }
-        }
-        return urls
+        Set(registry.sessions(from: [.editorInstallations, .windowDocuments]).compactMap(sessionStateURL(for:)))
     }
 
     func protectedSessionURLs() -> Set<URL> {
-        var urls = Set(retiredEditorDocumentSessions.keys)
-        // A clean session can hold an unresolved external conflict (a change that arrived
-        // during IME composition). Evicting it would orphan the URL-keyed conflict, and
-        // `hasStatefulRetainedAuthorityCollision` would then refuse to reopen the file.
-        urls.formUnion(pendingExternalTexts.keys)
-        urls.formUnion(pendingExternalFileVersions.keys)
-        urls.formUnion(detachedSessionURLs)
-        for (sessionIdentity, context) in indeterminateSessionWriteContexts
-            where indeterminateSessionWrites[sessionIdentity] != nil
+        var urls: Set<URL> = []
+        for (url, record) in registry.table.urls
+            where record.retiredSession != nil || record.pendingExternalText != nil
+            || record.pendingExternalFileVersion != nil || record.isDetached
         {
-            urls.insert(context.location.fileURL)
+            urls.insert(url)
         }
-        let managedSessions = registry.sessions(from: [
+        for record in registry.table.sessions.values where record.indeterminateWrite != nil {
+            if let ctx = record.indeterminateWriteContext { urls.insert(ctx.location.fileURL) }
+        }
+        let managed = registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .fileBackedWindowDocuments,
         ])
-        for session in managedSessions {
-            let identity = ObjectIdentifier(session)
-            guard indeterminateWorkspaceMutationSessions.contains(identity)
-                || workspaceMutationWriteFences.contains(identity)
-                || externalReloadTasks[identity] != nil
-                || pendingExternalReloadApplications[identity] != nil
-                || registry.saveAsPanelSessions.contains(identity),
+        for session in managed {
+            let record = registry.table[session: ObjectIdentifier(session)]
+            guard record.hasIndeterminateMutation || record.hasMutationWriteFence || record.externalReloadTask != nil
+                || record.pendingExternalReloadApplication != nil || record.isSaveAsPanelOpen,
                 let stateURL = sessionStateURL(for: session)
-            else {
-                continue
-            }
+            else { continue }
             urls.insert(stateURL)
         }
         return urls
@@ -427,137 +294,95 @@ extension AppState {
 
     func nodeForCurrentDocument(in tree: WorkspaceFileTree) -> WorkspaceFileNode? {
         guard let location = retainedManagedSessionLocation(for: shownSession),
-              let authority = workspaceSearchRootAuthority,
-              workspaceInstalledCaptureGeneration == workspaceGeneration,
+              let authority = workspaceRootContext.workspaceSearchRootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
               location.rootAuthority == authority
-        else {
-            return nil
-        }
+        else { return nil }
         return firstNode(
-            in: tree.root,
-            canonicalRelativePath: location.relativePath,
-            rootURL: authority.originalRootURL
+            in: tree.root, canonicalRelativePath: location.relativePath, rootURL: authority.originalRootURL
         )
     }
 
-    func firstNode(
-        in node: WorkspaceFileNode,
-        canonicalRelativePath: String,
-        rootURL: URL
-    ) -> WorkspaceFileNode? {
-        if let exactNode = firstNode(in: node, relativePath: canonicalRelativePath) {
-            return exactNode
-        }
-        return firstNodeResolvingAlias(
-            in: node,
-            canonicalRelativePath: canonicalRelativePath,
-            rootURL: rootURL
-        )
+    func firstNode(in node: WorkspaceFileNode, canonicalRelativePath: String, rootURL: URL) -> WorkspaceFileNode? {
+        firstNode(in: node, relativePath: canonicalRelativePath)
+            ?? firstNodeResolvingAlias(
+                in: node, canonicalRelativePath: canonicalRelativePath,
+                foldedTarget: canonicalRelativePath.precomposedStringWithCanonicalMapping.lowercased(), rootURL: rootURL
+            )
     }
 
     func firstNode(in node: WorkspaceFileNode, relativePath: String) -> WorkspaceFileNode? {
-        if ExactSourceText.matches(node.relativePath, relativePath) {
-            return node
-        }
-
+        if ExactSourceText.matches(node.relativePath, relativePath) { return node }
         for child in node.children {
-            if let match = firstNode(in: child, relativePath: relativePath) {
-                return match
-            }
+            if let match = firstNode(in: child, relativePath: relativePath) { return match }
         }
         return nil
     }
-}
 
-@MainActor
-private extension AppState {
-    func finishSessionEviction(
-        _ eviction: WorkspaceSessionEviction,
-        session: DocumentSession
-    ) -> Bool {
-        let sessionIdentity = ObjectIdentifier(session)
-        let blocksEviction = protectedSessionURLs().contains(eviction.url)
-            || installedSessionURLs().contains(eviction.url)
-            || indeterminateSessionWrites[sessionIdentity] != nil
-            || indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
-            || workspaceMutationWriteFences.contains(sessionIdentity)
-        if blocksEviction {
-            return false
+    func firstEditableNode(in node: WorkspaceFileNode) -> WorkspaceFileNode? {
+        if node.isEditableMarkdown { return node }
+        for child in node.children {
+            if let match = firstEditableNode(in: child) { return match }
         }
+        return nil
+    }
+
+    @discardableResult
+    func advanceSessionLifecycle(for session: DocumentSession) -> UInt64 {
+        let id = ObjectIdentifier(session)
+        precondition(registry.table[session: id].lifecycleGeneration < .max, "Session lifecycle generation exhausted")
+        registry.table[session: id].lifecycleGeneration += 1
+        return registry.table[session: id].lifecycleGeneration
+    }
+
+    func currentSessionLifecycleGeneration(for session: DocumentSession) -> UInt64 {
+        registry.table[session: ObjectIdentifier(session)].lifecycleGeneration
+    }
+
+    private func finishSessionEviction(_ eviction: WorkspaceSessionEviction, session: DocumentSession) -> Bool {
+        let id = ObjectIdentifier(session)
+        let record = registry.table[session: id]
+        guard !protectedSessionURLs().contains(eviction.url), !installedSessionURLs().contains(eviction.url),
+              record.indeterminateWrite == nil, !record.hasIndeterminateMutation, !record.hasMutationWriteFence
+        else { return false }
         if eviction.requiresSave || session.isDirty {
-            do {
-                try save(session: session)
-            } catch {
-                present(error, title: "Could Not Save Warm File")
-                return false
-            }
+            do { try save(session: session) } catch { present(error, title: "Could Not Save Warm File"); return false }
         }
         guard !session.isDirty else { return false }
         cancelAutosave(for: session)
-        externalReloadTasks.removeValue(forKey: sessionIdentity)?.task.cancel()
-        pendingExternalReloadApplications[sessionIdentity] = nil
-        cleanDetachedSessionRecords[sessionIdentity] = nil
-        externalDiskEventGenerations[sessionIdentity] = nil
-        anchoredSessionFileBindings[sessionIdentity] = nil
-        unanchoredManagedSessionOwnershipProofs[sessionIdentity] = nil
+        registry.cancelExternalReloadTask(for: id)
+        registry.setPendingExternalReloadApplication(nil, for: id)
+        registry.table[session: id].cleanDetachedRecord = nil
+        registry.table[session: id].externalDiskEventGeneration = 0
+        registry.table[session: id].anchoredFileBinding = nil
+        registry.table[session: id].unanchoredOwnershipProof = nil
         discardEditorImageAssetDocumentAuthority(for: session)
-        indeterminateSessionWrites[sessionIdentity] = nil
-        indeterminateSessionWriteContexts[sessionIdentity] = nil
-        indeterminateWorkspaceMutationSessions.remove(sessionIdentity)
+        registry.setIndeterminateWrite(nil, for: id)
+        registry.table[session: id].indeterminateWriteContext = nil
+        registry.setIndeterminateMutation(false, for: id)
         registry.setWarmSession(nil, at: eviction.url)
         if !isRetiredEditorSession(session) {
             removeEditorDocumentBindingRegistration(for: session)
-            lastKnownDiskHashes[eviction.url] = nil
-            lastKnownDiskModificationDates[eviction.url] = nil
+            registry.table[url: eviction.url].lastKnownDiskHash = nil
+            registry.table[url: eviction.url].lastKnownDiskModificationDate = nil
         }
         releaseRetainedWorkspaceAuthorityIfUnreferenced(for: session)
         return true
     }
 
-    func firstNodeResolvingAlias(
-        in node: WorkspaceFileNode,
-        canonicalRelativePath: String,
-        rootURL: URL
-    ) -> WorkspaceFileNode? {
-        let foldedTarget = canonicalRelativePath.precomposedStringWithCanonicalMapping.lowercased()
-        return firstNodeResolvingAlias(
-            in: node,
-            canonicalRelativePath: canonicalRelativePath,
-            foldedTarget: foldedTarget,
-            rootURL: rootURL
-        )
-    }
-
     private func firstNodeResolvingAlias(
-        in node: WorkspaceFileNode,
-        canonicalRelativePath: String,
-        foldedTarget: String,
-        rootURL: URL
+        in node: WorkspaceFileNode, canonicalRelativePath: String, foldedTarget: String, rootURL: URL
     ) -> WorkspaceFileNode? {
         if node.isEditableMarkdown,
            node.relativePath.precomposedStringWithCanonicalMapping.lowercased() == foldedTarget,
-           let nodeURL = try? WorkspaceRootContainment.containedURL(
-               rootURL: rootURL,
-               relativePath: node.relativePath
-           ),
-           let nodePath = try? WorkspaceRootContainment.relativePath(
-               for: nodeURL,
-               rootURL: rootURL
-           ),
+           let nodeURL = try? WorkspaceRootContainment.containedURL(rootURL: rootURL, relativePath: node.relativePath),
+           let nodePath = try? WorkspaceRootContainment.relativePath(for: nodeURL, rootURL: rootURL),
            ExactSourceText.matches(nodePath, canonicalRelativePath)
-        {
-            return node
-        }
-
+        { return node }
         for child in node.children {
             if let match = firstNodeResolvingAlias(
-                in: child,
-                canonicalRelativePath: canonicalRelativePath,
-                foldedTarget: foldedTarget,
-                rootURL: rootURL
-            ) {
-                return match
-            }
+                in: child, canonicalRelativePath: canonicalRelativePath, foldedTarget: foldedTarget, rootURL: rootURL
+            ) { return match }
         }
         return nil
     }
