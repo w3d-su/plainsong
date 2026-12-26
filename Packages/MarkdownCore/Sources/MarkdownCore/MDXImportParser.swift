@@ -1,43 +1,31 @@
 import Foundation
 
 public enum MDXImportParser {
-    private static let maximumScannedLines = 200
-
-    /// Streams at most the first 200 lines directly over UTF-8/String indices without splitting the
-    /// full document, supporting LF/CRLF/CR, multiline imports, namespace aliases, and skipping code fences.
+    /// Streams at most the first 200 lines directly over String indices without splitting the full
+    /// document, supporting LF/CRLF/CR, multiline imports, namespace aliases, and skipping code fences.
     public static func componentNames(in text: String) -> [String] {
-        var names: [String] = []
-        var seen: Set<String> = []
-        var index = text.startIndex
-        var lineCount = 0
-        var fence: (char: Character, length: Int)?
-        var pendingImport: String?
-
-        while index < text.endIndex, lineCount < maximumScannedLines {
-            lineCount += 1
-            let lineEnd = nextLineBreak(in: text, from: index)
-            let line = text[index ..< lineEnd].trimmingCharacters(in: .whitespaces)
-            index = advancePastLineBreak(in: text, at: lineEnd)
-            if updateFenceState(line, fence: &fence) {
-                pendingImport = nil
-                continue
-            }
-            guard let statement = importStatement(for: line, pending: pendingImport) else { continue }
-            if let clause = completedImportClause(in: statement) {
-                for name in importedComponentNames(from: clause) where seen.insert(name).inserted {
+        var names: [String] = [], seen: Set<String> = [], idx = text.startIndex, lines = 0
+        var fence: (char: Character, length: Int)?, pending: String?
+        while idx < text.endIndex, lines < 200 {
+            lines += 1
+            let lineEnd = text[idx...].firstIndex { $0 == "\n" || $0 == "\r" || $0 == "\r\n" } ?? text.endIndex
+            let line = text[idx ..< lineEnd].trimmingCharacters(in: .whitespaces)
+            idx = lineEnd < text.endIndex ? text.index(after: lineEnd) : text.endIndex
+            if updateFence(line, fence: &fence) { pending = nil; continue }
+            guard let stmt = pending.map({ $0 + " " + line }) ?? startImport(line) else { continue }
+            if let from = stmt.range(of: " from ") ?? stmt.range(of: "}from ") {
+                let end = stmt[from].hasPrefix("}") ? stmt.index(after: from.lowerBound) : from.lowerBound
+                let clause = String(stmt[stmt.index(stmt.startIndex, offsetBy: 7) ..< end])
+                for name in importedNames(from: clause) where seen.insert(name).inserted {
                     names.append(name)
                 }
-                pendingImport = nil
-            } else {
-                pendingImport = (statement.contains(";") || line.isEmpty) ? nil : statement
-            }
+                pending = nil
+            } else { pending = stmt.contains(";") || line.isEmpty ? nil : stmt }
         }
         return names
     }
-}
 
-private extension MDXImportParser {
-    static func updateFenceState(_ line: String, fence: inout (char: Character, length: Int)?) -> Bool {
+    private static func updateFence(_ line: String, fence: inout (char: Character, length: Int)?) -> Bool {
         if let active = fence {
             let run = line.prefix { $0 == active.char }.count
             if run >= active.length, line.dropFirst(run).allSatisfy({ $0 == " " || $0 == "\t" }) { fence = nil }
@@ -45,94 +33,60 @@ private extension MDXImportParser {
         }
         if let first = line.first, first == "`" || first == "~" {
             let run = line.prefix { $0 == first }.count
-            if run >= 3, !(first == "`" && line.dropFirst(run).contains("`")) {
-                fence = (first, run)
-                return true
-            }
+            if run >= 3, !(first == "`" && line.dropFirst(run).contains("`")) { fence = (first, run); return true }
         }
         return false
     }
 
-    static func importStatement(for line: String, pending: String?) -> String? {
-        if let pending { return pending + " " + line }
+    private static func startImport(_ line: String) -> String? {
         if line.hasPrefix("import "), !line.hasPrefix("import type ") { return line }
         if line.hasPrefix("import\t") || line.hasPrefix("import{") {
-            return "import " + line.dropFirst("import".count).trimmingCharacters(in: .whitespaces)
+            return "import " + line.dropFirst(6).trimmingCharacters(in: .whitespaces)
         }
         return nil
     }
 
-    static func completedImportClause(in statement: String) -> String? {
-        guard let fromRange = statement.range(of: " from ") ?? statement.range(of: "}from ") else { return nil }
-        let start = statement.index(statement.startIndex, offsetBy: "import ".count)
-        let end = statement[fromRange].hasPrefix("}") ? statement.index(after: fromRange.lowerBound) : fromRange
-            .lowerBound
-        return String(statement[start ..< end])
-    }
-
-    static func nextLineBreak(in text: String, from start: String.Index) -> String.Index {
-        var idx = start
-        while idx < text.endIndex {
-            let ch = text[idx]
-            if ch == "\n" || ch == "\r" || ch == "\r\n" { return idx }
-            idx = text.index(after: idx)
-        }
-        return idx
-    }
-
-    static func advancePastLineBreak(in text: String, at index: String.Index) -> String.Index {
-        guard index < text.endIndex else { return index }
-        return text.index(after: index)
-    }
-
-    static func importedComponentNames(from clause: String) -> [String] {
-        let trimmed = clause.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.hasPrefix("type ") else { return [] }
-        if trimmed.hasPrefix("{") { return namedComponentNames(from: trimmed) }
-        if let openBrace = trimmed.firstIndex(of: "{") {
-            var lead = trimmed[..<openBrace].trimmingCharacters(in: .whitespaces)
+    private static func importedNames(from clause: String) -> [String] {
+        let trim = clause.trimmingCharacters(in: .whitespaces)
+        guard !trim.hasPrefix("type ") else { return [] }
+        if trim.hasPrefix("{") { return namedComponents(from: trim) }
+        if let open = trim.firstIndex(of: "{") {
+            var lead = trim[..<open].trimmingCharacters(in: .whitespaces)
             if lead.hasSuffix(",") { lead.removeLast() }
-            return defaultComponentName(from: lead) + namedComponentNames(from: String(trimmed[openBrace...]))
+            return defaultComponent(lead) + namedComponents(from: String(trim[open...]))
         }
-        if let comma = trimmed.firstIndex(of: ",") {
-            let left = String(trimmed[..<comma])
-            let right = String(trimmed[trimmed.index(after: comma)...]).trimmingCharacters(in: .whitespaces)
-            return defaultComponentName(from: left)
-                + (right.hasPrefix("* as ") ? defaultComponentName(from: right) : namedComponentNames(from: right))
+        if let comma = trim.firstIndex(of: ",") {
+            let right = trim[trim.index(after: comma)...].trimmingCharacters(in: .whitespaces)
+            return defaultComponent(String(trim[..<comma]))
+                + (right.hasPrefix("* as ") ? defaultComponent(right) : namedComponents(from: right))
         }
-        return defaultComponentName(from: trimmed)
+        return defaultComponent(trim)
     }
 
-    static func defaultComponentName(from clause: String) -> [String] {
-        let trimmed = clause.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return [] }
-        let name = trimmed.hasPrefix("* as ")
-            ? trimmed.dropFirst("* as ".count).trimmingCharacters(in: .whitespaces)
-            : trimmed
+    private static func defaultComponent(_ clause: String) -> [String] {
+        let trim = clause.trimmingCharacters(in: .whitespaces)
+        let name = trim.hasPrefix("* as ") ? trim.dropFirst(5).trimmingCharacters(in: .whitespaces) : trim
         return isComponentName(name) ? [name] : []
     }
 
-    static func namedComponentNames(from clause: String) -> [String] {
-        guard let openBrace = clause.firstIndex(of: "{"),
-              let closeBrace = clause[openBrace...].firstIndex(of: "}")
-        else { return [] }
-        return clause[clause.index(after: openBrace) ..< closeBrace].split(separator: ",").compactMap { raw in
+    private static func namedComponents(from clause: String) -> [String] {
+        guard let open = clause.firstIndex(of: "{"), let close = clause[open...].firstIndex(of: "}") else { return [] }
+        return clause[clause.index(after: open) ..< close].split(separator: ",").compactMap { raw in
             var name = raw.trimmingCharacters(in: .whitespaces)
             if name.hasPrefix("type ") { return nil }
-            if let alias = name.range(of: " as ") {
-                name = name[alias.upperBound...].trimmingCharacters(in: .whitespaces)
-            }
+            if let alias = name
+                .range(of: " as ") { name = name[alias.upperBound...].trimmingCharacters(in: .whitespaces) }
             return isComponentName(name) ? name : nil
         }
     }
 
-    static func isComponentName(_ name: String) -> Bool {
+    private static func isComponentName(_ name: String) -> Bool {
         let scalars = name.unicodeScalars
         guard let first = scalars.first, CharacterSet.uppercaseLetters.contains(first) else { return false }
-        return scalars.dropFirst().allSatisfy { scalar in
-            (scalar.value >= 0x41 && scalar.value <= 0x5A) || (scalar.value >= 0x61 && scalar.value <= 0x7A)
-                || (scalar.value >= 0x30 && scalar.value <= 0x39) || scalar == "_" || scalar == "$"
-                || scalar.properties.isIDContinue
+        return scalars.dropFirst().allSatisfy {
+            (0x41 ... 0x5A).contains($0.value) || (0x61 ... 0x7A).contains($0.value) || (0x30 ... 0x39)
+                .contains($0.value)
+                || $0 == "_" || $0 == "$" || $0.properties.isIDContinue
         }
     }
 }

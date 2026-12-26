@@ -1,43 +1,101 @@
 import Foundation
 
-struct MarkdownLineCursor {
-    let units: [UInt16]
-    let end: Int
-    let allowsIndentedCode: Bool
-    var offset: Int
-    var column = 0
-    var partiallyConsumedTab = false
-
-    init(units: [UInt16], start: Int, end: Int, allowsIndentedCode: Bool = true) {
-        self.units = units
-        self.end = end
-        self.allowsIndentedCode = allowsIndentedCode
-        offset = start
+extension UInt16 {
+    var isSpaceOrTab: Bool {
+        self == 0x20 || self == 0x09
     }
 
+    var isASCIILetter: Bool {
+        (0x41 ... 0x5A).contains(self) || (0x61 ... 0x7A).contains(self)
+    }
+
+    var isASCIIDigit: Bool {
+        (0x30 ... 0x39).contains(self)
+    }
+
+    var isASCIIPunctuation: Bool {
+        (0x21 ... 0x2F).contains(self) || (0x3A ... 0x40).contains(self)
+            || (0x5B ... 0x60).contains(self) || (0x7B ... 0x7E).contains(self)
+    }
+
+    var asciiLowercased: UInt16 {
+        (0x41 ... 0x5A).contains(self) ? self + 0x20 : self
+    }
+}
+
+extension UInt32 {
+    var hexDigitValue: UInt32? {
+        switch self {
+        case 0x30 ... 0x39: self - 0x30
+        case 0x41 ... 0x46: self - 0x41 + 10
+        case 0x61 ... 0x66: self - 0x61 + 10
+        default: nil
+        }
+    }
+}
+
+extension [UInt16] {
+    func skipSpaces(from start: Int, to end: Int, includeLF: Bool = false) -> Int {
+        self[start ..< end].firstIndex { !$0.isSpaceOrTab && (!includeLF || $0 != 0x0A) } ?? end
+    }
+
+    func runEnd(from start: Int, to end: Int? = nil) -> Int {
+        let limit = end ?? count, target = self[start]
+        return self[start ..< limit].firstIndex { $0 != target } ?? limit
+    }
+
+    func hasPrefix(_ target: [UInt16], at index: Int) -> Bool {
+        index + target.count <= count && self[index ..< index + target.count].elementsEqual(target)
+    }
+
+    func containsASCIIFolded(_ needle: [UInt16], from start: Int, to end: Int) -> Bool {
+        guard !needle.isEmpty, end - start >= needle.count else { return false }
+        let first = needle[0].asciiLowercased
+        return (start ... (end - needle.count)).contains { off in
+            self[off].asciiLowercased == first
+                && (1 ..< needle.count).allSatisfy { self[off + $0].asciiLowercased == needle[$0].asciiLowercased }
+        }
+    }
+}
+
+extension Array {
+    func lowerBound(where predicate: (Element) -> Bool) -> Int {
+        var low = 0, high = count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if predicate(self[mid]) { high = mid } else { low = mid + 1 }
+        }
+        return low
+    }
+}
+
+extension NSRange {
+    init(_ loc: Int, _ len: Int) {
+        self.init(location: loc, length: len)
+    }
+}
+
+extension NSString {
+    func slice(_ loc: Int, _ len: Int) -> String {
+        substring(with: NSRange(location: loc, length: len))
+    }
+}
+
+struct MarkdownLineCursor {
+    let units: [UInt16], end: Int, allowsIndentedCode: Bool
+    var offset: Int, column = 0
+
     var nextNonspace: (offset: Int, column: Int) {
-        var idx = offset
-        var col = column
+        var idx = offset, col = column
         while idx < end {
-            let unit = units[idx]
-            if unit == MarkdownUnit.space {
-                col += 1
-            } else if unit == MarkdownUnit.tab {
-                col += 4 - col % 4
-            } else {
-                return (idx, col)
-            }
+            if units[idx] == 0x20 { col += 1 } else if units[idx] == 0x09 { col += 4 - col % 4 } else { break }
             idx += 1
         }
         return (idx, col)
     }
 
-    var indent: Int {
-        nextNonspace.column - column
-    }
-
     var isIndented: Bool {
-        allowsIndentedCode && indent >= 4
+        allowsIndentedCode && nextNonspace.column - column >= 4
     }
 
     var isBlank: Bool {
@@ -45,76 +103,75 @@ struct MarkdownLineCursor {
     }
 
     var current: UInt16? {
-        unit(at: offset)
-    }
-
-    func unit(at index: Int) -> UInt16? {
-        index < end ? units[index] : nil
-    }
-
-    mutating func advanceToNextNonspace() {
-        let next = nextNonspace
-        offset = next.offset
-        column = next.column
-        partiallyConsumedTab = false
+        offset < end ? units[offset] : nil
     }
 
     mutating func advance(columns count: Int) {
-        var remaining = count
-        while remaining > 0, offset < end {
-            if units[offset] == MarkdownUnit.tab {
+        var rem = count
+        while rem > 0, offset < end {
+            if units[offset] == 0x09 {
                 let toStop = 4 - column % 4
-                if toStop > remaining { partiallyConsumedTab = true; column += remaining; return }
-                partiallyConsumedTab = false; column += toStop; offset += 1; remaining -= toStop
-            } else {
-                partiallyConsumedTab = false; column += 1; offset += 1; remaining -= 1
-            }
-        }
-    }
-
-    mutating func advance(characters count: Int) {
-        var remaining = count
-        while remaining > 0, offset < end {
-            column += units[offset] == MarkdownUnit.tab ? 4 - column % 4 : 1
-            offset += 1
-            partiallyConsumedTab = false
-            remaining -= 1
+                if toStop > rem { column += rem; return }
+                column += toStop; offset += 1; rem -= toStop
+            } else { column += 1; offset += 1; rem -= 1 }
         }
     }
 }
 
-enum MarkdownUnit {
-    static let tab: UInt16 = 0x09, lineFeed: UInt16 = 0x0A, carriageReturn: UInt16 = 0x0D
-    static let space: UInt16 = 0x20, exclamation: UInt16 = 0x21, quote: UInt16 = 0x22
-    static let hash: UInt16 = 0x23, dollar: UInt16 = 0x24, apostrophe: UInt16 = 0x27
-    static let openParen: UInt16 = 0x28, closeParen: UInt16 = 0x29, asterisk: UInt16 = 0x2A
-    static let plus: UInt16 = 0x2B, dash: UInt16 = 0x2D, dot: UInt16 = 0x2E, slash: UInt16 = 0x2F
-    static let colon: UInt16 = 0x3A, semicolon: UInt16 = 0x3B, lessThan: UInt16 = 0x3C
-    static let equals: UInt16 = 0x3D, greaterThan: UInt16 = 0x3E, question: UInt16 = 0x3F
-    static let openBracket: UInt16 = 0x5B, backslash: UInt16 = 0x5C, closeBracket: UInt16 = 0x5D
-    static let caret: UInt16 = 0x5E, underscore: UInt16 = 0x5F, backtick: UInt16 = 0x60
-    static let openBrace: UInt16 = 0x7B, pipe: UInt16 = 0x7C, closeBrace: UInt16 = 0x7D
-    static let tilde: UInt16 = 0x7E, byteOrderMark: UInt16 = 0xFEFF
-
-    static func isSpaceOrTab(_ unit: UInt16?) -> Bool {
-        unit == space || unit == tab
+/// Shared CommonMark HTML open/closing tag and attribute scanner over UTF-16 code units.
+enum MarkdownHTMLScanner {
+    static func tagEnd(
+        in units: [UInt16], afterLessThan start: Int, to end: Int,
+        allowsNewline: Bool, findQuote: (UInt16, Int) -> Int?
+    ) -> Int? {
+        guard start < end else { return nil }
+        let isClosing = units[start] == 0x2F
+        var cur = isClosing ? start + 1 : start
+        guard cur < end, units[cur].isASCIILetter else { return nil }
+        cur = units[cur ..< end].firstIndex { !($0.isASCIILetter || $0.isASCIIDigit || $0 == 0x2D) } ?? end
+        if isClosing {
+            cur = units.skipSpaces(from: cur, to: end, includeLF: allowsNewline)
+            return cur < end && units[cur] == 0x3E ? cur + 1 : nil
+        }
+        while true {
+            let spacesStart = cur
+            cur = units.skipSpaces(from: cur, to: end, includeLF: allowsNewline)
+            guard cur < end else { return nil }
+            if units[cur] == 0x3E { return cur + 1 }
+            if units[cur] == 0x2F { return cur + 1 < end && units[cur + 1] == 0x3E ? cur + 2 : nil }
+            guard cur > spacesStart,
+                  let attrEnd = attributeEnd(
+                      in: units,
+                      at: cur,
+                      to: end,
+                      allowsNewline: allowsNewline,
+                      findQuote: findQuote
+                  )
+            else { return nil }
+            cur = attrEnd
+        }
     }
 
-    static func isASCIILetter(_ unit: UInt16) -> Bool {
-        (0x41 ... 0x5A).contains(unit) || (0x61 ... 0x7A)
-            .contains(unit)
-    }
-
-    static func isASCIIDigit(_ unit: UInt16) -> Bool {
-        (0x30 ... 0x39).contains(unit)
-    }
-
-    static func isASCIIPunctuation(_ unit: UInt16) -> Bool {
-        (0x21 ... 0x2F).contains(unit) || (0x3A ... 0x40).contains(unit)
-            || (0x5B ... 0x60).contains(unit) || (0x7B ... 0x7E).contains(unit)
-    }
-
-    static func lowercased(_ unit: UInt16) -> UInt16 {
-        (0x41 ... 0x5A).contains(unit) ? unit + 0x20 : unit
+    private static func attributeEnd(
+        in units: [UInt16], at start: Int, to end: Int, allowsNewline: Bool, findQuote: (UInt16, Int) -> Int?
+    ) -> Int? {
+        let first = units[start]
+        guard first.isASCIILetter || first == 0x5F || first == 0x3A else { return nil }
+        let cur = units[(start + 1) ..< end].firstIndex {
+            !($0.isASCIILetter || $0.isASCIIDigit || $0 == 0x2D || $0 == 0x5F || $0 == 0x2E || $0 == 0x3A)
+        } ?? end
+        var valStart = units.skipSpaces(from: cur, to: end, includeLF: allowsNewline)
+        guard valStart < end, units[valStart] == 0x3D else { return cur }
+        valStart = units.skipSpaces(from: valStart + 1, to: end, includeLF: allowsNewline)
+        guard valStart < end else { return nil }
+        let quote = units[valStart]
+        if quote == 0x22 || quote == 0x27 { return findQuote(quote, valStart + 1).map { $0 + 1 } }
+        let valEnd = units[valStart ..< end].firstIndex {
+            $0
+                .isSpaceOrTab || $0 == 0x0A || $0 == 0x22 || $0 == 0x27 || $0 == 0x3D || $0 == 0x3C || $0 == 0x3E ||
+                $0 ==
+                0x60
+        } ?? end
+        return valEnd > valStart ? valEnd : nil
     }
 }

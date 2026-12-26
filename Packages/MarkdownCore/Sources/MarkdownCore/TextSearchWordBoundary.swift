@@ -2,104 +2,64 @@ import CoreFoundation
 import Foundation
 
 private struct TextSearchComposedRangeRing {
-    private var slots: [NSRange]
-    private var count = 0
-    private var oldest = 0
+    private var slots = Array(repeating: NSRange(NSNotFound, 0), count: 8), count = 0, oldest = 0
 
-    init(capacity: Int) {
-        slots = Array(repeating: NSRange(location: NSNotFound, length: 0), count: capacity)
-    }
-
-    func range(containing location: Int) -> NSRange? {
-        for index in 0 ..< count {
-            let candidate = slots[index]
-            if location >= candidate.location, location - candidate.location < candidate.length {
-                return candidate
-            }
-        }
-        return nil
+    func range(containing loc: Int) -> NSRange? {
+        (0 ..< count).lazy.map { slots[$0] }.first { loc >= $0.location && loc - $0.location < $0.length }
     }
 
     mutating func insert(_ range: NSRange) {
-        slots[oldest] = range
-        oldest = (oldest + 1) % slots.count
+        slots[oldest] = range; oldest = (oldest + 1) % slots.count
         if count < slots.count { count += 1 }
     }
 }
 
 struct TextSearchComposedSequenceCache {
-    private static let capacity = 8
-
-    let storage: NSString
-    let storageLength: Int
-    let isPureASCII: Bool
-    let instrumentation: TextSearchInstrumentation?
-    let utf16Units: [UInt16]?
-    private var recentRanges = TextSearchComposedRangeRing(capacity: capacity)
-    private var pinnedOversizedRanges = TextSearchComposedRangeRing(capacity: capacity)
-    private var mostRecentRange: NSRange?
-    private var wordSegmentation: TextSearchWordSegmentation?
+    let storage: NSString, storageLength: Int, isPureASCII: Bool
+    let instrumentation: TextSearchInstrumentation?, utf16Units: [UInt16]?
+    private var recentRanges = TextSearchComposedRangeRing(), pinnedOversized = TextSearchComposedRangeRing()
+    private var mostRecent: NSRange?, wordSegmentation: TextSearchWordSegmentation?
 
     init(
-        storage: NSString,
-        storageLength: Int? = nil,
-        isPureASCII: Bool = false,
-        instrumentation: TextSearchInstrumentation?,
-        utf16Units: [UInt16]? = nil
+        storage: NSString, storageLength: Int? = nil, isPureASCII: Bool = false,
+        instrumentation: TextSearchInstrumentation?, utf16Units: [UInt16]? = nil
     ) {
-        self.storage = storage
-        self.storageLength = storageLength ?? storage.length
-        self.isPureASCII = isPureASCII
-        self.instrumentation = instrumentation
-        self.utf16Units = utf16Units
+        self.storage = storage; self.storageLength = storageLength ?? storage.length
+        self.isPureASCII = isPureASCII; self.instrumentation = instrumentation; self.utf16Units = utf16Units
     }
 
     @inline(__always)
-    func unit(at location: Int) -> UInt16 {
-        if let utf16Units { return utf16Units[location] }
-        return storage.character(at: location)
+    func unit(at loc: Int) -> UInt16 {
+        utf16Units?[loc] ?? storage.character(at: loc)
     }
 
-    mutating func isWordSegmentationBoundary(_ location: Int) -> Bool {
-        if wordSegmentation == nil {
-            wordSegmentation = TextSearchWordSegmentation(storage: storage, instrumentation: instrumentation)
-        }
-        return wordSegmentation!.isBoundary(location)
+    mutating func isWordSegmentationBoundary(_ loc: Int) -> Bool {
+        if wordSegmentation == nil { wordSegmentation = TextSearchWordSegmentation(
+            storage: storage,
+            instrumentation: instrumentation
+        ) }
+        return wordSegmentation!.isBoundary(loc)
     }
 
-    mutating func range(containing location: Int) -> NSRange {
-        precondition(location >= 0 && location < storageLength)
+    mutating func range(containing loc: Int) -> NSRange {
+        precondition(loc >= 0 && loc < storageLength)
         if let units = utf16Units {
-            if let fast = Self.fastComposedRange(containing: location, in: units) { return fast }
+            if let fast = Self.fastComposedRange(containing: loc, in: units) { return fast }
         } else if isPureASCII {
-            // In pure-ASCII text, every UTF-16 unit is its own grapheme cluster except `\r\n`.
-            let unit = storage.character(at: location)
-            if unit == 13, location + 1 < storageLength, storage.character(at: location + 1) == 10 {
-                return NSRange(location: location, length: 2)
-            }
-            if unit == 10, location > 0, storage.character(at: location - 1) == 13 {
-                return NSRange(location: location - 1, length: 2)
-            }
-            return NSRange(location: location, length: 1)
+            let unit = storage.character(at: loc)
+            if unit == 13, loc + 1 < storageLength, storage.character(at: loc + 1) == 10 { return NSRange(loc, 2) }
+            if unit == 10, loc > 0, storage.character(at: loc - 1) == 13 { return NSRange(loc - 1, 2) }
+            return NSRange(loc, 1)
         }
-        if let mostRecent = mostRecentRange,
-           location >= mostRecent.location, location < mostRecent.location + mostRecent.length
-        {
-            return mostRecent
+        if let recent = mostRecent, loc >= recent.location, loc < NSMaxRange(recent) { return recent }
+        if let hit = pinnedOversized.range(containing: loc) ?? recentRanges.range(containing: loc) {
+            mostRecent = hit; return hit
         }
-        if let pinned = pinnedOversizedRanges.range(containing: location) {
-            mostRecentRange = pinned
-            return pinned
-        }
-        if let cached = recentRanges.range(containing: location) {
-            mostRecentRange = cached
-            return cached
-        }
-        let loaded = storage.rangeOfComposedCharacterSequence(at: location)
+        let loaded = storage.rangeOfComposedCharacterSequence(at: loc)
         instrumentation?.recordComposedSequenceLoad(length: loaded.length)
-        mostRecentRange = loaded
+        mostRecent = loaded
         if loaded.length > TextSearchEngine.maximumPreviewContextUTF16PerSide {
-            pinnedOversizedRanges.insert(loaded)
+            pinnedOversized.insert(loaded)
         } else {
             recentRanges.insert(loaded)
         }
@@ -107,101 +67,71 @@ struct TextSearchComposedSequenceCache {
     }
 
     func isWordCharacter(in range: NSRange) -> Bool {
-        if let utf16Units {
-            return TextSearchWordBoundary.isWordCharacter(in: range, units: utf16Units)
-        }
-        return TextSearchWordBoundary.isWordCharacter(in: range, storage: storage)
+        utf16Units.map { TextSearchWordBoundary.isWordCharacter(in: range, units: $0) }
+            ?? TextSearchWordBoundary.isWordCharacter(in: range, storage: storage)
     }
 
     func usesWordSegmentation(in range: NSRange) -> Bool {
-        if let utf16Units {
-            return TextSearchWordBoundary.usesWordSegmentation(in: range, units: utf16Units)
-        }
-        return TextSearchWordBoundary.usesWordSegmentation(in: range, storage: storage)
+        utf16Units.map { TextSearchWordBoundary.usesWordSegmentation(in: range, units: $0) }
+            ?? TextSearchWordBoundary.usesWordSegmentation(in: range, storage: storage)
     }
 
-    /// Zero-ObjC fast path for UAX #29 extended grapheme clusters composed solely of simple
-    /// non-joining BMP bases (`0x20...0x7E`, Latin `0xA1...0x24F` excl. `0xAD`, Greek/Cyrillic,
-    /// CJK `0x4E00...0x9FFF`) with optional U+0300..U+036F combining marks.
     @inline(__always)
-    private static func fastComposedRange(containing location: Int, in units: [UInt16]) -> NSRange? {
-        units.withUnsafeBufferPointer { buf in
-            let count = buf.count
-            var start = location
-            while start > 0, isSimpleCombiningMark(buf[start]) {
+    private static func fastComposedRange(containing loc: Int, in units: [UInt16]) -> NSRange? {
+        @inline(__always) func isComb(_ ch: UInt16) -> Bool {
+            ch >= 0x0300 && ch <= 0x036F
+        }
+        @inline(__always) func isBase(_ ch: UInt16) -> Bool {
+            (ch >= 0x20 && ch <= 0x7E) || (ch >= 0x00A1 && ch <= 0x024F && ch != 0x00AD)
+                || (ch >= 0x0370 && ch <= 0x04FF) || (ch >= 0x4E00 && ch <= 0x9FFF) || ch == 0x3001 || ch == 0x3002
+        }
+        @inline(__always) func isAfter(_ ch: UInt16) -> Bool {
+            isBase(ch) || ch == 0x0A || ch == 0x0D || ch == 0x09
+        }
+        return units.withUnsafeBufferPointer { buf in
+            var start = loc
+            while start > 0, isComb(buf[start]) {
                 start -= 1
             }
-            guard isSimpleBase(buf[start]) else { return nil }
-            if start > 0, !isSimpleBoundaryBefore(buf[start - 1]) { return nil }
+            guard isBase(buf[start]),
+                  start == 0 || isAfter(buf[start - 1]) || isComb(buf[start - 1]) else { return nil }
             var end = start + 1
-            while end < count, isSimpleCombiningMark(buf[end]) {
+            while end < buf.count, isComb(buf[end]) {
                 end += 1
             }
-            if end < count, !isSimpleBoundaryAfter(buf[end]) { return nil }
-            return NSRange(location: start, length: end - start)
+            return end == buf.count || isAfter(buf[end]) ? NSRange(start, end - start) : nil
         }
-    }
-
-    @inline(__always)
-    private static func isSimpleCombiningMark(_ unit: UInt16) -> Bool {
-        unit >= 0x0300 && unit <= 0x036F
-    }
-
-    @inline(__always)
-    private static func isSimpleBase(_ unit: UInt16) -> Bool {
-        (unit >= 0x20 && unit <= 0x7E)
-            || (unit >= 0x00A1 && unit <= 0x024F && unit != 0x00AD)
-            || (unit >= 0x0370 && unit <= 0x04FF)
-            || (unit >= 0x4E00 && unit <= 0x9FFF)
-            || unit == 0x3001 || unit == 0x3002
-    }
-
-    @inline(__always)
-    private static func isSimpleBoundaryBefore(_ unit: UInt16) -> Bool {
-        isSimpleBase(unit) || isSimpleCombiningMark(unit) || unit == 0x0A || unit == 0x0D || unit == 0x09
-    }
-
-    @inline(__always)
-    private static func isSimpleBoundaryAfter(_ unit: UInt16) -> Bool {
-        isSimpleBase(unit) || unit == 0x0A || unit == 0x0D || unit == 0x09
     }
 }
 
 enum TextSearchWordBoundary {
+    @inline(__always)
+    static func isASCIIWord(_ unit: UInt16) -> Bool {
+        (unit >= 48 && unit <= 57) || (unit >= 65 && unit <= 90) || (unit >= 97 && unit <= 122) || unit == 95
+    }
+
     static func isWholeWordMatch(
-        _ range: NSRange,
-        storageLength: Int,
-        composedSequences: inout TextSearchComposedSequenceCache
+        _ range: NSRange, storageLength: Int, composedSequences: inout TextSearchComposedSequenceCache
     ) -> Bool {
-        let matchEnd = range.location + range.length
-        guard range.location >= 0, range.length > 0, matchEnd <= storageLength,
-              isBoundary(range.location, length: storageLength, cache: &composedSequences),
-              isBoundary(matchEnd, length: storageLength, cache: &composedSequences)
-        else { return false }
-        return isWordEdge(at: range.location, outside: range.location - 1, inside: range.location,
-                          length: storageLength, cache: &composedSequences)
-            && isWordEdge(at: matchEnd, outside: matchEnd, inside: matchEnd - 1,
-                          length: storageLength, cache: &composedSequences)
-    }
-
-    private static func isWordEdge(
-        at edge: Int, outside: Int, inside: Int, length: Int,
-        cache: inout TextSearchComposedSequenceCache
-    ) -> Bool {
-        guard outside >= 0, outside < length else { return true }
-        let outsideRange = cache.range(containing: outside)
-        guard cache.isWordCharacter(in: outsideRange) else { return true }
-        let insideRange = cache.range(containing: inside)
-        guard cache.usesWordSegmentation(in: outsideRange) || cache.usesWordSegmentation(in: insideRange) else {
-            return false
+        let end = NSMaxRange(range)
+        func isBoundary(_ loc: Int) -> Bool {
+            loc == 0 || loc == storageLength || composedSequences
+                .range(containing: loc).location == loc
         }
-        return cache.isWordSegmentationBoundary(edge)
-    }
-
-    private static func isBoundary(
-        _ location: Int, length: Int, cache: inout TextSearchComposedSequenceCache
-    ) -> Bool {
-        location == 0 || location == length || cache.range(containing: location).location == location
+        func isWordEdge(at edge: Int, outside: Int, inside: Int) -> Bool {
+            guard outside >= 0, outside < storageLength else { return true }
+            let outRange = composedSequences.range(containing: outside)
+            guard composedSequences.isWordCharacter(in: outRange) else { return true }
+            let inRange = composedSequences.range(containing: inside)
+            guard composedSequences.usesWordSegmentation(in: outRange) || composedSequences
+                .usesWordSegmentation(in: inRange)
+            else { return false }
+            return composedSequences.isWordSegmentationBoundary(edge)
+        }
+        guard range.location >= 0, range.length > 0, end <= storageLength,
+              isBoundary(range.location), isBoundary(end) else { return false }
+        return isWordEdge(at: range.location, outside: range.location - 1, inside: range.location)
+            && isWordEdge(at: end, outside: end, inside: end - 1)
     }
 
     static func usesWordSegmentation(in range: NSRange, storage: NSString) -> Bool {
@@ -215,9 +145,8 @@ enum TextSearchWordBoundary {
     static func usesWordSegmentation(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0 ..< 0x0E00: false
-        case 0x0E00 ... 0x0EFF, 0x1000 ... 0x109F, 0x1780 ... 0x17FF,
-             0x3005 ... 0x3007, 0x3021 ... 0x3029, 0x3038 ... 0x303C,
-             0x3040 ... 0x30FF, 0x31F0 ... 0x31FF, 0xFF66 ... 0xFF9F: true
+        case 0x0E00 ... 0x0EFF, 0x1000 ... 0x109F, 0x1780 ... 0x17FF, 0x3005 ... 0x3007,
+             0x3021 ... 0x3029, 0x3038 ... 0x303C, 0x3040 ... 0x30FF, 0x31F0 ... 0x31FF, 0xFF66 ... 0xFF9F: true
         case 0x0F00 ..< 0x2E80: false
         default: scalar.properties.isIdeographic
         }
@@ -232,7 +161,8 @@ enum TextSearchWordBoundary {
     }
 
     static func isWordCharacter(in character: Character) -> Bool {
-        character.unicodeScalars.contains(where: isWordScalar)
+        character.unicodeScalars
+            .contains(where: isWordScalar)
     }
 
     static func isWordCharacter(in string: String) -> Bool {
@@ -240,41 +170,28 @@ enum TextSearchWordBoundary {
     }
 
     @inline(__always)
-    private static func anyScalar(
-        in range: NSRange,
-        read: (Int) -> UInt16,
-        where predicate: (Unicode.Scalar) -> Bool
-    ) -> Bool {
-        var location = range.location
-        let end = NSMaxRange(range)
-        while location < end {
-            let unit = read(location)
-            location += 1
-            if let scalar = Unicode.Scalar(unit) {
-                if predicate(scalar) { return true }
-                continue
-            }
-            guard UTF16.isLeadSurrogate(unit), location < end else { continue }
-            let trail = read(location)
+    private static func anyScalar(in range: NSRange, read: (Int) -> UInt16,
+                                  where predicate: (Unicode.Scalar) -> Bool) -> Bool
+    {
+        var loc = range.location, end = NSMaxRange(range)
+        while loc < end {
+            let unit = read(loc); loc += 1
+            if let scalar = Unicode.Scalar(unit) { if predicate(scalar) { return true }; continue }
+            guard UTF16.isLeadSurrogate(unit), loc < end else { continue }
+            let trail = read(loc)
             guard UTF16.isTrailSurrogate(trail) else { continue }
-            location += 1
-            let value = 0x10000 + (UInt32(unit - 0xD800) << 10) + UInt32(trail - 0xDC00)
-            if let scalar = Unicode.Scalar(value), predicate(scalar) { return true }
+            loc += 1
+            if let scalar = Unicode.Scalar(0x10000 + (UInt32(unit - 0xD800) << 10) + UInt32(trail - 0xDC00)),
+               predicate(scalar) { return true }
         }
         return false
     }
 
     private static func isWordScalar(_ scalar: Unicode.Scalar) -> Bool {
-        let value = scalar.value
-        if value == 0x5F { return true }
-        if value < 0x80 {
-            return (value >= 0x30 && value <= 0x39)
-                || (value >= 0x41 && value <= 0x5A)
-                || (value >= 0x61 && value <= 0x7A)
-        }
-        if value >= 0x00C0, value <= 0x00FF, value != 0x00D7, value != 0x00F7 { return true }
-        if value >= 0x0100, value <= 0x024F { return true }
-        if value >= 0x4E00, value <= 0x9FFF { return true }
+        let val = scalar.value
+        if val < 0x80 { return isASCIIWord(UInt16(val)) }
+        if (0x00C0 ... 0x024F).contains(val), val != 0x00D7, val != 0x00F7 { return true }
+        if (0x4E00 ... 0x9FFF).contains(val) { return true }
         return switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter,
              .otherLetter, .decimalNumber, .letterNumber, .otherNumber: true
@@ -284,64 +201,55 @@ enum TextSearchWordBoundary {
 }
 
 struct TextSearchWordSegmentation {
-    static let windowMargin = 64
-    static let windowSpan = 1024
+    static let windowMargin = 64, windowSpan = 1024
 
-    let storage: NSString
-    let instrumentation: TextSearchInstrumentation?
-    private var tokenizer: CFStringTokenizer?
-    private var trustedStart = 0
-    private var trustedEnd = -1
-    private var boundaries: [Int] = []
+    let storage: NSString, instrumentation: TextSearchInstrumentation?
+    private var tokenizer: CFStringTokenizer?, trustedStart = 0, trustedEnd = -1, boundaries: [Int] = []
 
     init(storage: NSString, instrumentation: TextSearchInstrumentation?) {
-        self.storage = storage
-        self.instrumentation = instrumentation
+        self.storage = storage; self.instrumentation = instrumentation
     }
 
-    mutating func isBoundary(_ location: Int) -> Bool {
-        guard location > 0, location < storage.length else { return true }
-        if location < trustedStart || location > trustedEnd { loadWindow(around: location) }
-        var low = 0
-        var high = boundaries.count
-        while low < high {
-            let mid = (low + high) / 2
-            if boundaries[mid] < location { low = mid + 1 } else { high = mid }
-        }
-        return low < boundaries.count && boundaries[low] == location
+    mutating func isBoundary(_ loc: Int) -> Bool {
+        guard loc > 0, loc < storage.length else { return true }
+        if loc < trustedStart || loc > trustedEnd { loadWindow(around: loc) }
+        let idx = boundaries.lowerBound { $0 >= loc }
+        return idx < boundaries.count && boundaries[idx] == loc
     }
 
-    private mutating func loadWindow(around location: Int) {
-        let length = storage.length
-        var start = max(0, location - 2 * Self.windowMargin)
+    private mutating func loadWindow(around loc: Int) {
+        let len = storage.length
+        var start = max(0, loc - 2 * Self.windowMargin)
         if start > 0 { start = storage.rangeOfComposedCharacterSequence(at: start).location }
-        var end = min(length, location + Self.windowSpan)
-        if end < length {
-            let composed = storage.rangeOfComposedCharacterSequence(at: end)
-            end = composed.location > location ? composed.location : NSMaxRange(composed)
+        var end = min(len, loc + Self.windowSpan)
+        if end < len {
+            let comp = storage.rangeOfComposedCharacterSequence(at: end)
+            end = comp.location > loc ? comp.location : NSMaxRange(comp)
         }
-        let window = CFRange(location: start, length: max(0, end - start))
-        let string = storage as CFString
+        let window = CFRange(location: start, length: max(0, end - start)), cf = storage as CFString
         if let tokenizer {
-            CFStringTokenizerSetString(tokenizer, string, window)
+            CFStringTokenizerSetString(tokenizer, cf, window)
         } else {
             tokenizer = CFStringTokenizerCreate(
-                kCFAllocatorDefault, string, window, kCFStringTokenizerUnitWordBoundary, nil
+                kCFAllocatorDefault,
+                cf,
+                window,
+                kCFStringTokenizerUnitWordBoundary,
+                nil
             )
         }
         instrumentation?.recordWordSegmentationWindow(length: window.length)
-
-        var loaded: [Int] = [start]
+        var loaded = [start]
         if let tokenizer {
             while !CFStringTokenizerAdvanceToNextToken(tokenizer).isEmpty {
-                let token = CFStringTokenizerGetCurrentTokenRange(tokenizer)
-                if loaded.last != token.location { loaded.append(token.location) }
-                loaded.append(token.location + token.length)
+                let tok = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+                if loaded.last != tok.location { loaded.append(tok.location) }
+                loaded.append(tok.location + tok.length)
             }
         }
         if loaded.last != end { loaded.append(end) }
         boundaries = loaded
-        trustedStart = min(start == 0 ? 0 : start + Self.windowMargin, location)
-        trustedEnd = max(end == length ? length : end - Self.windowMargin, location)
+        trustedStart = min(start == 0 ? 0 : start + Self.windowMargin, loc)
+        trustedEnd = max(end == len ? len : end - Self.windowMargin, loc)
     }
 }
