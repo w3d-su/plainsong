@@ -1,219 +1,157 @@
 import Foundation
+import os
 
 public enum SecurityScopedAccess {
     public static func withAccess<T>(to url: URL, _ body: () throws -> T) rethrows -> T {
-        let didStartAccessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if didStartAccessing {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
+        let started = url.startAccessingSecurityScopedResource()
+        defer { if started { url.stopAccessingSecurityScopedResource() } }
         return try body()
     }
 
     public static func startAccessing(_ url: URL) -> SecurityScopedResourceAccess {
-        SecurityScopedResourceAccess(url: url)
+        .init(url: url)
+    }
+
+    static func makeBookmark(for url: URL) throws -> Data {
+        try withAccess(to: url) {
+            try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
+    }
+
+    static func resolveBookmark(_ data: Data) throws -> (url: URL, isStale: Bool) {
+        var isStale = false
+        let url = try URL(
+            resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale
+        )
+        return (url, isStale)
     }
 }
 
-public final class SecurityScopedResourceAccess: @unchecked Sendable {
+public final class SecurityScopedResourceAccess: Sendable {
     public let url: URL
-
-    private let didStartAccessing: Bool
-    private let lock = NSLock()
-    private var isStopped = false
+    private let active: OSAllocatedUnfairLock<Bool>
 
     fileprivate init(url: URL) {
         self.url = url
-        didStartAccessing = url.startAccessingSecurityScopedResource()
+        active = OSAllocatedUnfairLock(initialState: url.startAccessingSecurityScopedResource())
     }
 
-    deinit {
-        stop()
-    }
+    deinit { stop() }
 
     public func stop() {
-        let shouldStop: Bool = lock.withLock {
-            guard didStartAccessing, !isStopped else { return false }
-            isStopped = true
+        let shouldStop = active.withLock { isActive -> Bool in
+            guard isActive else { return false }
+            isActive = false
             return true
         }
-        if shouldStop {
-            url.stopAccessingSecurityScopedResource()
-        }
+        if shouldStop { url.stopAccessingSecurityScopedResource() }
     }
 }
 
 public final class LastOpenedFileStore {
     public static let defaultKey = "Plainsong.LastOpenedFileBookmark"
-
-    private let userDefaults: UserDefaults
+    private let defaults: UserDefaults
     private let key: String
 
-    public init(userDefaults: UserDefaults = .standard, key: String = LastOpenedFileStore.defaultKey) {
-        self.userDefaults = userDefaults
-        self.key = key
+    public init(userDefaults: UserDefaults = .standard, key: String = defaultKey) {
+        (defaults, self.key) = (userDefaults, key)
     }
 
     public func save(_ url: URL) throws {
-        let bookmarkData = try SecurityScopedAccess.withAccess(to: url) {
-            try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
-        }
-        userDefaults.set(bookmarkData, forKey: key)
+        try defaults.set(SecurityScopedAccess.makeBookmark(for: url), forKey: key)
     }
 
     public func restore() throws -> URL? {
-        guard let bookmarkData = userDefaults.data(forKey: key) else { return nil }
-        var isStale = false
-        let url = try URL(
-            resolvingBookmarkData: bookmarkData,
-            options: [.withSecurityScope],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        )
-        if isStale {
-            try? save(url)
-        }
+        guard let data = defaults.data(forKey: key) else { return nil }
+        let (url, isStale) = try SecurityScopedAccess.resolveBookmark(data)
+        if isStale { try? save(url) }
         return url
     }
 
     public func clear() {
-        userDefaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: key)
     }
 }
 
 public final class RecentItemStore {
     public static let defaultKey = "Plainsong.RecentItemBookmarks"
 
-    struct Resolution {
-        let url: URL
-        let isStale: Bool
-    }
+    struct Resolution { let url: URL; let isStale: Bool }
 
     struct StoredRecentItem: Codable, Equatable {
         let bookmarkData: Data
         let canonicalPath: String?
-
         init(bookmarkData: Data, canonicalPath: String? = nil) {
-            self.bookmarkData = bookmarkData
-            self.canonicalPath = canonicalPath
+            (self.bookmarkData, self.canonicalPath) = (bookmarkData, canonicalPath)
         }
     }
 
-    private let userDefaults: UserDefaults
+    private let defaults: UserDefaults
     private let key: String
     private let maximumItems: Int
     private let resolveBookmark: (Data) throws -> Resolution
     private let makeBookmark: (URL) throws -> Data
-    private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
 
-    public convenience init(
-        userDefaults: UserDefaults = .standard,
-        key: String = RecentItemStore.defaultKey,
-        maximumItems: Int = 10
-    ) {
+    public convenience init(userDefaults: UserDefaults = .standard, key: String = defaultKey, maximumItems: Int = 10) {
         self.init(
-            userDefaults: userDefaults,
-            key: key,
-            maximumItems: maximumItems,
-            resolveBookmark: RecentItemStore.resolveSecurityScopedBookmark,
-            makeBookmark: RecentItemStore.makeSecurityScopedBookmark
+            userDefaults: userDefaults, key: key, maximumItems: maximumItems,
+            resolveBookmark: { let res = try SecurityScopedAccess.resolveBookmark($0); return .init(
+                url: res.url,
+                isStale: res.isStale
+            ) },
+            makeBookmark: SecurityScopedAccess.makeBookmark
         )
     }
 
     init(
-        userDefaults: UserDefaults,
-        key: String,
-        maximumItems: Int,
-        resolveBookmark: @escaping (Data) throws -> Resolution,
-        makeBookmark: @escaping (URL) throws -> Data
+        userDefaults: UserDefaults, key: String, maximumItems: Int,
+        resolveBookmark: @escaping (Data) throws -> Resolution, makeBookmark: @escaping (URL) throws -> Data
     ) {
-        self.userDefaults = userDefaults
-        self.key = key
-        self.maximumItems = maximumItems
-        self.resolveBookmark = resolveBookmark
-        self.makeBookmark = makeBookmark
+        (defaults, self.key, self.maximumItems) = (userDefaults, key, maximumItems)
+        (self.resolveBookmark, self.makeBookmark) = (resolveBookmark, makeBookmark)
     }
 
     public func save(_ url: URL) throws {
-        let bookmarkData = try makeBookmark(url)
-        let targetPath = Self.canonicalPath(for: url)
-        var storedItems = loadStoredItems()
-        storedItems.removeAll { storedItem in
-            if let cachedPath = storedItem.canonicalPath {
-                return cachedPath == targetPath
-            }
-            guard let resolved = try? resolveBookmark(storedItem.bookmarkData).url else { return false }
-            return Self.canonicalPath(for: resolved) == targetPath
+        let data = try makeBookmark(url), target = Self.canonicalPath(url)
+        var items = loadItems()
+        items.removeAll { item in
+            if let cached = item.canonicalPath { return cached == target }
+            return (try? resolveBookmark(item.bookmarkData).url).map(Self.canonicalPath) == target
         }
-        storedItems.insert(StoredRecentItem(bookmarkData: bookmarkData, canonicalPath: targetPath), at: 0)
-        if storedItems.count > maximumItems {
-            storedItems.removeLast(storedItems.count - maximumItems)
-        }
-        try persist(storedItems)
+        items.insert(.init(bookmarkData: data, canonicalPath: target), at: 0)
+        if items.count > maximumItems { items.removeLast(items.count - maximumItems) }
+        try defaults.set(JSONEncoder().encode(items), forKey: key)
     }
 
     public func restore() throws -> [URL] {
-        var storedItems = loadStoredItems()
-        var urls: [URL] = []
-        var updated = false
-        for index in storedItems.indices {
-            guard let resolution = try? resolveBookmark(storedItems[index].bookmarkData) else { continue }
-            urls.append(resolution.url)
-            let path = Self.canonicalPath(for: resolution.url)
-            if resolution.isStale, let fresh = try? makeBookmark(resolution.url) {
-                storedItems[index] = StoredRecentItem(bookmarkData: fresh, canonicalPath: path)
+        var items = loadItems(), urls: [URL] = [], updated = false
+        for idx in items.indices {
+            guard let res = try? resolveBookmark(items[idx].bookmarkData) else { continue }
+            urls.append(res.url)
+            let path = Self.canonicalPath(res.url)
+            if res.isStale, let fresh = try? makeBookmark(res.url) {
+                items[idx] = .init(bookmarkData: fresh, canonicalPath: path)
                 updated = true
-            } else if storedItems[index].canonicalPath == nil {
-                storedItems[index] = StoredRecentItem(
-                    bookmarkData: storedItems[index].bookmarkData,
-                    canonicalPath: path
-                )
+            } else if items[idx].canonicalPath == nil {
+                items[idx] = .init(bookmarkData: items[idx].bookmarkData, canonicalPath: path)
                 updated = true
             }
         }
-        if updated {
-            try? persist(storedItems)
-        }
+        if updated { try? defaults.set(JSONEncoder().encode(items), forKey: key) }
         return urls
     }
 
     public func clear() {
-        userDefaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: key)
     }
 
-    private func loadStoredItems() -> [StoredRecentItem] {
-        guard let data = userDefaults.data(forKey: key),
-              let items = try? decoder.decode([StoredRecentItem].self, from: data)
-        else { return [] }
-        return items
+    private func loadItems() -> [StoredRecentItem] {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([StoredRecentItem].self, from: $0) } ?? []
     }
 
-    private func persist(_ items: [StoredRecentItem]) throws {
-        try userDefaults.set(encoder.encode(items), forKey: key)
-    }
-
-    private static func canonicalPath(for url: URL) -> String {
+    private static func canonicalPath(_ url: URL) -> String {
         WorkspaceRootContainment.normalizedDirectoryPath(
             url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
         )
-    }
-
-    private static func makeSecurityScopedBookmark(for url: URL) throws -> Data {
-        try SecurityScopedAccess.withAccess(to: url) {
-            try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
-        }
-    }
-
-    private static func resolveSecurityScopedBookmark(_ bookmarkData: Data) throws -> Resolution {
-        var isStale = false
-        let url = try URL(
-            resolvingBookmarkData: bookmarkData,
-            options: [.withSecurityScope],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        )
-        return Resolution(url: url, isStale: isStale)
     }
 }
