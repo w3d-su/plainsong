@@ -6,6 +6,8 @@ import { MERMAID_SECURE_KEYS } from "../src/mermaid-renderer";
 import { sanitizedMermaidNodes } from "../src/mermaid-sanitize";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 
+// The export script embeds the exact CSS also written to bundle.css.
+// Vitest returns an empty string for a raw CSS import in this suite.
 const bundledCSS = previewBundle;
 
 describe("KaTeX 0.19.2 preview compatibility", () => {
