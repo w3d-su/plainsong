@@ -77,7 +77,7 @@ final class SmartPasteTests: XCTestCase {
 
     func testImageDestinationEscapesEachDelimiterIndependently() {
         XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a<b>c\\"), "![](<a\\<b\\>c\\\\>)")
-        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\r\nb.png"), "![](<a%0D%0Ab.png>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\r\nb.png"), "![](a%0D%0Ab.png)")
         XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\\b).png"), "![](<a\\\\b).png>)")
     }
 
