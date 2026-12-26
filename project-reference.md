@@ -549,6 +549,16 @@ replacement local to EditorKit.
   monospace cells per grapheme: two for East Asian Wide and Fullwidth characters (UAX #11)
   and emoji, none for combining marks and invisible format characters, and one for
   everything else, East Asian Ambiguous punctuation such as `’`, `—` and `…` included.
+- **Cut and Delete with several selections:** ⌘X and Edit ▸ Delete remove every selected
+  range as one edit, one App publication and one Undo step. The caret ends up at the first
+  range, as after the Delete key. App takes all of the ranges or none: a refused edit, a view
+  that first has to install App's newer source, and an IME composition all leave the text
+  undeleted, although Cut has already copied the selection. With only carets, neither command
+  does anything. A trailing caret still allows Copy, Cut and Delete when another range
+  has text. Undo selects the last nonempty range in selection order. A rejected publication
+  restores grouped selections and their direction. Read-only editors and active compositions
+  disable Cut and Delete. Copy requires a selectable editor and skips empty carets.
+  A single editable selection keeps STTextView's own deletion.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
 - **Line-break conversions:** Format ▸ Line Breaks › Convert Soft Breaks to Hard Breaks…,
   Convert Hard Breaks to Soft Breaks… and Convert Soft Breaks to Paragraphs… (no

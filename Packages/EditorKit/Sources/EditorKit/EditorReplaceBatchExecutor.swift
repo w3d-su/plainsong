@@ -54,11 +54,10 @@ extension MarkdownTextViewCoordinator {
             controller.armReplacementPublication()
             suspendedPresentation = suspendBatchReplacePresentation(in: textView)
             insertAuthorizedBatch(
-                slice,
+                .plain(slice),
                 enclosing: enclosing,
                 postSelection: prepared.postSelection,
-                preWriteSource: source,
-                preWriteRevision: revision,
+                preWrite: EditorDocumentSourceSnapshot(source: source, revision: revision),
                 in: textView
             )
         }
@@ -128,27 +127,34 @@ extension MarkdownTextViewCoordinator {
         return .success(source)
     }
 
+    enum BatchSlice {
+        case plain(String)
+        case attributed(NSAttributedString)
+    }
+
     /// The one native insert of a prepared enclosing slice, inside the writer-authorized
-    /// closure. Format ▸ Line Breaks writes its combined edit through it as well.
+    /// closure. Format ▸ Line Breaks writes its combined edit through it as well, and Cut
+    /// and Edit ▸ Delete remove several selected ranges with it. The plain slice gets
+    /// typing attributes when inserted. The attributed slice keeps its own.
     func insertAuthorizedBatch(
-        _ slice: String,
+        _ slice: BatchSlice,
+        priorSelection: NSRange? = nil,
         enclosing: NSRange,
         postSelection: NSRange,
-        preWriteSource: String,
-        preWriteRevision: Int,
+        preWrite: EditorDocumentSourceSnapshot,
         in textView: STTextView
     ) {
         textView.breakUndoCoalescing()
         let manager = textView.undoManager
         var openedUndoGroup = false
         var observedAppliedChange = false
-        let priorSelection = textView.selectedRange()
+        let priorSelection = priorSelection ?? textView.selectedRange()
         editingBehaviorGuard.isApplying = true
         let rejectedUndo = EditorReplaceRejectedWriteUndo(
             textView: textView,
             coordinator: self,
-            preWriteSource: preWriteSource,
-            preWriteRevision: preWriteRevision,
+            preWriteSource: preWrite.source,
+            preWriteRevision: preWrite.revision,
             onAppliedChange: {
                 // An empty outer group itself swallows Undo on a rejected write.
                 // Open only after publication is accepted, before native undo
@@ -160,7 +166,10 @@ extension MarkdownTextViewCoordinator {
             }
         )
         rejectedUndo.guarding {
-            textView.insertText(slice, replacementRange: enclosing)
+            switch slice {
+            case let .plain(text): textView.insertText(text, replacementRange: enclosing)
+            case let .attributed(text): textView.insertText(text, replacementRange: enclosing)
+            }
         }
         editingBehaviorGuard.isApplying = false
         if !observedAppliedChange || rejectedUndo.didSuppressUndoRegistration {
