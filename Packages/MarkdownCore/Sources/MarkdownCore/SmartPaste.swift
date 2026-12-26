@@ -30,7 +30,7 @@ public enum SmartPaste {
 
     public static func linkReplacement(selection: String, url: String) -> String? {
         guard !selection.isEmpty, isSingleURL(url) else { return nil }
-        return "[\(selection)](\(url))"
+        return "[\(selection)](\(markdownDestination(url)))"
     }
 
     public static func imageInsertion(relativePath: String) -> String {

@@ -51,6 +51,13 @@ final class SmartPasteTests: XCTestCase {
         XCTAssertNil(SmartPaste.linkReplacement(selection: "Selected text", url: "plain text"))
     }
 
+    func testLinkReplacementQuotesDestinationsWithMarkdownDelimiters() {
+        let url = "https://example.com/search?q=(swift)#results"
+        let replacement = SmartPaste.linkReplacement(selection: "Selected text", url: url)
+        XCTAssertEqual(replacement, "[Selected text](<https://example.com/search?q=(swift)#results>)")
+        XCTAssertEqual(replacement.flatMap(MarkdownLinkSelection.label(in:)), "Selected text")
+    }
+
     func testImageInsertionTextUsesPlainRelativePath() {
         XCTAssertEqual(
             SmartPaste.imageInsertion(relativePath: "assets/hero.png"),
