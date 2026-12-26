@@ -245,6 +245,11 @@ extension AppState {
         // A selection can move away and back before preparation installs its observer.
         let observation = EditorReplaceCommandDispatcher.observeBatchSelectionChanges { [weak self] in
             guard let self, editorFindHost.replaceStatusSerial == serial else { return }
+            // STTextView can emit a duplicate selection notification while the bar action
+            // hands focus back through AppKit. It is harmless when the complete editor stamp
+            // is unchanged. Only a real stamp change invalidates this captured command.
+            guard EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() != .success(start.plan.editorStamp)
+            else { return }
             advanceEditorReplaceAuthorityGeneration()
         }
         guard let observation else { return false }
