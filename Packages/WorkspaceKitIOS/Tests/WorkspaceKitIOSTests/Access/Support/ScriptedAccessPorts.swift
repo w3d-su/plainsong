@@ -120,10 +120,10 @@ final class ScriptedWorkspaceFiles: IOSWorkspaceFilePort, @unchecked Sendable {
             }
         case let .unreadable(item):
             throw IOSFilePersistedButUnreadable(
-                url: item.url,
-                relativePath: item.relativePath,
-                byteCount: data.count,
-                providerIdentity: item.providerIdentity,
+                leaf: IOSPersistedLeaf(
+                    url: item.url, relativePath: item.relativePath,
+                    byteCount: data.count, providerIdentity: item.providerIdentity, root: root
+                ),
                 reason: .coordinationFailed
             )
         }
@@ -179,8 +179,7 @@ final class ScriptedWorkspaceFiles: IOSWorkspaceFilePort, @unchecked Sendable {
             isSymlink: false,
             fileSize: data.count,
             availability: .available(canWrite: true),
-            providerIdentity: identity,
-            bytes: nil
+            providerIdentity: identity
         )
         files[relativePath] = item
         fileBytes[relativePath] = data
@@ -237,10 +236,11 @@ final class ScriptedWorkspaceFiles: IOSWorkspaceFilePort, @unchecked Sendable {
         lock.unlock()
         let item = parked.1
         parked.0.resume(throwing: IOSFilePersistedButUnreadable(
-            url: item.url,
-            relativePath: item.relativePath,
-            byteCount: item.fileSize ?? 0,
-            providerIdentity: item.providerIdentity,
+            leaf: IOSPersistedLeaf(
+                url: item.url, relativePath: item.relativePath,
+                byteCount: item.fileSize ?? 0, providerIdentity: item.providerIdentity,
+                root: item.url.deletingLastPathComponent()
+            ),
             reason: .coordinationFailed
         ))
     }
@@ -305,8 +305,7 @@ final class ScriptedWorkspaceFiles: IOSWorkspaceFilePort, @unchecked Sendable {
             isSymlink: false,
             fileSize: directory ? nil : 0,
             availability: .available(canWrite: true),
-            providerIdentity: nil,
-            bytes: nil
+            providerIdentity: nil
         )
     }
 

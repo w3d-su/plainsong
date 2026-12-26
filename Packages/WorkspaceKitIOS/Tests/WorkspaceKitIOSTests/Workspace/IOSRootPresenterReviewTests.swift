@@ -172,11 +172,13 @@ final class IOSRootPresenterReviewTests: XCTestCase {
         presenter.presentedSubitemDidChange(at: resolvedFolder)
         presenter.presentedSubitemDidChange(at: real.appendingPathComponent("Folder2/", isDirectory: true))
 
+        // IOS17 fix: moving an item outside the workspace root emits `.deleted(from)` rather than
+        // fabricating a bogus `<root>/<leaf>` destination; moving an external item in emits `.changed(to)`.
         XCTAssertEqual(log.entries, [
             "changed notes",
             "changed notes/drafts",
             "moved notes/old notes/new",
-            "moved notes/drafts drafts",
+            "deleted notes/drafts",
             "deleted notes",
         ])
     }
