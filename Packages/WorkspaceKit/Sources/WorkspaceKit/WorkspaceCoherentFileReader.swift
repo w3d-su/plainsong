@@ -2,13 +2,20 @@ import CryptoKit
 import Darwin
 import Foundation
 
+private typealias Anchored = WorkspaceAnchoredFileSystem
+private typealias AnchoredError = WorkspaceAnchoredFileSystemError
+private typealias Location = WorkspaceFileSystemLocation
+
 /// Stable physical identity obtained without following the final path component.
 public struct WorkspaceFileSystemIdentity: Sendable, Hashable {
     public let device: UInt64
     public let inode: UInt64
-
     public init(device: UInt64, inode: UInt64) {
         self.device = device; self.inode = inode
+    }
+
+    init(exportStatus status: stat) {
+        self = DarwinFS.identity(from: status)
     }
 }
 
@@ -50,11 +57,11 @@ public enum WorkspaceCoherentFileReadOutcome: Sendable, Equatable {
 
 public protocol WorkspaceCoherentFileReading: Sendable {
     func readCoherentFile(at url: URL) async -> WorkspaceCoherentFileReadOutcome
-    func readCoherentFile(at location: WorkspaceFileSystemLocation) async -> WorkspaceCoherentFileReadOutcome
+    func readCoherentFile(at location: Location) async -> WorkspaceCoherentFileReadOutcome
 }
 
 public extension WorkspaceCoherentFileReading {
-    func readCoherentFile(at location: WorkspaceFileSystemLocation) async -> WorkspaceCoherentFileReadOutcome {
+    func readCoherentFile(at location: Location) async -> WorkspaceCoherentFileReadOutcome {
         await readCoherentFile(at: location.fileURL)
     }
 }
@@ -80,42 +87,35 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
     }
 
     public func readCoherentFile(at url: URL) async -> WorkspaceCoherentFileReadOutcome {
-        guard let location = try? WorkspaceFileSystemLocation(fileURL: url) else { return .unreadable }
-        return await readCoherentFile(at: location)
+        guard let loc = try? Location(fileURL: url) else { return .unreadable }
+        return await readCoherentFile(at: loc)
     }
 
     public func readCoherentFile(at location: WorkspaceFileSystemLocation) async -> WorkspaceCoherentFileReadOutcome {
-        let outcome: (WorkspaceAnchoredFileSystem.ReadResult?, WorkspaceCoherentFileReadOutcome?) =
-            WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-                eventHandler?(.accessBegan)
-                defer { eventHandler?(.accessEnded) }
+        let outcome: (Anchored.ReadResult?, WorkspaceCoherentFileReadOutcome?) =
+            Anchored.withSecurityScopedAccess(to: location) {
+                eventHandler?(.accessBegan); defer { eventHandler?(.accessEnded) }
                 for attempt in 0 ..< retryLimit {
                     if Task.isCancelled { eventHandler?(.cancelled); return (nil, .cancelled) }
                     eventHandler?(.preflight(attempt))
                     if Task.isCancelled { eventHandler?(.cancelled); return (nil, .cancelled) }
                     do {
-                        let hooks = anchoredHooks(for: attempt)
-                        return try (
-                            WorkspaceAnchoredFileSystem.read(location, maximumByteCount: nil, hooks: hooks),
-                            nil
-                        )
-                    } catch let error as WorkspaceAnchoredFileSystemError {
-                        let mapped = mapReadError(error)
+                        return try (Anchored.read(location, maximumByteCount: nil, hooks: anchoredHooks(attempt)), nil)
+                    } catch let err as AnchoredError {
+                        let mapped = mapReadError(err)
                         if mapped == .unstable, attempt + 1 < retryLimit {
                             if Task.isCancelled { eventHandler?(.cancelled); return (nil, .cancelled) }
-                            eventHandler?(.retry(attempt))
-                            continue
+                            eventHandler?(.retry(attempt)); continue
                         }
                         return (nil, mapped)
                     } catch { return (nil, .unreadable) }
                 }
                 return (nil, .unstable)
             }
-        if let read = outcome.0 { return prepareSnapshot(from: read) }
-        return outcome.1 ?? .unreadable
+        return outcome.0.map(prepareSnapshot) ?? outcome.1 ?? .unreadable
     }
 
-    private func anchoredHooks(for attempt: Int) -> WorkspaceAnchoredFileSystem.Hooks {
+    private func anchoredHooks(_ attempt: Int) -> Anchored.Hooks {
         guard let handler = eventHandler else { return .production }
         return .init(eventHandler: { event in
             switch event {
@@ -131,7 +131,7 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         })
     }
 
-    private func mapReadError(_ error: WorkspaceAnchoredFileSystemError) -> WorkspaceCoherentFileReadOutcome {
+    private func mapReadError(_ error: AnchoredError) -> WorkspaceCoherentFileReadOutcome {
         switch error {
         case .missing: return .missing
         case .symbolicLink: return .symbolicLink
@@ -143,13 +143,10 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         }
     }
 
-    private func prepareSnapshot(from result: WorkspaceAnchoredFileSystem
-        .ReadResult) -> WorkspaceCoherentFileReadOutcome
-    {
+    private func prepareSnapshot(_ result: Anchored.ReadResult) -> WorkspaceCoherentFileReadOutcome {
         if Task.isCancelled { eventHandler?(.cancelled); return .cancelled }
         guard let text = String(data: result.data, encoding: .utf8) else { return .invalidUTF8 }
         if Task.isCancelled { eventHandler?(.cancelled); return .cancelled }
-
         let digest: String
         if let handler = eventHandler {
             var hasher = SHA256()
@@ -171,18 +168,12 @@ public struct WorkspaceCoherentFileReader: WorkspaceCoherentFileReading, Sendabl
         return .loaded(.init(text: text, exactBytes: result.data, sha256Digest: digest, metadata: result.metadata))
     }
 
-    static func metadata(from fileStatus: stat) -> WorkspaceCoherentFileMetadata {
-        DarwinFS.metadata(from: fileStatus)
+    static func metadata(from st: stat) -> WorkspaceCoherentFileMetadata {
+        DarwinFS.metadata(from: st)
     }
 
-    static func isRegularFile(_ fileStatus: stat) -> Bool {
-        DarwinFS.isRegularFile(fileStatus)
-    }
-}
-
-extension WorkspaceFileSystemIdentity {
-    init(exportStatus status: stat) {
-        self = DarwinFS.identity(from: status)
+    static func isRegularFile(_ st: stat) -> Bool {
+        DarwinFS.isRegularFile(st)
     }
 }
 
@@ -202,21 +193,21 @@ public struct WorkspaceNoFollowFileTargetInspection: Sendable, Equatable {
     public let parentIsCaseSensitive: Bool
 
     public init(
-        state: WorkspaceNoFollowFileTargetState, canonicalLocation: WorkspaceFileSystemLocation,
+        state: WorkspaceNoFollowFileTargetState,
+        canonicalLocation: WorkspaceFileSystemLocation,
         parentIsCaseSensitive: Bool
     ) {
-        self.state = state; self.canonicalLocation = canonicalLocation; self
-            .parentIsCaseSensitive = parentIsCaseSensitive
+        self.state = state
+        self.canonicalLocation = canonicalLocation
+        self.parentIsCaseSensitive = parentIsCaseSensitive
     }
 }
 
 public enum WorkspaceNoFollowFileInspector {
-    public static func inspectFileTarget(at location: WorkspaceFileSystemLocation) throws
-        -> WorkspaceNoFollowFileTargetInspection
-    {
-        try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-            try WorkspaceAnchoredFileSystem.inspectFileTarget(location)
-        }
+    public static func inspectFileTarget(
+        at location: WorkspaceFileSystemLocation
+    ) throws -> WorkspaceNoFollowFileTargetInspection {
+        try Anchored.withSecurityScopedAccess(to: location) { try Anchored.inspectFileTarget(location) }
     }
 
     public static func status(at url: URL) -> WorkspaceNoFollowFileStatus {
@@ -225,10 +216,9 @@ public enum WorkspaceNoFollowFileInspector {
 
     public static func status(at location: WorkspaceFileSystemLocation) -> WorkspaceNoFollowFileStatus {
         do {
-            return try .regular(WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-                try WorkspaceAnchoredFileSystem.validate(location)
-            }.identity)
-        } catch let error as WorkspaceAnchoredFileSystemError {
+            return try .regular(Anchored.withSecurityScopedAccess(to: location) { try Anchored.validate(location) }
+                .identity)
+        } catch let error as AnchoredError {
             return switch error {
             case .missing: .missing
             case .symbolicLink: .symbolicLink

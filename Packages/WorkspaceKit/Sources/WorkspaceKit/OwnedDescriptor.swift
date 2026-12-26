@@ -3,6 +3,8 @@ import Darwin
 import Foundation
 import WorkspaceCore
 
+private typealias AnchoredError = WorkspaceAnchoredFileSystemError
+
 /// Noncopyable RAII wrapper around a POSIX file descriptor with `FD_CLOEXEC`-safe duplication.
 struct OwnedFD: ~Copyable, Sendable {
     let rawValue: Int32
@@ -18,9 +20,8 @@ struct OwnedFD: ~Copyable, Sendable {
     }
 
     func duplicate() throws -> OwnedFD {
-        guard let fd = OwnedFD(taking: Darwin.fcntl(rawValue, F_DUPFD_CLOEXEC, 0)) else {
-            throw WorkspaceAnchoredFileSystemError.unreadable
-        }
+        guard let fd = OwnedFD(taking: Darwin.fcntl(rawValue, F_DUPFD_CLOEXEC, 0))
+        else { throw AnchoredError.unreadable }
         return fd
     }
 
@@ -53,11 +54,9 @@ enum SHA256Hex {
 
     static func hexString(from digest: SHA256.Digest) -> String {
         var bytes = [UInt8](repeating: 0, count: 64)
-        var offset = 0
-        for byte in digest {
-            bytes[offset] = table[Int(byte >> 4)]
-            bytes[offset + 1] = table[Int(byte & 0x0F)]
-            offset += 2
+        for (index, byte) in digest.enumerated() {
+            bytes[index * 2] = table[Int(byte >> 4)]
+            bytes[index * 2 + 1] = table[Int(byte & 0x0F)]
         }
         return String(bytes: bytes, encoding: .utf8) ?? ""
     }
@@ -67,9 +66,7 @@ enum SHA256Hex {
     }
 
     static func digest(of buffer: UnsafeRawBufferPointer) -> String {
-        var hasher = SHA256()
-        hasher.update(bufferPointer: buffer)
-        return hexString(from: hasher.finalize())
+        var hasher = SHA256(); hasher.update(bufferPointer: buffer); return hexString(from: hasher.finalize())
     }
 
     static func digest(of text: String) -> (digest: String, utf8ByteCount: Int) {
@@ -91,30 +88,32 @@ enum DarwinFS {
         UInt64(UInt32(bitPattern: device))
     }
 
-    static func identity(from status: stat) -> WorkspaceFileSystemIdentity {
-        WorkspaceFileSystemIdentity(device: deviceID(status.st_dev), inode: UInt64(status.st_ino))
+    static func isRegularFile(_ st: stat) -> Bool {
+        (st.st_mode & S_IFMT) == S_IFREG
     }
 
-    static func metadata(from status: stat) -> WorkspaceCoherentFileMetadata {
-        WorkspaceCoherentFileMetadata(
-            identity: identity(from: status), byteCount: Int64(status.st_size),
-            modificationSeconds: Int64(status.st_mtimespec.tv_sec),
-            modificationNanoseconds: Int64(status.st_mtimespec.tv_nsec),
-            changeSeconds: Int64(status.st_ctimespec.tv_sec), changeNanoseconds: Int64(status.st_ctimespec.tv_nsec)
+    static func isDirectory(_ st: stat) -> Bool {
+        (st.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    static func posixError(_ code: Int32 = errno) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
+    static func identity(from st: stat) -> WorkspaceFileSystemIdentity {
+        .init(device: deviceID(st.st_dev), inode: UInt64(st.st_ino))
+    }
+
+    static func metadata(from st: stat) -> WorkspaceCoherentFileMetadata {
+        .init(
+            identity: identity(from: st), byteCount: Int64(st.st_size),
+            modificationSeconds: Int64(st.st_mtimespec.tv_sec), modificationNanoseconds: Int64(st.st_mtimespec.tv_nsec),
+            changeSeconds: Int64(st.st_ctimespec.tv_sec), changeNanoseconds: Int64(st.st_ctimespec.tv_nsec)
         )
     }
 
-    static func isRegularFile(_ status: stat) -> Bool {
-        (status.st_mode & S_IFMT) == S_IFREG
-    }
-
-    static func isDirectory(_ status: stat) -> Bool {
-        (status.st_mode & S_IFMT) == S_IFDIR
-    }
-
-    static func fstat(_ descriptor: Int32) -> stat? {
-        var st = stat()
-        return Darwin.fstat(descriptor, &st) == 0 ? st : nil
+    static func fstat(_ fd: Int32) -> stat? {
+        var st = stat(); return Darwin.fstat(fd, &st) == 0 ? st : nil
     }
 
     static func fstatat(_ dirFD: Int32, _ path: String, flags: Int32) -> stat? {
@@ -123,14 +122,17 @@ enum DarwinFS {
     }
 
     static func openat(_ dirFD: Int32, _ path: String, flags: Int32, mode: mode_t = 0) -> Int32 {
-        path.withCStringPreservingErrno {
-            mode == 0 ? Darwin.openat(dirFD, $0, flags) : Darwin.openat(dirFD, $0, flags, mode)
-        }
+        path.withCStringPreservingErrno { mode == 0 ? Darwin.openat(dirFD, $0, flags) : Darwin.openat(
+            dirFD,
+            $0,
+            flags,
+            mode
+        ) }
     }
 
-    static func renameNoFollow(
-        from srcFD: Int32, _ src: String, to dstFD: Int32, _ dst: String, flags: UInt32
-    ) -> Int32 {
+    static func renameNoFollow(from srcFD: Int32, _ src: String, to dstFD: Int32, _ dst: String,
+                               flags: UInt32) -> Int32
+    {
         src.withCStringPreservingErrno { srcPtr in
             dst.withCStringPreservingErrno { dstPtr in
                 Darwin.renameatx_np(srcFD, srcPtr, dstFD, dstPtr, flags | UInt32(RENAME_NOFOLLOW_ANY))
@@ -142,158 +144,164 @@ enum DarwinFS {
         name.withCStringPreservingErrno { Darwin.unlinkat(dirFD, $0, flags) }
     }
 
-    static func syncDescriptor(_ descriptor: Int32) -> Int32 {
+    static func syncDescriptor(_ fd: Int32) -> Int32 {
         while true {
-            let result = Darwin.fsync(descriptor)
-            if result < 0, errno == EINTR { continue }
-            return result
+            let res = Darwin.fsync(fd)
+            if res < 0, errno == EINTR { continue }
+            return res
         }
     }
 
-    static func openError(parentFD: Int32, path: String, code: Int32) -> WorkspaceAnchoredFileSystemError {
+    static func openError(parentFD: Int32, path: String, code: Int32) -> AnchoredError {
         if let st = fstatat(parentFD, path, flags: AT_SYMLINK_NOFOLLOW), (st.st_mode & S_IFMT) == S_IFLNK {
             return .symbolicLink
         }
-        return switch code {
-        case ENOENT, ENOTDIR: .missing
-        case ELOOP: .symbolicLink
-        default: .unreadable
-        }
+        return switch code { case ENOENT, ENOTDIR: .missing; case ELOOP: .symbolicLink; default: .unreadable }
     }
 
-    static func withDirectoryStream<T>(_ descriptor: Int32,
-                                       _ body: (UnsafeMutablePointer<DIR>) throws -> T) throws -> T
+    static func pathLies(_ path: String, inside ancestor: String, caseSensitive: Bool = true,
+                         strict: Bool = false) -> Bool
     {
-        let dupFD = Darwin.fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
+        let pc = path.splitOnPathSeparator(omittingEmptySubsequences: true)
+        let ac = ancestor.splitOnPathSeparator(omittingEmptySubsequences: true)
+        guard strict ? pc.count > ac.count : pc.count >= ac.count else { return false }
+        if caseSensitive { return zip(pc, ac).allSatisfy { $0.utf8.elementsEqual($1.utf8) } }
+        func fold(_ comp: Substring) -> String {
+            String(comp).precomposedStringWithCanonicalMapping
+                .folding(options: [.caseInsensitive], locale: nil).precomposedStringWithCanonicalMapping
+        }
+        return zip(pc, ac).allSatisfy { fold($0).utf8.elementsEqual(fold($1).utf8) }
+    }
+
+    static func directoryEntries(_ fd: Int32, rewind: Bool = false, visit: (String) -> Bool) throws {
+        let dupFD = Darwin.fcntl(fd, F_DUPFD_CLOEXEC, 0)
         guard dupFD >= 0, let dir = Darwin.fdopendir(dupFD) else {
             let code = errno
             if dupFD >= 0 { Darwin.close(dupFD) }
-            errno = code
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            throw posixError(code)
         }
         defer { Darwin.closedir(dir) }
-        return try body(dir)
+        if rewind { Darwin.rewinddir(dir) }
+        errno = 0
+        while let entry = Darwin.readdir(dir) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+            }
+            if !visit(name) { return }
+        }
+        if errno != 0 { throw posixError() }
     }
 
     static func readAllBytes(
-        descriptor: Int32, maximumByteCount: Int?, hintCapacity: Int = 0,
+        descriptor fd: Int32, maximumByteCount: Int?, hintCapacity: Int = 0,
         hooks: WorkspaceAnchoredFileSystem.Hooks = .production
     ) throws -> Data {
-        let maximum = maximumByteCount.map { max(0, $0) }
-        let target = maximum.map { min(max(0, hintCapacity), $0) } ?? max(0, hintCapacity)
+        let maxBytes = maximumByteCount.map { max(0, $0) }
+        let target = maxBytes.map { min(max(0, hintCapacity), $0) } ?? max(0, hintCapacity)
         if !hooks.hasTestInstrumentation, (1 ... 1024 * 1024).contains(target) {
-            return try readAllBytesFastPath(descriptor: descriptor, target: target, maximum: maximum)
+            return try readFast(fd, target: target, maxBytes: maxBytes)
         }
         var data = Data()
         if (1 ... 16 * 1024 * 1024).contains(target) { data.reserveCapacity(target) }
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        var buf = [UInt8](repeating: 0, count: 64 * 1024)
         var chunkIndex = 0
-        while maximum.map({ data.count < $0 }) ?? true {
-            let requested = maximum.map { min(buffer.count, $0 - data.count) } ?? buffer.count
-            let count = try readOnce(descriptor, into: &buffer, count: requested)
+        while maxBytes.map({ data.count < $0 }) ?? true {
+            let req = maxBytes.map { min(buf.count, $0 - data.count) } ?? buf.count
+            let count = try readOnce(fd, into: &buf, count: req)
             if count == 0 { return data }
-            data.append(contentsOf: buffer.prefix(count))
-            hooks.emit(.readChunk(chunkIndex, requested, count))
+            data.append(contentsOf: buf.prefix(count))
+            hooks.emit(.readChunk(chunkIndex, req, count))
             chunkIndex += 1
         }
         try WorkspaceAnchoredFileSystem.checkCancellation()
         return data
     }
 
-    private static func readAllBytesFastPath(descriptor: Int32, target: Int, maximum: Int?) throws -> Data {
-        let cap = maximum.map { min(target + 1, $0) } ?? (target + 1)
+    private static func readFast(_ fd: Int32, target: Int, maxBytes: Int?) throws -> Data {
+        let cap = maxBytes.map { min(target + 1, $0) } ?? (target + 1)
         var data = Data(count: cap)
         var total = 0
         while total < cap {
             try WorkspaceAnchoredFileSystem.checkCancellation()
-            let count = data.withUnsafeMutableBytes { Darwin.read(
-                descriptor,
-                $0.baseAddress!.advanced(by: total),
-                cap - total
-            ) }
-            if count == 0 { data.count = total; return data }
-            if count < 0 { if errno == EINTR { continue }; throw WorkspaceAnchoredFileSystemError.unreadable }
-            total += count
+            let got = data.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!.advanced(by: total), cap - total) }
+            if got == 0 { data.count = total; return data }
+            if got < 0 { if errno == EINTR { continue }; throw AnchoredError.unreadable }
+            total += got
         }
-        if maximum == nil {
+        if maxBytes == nil {
             var overflow = [UInt8](repeating: 0, count: 64 * 1024)
-            while case let count = try readOnce(descriptor, into: &overflow, count: overflow.count), count > 0 {
-                data.append(contentsOf: overflow.prefix(count))
+            while case let got = try readOnce(fd, into: &overflow, count: overflow.count), got > 0 {
+                data.append(contentsOf: overflow.prefix(got))
             }
         }
         return data
     }
 
-    private static func readOnce(_ fd: Int32, into buffer: inout [UInt8], count: Int) throws -> Int {
+    private static func readOnce(_ fd: Int32, into buf: inout [UInt8], count: Int) throws -> Int {
         while true {
             try WorkspaceAnchoredFileSystem.checkCancellation()
-            let got = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, count) }
+            let got = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, count) }
             if got >= 0 { return got }
             if errno == EINTR { continue }
-            throw WorkspaceAnchoredFileSystemError.unreadable
+            throw AnchoredError.unreadable
         }
     }
 
-    static func writeAllBytesRaw(_ data: Data, descriptor: Int32) -> Int32 {
+    static func writeAllBytesRaw(_ data: Data, descriptor fd: Int32) -> Int32 {
         data.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return 0 }
             var offset = 0
             while offset < bytes.count {
-                let written = Darwin.write(descriptor, base.advanced(by: offset), bytes.count - offset)
-                if written < 0 { if errno == EINTR { continue }; return -1 }
-                guard written > 0 else { errno = EIO; return -1 }
-                offset += written
+                let got = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
+                if got < 0 { if errno == EINTR { continue }; return -1 }
+                guard got > 0 else { errno = EIO; return -1 }
+                offset += got
             }
             return 0
         }
     }
 
-    static func writeAllBytes(_ data: Data, descriptor: Int32, checkCancellation: Bool = true) throws {
-        if !checkCancellation {
-            guard writeAllBytesRaw(data, descriptor: descriptor) == 0 else {
-                throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: errno, otherwise: .unreadable)
-            }
-            return
-        }
+    static func writeAllBytes(_ data: Data, descriptor fd: Int32, checkCancellation: Bool = true) throws {
         try data.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return }
             var offset = 0
             while offset < bytes.count {
-                try WorkspaceAnchoredFileSystem.checkCancellation()
-                let written = Darwin.write(descriptor, base.advanced(by: offset), bytes.count - offset)
-                if written < 0 {
+                if checkCancellation { try WorkspaceAnchoredFileSystem.checkCancellation() }
+                let got = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
+                if got < 0 {
                     let code = errno
                     if code == EINTR { continue }
                     throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: code, otherwise: .unreadable)
                 }
-                guard written > 0 else { throw WorkspaceAnchoredFileSystemError.unreadable }
-                offset += written
+                guard got > 0 else { throw AnchoredError.unreadable }
+                offset += got
             }
         }
     }
 
-    static func readChunks(descriptor: Int32, visit: (UnsafeRawBufferPointer, Int) -> Bool) throws -> Int? {
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+    static func readChunks(descriptor fd: Int32, visit: (UnsafeRawBufferPointer, Int) -> Bool) throws -> Int? {
+        var buf = [UInt8](repeating: 0, count: 64 * 1024)
         var offset: off_t = 0
         while true {
             try WorkspaceAnchoredFileSystem.checkCancellation()
-            let count = buffer.withUnsafeMutableBytes { Darwin.pread(descriptor, $0.baseAddress, $0.count, offset) }
-            if count == 0 { return Int(offset) }
-            if count < 0 { if errno == EINTR { continue }; throw WorkspaceAnchoredFileSystemError.unreadable }
-            let keepGoing = buffer.withUnsafeBytes {
-                visit(UnsafeRawBufferPointer(rebasing: $0.prefix(count)), Int(offset))
-            }
-            if !keepGoing { return nil }
-            offset += off_t(count)
+            let got = buf.withUnsafeMutableBytes { Darwin.pread(fd, $0.baseAddress, $0.count, offset) }
+            if got == 0 { return Int(offset) }
+            if got < 0 { if errno == EINTR { continue }; throw AnchoredError.unreadable }
+            let cont = buf.withUnsafeBytes { visit(UnsafeRawBufferPointer(rebasing: $0.prefix(got)), Int(offset)) }
+            if !cont { return nil }
+            offset += off_t(got)
         }
     }
 
-    static func fileContentsMatch(descriptor: Int32, expected: UnsafeRawBufferPointer) throws -> Bool {
-        let length = try readChunks(descriptor: descriptor) { chunk, offset in
-            offset <= expected.count - chunk.count
-                && memcmp(expected.baseAddress! + offset, chunk.baseAddress!, chunk.count) == 0
+    static func fileContentsMatch(descriptor fd: Int32, expected: UnsafeRawBufferPointer) throws -> Bool {
+        let len = try readChunks(descriptor: fd) { chunk, offset in
+            offset <= expected.count - chunk.count && memcmp(
+                expected.baseAddress! + offset,
+                chunk.baseAddress!,
+                chunk.count
+            ) == 0
         }
-        return length == expected.count
+        return len == expected.count
     }
 }
 
@@ -302,9 +310,6 @@ extension String {
     func withCStringPreservingErrno<Result>(_ body: (UnsafePointer<CChar>) throws -> Result) rethrows -> Result {
         var bodyErrno = errno
         defer { errno = bodyErrno }
-        return try withCString { pointer in
-            defer { bodyErrno = errno }
-            return try body(pointer)
-        }
+        return try withCString { ptr in defer { bodyErrno = errno }; return try body(ptr) }
     }
 }
