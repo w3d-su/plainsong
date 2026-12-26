@@ -53,7 +53,12 @@ extension MarkdownTextViewCoordinator {
             return true
         }
 
-        return requestWriterActivation(in: textView)
+        guard requestWriterActivation(in: textView) else {
+            // An equal snapshot bypasses source assignment and its cancellation.
+            cancelCompletionRequest(in: textView)
+            return false
+        }
+        return true
     }
 
     /// Acquires exact installation authority before an asynchronous operation can

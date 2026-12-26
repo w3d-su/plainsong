@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class EditorProgrammaticWriterActivationTests: XCTestCase {
     func testStaleSecondCoordinatorPreflightsEveryProgrammaticTextMutation() async throws {
-        let scenario = try makeScenario()
+        let scenario = try makeScenario(secondWindow: makeCompletionTestWindow())
         defer {
             dismantle(scenario.first)
             dismantle(scenario.second)
@@ -19,6 +19,7 @@ final class EditorProgrammaticWriterActivationTests: XCTestCase {
         // command itself must never touch either stale or current native text.
         scenario.model.replaceSourceWithCurrentVersion()
         assertCommandIsRejected(in: scenario)
+        XCTAssertTrue(scenario.second.window.makeFirstResponder(scenario.second.textView))
         assertCompletionIsRejected(in: scenario)
         assertSmartPasteIsRejected(in: scenario)
         requestRejectedImageInsertion(in: scenario)
@@ -395,12 +396,17 @@ private extension EditorProgrammaticWriterActivationTests {
         let blockedInstallation: EditorDocumentBindingInstallation
     }
 
-    func makeScenario(firstWriterIsPending: Bool = true) throws -> Scenario {
+    func makeScenario(firstWriterIsPending: Bool = true, secondWindow: NSWindow? = nil) throws -> Scenario {
         let model = Model()
         let contract = model.makeContract()
         let source = Binding(get: { model.source }, set: { model.source = $0 })
         let first = try makeFixture(source: source, bindingID: model.bindingID, contract: contract)
-        let second = try makeFixture(source: source, bindingID: model.bindingID, contract: contract)
+        let second = try makeFixture(
+            source: source,
+            bindingID: model.bindingID,
+            contract: contract,
+            window: secondWindow
+        )
         let installations = model.lifecycleEvents.compactMap(\.installedInstallation)
         XCTAssertEqual(installations.count, 2)
         let firstInstallation = try XCTUnwrap(installations.first)
@@ -429,13 +435,15 @@ private extension EditorProgrammaticWriterActivationTests {
     }
 
     func assertCompletionIsRejected(in scenario: Scenario) {
+        scenario.second.textView.textSelection = NSRange(location: 7, length: 0)
+        let request = EditorCompletionRequest(in: scenario.second.textView)
+        scenario.second.coordinator.completionRequest = request
         let completion = MarkdownCompletionItem(completion: Completion(
             label: "Fresh",
             insertText: "Fresh",
             kind: .snippet,
             replacementRange: NSRange(location: 0, length: 7)
-        ))
-        scenario.second.textView.textSelection = NSRange(location: 7, length: 0)
+        ), request: request)
         scenario.second.coordinator.textView(
             scenario.second.textView,
             insertCompletionItem: completion
@@ -484,7 +492,8 @@ private extension EditorProgrammaticWriterActivationTests {
     func makeFixture(
         source: Binding<String>,
         bindingID: EditorDocumentBindingID,
-        contract: EditorDocumentSourceContract
+        contract: EditorDocumentSourceContract,
+        window: NSWindow? = nil
     ) throws -> Fixture {
         let frame = NSRect(x: 0, y: 0, width: 560, height: 100)
         let scrollView = MarkdownSTTextView.scrollableTextView(frame: frame)
@@ -502,7 +511,7 @@ private extension EditorProgrammaticWriterActivationTests {
         )
         let coordinator = representable.makeCoordinator()
         textView.textDelegate = coordinator
-        let window = NSWindow(
+        let window = window ?? NSWindow(
             contentRect: frame,
             styleMask: [.titled, .closable],
             backing: .buffered,

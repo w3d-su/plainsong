@@ -1,0 +1,63 @@
+{
+  "prior": {
+    "fixtureSHA256": "70a481a9cabab21fbda453bbf4889a788abd07bb7fca6968dc663d5761e8bdd8",
+    "logSHA256": "82d60a3df6a7b759925b8b7b5fef5312bd4f79ccd0ea1cdf3cbacdd6efa74376",
+    "iterations": 25,
+    "passed": 202,
+    "failed": 23,
+    "failedIterationsByTest": {
+      "CompletionFenceTriggerTests/testChoosingAnAlternativeKeepsTheNewOpenerAboveAnExistingBlock": [],
+      "CompletionFenceTriggerTests/testFenceLanguageListWaitsForTheFirstInfoCharacter": [],
+      "CompletionFenceTriggerTests/testKeepingTypedLanguageDiscardsAlternativesWithoutLosingNewOpener": [],
+      "CompletionFenceTriggerTests/testLinePrefixBeforeSelectionStopsAtLineStartAndStaysBounded": [],
+      "CompletionFenceTriggerTests/testNewlyTypedFenceBeforeBareBlockIsForgottenAfterMovingTheCaret": [],
+      "CompletionFenceTriggerTests/testNonInfoCharactersSkipReadingTheLinePrefix": [],
+      "TypedFenceCompletionTests/testFirstInfoCharacterSkipsOnlyOneDocumentBOM": [],
+      "TypedFenceCompletionTests/testReturnKeepsSwAfterCancellingAndReopeningAtTheSameCaret": [
+        1,
+        2,
+        3,
+        4,
+        6,
+        7,
+        8,
+        9,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ],
+      "TypedFenceCompletionTests/testTypingSwiftDismissesPrefixSuggestionsAndFirstReturnClosesTheFence": []
+    }
+  },
+  "current": {
+    "fixtureSHA256": "2280a4107155542296b9b63e62b26d4c5cd988e6997e7df92871e503acc0a8dc",
+    "logSHA256": "d2fd671740490fcae98b0946dfec486ee8320a167103c9ce6b21348b788414e1",
+    "iterations": 25,
+    "passed": 250,
+    "failed": 0,
+    "failedIterationsByTest": {
+      "CompletionFenceTriggerTests/testChoosingAnAlternativeKeepsTheNewOpenerAboveAnExistingBlock": [],
+      "CompletionFenceTriggerTests/testFenceLanguageListWaitsForTheFirstInfoCharacter": [],
+      "CompletionFenceTriggerTests/testKeepingTypedLanguageDiscardsAlternativesWithoutLosingNewOpener": [],
+      "CompletionFenceTriggerTests/testLinePrefixBeforeSelectionStopsAtLineStartAndStaysBounded": [],
+      "CompletionFenceTriggerTests/testNewlyTypedFenceBeforeBareBlockIsForgottenAfterMovingTheCaret": [],
+      "CompletionFenceTriggerTests/testNonInfoCharactersSkipReadingTheLinePrefix": [],
+      "TypedFenceCompletionTests/testExactSwiftDismissesPrefixSuggestionsAndFirstReturnClosesTheFence": [],
+      "TypedFenceCompletionTests/testFirstInfoCharacterSkipsOnlyOneDocumentBOM": [],
+      "TypedFenceCompletionTests/testReturnKeepsSwAfterCancellingAndReopeningAtTheSameCaret": [],
+      "TypedFenceCompletionTests/testTypingEachInfoCharacterRequestsCompletionAfterTheDocumentBOM": []
+    }
+  }
+}

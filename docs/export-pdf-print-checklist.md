@@ -33,7 +33,8 @@ Debug/Release, destination, typed writer outcome, and any remaining paths in
 - [ ] External APFS: subfolder and volume root; verify staging/cleanup or report
   exact refusal and residue paths. Check unsupported filesystem refusal separately.
   Recorded 2026-11-28 with APFS and exFAT disk images (`docs/export-gates.md` E6). It
-  stays open: an export to a volume's root never succeeds, and that is an owner decision.
+  stays open: the owner decided on 2026-11-29 to refuse a volume root (#318), and no
+  real-panel run has recorded that refusal yet.
 - [ ] Q3 modes: new `0644` with default umask, overwrite preserving `0640` and
   `0755`, unreadable `0200` refusal; no privilege-bit inheritance.
   The 2026-11-28 real-panel run confirmed all four ordinary modes (E6).

@@ -49,6 +49,7 @@ extension MarkdownTextViewCoordinator {
     /// schedules one.
     @discardableResult
     func assignWholeSource(_ source: String, to textView: STTextView) -> NSRange {
+        cancelCompletionRequest(in: textView)
         let selection = textView.selectedRange()
         isUpdating = true
         textView.text = source
@@ -199,6 +200,8 @@ extension MarkdownTextViewCoordinator {
             settleSourceSynchronizationPending()
             return true
         case let .rejected(snapshot):
+            // Equal text skips whole-source assignment but still ends the rejected edit.
+            cancelCompletionRequest(in: textView)
             let didRestoreSource = !nativeTextMatches(
                 textView,
                 snapshot.source

@@ -25,6 +25,16 @@ import SwiftUI
 /// detects silent native-table fallback. XCUITest in WS4 re-covers the same keys out of process.
 struct WorkspaceSearchSidebar: View {
     @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        WorkspaceSearchSidebarContent(searchStore: appState.windowState.workspaceSearchStore)
+    }
+}
+
+/// The only view that observes `WorkspaceSearchStore`: search state does not publish the window.
+private struct WorkspaceSearchSidebarContent: View {
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject var searchStore: WorkspaceSearchStore
     @StateObject private var windowKeyState = WindowKeyStateTracker()
     /// Cancelable attempt ownership is deliberately non-published: scheduling focus from a
     /// mount/update callback must not mutate SwiftUI view state during that update.
@@ -120,7 +130,7 @@ struct WorkspaceSearchSidebar: View {
         .onChange(of: appState.workspaceSearchFocusKeyEpoch) { _, _ in
             scheduleFocusAttempt()
         }
-        .onChange(of: appState.workspaceSearchState.queryGeneration) { _, _ in
+        .onChange(of: searchStore.state.queryGeneration) { _, _ in
             cancelResultsToQueryHandoff()
             selectedResultRowID = nil
             lowerResultsFocus()
@@ -135,7 +145,7 @@ struct WorkspaceSearchSidebar: View {
         .onChange(of: selectedResultRowID) { _, _ in
             publishKeyboardSmokeProbe()
         }
-        .onChange(of: appState.workspaceSearchState) { _, _ in
+        .onChange(of: searchStore.state) { _, _ in
             refreshResultsPresentationMemo()
             dropStaleSelectionIfNeeded()
         }
@@ -256,7 +266,7 @@ struct WorkspaceSearchSidebar: View {
 
     private func refreshResultsPresentationMemo() {
         let inputs = WorkspaceSearchResultsPresentationInputs(
-            searchState: appState.workspaceSearchState,
+            searchState: searchStore.state,
             queryText: appState.workspaceSearchUI.queryText,
             canUseWorkspaceSearch: appState.canUseWorkspaceSearch,
             isWorkspaceSearchReady: appState.isWorkspaceSearchReady
@@ -349,7 +359,7 @@ struct WorkspaceSearchSidebar: View {
             selection: selectedResultRowID,
             action: .selectFirst,
             orderedIDs: ordered,
-            queryGeneration: appState.workspaceSearchState.queryGeneration
+            queryGeneration: searchStore.state.queryGeneration
         )
         recordKeyboardSelectionHandled(.selectFirst)
         resultsFocusIntentToken &+= 1
@@ -404,7 +414,7 @@ struct WorkspaceSearchSidebar: View {
         let resolved = WorkspaceSearchSelectionNavigation.resolvedSelection(
             selectedResultRowID,
             orderedIDs: ordered,
-            queryGeneration: appState.workspaceSearchState.queryGeneration
+            queryGeneration: searchStore.state.queryGeneration
         )
         if resolved != selectedResultRowID {
             selectedResultRowID = resolved
@@ -434,7 +444,7 @@ struct WorkspaceSearchSidebar: View {
     }
 }
 
-private extension WorkspaceSearchSidebar {
+private extension WorkspaceSearchSidebarContent {
     func handleFocusRequestChange(_: UInt64) {
         // ⌘⇧F always targets the query field, not the results list.
         setResultsToQueryHandoffPending(false)

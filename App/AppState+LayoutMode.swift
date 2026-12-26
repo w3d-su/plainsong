@@ -40,10 +40,6 @@ extension AppState {
         cycleLayoutMode()
     }
 
-    func setPreviewVisible(_ isVisible: Bool) {
-        setLayoutMode(isVisible ? .sourcePreview : .sourceOnly)
-    }
-
     func setLayoutMode(_ requestedMode: EditorLayoutMode) {
         let resolvedMode = resolveLayoutModeForCurrentAvailability(requestedMode)
         // The request was honored as-is (no WYSIWYG downgrade), so any earlier
@@ -72,9 +68,15 @@ extension AppState {
         recoverFromUnavailableWYSIWYG(reason: reason)
     }
 
+    /// Republishes only the shown session's file URL and kind, which the title, the jump bar and
+    /// the `hasOpenDocument` checks (toolbar, inspector, detail, menus) read through `AppState`.
+    /// Dirty state and word counts change while typing; the editor, preview, inspector, status
+    /// bar and window metadata observe the session themselves.
     func observeCurrentDocument() {
         documentChangeCancellable?.cancel()
-        documentChangeCancellable = shownSession.objectWillChange.sink { [weak self] _ in
+        let fileURLChanges = shownSession.$fileURL.dropFirst().map { _ in () }
+        let fileKindChanges = shownSession.$fileKind.dropFirst().map { _ in () }
+        documentChangeCancellable = fileURLChanges.merge(with: fileKindChanges).sink { [weak self] in
             self?.objectWillChange.send()
         }
     }
