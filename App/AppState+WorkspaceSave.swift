@@ -27,7 +27,8 @@ extension AppState {
         // launch hold no authority, yet each must still report its own cause.
         let sessionIdentity = ObjectIdentifier(session)
         guard !workspaceMutationWriteFences.contains(sessionIdentity),
-              !indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
+              !indeterminateWorkspaceMutationSessions.contains(sessionIdentity),
+              !registry.saveAsPanelSessions.contains(sessionIdentity)
         else {
             throw AppStateError.workspaceMutationInProgress(url)
         }

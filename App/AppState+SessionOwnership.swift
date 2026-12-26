@@ -17,6 +17,7 @@ struct UnanchoredManagedSessionFileProof: Equatable {
 }
 
 enum UnanchoredManagedSessionOwnershipProof: Equatable {
+    case untitled
     case proven(UnanchoredManagedSessionFileProof)
     case unavailable(fileURL: URL?)
 }
@@ -96,8 +97,14 @@ extension AppState {
         removeRetainedRootScopeRegistrationIfUnreferenced(for: session)
         releaseRetainedWorkspaceAuthorityIfUnreferenced(for: session)
         let sessionIdentity = ObjectIdentifier(session)
+        let isReleasableProof: Bool = switch unanchoredManagedSessionOwnershipProofs[sessionIdentity] {
+        case .untitled?, .unavailable?:
+            true
+        default:
+            false
+        }
         guard !registry.isShownByAnyWindow(session),
-              case .unavailable? = unanchoredManagedSessionOwnershipProofs[sessionIdentity],
+              isReleasableProof,
               !registry.isWarmSession(session),
               !isRetiredEditorSession(session),
               !editorDocumentBindingSessions.values.contains(where: { $0 === session }),
@@ -138,7 +145,7 @@ extension AppState {
         if case .proven? = unanchoredManagedSessionOwnershipProofs[sessionIdentity] { return }
         guard unanchoredManagedSessionOwnershipProofs[sessionIdentity] == nil else { return }
         guard let fileURL = session.fileURL else {
-            unanchoredManagedSessionOwnershipProofs[sessionIdentity] = .unavailable(fileURL: nil)
+            unanchoredManagedSessionOwnershipProofs[sessionIdentity] = .untitled
             discardEditorImageAssetDocumentAuthority(for: session)
             return
         }
@@ -333,8 +340,8 @@ extension AppState {
             for window in registry.connectedWindows where window.shownSession === session {
                 window.missingFilePrompt = nil
             }
-            if session === shownSession, changed {
-                notifyEditorFindExternalContentDidReplace()
+            if changed {
+                notifyEditorFindExternalContentDidReplace(inWindowsShowing: session)
             }
         }
         recordKnownSessionDiskText(

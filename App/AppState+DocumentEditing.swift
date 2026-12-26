@@ -47,18 +47,24 @@ extension AppState {
         }
         scheduleWorkspaceMutationTextRecovery(for: session)
         session.scheduleStatisticsRefreshAfterEdit()
+        var facades = KeyWindowRouter.shared.facades(in: registry)
+        if !facades.contains(where: { $0 === self }) {
+            facades.insert(self, at: 0)
+        }
         if session === shownSession {
-            scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
             scheduleAutosave()
         } else {
             scheduleAutosave(for: session)
         }
-        if shouldRefreshWorkspaceSearch {
-            cancelPendingEditorNavigationIfNeeded(targeting: session)
-            restartActiveWorkspaceSearchAfterRelevantEdit(in: session)
+        for facade in facades where facade.shownSession === session {
+            facade.scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
+            facade.notifyEditorFindDocumentDidChange()
         }
-        if session === shownSession {
-            notifyEditorFindDocumentDidChange()
+        if shouldRefreshWorkspaceSearch {
+            for facade in facades {
+                facade.cancelPendingEditorNavigationIfNeeded(targeting: session)
+                facade.restartActiveWorkspaceSearchAfterRelevantEdit(in: session)
+            }
         }
     }
 
@@ -193,7 +199,9 @@ extension AppState {
             }
             try workspaceSearchPostActivationHook?()
             cancelPendingEditorNavigationIfNeeded(force: true)
-            commitWorkspaceSearchActivation(activation)
+            guard commitWorkspaceSearchActivation(activation) else {
+                return false
+            }
             // Fence in-document find before the search navigation claims an ID. A same-document
             // activation never reaches `setCurrentDocument`, so this is the only place a find
             // match still in flight is stopped from overriding the search selection later.
@@ -367,7 +375,8 @@ extension AppState {
         }
     }
 
-    private func commitWorkspaceSearchActivation(_ activation: PreparedWorkspaceSearchActivation) {
+    @discardableResult
+    private func commitWorkspaceSearchActivation(_ activation: PreparedWorkspaceSearchActivation) -> Bool {
         let prepared = activation.anchoredActivation
         let session = prepared.session
         let canonicalURL = prepared.canonicalURL
@@ -379,7 +388,8 @@ extension AppState {
             guard let retirement = retiredEditorDocumentSessions[retiredURL],
                   retirement.session === session
             else {
-                preconditionFailure("Prepared retired search activation changed before commit")
+                assertionFailure("Prepared retired search activation changed before commit")
+                return false
             }
             reactivatedRetiredSession = true
             shouldRestartRetiredInspection = externalDiskInspectionTasks[sessionIdentity] != nil
@@ -437,6 +447,7 @@ extension AppState {
             tree.selectNode(id: activation.nodeID)
             workspaceTree = tree
         }
+        return true
     }
 
     private func moveCurrentDocumentWorkToBackgroundForSearchActivation() {

@@ -37,6 +37,16 @@ extension AppState {
         notifyEditorFindDocumentDidChange()
     }
 
+    func notifyEditorFindExternalContentDidReplace(inWindowsShowing session: DocumentSession) {
+        var facades = KeyWindowRouter.shared.facades(in: registry)
+        if !facades.contains(where: { $0 === self }) {
+            facades.insert(self, at: 0)
+        }
+        for facade in facades where facade.shownSession === session {
+            facade.notifyEditorFindExternalContentDidReplace()
+        }
+    }
+
     /// URL / retained identity rekey (rename, move, Save Copy adoption) without a full
     /// document switch — rebind so Find identity tracks the new URL.
     func notifyEditorFindDocumentIdentityDidRekey() {

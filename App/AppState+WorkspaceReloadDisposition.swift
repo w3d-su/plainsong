@@ -64,7 +64,17 @@ extension AppState {
             let targetRelativePath = canonicalRelativePath
                 ?? (try? rootAuthority.canonicalizedLocation(forFileURL: fileURL).relativePath)
                 ?? lexicalRelativePath
-            for node in editableNodes {
+            if let exact = editableNodes.first(where: {
+                ExactSourceText.matches($0.relativePath, targetRelativePath)
+            }) {
+                return exact.id
+            }
+            // Only probe disk for case/Unicode-normalization aliases; skip all unrelated
+            // entries so a deleted file in a large workspace does 0 extra filesystem syscalls.
+            let foldedTarget = targetRelativePath.precomposedStringWithCanonicalMapping.lowercased()
+            for node in editableNodes where
+                node.relativePath.precomposedStringWithCanonicalMapping.lowercased() == foldedTarget
+            {
                 // Built through `location(relativePath:)`, never `appendingPathComponent`,
                 // which silently decomposes precomposed Unicode (NFC) in `node.relativePath`
                 // into decomposed form (NFD) before `canonicalizedLocation` ever sees it.
@@ -127,6 +137,7 @@ struct WorkspaceReloadCurrentSessionState: Equatable {
     let fileURL: URL?
     let fileKind: FileKind
     let isDirty: Bool
+    let isUneditedCleanDetach: Bool
     let stateURL: URL?
     let binding: AnchoredWorkspaceSessionFileBinding?
     let indeterminateWrite: WorkspaceIndeterminateFileWrite?
@@ -139,11 +150,14 @@ struct WorkspaceReloadCurrentSessionState: Equatable {
     let externalChangeURL: URL?
     let missingFileURL: URL?
 
+    /// Ignores `version` increments on already-dirty edits so typing during a reload does
+    /// not spin infinite rescan retries. Clean↔dirty, clean-detached→edited, saves, and
+    /// identity/conflict/prompt transitions still mismatch and retry.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.version == rhs.version
-            && exactPathMatches(lhs.fileURL, rhs.fileURL)
+        exactPathMatches(lhs.fileURL, rhs.fileURL)
             && lhs.fileKind == rhs.fileKind
             && lhs.isDirty == rhs.isDirty
+            && lhs.isUneditedCleanDetach == rhs.isUneditedCleanDetach
             && exactPathMatches(lhs.stateURL, rhs.stateURL)
             && lhs.binding == rhs.binding
             && lhs.indeterminateWrite == rhs.indeterminateWrite

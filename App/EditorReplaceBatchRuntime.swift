@@ -155,4 +155,9 @@ final class EditorReplaceBatchRuntime {
         cancellation = nil
         lastResult = result
     }
+
+    deinit {
+        cancellation?.cancel()
+        preparationTask?.cancel()
+    }
 }

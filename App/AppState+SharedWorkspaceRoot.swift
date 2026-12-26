@@ -68,7 +68,19 @@ extension AppState {
         let context = workspaceRootContext
         guard let snapshot = context.workspaceSnapshot,
               context.workspaceInstalledCaptureGeneration == context.workspaceGeneration
-        else { return }
+        else {
+            if context.workspaceSnapshot == nil,
+               context.workspaceReloadTask == nil,
+               let root = workspaceRootURL
+            {
+                scheduleWorkspaceReload(
+                    root: root,
+                    selectFirstIfNeeded: true,
+                    errorTitle: "Could Not Open Workspace"
+                )
+            }
+            return
+        }
         workspaceTree = WorkspaceFileTree.reconcile(
             previous: workspaceTree, snapshot: snapshot, options: .init(showAllFiles: showAllFiles)
         )

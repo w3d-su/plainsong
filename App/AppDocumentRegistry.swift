@@ -286,6 +286,7 @@ final class AppDocumentRegistry: ObservableObject {
     }
 
     deinit {
+        autosaveTask?.cancel()
         for reload in externalReloadTasks.values {
             reload.task.cancel()
         }

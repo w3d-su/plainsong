@@ -371,7 +371,7 @@ extension AppState {
             return false
         }
 
-        flushAutosaveIfNeeded()
+        let failedAutosaves = flushAutosaveIfNeeded()
         for session in sessions {
             let sessionIdentity = ObjectIdentifier(session)
             if session.isDirty {
@@ -382,7 +382,14 @@ extension AppState {
                           context: context
                       )
                 else {
-                    presentUnsavedChangesPreventTermination(for: session)
+                    if failedAutosaves.contains(sessionIdentity) {
+                        // Preserve the specific save error already presented by flushAutosaveIfNeeded.
+                        if let window = registry.connectedWindows.first(where: { $0.shownSession === session }) {
+                            KeyWindowRouter.shared.focus(window)
+                        }
+                    } else {
+                        presentUnsavedChangesPreventTermination(for: session)
+                    }
                     return false
                 }
             } else if workspaceMutationTextRecoveryContexts[sessionIdentity] != nil,
@@ -408,11 +415,15 @@ extension AppState {
 
     private func imageAssetInsertionAllowsTermination() -> Bool {
         guard let insertion = registry.activeImageInsertions.values.first else { return true }
-        let busy = KeyWindowRouter.shared.facades(in: registry).first {
+        let error = AppStateError.workspaceMutationInProgress(insertion.rootURL)
+        if let busy = KeyWindowRouter.shared.facades(in: registry).first(where: {
             $0.windowState === insertion.window.window
-        } ?? self
-        busy.present(AppStateError.workspaceMutationInProgress(insertion.rootURL), title: "Could Not Quit")
-        KeyWindowRouter.shared.focus(busy.windowState)
+        }) {
+            busy.present(error, title: "Could Not Quit")
+            KeyWindowRouter.shared.focus(busy.windowState)
+            return false
+        }
+        presentOnHome(error, title: "Could Not Quit")
         return false
     }
 }

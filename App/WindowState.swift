@@ -111,6 +111,7 @@ final class WindowState: ObservableObject {
     deinit {
         completionWorkspaceTask?.cancel()
         workspaceSearchTask?.cancel()
+        workspaceSearchEditRefresh.task?.cancel()
     }
 
     /// The session this window shows, for registry inventories (`docs/window-state-gates.md`

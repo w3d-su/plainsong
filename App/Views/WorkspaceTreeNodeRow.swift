@@ -27,9 +27,10 @@ struct WorkspaceTreeNodeRow: View, Equatable {
     let actions: WorkspaceTreeRowActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.node == rhs.node
-            && lhs.rootURL == rhs.rootURL
-            && lhs.expandedNodeIDs == rhs.expandedNodeIDs
+        guard lhs.node == rhs.node, lhs.rootURL == rhs.rootURL else { return false }
+        // Leaf file rows do not display or depend on folder expansion state, so toggling one
+        // directory skips re-evaluating all file rows across the tree.
+        return lhs.node.isDirectory ? lhs.expandedNodeIDs == rhs.expandedNodeIDs : true
     }
 
     /// A file row skips re-rendering through `.equatable()`. A directory row stays a bare

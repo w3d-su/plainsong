@@ -204,13 +204,21 @@ extension AppState {
                 return
             }
 
-            for await event in provider.events(for: request) {
-                guard !Task.isCancelled else { break }
-                self?.applyWorkspaceSearchEvent(
-                    event,
+            let batcher = WorkspaceSearchEventBatcher { [weak self] batch in
+                self?.applyWorkspaceSearchEvents(
+                    batch,
                     expectedContext: context,
                     taskToken: taskToken
                 )
+            }
+            defer { batcher.cancel() }
+
+            for await event in provider.events(for: request) {
+                guard !Task.isCancelled else { break }
+                batcher.enqueue(event)
+            }
+            if !Task.isCancelled {
+                batcher.flushNow()
             }
 
             self?.finishWorkspaceSearchTask(
@@ -369,5 +377,64 @@ extension AppState {
         } == true
             && workspaceInstalledCaptureGeneration == workspaceGeneration
             && workspaceSearchRootAuthority == rootAuthority
+    }
+}
+
+/// Coalesces streaming search events onto ~30 Hz UI publishes while flushing the first
+/// match and terminal events immediately so streaming bursts never flood `AppState`.
+@MainActor
+private final class WorkspaceSearchEventBatcher {
+    private var pending: [WorkspaceSearchEvent] = []
+    private var flushTask: Task<Void, Never>?
+    private var hasDeliveredFirstResult = false
+    private let onFlush: @MainActor ([WorkspaceSearchEvent]) -> Void
+
+    init(onFlush: @escaping @MainActor ([WorkspaceSearchEvent]) -> Void) {
+        self.onFlush = onFlush
+    }
+
+    func enqueue(_ event: WorkspaceSearchEvent) {
+        pending.append(event)
+        switch event {
+        case .completed, .failed, .validationFailure:
+            flushNow()
+        case .fileResult:
+            if !hasDeliveredFirstResult {
+                hasDeliveredFirstResult = true
+                flushNow()
+            } else {
+                scheduleFlushIfNeeded()
+            }
+        case .skippedFile, .progress:
+            scheduleFlushIfNeeded()
+        }
+    }
+
+    func flushNow() {
+        flushTask?.cancel()
+        flushTask = nil
+        guard !pending.isEmpty else { return }
+        let batch = pending
+        pending.removeAll(keepingCapacity: true)
+        onFlush(batch)
+    }
+
+    func cancel() {
+        flushTask?.cancel()
+        flushTask = nil
+        pending.removeAll(keepingCapacity: false)
+    }
+
+    private func scheduleFlushIfNeeded() {
+        guard flushTask == nil else { return }
+        flushTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 33_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.flushNow()
+        }
     }
 }

@@ -226,25 +226,49 @@ private struct RawYAMLText: View {
 }
 
 enum FrontmatterDateFormatting {
+    private final class Cache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var formatters: [String: DateFormatter] = [:]
+
+        func withFormatter<T>(
+            dateFormat: String,
+            timeZone: TimeZone,
+            _ body: (DateFormatter) -> T
+        ) -> T {
+            let key = "\(dateFormat)\0\(timeZone.identifier)"
+            lock.lock()
+            defer { lock.unlock() }
+            let formatter: DateFormatter
+            if let cached = formatters[key] {
+                formatter = cached
+            } else {
+                let created = DateFormatter()
+                created.calendar = Calendar(identifier: .gregorian)
+                created.isLenient = false
+                created.locale = Locale(identifier: "en_US_POSIX")
+                created.timeZone = timeZone
+                created.dateFormat = dateFormat
+                formatters[key] = created
+                formatter = created
+            }
+            return body(formatter)
+        }
+    }
+
+    private static let cache = Cache()
+
     static func string(from date: Date, timeZone: TimeZone = .current) -> String {
-        formatter(dateFormat: "yyyy-MM-dd", timeZone: timeZone).string(from: date)
+        cache.withFormatter(dateFormat: "yyyy-MM-dd", timeZone: timeZone) {
+            $0.string(from: date)
+        }
     }
 
     /// Noon of the calendar day. Midnight does not exist on the day daylight time starts in
     /// zones that switch at 00:00 (Havana, Santiago, Beirut), so parsing the bare day there
     /// failed and the picker showed today instead.
     static func date(from string: String, timeZone: TimeZone = .current) -> Date? {
-        formatter(dateFormat: "yyyy-MM-dd HH", timeZone: timeZone).date(from: string + " 12")
-    }
-
-    private static func formatter(dateFormat: String, timeZone: TimeZone) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.isLenient = false
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        // The picker shows and the Add button stamps the user's calendar day.
-        formatter.timeZone = timeZone
-        formatter.dateFormat = dateFormat
-        return formatter
+        cache.withFormatter(dateFormat: "yyyy-MM-dd HH", timeZone: timeZone) {
+            $0.date(from: string + " 12")
+        }
     }
 }

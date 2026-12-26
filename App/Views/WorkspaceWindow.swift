@@ -82,6 +82,11 @@ private struct WorkspaceWindowContent: View {
             .onChange(of: inspectorIntent) { _, intent in
                 inspectorVisibility.setUserIntent(intent)
             }
+            .onChange(of: isSidebarHidden) { _, hidden in
+                if let window = hostWindow.window {
+                    appState.setWorkspaceSidebarHidden(hidden, in: window)
+                }
+            }
             .alert(
                 appState.presentedError?.title ?? "Error",
                 isPresented: errorIsPresented

@@ -76,7 +76,8 @@ extension AppState {
         var retirement: RetiredEditorDocumentSession
         if let existing = retiredEditorDocumentSessions[canonicalURL] {
             guard existing.session === session else {
-                preconditionFailure("Duplicate active/retired session ownership for \(canonicalURL.path)")
+                assertionFailure("Duplicate active/retired session ownership for \(canonicalURL.path)")
+                return
             }
             retirement = existing
             retirement.bindingIDs.formUnion(bindingIDs)
@@ -339,12 +340,29 @@ extension AppState {
             guard let session = registry.warmSession(at: eviction.url) else { continue }
             if finishSessionEviction(eviction, session: session) { continue }
 
-            // A failed or fenced candidate stays protected for this entire pass.
-            // If every candidate fails, retain the over-limit cache until a later pass.
+            // A failed or fenced candidate stays protected for this entire pass without
+            // promoting it to MRU so it remains first to evict once its block clears.
             retainedURLs.insert(eviction.url)
-            pending.append(contentsOf: sessionPolicy.access(
+            let existingOrder = sessionPolicy.warmURLsInLeastRecentOrder
+            var rebuilt = WorkspaceSessionLRUPolicy(limit: sessionPolicy.limit)
+            let allURLs = Set(existingOrder).union([eviction.url])
+            _ = rebuilt.access(
                 eviction.url,
                 isDirty: session.isDirty,
+                protectedURLs: allURLs,
+                installedURLs: []
+            )
+            for url in existingOrder {
+                let isDirty = sessionPolicy.dirtyState(for: url) ?? false
+                _ = rebuilt.access(
+                    url,
+                    isDirty: isDirty,
+                    protectedURLs: allURLs,
+                    installedURLs: []
+                )
+            }
+            sessionPolicy = rebuilt
+            pending.append(contentsOf: sessionPolicy.trim(
                 protectedURLs: protectedSessionURLs().union(retainedURLs),
                 installedURLs: installedSessionURLs()
             ))
@@ -382,6 +400,7 @@ extension AppState {
         // `hasStatefulRetainedAuthorityCollision` would then refuse to reopen the file.
         urls.formUnion(pendingExternalTexts.keys)
         urls.formUnion(pendingExternalFileVersions.keys)
+        urls.formUnion(detachedSessionURLs)
         for (sessionIdentity, context) in indeterminateSessionWriteContexts
             where indeterminateSessionWrites[sessionIdentity] != nil
         {
@@ -393,7 +412,10 @@ extension AppState {
         for session in managedSessions {
             let identity = ObjectIdentifier(session)
             guard indeterminateWorkspaceMutationSessions.contains(identity)
-                || workspaceMutationWriteFences.contains(identity),
+                || workspaceMutationWriteFences.contains(identity)
+                || externalReloadTasks[identity] != nil
+                || pendingExternalReloadApplications[identity] != nil
+                || registry.saveAsPanelSessions.contains(identity),
                 let stateURL = sessionStateURL(for: session)
             else {
                 continue
@@ -472,6 +494,10 @@ private extension AppState {
         }
         guard !session.isDirty else { return false }
         cancelAutosave(for: session)
+        externalReloadTasks.removeValue(forKey: sessionIdentity)?.task.cancel()
+        pendingExternalReloadApplications[sessionIdentity] = nil
+        cleanDetachedSessionRecords[sessionIdentity] = nil
+        externalDiskEventGenerations[sessionIdentity] = nil
         anchoredSessionFileBindings[sessionIdentity] = nil
         unanchoredManagedSessionOwnershipProofs[sessionIdentity] = nil
         discardEditorImageAssetDocumentAuthority(for: session)
@@ -481,6 +507,8 @@ private extension AppState {
         registry.setWarmSession(nil, at: eviction.url)
         if !isRetiredEditorSession(session) {
             removeEditorDocumentBindingRegistration(for: session)
+            lastKnownDiskHashes[eviction.url] = nil
+            lastKnownDiskModificationDates[eviction.url] = nil
         }
         releaseRetainedWorkspaceAuthorityIfUnreferenced(for: session)
         return true
@@ -491,7 +519,23 @@ private extension AppState {
         canonicalRelativePath: String,
         rootURL: URL
     ) -> WorkspaceFileNode? {
+        let foldedTarget = canonicalRelativePath.precomposedStringWithCanonicalMapping.lowercased()
+        return firstNodeResolvingAlias(
+            in: node,
+            canonicalRelativePath: canonicalRelativePath,
+            foldedTarget: foldedTarget,
+            rootURL: rootURL
+        )
+    }
+
+    private func firstNodeResolvingAlias(
+        in node: WorkspaceFileNode,
+        canonicalRelativePath: String,
+        foldedTarget: String,
+        rootURL: URL
+    ) -> WorkspaceFileNode? {
         if node.isEditableMarkdown,
+           node.relativePath.precomposedStringWithCanonicalMapping.lowercased() == foldedTarget,
            let nodeURL = try? WorkspaceRootContainment.containedURL(
                rootURL: rootURL,
                relativePath: node.relativePath
@@ -509,6 +553,7 @@ private extension AppState {
             if let match = firstNodeResolvingAlias(
                 in: child,
                 canonicalRelativePath: canonicalRelativePath,
+                foldedTarget: foldedTarget,
                 rootURL: rootURL
             ) {
                 return match

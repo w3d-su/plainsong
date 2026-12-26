@@ -8,21 +8,31 @@ import WorkspaceKit
 /// siblings, and a right click copies the name or path (`JumpBarMenuTarget`). The document
 /// segment keeps the `plainsong.editor.fileName` static text the UI tests use to find the
 /// workspace window.
-struct DocumentJumpBar: View {
+struct DocumentJumpBar: View, Equatable {
     /// The sidebar's navigator bar shares this row height so the two bottoms line up.
     static let height: CGFloat = 30
 
     let rootURL: URL?
     let fileURL: URL?
+    var relativePathInWorkspace: String?
     let fileKind: FileKind
     let isSaving: Bool
     /// Read when a segment menu opens, never while laying out the bar.
     let workspaceTree: () -> WorkspaceFileTree?
     let openNode: (WorkspaceFileNode.ID) -> Void
 
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rootURL == rhs.rootURL
+            && lhs.fileURL == rhs.fileURL
+            && lhs.relativePathInWorkspace == rhs.relativePathInWorkspace
+            && lhs.fileKind == rhs.fileKind
+            && lhs.isSaving == rhs.isSaving
+    }
+
     var body: some View {
+        let segments = folderSegments
         HStack(spacing: 1) {
-            ForEach(folderSegments) { segment in
+            ForEach(segments) { segment in
                 Label {
                     Text(segment.name)
                         .lineLimit(1)
@@ -66,8 +76,8 @@ struct DocumentJumpBar: View {
                 if let fileURL {
                     JumpBarMenuTarget(
                         accessibilityLabel: "Files in \(fileURL.deletingLastPathComponent().lastPathComponent)",
-                        hasPrimaryMenu: folderSegments.last?.treePath != nil,
-                        primaryMenu: { folderMenu(path: folderSegments.last?.treePath) },
+                        hasPrimaryMenu: segments.last?.treePath != nil,
+                        primaryMenu: { folderMenu(path: segments.last?.treePath) },
                         contextMenu: { JumpBarMenus.copyMenu(for: fileURL, rootURL: rootURL) }
                     )
                 }
@@ -107,15 +117,31 @@ struct DocumentJumpBar: View {
         return JumpBarMenus.folderMenu(
             path: path,
             tree: workspaceTree(),
-            currentRelativePath: fileURL.flatMap { JumpBarMenus.relativePath(of: $0, under: rootURL) },
+            currentRelativePath: relativePathInWorkspace
+                ?? fileURL.flatMap { JumpBarMenus.relativePath(of: $0, under: rootURL) },
             open: openNode
         )
     }
 
     /// The workspace root and the folders down to the document, or just the parent folder
-    /// for a document outside a workspace.
+    /// for a document outside a workspace. Prefers in-memory `relativePathInWorkspace` so
+    /// layout performs zero filesystem syscalls.
     private var folderSegments: [FolderSegment] {
         guard let fileURL else { return [] }
+        if let rootURL, let relativePathInWorkspace {
+            let names = relativePathInWorkspace.split(separator: "/").dropLast().map(String.init)
+            var segments = [FolderSegment(name: rootURL.lastPathComponent, url: rootURL, treePath: [], isRoot: true)]
+            for index in names.indices {
+                let path = Array(names[...index])
+                segments.append(FolderSegment(
+                    name: names[index],
+                    url: path.reduce(rootURL) { $0.appendingPathComponent($1, isDirectory: true) },
+                    treePath: path,
+                    isRoot: false
+                ))
+            }
+            return segments
+        }
         let parent = fileURL.deletingLastPathComponent()
         if let rootURL,
            let relativeFolder = JumpBarMenus.relativePath(of: parent, under: rootURL)

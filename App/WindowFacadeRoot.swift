@@ -51,7 +51,16 @@ struct WindowFacadeRoot: View {
             .environment(\.workspaceOwnerClaimToken, holder.ownerClaimToken)
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .onOpenURL { url in
-                holder.facade.openExternalFile(url)
+                if WindowOpenAdmission.admits(holder.facade.windowState)
+                    || KeyWindowRouter.shared.home(for: holder.facade.registry) != nil
+                {
+                    holder.facade.openExternalFile(url)
+                } else {
+                    WorkspaceSceneReopener.shared.performFileCommand(
+                        openScene: { openWindow(id: WorkspaceSceneReopener.sceneID) },
+                        action: { $0.openExternalFile(url) }
+                    )
+                }
             }
             .onAppear {
                 WorkspaceSceneReopener.shared.installOpenScene {

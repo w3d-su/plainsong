@@ -22,16 +22,21 @@ extension AppState {
     }
 
     private var isExportHTMLFileBacked: Bool {
-        shownSession.fileURL.map { ["md", "mdx"].contains($0.pathExtension.lowercased()) } ?? false
+        shownSession.fileURL.flatMap(FileKind.init(url:)) != nil
     }
 
     static let exportHTMLWindowRegistered = Notification.Name("plainsong-export-document-window-registered")
     static let exportHTMLWorkspaceWindowIdentifier = NSUserInterfaceItemIdentifier("plainsong-workspace-window")
 
-    /// An installed test provider, including nil, is authoritative.
+    /// An installed test provider, including nil, is authoritative. Otherwise resolve this
+    /// façade's own attached workspace window first (never another window via `NSApp.mainWindow`).
     var exportHTMLDocumentWindow: NSWindow? {
         if let provider = exportHTMLOperations.panelWindowProvider {
             return provider()
+        }
+        if let attached = KeyWindowRouter.shared.attachedWindow(for: self) {
+            guard attached !== exportHTMLOperations.printHostWindow else { return nil }
+            return attached
         }
         let window = Self.exportHTMLDocumentWindow(key: NSApp.keyWindow, main: NSApp.mainWindow)
         // The window hosting the print sheet cannot parent a new export sheet.

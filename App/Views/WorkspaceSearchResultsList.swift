@@ -9,11 +9,13 @@ import WorkspaceKit
 /// activation through `activateWorkspaceSearchResult` with the retained context, file result,
 /// and match — never URL reconstruction.
 struct WorkspaceSearchResultsList: View {
-    @EnvironmentObject private var appState: AppState
     let presentation: WorkspaceSearchResultsPresentation
+    let queryGeneration: UInt64
     @Binding var selectedRowID: WorkspaceSearchResultRowID?
     @Binding var isResultsFocused: Bool
     @ObservedObject var keyRouter: WorkspaceSearchKeyRouterController
+    var onActivateRow: (WorkspaceSearchResultRowID) -> Bool
+    var onRetrySearch: () -> Void
     var onEscapeToQueryField: () -> Void
     var onFocusTraversal: () -> Void
     var onActivationResolved: (Bool) -> Void
@@ -65,10 +67,6 @@ struct WorkspaceSearchResultsList: View {
 
     private var orderedRowIDs: [WorkspaceSearchResultRowID] {
         WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentation)
-    }
-
-    private var queryGeneration: UInt64 {
-        appState.workspaceSearchState.queryGeneration
     }
 
     // MARK: - Status / banners
@@ -336,18 +334,7 @@ struct WorkspaceSearchResultsList: View {
 
     private func activateSelection() {
         guard let selectedRowID else { return }
-        // Only activate a result still held by the current search state.
-        guard let payload = WorkspaceSearchResultsPresenter.activationLookup(
-            rowID: selectedRowID,
-            searchState: appState.workspaceSearchState
-        ) else {
-            return
-        }
-        let didActivate = appState.activateWorkspaceSearchResult(
-            context: payload.context,
-            fileResult: payload.fileResult,
-            match: payload.match
-        )
+        let didActivate = onActivateRow(selectedRowID)
         onActivationResolved(didActivate)
     }
 
@@ -361,26 +348,12 @@ struct WorkspaceSearchResultsList: View {
 
     private func activate(_ row: WorkspaceSearchResultRowModel) {
         guard row.canActivate else { return }
-        guard let payload = WorkspaceSearchResultsPresenter.activationLookup(
-            rowID: row.id,
-            searchState: appState.workspaceSearchState
-        ) else {
-            return
-        }
         selectedRowID = row.id
-        let didActivate = appState.activateWorkspaceSearchResult(
-            context: payload.context,
-            fileResult: payload.fileResult,
-            match: payload.match
-        )
+        let didActivate = onActivateRow(row.id)
         onActivationResolved(didActivate)
     }
 
     private func retrySearch() {
-        if appState.workspaceSearchState.activeQuery != nil {
-            appState.restartActiveWorkspaceSearchWithFreshOverlays()
-        } else {
-            appState.publishWorkspaceSearchQueryFromUI()
-        }
+        onRetrySearch()
     }
 }

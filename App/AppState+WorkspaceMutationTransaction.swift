@@ -287,9 +287,7 @@ extension AppState {
             RetainedEditorImageAssetDocumentAuthority.init
         )
         session.relocate(to: record.newURL)
-        if session === shownSession {
-            notifyEditorFindDocumentIdentityDidRekey()
-        }
+        notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing: session)
         relocateWorkspaceMutationTextRecovery(for: session, to: record.newURL)
         restoreWorkspaceRelocationResolution(record)
     }
@@ -341,15 +339,21 @@ extension AppState {
     }
 
     func retargetWorkspaceRelocationPrompts(_ record: WorkspaceSessionRelocationRecord) {
-        if externalChangePrompt.map({
-            exactFileURLSpellingMatches($0.fileURL, record.oldURL)
-        }) == true {
-            externalChangePrompt = ExternalChangePrompt(fileURL: record.newURL)
+        var windows = registry.connectedWindows
+        if !windows.contains(where: { $0 === windowState }) {
+            windows.append(windowState)
         }
-        if missingFilePrompt.map({
-            exactFileURLSpellingMatches($0.fileURL, record.oldURL)
-        }) == true {
-            missingFilePrompt = MissingFilePrompt(fileURL: record.newURL)
+        for window in windows {
+            if window.externalChangePrompt.map({
+                exactFileURLSpellingMatches($0.fileURL, record.oldURL)
+            }) == true {
+                window.externalChangePrompt = ExternalChangePrompt(fileURL: record.newURL)
+            }
+            if window.missingFilePrompt.map({
+                exactFileURLSpellingMatches($0.fileURL, record.oldURL)
+            }) == true {
+                window.missingFilePrompt = MissingFilePrompt(fileURL: record.newURL)
+            }
         }
     }
 

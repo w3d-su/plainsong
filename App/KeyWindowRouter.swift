@@ -96,7 +96,9 @@ final class KeyWindowRouter: ObservableObject {
     /// or when a reopen wait expires before the window attaches, so the next scene (Dock
     /// reopen, Finder open, or a retry) gets the owner back.
     private var claimedOwners: [ObjectIdentifier: OwnerClaim] = [:]
-    /// Owners whose window closed. The next claim restores prompts from registry state.
+    /// Owners whose window closed. Held weakly so background autosave still reaches a live
+    /// owner after every sibling closes (BUG-01), and the next claim restores prompts/prefs.
+    private var closedOwners: [ObjectIdentifier: FacadeBox] = [:]
     private var closedOwnersNeedingPromptRestore: Set<ObjectIdentifier> = []
     private var resignObserver: NSObjectProtocol?
     private var becomeObserver: NSObjectProtocol?
@@ -150,6 +152,8 @@ final class KeyWindowRouter: ObservableObject {
         WorkspaceSceneReopener.shared.remember(owner)
         track(owner)
         if closedOwnersNeedingPromptRestore.remove(identifier) != nil {
+            closedOwners[identifier] = nil
+            owner.handlePreferencesChanged()
             owner.restoreRecoveryPrompt(for: owner.shownSession)
         }
         return token
@@ -235,6 +239,16 @@ final class KeyWindowRouter: ObservableObject {
 
     func hasAttachedWindow(_ facade: AppState) -> Bool {
         windowsByFacade[ObjectIdentifier(facade)]?.window != nil
+    }
+
+    func attachedWindow(for facade: AppState) -> NSWindow? {
+        windowsByFacade[ObjectIdentifier(facade)]?.window
+    }
+
+    /// Surviving app-owned façade whose window closed while its registry remains active.
+    func closedOwner(for registry: AppDocumentRegistry) -> AppState? {
+        prune()
+        return closedOwners.values.compactMap(\.facade).first { $0.registry === registry }
     }
 
     func hasAttachedWindow(_ window: WindowState) -> Bool {
@@ -365,6 +379,7 @@ final class KeyWindowRouter: ObservableObject {
         facade.windowState.indeterminateFileWriteReconciliationPrompt = nil
         let isOwner = claimedOwners.removeValue(forKey: identifier)?.facade === facade
         if isOwner {
+            closedOwners[identifier] = FacadeBox(facade: facade)
             closedOwnersNeedingPromptRestore.insert(identifier)
         } else {
             facade.registry.unregister(facade.windowState)
@@ -391,6 +406,7 @@ final class KeyWindowRouter: ObservableObject {
             windowsByFacade = [:]
             noticeOwners = [:]
             claimedOwners = [:]
+            closedOwners = [:]
             closedOwnersNeedingPromptRestore = []
             focusedWindowState = nil
             WorkspaceSceneReopener.shared.resetForTesting()
@@ -448,6 +464,7 @@ final class KeyWindowRouter: ObservableObject {
             }
         }
         claimedOwners = claimedOwners.filter { $0.value.facade != nil }
+        closedOwners = closedOwners.filter { $0.value.facade != nil }
         noticeOwners = noticeOwners.filter { $0.value.facade != nil }
     }
 

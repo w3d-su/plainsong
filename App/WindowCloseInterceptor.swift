@@ -29,6 +29,10 @@ final class WindowCloseInterceptor: NSObject, NSWindowDelegate {
     /// The next `windowShouldClose` returns false once. The caller closes later.
     var defersClose = false
 
+    deinit {
+        forwarded = nil
+    }
+
     static func install(on window: NSWindow) -> WindowCloseInterceptor {
         if let existing = window.delegate as? WindowCloseInterceptor {
             return existing

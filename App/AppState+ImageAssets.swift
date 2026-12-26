@@ -76,11 +76,24 @@ final class WorkspaceImageAssetInsertionLease {
         appState.registry.activeImageInsertions[id] = (RegisteredWindowState(window: appState.windowState), rootURL)
     }
 
+    deinit {
+        guard let context else { return }
+        let registry = registry
+        let id = id
+        Task { @MainActor in
+            if context.workspaceImageAssetInsertionCount > 0 {
+                context.workspaceImageAssetInsertionCount -= 1
+            }
+            registry?.activeImageInsertions[id] = nil
+        }
+    }
+
     func release() {
         guard let context else { return }
         self.context = nil
-        precondition(context.workspaceImageAssetInsertionCount > 0)
-        context.workspaceImageAssetInsertionCount -= 1
+        if context.workspaceImageAssetInsertionCount > 0 {
+            context.workspaceImageAssetInsertionCount -= 1
+        }
         registry?.activeImageInsertions[id] = nil
     }
 }

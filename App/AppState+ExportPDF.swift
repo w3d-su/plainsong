@@ -251,7 +251,10 @@ extension AppState {
             if anchoredSessionFileBinding(for: session) == nil,
                indeterminateSessionWriteContexts[identity] == nil
             {
-                guard case .proven? = unanchoredManagedSessionOwnershipProofs[identity] else {
+                switch unanchoredManagedSessionOwnershipProofs[identity] {
+                case .proven, .untitled:
+                    break
+                case .unavailable, .none:
                     return .unprovenDocumentOwnership
                 }
             }

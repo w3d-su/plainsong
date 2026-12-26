@@ -17,14 +17,27 @@ extension AppState {
     /// Adoption, installation, and teardown only. Publication still checks the one
     /// registry writer in O(1); no window enumeration is added to a keystroke.
     func transferEditorWriterForAdoption(of session: DocumentSession) {
+        let sessionIdentity = ObjectIdentifier(session)
+        var ownLiveInstallations: [EditorDocumentBindingInstallation] = []
         for (installation, owner) in editorBindingInstallations where owner === session {
-            guard let oldWindow = editorInstallationWindows[installation]?.window,
-                  oldWindow !== windowState
-            else { continue }
-            supersededEditorWriterInstallations.insert(installation)
-            if editorWriterInstallations[ObjectIdentifier(session)] == installation {
-                editorWriterInstallations[ObjectIdentifier(session)] = nil
+            guard let ownerWindow = editorInstallationWindows[installation]?.window else { continue }
+            if ownerWindow === windowState {
+                ownLiveInstallations.append(installation)
+            } else {
+                supersededEditorWriterInstallations.insert(installation)
+                if editorWriterInstallations[sessionIdentity] == installation {
+                    editorWriterInstallations[sessionIdentity] = nil
+                }
             }
+        }
+        for installation in ownLiveInstallations {
+            supersededEditorWriterInstallations.remove(installation)
+        }
+        if editorWriterInstallations[sessionIdentity] == nil,
+           ownLiveInstallations.count == 1,
+           let installation = ownLiveInstallations.first
+        {
+            editorWriterInstallations[sessionIdentity] = installation
         }
     }
 
@@ -35,11 +48,17 @@ extension AppState {
         guard editorWriterInstallations[sessionIdentity] == nil else { return }
         let installed = editorBindingInstallations.filter { $0.value === session }
         guard installed.keys.allSatisfy(supersededEditorWriterInstallations.contains) else { return }
-        let shown = installed.filter { installation, _ in
-            editorInstallationWindows[installation]?.window?.shownSession === session
+        let shown = installed.compactMap { installation, _ -> (EditorDocumentBindingInstallation, ObjectIdentifier)? in
+            guard let window = editorInstallationWindows[installation]?.window,
+                  window.shownSession === session
+            else { return nil }
+            return (installation, ObjectIdentifier(window))
         }
-        guard shown.count == 1, let installation = shown.keys.first else { return }
-        supersededEditorWriterInstallations.remove(installation)
+        let distinctWindows = Set(shown.map(\.1))
+        guard distinctWindows.count == 1, let installation = shown.first?.0 else { return }
+        for (candidate, _) in shown {
+            supersededEditorWriterInstallations.remove(candidate)
+        }
         editorWriterInstallations[sessionIdentity] = installation
         assertSingleCrossWindowEditorInstallation(for: session)
     }

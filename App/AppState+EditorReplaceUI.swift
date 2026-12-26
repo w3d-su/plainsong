@@ -234,6 +234,7 @@ extension AppState {
         editorFindHost.traceReplaceBarAction(
             "startReplaceAll invocation=\(invocation) serial=\(serial)"
         )
+        editorFindHost.replaceAllTask?.cancel()
         editorFindHost.replaceAllTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let guardHolds = editorFindHost.replaceStatusSerial == serial

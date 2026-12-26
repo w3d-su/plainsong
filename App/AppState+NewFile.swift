@@ -63,29 +63,61 @@ private extension AppState {
 @MainActor
 extension AppState {
     /// Runs every refusal `open` can raise before the chosen file is emptied. The save panel
-    /// may name an existing file, and a close blocked by a conflict or a failed save must
-    /// leave that file's bytes alone.
+    /// may name an existing file, and a close blocked by a conflict, ownership collision
+    /// (including case/normalization aliases and hard links), or a failed save must leave that
+    /// file's bytes alone.
     func createEmptyFileAndOpen(at url: URL) throws {
         guard FileKind(url: url) != nil else {
             throw AppStateError.unsupportedFile(url)
         }
         try refuseWindowFileOpenIfNeeded()
         try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
-        // Unsaved text for the chosen file would be written over the new empty file, or lost.
-        let stateURL = url.standardizedFileURL
-        let dirtyOwner = registry.sessions(from: [
-            .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery, .windowDocuments,
-        ]).first { session in
-            guard session.isDirty, let ownedURL = sessionStateURL(for: session) else { return false }
-            return exactFileURLSpellingMatches(ownedURL, stateURL)
-        }
-        guard dirtyOwner == nil else {
-            throw AppStateError.duplicateSessionOwnership(url)
+        let (location, expectation) = try SecurityScopedAccess.withAccess(to: url) {
+            let location = try WorkspaceFileSystemLocation(fileURL: url)
+            let inspection = try WorkspaceNoFollowFileInspector.inspectFileTarget(at: location)
+            guard inspection.canonicalLocation == location else {
+                throw AppStateError.invalidSessionIdentity(location.fileURL)
+            }
+            if isWorkspaceMutationRecoveryCandidate(location) {
+                throw AppStateError.invalidSessionIdentity(location.fileURL)
+            }
+            let destinationIdentity: WorkspaceFileSystemIdentity? = switch inspection.state {
+            case let .regular(identity): identity
+            case .missing: nil
+            }
+            try validateWorkspaceSaveCopyInventoryOwnership(
+                destinationIdentity: destinationIdentity,
+                refusalURL: location.fileURL,
+                excluding: nil,
+                isExactDestination: { _ in false },
+                overlapsDestination: { retainedLocation in
+                    workspaceSaveCopyLocationsOverlap(
+                        retainedLocation,
+                        location,
+                        parentIsCaseSensitive: inspection.parentIsCaseSensitive
+                    )
+                }
+            )
+            let expectation: WorkspaceNoFollowFileWriteExpectation = switch inspection.state {
+            case let .regular(identity): .existing(identity)
+            case .missing: .missing
+            }
+            return (location, expectation)
         }
         try closeWorkspaceForReplacement()
-        try SecurityScopedAccess.withAccess(to: url) {
-            try Data().write(to: url, options: [.atomic])
+        let outcome = try performAnchoredFileSave(
+            text: "",
+            at: location,
+            expecting: expectation
+        )
+        switch outcome {
+        case .committedAndDurable:
+            break
+        case let .notCommitted(result):
+            throw notCommittedFileWriteError(result, destinationURL: location.fileURL)
+        case let .committedButIndeterminate(result):
+            throw MarkdownFileStoreError.writeRequiresReconciliation(location.fileURL, result)
         }
-        try open(url: url, rememberAsLastOpened: true, preserveWorkspace: false)
+        try open(url: location.fileURL, rememberAsLastOpened: true, preserveWorkspace: false)
     }
 }

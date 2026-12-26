@@ -13,39 +13,69 @@ struct WindowMetadataAccessor: NSViewRepresentable {
 
     func makeNSView(context _: Context) -> MetadataView {
         let view = MetadataView()
-        view.applyMetadata = applyMetadata(to:)
+        view.update(representedURL: representedURL, isDocumentEdited: isDocumentEdited, onWindow: onWindow)
         return view
     }
 
     func updateNSView(_ nsView: MetadataView, context _: Context) {
-        nsView.applyMetadata = applyMetadata(to:)
-        nsView.applyMetadataLater()
+        nsView.update(representedURL: representedURL, isDocumentEdited: isDocumentEdited, onWindow: onWindow)
     }
 
-    private func applyMetadata(to window: NSWindow?) {
-        guard let window else { return }
-        if window.identifier != AppState.exportHTMLWorkspaceWindowIdentifier {
-            window.identifier = AppState.exportHTMLWorkspaceWindowIdentifier
-            NotificationCenter.default.post(name: AppState.exportHTMLWindowRegistered, object: window)
-        }
-        window.representedURL = representedURL
-        window.isDocumentEdited = isDocumentEdited
-        onWindow(window)
-    }
-
+    @MainActor
     final class MetadataView: NSView {
-        var applyMetadata: ((NSWindow?) -> Void)?
+        private var pendingURL: URL?
+        private var pendingEdited = false
+        private var onWindow: ((NSWindow) -> Void)?
+        private weak var lastAppliedWindow: NSWindow?
+        private var lastAppliedURL: URL?
+        private var lastAppliedEdited: Bool?
+        private var applyTask: Task<Void, Never>?
+
+        func update(representedURL: URL?, isDocumentEdited: Bool, onWindow: @escaping (NSWindow) -> Void) {
+            self.onWindow = onWindow
+            let changed = pendingURL != representedURL
+                || pendingEdited != isDocumentEdited
+                || lastAppliedWindow !== window
+                || lastAppliedURL != representedURL
+                || lastAppliedEdited != isDocumentEdited
+            pendingURL = representedURL
+            pendingEdited = isDocumentEdited
+            guard changed else { return }
+            scheduleApply()
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            applyMetadataLater()
+            scheduleApply()
         }
 
-        func applyMetadataLater() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                applyMetadata?(window)
+        private func scheduleApply() {
+            applyTask?.cancel()
+            applyTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled, let window else { return }
+                applyTask = nil
+                if window.identifier != AppState.exportHTMLWorkspaceWindowIdentifier {
+                    window.identifier = AppState.exportHTMLWorkspaceWindowIdentifier
+                    NotificationCenter.default.post(name: AppState.exportHTMLWindowRegistered, object: window)
+                }
+                if lastAppliedWindow !== window || lastAppliedURL != pendingURL {
+                    window.representedURL = pendingURL
+                }
+                if lastAppliedWindow !== window || lastAppliedEdited != pendingEdited {
+                    window.isDocumentEdited = pendingEdited
+                }
+                let windowChanged = lastAppliedWindow !== window
+                lastAppliedWindow = window
+                lastAppliedURL = pendingURL
+                lastAppliedEdited = pendingEdited
+                if windowChanged {
+                    onWindow?(window)
+                }
             }
+        }
+
+        deinit {
+            applyTask?.cancel()
         }
     }
 }

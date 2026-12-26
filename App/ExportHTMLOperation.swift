@@ -181,7 +181,11 @@ struct ExportHTMLOperationRegistry {
     var lastOperationID: UInt64 = 0
     var activeOperationID: UInt64?
     var contextStopReason: ExportHTMLStopReason?
-    var activeTask: Task<Void, Never>?
+    private let activeTaskBox = ExportHTMLActiveTaskBox()
+    var activeTask: Task<Void, Never>? {
+        get { activeTaskBox.task }
+        set { activeTaskBox.task = newValue }
+    }
     weak var presentedPanel: NSSavePanel?
     var panelOperationID: UInt64?
     var windowCloseObserver: AnyCancellable?
@@ -221,4 +225,12 @@ struct ExportHTMLOperationRegistry {
     /// Retained until AppKit's `didRun` arrives — `NSPrintOperation` does not retain its
     /// delegate, so a completion must never dangle between `runModal` and the callback.
     var printCompletions: [ObjectIdentifier: ExportPrintCompletion] = [:]
+}
+
+private final class ExportHTMLActiveTaskBox: @unchecked Sendable {
+    var task: Task<Void, Never>?
+
+    deinit {
+        task?.cancel()
+    }
 }

@@ -127,13 +127,31 @@ extension AppState {
             installedRootAuthority: capture.rootAuthority
         )
         let context = workspaceRootContext
-        for peer in context.facades where peer !== self {
-            do {
-                try await peer.reconcileSharedWorkspaceWindow(context: context, generation: generation)
-            } catch is CancellationError {
-                guard !Task.isCancelled, context.workspaceGeneration == generation else { return }
-            } catch {
-                peer.present(error, title: "Could Not Refresh Workspace")
+        let peers = context.facades.filter { $0 !== self }
+        if !peers.isEmpty {
+            let tasks = peers.map { peer in
+                Task { @MainActor [weak peer, weak context] in
+                    guard let peer, let context else { return }
+                    do {
+                        try await peer.reconcileSharedWorkspaceWindow(
+                            context: context,
+                            generation: generation
+                        )
+                    } catch is CancellationError {
+                        // A newer generation or window detachment superseded this reconcile.
+                    } catch {
+                        peer.present(error, title: "Could Not Refresh Workspace")
+                    }
+                }
+            }
+            await withTaskCancellationHandler {
+                for task in tasks {
+                    await task.value
+                }
+            } onCancel: {
+                for task in tasks {
+                    task.cancel()
+                }
             }
         }
     }

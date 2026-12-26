@@ -14,13 +14,16 @@ struct WorkspaceMutationTextRecoveryRecord: Codable, Equatable, Identifiable {
     let updatedAt: Date
     let reason: Reason
 
-    private let sourceUTF8: Data
+    let source: String
 
-    var source: String {
-        guard let source = String(data: sourceUTF8, encoding: .utf8) else {
-            preconditionFailure("A decoded recovery record must contain valid UTF-8")
-        }
-        return source
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case originalURL
+        case fileKind
+        case revision
+        case updatedAt
+        case reason
+        case sourceUTF8
     }
 
     init(
@@ -38,7 +41,7 @@ struct WorkspaceMutationTextRecoveryRecord: Codable, Equatable, Identifiable {
         self.revision = revision
         self.updatedAt = updatedAt
         self.reason = reason
-        sourceUTF8 = Data(source.utf8)
+        self.source = source
     }
 
     init(from decoder: Decoder) throws {
@@ -49,15 +52,37 @@ struct WorkspaceMutationTextRecoveryRecord: Codable, Equatable, Identifiable {
         revision = try container.decode(Int.self, forKey: .revision)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         reason = try container.decode(Reason.self, forKey: .reason)
-        sourceUTF8 = try container.decode(Data.self, forKey: .sourceUTF8)
+        let sourceUTF8 = try container.decode(Data.self, forKey: .sourceUTF8)
 
-        guard String(data: sourceUTF8, encoding: .utf8) != nil else {
+        guard let decodedSource = String(data: sourceUTF8, encoding: .utf8) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .sourceUTF8,
                 in: container,
                 debugDescription: "Recovery source is not valid UTF-8"
             )
         }
+        source = decodedSource
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(originalURL, forKey: .originalURL)
+        try container.encode(fileKind, forKey: .fileKind)
+        try container.encode(revision, forKey: .revision)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(reason, forKey: .reason)
+        try container.encode(Data(source.utf8), forKey: .sourceUTF8)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id
+            && lhs.originalURL == rhs.originalURL
+            && lhs.fileKind == rhs.fileKind
+            && lhs.revision == rhs.revision
+            && lhs.updatedAt == rhs.updatedAt
+            && lhs.reason == rhs.reason
+            && ExactSourceText.matches(lhs.source, rhs.source)
     }
 
     func replacingOriginalURL(

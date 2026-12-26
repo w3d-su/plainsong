@@ -78,9 +78,30 @@ struct WorkspaceSearchSidebar: View {
 
             WorkspaceSearchResultsList(
                 presentation: resultsPresentation,
+                queryGeneration: appState.workspaceSearchState.queryGeneration,
                 selectedRowID: resultsSelectionBinding,
                 isResultsFocused: $isResultsFocused,
                 keyRouter: resultsKeyRouter,
+                onActivateRow: { [appState] rowID in
+                    guard let payload = WorkspaceSearchResultsPresenter.activationLookup(
+                        rowID: rowID,
+                        searchState: appState.workspaceSearchState
+                    ) else {
+                        return false
+                    }
+                    return appState.activateWorkspaceSearchResult(
+                        context: payload.context,
+                        fileResult: payload.fileResult,
+                        match: payload.match
+                    )
+                },
+                onRetrySearch: { [appState] in
+                    if appState.workspaceSearchState.activeQuery != nil {
+                        appState.restartActiveWorkspaceSearchWithFreshOverlays()
+                    } else {
+                        appState.publishWorkspaceSearchQueryFromUI()
+                    }
+                },
                 onEscapeToQueryField: { focusQueryFieldFromResults() },
                 onFocusTraversal: { cancelResultsToQueryHandoffForTraversal() },
                 onActivationResolved: { restoreResultsFocusAfterActivation($0) },

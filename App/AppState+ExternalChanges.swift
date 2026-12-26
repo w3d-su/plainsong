@@ -297,20 +297,26 @@ extension AppState {
         deferredExternalChangeResolutions[key] = nil
         externalResolutionIntentCaptures[key] = nil
         detachedSessionURLs.remove(key)
-        if let prompt = externalChangePrompt,
-           exactFileURLSpellingMatches(prompt.fileURL, key)
-        {
-            externalChangePrompt = nil
+        var windows = registry.connectedWindows
+        if !windows.contains(where: { $0 === windowState }) {
+            windows.append(windowState)
         }
-        if let prompt = missingFilePrompt,
-           exactFileURLSpellingMatches(prompt.fileURL, key)
-        {
-            missingFilePrompt = nil
-        }
-        if let prompt = indeterminateFileWriteReconciliationPrompt,
-           exactFileURLSpellingMatches(prompt.fileURL, key)
-        {
-            indeterminateFileWriteReconciliationPrompt = nil
+        for window in windows {
+            if let prompt = window.externalChangePrompt,
+               exactFileURLSpellingMatches(prompt.fileURL, key)
+            {
+                window.externalChangePrompt = nil
+            }
+            if let prompt = window.missingFilePrompt,
+               exactFileURLSpellingMatches(prompt.fileURL, key)
+            {
+                window.missingFilePrompt = nil
+            }
+            if let prompt = window.indeterminateFileWriteReconciliationPrompt,
+               exactFileURLSpellingMatches(prompt.fileURL, key)
+            {
+                window.indeterminateFileWriteReconciliationPrompt = nil
+            }
         }
     }
 
@@ -573,9 +579,7 @@ private extension AppState {
             abortExternalResolutionAfterUnexpectedSourceChange(for: session)
             return
         }
-        if session === shownSession {
-            notifyEditorFindExternalContentDidReplace()
-        }
+        notifyEditorFindExternalContentDidReplace(inWindowsShowing: session)
         let acceptedSourceSnapshot = EditorDocumentSourceSnapshot(
             source: payload.snapshot.text,
             revision: session.version
@@ -620,10 +624,7 @@ private extension AppState {
         )
         sessionPolicy.updateDirtyState(for: application.canonicalURL, isDirty: false)
         cancelAutosave(for: session)
-        if session === shownSession {
-            scheduleCompletionWorkspaceRefresh()
-            restartActiveWorkspaceSearchWithFreshOverlays()
-        }
+        notifyWindowsAfterExternalContentReplacement(for: session)
         finishRetiredEditorDocumentSessionIfPossible(for: session)
         editorReplaceExternalResolutionDidComplete(for: session)
     }
@@ -714,17 +715,21 @@ private extension AppState {
         indeterminateSessionWriteContexts[sessionIdentity] = nil
         pendingExternalReloadApplications[sessionIdentity] = nil
         externalReloadTasks[sessionIdentity] = nil
-        for window in registry.connectedWindows where window.shownSession === session {
+        var windows = registry.connectedWindows
+        if !windows.contains(where: { $0 === windowState }) {
+            windows.append(windowState)
+        }
+        for window in windows where window.shownSession === session {
             if let prompt = window.missingFilePrompt,
                exactFileURLSpellingMatches(prompt.fileURL, application.canonicalURL)
             {
                 window.missingFilePrompt = nil
             }
-        }
-        if let prompt = indeterminateFileWriteReconciliationPrompt,
-           exactFileURLSpellingMatches(prompt.fileURL, application.canonicalURL)
-        {
-            indeterminateFileWriteReconciliationPrompt = nil
+            if let prompt = window.indeterminateFileWriteReconciliationPrompt,
+               exactFileURLSpellingMatches(prompt.fileURL, application.canonicalURL)
+            {
+                window.indeterminateFileWriteReconciliationPrompt = nil
+            }
         }
         clearExternalChangePromptIfOwned(
             by: session,
@@ -780,7 +785,17 @@ private extension AppState {
                   payload.snapshot.sha256Digest == snapshot.sha256Digest,
                   payload.snapshot.exactBytes.count == snapshot.exactBytes.count
             else {
-                handleExternalChange(for: session, advancingDiskEvent: false)
+                if context.transientRetry < Self.externalInspectionTransientRetryDelays.count {
+                    startExternalDiskInspection(
+                        for: session,
+                        canonicalURL: context.canonicalURL,
+                        location: context.location,
+                        diskEventGeneration: context.diskEventGeneration,
+                        transientRetry: context.transientRetry + 1
+                    )
+                } else {
+                    markSessionDetachedFromMissingFile(session, url: context.canonicalURL)
+                }
                 return
             }
             applyExternalDiskInspection(
@@ -889,9 +904,7 @@ private extension AppState {
             return
         }
 
-        if session === shownSession {
-            notifyEditorFindExternalContentDidReplace()
-        }
+        notifyEditorFindExternalContentDidReplace(inWindowsShowing: session)
         clearExternalChangeConflict(at: canonicalURL)
         detachedSessionURLs.remove(canonicalURL)
         cleanDetachedSessionRecords[ObjectIdentifier(session)] = nil
@@ -905,10 +918,7 @@ private extension AppState {
             window.missingFilePrompt = nil
             window.externalChangePrompt = nil
         }
-        if session === shownSession {
-            scheduleCompletionWorkspaceRefresh()
-            restartActiveWorkspaceSearchWithFreshOverlays()
-        }
+        notifyWindowsAfterExternalContentReplacement(for: session)
         if isDetached {
             // Every window still showing the missing-file banner for it.
             restoreRecoveryPrompt(for: session)
@@ -933,6 +943,25 @@ private extension AppState {
             sha256Digest: payload.snapshot.sha256Digest,
             preparedImageAssetAuthority: preparedImageAssetAuthority
         )
+    }
+
+    func notifyWindowsAfterExternalContentReplacement(for session: DocumentSession) {
+        var facades = KeyWindowRouter.shared.facades(in: registry)
+        if !facades.contains(where: { $0 === self }) {
+            facades.insert(self, at: 0)
+        }
+        for facade in facades where facade.shownSession === session {
+            facade.scheduleCompletionWorkspaceRefresh()
+        }
+        var searchTargets = sharedWorkspaceFacades
+        for facade in facades where !searchTargets.contains(where: { $0 === facade }) {
+            if facade.shownSession === session || facade.workspaceRootContext === workspaceRootContext {
+                searchTargets.append(facade)
+            }
+        }
+        for facade in searchTargets {
+            facade.restartActiveWorkspaceSearchWithFreshOverlays()
+        }
     }
 
     func recordKnownDiskModificationDate(_ modificationDate: Date?, for url: URL) {

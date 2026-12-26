@@ -27,6 +27,9 @@ struct WorkspaceInspector: View {
         ) { newText, session in
             appState.replaceDocumentText(newText, in: session)
         }
+        // Key by session identity so switching documents resets `@State` frontmatter
+        // immediately instead of flashing the previous document's frontmatter for one frame.
+        .id(ObjectIdentifier(appState.shownSession))
     }
 }
 

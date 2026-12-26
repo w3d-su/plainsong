@@ -39,7 +39,7 @@ extension AppState {
         let destination = withSaveAsPanelAutosaveFence(for: session) {
             panel.runModal() == .OK ? panel.url : nil
         }
-        guard let destination else { return }
+        guard let destination, shownSession === session else { return }
 
         do {
             try saveCurrentDocumentAs(to: destination)

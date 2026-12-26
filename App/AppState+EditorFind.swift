@@ -307,7 +307,7 @@ extension AppState {
         if editorFindHost.controller.documentBinding.identity != binding.identity {
             editorFindHost.controller.rebindDocument(binding)
         } else if editorFindHost.controller.documentBinding.revision != binding.revision
-            || editorFindHost.controller.documentBinding.text != binding.text
+            || !ExactSourceText.matches(editorFindHost.controller.documentBinding.text, binding.text)
         {
             editorFindHost.controller.documentTextDidChange(
                 text: binding.text,

@@ -15,11 +15,13 @@ struct EditorWorkspace: View {
             DocumentJumpBar(
                 rootURL: appState.workspaceRootURL,
                 fileURL: appState.shownSession.fileURL,
+                relativePathInWorkspace: appState.currentDocumentRelativePathInWorkspace,
                 fileKind: appState.shownSession.fileKind,
                 isSaving: appState.isSaving,
                 workspaceTree: { [appState] in appState.workspaceTree },
                 openNode: { [appState] in appState.selectWorkspaceNode(id: $0) }
             )
+            .equatable()
             .workspaceFrameProbe("jumpBar")
             .columnRow()
 
@@ -80,7 +82,7 @@ struct EditorWorkspace: View {
 
             Divider()
 
-            WorkspaceStatusBar(statistics: appState.shownSession.availableStatistics)
+            WorkspaceStatusBar(session: appState.shownSession)
                 .columnRow()
         }
         // Top-aligned: in a window shorter than the chrome, the status bar leaves first.

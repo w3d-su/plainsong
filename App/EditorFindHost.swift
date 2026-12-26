@@ -123,4 +123,9 @@ final class EditorFindHost {
             replaceBatch?.supersedeIfPreparing()
         }
     }
+
+    deinit {
+        presentationTask?.cancel()
+        replaceAllTask?.cancel()
+    }
 }

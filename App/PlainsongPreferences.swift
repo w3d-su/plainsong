@@ -327,12 +327,26 @@ final class PlainsongPreferences: ObservableObject {
         }
 
         var isStale = false
-        return try? URL(
+        guard let resolved = try? URL(
             resolvingBookmarkData: bookmarkData,
             options: [.withSecurityScope],
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
-        ).standardizedFileURL
+        ) else {
+            return nil
+        }
+        if isStale,
+           let refreshed = try? SecurityScopedAccess.withAccess(to: resolved, {
+               try resolved.bookmarkData(
+                   options: [.withSecurityScope],
+                   includingResourceValuesForKeys: nil,
+                   relativeTo: nil
+               )
+           })
+        {
+            userDefaults.set(refreshed, forKey: Keys.defaultFolderBookmarkData)
+        }
+        return resolved
     }
 
     enum Keys {

@@ -204,13 +204,16 @@ extension AppState {
         guard let url = sessionStateURL(for: shownSession) else {
             return false
         }
+        let sessionIdentity = ObjectIdentifier(shownSession)
         return !hasWorkspaceMutationRecoveryLoadFailure &&
             !isSaving &&
+            !registry.saveAsPanelSessions.contains(sessionIdentity) &&
             !hasPendingEditorSource(for: shownSession) &&
-            externalReloadTasks[ObjectIdentifier(shownSession)] == nil &&
-            indeterminateSessionWrites[ObjectIdentifier(shownSession)] == nil &&
-            !workspaceMutationWriteFences.contains(ObjectIdentifier(shownSession)) &&
-            !indeterminateWorkspaceMutationSessions.contains(ObjectIdentifier(shownSession)) &&
+            externalReloadTasks[sessionIdentity] == nil &&
+            externalDiskInspectionTasks[sessionIdentity] == nil &&
+            indeterminateSessionWrites[sessionIdentity] == nil &&
+            !workspaceMutationWriteFences.contains(sessionIdentity) &&
+            !indeterminateWorkspaceMutationSessions.contains(sessionIdentity) &&
             !detachedSessionURLs.contains(url) &&
             pendingExternalTexts[url] == nil &&
             pendingExternalFileVersions[url] == nil &&

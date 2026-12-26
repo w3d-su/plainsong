@@ -4,7 +4,8 @@ import WorkspaceKit
 
 @MainActor
 extension AppState {
-    func flushAutosaveIfNeeded() {
+    @discardableResult
+    func flushAutosaveIfNeeded() -> Set<ObjectIdentifier> {
         var sessions = registry.sessions(from: [.windowDocuments, .warmCache, .retired])
         sessions.sort { first, second in
             let firstURL = first.fileURL?.absoluteString ?? ""
@@ -12,13 +13,16 @@ extension AppState {
             return firstURL.utf8.lexicographicallyPrecedes(secondURL.utf8)
         }
 
+        var failedSessions: Set<ObjectIdentifier> = []
         for session in sessions where session.isDirty && canAutosave(session: session) {
             do {
                 try save(session: session)
             } catch {
+                failedSessions.insert(ObjectIdentifier(session))
                 present(error, title: "Could Not Save Changes", for: session)
             }
         }
+        return failedSessions
     }
 
     func scheduleAutosave() {
@@ -68,6 +72,9 @@ extension AppState {
     func moveCurrentAutosaveToBackground(for session: DocumentSession) {
         guard session === shownSession else { return }
         guard KeyWindowRouter.shared.isHome(self) else {
+            guard session.isDirty, sessionAutosaveTasks[ObjectIdentifier(session)] == nil else {
+                return
+            }
             scheduleBackgroundAutosave(for: session)
             return
         }
@@ -80,7 +87,7 @@ extension AppState {
 
     private func scheduleBackgroundAutosave(for session: DocumentSession) {
         cancelBackgroundAutosave(for: session)
-        guard canAutosave(session: session) else { return }
+        guard session.isDirty, canAutosave(session: session) else { return }
 
         let sessionIdentity = ObjectIdentifier(session)
         let token = UUID()
@@ -92,7 +99,7 @@ extension AppState {
                 return
             }
             // The scheduling window may have closed. The session outlives it in the registry,
-            // so a surviving façade saves it.
+            // so a surviving façade (including a closed owner still alive in the app) saves it.
             guard let session,
                   !Task.isCancelled,
                   registry.sessionAutosaveTasks[sessionIdentity]?.token == token
@@ -103,7 +110,11 @@ extension AppState {
             let prepared = await PreparedAutosave.prepare(for: session)
             guard !Task.isCancelled, registry.sessionAutosaveTasks[sessionIdentity]?.token == token else { return }
             registry.sessionAutosaveTasks[sessionIdentity] = nil
-            guard let facade = self ?? KeyWindowRouter.shared.home(for: registry),
+            let survivingFacade = self
+                ?? KeyWindowRouter.shared.home(for: registry)
+                ?? KeyWindowRouter.shared.closedOwner(for: registry)
+                ?? WorkspaceSceneReopener.shared.knownOwner.flatMap { $0.registry === registry ? $0 : nil }
+            guard let facade = survivingFacade,
                   session.isDirty, facade.canAutosave(session: session) else { return }
             do {
                 try facade.save(session: session, preparedAutosave: prepared)
@@ -118,7 +129,7 @@ extension AppState {
     /// document, which a sibling's watcher or reload can be acting on.
     func cancelAutosave(for session: DocumentSession) {
         let home = KeyWindowRouter.shared.home(for: registry) ?? self
-        if home.shownSession === session {
+        if home.shownSession === session || shownSession === session {
             autosaveTask?.cancel()
             autosaveTask = nil
         }

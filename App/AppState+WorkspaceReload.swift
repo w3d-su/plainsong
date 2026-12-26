@@ -51,6 +51,12 @@ extension AppState {
                       facade.workspaceRootContext === context,
                       facade.isCurrentWorkspaceReload(root: selectedRoot, generation: generation)
                 else { return }
+                if context.workspaceSnapshot == nil,
+                   let authority = context.registrationAuthority,
+                   facade.registry.workspaceRoots[authority]?.context === context
+                {
+                    facade.registry.workspaceRoots[authority] = nil
+                }
                 facade.present(error, title: errorTitle)
             }
         }
@@ -119,9 +125,31 @@ extension AppState {
     /// keep, say, `node_modules/pkg` alive in the new one.
     func workspaceScanPruning(root: URL) -> WorkspaceScanPruning {
         guard !sharedWorkspaceFacades.contains(where: \.showAllFiles) else { return .none }
-        let rootPrefixes = Set(Self.pathSpellings(of: root).map { $0.hasSuffix("/") ? $0 : $0 + "/" })
+        let knownAuthority: WorkspaceFileSystemRootAuthority? =
+            if let installed = workspaceSearchRootAuthority,
+               exactFileURLSpellingMatches(installed.originalRootURL, root)
+            {
+                installed
+            } else if let registered = workspaceRootContext.registrationAuthority,
+                      exactFileURLSpellingMatches(registered.originalRootURL, root)
+            {
+                registered
+            } else {
+                nil
+            }
+        let rawRootSpellings: Set<String> = if let knownAuthority {
+            Set([
+                root.standardizedFileURL.path(percentEncoded: false),
+                knownAuthority.originalRootURL.standardizedFileURL.path(percentEncoded: false),
+                knownAuthority.canonicalRootURL.standardizedFileURL.path(percentEncoded: false),
+            ])
+        } else {
+            Self.pathSpellings(of: root)
+        }
+        let rootPrefixes = Set(rawRootSpellings.map { $0.hasSuffix("/") ? $0 : $0 + "/" })
         func namesScannedRoot(_ authority: WorkspaceFileSystemRootAuthority) -> Bool {
-            [authority.originalRootURL, authority.canonicalRootURL].contains { url in
+            if authority == knownAuthority { return true }
+            return [authority.originalRootURL, authority.canonicalRootURL].contains { url in
                 let path = url.standardizedFileURL.path(percentEncoded: false)
                 return rootPrefixes.contains(path.hasSuffix("/") ? path : path + "/")
             }
@@ -131,16 +159,27 @@ extension AppState {
         for session in registry.sessions(from: [.windowDocuments, .warmCache]) {
             // Every spelling that may name the session inside this root; extra entries only
             // make the scan enumerate more.
-            if let location = retainedAnchoredSessionLocation(for: session),
-               namesScannedRoot(location.rootAuthority)
-            {
-                retained.insert(location.relativePath)
+            if let location = retainedAnchoredSessionLocation(for: session) {
+                if namesScannedRoot(location.rootAuthority) {
+                    retained.insert(location.relativePath)
+                }
+                continue
             }
             guard let fileURL = sessionStateURL(for: session) else { continue }
             if let installedAuthority, let relativePath = try? installedAuthority.relativePath(forFileURL: fileURL) {
                 retained.insert(relativePath)
+                continue
             }
-            for filePath in Self.pathSpellings(of: fileURL) {
+            let spellings: Set<String> =
+                if case let .proven(proof)? = unanchoredManagedSessionOwnershipProofs[ObjectIdentifier(session)] {
+                    Set([
+                        fileURL.standardizedFileURL.path(percentEncoded: false),
+                        proof.location.fileURL.standardizedFileURL.path(percentEncoded: false),
+                    ])
+                } else {
+                    Self.pathSpellings(of: fileURL)
+                }
+            for filePath in spellings {
                 for rootPrefix in rootPrefixes where filePath.hasPrefix(rootPrefix) {
                     retained.insert(String(filePath.dropFirst(rootPrefix.count)))
                 }
@@ -198,16 +237,20 @@ extension AppState {
         let session = shownSession
         let sessionIdentity = ObjectIdentifier(session)
         let stateURL = sessionStateURL(for: session)
+        let isDetached = stateURL.map(detachedSessionURLs.contains) ?? false
+        let isUneditedCleanDetach = isDetached
+            && stateURL.map { isUneditedSinceCleanDetach(session, at: $0) } == true
         return WorkspaceReloadCurrentSessionState(
             version: session.version,
             fileURL: session.fileURL,
             fileKind: session.fileKind,
             isDirty: session.isDirty,
+            isUneditedCleanDetach: isUneditedCleanDetach,
             stateURL: stateURL,
             binding: anchoredSessionFileBindings[sessionIdentity],
             indeterminateWrite: indeterminateSessionWrites[sessionIdentity],
             indeterminateContext: indeterminateSessionWriteContexts[sessionIdentity],
-            isDetached: stateURL.map(detachedSessionURLs.contains) ?? false,
+            isDetached: isDetached,
             pendingExternalText: stateURL.flatMap { pendingExternalTexts[$0] },
             pendingExternalVersion: stateURL.flatMap { pendingExternalFileVersions[$0] },
             lastKnownDiskHash: stateURL.flatMap { lastKnownDiskHashes[$0] },

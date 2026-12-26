@@ -41,6 +41,7 @@ struct SettingsView: View {
 private struct GeneralSettingsPane: View {
     @ObservedObject var preferences: PlainsongPreferences
     var updateSettings: UpdateSettingsModel?
+    @State private var defaultFolderIcon: NSImage?
 
     var body: some View {
         Form {
@@ -66,9 +67,13 @@ private struct GeneralSettingsPane: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             } icon: {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: folderURL.path(percentEncoded: false)))
-                                    .resizable()
-                                    .frame(width: 16, height: 16)
+                                if let icon = defaultFolderIcon {
+                                    Image(nsImage: icon)
+                                        .resizable()
+                                        .frame(width: 16, height: 16)
+                                } else {
+                                    Image(systemName: "folder")
+                                }
                             }
                             .help(folderURL.path(percentEncoded: false))
                         } else {
@@ -124,6 +129,16 @@ private struct GeneralSettingsPane: View {
         }
         .formStyle(.grouped)
         .modifier(GeneralSettingsHeight(fitsContent: updateSettings != nil))
+        .onAppear {
+            refreshDefaultFolderIcon(for: preferences.defaultFolderURL)
+        }
+        .onChange(of: preferences.defaultFolderURL) { _, newURL in
+            refreshDefaultFolderIcon(for: newURL)
+        }
+    }
+
+    private func refreshDefaultFolderIcon(for url: URL?) {
+        defaultFolderIcon = url.map { NSWorkspace.shared.icon(forFile: $0.path(percentEncoded: false)) }
     }
 
     private func chooseDefaultFolder() {

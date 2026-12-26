@@ -62,8 +62,17 @@ extension AppState {
         guard clearWorkspaceMutationTextRecovery(for: closingSession) else { return }
         discardRetiredEditorDocumentSession(closingSession, canonicalURL: key)
         clearSessionState(for: closingSession, fallbackURL: key)
-        shownSession = DocumentSession()
+        cancelPendingEditorNavigationIfNeeded()
+        if var tree = workspaceTree, tree.selectedNode != nil {
+            tree.selectNode(id: nil)
+            workspaceTree = tree
+        }
+        let empty = DocumentSession()
+        shownSession = empty
+        retainUnanchoredManagedSessionOwnership(for: empty)
+        refreshWorkspaceWatcherEventFilter()
         observeCurrentDocument()
+        scheduleCompletionWorkspaceRefresh()
         notifyEditorFindDocumentDidSwitch()
         promoteNextWorkspaceMutationRecoverySessionIfNeeded()
     }
@@ -464,6 +473,10 @@ extension AppState {
             switch unanchoredProof {
             case let .proven(proof):
                 unanchoredProofValue = proof
+            case .untitled:
+                // An untitled window owns no file on disk and must never block
+                // Save Copy, Save As, or Export in another window (BUG-03).
+                unanchoredProofValue = nil
             case .unavailable:
                 guard candidate === sourceSession else {
                     throw AppStateError.invalidSessionIdentity(refusalURL)

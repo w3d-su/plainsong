@@ -146,7 +146,8 @@ extension AppState {
             guard let retirement = retiredEditorDocumentSessions[canonicalURL],
                   retirement.session === session
             else {
-                preconditionFailure("Prepared retired reload activation changed before commit")
+                assertionFailure("Prepared retired reload activation changed before commit")
+                return
             }
             let sessionIdentity = ObjectIdentifier(session)
             let shouldRestartInspection = externalDiskInspectionTasks[sessionIdentity] != nil
@@ -342,6 +343,8 @@ extension AppState {
             return location.fileURL
         }
         switch unanchoredManagedSessionOwnershipProofs[ObjectIdentifier(session)] {
+        case .untitled:
+            return nil
         case let .proven(proof):
             return proof.location.fileURL
         case let .unavailable(fileURL):
