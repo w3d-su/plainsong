@@ -1,8 +1,6 @@
 import Foundation
 import MarkdownCore
 
-/// A review belongs to one open document and revision. Provider identities and URLs
-/// stay private. The UI returns only a choice from this review.
 public struct IOSCloudVersionReview: Identifiable, Sendable {
     public let id = UUID()
     public let revision: IOSDocumentRevision
@@ -18,13 +16,11 @@ public struct IOSCloudVersionChoice: Identifiable, Sendable {
     let key: IOSCloudVersionKey
 }
 
-/// Foundation specifies that a version's persistent identifier is immutable.
 struct IOSCloudVersionKey: Hashable, @unchecked Sendable {
     let identifier: AnyHashable
     let isCurrent: Bool
 }
 
-/// Constructed and used only inside one coordinated accessor.
 struct IOSCloudFileVersion {
     let key: IOSCloudVersionKey
     let url: URL
@@ -35,24 +31,20 @@ struct IOSCloudFileVersion {
     let resolve: () -> Void
 
     static func versions(at url: URL) throws -> [Self] {
-        guard let current = NSFileVersion.currentVersionOfItem(at: url) else {
-            throw IOSDocumentFailure.unavailable
-        }
+        guard let current = NSFileVersion.currentVersionOfItem(at: url) else { throw IOSDocumentFailure.unavailable }
         let others = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
-        return try ([current] + others).enumerated().map { index, version in
+        return try ([current] + others).enumerated().map { idx, version in
             guard let identifier = version.persistentIdentifier as? AnyHashable else {
                 throw IOSDocumentFailure.unavailable
             }
-            let isCurrent = index == 0
+            let isCurrent = idx == 0
             return Self(
                 key: IOSCloudVersionKey(identifier: identifier, isCurrent: isCurrent),
                 url: isCurrent ? url : version.url, needsDownload: !isCurrent && !version.hasLocalContents,
-                device: version.localizedNameOfSavingComputer,
-                date: version.modificationDate,
+                device: version.localizedNameOfSavingComputer, date: version.modificationDate,
                 install: { _ = try version.replaceItem(at: $0, options: []) },
                 resolve: {
                     version.isResolved = true
-                    // Resolution succeeded even if iCloud defers reclaiming the historical version.
                     try? version.remove()
                 }
             )
@@ -62,26 +54,22 @@ struct IOSCloudFileVersion {
 
 enum IOSCloudVersionIO {
     static func choices(from versions: [IOSCloudFileVersion], limit: Int) throws -> [IOSCloudVersionChoice] {
-        var remaining = limit
-        return try versions.map { version in
+        try versions.map { version in
             guard !version.needsDownload else { throw IOSDocumentFailure.access(.downloading) }
-            let bytes = try read(version.url, limit: remaining)
-            remaining -= bytes.count
+            let bytes = try read(version.url, limit: limit)
             guard let source = IOSDocumentTextCodec.decode(bytes) else {
                 throw IOSDocumentFailure.access(.unsupportedType)
             }
             return IOSCloudVersionChoice(
-                isCurrent: version.key.isCurrent, device: version.device, date: version.date,
-                source: source, key: version.key
+                isCurrent: version.key.isCurrent, device: version.device,
+                date: version.date, source: source, key: version.key
             )
         }
     }
 
-    /// The write coordinator excludes competing changes while rechecking the complete
-    /// version set, installing the chosen bytes and resolving the reviewed conflicts.
     static func apply(
         _ selected: UUID, review: IOSCloudVersionReview, at original: URL,
-        versions: [IOSCloudFileVersion], limit: Int, cancellation: Progress
+        versions: [IOSCloudFileVersion], limit: Int, cancellation: Progress = Progress(totalUnitCount: 1)
     ) throws {
         let fresh = try choices(from: versions, limit: limit)
         let reviewed = Dictionary(grouping: review.choices, by: \.key)
@@ -93,17 +81,23 @@ enum IOSCloudVersionIO {
                       return false
                   }
                   return ExactSourceText.matches(item.source, expected.source)
-              }), !cancellation.isCancelled else { throw IOSDocumentFailure.documentChanged }
-        if !chosen.isCurrent {
-            try version.install(original)
-        }
+              }), !cancellation.isCancelled
+        else { throw IOSDocumentFailure.documentChanged }
+        if !chosen.isCurrent { try version.install(original) }
         guard try read(original, limit: limit).elementsEqual(chosen.source.utf8) else {
             throw IOSDocumentFailure.indeterminate
         }
-        guard !cancellation.isCancelled else { throw IOSDocumentFailure.indeterminate }
         for other in versions where !other.key.isCurrent {
             other.resolve()
         }
+    }
+
+    static func checkedURL(_ url: URL, expected: URL, root: URL) throws -> URL {
+        let proven = try IOSWorkspaceRootAuthority.proveExisting(url, root: root)
+        guard IOSWorkspacePathAuthority.sameFile(url, expected),
+              try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
+        else { throw IOSDocumentFailure.documentChanged }
+        return proven
     }
 
     private static func read(_ url: URL, limit: Int) throws -> Data {
@@ -116,39 +110,37 @@ enum IOSCloudVersionIO {
         }
         return result
     }
-
-    static func checkedURL(_ url: URL, expected: URL, root: URL) throws -> URL {
-        let proven = try IOSWorkspaceRootAuthority.proveExisting(url, root: root)
-        guard IOSWorkspacePathAuthority.sameFile(url, expected),
-              try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
-        else { throw IOSDocumentFailure.documentChanged }
-        return proven
-    }
 }
 
 public extension IOSUIDocumentStore {
     func reviewCloudVersions(for identity: IOSDocumentIdentity) async throws -> IOSCloudVersionReview {
         let entry = try requireEntry(identity)
         let revision = try cloudRevision(entry)
-        let url = entry.location.fileURL, root = entry.lease.grant.rootURL, limit = maximumExternalBytes
-        let port = IOSSystemWorkspaceFilePort()
-        let enumerate = cloudVersionsAtURL
-        let pending = try await port.coordinate(url: url, reading: [.withoutChanges]) { urlIn in
-            let proven = try IOSCloudVersionIO.checkedURL(urlIn, expected: url, root: root)
-            return try enumerate(proven).filter(\.needsDownload).map(\.url)
+        let (url, root, limit, enumerate) = (
+            entry.location.fileURL, entry.lease.grant.rootURL, maximumExternalBytes, cloudVersionsAtURL
+        )
+        return try await withCloudOperationHold(entry) { timeout in
+            let pending = try await IOSCoordinatedIOExecutor.coordinateReading(
+                url: url, options: [.withoutChanges], timeoutNanoseconds: timeout
+            ) { urlIn in
+                let proven = try IOSCloudVersionIO.checkedURL(urlIn, expected: url, root: root)
+                return try enumerate(proven).filter(\.needsDownload).map(\.url)
+            }
+            for versionURL in pending {
+                guard try self.cloudRevision(entry) == revision else { throw IOSDocumentFailure.documentChanged }
+                try await IOSCoordinatedIOExecutor.coordinateReading(
+                    url: versionURL, options: [], timeoutNanoseconds: timeout
+                ) { _ in () }
+            }
+            let choices = try await IOSCoordinatedIOExecutor.coordinateReading(
+                url: url, options: [.withoutChanges], timeoutNanoseconds: timeout
+            ) { urlIn in
+                let proven = try IOSCloudVersionIO.checkedURL(urlIn, expected: url, root: root)
+                return try IOSCloudVersionIO.choices(from: enumerate(proven), limit: limit)
+            }
+            guard try self.cloudRevision(entry) == revision else { throw IOSDocumentFailure.documentChanged }
+            return IOSCloudVersionReview(revision: revision, choices: choices)
         }
-        // Apple supplies the version URLs. Coordinate each download outside the
-        // original item's accessor, then enumerate again for the reviewed bytes.
-        for versionURL in pending {
-            guard try cloudRevision(entry) == revision else { throw IOSDocumentFailure.documentChanged }
-            try await port.coordinate(url: versionURL, reading: []) { _ in () }
-        }
-        let choices = try await port.coordinate(url: url, reading: [.withoutChanges]) { urlIn in
-            let proven = try IOSCloudVersionIO.checkedURL(urlIn, expected: url, root: root)
-            return try IOSCloudVersionIO.choices(from: enumerate(proven), limit: limit)
-        }
-        guard try cloudRevision(entry) == revision else { throw IOSDocumentFailure.documentChanged }
-        return IOSCloudVersionReview(revision: revision, choices: choices)
     }
 
     func applyCloudVersion(_ selected: UUID, from review: IOSCloudVersionReview) async throws {
@@ -156,32 +148,50 @@ public extension IOSUIDocumentStore {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             entry.queue.enqueue {
                 do {
-                    guard try self.cloudRevision(entry) == review.revision
-                    else { throw IOSDocumentFailure.sourceChanged }
+                    guard try self.cloudRevision(entry) == review.revision else {
+                        throw IOSDocumentFailure.sourceChanged
+                    }
                     _ = try await self.persistStableRecovery(entry, reason: .externalConflict)
-                    guard try self.cloudRevision(entry) == review.revision
-                    else { throw IOSDocumentFailure.sourceChanged }
+                    guard try self.cloudRevision(entry) == review.revision else {
+                        throw IOSDocumentFailure.sourceChanged
+                    }
                     let cancellation = Progress(totalUnitCount: 1)
                     entry.cloudResolution = cancellation
                     defer { entry.cloudResolution = nil }
-                    let url = entry.location.fileURL, root = entry.lease.grant.rootURL,
-                        limit = self.maximumExternalBytes
-                    let enumerate = self.cloudVersionsAtURL
-                    try await IOSSystemWorkspaceFilePort().coordinate(url: url, writing: .forMerging) { urlIn in
-                        let proven = try IOSCloudVersionIO.checkedURL(urlIn, expected: url, root: root)
-                        try IOSCloudVersionIO.apply(
-                            selected, review: review, at: proven, versions: enumerate(proven),
-                            limit: limit, cancellation: cancellation
-                        )
+                    let (url, root, limit, enumerate) = (
+                        entry.location.fileURL, entry.lease.grant.rootURL,
+                        self.maximumExternalBytes, self.cloudVersionsAtURL
+                    )
+                    try await self.withCloudOperationHold(entry) { timeout in
+                        try await IOSCoordinatedIOExecutor.coordinateWriting(
+                            url: url, options: .forMerging, timeoutNanoseconds: timeout
+                        ) { urlIn in
+                            let proven = try IOSCloudVersionIO.checkedURL(urlIn, expected: url, root: root)
+                            try IOSCloudVersionIO.apply(
+                                selected, review: review, at: proven,
+                                versions: enumerate(proven), limit: limit, cancellation: cancellation
+                            )
+                        }
                     }
-                    guard try self.cloudRevision(entry) == review.revision
-                    else { throw IOSDocumentFailure.documentChanged }
+                    guard try self.cloudRevision(entry) == review.revision else {
+                        throw IOSDocumentFailure.documentChanged
+                    }
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
                 }
             }
         }
+    }
+
+    private func withCloudOperationHold<Value>(
+        _ entry: IOSDocumentEntry, _ body: (UInt64) async throws -> Value
+    ) async throws -> Value {
+        let service = (entry.lease as? IOSRetainedAccessLease)?.accessService
+        let ticket = service?.retainOperation(workspaceID: entry.location.workspaceID)
+        let timeout = service?.ports.coordinationTimeoutNanoseconds ?? IOSWorkspaceAccessPorts.defaultTimeoutNanoseconds
+        defer { if let ticket { service?.finish(ticket) } }
+        return try await body(timeout)
     }
 
     private func cloudRevision(_ entry: IOSDocumentEntry) throws -> IOSDocumentRevision {

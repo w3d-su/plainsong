@@ -70,7 +70,6 @@ private func item(_ root: URL, _ relativePath: String, directory: Bool) -> IOSWo
         isSymlink: false,
         fileSize: directory ? nil : 4,
         availability: .available(canWrite: true),
-        providerIdentity: nil,
-        bytes: nil
+        providerIdentity: nil
     )
 }
