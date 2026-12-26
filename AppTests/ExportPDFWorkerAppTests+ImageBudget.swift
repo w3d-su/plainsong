@@ -1,9 +1,48 @@
 import Foundation
+import PDFKit
 @testable import Plainsong
 import XCTest
 import zlib
 
 extension ExportPDFWorkerAppTests {
+    func testFileExportsOmitUnsupportedAliasesAndKeepTheContainedRasterLink() async throws {
+        let source = """
+        ![Blocked vector](blocked.svg)
+
+        ![Legal link](legal.png)
+
+        ![Blocked text](assets/blocked.txt)
+        """
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(text: source)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        for (name, target) in [
+            ("blocked.svg", "assets/pixel.png"), ("legal.png", "assets/pixel.png"), ("assets/blocked.txt", "pixel.png"),
+        ] {
+            try FileManager.default.createSymbolicLink(
+                atPath: fixture.root.appendingPathComponent(name).path, withDestinationPath: target
+            )
+        }
+        let html = fixture.exportsDirectory.appendingPathComponent("aliases.html")
+        let pdf = fixture.exportsDirectory.appendingPathComponent("aliases.pdf")
+        let recorder = fixture.record(returning: [html, pdf])
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsHTML()).value
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+        XCTAssertEqual(recorder.results.count, 2)
+        for result in recorder.results {
+            guard case .exported(_, 2, []) = result.result else {
+                return XCTFail("Expected only the legal image link to embed, got \(result.result)")
+            }
+        }
+        let markup = try String(contentsOf: html, encoding: .utf8)
+        let png = try Data(contentsOf: fixture.root.appendingPathComponent("assets/pixel.png"))
+        XCTAssertTrue(markup.contains("data:image/png;base64,\(png.base64EncodedString())"))
+        XCTAssertTrue(markup.contains(#"aria-label="Blocked vector""#))
+        XCTAssertTrue(markup.contains(#"aria-label="Blocked text""#))
+        let text = try XCTUnwrap(PDFDocument(url: pdf)?.string).filter { !$0.isWhitespace }
+        XCTAssertTrue(text.contains("Blockedvector"))
+        XCTAssertTrue(text.contains("Blockedtext"))
+    }
+
     func testLargeImageSetUsesOneTransferPerFileAndStillEnforcesBothBudgets() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAINSONG_EXPORT_IMAGE_BUDGET"] == "1")
         // Distinct paths totaling 136 MiB must fit the 256 MiB transfer budget.

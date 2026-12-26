@@ -22,7 +22,7 @@ extension ExportHTMLNoticeMapper {
                  "the preview, then export again.")
         case "html-too-large":
             (.resourceFailed, tooLargeDetail(for: product))
-        case "pdf-too-large":
+        case "pdf-too-large" where product == .pdf:
             (.resourceFailed, "The exported PDF exceeds the 128 MiB limit. Reduce image sizes or split the document.")
         case "request-too-large":
             (.resourceFailed, "The source document is too large to send to the renderer. Split it into smaller files.")

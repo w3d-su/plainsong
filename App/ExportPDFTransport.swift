@@ -151,6 +151,19 @@ struct ExportPDFTransport: Sendable {
         return try PropertyListDecoder().decode(type, from: read(count))
     }
 
+    /// A size refusal is the entire reply. Only a ready frame carries a payload.
+    func sendArtifact(_ artifact: ExportRenderArtifact, for format: ExportRendererOutput, version: Int) throws {
+        let count = artifact.data.count
+        if let failure = format.sizeFailure(forByteCount: count) {
+            return try send(failure)
+        }
+        try send(ExportPDFMessage.ready(
+            version: version, bytes: count, omissions: artifact.omittedImageCount,
+            shrunkPages: artifact.shrunkPages, timing: artifact.timing
+        ))
+        try output.write(contentsOf: artifact.data)
+    }
+
     func receiveArtifact(for format: ExportRendererOutput, bytes: Int, omissions: Int, pages: [ExportPDFShrunkPage],
                          timing: PreviewRenderTiming?) throws -> ExportRenderArtifact
     {

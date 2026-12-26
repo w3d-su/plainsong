@@ -315,18 +315,29 @@ final class ExportPDFTransportTests: XCTestCase {
         ).makeExportAccess())
         let svg = fixture.root.appendingPathComponent("vector.SVG")
         let link = fixture.root.appendingPathComponent("alias.png")
-        let alias = fixture.root.appendingPathComponent("alias.svg")
+        let pixel = fixture.root.appendingPathComponent("assets/pixel.png")
         try Data("<svg/>".utf8).write(to: svg)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: svg)
-        try FileManager.default.createSymbolicLink(
-            at: alias, withDestinationURL: fixture.root.appendingPathComponent("assets/pixel.png")
-        )
-        var budget = ExportPDFAssetBudget()
-        for url in [svg, link, alias] {
+        var rejected = [svg, link]
+        for name in ["alias.svg", "alias.txt", "extensionless"] {
+            let alias = fixture.root.appendingPathComponent(name)
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: pixel)
+            rejected.append(alias)
+        }
+        let bytes = try Data(contentsOf: pixel)
+        var budget = ExportPDFAssetBudget(remainingBytes: bytes.count)
+        for url in rejected {
             guard case .failure(.unsupportedType) = try budget.read(url, access: access) else {
-                return XCTFail("SVG requests and targets must stay out of the export pipe")
+                return XCTFail("Unexpected asset reply for \(url.lastPathComponent)")
             }
         }
+        let allowed = fixture.root.appendingPathComponent("allowed.JpG")
+        try FileManager.default.createSymbolicLink(at: allowed, withDestinationURL: pixel)
+        guard case let .image(target, payload) = try budget.read(allowed, access: access) else {
+            return XCTFail("Rejected aliases must leave the byte budget available for a legal symlink")
+        }
+        XCTAssertEqual(target, pixel.resolvingSymlinksInPath())
+        XCTAssertEqual(payload, bytes)
     }
 
     @MainActor
@@ -366,7 +377,7 @@ final class ExportPDFTransportTests: XCTestCase {
 
     /// Independent file offsets let us verify rejection before an advertised body
     /// without hanging a test on a pipe or allocating an oversized payload.
-    private func fileChannel() throws -> ExportPDFTransport {
+    func fileChannel() throws -> ExportPDFTransport {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data().write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }

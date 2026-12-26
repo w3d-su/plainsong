@@ -5,6 +5,73 @@ import UniformTypeIdentifiers
 import XCTest
 
 final class ExportResourceResolverReviewTests: XCTestCase {
+    func testExportChecksEachAliasBeforeReusingTheResolvedRaster() async throws {
+        let root = try makeRoot().resolvingSymlinksInPath()
+        let images = root.appendingPathComponent("images", isDirectory: true)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: false)
+        let target = root.appendingPathComponent("pixel.png")
+        let png = try ExportRasterFixture.encoded(.png)
+        try png.write(to: target)
+        for name in ["blocked.svg", "images/legal link.JpG", "images/blocked.txt"] {
+            try FileManager.default.createSymbolicLink(
+                at: root.appendingPathComponent(name),
+                withDestinationURL: target
+            )
+        }
+        // A rejected name must neither poison a later legal reference nor
+        // inherit an embed decision already cached for the same target.
+        let resources = [
+            ExportResourceDescriptor(resourceID: "before", kind: .image, src: "asset://blocked.svg"),
+            ExportResourceDescriptor(resourceID: "legal", kind: .image, src: "asset://images/legal%20link.JpG"),
+            ExportResourceDescriptor(resourceID: "after", kind: .image, src: "asset://images/blocked%2Etxt"),
+            ExportResourceDescriptor(resourceID: "direct", kind: .image, src: "asset://pixel.png?plainsong-root=test"),
+        ]
+        let direct = ExportResourceResolver.resolve(resources, assetRoot: root, previewDirectory: nil)
+        let access = PreviewAssetTestSupport.access(root: root, generation: 1)
+        let reader = GrantMatchingAssetReader(expected: access)
+        let leased = await ExportResourceResolver.resolve(
+            resources, assetRoot: root, previewDirectory: nil,
+            loadAsset: PreviewController.exportAssetLoader(reader: reader, access: access)
+        )
+
+        XCTAssertEqual(reader.recorded.map(\.resolvedURL), [target])
+        let expected: [ExportResourceOutcome] = [
+            .omit(resources[0], reason: "unresolved"),
+            .init(
+                resourceID: "legal",
+                kind: .image,
+                action: .embed,
+                dataURI: "data:image/png;base64,\(png.base64EncodedString())"
+            ),
+            .omit(resources[2], reason: "unresolved"),
+            .init(resourceID: "direct", kind: .image, action: .embed, dataURIFrom: "legal"),
+        ]
+        XCTAssertEqual(direct, expected)
+        XCTAssertEqual(leased, expected)
+    }
+
+    func testUnsupportedRequestOrTargetNeverReachesTheExportReader() async throws {
+        let root = try makeRoot().resolvingSymlinksInPath()
+        let png = try ExportRasterFixture.encoded(.png)
+        for (name, target) in [("alias.txt", "pixel.png"), ("alias.png", "vector.svg")] {
+            let file = root.appendingPathComponent(target)
+            try png.write(to: file)
+            try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(name), withDestinationURL: file)
+        }
+        let resources = [
+            ExportResourceDescriptor(resourceID: "request", kind: .image, src: "asset://alias.txt?name=valid.png"),
+            ExportResourceDescriptor(resourceID: "target", kind: .image, src: "asset://alias.png"),
+        ]
+        let outcomes = await ExportResourceResolver.resolve(
+            resources, assetRoot: root, previewDirectory: nil,
+            loadAsset: { url in
+                XCTFail("Unsupported alias reached the reader as \(url.lastPathComponent)")
+                throw PreviewAssetReadFailure.unsupportedType
+            }
+        )
+        XCTAssertEqual(outcomes.map(\.action), [.omit, .omit])
+    }
+
     /// R19: one accepted image referenced many times must cross the bridge once, not once
     /// per reference (100 references to a 10 MiB PNG were a ~1.3 GB finalization string).
     func testHundredReferencesToOneImageSerializeItsDataURIOnce() throws {

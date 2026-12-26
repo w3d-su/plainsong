@@ -188,7 +188,12 @@ enum ExportResourceResolver {
         }
         let fileURL: URL
         do {
-            fileURL = try AssetURLResolver(allowedRoot: assetRoot).resolve(url)
+            let paths = try AssetURLResolver(allowedRoot: assetRoot).resolvePaths(url)
+            // Check the alias before sharing an earlier decision for its target.
+            // The target's MIME type still governs decoding and embedding.
+            _ = try AssetURLPolicy.mimeType(for: paths.requested)
+            _ = try AssetURLPolicy.mimeType(for: paths.resolved)
+            fileURL = paths.resolved
         } catch AssetURLResolverError.pathEscapesRoot {
             return .resolved(ExportResourceOutcome.omit(resource, reason: "escapes-root"))
         } catch {

@@ -719,7 +719,10 @@ names, and `completionWorkspace` republishes only when its value changes literal
   fails. Validation runs off the main actor; the reader's file and the requested file
   must agree on being SVG, and the Mac reader reads only a regular file, bounded. `data:image/svg+xml` and inline
   `<svg>` stay blocked. HTML and PDF export do not embed SVG yet. Other active or
-  ambiguous formats are rejected.
+  ambiguous formats are rejected. Export checks both the requested image name and
+  the resolved target against the raster extension allowlist before reusing a prior
+  result. In-root symlinks between allowed names remain valid. The target's MIME
+  type must match the decoded image.
 - Link clicks: intercepted in Swift. `http(s)` → `NSWorkspace.open` (external browser).
   Relative `.md`/`.mdx` → open that file in the editor. The `href` arrives percent-encoded
   (remark encodes non-ASCII and spaces), so the App cuts the query and fragment, decodes the
