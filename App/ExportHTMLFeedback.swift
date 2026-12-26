@@ -217,32 +217,18 @@ enum ExportHTMLNoticeMapper {
                 failureTitle(for: product),
                 "The editor was still applying your latest typing. Try again."
             )
-        case .renderFailed(reason: "mdx-stale-or-error"):
+        case let .renderFailed(reason):
+            title = failureTitle(for: product)
+            (group, detail) = renderFailureDetail(reason, product: product)
+        case .imageRequestLimit:
             (group, title, detail) = (
-                .mdxError,
-                failureTitle(for: product),
-                "The MDX document has a syntax error, so it can’t be exported. Fix the error shown in " +
-                    "the preview, then export again."
+                .resourceFailed, failureTitle(for: product),
+                "The export exceeded 8,192 image requests. Remove repeated images or split the document."
             )
-        case let .renderFailed(reason) where ["invalid-export-resources", "invalid-finalization",
-                                              "resources-changed", "image-undecoded", "html-too-large"]
-                 .contains(reason):
+        case .imageTransferLimit:
             (group, title, detail) = (
-                .resourceFailed,
-                failureTitle(for: product),
-                reason == "html-too-large"
-                    ? Self.tooLargeDetail(for: product)
-                    : "The document’s images or fonts couldn’t be prepared for export. Try again."
-            )
-        case .renderFailed(reason: "timeout"):
-            (group, title, detail) = (
-                .renderFailed, failureTitle(for: product), "The export took too long. Try again."
-            )
-        case .renderFailed:
-            (group, title, detail) = (
-                .renderFailed,
-                failureTitle(for: product),
-                "The document couldn’t be rendered for export. Try again."
+                .resourceFailed, failureTitle(for: product),
+                "The export exceeded 256 MiB of image transfers. Shrink the images or split the document."
             )
         }
         return ExportHTMLNotice(

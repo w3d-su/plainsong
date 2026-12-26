@@ -50,7 +50,7 @@ final class ExportNetworkInterceptorTests: XCTestCase {
             export.setWorkspaceAssetRoot(directory)
 
             let render = await export.renderForExport(change)
-            guard case let .completed(renderID) = render else {
+            guard case let .completed(renderID, _) = render else {
                 return XCTFail("Expected the export render to complete, got \(render)")
             }
             XCTAssertEqual(proxy.connections, [], "render issued HTTP(S) requests (\(fileKind))")

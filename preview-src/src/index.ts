@@ -79,7 +79,8 @@ initializeMermaid("system");
 
 window.PlainsongBridge = {
   receive(message: BridgeMessage) {
-    void receive(message);
+    const handled = receive(message);
+    if (message.name === "render" && message.payload.isExport) return handled;
   },
 };
 
@@ -270,7 +271,9 @@ async function render(payload: Extract<BridgeMessage, { name: "render" }>["paylo
     highlightCodeBlocks(template.content);
     previewRoot.appendChild(template.content);
   } else {
-    if (!patched) mermaidPatch = patchPreviewRoot(previewRoot, parse(next.html), mermaidRenderer, slots);
+    if (!patched) {
+      mermaidPatch = patchPreviewRoot(previewRoot, parse(next.html), mermaidRenderer, slots, payload.isExport);
+    }
     highlightCodeBlocks(previewRoot);
   }
   displayedSegments = next.segments;

@@ -126,7 +126,7 @@ extension ExportHTMLCommandAppTests {
             XCTAssertEqual(recorder.results.map(\.result), [.written(.notCommitted(failure))])
             XCTAssertEqual(fixture.appState.exportHTMLNotice?.group, group)
             XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
-            XCTAssertTrue(recorder.controllers.allSatisfy(\.isInvalidated))
+            XCTAssertTrue(recorder.controllers.isEmpty)
         }
     }
 }

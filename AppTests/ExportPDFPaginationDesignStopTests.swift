@@ -27,7 +27,7 @@ final class ExportPDFPaginationDesignStopTests: XCTestCase {
         let render = await controller.renderForExport(DocumentTextChange(
             text: source, version: 1, fileKind: .markdown, fileURL: nil
         ))
-        guard case let .completed(renderID) = render else {
+        guard case let .completed(renderID, _) = render else {
             return XCTFail("Expected exact render completion: \(render)")
         }
         let ready = await controller.exportHTML(matchingRenderID: renderID)

@@ -1,0 +1,22 @@
+[
+  {
+    "width": 800,
+    "height": 14386,
+    "boxes": 342,
+    "connectors": 228,
+    "minRowGap": 42,
+    "topClearance": 146,
+    "bottomClearance": 30,
+    "rgbSHA256": "f2a220b27d095d809c387e88e561c275c661c816b689d786bab3ed874efee095"
+  },
+  {
+    "width": 800,
+    "height": 5508,
+    "boxes": 138,
+    "connectors": 92,
+    "minRowGap": 42,
+    "topClearance": 12,
+    "bottomClearance": 15,
+    "rgbSHA256": "f840e14a8f477c01564001e320ccc3f128b737e34ee70956719f8429ad833477"
+  }
+]

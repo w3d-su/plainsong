@@ -1,0 +1,26 @@
+{
+  "changedFromRawMerge": [
+    "App/Resources/preview/bundle.js"
+  ],
+  "conflictStages": [
+    "100644 1b0f5a8f5f348c80e2d651d3eec87a4b689023aa 1\tApp/Resources/preview/bundle.js",
+    "100644 ef1c4aa8c5417205d298df8854249887a7d79e4f 2\tApp/Resources/preview/bundle.js",
+    "100644 f96a406c3a82054183fec3b6e31a65bc1525c7a6 3\tApp/Resources/preview/bundle.js"
+  ],
+  "generatedFiles": 25,
+  "gitMergeTree": "05a4f76dc6c4790e63c3c9c5f6047d6f8c592cec",
+  "independentBuildsAgree": true,
+  "integratedTree": "2e3cc6515de8b96eea4ac9abaa0a11f84c22339e",
+  "logs": {
+    "build.log": "b23ae12b0483b7dbae23152d2fa853ae8a1a487b2401093a2bbd7892c9801149",
+    "frontend.log": "51469194b1510eccb52c8782eeb5d75eeba109f811e16a838b0185bc892aac22",
+    "install.log": "b654665685215c21332ab5908cbe11214e0c49f86304139ce0bf8779d3867fed",
+    "rebuild.log": "b23ae12b0483b7dbae23152d2fa853ae8a1a487b2401093a2bbd7892c9801149",
+    "typecheck.log": "8fa1cf5506304e8abac55868e7f1a136c9b1dde57a3981a382da4c21ea129a6f"
+  },
+  "main": "2d7fdfb00d3c4b4a3db8f5e26372a09854e63bc7",
+  "mergedPreviewSourceTree": "ed7a96e1d4eb70cb360f1a6cb1f02a6a85a43411",
+  "prSnapshot": "e8b68bb65a2b8ed15a94425791e7e6fa54a6aa87",
+  "ranTypecheckAndTests": true,
+  "regeneratedBundleSHA256": "aff3a24e579b28e3e7d709f72ba091a3c09b855afe817125571b0e0b77e5f13e"
+}

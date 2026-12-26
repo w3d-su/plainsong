@@ -207,7 +207,13 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   newest request replaces the pending one, sent when the in-flight render posts
   `renderComplete` or after a 2 s watchdog (a throwing md pipeline or a stale-dropped render
   posts nothing). Stale `renderComplete` responses still free the slot but are otherwise
-  ignored. A session render whose (session, version, file, presented document, asset root,
+  ignored. The watchdog releases the live dispatch slot and its timing sample.
+  A dedicated export waits up to 15 s for its exact render ID and source version.
+  Record the deadline before dispatch and check it when processing the completion,
+  even when the main actor has yet to run the timer.
+  Its WebKit call awaits the JavaScript render promise. Only the bridge completion
+  authorizes reading the DOM. A resolved call alone cannot authorize an export.
+  A session render whose (session, version, file, presented document, asset root,
   theme, remote-image policy, line breaks) equals the last submission is dropped as a
   duplicate. A queued render reads the last three when it is sent, and the submission
   records the values it was sent with, so the key always names what the DOM shows.
@@ -751,6 +757,30 @@ the rendered slug.
   when another document is shown. If only the https-image exception fails, the preference
   is treated as off. Export keeps the blocking list for its whole life and will not tell
   JavaScript that remote images are allowed.
+- **PDF and HTML export on Mac** starts one sandbox-inheriting `PlainsongPDFRenderer` after
+  destination inspection. It owns the dedicated offscreen `PreviewController` and
+  the correlated render and HTML barrier. HTML returns the serialized document
+  at that point. PDF continues through capture. The app retains the workspace
+  grant, serves only raster images within the snapshot's root, and owns the final
+  revision check and one-shot write. The worker bounds frames, transfers and image
+  requests, stops on a new source revision or quit, and escalates an ignored stop
+  after 500 ms. The ready message must carry the version confirmed by
+  `renderComplete`. Timing is optional. A broken transfer reports the renderer's
+  exit status or signal without retaining stderr. Exceeding 8,192 image
+  requests or 256 MiB of image transfers stops the export with a resource notice.
+  Before announcing readiness the renderer rejects HTML over 64 MiB and PDF
+  over 128 MiB with a format-specific size notice. The host also enforces both limits.
+  Print stays in the app. Only windowless captures on macOS 27 queue a no-op
+  WebKit reply per page, including Print. Each page retains its 60-second deadline.
+  See the [isolation decision](docs/decisions/2026-12-15-pdf-export-input.md)
+  and [transfer limits](docs/decisions/2026-12-16-export-renderer-boundaries.md).
+  The [render and typing follow-up](docs/decisions/2026-12-20-export-render-and-typing.md)
+  defines the version check, diagnostics and scope of the extra reply.
+  The renderer's embedded background-only policy applies on each architecture.
+  WebKit initializes AppKit after receipt of a request. The app overlaps
+  [one background query](docs/decisions/2026-12-21-export-diagrams-and-input.md)
+  against its own temporary directory with rendering. The writer still checks
+  the snapshot, ownership, actual destination and parent at publication.
 - **Local assets:** custom scheme `asset://` via `WKURLSchemeHandler`. JS rewrites
   relative image/link `src` to `asset://<workspace-relative-path>`; the handler resolves
   against the current file's directory / workspace root. Render payloads carry an opaque
@@ -767,7 +797,10 @@ the rendered slug.
   fails. Validation runs off the main actor; the reader's file and the requested file
   must agree on being SVG, and the Mac reader reads only a regular file, bounded. `data:image/svg+xml` and inline
   `<svg>` stay blocked. HTML and PDF export do not embed SVG yet. Other active or
-  ambiguous formats are rejected.
+  ambiguous formats are rejected. Export checks both the requested image name and
+  the resolved target against the raster extension allowlist before reusing a prior
+  result. In-root symlinks between allowed names remain valid. The target's MIME
+  type must match the decoded image.
 - Link clicks: intercepted in Swift. `http(s)` → `NSWorkspace.open` (external browser).
   Relative `.md`/`.mdx` → open that file in the editor. The `href` arrives percent-encoded
   (remark encodes non-ASCII and spaces), so the App cuts the query and fragment, decodes the
@@ -859,6 +892,15 @@ against live DOM (retaining a changed diagram's prior SVG while pending) → res
 pending Mermaid wrappers. This preserves unchanged Mermaid SVG DOM, unchanged
 highlighted-code DOM, scroll position, and image loads.
 
+Live preview publishes each diagram as it finishes. In a dedicated export, keep
+the placeholders in the page while Mermaid measures the remaining diagrams.
+After the last measurement, publish the results in order through the same
+sanitizer and descriptor checks, before sending `renderComplete`. This avoids
+laying out the growing set of finished SVGs on every subsequent measurement.
+The dedicated bridge call awaits this work. Only the matching completion can
+authorize the HTML barrier. The [large-diagram measurements](docs/perf/2026-12-21-export-diagrams-and-input.md)
+cover both layout and bridge lifetime at the same 15-second deadline.
+
 Frontmatter is **not** rendered as a table in the preview body; it is stripped (shown in
 the Frontmatter panel, §10). Optional toggle to show it as a styled block. A leading `---`
 with no closing fence is not frontmatter in the preview: `remark-frontmatter` runs only
@@ -882,7 +924,7 @@ JSON-encoded into an `evaluateJavaScript` script. Both carry the same message sh
 | Direction | Message | Payload |
 |---|---|---|
 | JS→Swift | `ready` | `{protocolVersion}` |
-| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, lineBreaks}` (`lineBreaks` is `standard` or `preserve`, protocol v9); `renderID` is a controller-assigned globally-monotonic stale-drop key (ordered across document switches); `version` is the per-document `DocumentSession.version` used only for `checkboxToggled` round-tripping; `baseDir` is the workspace-root-relative parent directory for the rendered file, or `null` for single-file/root renders |
+| Swift→JS | `render` | `{renderID, version, fileKind, text, baseDir, assetRootID, theme, allowRemoteImages, lineBreaks, isExport}` (protocol v10). `renderID` orders renders across document switches. The per-document `version` confirms checkbox writeback and export completion. `baseDir` is the workspace-root-relative parent directory, or `null` for single-file/root renders. `lineBreaks` is `standard` or `preserve`. Only dedicated export and Print set `isExport` to true. |
 | JS→Swift | `renderComplete` | `{renderID, version, blockCount}` |
 | Swift→JS | `scrollToLine` | `{line, animated}` |
 | JS→Swift | `previewScrolled` | `{topVisibleLine}` (only while preview owns scroll) |
@@ -1166,6 +1208,15 @@ of 5 ms on performance cores and 16 ms on efficiency cores. Capture per-core cyc
 with the default timing probe and investigate compression in separate memory runs.
 The earlier E9 bursts lack these counters and their after-idle overruns remain open
 (`docs/perf/2026-11-28-idle-first-keystroke.md`).
+
+For E9, `Scripts/run-export-html-e9.sh --typing Release` checks two workloads
+for each file format. Editing the exported revision must stop the operation
+without writing. Compare that first key to its idle-matched control, and check
+the next three positions separately even when the export has finished. Editing a
+second document must let the export finish and supply both the first ten and
+sustained samples. The [proposed E9 criteria](docs/decisions/2026-12-20-export-render-and-typing.md)
+retain the Release limits. The workload change needs maintainer approval.
+These hosted measures leave the physical typing gate open.
 
 M5 planning note: the highlight budget is accepted only from visible-range-first
 highlighting instrumentation, not from the historical 250 KB full-document inline
@@ -1471,8 +1522,13 @@ make format           # swiftformat . && swiftlint --fix
   `Downloader.xpc` (`--preserve-metadata=entitlements`), `Autoupdate`, `Updater.app`,
   and `Sparkle.framework`, then the app. Signing never uses `--deep`. The Developer ID
   path adds `-o runtime --timestamp`. Both paths then run `codesign --verify --strict`
-  on each nested item and `codesign --verify --deep --strict` on the finished app
-  (verification only). A shipped plist whose `PLAINSONG_UPDATES_ENABLED` is not `NO`
+  on each nested item including the embedded PDF renderer and `codesign --verify --deep --strict`
+  on the finished app (verification only). The renderer's signature must carry exactly
+  the sandbox and inheritance entitlements. Check its signing identifier per slice
+  and, for Developer ID, the authority, hardened runtime and secure timestamp.
+  The release switch strips the app and renderer after dSYM generation. Both dSYMs
+  must match every architecture and ship only in the private symbol archive.
+  A shipped plist whose `PLAINSONG_UPDATES_ENABLED` is not `NO`
   must have the pinned EdDSA public key (compared as decoded bytes), the expected HTTPS
   feed, `SURequireSignedFeed`, and `SUVerifyUpdateBeforeExtraction`; the script's
   `--self-test` also requires `project.yml` to carry that key and feed. The key check matches Sparkle 2.10.0: trim

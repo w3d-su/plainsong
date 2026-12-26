@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 @preconcurrency import WebKit
 
-public enum ExportPDFCaptureError: Error, Equatable, Sendable {
+public enum ExportPDFCaptureError: Error, Equatable, Sendable, Codable {
     case invalidated
     case webContentProcessTerminated
     case geometryUnstable
@@ -26,7 +26,7 @@ public enum ExportPDFCaptureError: Error, Equatable, Sendable {
 
 /// One PDF page that was scaled down in PDF space because its own width exceeded the
 /// 14,400 pt user space.
-public struct ExportPDFShrunkPage: Equatable, Sendable {
+public struct ExportPDFShrunkPage: Equatable, Sendable, Codable {
     /// 1-based page number in the written document.
     public let pageNumber: Int
     /// The PDF-space factor the page was drawn at (< 1).
@@ -138,6 +138,7 @@ extension PreviewController {
             } catch {
                 try checkExportAlive()
                 try Task.checkCancellation()
+                if let failure = error as? ExportPDFCaptureError { throw failure }
                 throw ExportPDFCaptureError.captureFailed(error.localizedDescription)
             }
             // One planned page must come back as exactly one PDF page: a piece WebKit

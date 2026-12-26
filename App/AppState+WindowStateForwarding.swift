@@ -152,7 +152,6 @@ extension AppState {
     }
 
     var exportHTMLOperations: ExportHTMLOperationRegistry {
-        get { windowState.exportHTMLOperations }
-        _modify { yield &windowState.exportHTMLOperations }
+        windowState.exportHTMLOperations
     }
 }

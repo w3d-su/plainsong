@@ -92,6 +92,67 @@ final class ExportHTMLFeedbackAppTests: XCTestCase {
         }
     }
 
+    func testRendererLimitsIdentifyTheResourceAndProductWithoutLeakingProcessDetails() throws {
+        let cases: [(ExportHTMLStopReason, String)] = [
+            (.imageRequestLimit, "8,192 image requests"),
+            (.imageTransferLimit, "256 MiB of image transfers"),
+        ]
+        for product in [ExportCommandProduct.html, .pdf] {
+            for (reason, detail) in cases {
+                let notice = try XCTUnwrap(ExportHTMLNoticeMapper.stopped(reason, operationID: 1, product: product))
+                XCTAssertEqual(notice.group, .resourceFailed)
+                XCTAssertTrue(notice.title.contains(product.pathExtension.uppercased()))
+                XCTAssertTrue(notice.accessibilityLabel.contains(detail))
+                XCTAssertTrue(notice.message.contains("Nothing was written."))
+            }
+            let crash = try XCTUnwrap(ExportHTMLNoticeMapper.stopped(
+                .renderFailed(reason: "renderer-exited(signal=9)"), operationID: 1, product: product
+            ))
+            XCTAssertTrue(crash.message.contains("renderer stopped unexpectedly"))
+            XCTAssertFalse(crash.message.contains("signal"))
+        }
+    }
+
+    func testPDFSizeLimitIsDistinctFromTheIntermediateHTMLLimit() throws {
+        for (reason, limit) in [("html-too-large", "64 MiB"), ("pdf-too-large", "128 MiB")] {
+            let notice = try XCTUnwrap(ExportHTMLNoticeMapper.stopped(
+                .renderFailed(reason: reason), operationID: 1, product: .pdf
+            ))
+            XCTAssertEqual(notice.group, .resourceFailed)
+            XCTAssertTrue(notice.title.contains("PDF"))
+            XCTAssertTrue(notice.accessibilityLabel.contains(limit))
+            XCTAssertTrue(notice.message.hasPrefix("Nothing was written."))
+        }
+    }
+
+    func testUnexpectedPDFSizeFailureDoesNotAdvertiseAPDFLimitForHTMLOrPrint() throws {
+        for product in [ExportCommandProduct.html, .print] {
+            let notice = try XCTUnwrap(ExportHTMLNoticeMapper.stopped(
+                .renderFailed(reason: "pdf-too-large"), operationID: 1, product: product
+            ))
+            XCTAssertEqual(notice.group, .renderFailed)
+            XCTAssertFalse(notice.accessibilityLabel.contains("128 MiB"))
+            XCTAssertTrue(notice.message.hasPrefix("Nothing was written."))
+        }
+    }
+
+    func testRendererDeadlineAndRequestSizeExplainWhyAnUnchangedRetryMayFail() throws {
+        for product in [ExportCommandProduct.html, .pdf] {
+            for (reason, detail) in [("renderer-deadline", "3-minute limit"), (
+                "request-too-large",
+                "source document"
+            )] {
+                let notice = try XCTUnwrap(ExportHTMLNoticeMapper.stopped(
+                    .renderFailed(reason: reason), operationID: 1, product: product
+                ))
+                XCTAssertEqual(notice.group, reason == "renderer-deadline" ? .renderFailed : .resourceFailed)
+                XCTAssertTrue(notice.message.contains("Nothing was written."))
+                XCTAssertTrue(notice.accessibilityLabel.contains(detail))
+                XCTAssertFalse(notice.message.contains("Try again"))
+            }
+        }
+    }
+
     func testStopReasonsHaveDistinctAccessibleMessagesAndStableControls() throws {
         let cases: [(ExportHTMLStopReason, ExportHTMLNoticeGroup)] = [
             (.untitledDocument, .saveDocumentFirst), (.unprovenDocumentOwnership, .saveDocumentFirst),

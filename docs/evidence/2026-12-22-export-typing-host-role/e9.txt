@@ -1,0 +1,32 @@
+asis, host left alone. Load 5.6 at admission, 4.3-18.9 during the rounds. Times in ms from the start of an insertion to the hosted update
+  sameDocument   html G0 PASS G1 PASS G2 PASS  during the export n  16  longest   7.76  >=16 0  without n 480  >=16 16
+      firstKeystroke       n  16/ 16  median 11.77 ->  4.16  difference -7.61 (95% -9.87 to -5.02)  p95 18.83 ->  7.76
+      afterCancellationKey n  48/ 48  median  9.57 ->  4.23  difference -5.34 (95% -6.64 to -3.98)  p95 15.59 ->  5.38
+  sameDocument   pdf  G0 PASS G1 PASS G2 PASS  during the export n  16  longest   6.01  >=16 0  without n 480  >=16 18
+      firstKeystroke       n  16/ 16  median 12.85 ->  5.00  difference -7.86 (95% -9.27 to -6.11)  p95 17.38 ->  6.01
+      afterCancellationKey n  48/ 48  median  8.49 ->  4.44  difference -4.05 (95% -5.58 to -3.24)  p95 15.91 ->  5.77
+  secondDocument html G0 PASS G1 PASS G2 PASS  during the export n 278  longest   8.52  >=16 0  without n 480  >=16 25
+      burstStart           n 160/139  median  9.31 ->  4.50  difference -4.82 (95% -5.99 to -4.14)  p95 15.77 ->  6.07
+      sustained            n 320/139  median  9.21 ->  4.20  difference -5.01 (95% -5.49 to -4.41)  p95 16.43 ->  5.40
+  secondDocument pdf  G0 PASS G1 PASS G2 PASS  during the export n 912  longest  11.69  >=16 0  without n 480  >=16 47
+      burstStart           n 160/160  median  9.79 ->  4.67  difference -5.12 (95% -6.52 to -3.47)  p95 18.23 ->  5.50
+      sustained            n 320/752  median 10.05 ->  4.45  difference -5.61 (95% -6.21 to -4.81)  p95 17.19 ->  5.27
+  With a constant added to every key of the export arm: 0 ms passes, 1 ms passes, 2 ms passes, 3 ms passes, 4 ms passes, 5 ms FAILS
+focal, host held in the role of the app in front. Load 4.5 at admission, 4.2-65.1 during the rounds. Times in ms from the start of an insertion to the hosted update
+  sameDocument   html G0 PASS G1 PASS G2 PASS  during the export n  16  longest   5.48  >=16 0  without n 480  >=16 1
+      firstKeystroke       n  16/ 16  median  7.95 ->  4.56  difference -3.39 (95% -4.91 to -2.09)  p95 10.50 ->  5.48
+      afterCancellationKey n  48/ 48  median  5.24 ->  4.17  difference -1.07 (95% -2.69 to -0.14)  p95  9.34 ->  4.98
+  sameDocument   pdf  G0 PASS G1 PASS G2 PASS  during the export n  16  longest   7.06  >=16 0  without n 480  >=16 1
+      firstKeystroke       n  16/ 16  median  8.54 ->  5.09  difference -3.44 (95% -4.22 to -2.13)  p95 11.39 ->  7.06
+      afterCancellationKey n  48/ 48  median  5.73 ->  4.52  difference -1.21 (95% -2.29 to -0.25)  p95  9.90 ->  5.64
+  secondDocument html G0 PASS G1 PASS G2 PASS  during the export n 280  longest   5.99  >=16 0  without n 480  >=16 0
+      burstStart           n 160/150  median  5.59 ->  4.43  difference -1.16 (95% -1.49 to -0.88)  p95  9.08 ->  5.13
+      sustained            n 320/130  median  5.34 ->  4.34  difference -1.00 (95% -1.29 to -0.57)  p95  9.13 ->  5.06
+  secondDocument pdf  G0 PASS G1 PASS G2 PASS  during the export n 934  longest 125.82  >=16 1  without n 480  >=16 0
+      burstStart           n 160/160  median  6.93 ->  4.65  difference -2.28 (95% -2.92 to -1.93)  p95 10.64 ->  6.02
+      sustained            n 320/774  median  6.64 ->  4.40  difference -2.24 (95% -2.59 to -1.63)  p95 10.22 ->  5.24
+      139.86 ms from the deadline in round 6 position 9: waited 14.04 to start and took 125.82, 19.94 of that on the CPU, load 55 before the round and 55 after it
+      121.29 ms from the deadline in round 6 position 10: waited 115.70 to start and took 5.59, 4.68 of that on the CPU, load 55 before the round and 55 after it
+      59.74 ms from the deadline in round 6 position 11: waited 56.53 to start and took 3.21, 3.05 of that on the CPU, load 55 before the round and 55 after it
+      16.07 ms from the deadline in round 15 position 20: waited 0.24 to start and took 15.82, 4.60 of that on the CPU, load 25 before the round and 20 after it
+  With a constant added to every key of the export arm: 0 ms passes, 1 ms passes, 2 ms FAILS, 3 ms FAILS, 4 ms FAILS, 5 ms FAILS

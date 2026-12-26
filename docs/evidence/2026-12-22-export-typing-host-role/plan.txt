@@ -1,0 +1,36 @@
+Written December 22, 2026, before the timings of any launch of these products were read. Each product ran
+once beforehand to confirm that the test completes. Those two launches are not part of the data.
+
+Question: while a person types in Plainsong, does #396 make typing slower than main during a short PDF
+export or after it?
+
+Products: Release, testable, arm64. main = origin/main a102dcd3. candidate = 64243444 merged with that main
+(only the generated preview bundle conflicts; it is rebuilt from the merged TypeScript). Both arms compile the
+same pinned test sources as the comparisons of December 20 and 21.
+
+Condition: the kernel scheduling role of the test host.
+  focal  the role of the app in front, held from outside the process for the whole launch. PRIMARY.
+  asis   the role XCTest leaves it in (UI non-focal). Published next to it, not a gate.
+Everything else is unchanged: input, schedule, document, binaries. Load ceiling 14 at launch.
+A held role isolates one variable. It does not make the host an active app: its window is not key.
+
+Order: 40 adjacent pairs of main and the candidate in one role, 80 launches, fixed in order.txt: eight blocks of
+four focal pairs and one as-is pair, shuffled with seed 396. Each arm goes first in half of the pairs of each
+role. No result is looked at before the last launch ends. A failed or rejected launch stays in the log and is
+reported. The first draft had 16 focal pairs. Resampling the seven exploratory focal launches of the previous
+build showed that check 2 would then reject two identical builds 18% of the time, against 5% with 32 pairs.
+
+Keys: Return and Backspace alternate at 40 ms, 120 ms and then every 80 ms. All 30 scheduled keys from index
+2 through 31 (200 to 2,520 ms) count in both arms, whenever each export finishes. Latency runs from the
+scheduled deadline to the end of the display request.
+
+Primary checks, focal role, candidate against main, 10,000 whole-launch-pair resamples, seed 396. The margins
+are the ones E9 already uses for typing (docs/decisions/2026-12-20-export-render-and-typing.md):
+  1. All 30 keys: the upper 95% bound of the difference of pooled medians is at most +1 ms, and the share of
+     keys at or above 16 ms exceeds main's by no more than one percentage point.
+  2. The same two checks on the keys due after BOTH exports finished, where the inactive host was slower.
+  3. The first two keys: p95 below 16 ms in the candidate.
+Reported without a threshold, for both roles: p95 and its interval, each key type, 0-160 and 160-600 ms after
+each arm's own finish, Return keys due within 40 ms of the finish with the time their handler waited off the
+CPU (the renderer's exit), typing during the HTML export at positions both arms typed, and idle typing in the
+same hosts.

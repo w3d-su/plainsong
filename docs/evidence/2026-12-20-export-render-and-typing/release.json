@@ -1,0 +1,320 @@
+{
+  "prHead": "489175a492a57ec47fc6bf2f332014f70378c96f",
+  "sourceFingerprint": "fa4dbfb6719366be84d905998569282cddced788d8b7e831d579f5d90781a0e2",
+  "previousBuildSource": "ca95c8b4f8eb35a1b951edc8231a1ddff96b4629",
+  "release": {
+    "hostArm64Text": "fb2a7abbedab62572a4437c422e4b1a48a67d69b3fd84e8d935b2782c81697f9",
+    "hostSHA256": "b308bb3b12fac500112577d642437dd10a294ff22b3f73aa60ae93573419a345",
+    "rendererSHA256": "460dc96ed31ad88a48968b56974803bb157fa42e2637f9d7f330af40c5896ac4",
+    "rendererBytes": 4037216,
+    "bundleID": "app.plainsong.editor",
+    "slices": {
+      "Plainsong": {
+        "x86_64": "55A04424-24B6-38A7-BBF6-8E86DC6E2841",
+        "arm64": "990FD074-C75C-3CAC-A995-F4F21B224894"
+      },
+      "PlainsongPDFRenderer": {
+        "x86_64": "C2AE0620-2B5A-3211-AF13-25BB799C54CB",
+        "arm64": "1617D991-0C37-3073-8570-2E28BFCB5295"
+      }
+    },
+    "minimumMacOS": "14.0",
+    "hostUTF8SpanImport": "weak on arm64 and x86_64",
+    "dmgSHA256": "105a1553c3e7fa54ca7de47ae07784872e240c67ae6bd192dc329e171e33c79b",
+    "dmgBytes": 13653062,
+    "signature": "ad hoc",
+    "developerIDCheck": "rejected as expected",
+    "developerIDVerified": false,
+    "notarized": false,
+    "mountedReadOnly": {
+      "CFBundleIdentifier": "app.plainsong.editor",
+      "CFBundleShortVersionString": "0.1.0",
+      "CFBundleVersion": "337",
+      "LSMinimumSystemVersion": "14.0",
+      "filesAndSymlinks": 106,
+      "sameBytesAndSymlinks": true,
+      "codesignStrict": true,
+      "verifiedImage": true,
+      "hostSHA256": "b308bb3b12fac500112577d642437dd10a294ff22b3f73aa60ae93573419a345",
+      "rendererSHA256": "460dc96ed31ad88a48968b56974803bb157fa42e2637f9d7f330af40c5896ac4"
+    }
+  },
+  "previousHelper": {
+    "sha256": "36a671d47ec0b508892c7fd2887b10b682c1a2a1b464dee0c1b8fe6f7ae9fa3b",
+    "executableBytes": 4020832,
+    "entitlements": {
+      "com.apple.security.app-sandbox": true,
+      "com.apple.security.inherit": true
+    },
+    "runs": [
+      {
+        "container": true,
+        "bytes": 381239,
+        "version": null,
+        "requestVersion": 11,
+        "oldParentAccepts": false,
+        "elapsedSeconds": 3.987,
+        "timing": null,
+        "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6"
+      },
+      {
+        "container": true,
+        "bytes": 10556,
+        "version": null,
+        "requestVersion": 11,
+        "oldParentAccepts": false,
+        "elapsedSeconds": 3.338,
+        "timing": null,
+        "pdfSHA256": "b117c10575b9ebd4ed89530433f8702b452fb03654cea04c54f3aae28c083012"
+      }
+    ]
+  },
+  "stagedHosts": {
+    "before": {
+      "logSHA256": "6cc4890ed1e12a4bb45409a8ede3cf307dbe7dcbf090c31820dc7ae0dec33bbf",
+      "cases": [
+        {
+          "name": "ExportHTMLCommandAppTests testExportWritesAStandaloneHTMLFileToANewDestination",
+          "result": "failed",
+          "seconds": 4.444
+        },
+        {
+          "name": "ExportPDFWorkerAppTests testNestedDocumentUsesItsOwnBaseDirectoryAndRejectsAnEscapingLink",
+          "result": "failed",
+          "seconds": 3.468
+        }
+      ]
+    },
+    "after": {
+      "logSHA256": "29a9bff61ac2acac2c8b39bf69b824c08e4e7491abcc9ceba5f1cd3e64dec3ab",
+      "cases": [
+        {
+          "name": "ExportHTMLCommandAppTests testExportWritesAStandaloneHTMLFileToANewDestination",
+          "result": "passed",
+          "seconds": 3.573
+        },
+        {
+          "name": "ExportPDFWorkerAppTests testNestedDocumentUsesItsOwnBaseDirectoryAndRejectsAnEscapingLink",
+          "result": "passed",
+          "seconds": 3.195
+        }
+      ]
+    }
+  },
+  "powerbox": {
+    "testApp": {
+      "hostArm64Text": "fb2a7abbedab62572a4437c422e4b1a48a67d69b3fd84e8d935b2782c81697f9",
+      "hostSHA256": "3fd089594a6ce14dff2a26e8566bad6d264c57528193481d8c6dac3d0bc41cb8",
+      "rendererSHA256": "460dc96ed31ad88a48968b56974803bb157fa42e2637f9d7f330af40c5896ac4",
+      "rendererBytes": 4037216,
+      "bundleID": "app.plainsong.editor.review396"
+    },
+    "sameHostEntitlements": true,
+    "temporaryDirectory": {
+      "parentLocation": "system temporary directory",
+      "workspaceSelected": "ReviewFolder",
+      "defaultDestination": "same folder",
+      "products": [
+        "html",
+        "pdf"
+      ],
+      "beforeNotice": "export-html-notice-linkOrNonRegularDestination",
+      "candidateNotice": "export-html-notice-linkOrNonRegularDestination",
+      "newFiles": []
+    },
+    "workspace": {
+      "files": {
+        "Powerbox.html": {
+          "bytes": 382184,
+          "sha256": "8dfbf6929b17149d62cb12ebd17affa006b3d2f5755a18c94df77bbc916e61b2"
+        },
+        "Powerbox.pdf": {
+          "bytes": 12459,
+          "sha256": "66835e727f4318bbcd701237ae754884332d7d4c035bbdd2e887f8adc5922273"
+        }
+      },
+      "matchedPNGs": [
+        "ffa687cbfcfe5d2d43b38a94a7b69011e8309030ce1169b8986c138c9f1c73cb",
+        "66a19817bcd9ab87604ca9fe7b92eb4f8dc92e5cfe0fa46191e61dde79ea36b2"
+      ],
+      "inertOriginalSources": [
+        "media/direct.png",
+        "legal.png"
+      ],
+      "htmlBlockedPlaceholders": 1,
+      "pdfText": [
+        "Powerbox 396",
+        "Direct",
+        "Linked",
+        "Outside",
+        "Blue blocked"
+      ],
+      "pdfPixelsAt2xRedGreenBlue": [
+        28672,
+        28672,
+        0
+      ]
+    },
+    "outsideWorkspace": {
+      "files": {
+        "Powerbox.html": {
+          "bytes": 382184,
+          "sha256": "8dfbf6929b17149d62cb12ebd17affa006b3d2f5755a18c94df77bbc916e61b2"
+        },
+        "Powerbox.pdf": {
+          "bytes": 12459,
+          "sha256": "5a9460b6e4cff8cbb1e7ce0de9d07b4f56aacb34c543cfa10ab8efbcec6de130"
+        }
+      },
+      "matchedPNGs": [
+        "ffa687cbfcfe5d2d43b38a94a7b69011e8309030ce1169b8986c138c9f1c73cb",
+        "66a19817bcd9ab87604ca9fe7b92eb4f8dc92e5cfe0fa46191e61dde79ea36b2"
+      ],
+      "inertOriginalSources": [
+        "media/direct.png",
+        "legal.png"
+      ],
+      "htmlBlockedPlaceholders": 1,
+      "pdfText": [
+        "Powerbox 396",
+        "Direct",
+        "Linked",
+        "Outside",
+        "Blue blocked"
+      ],
+      "pdfPixelsAt2xRedGreenBlue": [
+        28672,
+        28672,
+        0
+      ]
+    },
+    "notice": "export-html-notice-exportedWithPlaceholders",
+    "omissionsPerProduct": 1,
+    "printSheet": "PDPrintPanel, Page 1 of 1, Cancel",
+    "sentPrintJob": false
+  },
+  "guards": [
+    {
+      "container": true,
+      "bytes": 381239,
+      "version": 11,
+      "elapsedSeconds": 3.683,
+      "timing": null,
+      "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6"
+    },
+    {
+      "container": true,
+      "bytes": 10556,
+      "version": 11,
+      "elapsedSeconds": 3.121,
+      "timing": null,
+      "pdfSHA256": "526d711c7309dd4aca6b5118a784b5b6ef205b0de07b1435de6c60d02d223460"
+    },
+    {
+      "output": "html",
+      "requestedVersion": 12,
+      "refusal": "stale-or-missing-render",
+      "bytes": 0,
+      "elapsedSeconds": 3.104
+    },
+    {
+      "output": "pdf",
+      "requestedVersion": 13,
+      "refusal": "timeout",
+      "bytes": 0,
+      "elapsedSeconds": 16.086
+    }
+  ],
+  "offline": [
+    {
+      "unfilteredBefore": 4,
+      "rendererConnections": 0,
+      "unfilteredAfter": 4,
+      "pdf": {
+        "container": true,
+        "bytes": 10556,
+        "version": 11,
+        "pdfSHA256": "6be637275e0b2a0141a613a6fe74718656c47ff6a7be68777dc52ca20ae300c1"
+      },
+      "html": {
+        "container": true,
+        "bytes": 381239,
+        "version": 11,
+        "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6"
+      }
+    }
+  ],
+  "container": [
+    {
+      "container": false,
+      "refusal": "network-policy: The operation couldn’t be completed. (NSURLErrorDomain error -1008.)"
+    },
+    {
+      "container": true,
+      "bytes": 10556,
+      "version": 11,
+      "pdfSHA256": "bb47f5c09f4ffe8893de8c9f9e69488794991b2efde95e889ea8b0c3f0e20b11"
+    },
+    {
+      "container": true,
+      "bytes": 10556,
+      "version": 11,
+      "pdfSHA256": "f4f3649b62585687f4cbf6d1a8c61d0ba1a67331adcdcd693966e8243d98bcff"
+    },
+    {
+      "container": false,
+      "refusal": "network-policy: The operation couldn’t be completed. (NSURLErrorDomain error -1008.)"
+    }
+  ],
+  "parent": [
+    {
+      "parentExitToReapMs": 17.393
+    }
+  ],
+  "profile": [
+    {
+      "container": true,
+      "bytes": 847850,
+      "version": 11,
+      "pdfSHA256": "35c903181f2662e51314c82deb62eebefebec6c6030c4f6a4cb060395427632e",
+      "sourceBytes": 132076,
+      "omissions": 160,
+      "userMs": 358.07,
+      "systemMs": 58.354,
+      "maxRSSBytes": 93863936
+    },
+    {
+      "container": true,
+      "bytes": 6588806,
+      "version": 11,
+      "pdfSHA256": "50799dc7fdb62c9d29c65ed35d032d9b34922994850a69ce1aabff8b135821a1",
+      "sourceBytes": 1048962,
+      "omissions": 1274,
+      "userMs": 1989.335,
+      "systemMs": 268.657,
+      "maxRSSBytes": 167624704
+    },
+    {
+      "container": true,
+      "bytes": 6588806,
+      "version": 11,
+      "pdfSHA256": "0539cf1e002f2641d9debc7a4b58e2c18520a744925c928ef1b78a460ccd937f",
+      "sourceBytes": 1048962,
+      "omissions": 1274,
+      "userMs": 2049.153,
+      "systemMs": 298.926,
+      "maxRSSBytes": 166723584
+    },
+    {
+      "container": true,
+      "bytes": 847850,
+      "version": 11,
+      "pdfSHA256": "51341957160957c55925c672eb0e93ba7a80005026a7f4651ee666bbffd2f1be",
+      "sourceBytes": 132076,
+      "omissions": 160,
+      "userMs": 361.061,
+      "systemMs": 58.388,
+      "maxRSSBytes": 93749248
+    }
+  ]
+}

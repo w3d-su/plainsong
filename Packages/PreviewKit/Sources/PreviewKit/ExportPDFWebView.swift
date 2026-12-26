@@ -42,6 +42,14 @@ struct ExportPDFPieceCapture {
     /// Test seam: replaces WebKit's `createPDF`.
     var capturer: Capturer?
     var pending: PendingExportPDFPiece?
+
+    #if os(macOS)
+        /// Observed on macOS 27 with long, offscreen captures. This includes
+        /// Print's offscreen controller. Recheck the workaround on each new OS.
+        static func needsPaintReply(macOSMajorVersion: Int, hasWindow: Bool) -> Bool {
+            macOSMajorVersion == 27 && !hasWindow
+        }
+    #endif
 }
 
 extension PreviewController {
@@ -49,6 +57,11 @@ extension PreviewController {
     /// here ends on whichever comes first; a late WebKit completion is then ignored.
     func captureExportPDFPiece(_ configuration: WKPDFConfiguration) async throws -> Data {
         let box = PendingExportPDFPieceBox()
+        defer {
+            if pdfPieceCapture.pending === box.piece {
+                pdfPieceCapture.pending = nil
+            }
+        }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard !Task.isCancelled else {
@@ -63,18 +76,23 @@ extension PreviewController {
                     do { try await Task.sleep(nanoseconds: timeout) } catch { return }
                     piece.resolve(.failure(ExportPDFCaptureError.captureFailed("timeout")))
                 }
-                let finish: @MainActor (Result<Data, Error>) -> Void = { [weak self] result in
-                    piece.resolve(result)
-                    if self?.pdfPieceCapture.pending === piece {
-                        self?.pdfPieceCapture.pending = nil
-                    }
-                }
+                let finish: @MainActor (Result<Data, Error>) -> Void = { piece.resolve($0) }
                 if let capturer = pdfPieceCapture.capturer {
                     capturer(configuration, finish)
                 } else {
                     webView.createPDF(configuration: configuration) { result in
                         Task { @MainActor in finish(result) }
                     }
+                    #if os(macOS)
+                        // The reply is a workaround for a stalled paint, never a
+                        // completion signal. Only createPDF supplies page data.
+                        if ExportPDFPieceCapture.needsPaintReply(
+                            macOSMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                            hasWindow: webView.window != nil
+                        ) {
+                            webView.evaluateJavaScript("void 0", completionHandler: { _, _ in })
+                        }
+                    #endif
                 }
             }
         } onCancel: {

@@ -154,6 +154,9 @@ enum ExportHTMLStopReason: Error, Equatable {
     case pendingEditorSource
     /// The offscreen render or the D2 export barrier failed (for example `mdx-stale-or-error`).
     case renderFailed(reason: String)
+    /// Hard limits on the renderer's image traffic, including repeated requests.
+    case imageRequestLimit
+    case imageTransferLimit
     /// The PDF capture after the barrier failed with a typed cause.
     case captureFailed(ExportPDFCaptureError)
     /// `ExportArtifactWriter.inspectDestination` refused the panel URL before any write.
@@ -175,9 +178,52 @@ enum ExportHTMLOperationResult: Equatable {
     case printed
 }
 
+/// Start Foundation's first ubiquity query after inspection, on our own temporary
+/// directory. Each export can stop waiting without cancelling another window's
+/// preparation. The writer still checks the real destination at publication.
+@MainActor
+final class ExportCoordinationPreparation {
+    static let shared = ExportCoordinationPreparation {
+        let manager = FileManager.default
+        _ = manager.isUbiquitousItem(at: manager.temporaryDirectory)
+    }
+
+    private var waiters: [UUID: AsyncStream<Void>.Continuation]? = [:]
+
+    init(prepare: @escaping @Sendable () async -> Void) {
+        Task.detached(priority: .utility) { [weak self] in
+            await prepare()
+            await self?.finish()
+        }
+    }
+
+    func wait() async {
+        guard waiters != nil, !Task.isCancelled else { return }
+        // next() returns on either stream completion or cancellation of this waiter.
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        waiters?[id] = continuation
+        var iterator = stream.makeAsyncIterator()
+        _ = await iterator.next()
+        waiters?[id] = nil
+    }
+
+    private func finish() {
+        let pending = waiters
+        waiters = nil
+        pending?.values.forEach { $0.finish() }
+    }
+}
+
 /// App-owned bookkeeping for Export as HTML…: the monotonic operation counter, the one
 /// active operation, and the seams hosted tests use instead of a real save panel.
-struct ExportHTMLOperationRegistry {
+@MainActor
+final class ExportHTMLOperationRegistry {
+    deinit {
+        activeTask?.cancel()
+        pdfWorker?.stop()
+    }
+
     var lastOperationID: UInt64 = 0
     var activeOperationID: UInt64?
     var contextStopReason: ExportHTMLStopReason?
@@ -194,6 +240,12 @@ struct ExportHTMLOperationRegistry {
     var panelWindowProvider: (@MainActor () -> NSWindow?)?
     /// The current operation's dedicated offscreen controller (diagnostics and tests only).
     weak var offscreenController: PreviewController?
+    /// Reference controllers for tests that inspect WebKit or inject faults.
+    var inspectPDFControllerInProcess = false
+    var inspectHTMLControllerInProcess = false
+    /// Both file commands return the PDF renderer's original WebKit timestamps.
+    var pdfRenderTimingObserver: (@MainActor (PreviewRenderTiming) -> Void)?
+    weak var pdfWorker: ExportPDFWorker?
     /// Test seam: replaces the `NSSavePanel` sheet. Return `nil` to cancel.
     var destinationChooser: (@MainActor (ExportHTMLDestinationRequest) async -> URL?)?
     /// Test seam: injects a typed writer outcome without touching a destination.
@@ -201,6 +253,7 @@ struct ExportHTMLOperationRegistry {
     /// Test seam: pause after the panel-approved identity is captured, before rendering.
     var didInspectDestination: (@MainActor () async -> Void)?
     var didPrepareArtifact: (@MainActor () async -> Void)?
+    var coordinationOverrideForTesting: ExportCoordinationPreparation?
     /// Test seam: observes every finished operation's typed result.
     var didFinishOperation: (@MainActor (UInt64, ExportHTMLOperationResult) -> Void)?
     /// Test seam: replaces the standard print panel. Return false for cancellation.

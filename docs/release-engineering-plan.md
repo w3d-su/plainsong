@@ -131,16 +131,23 @@ hdiutil still works and stays until compatibility needs force a change.
   documented env (unsigned path verified 2026-07-05, build 56). The signed-path run
   re-verifies this gate when P1/P2 resume.
 
-**Stripped executable + private dSYM (2026-10-22).** `Scripts/release.sh` passes
-`PLAINSONG_STRIP_SHIPPED_BINARY=YES`; `project.yml` turns it into
-`DEPLOYMENT_POSTPROCESSING=YES`, `STRIP_INSTALLED_PRODUCT=YES` and `STRIP_STYLE=all` on the
-app target's Release configuration only, so Xcode writes the dSYM, strips, then signs (the
-signature covers the stripped bytes). Ordinary Release builds and Release test runs stay
-unstripped. The script fails unless the dSYM's per-architecture UUIDs equal the
-executable's, then zips it next to the DMG as `Plainsong-<version>-<build>[-unsigned].dSYM.zip`
-(no `.sha256`, so it never matches the release upload globs). Measured with
-`PLAINSONG_UNSIGNED=1 make release` (build 161 before, 162 after; only docs changed between
-them):
+**Stripped executables and private dSYMs.** `Scripts/release.sh` passes
+`PLAINSONG_STRIP_SHIPPED_BINARY=YES`. Only the Release configurations for
+`Plainsong` and `PlainsongPDFRenderer` enable `DEPLOYMENT_POSTPROCESSING=YES`,
+`STRIP_INSTALLED_PRODUCT=YES` and `STRIP_STYLE=all` in response. Xcode writes
+each dSYM, strips the executable and signs the stripped bytes. Ordinary Release
+and Release test builds stay unstripped. On a Developer ID build the script
+signs the renderer before the app and checks the signing identifier, hardened
+runtime, timestamp and exact sandbox entitlements on every renderer slice.
+
+The script checks the UUID and architecture of every shipped slice against
+its dSYM and stores `Plainsong.app.dSYM` and `PlainsongPDFRenderer.dSYM` together
+in `Plainsong-<version>-<build>[-unsigned].dSYM.zip` next to the DMG. This private
+archive has no `.sha256` file and stays out of the release upload globs.
+See the [renderer checks](evidence/2026-12-16-export-review/release.json) for
+the unsigned build. The following historical measurements from 2026-10-22
+predate the renderer. They used `PLAINSONG_UNSIGNED=1 make release` on builds
+161 and 162, with only documentation changes between them.
 
 | | Before | After |
 |---|---|---|
@@ -154,7 +161,9 @@ of it the app frame reads `??? (in Plainsong)`; `atos` against the dSYM from the
 the same address to `main (in Plainsong) (PlainsongApp.swift:0)`. To symbolicate a crash
 report: unzip the build's dSYM, check `dwarfdump --uuid` against the report's binary image
 UUID, then run `atos -arch <arch> -o Plainsong.app.dSYM/Contents/Resources/DWARF/Plainsong
--l <load address> <addresses…>`.
+-l <load address> <addresses…>`. For a renderer crash use
+`PlainsongPDFRenderer.dSYM/Contents/Resources/DWARF/PlainsongPDFRenderer`
+with the renderer's UUID and load address.
 
 ## P4 — Release CI (unsigned path implemented 2026-07-05)
 

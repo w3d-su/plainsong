@@ -1,0 +1,116 @@
+{
+  "production": "ca95c8b4f8eb35a1b951edc8231a1ddff96b4629",
+  "macOS": "27.0 (26A428)",
+  "xcode": "27A5194q",
+  "macOSDate": "2026-12-19",
+  "mac": {
+    "PreviewKitTests": {
+      "passed": 263,
+      "skipped": 3,
+      "failed": 0
+    },
+    "EditorKitTests": {
+      "passed": 628,
+      "skipped": 7,
+      "failed": 0
+    },
+    "MarkdownCoreTests": {
+      "passed": 538,
+      "skipped": 0,
+      "failed": 0
+    },
+    "WorkspaceKitTests": {
+      "passed": 461,
+      "skipped": 1,
+      "failed": 0
+    },
+    "SyntaxKitTests": {
+      "passed": 66,
+      "skipped": 0,
+      "failed": 0
+    },
+    "WorkspaceCoreTests": {
+      "passed": 36,
+      "skipped": 0,
+      "failed": 0
+    },
+    "PlainsongTests": {
+      "passed": 141,
+      "skipped": 3,
+      "failed": 0
+    }
+  },
+  "simulatorDate": "2026-12-16",
+  "simulator": "iPhone 17 Pro / iOS 27.0 (24A5355p)",
+  "ios": {
+    "PlainsongIOSTests": {
+      "passed": 13,
+      "skipped": 0,
+      "failed": 0
+    },
+    "IOSPreviewTests": {
+      "passed": 16,
+      "skipped": 0,
+      "failed": 0
+    }
+  },
+  "ciTools": {
+    "passed": 75,
+    "skipped": 1
+  },
+  "iosTools": {
+    "passed": 59,
+    "skipped": 5
+  },
+  "macEnviron": {
+    "XCODE_TEST_TARGETS": [
+      "PlainsongTests/ExportDestinationOwnershipAppTests",
+      "PlainsongTests/ExportHTMLCommandAppTests",
+      "PlainsongTests/ExportHTMLFeedbackAppTests",
+      "PlainsongTests/ExportHTMLKitchenSinkAppTests",
+      "PlainsongTests/ExportPDFAcceptanceAppTests",
+      "PlainsongTests/ExportPDFCommandAppTests",
+      "PlainsongTests/ExportPDFContentAppTests",
+      "PlainsongTests/ExportPDFG3ShapeAppTests",
+      "PlainsongTests/ExportPDFLayoutAppTests",
+      "PlainsongTests/ExportPDFMatrixAppTests",
+      "PlainsongTests/ExportPDFPaintedTailAppTests",
+      "PlainsongTests/ExportPDFShrunkPagesAppTests",
+      "PlainsongTests/ExportPDFWideRunsAppTests",
+      "PlainsongTests/ExportPDFWideRunsEdgeAppTests",
+      "PlainsongTests/ExportPDFWorkerAppTests",
+      "PlainsongTests/ExportPrintPaginationAppTests",
+      "PlainsongTests/ExportPrintSheetAppTests",
+      "PlainsongTests/ExportPrintWideRunsAppTests",
+      "PlainsongTests/ExportHTMLOfflineTests",
+      "PlainsongTests/ExportPDFOfflineTests",
+      "PlainsongTests/ExportPDFTransportTests"
+    ],
+    "TEST_RUNNER_PLAINSONG_PDF_ACCEPTANCE_1MB": "1",
+    "SHARED_PACKAGE_BUILD": "1",
+    "TEST_PACKAGES_JOBS": "1"
+  },
+  "foldMs": 26.596,
+  "macRuns": [
+    {
+      "command": "make -k test SHARED_PACKAGE_BUILD=1 TEST_PACKAGES_JOBS=1",
+      "result": "Passed",
+      "logSHA256": "0a6d64ba2b24491ecadd776dfe5098b74ddfaa0e58de65d828652f82e255afa4"
+    }
+  ],
+  "hostedSkips": [
+    "ExportPrintSheetAppTests testCancelDuringRealPrintSheetIsSilent",
+    "ExportPrintSheetAppTests testRealPrintJobProducesLightThemePDFWithEverySentinelOnce",
+    "ExportPrintSheetAppTests testSupersedeDuringRealPrintSheetFinishesAndReleasesObjects"
+  ],
+  "sandbox": [
+    "export root",
+    "single-file save"
+  ],
+  "largePages": {
+    "captured": 51,
+    "planned": 51,
+    "captureSeconds": 5.38
+  },
+  "preview": 301
+}

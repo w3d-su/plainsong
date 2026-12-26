@@ -48,7 +48,7 @@ final class ExportProviderAuthorityTests: XCTestCase {
         XCTAssertEqual(result.omittedImageCount, 0)
         guard case let .ready(html, _, _) = result else { return XCTFail("Expected ready HTML") }
         XCTAssertTrue(html.contains("data:image/png;base64,"))
-        XCTAssertFalse(reader.recorded.isEmpty)
+        XCTAssertEqual(reader.recorded.count, 1, "Discovery is the only reader for a dedicated export")
         XCTAssertTrue(reader.recorded.allSatisfy { AssetAuthority.matches($0.access, access) })
         // The live DOM is what PDF and Print capture: the image decoded through the reader.
         try await PreviewHostedTestWait.until("export DOM image decoded", timeoutNanoseconds: 8_000_000_000) {
@@ -58,6 +58,42 @@ final class ExportProviderAuthorityTests: XCTestCase {
             ) as? Int
             return loaded == 1
         }
+        XCTAssertEqual(reader.recorded.count, 1, "PDF must display the validated data URI without a second request")
+    }
+
+    func testExportCannotReadThroughTheSchemeAndReturningToPreviewRotatesTheToken() async throws {
+        let root = try makeWorkspace()
+        let access = PreviewAssetTestSupport.access(root: root, generation: 5)
+        let reader = GrantMatchingAssetReader(expected: access)
+        let controller = try makeController(reader: reader)
+        let handler = controller.assetSchemeHandler
+        let before = handler.updateAuthority(access).token
+        _ = try await export(controller, root: root, access: access)
+        let during = handler.currentPlainsongRootToken()
+        XCTAssertNotEqual(during, before)
+        XCTAssertTrue(controller.isCurrent(access))
+        let provisional = RecordingSchemeTask(url: PreviewAssetTestSupport.assetURL(token: during))
+        handler.start(provisional)
+        XCTAssertEqual(provisional.failures, 1)
+        XCTAssertEqual(reader.recorded.count, 1)
+
+        controller.render(
+            DocumentSnapshot(
+                text: "![live](assets/x.png)", version: 2, fileKind: .markdown,
+                fileURL: root.appendingPathComponent("posts/post.md"), isDirty: false, statistics: nil
+            ),
+            identity: IOSDocumentIdentity(rawValue: UUID()), assetAccess: access
+        )
+        XCTAssertNotEqual(handler.currentPlainsongRootToken(), during)
+        let stale = RecordingSchemeTask(url: PreviewAssetTestSupport.assetURL(token: during))
+        handler.start(stale)
+        XCTAssertEqual(stale.failures, 1)
+        try await PreviewHostedTestWait.until("live preview reads its own image", timeoutNanoseconds: 8_000_000_000) {
+            try await PreviewHostedTestWait.javascript(
+                "document.querySelector('img[alt=live]')?.naturalWidth > 0", in: controller.webView
+            ) as? Bool == true
+        }
+        XCTAssertEqual(reader.recorded.count, 2)
     }
 
     func testRevokedGrantOmitsTheImageWithoutADirectDiskRead() async throws {
@@ -71,7 +107,7 @@ final class ExportProviderAuthorityTests: XCTestCase {
 
         // The file is on disk and inside the root; only the reader may serve it.
         XCTAssertEqual(result.omittedImageCount, 1)
-        XCTAssertFalse(reader.recorded.isEmpty)
+        XCTAssertEqual(reader.recorded.count, 1)
     }
 
     func testSingleFileGrantDoesNotPromoteTheParentFolder() async throws {
@@ -101,7 +137,7 @@ final class ExportProviderAuthorityTests: XCTestCase {
             ),
             assetAccess: access
         )
-        guard case let .completed(renderID) = render else {
+        guard case let .completed(renderID, _) = render else {
             XCTFail("Expected a completed render, got \(render)")
             throw CancellationError()
         }

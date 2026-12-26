@@ -90,7 +90,7 @@ final class ExportPDFAcceptanceAppTests: XCTestCase {
         let render = await controller.renderForExport(DocumentTextChange(
             text: marked, version: 1, fileKind: fileKind, fileURL: nil
         ))
-        guard case let .completed(renderID) = render else {
+        guard case let .completed(renderID, _) = render else {
             return XCTFail("\(label): render failed \(render)")
         }
         guard case .ready = await controller.exportHTML(matchingRenderID: renderID) else {

@@ -24,6 +24,18 @@ final class ExportPDFPieceCaptureTests: XCTestCase {
         controller = nil
     }
 
+    #if os(macOS)
+        func testOnlyOffscreenMacOS27CapturesQueueTheExtraReply() {
+            for major in [14, 15, 26, 27, 28] {
+                XCTAssertEqual(
+                    ExportPDFPieceCapture.needsPaintReply(macOSMajorVersion: major, hasWindow: false),
+                    major == 27
+                )
+                XCTAssertFalse(ExportPDFPieceCapture.needsPaintReply(macOSMajorVersion: major, hasWindow: true))
+            }
+        }
+    #endif
+
     func testWebKitAnswerResolvesTheCapture() async throws {
         let task = startCapture()
         await waitForCapture()
@@ -41,6 +53,7 @@ final class ExportPDFPieceCaptureTests: XCTestCase {
         await assertFailure(of: task) {
             XCTAssertEqual($0 as? ExportPDFCaptureError, .captureFailed("timeout"))
         }
+        XCTAssertNil(controller.pdfPieceCapture.pending)
         // A late WebKit answer after the timeout is ignored.
         completions.first?(.success(Data()))
     }
@@ -52,6 +65,7 @@ final class ExportPDFPieceCaptureTests: XCTestCase {
         task.cancel()
 
         await assertFailure(of: task) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertNil(controller.pdfPieceCapture.pending)
     }
 
     func testInvalidationWakesTheCapture() async {

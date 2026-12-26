@@ -12,6 +12,36 @@ extension ExportHTMLNoticeMapper {
         }
     }
 
+    static func renderFailureDetail(_ reason: String,
+                                    product: ExportCommandProduct) -> (ExportHTMLNoticeGroup, String)
+    {
+        switch reason {
+        case "mdx-stale-or-error":
+            (.mdxError,
+             "The MDX document has a syntax error, so it can’t be exported. Fix the error shown in " +
+                 "the preview, then export again.")
+        case "html-too-large":
+            (.resourceFailed, tooLargeDetail(for: product))
+        case "pdf-too-large" where product == .pdf:
+            (.resourceFailed, "The exported PDF exceeds the 128 MiB limit. Reduce image sizes or split the document.")
+        case "request-too-large":
+            (.resourceFailed, "The source document is too large to send to the renderer. Split it into smaller files.")
+        case "invalid-export-resources", "invalid-finalization", "resources-changed", "image-undecoded":
+            (.resourceFailed, "The document’s images or fonts couldn’t be prepared for export. Try again.")
+        case "timeout", "renderer-exit-timeout":
+            (.renderFailed, "The export took too long. Try again.")
+        case "renderer-deadline":
+            (
+                .renderFailed,
+                "The export exceeded the 3-minute limit. Split the document or reduce the size of its images."
+            )
+        case _ where reason.hasPrefix("renderer-exited("):
+            (.renderFailed, "The export renderer stopped unexpectedly. Try exporting again.")
+        default:
+            (.renderFailed, "The document couldn’t be rendered for export. Try again.")
+        }
+    }
+
     /// Every `ExportPDFCaptureError` case gets an actionable, product-aware line; the
     /// oversize-atomic and positioned-content causes are named directly rather than
     /// hidden behind the generic render failure.

@@ -1,0 +1,110 @@
+{
+  "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+  "sourceBytes": 11850,
+  "diagrams": 160,
+  "bundles": {
+    "Before": {
+      "bundleID": "app.plainsong.editor.review396.before",
+      "mainArm64TextSHA256": "a02334837c93579e641513e755a65f2e9a46ad0d247a7d126efcda000cdc1e2f",
+      "rendererSHA256": "36a671d47ec0b508892c7fd2887b10b682c1a2a1b464dee0c1b8fe6f7ae9fa3b",
+      "previewBundleSHA256": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6",
+      "entitlementsSHA256": "82914b8a6149fd9b8784b38badf9f03e4b4e6c51937188f6e73a67fa7eafe460"
+    },
+    "Patched": {
+      "bundleID": "app.plainsong.editor.review396",
+      "mainArm64TextSHA256": "fb2a7abbedab62572a4437c422e4b1a48a67d69b3fd84e8d935b2782c81697f9",
+      "rendererSHA256": "460dc96ed31ad88a48968b56974803bb157fa42e2637f9d7f330af40c5896ac4",
+      "previewBundleSHA256": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6",
+      "entitlementsSHA256": "82914b8a6149fd9b8784b38badf9f03e4b4e6c51937188f6e73a67fa7eafe460"
+    }
+  },
+  "outputs": {
+    "Before": {},
+    "Patched": {
+      "Mermaid-160.html": {
+        "bytes": 3438531,
+        "sha256": "aa47ac40bc31cf1c6686185aae7566783d6586dec032d4413ccbb5fb03c52c5a",
+        "svgCount": 160,
+        "checkedLabelTriples": 160
+      },
+      "Mermaid-160.pdf": {
+        "bytes": 48473,
+        "sha256": "3a3e88cfd860e8eec843f494cb8c4787eccf561cb552e297ce6aabbd5b748e62",
+        "pages": 2,
+        "orderedResultLabels": 160,
+        "textSHA256": "493b8b2c9a91d6b4348861019d270bb9794d56e095bbd9b3e875ffb05d315f05",
+        "checkedLabelTriples": 160,
+        "labelGeometryByPage": [
+          {
+            "widthPt": 800.0,
+            "heightPt": 14386.0,
+            "first": 0,
+            "last": 113,
+            "uniqueTriples": 114,
+            "minimumGlyphClearanceFromPagePt": 57.027,
+            "minimumRowHeightPt": 21.32
+          },
+          {
+            "widthPt": 800.0,
+            "heightPt": 5508.0,
+            "first": 114,
+            "last": 159,
+            "uniqueTriples": 46,
+            "minimumGlyphClearanceFromPagePt": 41.527,
+            "minimumRowHeightPt": 21.32
+          }
+        ]
+      }
+    }
+  },
+  "host": "macOS 27.0 (26A428) arm64",
+  "comparison": "Two sandboxed ad hoc Release copies. Separate outer identifiers. Code sections, entitlements, preview and renderer compared to each original.",
+  "reviewedHead": "489175a492a57ec47fc6bf2f332014f70378c96f",
+  "patchedSourcesSHA256": "fa4dbfb6719366be84d905998569282cddced788d8b7e831d579f5d90781a0e2",
+  "uiObservations": {
+    "method": "Manual File menu and native system panels, unchanged source, no artificial delay. Output sizes, counts and hashes are from saved files.",
+    "exportOrder": [
+      "HTML",
+      "PDF"
+    ],
+    "exportNoticeIDs": {
+      "Before": [
+        "export-html-notice-renderFailed",
+        "export-html-notice-renderFailed"
+      ],
+      "Patched": [
+        "export-html-notice-exported",
+        "export-html-notice-exported"
+      ]
+    },
+    "print": {
+      "afterPatchedExports": [
+        "timeout",
+        "timeout"
+      ],
+      "afterRelaunchBefore": [
+        "panelCancelled",
+        "timeout"
+      ],
+      "afterRelaunchPatched": [
+        "panelCancelled",
+        "timeout"
+      ],
+      "timeout": {
+        "noticeID": "export-html-notice-renderFailed",
+        "detail": "The export took too long. Try again."
+      },
+      "panelCancelled": {
+        "displayedPage": 1,
+        "displayedCount": 19,
+        "action": "Cancel"
+      },
+      "jobsSubmitted": 0,
+      "attribution": "Print uses the in-process path. This message can come from either the render or the HTML barrier. The UI did not identify which stage timed out."
+    }
+  },
+  "inspection": {
+    "textEngine": "pypdfium2 5.13.0",
+    "checked": "Ordered Input, Render and Result triples inside every HTML SVG and inside the two PDF media boxes. Text rows are pairwise disjoint within each page."
+  }
+}

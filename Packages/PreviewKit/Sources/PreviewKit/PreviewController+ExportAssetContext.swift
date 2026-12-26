@@ -5,6 +5,36 @@ import PreviewKitContracts
 /// allowed root the `asset://` handler may serve and the workspace-relative base
 /// directory relative image URLs resolve against. Moved out of PreviewController.swift
 /// to keep it under the file-length budget.
+public extension PreviewController {
+    nonisolated static func exportAsset(at url: URL,
+                                        within access: PreviewAssetAccessContext) throws
+        -> (url: URL, data: Data)
+    {
+        guard url.isFileURL else { throw PreviewAssetReadFailure.outsideRoot }
+        let file: URL
+        do {
+            file = try AssetContainment.fileURL(url, isContainedIn: access.allowedRoot)
+        } catch AssetURLResolverError.pathEscapesRoot {
+            throw PreviewAssetReadFailure.outsideRoot
+        }
+        do {
+            // Validate the renderer's request independently. loadAsset checks
+            // the contained target before opening it.
+            _ = try AssetURLPolicy.mimeType(for: url)
+            return try (file, AssetURLPolicy.loadAsset(at: file).data)
+        } catch let error as AssetURLPolicyError {
+            throw DirectPreviewAssetReader.failure(for: error)
+        }
+    }
+
+    nonisolated static func exportAssetContext(fileURL: URL?, workspaceRootURL: URL?) -> PreviewAssetContext {
+        let location = assetContext(fileURL: fileURL, workspaceRootURL: workspaceRootURL)
+        return PreviewAssetContext(
+            allowedRoot: location.allowedRoot?.resolvingSymlinksInPath(), baseDir: location.baseDir
+        )
+    }
+}
+
 extension PreviewController {
     nonisolated static func assetContext(fileURL: URL?, workspaceRootURL: URL?) -> PreviewAssetContext {
         guard let fileURL = fileURL?.standardizedFileURL else {
@@ -45,9 +75,16 @@ extension PreviewController {
     }
 }
 
-struct PreviewAssetContext: Equatable {
+public struct PreviewAssetContext: Codable, Equatable, Sendable {
     let allowedRoot: URL?
     let baseDir: String?
+
+    public func makeExportAccess() -> PreviewAssetAccessContext? {
+        guard let allowedRoot else { return nil }
+        return PreviewAssetAccessContext(
+            allowedRoot: allowedRoot, rootToken: UUID(), grantIdentity: UUID(), accessGeneration: 1
+        )
+    }
 }
 
 private extension URL {

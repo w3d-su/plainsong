@@ -1,0 +1,30 @@
+{
+  "sha256": "29dfe35fbcb8307f45e2b144287ab930e9efb86b07271deacbd7e3bb81b042ac",
+  "executableBytes": 3876864,
+  "entitlements": {
+    "com.apple.security.app-sandbox": true,
+    "com.apple.security.inherit": true
+  },
+  "runs": [
+    {
+      "container": false,
+      "refusal": "network-policy: The operation couldn\u2019t be completed. (NSURLErrorDomain error -1008.)"
+    },
+    {
+      "container": true,
+      "bytes": 10556,
+      "version": 11,
+      "pdfSHA256": "adf4f87c075eeb947599df4fcd8f0335e040864bcb0f54662cd0d441b30953d5"
+    },
+    {
+      "container": true,
+      "bytes": 10556,
+      "version": 11,
+      "pdfSHA256": "dd49d9bbdc6b4a312f4dd8a4f8a6b3b10115e9c3e878b5ffecb9d8cf5a9a9d71"
+    },
+    {
+      "container": false,
+      "refusal": "network-policy: The operation couldn\u2019t be completed. (NSURLErrorDomain error -1008.)"
+    }
+  ]
+}
