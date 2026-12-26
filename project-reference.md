@@ -525,7 +525,10 @@ replacement local to EditorKit.
   `scheme://…` with content after `://` (FTP, file or app links), or `mailto:` or `tel:`
   with content after the colon. The schemes `javascript`, `vbscript` and `data` (any case)
   always paste as text, as do `localhost:3000` and `Foo::bar`.
-- **Dragging selected text:** a drop outside the dragged text moves it, as one Undo step. A
+- **Dragging selected text:** the picture under the pointer shows the visible part of the
+  selection and starts exactly on top of it. It is drawn by EditorKit
+  (`EditorTextDragPicture`), because STTextView's own is misplaced and drops text from wrapped
+  lines. A drop outside the dragged text moves it, as one Undo step. A
   drop on the dragged text, either end included, changes nothing: the selection comes back
   and no Undo step is left. The drop is also refused, and nothing moves, when the text
   changed during the drag, when the view first has to install App's newer source, and during
