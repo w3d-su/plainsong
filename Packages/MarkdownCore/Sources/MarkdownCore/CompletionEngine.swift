@@ -1,37 +1,22 @@
 import Foundation
 
 public struct CompletionWorkspace: Equatable, Sendable {
-    public var currentFilePath: String?
-    public var markdownFilePaths: [String]
-    public var imageFilePaths: [String]
-    public var currentFileHeadingAnchors: [String]
-    public var frontmatterKeys: [String]
-    public var componentNames: [String]
-    public var recentlyUsedCompletionIDs: [String]
+    public var currentFilePath: String?, markdownFilePaths: [String], imageFilePaths: [String]
+    public var currentFileHeadingAnchors: [String], frontmatterKeys: [String]
+    public var componentNames: [String], recentlyUsedCompletionIDs: [String]
 
     public init(
-        currentFilePath: String? = nil,
-        markdownFilePaths: [String] = [],
-        imageFilePaths: [String] = [],
-        currentFileHeadingAnchors: [String] = [],
-        frontmatterKeys: [String] = [],
-        componentNames: [String] = [],
-        recentlyUsedCompletionIDs: [String] = []
+        currentFilePath: String? = nil, markdownFilePaths: [String] = [], imageFilePaths: [String] = [],
+        currentFileHeadingAnchors: [String] = [], frontmatterKeys: [String] = [],
+        componentNames: [String] = [], recentlyUsedCompletionIDs: [String] = []
     ) {
-        self.currentFilePath = currentFilePath
-        self.markdownFilePaths = markdownFilePaths
-        self.imageFilePaths = imageFilePaths
-        self.currentFileHeadingAnchors = currentFileHeadingAnchors
-        self.frontmatterKeys = frontmatterKeys
-        self.componentNames = componentNames
+        self.currentFilePath = currentFilePath; self.markdownFilePaths = markdownFilePaths
+        self.imageFilePaths = imageFilePaths; self.currentFileHeadingAnchors = currentFileHeadingAnchors
+        self.frontmatterKeys = frontmatterKeys; self.componentNames = componentNames
         self.recentlyUsedCompletionIDs = recentlyUsedCompletionIDs
     }
 
     public static let empty = CompletionWorkspace()
-
-    var currentFileKind: FileKind {
-        currentFilePath.flatMap { FileKind(fileExtension: ($0 as NSString).pathExtension) } ?? .markdown
-    }
 }
 
 public struct Completion: Equatable, Identifiable, Sendable {
@@ -39,97 +24,31 @@ public struct Completion: Equatable, Identifiable, Sendable {
         case snippet, language, filePath, imagePath, headingAnchor, emoji, frontmatterKey, component
     }
 
-    public let id: String
-    public let label: String
-    public let insertText: String
-    public let detail: String?
-    public let kind: Kind
-    public let replacementRange: NSRange
+    public let id: String, label: String, insertText: String, detail: String?, kind: Kind, replacementRange: NSRange
 
     public init(
-        id: String? = nil,
-        label: String,
-        insertText: String,
-        detail: String? = nil,
-        kind: Kind,
-        replacementRange: NSRange
+        id: String? = nil, label: String, insertText: String,
+        detail: String? = nil, kind: Kind, replacementRange: NSRange
     ) {
-        self.id = id ?? "\(kind.rawValue):\(insertText)"
-        self.label = label
-        self.insertText = insertText
-        self.detail = detail
-        self.kind = kind
-        self.replacementRange = replacementRange
+        self.id = id ?? "\(kind.rawValue):\(insertText)"; self.label = label; self.insertText = insertText
+        self.detail = detail; self.kind = kind; self.replacementRange = replacementRange
     }
 }
 
 public struct CompletionEngine: Sendable {
-    public init() {}
+    private struct Candidate { let item: Completion; let key: String; let order: Int }
+    private struct Scored { let item: Completion; let score: Int; let order: Int }
 
-    public func complete(text: String, cursor: Int, workspace: CompletionWorkspace) -> [Completion] {
-        let cursor = min(max(cursor, 0), (text as NSString).length)
-        let line = MarkdownTextEditingSupport.line(containing: cursor, in: text)
-        let prefixRange = NSRange(location: line.range.location, length: max(0, cursor - line.range.location))
-        let linePrefix = MarkdownTextEditingSupport.substring(prefixRange, in: text)
-
-        if let fmCtx = frontmatterKeyContext(text: text, line: line, linePrefix: linePrefix, cursor: cursor) {
-            return rankSimple(
-                unique(Self.builtInFrontmatterKeys + workspace.frontmatterKeys),
-                kind: .frontmatterKey, context: fmCtx, workspace: workspace
-            ) { "\($0): " }
-        }
-        if isInsideFrontmatter(text: text, cursor: cursor) { return [] }
-        if let fence = fenceInfoContext(
-            in: text,
-            linePrefix: linePrefix,
-            lineStart: line.range.location,
-            cursor: cursor
-        ) {
-            return rankSimple(Self.languageIDs, kind: .language, context: fence, workspace: workspace)
-        }
-        if MarkdownFenceScanner.openFence(in: text, before: line.range.location, indentation: .anyWhitespace) != nil {
-            return []
-        }
-        if let dest = destinationContext(in: linePrefix, cursor: cursor) {
-            return dest.isImage
-                ? imageCompletions(context: dest, workspace: workspace)
-                : linkCompletions(context: dest, workspace: workspace)
-        }
-        if let emoji = emojiContext(in: linePrefix, lineStart: line.range.location, cursor: cursor) {
-            return emojiCompletions(context: emoji, workspace: workspace)
-        }
-        if let comp = componentContext(
-            linePrefix: linePrefix, lineStart: line.range.location, cursor: cursor, workspace: workspace
-        ) {
-            let names = unique(workspace.componentNames + MDXImportParser.componentNames(in: text))
-            return rankSimple(names, kind: .component, context: comp, workspace: workspace)
-        }
-        if let snippet = lineStartContext(line: line, linePrefix: linePrefix, cursor: cursor) {
-            return snippetCompletions(context: snippet, workspace: workspace)
-        }
-        return []
-    }
-}
-
-private struct CompletionContext { let query: String; let replacementRange: NSRange }
-private struct DestinationContext {
-    let matchQuery: String; let replacementRange: NSRange; let prefixesDotSlash: Bool; let isImage: Bool
-}
-
-private struct RankedCompletion { let completion: Completion; let matchText: String; let order: Int }
-private struct ScoredCompletion { let completion: Completion; let score: Int; let order: Int }
-
-private extension CompletionEngine {
-    static let languageIDs = [
+    private static let languageIDs = [
         "swift", "ts", "tsx", "js", "jsx", "python", "mermaid", "bash", "zsh", "json",
         "yaml", "html", "css", "go", "rust", "sql", "diff", "text",
     ]
-    static let emojiShortcodes: [(name: String, character: String)] = [
+    private static let emojiShortcodes = [
         ("smile", "😄"), ("smiley", "😃"), ("sparkles", "✨"), ("heart", "❤️"),
         ("thumbsup", "👍"), ("warning", "⚠️"), ("rocket", "🚀"), ("white_check_mark", "✅"),
     ]
-    static let builtInFrontmatterKeys = ["title", "description", "date", "tags", "draft", "slug"]
-    static let snippets: [(label: String, insertText: String)] = [
+    private static let builtInFrontmatterKeys = ["title", "description", "date", "tags", "draft", "slug"]
+    private static let snippets = [
         ("Heading 1", "# "), ("Heading 2", "## "), ("Heading 3", "### "),
         ("Block Quote", "> "), ("Bullet List", "- "), ("Task Item", "- [ ] "),
         ("Table", "| Column | Column |\n| --- | --- |\n|  |  |"),
@@ -137,232 +56,217 @@ private extension CompletionEngine {
         ("Frontmatter Block", "---\ntitle: \ndescription: \ndate: \ntags: []\ndraft: false\nslug: \n---\n\n"),
     ]
 
-    static func index(afterLeadingWhitespace leadingWhitespace: Int, in linePrefix: String) -> String.Index {
-        linePrefix.utf16.index(linePrefix.utf16.startIndex, offsetBy: leadingWhitespace)
-    }
+    public init() {}
 
-    func destinationContext(in linePrefix: String, cursor: Int) -> DestinationContext? {
-        guard let bracketParen = linePrefix.range(of: "](", options: .backwards) else { return nil }
-        let beforeBracket = linePrefix[..<bracketParen.lowerBound]
-        let query = String(linePrefix[bracketParen.upperBound...])
-        guard !query.contains(where: { $0.isWhitespace || $0 == ")" }) else { return nil }
-        let queryLength = MarkdownTextEditingSupport.utf16Length(query)
-        let prefixesDotSlash = query.hasPrefix("./")
-        return DestinationContext(
-            matchQuery: prefixesDotSlash ? String(query.dropFirst(2)) : query,
-            replacementRange: NSRange(location: cursor - queryLength, length: queryLength),
-            prefixesDotSlash: prefixesDotSlash,
-            isImage: isImageDestination(beforeBracket: beforeBracket)
+    public func complete(text: String, cursor: Int, workspace: CompletionWorkspace) -> [Completion] {
+        let storage = text as NSString, cursor = min(max(cursor, 0), storage.length)
+        let line = MarkdownTextEditingSupport.line(containing: cursor, in: storage)
+        let linePrefix = storage.slice(line.range.location, max(0, cursor - line.range.location))
+        let indent = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
+        let trimmed = linePrefix[linePrefix.utf16.index(linePrefix.utf16.startIndex, offsetBy: indent)...]
+        let lineStart = line.range.location
+        if let fm = MarkdownFenceScanner.frontmatter(in: text), fm.format == .yaml,
+           cursor >= fm.contentRange.location, cursor < NSMaxRange(fm.contentRange)
+        {
+            guard !trimmed.contains(":"),
+                  trimmed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else { return [] }
+            let range = NSRange(lineStart + indent, cursor - lineStart - indent)
+            return rankSimple(
+                unique(Self.builtInFrontmatterKeys + workspace.frontmatterKeys),
+                .frontmatterKey,
+                String(trimmed),
+                range,
+                workspace
+            ) { "\($0): " }
+        }
+        if let first = trimmed.first, first == "`" || first == "~" {
+            let cnt = trimmed.prefix { $0 == first }.count
+            let query = String(trimmed.dropFirst(cnt))
+            if cnt >= 3, !query.contains(where: \.isWhitespace), !(first == "`" && query.contains("`")),
+               MarkdownFenceScanner.openFence(in: text, before: lineStart, indentation: .anyWhitespace) == nil
+            {
+                return rankSimple(
+                    Self.languageIDs,
+                    .language,
+                    query,
+                    NSRange(lineStart + indent + cnt, cursor - lineStart - indent - cnt),
+                    workspace
+                )
+            }
+        }
+        if MarkdownFenceScanner.openFence(in: text, before: lineStart, indentation: .anyWhitespace) != nil { return [] }
+        if let res = inlineCompletions(
+            text: text,
+            prefix: linePrefix,
+            lineStart: lineStart,
+            cursor: cursor,
+            workspace: workspace
+        ) {
+            return res
+        }
+        guard trimmed.isEmpty || trimmed.allSatisfy({ "#>-".contains($0) }) else { return [] }
+        return snippetCompletions(
+            query: String(trimmed),
+            range: NSRange(lineStart + indent, cursor - lineStart - indent),
+            workspace: workspace
         )
     }
 
-    /// Walks backward tracking balanced `[...]` brackets so `![alt [v2]](` recognizes the leading `!`.
-    func isImageDestination(beforeBracket: Substring) -> Bool {
-        var depth = 1
-        var index = beforeBracket.endIndex
-        while index > beforeBracket.startIndex {
-            index = beforeBracket.index(before: index)
-            let ch = beforeBracket[index]
-            if ch == "]" {
+    private func inlineCompletions(
+        text: String, prefix: String, lineStart: Int, cursor: Int, workspace: CompletionWorkspace
+    ) -> [Completion]? {
+        if let bp = prefix.range(of: "](", options: .backwards) {
+            let query = String(prefix[bp.upperBound...])
+            if !query.contains(where: { $0.isWhitespace || $0 == ")" }) {
+                let qLen = (query as NSString).length, dotSlash = query.hasPrefix("./")
+                return destinationCompletions(
+                    isImage: isImageDest(prefix[..<bp.lowerBound]), dotSlash: dotSlash,
+                    query: dotSlash ? String(query.dropFirst(2)) : query, range: NSRange(cursor - qLen, qLen),
+                    workspace: workspace
+                )
+            }
+        }
+        if let colon = prefix.range(of: ":", options: .backwards),
+           colon.lowerBound == prefix.startIndex || prefix[prefix.index(before: colon.lowerBound)].isWhitespace
+        {
+            let query = String(prefix[colon.upperBound...])
+            if query.count >= 2,
+               query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "+" })
+            {
+                let loc = lineStart + (String(prefix[..<colon.lowerBound]) as NSString).length
+                let rng = NSRange(loc, cursor - loc)
+                return ranked(Self.emojiShortcodes.enumerated().map {
+                    Candidate(
+                        item: Completion(id: "emoji:\($1.0)", label: ":\($1.0):", insertText: $1.1, kind: .emoji,
+                                         replacementRange: rng),
+                        key: $1.0,
+                        order: $0
+                    )
+                }, query: query, workspace: workspace)
+            }
+        }
+        let isMDX = workspace.currentFilePath
+            .flatMap { FileKind(fileExtension: ($0 as NSString).pathExtension) } == .mdx
+        if isMDX, let open = prefix.range(of: "<", options: .backwards) {
+            let query = String(prefix[open.upperBound...])
+            if !query.hasPrefix("/"), query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) {
+                let loc = lineStart + (String(prefix[..<open.upperBound]) as NSString).length
+                return rankSimple(
+                    unique(workspace.componentNames + MDXImportParser.componentNames(in: text)),
+                    .component,
+                    query,
+                    NSRange(loc, cursor - loc),
+                    workspace
+                )
+            }
+        }
+        return nil
+    }
+
+    private func isImageDest(_ before: Substring) -> Bool {
+        var depth = 1, idx = before.endIndex
+        while idx > before.startIndex {
+            idx = before.index(before: idx)
+            if before[idx] == "]" {
                 depth += 1
-            } else if ch == "[" {
+            } else if before[idx] == "[" {
                 depth -= 1
-                if depth == 0 {
-                    guard index > beforeBracket.startIndex else { return false }
-                    return beforeBracket[beforeBracket.index(before: index)] == "!"
-                }
+                if depth == 0 { return idx > before.startIndex && before[before.index(before: idx)] == "!" }
             }
         }
         return false
     }
 
-    func emojiContext(in linePrefix: String, lineStart: Int, cursor: Int) -> CompletionContext? {
-        guard let colon = linePrefix.range(of: ":", options: .backwards) else { return nil }
-        if colon.lowerBound > linePrefix.startIndex {
-            let preceding = linePrefix[linePrefix.index(before: colon.lowerBound)]
-            guard preceding.isWhitespace else { return nil }
-        }
-        let query = String(linePrefix[colon.upperBound...])
-        guard query.count >= 2,
-              query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "+" })
-        else { return nil }
-        let location = lineStart + MarkdownTextEditingSupport.utf16Length(String(linePrefix[..<colon.lowerBound]))
-        return CompletionContext(query: query, replacementRange: NSRange(location: location, length: cursor - location))
-    }
-
-    func fenceInfoContext(in text: String, linePrefix: String, lineStart: Int, cursor: Int) -> CompletionContext? {
-        let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let content = linePrefix[Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)...]
-        guard let first = content.first, first == "`" || first == "~" else { return nil }
-        let markerCount = content.prefix { $0 == first }.count
-        guard markerCount >= 3 else { return nil }
-        let query = String(content.dropFirst(markerCount))
-        guard !query.contains(where: \.isWhitespace), !(first == "`" && query.contains("`")) else { return nil }
-        guard MarkdownFenceScanner.openFence(in: text, before: lineStart, indentation: .anyWhitespace) == nil else {
-            return nil
-        }
-        let location = lineStart + leadingWhitespace + markerCount
-        return CompletionContext(query: query, replacementRange: NSRange(location: location, length: cursor - location))
-    }
-
-    func frontmatterKeyContext(
-        text: String, line: MarkdownLine, linePrefix: String, cursor: Int
-    ) -> CompletionContext? {
-        guard isInsideFrontmatter(text: text, cursor: cursor) else { return nil }
-        let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let query = String(linePrefix[Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)...])
-        guard !query.contains(":"), query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
-            return nil
-        }
-        let location = line.range.location + leadingWhitespace
-        return CompletionContext(query: query, replacementRange: NSRange(location: location, length: cursor - location))
-    }
-
-    func isInsideFrontmatter(text: String, cursor: Int) -> Bool {
-        guard let frontmatter = MarkdownFenceScanner.frontmatter(in: text), frontmatter.format == .yaml else {
-            return false
-        }
-        let content = frontmatter.contentRange
-        return cursor >= content.location && cursor < NSMaxRange(content)
-    }
-
-    func componentContext(
-        linePrefix: String, lineStart: Int, cursor: Int, workspace: CompletionWorkspace
-    ) -> CompletionContext? {
-        guard workspace.currentFileKind == .mdx,
-              let openAngle = linePrefix.range(of: "<", options: .backwards)
-        else { return nil }
-        let query = String(linePrefix[openAngle.upperBound...])
-        guard !query.hasPrefix("/"),
-              query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." })
-        else { return nil }
-        let location = lineStart + MarkdownTextEditingSupport.utf16Length(String(linePrefix[..<openAngle.upperBound]))
-        return CompletionContext(query: query, replacementRange: NSRange(location: location, length: cursor - location))
-    }
-
-    func lineStartContext(line: MarkdownLine, linePrefix: String, cursor: Int) -> CompletionContext? {
-        let leadingWhitespace = MarkdownTextEditingSupport.leadingWhitespaceLength(in: linePrefix)
-        let query = String(linePrefix[Self.index(afterLeadingWhitespace: leadingWhitespace, in: linePrefix)...])
-        guard query.isEmpty || query.allSatisfy({ "#>-".contains($0) }) else { return nil }
-        let location = line.range.location + leadingWhitespace
-        return CompletionContext(query: query, replacementRange: NSRange(location: location, length: cursor - location))
-    }
-
-    func rankSimple(
-        _ items: [String], kind: Completion.Kind, context: CompletionContext,
-        workspace: CompletionWorkspace, insert: (String) -> String = { $0 }
+    private func destinationCompletions(
+        isImage: Bool, dotSlash: Bool, query: String, range: NSRange, workspace: CompletionWorkspace
     ) -> [Completion] {
-        ranked(items.enumerated().map { order, item in
-            RankedCompletion(
-                completion: Completion(
-                    label: item, insertText: insert(item), kind: kind, replacementRange: context.replacementRange
-                ),
-                matchText: item, order: order
-            )
-        }, query: context.query, workspace: workspace)
-    }
-
-    func linkCompletions(context: DestinationContext, workspace: CompletionWorkspace) -> [Completion] {
-        var candidates: [RankedCompletion] = []
-        let paths = workspace.markdownFilePaths.map { ($0, Completion.Kind.filePath) }
+        let paths = (isImage ? [] : workspace.markdownFilePaths.map { ($0, Completion.Kind.filePath) })
             + workspace.imageFilePaths.map { ($0, Completion.Kind.imagePath) }
-        for (offset, (path, kind)) in paths.enumerated() {
-            let display = context.prefixesDotSlash ? "./\(path)" : path
-            candidates.append(RankedCompletion(
-                completion: Completion(
-                    id: "\(kind.rawValue):\(path)", label: display, insertText: display,
-                    kind: kind, replacementRange: context.replacementRange
-                ),
-                matchText: path, order: offset
-            ))
+        var candidates = paths.enumerated().map { idx, entry -> Candidate in
+            let disp = dotSlash ? "./\(entry.0)" : entry.0
+            return Candidate(
+                item: Completion(id: "\(entry.1.rawValue):\(entry.0)", label: disp, insertText: disp, kind: entry.1,
+                                 replacementRange: range),
+                key: entry.0,
+                order: idx
+            )
         }
-        let base = candidates.count
-        for (offset, anchor) in workspace.currentFileHeadingAnchors.enumerated() {
-            candidates.append(RankedCompletion(
-                completion: Completion(
-                    label: anchor, insertText: anchor, kind: .headingAnchor, replacementRange: context.replacementRange
-                ),
-                matchText: anchor, order: base + offset
-            ))
+        if !isImage {
+            let base = candidates.count
+            candidates += workspace.currentFileHeadingAnchors.enumerated().map {
+                Candidate(
+                    item: Completion(label: $1, insertText: $1, kind: .headingAnchor, replacementRange: range),
+                    key: $1,
+                    order: base + $0
+                )
+            }
         }
-        return ranked(candidates, query: context.matchQuery, workspace: workspace)
+        return ranked(candidates, query: query, workspace: workspace)
     }
 
-    func imageCompletions(context: DestinationContext, workspace: CompletionWorkspace) -> [Completion] {
-        ranked(workspace.imageFilePaths.enumerated().map { offset, path in
-            let display = context.prefixesDotSlash ? "./\(path)" : path
-            return RankedCompletion(
-                completion: Completion(
-                    id: "imagePath:\(path)", label: display, insertText: display,
-                    kind: .imagePath, replacementRange: context.replacementRange
-                ),
-                matchText: path, order: offset
+    private func rankSimple(
+        _ items: [String], _ kind: Completion.Kind, _ query: String, _ range: NSRange,
+        _ workspace: CompletionWorkspace, insert: (String) -> String = { $0 }
+    ) -> [Completion] {
+        ranked(items.enumerated().map {
+            Candidate(
+                item: Completion(label: $1, insertText: insert($1), kind: kind, replacementRange: range),
+                key: $1,
+                order: $0
             )
-        }, query: context.matchQuery, workspace: workspace)
+        }, query: query, workspace: workspace)
     }
 
-    func emojiCompletions(context: CompletionContext, workspace: CompletionWorkspace) -> [Completion] {
-        ranked(Self.emojiShortcodes.enumerated().map { offset, entry in
-            RankedCompletion(
-                completion: Completion(
-                    id: "emoji:\(entry.name)", label: ":\(entry.name):", insertText: entry.character,
-                    kind: .emoji, replacementRange: context.replacementRange
-                ),
-                matchText: entry.name, order: offset
+    private func snippetCompletions(query: String, range: NSRange, workspace: CompletionWorkspace) -> [Completion] {
+        let items = range.location > 0 ? Self.snippets.filter { $0.0 != "Frontmatter Block" } : Self.snippets
+        let recents = recentIDMap(workspace)
+        return items.enumerated().map { order, snip -> Scored in
+            let item = Completion(
+                label: snip.0,
+                insertText: snip.1,
+                detail: "Markdown snippet",
+                kind: .snippet,
+                replacementRange: range
             )
-        }, query: context.query, workspace: workspace)
-    }
-
-    func snippetCompletions(context: CompletionContext, workspace: CompletionWorkspace) -> [Completion] {
-        let items = context.replacementRange.location > 0
-            ? Self.snippets.filter { $0.label != "Frontmatter Block" } : Self.snippets
-        let recentRanks = recentIDMap(workspace)
-        let query = context.query
-        return items.enumerated().map { order, snippet -> ScoredCompletion in
-            let completion = Completion(
-                label: snippet.label, insertText: snippet.insertText, detail: "Markdown snippet",
-                kind: .snippet, replacementRange: context.replacementRange
-            )
-            let prefixBoost = !query.isEmpty && snippet.insertText.hasPrefix(query) ? 1000 : 0
-            let recentBoost = recentRanks[completion.id].map { max(0, 250 - $0) } ?? 0
-            return ScoredCompletion(completion: completion, score: prefixBoost + recentBoost, order: order)
+            let boost = (!query.isEmpty && snip.1.hasPrefix(query) ? 1000 : 0) +
+                (recents[item.id].map { max(0, 250 - $0) } ?? 0)
+            return Scored(item: item, score: boost, order: order)
         }
         .sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }
-        .map(\.completion)
+        .map(\.item)
     }
 
-    func ranked(_ candidates: [RankedCompletion], query: String, workspace: CompletionWorkspace) -> [Completion] {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let recentRanks = recentIDMap(workspace)
-        return candidates.compactMap { candidate -> ScoredCompletion? in
+    private func ranked(_ candidates: [Candidate], query: String, workspace: CompletionWorkspace) -> [Completion] {
+        let norm = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), recents = recentIDMap(workspace)
+        return candidates.compactMap { entry -> Scored? in
             let base: Int
-            if normalized.isEmpty {
+            if norm.isEmpty {
                 base = 1000
             } else {
-                let text = candidate.matchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if text.hasPrefix(normalized) {
+                let text = entry.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if text.hasPrefix(norm) {
                     base = 2000
-                } else if fuzzyMatches(query: normalized, candidate: text) {
+                } else if fuzzyMatches(query: norm, candidate: text) {
                     base = 1000
-                } else {
-                    return nil
-                }
+                } else { return nil }
             }
-            let recent = recentRanks[candidate.completion.id].map { max(0, 250 - $0) } ?? 0
-            return ScoredCompletion(completion: candidate.completion, score: base + recent, order: candidate.order)
+            return Scored(
+                item: entry.item,
+                score: base + (recents[entry.item.id].map { max(0, 250 - $0) } ?? 0),
+                order: entry.order
+            )
         }
         .sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
-            if lhs.completion.label != rhs.completion.label {
-                return lhs.completion.label.localizedStandardCompare(rhs.completion.label) == .orderedAscending
+            if lhs.item.label != rhs.item.label {
+                return lhs.item.label.localizedStandardCompare(rhs.item.label) == .orderedAscending
             }
             return lhs.order < rhs.order
         }
-        .prefix(50)
-        .map(\.completion)
+        .prefix(50).map(\.item)
     }
 
-    func recentIDMap(_ workspace: CompletionWorkspace) -> [String: Int] {
+    private func recentIDMap(_ workspace: CompletionWorkspace) -> [String: Int] {
         var ranks: [String: Int] = [:]
         for (rank, id) in workspace.recentlyUsedCompletionIDs.enumerated() where ranks[id] == nil {
             ranks[id] = rank
@@ -370,12 +274,12 @@ private extension CompletionEngine {
         return ranks
     }
 
-    func unique(_ values: [String]) -> [String] {
-        var seen: Set<String> = []
-        return values.filter { seen.insert($0).inserted }
+    private func unique(_ values: [String]) -> [String] {
+        var seen: Set<String> = []; return values
+            .filter { seen.insert($0).inserted }
     }
 
-    func fuzzyMatches(query: String, candidate: String) -> Bool {
+    private func fuzzyMatches(query: String, candidate: String) -> Bool {
         var idx = candidate.startIndex
         for ch in query {
             guard let found = candidate[idx...].firstIndex(of: ch) else { return false }

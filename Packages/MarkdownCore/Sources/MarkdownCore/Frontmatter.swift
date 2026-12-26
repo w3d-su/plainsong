@@ -2,30 +2,23 @@ import Foundation
 import Yams
 
 public enum FrontmatterValue: Equatable, Sendable {
-    case string(String)
-    case date(String)
-    case stringList([String])
-    case bool(Bool)
-    case raw(String)
+    case string(String), date(String), stringList([String]), bool(Bool), raw(String)
 
     public var stringValue: String {
         switch self {
-        case let .string(value), let .date(value), let .raw(value): value
-        case let .stringList(values): values.joined(separator: ", ")
-        case let .bool(value): value ? "true" : "false"
+        case let .string(val), let .date(val), let .raw(val): val
+        case let .stringList(vals): vals.joined(separator: ", ")
+        case let .bool(val): val ? "true" : "false"
         }
     }
 
     public var isEditable: Bool {
-        if case .raw = self { return false }
-        return true
+        if case .raw = self { return false }; return true
     }
 }
 
 public struct FrontmatterField: Identifiable, Equatable, Sendable {
-    public let key: String
-    public let value: FrontmatterValue
-    public let rawValue: String?
+    public let key: String, value: FrontmatterValue, rawValue: String?
     public var id: String {
         key
     }
@@ -35,33 +28,19 @@ public struct FrontmatterField: Identifiable, Equatable, Sendable {
     }
 
     public init(key: String, value: FrontmatterValue, rawValue: String? = nil) {
-        self.key = key
-        self.value = value
-        self.rawValue = rawValue
+        self.key = key; self.value = value; self.rawValue = rawValue
     }
 }
 
 public struct FrontmatterBlock: Equatable, Sendable {
-    public enum Format: Equatable, Sendable {
-        case yaml
-        /// A leading `+++` block (Hugo, Zola); recognized as read-only.
-        case toml
-    }
-
-    public let rawYAML: String
-    public let fields: [FrontmatterField]
-    public let lineEnding: String
-    public let format: Format
-
+    public enum Format: Equatable, Sendable { case yaml, toml }
+    public let rawYAML: String, fields: [FrontmatterField], lineEnding: String, format: Format
     public var fieldValues: [String: FrontmatterValue] {
         Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0.value) })
     }
 
     public init(rawYAML: String, fields: [FrontmatterField], lineEnding: String, format: Format = .yaml) {
-        self.rawYAML = rawYAML
-        self.fields = fields
-        self.lineEnding = lineEnding
-        self.format = format
+        self.rawYAML = rawYAML; self.fields = fields; self.lineEnding = lineEnding; self.format = format
     }
 }
 
@@ -73,8 +52,7 @@ public struct FrontmatterError: Equatable, Sendable {
 }
 
 public struct FrontmatterParseResult: Equatable, Sendable {
-    public let block: FrontmatterBlock?
-    public let error: FrontmatterError?
+    public let block: FrontmatterBlock?, error: FrontmatterError?
     public var hasFrontmatter: Bool {
         block != nil
     }
@@ -84,40 +62,33 @@ public struct FrontmatterParseResult: Equatable, Sendable {
     }
 
     public init(block: FrontmatterBlock?, error: FrontmatterError? = nil) {
-        self.block = block
-        self.error = error
+        self.block = block; self.error = error
     }
 }
 
 public enum Frontmatter {
-    /// Strict `YYYY-MM-DD` Gregorian calendar date check without regex or `Calendar` allocation.
     public static func isPlainCalendarDate(_ value: String) -> Bool {
         let bytes = Array(value.utf8)
         guard bytes.count == 10, bytes[4] == 0x2D, bytes[7] == 0x2D else { return false }
         func digits(_ range: Range<Int>) -> Int? {
             var total = 0
             for idx in range {
-                let byte = bytes[idx]
-                guard byte >= 0x30, byte <= 0x39 else { return nil }
-                total = total * 10 + Int(byte - 0x30)
+                guard bytes[idx] >= 0x30, bytes[idx] <= 0x39 else { return nil }
+                total = total * 10 + Int(bytes[idx] - 0x30)
             }
             return total
         }
         guard let year = digits(0 ..< 4), let month = digits(5 ..< 7), let day = digits(8 ..< 10),
-              (1 ... 12).contains(month), day >= 1
-        else { return false }
-        let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
-        let daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-        return day <= daysInMonth[month - 1]
+              (1 ... 12).contains(month), day >= 1 else { return false }
+        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+        return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
     }
 
-    /// Returns the frontmatter `title` string when `source` has valid YAML frontmatter with a non-blank string title.
     public static func exportTitle(from source: String) -> String? {
         let parsed = parse(source)
         guard !parsed.isMalformed,
               case let .string(title)? = parsed.block?.fields.first(where: { $0.key == "title" })?.value,
-              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return nil }
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return title
     }
 
@@ -139,92 +110,100 @@ public enum Frontmatter {
         return parseClosedBlock(rawYAML, lineEnding: bounds.lineEnding)
     }
 
-    /// The source through its closing delimiter, or the complete text for an unclosed YAML block.
     public static func determiningPrefix(of text: String) -> String {
         MarkdownFenceScanner.withScanUnits(of: text) { units in
             guard let block = units.leadingFrontmatter() else { return "" }
-            guard block.isClosed else { return block.marker == 0x2D ? text : "" }
-            return String(text[..<units.stringIndex(at: block.closingEnd, in: text)])
+            return block
+                .isClosed ? String(text[..<units.stringIndex(at: block.closingEnd, in: text)]) :
+                (block.marker == 0x2D ? text : "")
         }
     }
 
-    /// The first body position after a closed YAML or TOML block, without parsing its fields.
     public static func bodyStart(
         in text: String
     ) -> (utf16Offset: Int, lineEnding: String, needsLineEnding: Bool)? { // swiftlint:disable:this large_tuple
         guard let bounds = scanFences(in: text), bounds.isClosed else { return nil }
-        let needsLineEnding = bounds.closingEnd == bounds.end
+        let needs = bounds.closingEnd == bounds.end
         return (
             text.utf16.distance(from: text.startIndex, to: bounds.end),
-            needsLineEnding ? bounds.lineEnding : String(text[bounds.closingEnd ..< bounds.end]),
-            needsLineEnding
+            needs ? bounds.lineEnding : String(text[bounds.closingEnd ..< bounds.end]), needs
         )
     }
 
     public static func updating(_ text: String, key: String, value: FrontmatterValue) -> String? {
         guard let bounds = scanFences(in: text), bounds.isClosed, !bounds.isTOML else { return nil }
         let rawYAML = String(text[bounds.content])
-        guard let original = try? ParsedMapping(yaml: rawYAML),
-              let updatedYAML = try? replacing(
-                  rawYAML: rawYAML, original: original, key: key, value: value, lineEnding: bounds.lineEnding
+        guard let orig = try? ParsedMapping(yaml: rawYAML),
+              let updated = try? replacing(
+                  rawYAML: rawYAML,
+                  original: orig,
+                  key: key,
+                  value: value,
+                  lineEnding: bounds.lineEnding
               ),
-              writebackReadsBack(updatedYAML, original: original, key: key, value: value)
-        else { return nil }
-        let opener = text.hasPrefix("\u{FEFF}") ? "\u{FEFF}---" : "---"
-        return opener + bounds.lineEnding + updatedYAML + "---" + text[bounds.closingEnd...]
+              writebackReadsBack(updated, original: orig, key: key, value: value) else { return nil }
+        return (text.hasPrefix("\u{FEFF}") ? "\u{FEFF}---" : "---") + bounds
+            .lineEnding + updated + "---" + text[bounds.closingEnd...]
     }
 
     public static func insertingDefaultBlock(into text: String, date: String) -> String {
-        let lineEnding = preferredLineEnding(in: text)
-        let frontmatter = ["---", "title: \"\"", "date: \(date)", "tags: []", "draft: false", "---"]
-            .joined(separator: lineEnding)
-        if text.hasPrefix("\u{FEFF}") { return "\u{FEFF}" + frontmatter + lineEnding + text.dropFirst() }
-        return frontmatter + lineEnding + text
+        let le = text.contains("\r\n") ? "\r\n" : (text.contains("\r") ? "\r" : "\n")
+        let fm = ["---", "title: \"\"", "date: \(date)", "tags: []", "draft: false", "---"].joined(separator: le)
+        return text.hasPrefix("\u{FEFF}") ? "\u{FEFF}" + fm + le + text.dropFirst() : fm + le + text
     }
-}
 
-private extension Frontmatter {
-    struct Bounds {
-        let content: Range<String.Index>
-        let lineEnding: String
-        let closingEnd: String.Index
-        let end: String.Index
-        let isTOML: Bool
+    private struct Bounds {
+        let content: Range<String.Index>, lineEnding: String, closingEnd: String.Index, end: String.Index, isTOML: Bool
         var isClosed: Bool {
             content.upperBound < closingEnd
         }
     }
 
-    static func parseClosedBlock(_ rawYAML: String, lineEnding: String) -> FrontmatterParseResult {
+    private static func scanFences(in text: String) -> Bounds? {
+        MarkdownFenceScanner.withScanUnits(of: text) { units in
+            guard let block = units.leadingFrontmatter(), block.isClosed || block.marker == 0x2D else { return nil }
+            let start = units.stringIndex(at: block.contentStart, in: text)
+            let openEnd = units.stringIndex(at: block.openingEnd, in: text)
+            return Bounds(
+                content: start ..< units.stringIndex(at: block.closingLineStart, in: text),
+                lineEnding: openEnd == start ? "\n" : String(text[openEnd ..< start]),
+                closingEnd: units.stringIndex(at: block.closingEnd, in: text),
+                end: units.stringIndex(at: block.end, in: text), isTOML: block.marker == 0x2B
+            )
+        }
+    }
+
+    private static func parseClosedBlock(_ rawYAML: String, lineEnding: String) -> FrontmatterParseResult {
         do {
-            let parsed = try ParsedMapping(yaml: rawYAML)
-            let lines = yamlSourceLines(in: rawYAML).map(String.init)
-            var remaining = Set(parsed.values.keys)
-            var fields: [FrontmatterField] = []
-            let topEntries = topLevelEntries(in: parsed, lines: lines)
-            for (idx, entry) in topEntries.enumerated() where remaining.contains(entry.key) {
-                let nextKeyLine = idx + 1 < topEntries.count ? topEntries[idx + 1].startLine : lines.count
-                let end = valueSpanEndIndex(startingAt: entry.startLine, nextKeyLine: nextKeyLine, in: lines)
+            let parsed = try ParsedMapping(yaml: rawYAML), lines = yamlSourceLines(in: rawYAML).map(String.init)
+            var rem = Set(parsed.values.keys), fields: [FrontmatterField] = []
+            let entries = topLevelEntries(in: parsed, lines: lines)
+            for (idx, entry) in entries.enumerated() where rem.remove(entry.key) != nil {
+                let end = valueSpanEndIndex(
+                    startingAt: entry.startLine,
+                    nextKeyLine: idx + 1 < entries.count ? entries[idx + 1].startLine : lines.count, in: lines
+                )
                 let raw = end == entry.startLine + 1
                     ? (entry.valueNode.scalar?.string ?? entry.span.inlineValue)
                     : lines[(entry.startLine + 1) ..< end].joined(separator: lineEnding)
                 fields.append(FrontmatterField(
                     key: entry.key,
-                    value: frontmatterValue(for: entry.key, in: parsed, valueNode: entry.valueNode, rawValue: raw),
+                    value: fieldValue(entry.key, parsed, entry.valueNode, raw),
                     rawValue: raw
                 ))
-                remaining.remove(entry.key)
             }
-            for key in remaining.sorted() {
+            for key in rem.sorted() {
                 fields.append(FrontmatterField(
                     key: key,
-                    value: frontmatterValue(for: key, in: parsed, valueNode: parsed.root?[key], rawValue: nil),
+                    value: fieldValue(key, parsed, parsed.root?[key], nil),
                     rawValue: nil
                 ))
             }
-            return FrontmatterParseResult(
-                block: FrontmatterBlock(rawYAML: rawYAML, fields: fields, lineEnding: lineEnding)
-            )
+            return FrontmatterParseResult(block: FrontmatterBlock(
+                rawYAML: rawYAML,
+                fields: fields,
+                lineEnding: lineEnding
+            ))
         } catch {
             return FrontmatterParseResult(
                 block: FrontmatterBlock(rawYAML: rawYAML, fields: [], lineEnding: lineEnding),
@@ -233,60 +212,39 @@ private extension Frontmatter {
         }
     }
 
-    static func scanFences(in text: String) -> Bounds? {
-        MarkdownFenceScanner.withScanUnits(of: text) { units in
-            guard let block = units.leadingFrontmatter(), block.isClosed || block.marker == 0x2D else { return nil }
-            let start = units.stringIndex(at: block.contentStart, in: text)
-            let openingEnd = units.stringIndex(at: block.openingEnd, in: text)
-            return Bounds(
-                content: start ..< units.stringIndex(at: block.closingLineStart, in: text),
-                lineEnding: openingEnd == start ? "\n" : String(text[openingEnd ..< start]),
-                closingEnd: units.stringIndex(at: block.closingEnd, in: text),
-                end: units.stringIndex(at: block.end, in: text),
-                isTOML: block.marker == 0x2B
-            )
-        }
-    }
-
-    static func frontmatterValue(
-        for key: String, in parsed: ParsedMapping, valueNode: Node?, rawValue: String?
-    ) -> FrontmatterValue {
-        let yamlValue = parsed.values[key]
-        if let value = yamlValue as? Bool { return .bool(value) }
-        if let values = yamlValue as? [Any] {
-            return scalarStrings(from: values).map(FrontmatterValue.stringList) ?? .raw(rawValue ?? "")
-        }
-        if key == "date" {
-            return (valueNode?.scalar ?? parsed.root?[key]?.scalar).map { .date($0.string) } ?? .raw(rawValue ?? "")
-        }
+    private static func fieldValue(_ key: String, _ parsed: ParsedMapping, _ node: Node?,
+                                   _ raw: String?) -> FrontmatterValue
+    {
+        if let flag = parsed.values[key] as? Bool { return .bool(flag) }
+        if let list = parsed
+            .values[key] as? [Any] { return scalarStrings(list).map(FrontmatterValue.stringList) ?? .raw(raw ?? "") }
+        let scalar = node?.scalar ?? parsed.root?[key]?.scalar
+        if key == "date" { return scalar.map { .date($0.string) } ?? .raw(raw ?? "") }
         if key == "tags" {
-            return (valueNode?.scalar ?? parsed.root?[key]?.scalar).map { .stringList(splitTags($0.string)) }
-                ?? .raw(rawValue ?? "")
+            return scalar.map {
+                .stringList($0.string.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+                    .split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty })
+            } ?? .raw(raw ?? "")
         }
-        if key == "draft", let scalar = valueNode?.scalar ?? parsed.root?[key]?.scalar, scalar.style == .plain {
-            switch scalar.string.lowercased() {
-            case "true": return .bool(true)
-            case "false": return .bool(false)
-            default: break
-            }
+        if key == "draft", let scalar, scalar.style == .plain, ["true", "false"].contains(scalar.string.lowercased()) {
+            return .bool(scalar.string.lowercased() == "true")
         }
-        if let value = yamlValue as? String { return .string(value) }
-        return .raw(rawValue ?? "")
+        return (parsed.values[key] as? String).map(FrontmatterValue.string) ?? .raw(raw ?? "")
     }
 
-    static func scalarStrings(from values: [Any]) -> [String]? {
-        var result: [String] = []
-        result.reserveCapacity(values.count)
-        for value in values {
-            switch value {
-            case let str as String: result.append(str)
-            case let flag as Bool: result.append(flag ? "true" : "false")
-            case let intVal as Int: result.append(String(intVal))
-            case let doubleVal as Double: result.append(String(doubleVal))
-            case let floatVal as Float: result.append(String(floatVal))
+    private static func scalarStrings(_ values: [Any]) -> [String]? {
+        var out: [String] = []
+        for val in values {
+            switch val {
+            case let str as String: out.append(str)
+            case let flag as Bool: out.append(flag ? "true" : "false")
+            case let num as Int: out.append(String(num))
+            case let num as Double: out.append(String(num))
+            case let num as Float: out.append(String(num))
             default: return nil
             }
         }
-        return result
+        return out
     }
 }
