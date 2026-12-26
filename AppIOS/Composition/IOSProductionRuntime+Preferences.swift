@@ -127,7 +127,34 @@ extension IOSProductionRuntime {
                 editor.onHighlightApplied = observer.map { painted in { _ in painted() } }
             },
             setRenderObserver: { preview.renderTimingObserver = $0 },
-            previewIsVisible: { preview.webView.window != nil }
+            previewIsVisible: { [weak scene, weak preview] in
+                // The dual-pane container keeps both views mounted in source-only mode.
+                guard scene?.layout.showsPreview == true, let view = preview?.webView else { return false }
+                return view.hasVisibleAreaInWindow
+            }
         )
+    }
+}
+
+private extension UIView {
+    /// Whether part of the view is inside its window and every ancestor that clips.
+    /// The probe polls this, so it walks up once and never lays out: a pane still
+    /// waiting for its frame has nothing on screen.
+    var hasVisibleAreaInWindow: Bool {
+        guard let window else { return false }
+        var visible = bounds
+        var current: UIView = self
+        while !current.isHidden, current.alpha > 0 {
+            if current === window || current.clipsToBounds {
+                visible = visible.intersection(current.bounds)
+            }
+            guard !visible.isEmpty else { return false }
+            guard let superview = current.superview else { return true }
+            visible = current.convert(visible, to: superview)
+            // UIKit's answer for a transform with NaN or infinity. It would cover any window.
+            guard !visible.isInfinite else { return false }
+            current = superview
+        }
+        return false
     }
 }
