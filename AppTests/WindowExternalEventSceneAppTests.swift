@@ -43,6 +43,21 @@ final class WindowExternalEventSceneAppTests: WindowExternalEventSceneTestCase {
         XCTAssertEqual(event.facade.shownSession.text, "foxtrot")
         await settle()
         XCTAssertTrue(KeyWindowRouter.shared.hasAttachedWindow(event.facade))
+
+        // Session-only publication changes must not replay the event-scene claim or replace
+        // the hosting window when WindowMetadataAccessor reports it again.
+        let attachedWindow = try XCTUnwrap(window(of: event.facade))
+        let session = event.facade.shownSession
+        event.facade.applyAuthorizedEditorText("foxtrot edited", to: session)
+        session.refreshStatistics()
+        KeyWindowRouter.shared.attach(
+            attachedWindow,
+            to: event.facade,
+            ownerClaimToken: event.ownerClaimToken
+        )
+        XCTAssertTrue(KeyWindowRouter.shared.hasAttachedWindow(event.facade))
+        XCTAssertEqual(event.facade.shownSession.text, "foxtrot edited")
+        XCTAssertEqual(session.availableStatistics?.wordCount, 2)
         XCTAssertEqual(primary.shownSession.text, "alpha")
         XCTAssertNil(primary.presentedError)
         XCTAssertNil(event.facade.presentedError)
@@ -147,10 +162,15 @@ final class WindowExternalEventSceneAppTests: WindowExternalEventSceneTestCase {
         let event = deliver(root)
         attach(event)
 
-        try await waitUntil("the event window opens the folder") {
-            event.facade.workspaceRootURL?.lastPathComponent == "blog" && event.facade.workspaceTree != nil
-        }
         event.facade.workspaceWatcher?.stop()
+        // Opening a folder installs an empty tree synchronously, even if the scan later fails.
+        let reload = try XCTUnwrap(event.facade.workspaceReloadTask)
+        await reload.value
+        XCTAssertEqual(event.facade.workspaceRootURL, root)
+        XCTAssertEqual(event.facade.workspaceInstalledCaptureGeneration, event.facade.workspaceGeneration)
+        XCTAssertEqual(event.facade.workspaceTree?.selectedNode?.relativePath, "a.md")
+        XCTAssertEqual(event.facade.shownSession.text, "alpha")
+        XCTAssertNil(event.facade.presentedError)
         XCTAssertEqual(primary.shownSession.text, "echo")
         XCTAssertEqual(sceneRequests, 0)
     }
@@ -251,21 +271,36 @@ final class WindowExternalEventSceneAppTests: WindowExternalEventSceneTestCase {
 
         let fourth = deliver(root)
         attach(fourth)
-        try await waitUntil("S4 opens the folder") { fourth.facade.workspaceTree != nil }
         fourth.facade.workspaceWatcher?.stop()
+        let reload = try XCTUnwrap(fourth.facade.workspaceReloadTask)
         bringToFront(fourth.facade)
 
+        // Deliver S5 on the same main-actor turn, before S4 can install its first snapshot.
+        XCTAssertNil(fourth.facade.workspaceInstalledCaptureGeneration)
         let fifth = deliver(root.appendingPathComponent("posts/d.md"))
         attach(fifth)
-        await settle()
-
-        XCTAssertEqual(fifth.facade.shownSession.text, "delta")
+        let delta = fifth.facade.shownSession
+        XCTAssertEqual(delta.text, "delta")
         XCTAssertTrue(fifth.facade.workspaceRootContext === fourth.facade.workspaceRootContext)
+
+        await reload.value
+        XCTAssertEqual(fourth.facade.workspaceInstalledCaptureGeneration, fourth.facade.workspaceGeneration)
+        XCTAssertEqual(fourth.facade.workspaceTree?.selectedNode?.relativePath, "a.md")
+        XCTAssertEqual(fourth.facade.shownSession.text, "alpha")
+        XCTAssertTrue(fifth.facade.shownSession === delta)
+        XCTAssertEqual(fifth.facade.shownSession.text, "delta")
+        XCTAssertEqual(fifth.facade.workspaceTree?.selectedNode?.relativePath, "posts/d.md")
+        XCTAssertTrue(fifth.facade.workspaceRootContext === fourth.facade.workspaceRootContext)
+        let binding = try XCTUnwrap(fifth.facade.anchoredSessionFileBinding(for: delta))
+        XCTAssertEqual(binding.location.rootAuthority, fourth.facade.workspaceSearchRootAuthority)
         let attached = attachedFacades
         XCTAssertEqual(attached.count, 4, "E, F, the folder, and D")
         XCTAssertFalse(attached.contains { $0.isEmptyWorkspaceWindow }, "no blank window is left")
         XCTAssertTrue(attached.contains { $0 === primary })
+        XCTAssertFalse(attached.contains { $0.presentedError != nil })
         XCTAssertEqual(primary.shownSession.text, "echo")
+        XCTAssertEqual(second.facade.shownSession.text, "foxtrot")
+        XCTAssertFalse(WorkspaceWindowRequests.shared.hasWaitingRequests)
         XCTAssertEqual(sceneRequests, 0)
     }
 }
