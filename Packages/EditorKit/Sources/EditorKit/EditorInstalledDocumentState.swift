@@ -14,7 +14,7 @@ struct EditorInstalledDocumentState {
     private(set) var isInstalled = false
     private var nextCandidateGeneration: UInt64 = 0
     private(set) var preparedCandidateGeneration: UInt64?
-    private var installedCandidateGeneration: UInt64?
+    private(set) var installedCandidateGeneration: UInt64?
 
     init(text: Binding<String>, selection: Binding<NSRange?>) {
         textBinding = text
