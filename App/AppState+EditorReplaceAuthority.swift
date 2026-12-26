@@ -122,6 +122,18 @@ extension AppState {
         editorFindHost.replaceAuthority.advance(fileID: fileID, line: line)
     }
 
+    /// For events that concern only `plan`. Every window of a registry shares the generation:
+    /// once it has moved, `plan` is already superseded, and another advance could only drop a
+    /// newer press.
+    func supersedeEditorReplacePlan(
+        _ plan: EditorReplacePlan,
+        fileID: StaticString = #fileID,
+        line: UInt = #line
+    ) {
+        guard plan.stamp.generation == editorReplaceAuthorityGeneration else { return }
+        advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
+    }
+
     func currentEditorReplaceAuthorityStamp(
         for session: DocumentSession
     ) -> EditorReplaceAuthorityStamp {

@@ -14,17 +14,23 @@ enum EditorReplaceBatchCommandResult: Equatable {
     case delivered(EditorReplaceBatchOutcome)
 }
 
-private enum EditorReplaceAllPlanCheck {
-    case ready(EditorReplacePlan)
+enum EditorReplaceAllPlanCheck {
+    case ready(EditorReplaceBatchCapture)
     case refused(EditorReplaceBatchCommandResult)
 }
 
-private struct EditorReplaceBatchCapture {
+struct EditorReplaceBatchCapture {
     let plan: EditorReplacePlan
     let invocation: EditorReplaceInvocation
     let actionID: UInt64
     let replacementGeneration: UInt64
     let navigationGeneration: UInt64
+
+    /// Only the action ID changes when preparation takes ownership of the worker.
+    fileprivate func starting(actionID: UInt64) -> Self {
+        Self(plan: plan, invocation: invocation, actionID: actionID,
+             replacementGeneration: replacementGeneration, navigationGeneration: navigationGeneration)
+    }
 }
 
 @MainActor
@@ -47,31 +53,41 @@ extension AppState {
         replacement: String,
         invocation: EditorReplaceInvocation = .menu
     ) async -> EditorReplaceBatchCommandResult {
-        let host = editorFindHost
-        host.traceReplaceBarAction("performReplaceAllEntered invocation=\(invocation)")
-        setEditorReplaceReplacement(replacement)
-        let plan: EditorReplacePlan
-        switch planEditorReplaceAll(replacement: replacement) {
-        case let .refused(result):
-            host.traceReplaceBarAction("replaceAllReturn \(result.replaceBatchTraceSummary)")
-            return result
-        case let .ready(value): plan = value
+        switch planEditorReplaceAll(replacement: replacement, invocation: invocation) {
+        case let .refused(result): result
+        case let .ready(start): await prepareEditorReplaceAll(start)
         }
+    }
 
-        let state = editorFindHost.replaceBatch
+    /// The menu or button already validated this exact plan. Never substitute a new plan
+    /// if the session changed while the UI task waited for its first main-actor turn.
+    func performEditorReplaceAllIfCurrent(_ start: EditorReplaceBatchCapture) async
+        -> EditorReplaceBatchCommandResult?
+    {
+        let plan = start.plan
+        guard isCurrentEditorReplaceBatch(start),
+              plan.session === shownSession, plan.request.documentIdentity == activeEditorDocumentIdentity
+        else { return nil }
+        if editorReplaceHasMarkedText(for: plan) { return .markedText }
+        if case let .refused(reason) = editorReplaceAuthorizationDecision(for: plan.stamp, session: plan.session) {
+            return .refused(reason)
+        }
+        return await prepareEditorReplaceAll(start)
+    }
+
+    private func prepareEditorReplaceAll(_ start: EditorReplaceBatchCapture) async -> EditorReplaceBatchCommandResult {
+        let plan = start.plan
+        let host = editorFindHost
+        let state = host.replaceBatch
         let previousTask = state.preparationTask
         let token = state.begin(total: plan.request.session.total)
         host.traceReplaceBarAction(
             "batchBegin total=\(plan.request.session.total) actionID=\(state.actionID) "
                 + "previousTask=\(previousTask != nil)"
         )
-        let capture = EditorReplaceBatchCapture(
-            plan: plan, invocation: invocation, actionID: state.actionID,
-            replacementGeneration: state.replacementGeneration,
-            navigationGeneration: editorNavigationGeneration
-        )
+        let capture = start.starting(actionID: state.actionID)
         let observation = EditorReplaceCommandDispatcher.observeBatchSelectionChanges { [weak self] in
-            self?.advanceEditorReplaceAuthorityGeneration()
+            self?.supersedeEditorReplacePlan(plan)
             token.cancel()
         }
         defer { observation?.stop() }
@@ -140,9 +156,12 @@ extension AppState {
 
     /// Every pre-worker refusal of `performEditorReplaceAll`, before a task or progress
     /// starts. The stale-capture check still refreshes the Find counter, as before.
-    private func planEditorReplaceAll(
-        replacement: String
+    func planEditorReplaceAll(
+        replacement: String,
+        invocation: EditorReplaceInvocation
     ) -> EditorReplaceAllPlanCheck {
+        editorFindHost.traceReplaceBarAction("performReplaceAllEntered invocation=\(invocation)")
+        setEditorReplaceReplacement(replacement)
         let plan: EditorReplacePlan
         switch makeEditorReplacePlan(replacement: replacement) {
         case let .failure(.ineligible(reason)): return .refused(.ineligible(reason))
@@ -168,7 +187,12 @@ extension AppState {
             refreshEditorFindCounterFromAppSource()
             return .refused(.superseded)
         }
-        return .ready(plan)
+        let state = editorFindHost.replaceBatch
+        return .ready(EditorReplaceBatchCapture(
+            plan: plan, invocation: invocation, actionID: state.actionID,
+            replacementGeneration: state.replacementGeneration,
+            navigationGeneration: editorNavigationGeneration
+        ))
     }
 
     /// Shows `Applying…` (Cancel withdrawn) and yields one frame so it can render. This is

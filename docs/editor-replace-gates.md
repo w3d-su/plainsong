@@ -327,7 +327,7 @@ explicit field error and disables both replacement actions.
 | **Replace All** button/menu item | Prepare and commit the exact non-truncated match snapshot once (§5.3). No new global shortcut. |
 | Cancel during planning | Cancel the pre-commit plan with zero source/undo/ordinal effect and keep the expanded bar available. Closing the bar also cancels planning. |
 | Escape | Marked text gets first refusal. Otherwise it closes the bar and cancels any pre-commit plan, matching the existing find-bar discipline. |
-| `⇧⌘F` | Supersede the pending editor-find focus intent, cancel any pre-commit Replace All plan, and focus workspace search. It neither consumes editor-find receipts nor clears query/replacement text or expansion state. |
+| `⇧⌘F` | Cancel any pre-commit Replace All plan in either direction. Opening Search requests focus and supersedes pending editor-find focus. Returning to Files requests no new focus. Neither direction consumes editor-find receipts or clears query/replacement text or expansion state. |
 
 There is no separate v1 “Replace without advancing” command. That alternative
 adds an ambiguous current ordinal after the old match disappears and makes
@@ -488,6 +488,24 @@ The existing Find ceiling applies to replacement:
 The ceiling is a correctness boundary, not only a memory optimization. A
 partial first-10,000 operation would make “All” false and leave an ambiguous
 undo/result state.
+
+The button and Edit menu validate the command synchronously, including marked
+text and App write fences. The first main-actor task turn rechecks the original
+window, editor installation and selection, session, query, navigation and
+authority generations, and command eligibility before starting a worker.
+A stale press produces no progress, undo or late row message. Clearing a fence
+or finishing composition requires a fresh press. Selection observation starts
+at the press and ends before commit or on early return. Windows of one registry
+share the authority generation, so a selection event advances it only while its
+own plan's generation is current; a late one cannot drop a newer press in
+another window.
+
+`AppTests/EditorReplaceUIHostedStartTests.swift` covers this interval under
+`EditorFindHostedGateTests`. It sends the mounted button action or the Edit
+menu command and changes state in the same turn before awaiting the task.
+`AppTests/EditorReplaceUIHostedCrossWindowStartTests.swift` presses two windows
+of one registry in turn, then sends the older one a late selection notification
+before its first turn and while it prepares, with a control that sends none.
 
 Replace All has two phases:
 
