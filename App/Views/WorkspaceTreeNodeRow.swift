@@ -17,9 +17,9 @@ struct WorkspaceTreeRowActions {
 /// One Files row and, for a directory, its subtree.
 ///
 /// Rows take the tree's values instead of observing `AppState`: an environment object made
-/// every row re-render on each AppState change (a typing pause, a statistics refresh). As an
-/// `Equatable` view a row re-renders only when its subtree, its expansion state, or the
-/// root changes; `actions` are stable behavior and are not compared.
+/// every row re-render on each AppState change. As an `Equatable` view a row re-renders only
+/// when its subtree, its expansion state, or the root changes; `actions` are stable behavior
+/// and are not compared.
 struct WorkspaceTreeNodeRow: View, Equatable {
     let node: WorkspaceFileNode
     let rootURL: URL?

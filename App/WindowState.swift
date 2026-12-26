@@ -43,7 +43,9 @@ final class WindowState: ObservableObject {
     /// Bumped when a file opened from outside the sidebar (a preview link) must be revealed,
     /// so the sidebar re-expands a collapsed root disclosure.
     @Published var workspaceTreeRevealRequest: UInt64 = 0
-    @Published var workspaceSearchState = WorkspaceSearchState()
+    /// Search state publishes on its own, so a search does not re-evaluate the whole window.
+    /// Views observe this store; other code reads and writes it through `workspaceSearchState`.
+    let workspaceSearchStore = WorkspaceSearchStore()
     /// Sidebar mode, query chrome, and focus request/applied tokens.
     /// Focus is AppKit first-responder routing on the owned Search `NSTextField`, not SwiftUI `FocusState`.
     @Published var workspaceSearchUI = WorkspaceSearchUIState()
@@ -118,6 +120,12 @@ final class WindowState: ObservableObject {
     var shownSession: DocumentSession {
         get { currentDocument }
         set { currentDocument = newValue }
+    }
+
+    /// This window's search state. Changing it publishes `workspaceSearchStore`, not this object.
+    var workspaceSearchState: WorkspaceSearchState {
+        get { workspaceSearchStore.state }
+        _modify { yield &workspaceSearchStore.state }
     }
 
     /// The files whose saving this window's external-change or missing-file prompt blocks
