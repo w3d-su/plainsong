@@ -526,14 +526,18 @@ replacement local to EditorKit.
   tracking without recording a keystroke range.
 - **Smart paste:** pasting a URL over selected text creates `[selection](url)`. A
   URL containing parentheses, angle brackets or backslashes quotes the destination in
-  angle brackets and escapes each literal angle bracket and backslash. Ordinary queries
+  angle brackets and escapes each literal angle bracket and backslash. An `&` that would
+  start a character reference (`&amp;`, `&#10;`) is written as `\&`, so the link opens the URL
+  as copied, including a literal `&amp;` copied from HTML source. Ordinary queries
   and fragments keep their source spelling. A URL with ASCII control characters falls
   through to ordinary paste. Pasting an image from clipboard saves it to `assets/` (configurable, relative to the file) and
-  inserts `![](path)`. The path percent-encodes a percent sign, backslash, CR and LF in the
-  file name, so `a%0Ab.png` and a name with a line feed stay two different images. Any other
+  inserts `![](path)`. The path percent-encodes a percent sign, backslash, CR, LF and an `&`
+  that would start a character reference, so `a%0Ab.png` and a name with a line feed stay two
+  different images. Any other
   delimiter uses angle brackets as above. The preview and the WYSIWYG thumbnail decode an
   image path once. When the decoded file is missing, the thumbnail tries the path as written,
-  so an existing `![](a%20b.png)` still shows a file with that literal name. The decoded path
+  so an existing `![](a%20b.png)` still shows a file with that literal name. A folder or an
+  unreadable file at the decoded path is not missing and ends the search. The decoded path
   must stay inside the workspace. For a TIFF-only clipboard, the PNG contains the first TIFF
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into

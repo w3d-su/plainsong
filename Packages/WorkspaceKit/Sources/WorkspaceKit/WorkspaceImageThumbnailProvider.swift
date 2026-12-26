@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MarkdownCore
 
@@ -175,11 +176,15 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
                 .contentModificationDateKey,
             ])
         } catch {
-            return .failed(.missingFile)
+            // `ENOTDIR` counts as missing: nothing can exist below a regular file.
+            let isMissing = access(resolved.fileURL.path(percentEncoded: false), F_OK) != 0
+                && (errno == ENOENT || errno == ENOTDIR)
+            return .failed(isMissing ? .missingFile : .unreadableFile)
         }
 
+        // A folder at this path is not a missing file, so `load` must not try the next path.
         guard resourceValues.isRegularFile == true else {
-            return .failed(.missingFile)
+            return .failed(.unreadableFile)
         }
         guard let fileSize = resourceValues.fileSize.map(Int64.init) else {
             let workspaceSource = MarkdownImageWorkspaceSource(

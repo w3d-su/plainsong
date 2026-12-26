@@ -12,6 +12,7 @@ final class WorkspaceImageThumbnailEncodedPathTests: XCTestCase {
     private static let names = [
         "cat.png", "a\nb.png", "a%0Ab.png", "a\r\nb.png", "a%0D%0Ab.png", "a\\b.png", "a%5Cb.png",
         "a%20b.png", "100%.png", "100%25.png", "\nlead.png", "%0Alead.png",
+        "a&b.png", "a&amp;b.png", "a&#10;b.png",
     ]
 
     func testInsertedImagesLoadTheirOwnFileWhenLookalikeNamesExist() async throws {
@@ -65,6 +66,33 @@ final class WorkspaceImageThumbnailEncodedPathTests: XCTestCase {
         try writePNG(width: 10, at: "50%_a%20b.png", root: root)
         let malformed = await load(source: "50%_a%20b.png", root: root)
         XCTAssertEqual(malformed.pixelWidth, 10)
+    }
+
+    func testOnlyAMissingDecodedPathFallsBackToTheLiteralName() async throws {
+        let root = try makeRoot()
+        // A folder at the decoded path is not a missing file.
+        try writePNG(width: 10, at: "a%20b.png", root: root)
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("a b.png"),
+            withIntermediateDirectories: false
+        )
+        let folder = await load(source: "a%20b.png", root: root)
+        XCTAssertEqual(folder, .failed(.unreadableFile))
+
+        // Metadata that cannot be read is not a missing file.
+        try writePNG(width: 10, at: "my%20pics/c.png", root: root)
+        try writePNG(width: 20, at: "my pics/c.png", root: root)
+        let locked = root.appendingPathComponent("my pics").path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked) }
+        let denied = await load(source: "my%20pics/c.png", root: root)
+        XCTAssertEqual(denied, .failed(.unreadableFile))
+
+        // Nothing can exist below a regular file, so the literal name is used.
+        try writePNG(width: 30, at: "x%20y/z.png", root: root)
+        try Data().write(to: root.appendingPathComponent("x y"))
+        let below = await load(source: "x%20y/z.png", root: root)
+        XCTAssertEqual(below.pixelWidth, 30)
     }
 
     func testDecodedPathStaysInsideTheWorkspace() async throws {

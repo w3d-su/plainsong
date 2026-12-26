@@ -19,7 +19,7 @@ final class AssetURLEncodedPathTests: XCTestCase {
 
         let names = [
             "cat.png", "a\nb.png", "a%0Ab.png", "a\r\nb.png", "a%0D%0Ab.png", "a\\b.png", "a%5Cb.png",
-            "a%20b.png", "100%.png", "100%25.png",
+            "a%20b.png", "100%.png", "100%25.png", "a&b.png", "a&amp;b.png",
         ]
         for (index, name) in names.enumerated() {
             try writePNG(width: index + 10, to: assets.appendingPathComponent(name, isDirectory: false))
