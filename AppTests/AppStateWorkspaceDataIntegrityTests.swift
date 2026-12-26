@@ -2491,8 +2491,9 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         )
         defer { cleanUp(fixture) }
         let appState = fixture.appState
+        // Keep the foreground timer from saving outside.md before the promotion moves it.
         appState.preferences.setAutosaveIntervalSeconds(
-            PlainsongPreferences.minimumAutosaveIntervalSeconds
+            PlainsongPreferences.maximumAutosaveIntervalSeconds
         )
         let outside = appState.shownSession
         let background = try fixture.installSession(
@@ -2517,6 +2518,11 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
             createdFor: fixture.url("drafts"),
             to: reportedTrashURL
         )
+        // Changing the interval restarts the foreground timer, so shorten it only now. The
+        // promotion then schedules the background autosave with the short interval.
+        appState.preferences.setAutosaveIntervalSeconds(
+            PlainsongPreferences.minimumAutosaveIntervalSeconds
+        )
         await recycler.completeMovedRequests()
         try await trashTask.value
 
@@ -2526,7 +2532,9 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
             appState.sessionAutosaveTasks[ObjectIdentifier(outside)]
         )
 
-        try await Task.sleep(nanoseconds: 650_000_000)
+        // The task clears its entry and then saves without suspending, so both are done
+        // when it returns, however late the timer fires.
+        await appState.sessionAutosaveTasks[ObjectIdentifier(outside)]?.task.value
 
         XCTAssertEqual(
             try String(contentsOf: fixture.url("outside.md"), encoding: .utf8),

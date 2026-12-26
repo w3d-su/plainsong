@@ -31,7 +31,7 @@ final class EditorFindHost {
     /// the retained (up to 10,000) match list back into `NSRange`s again.
     var matchHighlightRequest: EditorFindMatchHighlightRequest?
     var presentationTask: Task<Void, Never>?
-    /// Last find navigation ID already published on `editorNavigationCommand`.
+    /// Find navigations up to this ID were published on `editorNavigationCommand` or superseded.
     var lastPublishedFindNavigationID: UInt64?
     /// Selection snapshot for ⌘E / caret — never reuse across document identities or revisions.
     var latestKnownEditorSelection: EditorFindCachedSelection?

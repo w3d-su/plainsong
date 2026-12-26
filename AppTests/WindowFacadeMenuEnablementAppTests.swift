@@ -32,64 +32,74 @@ final class WindowFacadeMenuEnablementAppTests: XCTestCase {
         try second.open(url: file, rememberAsLastOpened: false, preserveWorkspace: true)
         try await waitUntilMenu("opened file can save") { second.canSave }
         KeyWindowRouter.shared.testingPin = second
+        // Export depends on the real key window, which may change while this test counts.
+        second.exportHTMLOperations.panelWindowProvider = { nil }
         let menu = MenuBarState()
-        XCTAssertTrue(menu.snapshot.canSave)
-        var publishes = 0
-        let subscription = menu.$snapshot.dropFirst().sink { _ in publishes += 1 }
-        defer { subscription.cancel() }
+        let saveMenu = menu.saveMenu
+        XCTAssertTrue(saveMenu.snapshot.canSave)
+        var menuPublishes = 0
+        var savePublishes = 0
+        let subscriptions = [
+            menu.$snapshot.dropFirst().sink { _ in menuPublishes += 1 },
+            saveMenu.$snapshot.dropFirst().sink { _ in savePublishes += 1 },
+        ]
+        defer { subscriptions.forEach { $0.cancel() } }
 
         let identity = ObjectIdentifier(second.shownSession)
         second.workspaceMutationWriteFences.insert(identity)
         try await settleMenu()
-        XCTAssertFalse(menu.snapshot.canSave)
-        let fenced = publishes
-        XCTAssertGreaterThan(fenced, 0)
+        XCTAssertFalse(saveMenu.snapshot.canSave)
+        XCTAssertEqual(savePublishes, 1)
 
         primary.updateWorkspaceSearchQueryText("noise")
         try await settleMenu()
-        XCTAssertEqual(publishes, fenced, "a background window must not rebuild the menu")
+        XCTAssertEqual(savePublishes, 1, "a background window must not refresh Save")
 
         second.workspaceMutationWriteFences.remove(identity)
         try await settleMenu()
-        XCTAssertTrue(menu.snapshot.canSave)
-        XCTAssertGreaterThan(publishes, fenced)
+        XCTAssertTrue(saveMenu.snapshot.canSave)
+        XCTAssertEqual(savePublishes, 2)
 
         second.indeterminateWorkspaceMutationSessions.insert(identity)
         try await settleMenu()
-        XCTAssertFalse(menu.snapshot.canSave)
+        XCTAssertFalse(saveMenu.snapshot.canSave)
         second.indeterminateWorkspaceMutationSessions.remove(identity)
         try await settleMenu()
-        XCTAssertTrue(menu.snapshot.canSave)
+        XCTAssertTrue(saveMenu.snapshot.canSave)
 
         second.workspaceMutationOperationRecoveryLoadFailed = true
         try await settleMenu()
-        XCTAssertFalse(menu.snapshot.canSave)
+        XCTAssertFalse(saveMenu.snapshot.canSave)
         second.workspaceMutationOperationRecoveryLoadFailed = false
         try await settleMenu()
-        XCTAssertTrue(menu.snapshot.canSave)
+        XCTAssertTrue(saveMenu.snapshot.canSave)
 
+        XCTAssertEqual(menuPublishes, 0, "Save enablement must not rebuild the rest of the menu")
+        let savesBeforeRecents = savePublishes
         second.recentItemURLs = [file]
         try await settleMenu()
         XCTAssertEqual(menu.snapshot.recentItemURLs, [file])
-        let afterRecents = publishes
+        XCTAssertEqual(menuPublishes, 1)
         primary.updateWorkspaceSearchQueryText("more-noise")
         try await settleMenu()
-        XCTAssertEqual(publishes, afterRecents)
+        XCTAssertEqual(menuPublishes, 1, "a background window must not rebuild the menu")
+        XCTAssertEqual(savePublishes, savesBeforeRecents)
 
         second.isSaving = true
         second.registry.noteMenuEnablementDidChange()
         try await settleMenu()
-        XCTAssertFalse(menu.snapshot.canSave)
+        XCTAssertFalse(saveMenu.snapshot.canSave)
         second.isSaving = false
         second.registry.noteMenuEnablementDidChange()
         try await settleMenu()
-        XCTAssertTrue(menu.snapshot.canSave)
+        XCTAssertTrue(saveMenu.snapshot.canSave)
 
         second.replaceDocumentText("hello!\n")
         try primary.save(session: second.shownSession)
         try await settleMenu()
         XCTAssertFalse(second.shownSession.isDirty)
-        XCTAssertTrue(menu.snapshot.canSave)
+        XCTAssertTrue(saveMenu.snapshot.canSave)
+        XCTAssertEqual(menuPublishes, 1, "an edit and its save change no fact in the rest of the menu")
         XCTAssertEqual(
             try String(contentsOf: file, encoding: .utf8),
             "hello!\n"
@@ -106,22 +116,22 @@ final class WindowFacadeMenuEnablementAppTests: XCTestCase {
         try await waitUntilMenu("opened file can save") { second.canSave }
         KeyWindowRouter.shared.testingPin = second
         let menu = MenuBarState()
-        XCTAssertTrue(menu.snapshot.canSave)
+        XCTAssertTrue(menu.saveMenu.snapshot.canSave)
         let url = try XCTUnwrap(second.sessionStateURL(for: second.shownSession))
 
         second.registry.pendingExternalTexts[url] = "from disk"
         try await settleMenu()
-        XCTAssertFalse(menu.snapshot.canSave)
+        XCTAssertFalse(menu.saveMenu.snapshot.canSave)
         second.registry.pendingExternalTexts[url] = nil
         try await settleMenu()
-        XCTAssertTrue(menu.snapshot.canSave)
+        XCTAssertTrue(menu.saveMenu.snapshot.canSave)
 
         second.registry.detachedSessionURLs.insert(url)
         try await settleMenu()
-        XCTAssertFalse(menu.snapshot.canSave)
+        XCTAssertFalse(menu.saveMenu.snapshot.canSave)
         second.registry.detachedSessionURLs.remove(url)
         try await settleMenu()
-        XCTAssertTrue(menu.snapshot.canSave)
+        XCTAssertTrue(menu.saveMenu.snapshot.canSave)
         primary.dismissError()
     }
 

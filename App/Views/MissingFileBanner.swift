@@ -3,6 +3,8 @@ import SwiftUI
 struct MissingFileBanner: View {
     @EnvironmentObject private var appState: AppState
     @State private var isConfirmingClose = false
+    /// Read when Close is clicked: typing publishes the session, not this view.
+    @State private var closeDiscardsEdits = false
 
     var body: some View {
         NoticeBar(
@@ -11,6 +13,7 @@ struct MissingFileBanner: View {
             message: "This file is no longer on disk."
         ) {
             Button("Close") {
+                closeDiscardsEdits = appState.missingFileHasEditsBeyondLastDiskText
                 isConfirmingClose = true
             }
 
@@ -33,9 +36,9 @@ struct MissingFileBanner: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            // Evaluated when the dialog opens. Detached documents are always marked edited,
-            // because nothing on disk holds their text any more, so say which case this is.
-            if appState.missingFileHasEditsBeyondLastDiskText {
+            // Detached documents are always marked edited, because nothing on disk holds their
+            // text any more, so say which case this is.
+            if closeDiscardsEdits {
                 Text("Your unsaved edits exist only in the editor. Closing discards them.")
             } else {
                 Text(

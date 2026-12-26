@@ -59,6 +59,15 @@ enum PreviewHostedTestWait {
         throw failure
     }
 
+    #if os(iOS)
+        /// The iOS preview gate fixes this limit (`project-reference.md` §14).
+        static let javaScriptReplyNanoseconds: UInt64 = 2_000_000_000
+    #else
+        /// Only stops a dead WebContent process from hanging the run. A busy macOS CI runner
+        /// has taken longer than 2 s to reply.
+        static let javaScriptReplyNanoseconds: UInt64 = 8_000_000_000
+    #endif
+
     /// Tests evaluate JavaScript only through this completion-handler helper. Every module
     /// that awaits the async `WKWebView.evaluateJavaScript(_:)` import emits its bridging thunk
     /// under one shared symbol; with Xcode 16.4, Swift 6 tests and a Swift 5 PreviewKit
@@ -66,7 +75,7 @@ enum PreviewHostedTestWait {
     static func javascript(
         _ script: String,
         in webView: WKWebView,
-        timeoutNanoseconds: UInt64 = 2_000_000_000
+        timeoutNanoseconds: UInt64 = javaScriptReplyNanoseconds
     ) async throws -> Any? {
         try await callback("JavaScript reply", timeoutNanoseconds: timeoutNanoseconds) { complete in
             webView.evaluateJavaScript(script, completionHandler: { value, error in

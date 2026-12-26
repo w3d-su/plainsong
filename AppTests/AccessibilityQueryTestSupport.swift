@@ -28,6 +28,13 @@ enum AccessibilityQuery {
         attribute(element, kAXValueAttribute) as? String
     }
 
+    /// The text an element shows: its value, or its label where the system puts it there.
+    static func text(of element: AXUIElement) -> String? {
+        [kAXValueAttribute, kAXDescriptionAttribute]
+            .compactMap { attribute(element, $0) as? String }
+            .first { !$0.isEmpty }
+    }
+
     static func role(of element: AXUIElement) -> String? {
         attribute(element, kAXRoleAttribute) as? String
     }
@@ -46,6 +53,10 @@ enum AccessibilityQuery {
 
     static func maxValue(of element: AXUIElement) -> Double? {
         (attribute(element, kAXMaxValueAttribute) as? NSNumber)?.doubleValue
+    }
+
+    static func performPress(on element: AXUIElement) -> Bool {
+        AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
     }
 
     static func performIncrement(on element: AXUIElement) -> Bool {
@@ -94,7 +105,10 @@ enum AccessibilityQuery {
     ) -> AXUIElement? {
         guard depth < 30, seen.insert(CFHash(element)).inserted else { return nil }
         let identifierMatches = identifier == nil || attribute(element, kAXIdentifierAttribute) as? String == identifier
-        let labelMatches = label == nil || attribute(element, kAXDescriptionAttribute) as? String == label
+        // A button that AppKit draws may keep its text in the title.
+        let labelMatches = label == nil || [kAXDescriptionAttribute, kAXTitleAttribute].contains {
+            attribute(element, $0) as? String == label
+        }
         if identifierMatches, labelMatches, identifier != nil || label != nil { return element }
         for child in children(of: element, attribute: kAXChildrenAttribute) {
             if let found = search(child, identifier: identifier, label: label, seen: &seen, depth: depth + 1) {
@@ -112,7 +126,8 @@ enum AccessibilityQuery {
         let identifier = attribute(element, kAXIdentifierAttribute) as? String
         let label = attribute(element, kAXDescriptionAttribute) as? String
         if role != nil || identifier != nil || label != nil {
-            lines.append("role=\(role ?? "-") id=\(identifier ?? "-") label=\(label ?? "-")")
+            let text = value(of: element) ?? "-"
+            lines.append("role=\(role ?? "-") id=\(identifier ?? "-") label=\(label ?? "-") value=\(text)")
         }
         for child in children(of: element, attribute: kAXChildrenAttribute) {
             collect(child, seen: &seen, lines: &lines, depth: depth + 1)

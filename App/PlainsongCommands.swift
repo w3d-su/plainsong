@@ -8,8 +8,9 @@ import SwiftUI
 /// Enablement and labels observe `MenuBarState` — a deduplicated post-mutation snapshot —
 /// instead of the high-churn `AppState`, so items revalidate reliably (the launch-time menu
 /// build can no longer freeze its initial disabled states) without rebuilding the menu on
-/// every search or statistics publish. Actions still call straight into `AppState` /
+/// every `AppState` publish. Actions still call straight into `AppState` /
 /// `EditorCommandDispatcher`; only what the menu *displays* routes through the snapshot.
+/// Save and Save As… observe `SaveMenuState` themselves (`SaveMenuItems`).
 struct PlainsongCommands: Commands {
     @ObservedObject var menuBarState: MenuBarState
     /// Not observed here: only `ThemeMenus` and `LineBreakMenu` re-render when preferences publish.
@@ -84,17 +85,7 @@ struct PlainsongCommands: Commands {
             }
             .keyboardShortcut("w", modifiers: .command)
 
-            Button("Save") {
-                commandTarget?.save()
-            }
-            .keyboardShortcut("s", modifiers: .command)
-            .disabled(!snapshot.canSave)
-
-            Button("Save As…") {
-                commandTarget?.saveAs()
-            }
-            .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(!snapshot.canSaveAs)
+            SaveMenuItems(state: menuBarState.saveMenu)
         }
 
         // Export PR F: the system File-menu slot for writing formats the app does not open

@@ -34,7 +34,7 @@ relocated, and changed ones now cite the B1 head, where `AppState`'s storage is 
 (§3.2); the rest were unchanged. References: `project-reference.md` §4, §5, §6.4, §12, §13,
 §16, §17; the 2026-06-15 Decision Log row "Defer independent multi-window document state"
 (`docs/decision-log.md:51`); `docs/editor-find-gates.md` F7 (dual-window note at
-`docs/editor-find-gates.md:789-794`); `docs/editor-replace-gates.md` §5.1 (key-window-only
+`docs/editor-find-gates.md:814-819`); `docs/editor-replace-gates.md` §5.1 (key-window-only
 delivery); `docs/export-gates.md` D5 (ownership inventory).
 
 ## 1. Problem, goals, and non-goals
@@ -159,7 +159,7 @@ the release set by root and prunes only those sessions. Per-window search refres
 | 298 direct `AppState(` initializers in `AppTests` at `282a798` (286 at `e95ac36`); 365 substring matches include helper names. Performance tests construct it in three places. | `git grep -E '(^\|[^A-Za-z0-9_])AppState\(' 282a798 -- AppTests`; `PerformanceTests/AppBackedEditorPerformanceTestSupport.swift:84` |
 | UI tests pick "the" window as the first hittable one and query identifiers app-wide. | `PlainsongUITests/EditorFindAcceptanceTests.swift:119-129`, `PlainsongUITests/WorkspaceSearchAcceptanceTests.swift:29-37` |
 | Accessibility identifiers are not unique across windows. | `App/Views/DocumentJumpBar.swift` (`plainsong.editor.fileName`) |
-| Real dual-window key activation has never been verified. | `docs/editor-find-gates.md:789-794`, `docs/decision-log.md:199` |
+| Real dual-window key activation has never been verified. | `docs/editor-find-gates.md:814-819`, `docs/decision-log.md:199` |
 | The memory gate is 8 warm sessions + 2 live webviews under 400 MB host RSS. Recorded runs: 141.6–149.8 MB host, with about 500 MB across two WebKit helpers (diagnostic, R16). | `PerformanceTests/PerformanceBudgetTests.swift:325`, `:447`, `docs/perf-log.md:76`, `:94`, `docs/risk-register.md:26` |
 | The typing-latency gate. | `PerformanceTests/PerformanceBudgetTests.swift:28` |
 
@@ -200,7 +200,7 @@ background statistics slots are now one task on each `DocumentSession`.
 | `showAllFiles` | Window | A view filter. |
 | `workspaceSnapshot`, `workspaceSearchRootAuthority`, `workspaceInstalledCaptureGeneration`, `workspaceGeneration`, `workspaceReloadTask`, reload hooks (`workspaceReloadPost{Proof,Load,Prepare}Hook`) | Root | One scan, authority, and generation per root. |
 | `workspaceAccess`, `workspaceWatcher` | Root, reference-counted | One security scope and one FSEvents stream per root. |
-| `workspaceSearchState`, `workspaceSearchUI`, `workspaceSearchFocusKeyEpoch`, `workspaceSearchFocusKeyWindowCheck`, `workspaceSearchTask`, `workspaceSearchEditRefresh`, `workspaceSearchTaskToken`, `workspaceSearchQueryGeneration`, `workspaceSearchRefreshIntent`, `workspaceSearchPostActivationHook` | Window | Each window keeps its own query, results, and focus. The root generation invalidates results. |
+| `workspaceSearchStore` (holds `workspaceSearchState`, now a computed property), `workspaceSearchUI`, `workspaceSearchFocusKeyEpoch`, `workspaceSearchFocusKeyWindowCheck`, `workspaceSearchTask`, `workspaceSearchEditRefresh`, `workspaceSearchTaskToken`, `workspaceSearchQueryGeneration`, `workspaceSearchRefreshIntent`, `workspaceSearchPostActivationHook` | Window | Each window keeps its own query, results, and focus. The root generation invalidates results. The store publishes on its own, so a search does not update the whole window (`docs/decisions/2026-12-23-publish-typing-changes-only-where-they-show.md`). |
 | `completionWorkspace`, `completionWorkspaceTask`, `completionWorkspaceBaseCache` | Window | Built from the root snapshot plus the window's current document. |
 | `presentedError` | Window | Operation failures go to their initiating window; background failures follow the notice routing below. |
 | `externalChangePrompt`, `missingFilePrompt`, `indeterminateFileWriteReconciliationPrompt` | Window projection of per-file state | Shown for the window's own document. The maps behind them are per file. |
@@ -339,9 +339,13 @@ single-file session records membership in at most one installed root
   when `activeWindowState` changes. It observes the active window plus a deduplicated
   registry/recents signal for file-scoped saving, fences, and quarantine; it re-reads
   `MenuBarSnapshot` on the main run loop and republishes only on change. The snapshot holds the window facts (open document,
-  `canSave`, `canReplace`, `canExportHTML`, workspace search, layout title), the app-global `recentItemURLs`, and a new
+  `canReplace`, `canExportHTML`, workspace search, layout title), the app-global `recentItemURLs`, and a new
   `hasActiveWorkspaceWindow`. Background-window UI publishes never reach the menu; a background save
   finishing must still update Save enablement for the active file.
+- **`SaveMenuState` holds `canSave` and `canSaveAs`** apart from the snapshot. `MenuBarState`
+  owns it and re-reads it in the same pass; only Save and Save As… observe it. Save is off
+  during an input-method composition, so in the snapshot it rebuilt the menu bar for every
+  Zhuyin phrase (`docs/decisions/2026-12-23-publish-typing-changes-only-where-they-show.md`).
 - **Rejected:** whole-object `@FocusedObject` / `focusedSceneObject(WindowState)` restores
   high-churn menu observation. A deduplicated `focusedSceneValue` is an alternative only
   if W0 proves deterministic routing with hosted AppKit key-window seams (§8).
@@ -573,8 +577,10 @@ keep the two-webview test (`PerformanceTests/PerformanceBudgetTests.swift:325`).
 ### 7.4 Typing latency
 
 WD1 adds no per-keystroke cross-window work. DocumentSession still does not publish text
-(`Packages/MarkdownCore/Sources/MarkdownCore/DocumentSession.swift:34-41`); WindowState forwards
-only its document's publishes (today AppState forwards app-wide, `App/AppState.swift:263-268`).
+(`Packages/MarkdownCore/Sources/MarkdownCore/DocumentSession.swift:34-41`); each window's `AppState`
+forwards only its own document's file URL and kind (`observeCurrentDocument`). Dirty state and
+word counts reach the views that observe the session
+(`docs/decisions/2026-12-23-publish-typing-changes-only-where-they-show.md`).
 The registry publishes no text changes; menus observe deduplicated facts. W12 measures this.
 
 ## 8. Accessibility and UI-test implications
@@ -752,7 +758,7 @@ C's fallback. W8 then verifies D2's routing to an existing or new window under W
 - [x] AppState and new files meet SwiftLint's 1000-line error and ~400-line guidance. *`make lint` output + recorded source line counts.*
 - Evidence (B1):
   - Bullet 1: the hooks are counted on `282a798`: 15 one-line `didSet` hooks plus `currentDocument`'s multi-line one. The `currentDocument`, `workspaceRootURL`, and `workspaceAccess` Export as HTML… context hooks and the `exportHTMLStatus` announcement are preserved too. `WindowStatePartitionAppTests` covers this. `testAppStateStoresOnlyItsContainers` and `testEachContainerHoldsExactlyItsSection32Inventory` pin §3.2 (121 properties). In `testEveryAuthorityInputRefusesAStalePlanThroughFacadeAndContainer`, each of the 16 inputs, through the façade and through its container, advances the generation and leaves a plan captured before it refused at commit (32 cases). It fails when the `detachedSessionURLs` hook is removed, and it requires that no write reaches `UnwiredContainerHook`. `testFacadeAndContainerShareStorage` and `testEditorFindHostSharesTheRegistryReplaceAuthority` also cover this, as do four export-context tests. `WindowStatePartitionWiringAppTests` checks that a container `AppState` never connected fails loudly. In `testUnwiredWindowStateReportsEachHookedInput`, `testUnwiredRegistryReportsEachAuthorityInput`, and `testUnwiredRootContextReportsItsExportInput`, every hooked input on a bare container reports once, naming its own line. `testAppStateConnectsEveryContainerHook` requires no report from an `AppState`'s containers.
-  - Bullet 5: `docs/perf/2026-10-27-windows-b1-typing-ab.md`. Over 200 body edits, `AppState` sent one `objectWillChange` on both `main` and B1: the session's own `isDirty` flip. `WindowStatePartitionPublishAppTests/testBodyEditsPublishOnlyTheSessionsOwnChanges` keeps that. In six interleaved Debug pairs at load 17.6–22.9, the app-backed hosted typing medians were 7.63 / 7.93 / 6.95 ms on B1 against 8.64 / 7.71 / 7.73 ms on `main` (ordinary / pair / marked text). Paired differences changed sign, and every sample was under 16 ms.
+  - Bullet 5: `docs/perf/2026-10-27-windows-b1-typing-ab.md`. Over 200 body edits, `AppState` sent one `objectWillChange` on both `main` and B1: the session's own `isDirty` flip. `WindowStatePartitionPublishAppTests/testBodyEditsPublishOnlyTheSessionsOwnChanges` kept that. Since 2026-12-23 `AppState` sends none and the test requires zero: views that show dirty state observe the session (`docs/decisions/2026-12-23-publish-typing-changes-only-where-they-show.md`). In six interleaved Debug pairs at load 17.6–22.9, the app-backed hosted typing medians were 7.63 / 7.93 / 6.95 ms on B1 against 8.64 / 7.71 / 7.73 ms on `main` (ordinary / pair / marked text). Paired differences changed sign, and every sample was under 16 ms.
   - Bullet 6: line counts at the B1 head: `App/AppState.swift` 366 (993 before), `App/WindowState.swift` 124, `App/WorkspaceRootContext.swift` 69, `App/AppDocumentRegistry.swift` 271, `App/UnwiredContainerHook.swift` 27, `App/AppState+WindowStateForwarding.swift` 153, `App/AppState+WorkspaceRootForwarding.swift` 88, `App/AppState+RegistryForwarding.swift` 210, `App/AppState+SessionRegistryForwarding.swift` 168, `App/AppStateSupportingTypes.swift` 261, `App/AppState+DocumentCommands.swift` 149. The new tests are 172, 275, 199, and 121 lines. `make lint` with the pinned SwiftFormat 0.62.1 reports "0/1043 files require formatting" and "0 serious". No suppression was added.
   - Bullet 2 (B1): stayed open for B2. B1 runs the command and classifies every hit in its PR. Consumers still read through the façade, which B2 migrates. The `-E '\b…\b'` form this bullet first gave matches nothing with macOS git 2.56: its POSIX ERE has no `\b`, so the gate would pass vacuously. Use `-w` or `-P`.
 - Evidence (B2):
@@ -847,9 +853,9 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
 - [x] A preferences change updates every window through one shared callback. *Named hosted test.*
 - Evidence (C):
   - Bullet 1: `testMenuTargetIgnoresAForeignKeyWindowAndHonorsTheKeyFacade` designates window 2 with `testingKeyWindow`. `PlainsongWorkspaceSearchKeyAction.performIfAvailable()` toggles search on window 2 only, and `showOrRefocusEditorFind()` opens window 2's bar and leaves window 1's closed. Format still goes through the responder chain; `MarkdownSTTextView.plainsongPerform` returns when its window is not key and some other window is. Save, New File, ⇧⌘P, and the Replace dispatcher were not each executed in this probe. Replace menu coverage stays with Replace H.
-  - Bullet 2: the same test points the key-window override at a window with no façade. `menuTarget` is nil, and a fresh `MenuBarState` snapshot has `hasActiveWorkspaceWindow`, `hasOpenDocument`, and `canSave` false. ⌘B is the Format responder path above; this probe does not send ⌘B into a text view.
+  - Bullet 2: the same test points the key-window override at a window with no façade. `menuTarget` is nil, and a fresh `MenuBarState` has `hasActiveWorkspaceWindow`, `hasOpenDocument`, and its save menu's `canSave` false. ⌘B is the Format responder path above; this probe does not send ⌘B into a text view.
   - Bullet 3: `testBackgroundFacadePublishDoesNotRepublishTheMenu` counts `MenuBarState.$snapshot`. A background façade's search query publishes nothing. Changing `recentItemURLs` on the pinned façade updates the snapshot.
-  - Bullet 4: `testBackgroundSaveAndRegistryFencesUpdateSaveWithoutMenuChurn` pins the key façade, counts `MenuBarState.$snapshot`, and checks three registry inputs. A write fence, quarantine (`indeterminateWorkspaceMutationSessions`), and `workspaceMutationOperationRecoveryLoadFailed` each disable Save and re-enable it when cleared. Recents update the same snapshot. Search typing on the other façade adds no publish. Setting `isSaving` disables Save; clearing it and `noteMenuEnablementDidChange()` (what `save(session:)` does after the write) enables it again. The home façade then saves the key window's dirty file; Save stays enabled.
+  - Bullet 4: `testBackgroundSaveAndRegistryFencesUpdateSaveWithoutMenuChurn` pins the key façade, counts `MenuBarState.$snapshot` and `SaveMenuState.$snapshot`, and checks three registry inputs. A write fence, quarantine (`indeterminateWorkspaceMutationSessions`), and `workspaceMutationOperationRecoveryLoadFailed` each disable Save and re-enable it when cleared, and none of them publishes `MenuBarState.$snapshot`. Recents update only that snapshot. Search typing on the other façade adds no publish to either. Setting `isSaving` disables Save; clearing it and `noteMenuEnablementDidChange()` (what `save(session:)` does after the write) enables it again. The home façade then saves the key window's dirty file; Save stays enabled.
   - Bullet 5: `testFindCancelReachesTheOriginatingWindow` installs the hooks, opens both bars, and Escape-cancels through the second window. Only that bar closes. `showFind`, `findNext`, `findPrevious`, and `useSelectionForFind` take the same `NSWindow?` and resolve it with `KeyWindowRouter.facade(for:)`.
   - Bullet 6: `testPreferencesFanOutReachesEveryFacade` observes `objectWillChange` on both façades. One `preferences.setDefaultFolderURL` notifies both. The callback is installed once on the shared registry.
 
