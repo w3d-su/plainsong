@@ -19,21 +19,16 @@ struct EditorDocumentTransitionCandidate {
         documentBinding?.sourceContract?.recordFullSourceComparison(kind)
     }
 
+    /// The input that deferred this candidate can have moved the caret. A navigation that still waits
+    /// for that input sets its own range after the installation.
     func refreshingSourceSnapshotForRetry() -> EditorDocumentTransitionCandidate {
         let currentSnapshot = documentBinding?.sourceContract?.snapshot()
         let refreshedSource = currentSnapshot?.source ?? text.wrappedValue
-        let refreshedSelection: NSRange? = if case .navigate? = navigationCommand {
-            // A distinct monotonic navigation request owns its exact range. Do not let
-            // an unrelated Binding update replace that request while input is pending.
-            requestedSelection
-        } else {
-            selection.wrappedValue
-        }
         return EditorDocumentTransitionCandidate(
             generation: generation,
             sourceText: refreshedSource,
             sourceSnapshot: currentSnapshot,
-            requestedSelection: refreshedSelection,
+            requestedSelection: selection.wrappedValue,
             navigationCommand: navigationCommand,
             text: text,
             selection: selection,
@@ -250,9 +245,6 @@ extension MarkdownTextViewCoordinator {
             invalidateDeferredReconciledSourcePresentation()
         }
         let (installation, bindingTransition) = installedDocument.install(candidate)
-        // Any queued selection receipt addressed the binding that was installed before
-        // this exact transition. Invalidate it before the new binding can be observed.
-        invalidateDeferredSelectionPublication()
         isNativeSourceSynchronized = true
         bindingTransition.notify(installationID: documentBindingInstallationID)
         bindingTransition.updateSourceSynchronizers(

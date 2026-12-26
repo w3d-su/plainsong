@@ -4,13 +4,17 @@ import SwiftUI
 struct EditorInstalledDocumentState {
     private var textBinding: Binding<String>
     private var selectionBinding: Binding<NSRange?>
+    /// The latest selection that the editor has published for the installed document, or will publish on
+    /// the next main turn. SwiftUI can give an update an older one from `selectionBinding`, even a few
+    /// milliseconds after a write. Only the editor writes this binding, so its latest selection counts.
+    var latestSelection: NSRange?
     private var documentBinding: EditorDocumentBindingRegistration?
     private var sourceSnapshot: EditorDocumentSourceSnapshot?
     private(set) var identity: EditorDocumentIdentity?
     private(set) var isInstalled = false
     private var nextCandidateGeneration: UInt64 = 0
     private(set) var preparedCandidateGeneration: UInt64?
-    private(set) var installedCandidateGeneration: UInt64?
+    private var installedCandidateGeneration: UInt64?
 
     init(text: Binding<String>, selection: Binding<NSRange?>) {
         textBinding = text
@@ -24,7 +28,10 @@ struct EditorInstalledDocumentState {
 
     var selection: NSRange? {
         get { selectionBinding.wrappedValue }
-        set { selectionBinding.wrappedValue = newValue }
+        set {
+            latestSelection = newValue
+            selectionBinding.wrappedValue = newValue
+        }
     }
 
     var isPreparedCandidateInstalled: Bool {
@@ -63,12 +70,13 @@ struct EditorInstalledDocumentState {
 
         let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
         let preparedSource = preparedSourceSnapshot?.source ?? text.wrappedValue
+        let latestSelection = isInstalledDocument(documentBinding) ? latestSelection : nil
 
         return EditorDocumentTransitionCandidate(
             generation: nextCandidateGeneration,
             sourceText: preparedSource,
             sourceSnapshot: preparedSourceSnapshot,
-            requestedSelection: selection.wrappedValue,
+            requestedSelection: latestSelection ?? selection.wrappedValue,
             navigationCommand: navigationCommand,
             text: text,
             selection: selection,
@@ -81,6 +89,9 @@ struct EditorInstalledDocumentState {
         _ candidate: EditorDocumentTransitionCandidate
     ) -> (EditorDocumentInstallation, EditorDocumentBindingTransition) {
         let previousBinding = documentBinding
+        if !isInstalledDocument(candidate.documentBinding) {
+            latestSelection = nil
+        }
         textBinding = candidate.text
         selectionBinding = candidate.selection
         identity = candidate.documentIdentity
@@ -96,6 +107,11 @@ struct EditorInstalledDocumentState {
                 installed: bindingChanged ? candidate.documentBinding : nil
             )
         )
+    }
+
+    /// The app gives each open document its own binding ID, also an untitled one without an identity.
+    private func isInstalledDocument(_ binding: EditorDocumentBindingRegistration?) -> Bool {
+        binding != nil && binding?.id == documentBinding?.id
     }
 
     mutating func revokeDocumentBinding() -> EditorDocumentBindingRegistration? {
