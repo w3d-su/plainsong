@@ -27,6 +27,7 @@ extension EditorFindAcceptanceTests {
             next: next,
             done: done
         )
+        makeRoomForFindActions(through: done)
         try assertCaseAndWholeWordActions(
             queryField: queryField,
             counter: counter,
@@ -63,6 +64,33 @@ private extension EditorFindAcceptanceTests {
         ] {
             assertRole(.button, of: button, description: description)
         }
+    }
+
+    func makeRoomForFindActions(through done: XCUIElement) {
+        // The document column clips trailing chrome without removing its AX elements.
+        // If the last button overlaps the inspector, XCUI can click the inspector instead.
+        let divider = workspaceWindow.sliders["Inspector width"]
+        if divider.exists, done.frame.maxX > divider.frame.minX {
+            let toggle = workspaceWindow.buttons["Inspector"]
+            XCTAssertTrue(toggle.isHittable, "Cannot hide the fixture window's inspector")
+            toggle.click()
+            addTeardownBlock { @MainActor in
+                guard self.app?.state == .runningForeground, self.workspaceWindow.exists, !divider.exists else {
+                    return
+                }
+                toggle.click()
+                XCTAssertTrue(divider.waitForExistence(timeout: 5), "The fixture inspector did not reopen")
+            }
+            wait(
+                for: NSPredicate(format: "exists == false"),
+                on: divider,
+                timeout: 5,
+                description: "the inspector to release the Find buttons' click area"
+            )
+        }
+
+        let trailingEdge = divider.exists ? divider.frame.minX : workspaceWindow.frame.maxX
+        XCTAssertLessThanOrEqual(done.frame.maxX, trailingEdge, "The document column clips the Find buttons")
     }
 
     func assertInitialChromeStates(
