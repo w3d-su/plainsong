@@ -113,6 +113,29 @@ final class ExportHTMLFeedbackAppTests: XCTestCase {
         }
     }
 
+    func testPDFSizeLimitIsDistinctFromTheIntermediateHTMLLimit() throws {
+        for (reason, limit) in [("html-too-large", "64 MiB"), ("pdf-too-large", "128 MiB")] {
+            let notice = try XCTUnwrap(ExportHTMLNoticeMapper.stopped(
+                .renderFailed(reason: reason), operationID: 1, product: .pdf
+            ))
+            XCTAssertEqual(notice.group, .resourceFailed)
+            XCTAssertTrue(notice.title.contains("PDF"))
+            XCTAssertTrue(notice.accessibilityLabel.contains(limit))
+            XCTAssertTrue(notice.message.hasPrefix("Nothing was written."))
+        }
+    }
+
+    func testUnexpectedPDFSizeFailureDoesNotAdvertiseAPDFLimitForHTMLOrPrint() throws {
+        for product in [ExportCommandProduct.html, .print] {
+            let notice = try XCTUnwrap(ExportHTMLNoticeMapper.stopped(
+                .renderFailed(reason: "pdf-too-large"), operationID: 1, product: product
+            ))
+            XCTAssertEqual(notice.group, .renderFailed)
+            XCTAssertFalse(notice.accessibilityLabel.contains("128 MiB"))
+            XCTAssertTrue(notice.message.hasPrefix("Nothing was written."))
+        }
+    }
+
     func testRendererDeadlineAndRequestSizeExplainWhyAnUnchangedRetryMayFail() throws {
         for product in [ExportCommandProduct.html, .pdf] {
             for (reason, detail) in [("renderer-deadline", "3-minute limit"), (

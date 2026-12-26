@@ -49,13 +49,8 @@ private actor PDFChannel: PreviewAssetReading {
     }
 
     func finish(_ artifact: ExportRenderArtifact, format: ExportRendererOutput, version: Int) throws {
-        let count = artifact.data.count
-        if let failure = format.sizeFailure(forByteCount: count) {
-            return try finish(failure)
-        }
-        try finish(.ready(version: version, bytes: count, omissions: artifact.omittedImageCount,
-                          shrunkPages: artifact.shrunkPages, timing: artifact.timing))
-        try transport.output.write(contentsOf: artifact.data)
+        finished = true
+        try transport.sendArtifact(artifact, for: format, version: version)
     }
 }
 

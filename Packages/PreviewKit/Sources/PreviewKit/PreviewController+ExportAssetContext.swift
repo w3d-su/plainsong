@@ -17,10 +17,10 @@ public extension PreviewController {
         } catch AssetURLResolverError.pathEscapesRoot {
             throw PreviewAssetReadFailure.outsideRoot
         }
-        guard !AssetURLPolicy.isSVG(url), !AssetURLPolicy.isSVG(file) else {
-            throw PreviewAssetReadFailure.unsupportedType
-        }
         do {
+            // Validate the renderer's request independently. loadAsset checks
+            // the contained target before opening it.
+            _ = try AssetURLPolicy.mimeType(for: url)
             return try (file, AssetURLPolicy.loadAsset(at: file).data)
         } catch let error as AssetURLPolicyError {
             throw DirectPreviewAssetReader.failure(for: error)
