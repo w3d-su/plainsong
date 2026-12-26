@@ -511,6 +511,15 @@ after `BEGIN`; a production fix requires deliberately replacing it with a zero-w
   `EditorFindControllerTests.testNavigationAppliesThroughExistingEditorNavigationPath`
 - [x] Repeated activation of the **same** match works (monotonic navigation IDs).
   Evidence: `EditorFindControllerTests.testActivateEmitsExactUTF16NavigationWithMonotonicIDs`
+- [x] The selection stays at the match. The shipped app updates the window two or more times per
+  publish, and an update that still reads the old selection from the binding must not put it back
+  (`project-reference.md` §6.1). A single Replace depends on this too: it replaces at the first
+  press only while the match is selected.
+  Evidence: `EditorNavigationSelectionTests` and, in launched Release copies,
+  [`docs/evidence/2026-12-26-editor-jump-selection`](evidence/2026-12-26-editor-jump-selection/README.md).
+  Hosted tests have no App scene and update the window once per publish, so they cannot show this
+  fault. `...testHostedFindNextStillReachesTheEditorAfterTypingBehindAClosedBar` waits only until
+  the selection has arrived once.
 - [x] Stale requests (older ID, wrong document identity, invalid range, marked text /
   not-installed) are rejected without clamping. (Rejection is a defense; defined
   lifecycle rebinding is F4/F4b, not “ignore and hope.”)

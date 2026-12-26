@@ -420,6 +420,17 @@ changes while marked text is composed. It clips to its bounds and fills only the
 rect inside them: since macOS 14 `draw(_:)` can get a wider rect, and the opaque fill
 then hid the whole text column (2026-11-17).
 
+**Selection binding:** an editor jump (Find match, Replace's next match, search result) is
+applied inside `updateNSView`, where the binding may not be written, so its write waits for
+the next main turn. The shipped app updates the window two or more times per `AppState`
+publish: once for the window's content, and again when the App scene sets the same root view.
+Those updates can read the old selection from the binding, even a few milliseconds after the
+write. Only the editor writes this binding, so for the installed document its latest selection
+counts, not the binding (`EditorInstalledDocumentState.latestSelection`, 2026-12-26). The
+document is recognized by its binding ID; without one the binding counts. Hosted tests have no
+App scene: check a change here in a launched Release copy, with key events as well as menu
+commands.
+
 **Abstraction rule:** App/ and MarkdownCore/ must never import STTextView types. Only
 EditorKit knows the concrete editor. This keeps the Phase-2 WYSIWYG swap and any library
 replacement local to EditorKit.

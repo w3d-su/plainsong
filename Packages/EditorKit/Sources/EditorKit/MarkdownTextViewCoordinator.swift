@@ -88,7 +88,6 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var lastCacheTrimSelection: NSRange?
     let textElementCacheTrimmer = EditorTextElementCacheTrimmer()
     var representableUpdateDepth = 0
-    var selectionPublicationGeneration: UInt64 = 0
     var isSourceSynchronizationPending = false
     var asynchronousTextMutationLeaseCount = 0
     var isNativeSourceSynchronized = true
