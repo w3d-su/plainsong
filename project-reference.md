@@ -348,9 +348,12 @@ revision.
   the same canonical physical root share one `WorkspaceRootContext`, indexed weakly by
   the shared `AppDocumentRegistry` (D1c). A root has one scope start, watcher, snapshot,
   generation and scan per refresh; each participant keeps its own filtered tree,
-  expansion, selection, reload disposition and search. Namespace mutation is app-wide;
-  deferred refresh and image-placement counts stay per root, and drain services every
-  queued root. A departing participant clears only its own window tasks and search, and
+  expansion, selection, reload disposition and search. Namespace mutation is app-wide.
+  Once the write fences are installed and again when they are released, each distinct
+  session shown in a connected window publishes once so editors in every root can
+  disable and restore image drops and pastes. Deferred refresh and image-placement
+  counts stay per root, and drain services every queued root.
+  A departing participant clears only its own window tasks and search, and
   retires and releases only its own documents the root does not own, under the last
   release's preflight; the last reference runs D1b release. The warm-session
   LRU is one global cache: 8 warm sessions plus every installed document. An installed
@@ -1011,9 +1014,12 @@ attempt without a Decision Log entry.
   type-aware controls (string, date picker for `date`, tag token field for `tags`, toggle
   for `draft`).
 - Edits write back into the source text (panel ↔ text always derived from the document;
-  the text is the single source of truth). An inspector edit is computed from the session's
-  text at that moment and shown at once; editor typing reaches the panel after a 150 ms
-  pause, and the Yams parse reruns only when the frontmatter block itself changed.
+  the text is the single source of truth). The Inspector applies an edit to the current
+  session text and shows it in the panel immediately. Editor typing reaches the panel
+  after a 150 ms pause, and the Yams parse reruns only when the frontmatter block itself
+  changed. The session announces an Inspector edit when the latest count finishes, even
+  if typing replaced the pending count. Changed counts provide that update themselves.
+  With equal counts the session sends it explicitly. Typing alone requests no extra update.
 - Malformed YAML → panel shows raw text + error, never crashes, never rewrites what it
   cannot parse.
 - String and string-list form writes use explicitly quoted YAML scalars with serializer-owned

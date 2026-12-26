@@ -1,3 +1,4 @@
+import Combine
 @testable import EditorKit
 import Foundation
 import MarkdownCore
@@ -149,6 +150,55 @@ final class WindowSharedRootMutationAppTests: SharedRootAppTestCase {
         XCTAssertFalse(third.workspaceMutationRefreshPending)
         XCTAssertNil(second.workspaceMutationRefreshRootAuthority)
         XCTAssertNil(third.workspaceMutationRefreshRootAuthority)
+    }
+
+    func testNamespaceMutationPublishesEachShownSessionOnceAcrossRoots() async throws {
+        let firstRoot = try makeRoot("r1")
+        let otherRoot = try makeRoot("r2")
+        try await openPair(root: firstRoot)
+        let shared = primary.shownSession
+        second.setCurrentDocument(shared, requestingEditorFocus: false)
+        let other = primary.makeSiblingFacade(admitsFileOperations: true)
+        try await open(other, root: otherRoot)
+        let cached = other.shownSession
+        other.openWorkspaceFile(otherRoot.appendingPathComponent("b.md"))
+        let registry = primary.registry
+        XCTAssertTrue(second.shownSession === shared)
+        XCTAssertFalse(primary.workspaceRootContext === other.workspaceRootContext)
+        XCTAssertTrue(registry.isWarmSession(cached))
+        XCTAssertFalse(other.shownSession === cached)
+        XCTAssertNotNil(other.editorImageAssetInserter)
+        let generation = other.workspaceGeneration
+
+        // Both edges are synchronous. No watcher, count or view update can mask a missing send.
+        var writeFences: [Bool] = []
+        var acceptsImages: [Bool] = []
+        var unrelatedUpdates = 0
+        let sharedProbe = shared.objectWillChange.sink {
+            writeFences.append(registry.workspaceMutationWriteFences.contains(ObjectIdentifier(shared)))
+        }
+        let otherProbe = other.shownSession.objectWillChange.sink {
+            acceptsImages.append(other.editorImageAssetInserter != nil)
+        }
+        let cachedProbe = cached.objectWillChange.sink { unrelatedUpdates += 1 }
+        let windowProbe = other.objectWillChange.sink { unrelatedUpdates += 1 }
+        defer {
+            sharedProbe.cancel()
+            otherProbe.cancel()
+            cachedProbe.cancel()
+            windowProbe.cancel()
+        }
+
+        try primary.beginWorkspaceNamespaceMutation([shared])
+        XCTAssertEqual(writeFences, [true])
+        XCTAssertEqual(acceptsImages, [false])
+        primary.endWorkspaceNamespaceMutation([shared])
+
+        XCTAssertEqual(writeFences, [true, false])
+        XCTAssertEqual(acceptsImages, [false, true])
+        XCTAssertEqual(unrelatedUpdates, 0)
+        XCTAssertEqual(other.workspaceGeneration, generation)
+        XCTAssertFalse(other.workspaceMutationRefreshPending)
     }
 
     func testNamespaceTransactionIsGlobalWhileImagePlacementCountStaysPerRoot() async throws {
