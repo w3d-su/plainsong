@@ -216,8 +216,8 @@ private extension DurablePlistStore {
     }
 
     static func chmod700(_ url: URL) throws {
-        guard try Darwin.fchmod(openDirFD(url, noFollow: true).rawValue, 0o700) == 0
-        else { throw DarwinFS.posixError() }
+        let fd = try openDirFD(url, noFollow: true)
+        guard Darwin.fchmod(fd.rawValue, 0o700) == 0 else { throw DarwinFS.posixError() }
     }
 
     static func dirExists(_ url: URL) -> Bool {

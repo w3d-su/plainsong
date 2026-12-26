@@ -71,13 +71,8 @@ public struct CompletionEngine: Sendable {
             guard !trimmed.contains(":"),
                   trimmed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else { return [] }
             let range = NSRange(lineStart + indent, cursor - lineStart - indent)
-            return rankSimple(
-                unique(Self.builtInFrontmatterKeys + workspace.frontmatterKeys),
-                .frontmatterKey,
-                String(trimmed),
-                range,
-                workspace
-            ) { "\($0): " }
+            let keys = unique(Self.builtInFrontmatterKeys + workspace.frontmatterKeys)
+            return rankSimple(keys, .frontmatterKey, String(trimmed), range, workspace) { "\($0): " }
         }
         if let first = trimmed.first, first == "`" || first == "~" {
             let cnt = trimmed.prefix { $0 == first }.count
@@ -85,29 +80,17 @@ public struct CompletionEngine: Sendable {
             if cnt >= 3, !query.contains(where: \.isWhitespace), !(first == "`" && query.contains("`")),
                MarkdownFenceScanner.openFence(in: text, before: lineStart, indentation: .anyWhitespace) == nil
             {
-                return rankSimple(
-                    Self.languageIDs,
-                    .language,
-                    query,
-                    NSRange(lineStart + indent + cnt, cursor - lineStart - indent - cnt),
-                    workspace
-                )
+                let range = NSRange(lineStart + indent + cnt, cursor - lineStart - indent - cnt)
+                return rankSimple(Self.languageIDs, .language, query, range, workspace)
             }
         }
         if MarkdownFenceScanner.openFence(in: text, before: lineStart, indentation: .anyWhitespace) != nil { return [] }
         if let res = inlineCompletions(
-            text: text,
-            prefix: linePrefix,
-            lineStart: lineStart,
-            cursor: cursor,
-            workspace: workspace
-        ) {
-            return res
-        }
+            text: text, prefix: linePrefix, lineStart: lineStart, cursor: cursor, workspace: workspace
+        ) { return res }
         guard trimmed.isEmpty || trimmed.allSatisfy({ "#>-".contains($0) }) else { return [] }
         return snippetCompletions(
-            query: String(trimmed),
-            range: NSRange(lineStart + indent, cursor - lineStart - indent),
+            query: String(trimmed), range: NSRange(lineStart + indent, cursor - lineStart - indent),
             workspace: workspace
         )
     }

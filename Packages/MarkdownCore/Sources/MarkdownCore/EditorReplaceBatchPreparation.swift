@@ -83,11 +83,7 @@ private struct PrepWork {
         var mIdx = 0, all: [NSRange] = [], diff: [NSRange] = [], prevEnd = 0, removed = 0
         all.reserveCapacity(session.total); diff.reserveCapacity(session.total)
         for match in session.matches {
-            let rng = match.range
-            guard rng.length > 0, rng.location >= prevEnd,
-                  let end = EditorReplacePlanning.rangeEnd(rng), end <= ns.length,
-                  isScalarBoundary(rng.location, in: ns), isScalarBoundary(end, in: ns)
-            else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.noCurrentMatch) }
+            let (rng, end) = try validatedMatchRange(match.range, prevEnd: prevEnd, in: ns)
             prevEnd = end; all.append(rng)
             if !EditorReplacePlanning.isIdentical(ns, range: rng, replacement: replacement, repLen: repLen) {
                 diff.append(rng)
@@ -98,10 +94,10 @@ private struct PrepWork {
             planned += 1; matchesSince += 1
             if matchesSince == EditorReplaceLimits.cancellationMatchChunk { try checkpoint() }
             if mIdx < milestones.count, planned == milestones[mIdx] {
-                if planned < session.total { progress(.init(
-                    completedMatchCount: planned,
-                    totalMatchCount: session.total
-                )); try checkCancel() }
+                if planned < session.total {
+                    progress(.init(completedMatchCount: planned, totalMatchCount: session.total))
+                    try checkCancel()
+                }
                 mIdx += 1
             }
         }
@@ -118,6 +114,14 @@ private struct PrepWork {
             changedCount: diff.count, totalCount: session.total, enclosingRange: enclosing,
             projectedUTF16Length: projected
         )
+    }
+
+    private func validatedMatchRange(_ rng: NSRange, prevEnd: Int, in ns: NSString) throws -> (NSRange, Int) {
+        guard rng.length > 0, rng.location >= prevEnd,
+              let end = EditorReplacePlanning.rangeEnd(rng), end <= ns.length,
+              isScalarBoundary(rng.location, in: ns), isScalarBoundary(end, in: ns)
+        else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.noCurrentMatch) }
+        return (rng, end)
     }
 
     mutating func mappedSelection(

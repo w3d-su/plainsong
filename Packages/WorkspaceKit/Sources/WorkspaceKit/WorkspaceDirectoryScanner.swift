@@ -322,10 +322,11 @@ private struct BulkDirectoryWalker {
     }
 
     private static func idString(_ exp: WorkspaceItemMutationExpectation) -> String {
-        let kind = switch exp
-            .kind
-        {
-        case .regularFile: "file"; case .directory: "directory"; case .symbolicLink: "symlink"; case .other: "other"
+        let kind = switch exp.kind {
+        case .regularFile: "file"
+        case .directory: "directory"
+        case .symbolicLink: "symlink"
+        case .other: "other"
         }
         return "fs:\(exp.identity.device):\(exp.identity.inode):\(kind)"
     }

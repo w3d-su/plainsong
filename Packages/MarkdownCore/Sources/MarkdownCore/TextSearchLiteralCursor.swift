@@ -120,38 +120,29 @@ private struct KMPCursor {
                 case let .ascii(text):
                     text.utf8.withContiguousStorageIfAvailable { bytes in
                         scan(
-                            count: bytes.count,
-                            patLen: pat.count,
-                            minLoc: minimumLocation,
-                            unitAt: { UInt16(bytes[$0]) }
-                        ) {
-                            plainsong_next_ascii_match(
-                                bytes.baseAddress,
-                                bytes.count,
-                                pat.baseAddress,
-                                pat.count,
-                                pref.baseAddress,
-                                !asciiFold,
-                                &sourceLocation,
-                                &matchedLength
-                            )
-                        }
+                            count: bytes.count, patLen: pat.count, minLoc: minimumLocation,
+                            unitAt: { UInt16(bytes[$0]) },
+                            nextMatch: {
+                                plainsong_next_ascii_match(
+                                    bytes.baseAddress, bytes.count, pat.baseAddress, pat.count,
+                                    pref.baseAddress, !asciiFold, &sourceLocation, &matchedLength
+                                )
+                            }
+                        )
                     } ?? nil
                 case let .utf16(units):
                     units.withUnsafeBufferPointer { buf in
-                        scan(count: buf.count, patLen: pat.count, minLoc: minimumLocation, unitAt: { buf[$0] }) {
-                            plainsong_next_utf16_kmp(
-                                buf.baseAddress,
-                                buf.count,
-                                pat.baseAddress,
-                                pat.count,
-                                pref.baseAddress,
-                                asciiFold,
-                                rejectTrailingCombining,
-                                &sourceLocation,
-                                &matchedLength
-                            )
-                        }
+                        scan(
+                            count: buf.count, patLen: pat.count, minLoc: minimumLocation,
+                            unitAt: { buf[$0] },
+                            nextMatch: {
+                                plainsong_next_utf16_kmp(
+                                    buf.baseAddress, buf.count, pat.baseAddress, pat.count,
+                                    pref.baseAddress, asciiFold, rejectTrailingCombining,
+                                    &sourceLocation, &matchedLength
+                                )
+                            }
+                        )
                     }
                 }
             }

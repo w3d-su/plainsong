@@ -30,7 +30,7 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
     public let canonicalRootURL: URL
     public let originalRootURL: URL
     public let securityScopedURL: URL
-    let physicalIdentity: Identity
+    let physicalIdentity: WorkspaceFileSystemIdentity
     private let descriptorLifetime: RetainedDescriptor
     private let rootComponentSpellings: [[Substring]]
 
@@ -91,8 +91,8 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         try Anchored.checkCancellation()
     }
 
-    public func location(relativePath: String) throws -> Location {
-        try Location(
+    public func location(relativePath: String) throws -> WorkspaceFileSystemLocation {
+        try WorkspaceFileSystemLocation(
             rootAuthority: self,
             relativePath: relativePath
         )
@@ -121,11 +121,11 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
             .normalizedRelativePath(comps.dropFirst(longest.count).joined(separator: "/"))
     }
 
-    public func canonicalizedLocation(forFileURL fileURL: URL) throws -> Location {
+    public func canonicalizedLocation(forFileURL fileURL: URL) throws -> WorkspaceFileSystemLocation {
         try canonicalizedLocation(relativePath: relativePath(forFileURL: fileURL))
     }
 
-    func canonicalizedLocation(relativePath: String) throws -> Location {
+    func canonicalizedLocation(relativePath: String) throws -> WorkspaceFileSystemLocation {
         let normalized = try WorkspaceRootContainment.normalizedRelativePath(relativePath)
         try validateCanonicalBinding()
         let fd = try descriptorLifetime.withDescriptor { rootFD -> OwnedFD in
@@ -155,9 +155,13 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         do {
             try Anchored.checkCancellation()
             try Self.verifyCanonicalDirectory(at: canonicalRootURL, expectedIdentity: physicalIdentity)
-        } catch is CancellationError { throw CancellationError() }
-        catch AnchoredError.cancelled { throw AnchoredError.cancelled }
-        catch { throw AnchoredError.namespaceChanged }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch AnchoredError.cancelled {
+            throw AnchoredError.cancelled
+        } catch {
+            throw AnchoredError.namespaceChanged
+        }
     }
 
     func withRetainedRootDescriptor<T: ~Copyable>(_ body: (Int32) throws -> T) rethrows -> T {

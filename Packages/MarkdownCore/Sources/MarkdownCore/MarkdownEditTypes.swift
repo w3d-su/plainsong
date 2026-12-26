@@ -50,31 +50,29 @@ public enum MarkdownEditing {
     ) -> MarkdownEditResult? {
         let valid = text.utf8.withContiguousStorageIfAvailable { selection.fits(inUTF16Length: $0.count / 3) } == true
             || selection.fits(inUTF16Length: text.utf16.count)
-        return dispatch(
-            command,
-            text: { text },
-            utf16: { text as NSString },
-            valid: valid,
-            selection: selection,
-            fileKind: fileKind
-        )
+        guard valid || allowsOutOfBoundsSelection(command) else { return nil }
+        return dispatch(command, text: { text }, utf16: { text as NSString }, selection: selection, fileKind: fileKind)
     }
 
     public static func apply(
         _ command: MarkdownEditCommand, in storage: NSMutableAttributedString, selection: NSRange,
         fileKind: FileKind = .markdown
     ) -> MarkdownEditResult? {
-        dispatch(
+        guard selection.fits(inUTF16Length: storage.length) || allowsOutOfBoundsSelection(command) else { return nil }
+        return dispatch(
             command, text: { storage.string }, utf16: { storage.mutableString },
-            valid: selection.fits(inUTF16Length: storage.length), selection: selection, fileKind: fileKind
+            selection: selection, fileKind: fileKind
         )
+    }
+
+    private static func allowsOutOfBoundsSelection(_ cmd: MarkdownEditCommand) -> Bool {
+        cmd == .format(.insertInlineMath) || cmd == .format(.insertDisplayMath)
     }
 
     private static func dispatch(
         _ cmd: MarkdownEditCommand, text: () -> String, utf16: () -> NSString,
-        valid: Bool, selection: NSRange, fileKind: FileKind
+        selection: NSRange, fileKind: FileKind
     ) -> MarkdownEditResult? {
-        if !valid, cmd != .format(.insertInlineMath), cmd != .format(.insertDisplayMath) { return nil }
         switch cmd {
         case let .insertNewline(fk):
             let src = text()

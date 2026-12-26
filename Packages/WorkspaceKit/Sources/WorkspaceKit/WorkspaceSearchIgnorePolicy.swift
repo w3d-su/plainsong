@@ -139,12 +139,16 @@ private struct WorkspaceSearchIgnoreRule: Sendable {
         var pi = pat.startIndex, vi = val.startIndex, sv = val.startIndex
         var sp: P.Index?
         while vi < val.endIndex {
-            if pi < pat.endIndex, pat[pi] == star { (sp, pi, sv) = (pi, pat.index(after: pi), vi) }
-            else if pi < pat.endIndex, matches(pat[pi], val[vi]) { (pi, vi) = (
-                pat.index(after: pi),
-                val.index(after: vi)
-            ) } else if let saved = sp { sv = val.index(after: sv); (pi, vi) = (pat.index(after: saved), sv) }
-            else { return false }
+            if pi < pat.endIndex, pat[pi] == star {
+                (sp, pi, sv) = (pi, pat.index(after: pi), vi)
+            } else if pi < pat.endIndex, matches(pat[pi], val[vi]) {
+                (pi, vi) = (pat.index(after: pi), val.index(after: vi))
+            } else if let saved = sp {
+                sv = val.index(after: sv)
+                (pi, vi) = (pat.index(after: saved), sv)
+            } else {
+                return false
+            }
         }
         while pi < pat.endIndex, pat[pi] == star {
             pi = pat.index(after: pi)

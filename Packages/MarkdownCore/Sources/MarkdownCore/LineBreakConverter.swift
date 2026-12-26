@@ -160,44 +160,8 @@ private struct LineBreakPlanner {
         _ paragraph: MarkdownParagraph, idx _: Int, line: MarkdownParagraphLine, next: MarkdownParagraphLine
     ) {
         switch operation {
-        case .softToHard:
-            if opensDelimiter(line.end, line.contentStart) || endsInAutolink(line.end, line.contentStart) ||
-                endsInMDXLT(line)
-            {
-                skipped.append(.init(location: line.end, reason: .inlineSyntax)); return
-            }
-            let emptyList = MarkdownParagraphScanner.listMarkerLength(in: units, at: line.contentStart, to: line.end)
-                .map {
-                    line.contentStart + $0 < line.end && units[(line.contentStart + $0) ..< line.end]
-                        .allSatisfy(\.isSpaceOrTab)
-                }
-                ?? false
-            if emptyList || createsTable(line, before: next, headerEnd: line.end, addingSlash: true) {
-                skipped.append(.init(location: line.end, reason: .blockStructure)); return
-            }
-            edits.append(.init(range: NSRange(line.end, 0), replacement: "\\"))
-        case .hardToSoft:
-            let breakKind = kind(of: line)
-            guard breakKind != .soft else { return }
-            let base = breakKind == .backslash ? line.end - 1 : line.end
-            if breakKind == .backslash, opensDelimiter(base, line.contentStart) || endsInAutolink(
-                base,
-                line.contentStart
-            ) {
-                skipped.append(.init(location: line.end, reason: .inlineSyntax)); return
-            }
-            let editStart = hardSpacesStart(base, line.contentStart)
-                .map { $0 + slashCount($0, line.contentStart) % 2 } ?? base
-            if breakKind == .backslash,
-               MarkdownParagraphScanner.startsBlockOnItsOwn(
-                   at: line.contentStart,
-                   lineEnd: editStart,
-                   units: units,
-                   fileKind: fileKind
-               )
-               || createsTable(line, before: next, headerEnd: editStart, addingSlash: false)
-            { skipped.append(.init(location: line.end, reason: .blockStructure)); return }
-            edits.append(.init(range: NSRange(editStart, line.end - editStart), replacement: ""))
+        case .softToHard: applySoftToHard(line: line, next: next)
+        case .hardToSoft: applyHardToSoft(line: line, next: next)
         case .softToParagraphs:
             if endsInMDXLT(line) || endsInAutolink(line.end, line.contentStart) {
                 skipped.append(.init(location: line.end, reason: .inlineSyntax)); return
@@ -214,6 +178,42 @@ private struct LineBreakPlanner {
                 replacement: next.keepsPrefix ? blank : blank + paragraph.continuationPrefix
             ))
         }
+    }
+
+    private mutating func applySoftToHard(line: MarkdownParagraphLine, next: MarkdownParagraphLine) {
+        if opensDelimiter(line.end, line.contentStart) || endsInAutolink(line.end, line.contentStart) ||
+            endsInMDXLT(line)
+        {
+            skipped.append(.init(location: line.end, reason: .inlineSyntax)); return
+        }
+        let emptyList = MarkdownParagraphScanner.listMarkerLength(in: units, at: line.contentStart, to: line.end)
+            .map {
+                line.contentStart + $0 < line.end && units[(line.contentStart + $0) ..< line.end]
+                    .allSatisfy(\.isSpaceOrTab)
+            } ?? false
+        if emptyList || createsTable(line, before: next, headerEnd: line.end, addingSlash: true) {
+            skipped.append(.init(location: line.end, reason: .blockStructure)); return
+        }
+        edits.append(.init(range: NSRange(line.end, 0), replacement: "\\"))
+    }
+
+    private mutating func applyHardToSoft(line: MarkdownParagraphLine, next: MarkdownParagraphLine) {
+        let breakKind = kind(of: line)
+        guard breakKind != .soft else { return }
+        let base = breakKind == .backslash ? line.end - 1 : line.end
+        if breakKind == .backslash, opensDelimiter(base, line.contentStart) || endsInAutolink(base, line.contentStart) {
+            skipped.append(.init(location: line.end, reason: .inlineSyntax)); return
+        }
+        let editStart = hardSpacesStart(base, line.contentStart)
+            .map { $0 + slashCount($0, line.contentStart) % 2 } ?? base
+        if breakKind == .backslash,
+           MarkdownParagraphScanner.startsBlockOnItsOwn(
+               at: line.contentStart, lineEnd: editStart, units: units, fileKind: fileKind
+           ) || createsTable(line, before: next, headerEnd: editStart, addingSlash: false)
+        {
+            skipped.append(.init(location: line.end, reason: .blockStructure)); return
+        }
+        edits.append(.init(range: NSRange(editStart, line.end - editStart), replacement: ""))
     }
 
     private func isCandidate(_ line: MarkdownParagraphLine) -> Bool {
@@ -272,8 +272,9 @@ private struct LineBreakPlanner {
     private func hasAmbiguousAutolink(_ line: MarkdownParagraphLine) -> Bool {
         var start = line.contentStart
         for idx in start ..< line.end {
-            if units[idx].isSpaceOrTab { start = idx + 1 }
-            else if units[idx] == 0x60 || units[idx] == 0x24 {
+            if units[idx].isSpaceOrTab {
+                start = idx + 1
+            } else if units[idx] == 0x60 || units[idx] == 0x24 {
                 if containsAutolink(start, idx) { return true }
                 start = idx + 1
             }

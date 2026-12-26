@@ -294,9 +294,13 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
                 sourcePath: source
             )
             contained = (res.fileURL, res.workspaceRelativePath)
-        } catch WorkspaceRootContainmentError.emptyRelativePath { return .early(.stayRaw(.emptySource)) }
-        catch is WorkspaceRootContainmentError { return .early(.stayRaw(.outsideWorkspace)) }
-        catch { return .early(.stayRaw(.unresolvedWorkspacePath)) }
+        } catch WorkspaceRootContainmentError.emptyRelativePath {
+            return .early(.stayRaw(.emptySource))
+        } catch is WorkspaceRootContainmentError {
+            return .early(.stayRaw(.outsideWorkspace))
+        } catch {
+            return .early(.stayRaw(.unresolvedWorkspacePath))
+        }
         var st = stat()
         guard contained.url.path(percentEncoded: false)
             .withCStringPreservingErrno({ Darwin.fstatat(AT_FDCWD, $0, &st, 0) }) == 0,

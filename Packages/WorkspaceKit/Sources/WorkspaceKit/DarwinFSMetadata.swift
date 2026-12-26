@@ -99,7 +99,7 @@ extension DarwinFS {
                 fromByteOffset: 4 + MemoryLayout<vol_capabilities_set_t>.size + idx,
                 as: UInt32.self
             )
-            let has: (Int32) -> Bool = { let m = UInt32($0); return valid & m != 0 && caps & m != 0 }
+            let has: (Int32) -> Bool = { let mask = UInt32($0); return valid & mask != 0 && caps & mask != 0 }
             return .init(
                 isReadOnly: fs.f_flags & UInt32(MNT_RDONLY) != 0,
                 exclusiveRename: has(VOL_CAP_INT_RENAME_EXCL), swapRename: has(VOL_CAP_INT_RENAME_SWAP)

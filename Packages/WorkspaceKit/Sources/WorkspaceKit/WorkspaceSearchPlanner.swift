@@ -124,8 +124,11 @@ enum WorkspaceSearchCandidatePlanner {
         try Task.checkCancellation()
         items.reserveCapacity(items.count + validPaths.count)
         for path in validPaths {
-            if policy.isIgnored(relativePath: path) { items.append(.ignored(path)); ignored += 1 }
-            else { items.append(.cand(path)) }
+            if policy.isIgnored(relativePath: path) {
+                items.append(.ignored(path)); ignored += 1
+            } else {
+                items.append(.cand(path))
+            }
         }
         items.sort { lhs, rhs in
             let lk = WorkspacePathByteKey(lhs.sortKey), rk = WorkspacePathByteKey(rhs.sortKey)

@@ -57,11 +57,11 @@ public enum WorkspaceCoherentFileReadOutcome: Sendable, Equatable {
 
 public protocol WorkspaceCoherentFileReading: Sendable {
     func readCoherentFile(at url: URL) async -> WorkspaceCoherentFileReadOutcome
-    func readCoherentFile(at location: Location) async -> WorkspaceCoherentFileReadOutcome
+    func readCoherentFile(at location: WorkspaceFileSystemLocation) async -> WorkspaceCoherentFileReadOutcome
 }
 
 public extension WorkspaceCoherentFileReading {
-    func readCoherentFile(at location: Location) async -> WorkspaceCoherentFileReadOutcome {
+    func readCoherentFile(at location: WorkspaceFileSystemLocation) async -> WorkspaceCoherentFileReadOutcome {
         await readCoherentFile(at: location.fileURL)
     }
 }

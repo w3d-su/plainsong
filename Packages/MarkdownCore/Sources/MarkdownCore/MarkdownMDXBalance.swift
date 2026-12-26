@@ -51,6 +51,10 @@ struct MarkdownMDXBalance: Equatable {
             return index + 1
         }
         if braceDepth > 0 || mode == .script { return stepInCode(units, at: index, end: end) }
+        return stepMarkup(unit: unit, at: index)
+    }
+
+    private mutating func stepMarkup(unit: UInt16, at index: Int) -> Int {
         switch (isInTag, unit) {
         case (true, 0x22), (true, 0x27): quote = unit; quoteEndsAtLineEnding = false
         case (true, 0x3E): isInTag = false

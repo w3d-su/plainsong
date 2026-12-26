@@ -152,11 +152,15 @@ enum DarwinFS {
         }
     }
 
-    static func openError(parentFD: Int32, path: String, code: Int32) -> AnchoredError {
+    static func openError(parentFD: Int32, path: String, code: Int32) -> WorkspaceAnchoredFileSystemError {
         if let st = fstatat(parentFD, path, flags: AT_SYMLINK_NOFOLLOW), (st.st_mode & S_IFMT) == S_IFLNK {
             return .symbolicLink
         }
-        return switch code { case ENOENT, ENOTDIR: .missing; case ELOOP: .symbolicLink; default: .unreadable }
+        switch code {
+        case ENOENT, ENOTDIR: return .missing
+        case ELOOP: return .symbolicLink
+        default: return .unreadable
+        }
     }
 
     static func pathLies(_ path: String, inside ancestor: String, caseSensitive: Bool = true,

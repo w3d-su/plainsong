@@ -179,8 +179,11 @@ struct SearchRunConfig: Sendable {
         guard WorkspaceSearchCandidatePlanner.hasMarkdownExtension(path) else {
             return .init(index: idx, payload: .skipped(path, .unsupportedPhysicalFileKind), diskBytes: nil)
         }
-        return if let overlay = cand.overlay { try await readOverlay(path, overlay: overlay, idx: idx) }
-        else { try await readDisk(path, idx: idx) }
+        if let overlay = cand.overlay {
+            return try await readOverlay(path, overlay: overlay, idx: idx)
+        } else {
+            return try await readDisk(path, idx: idx)
+        }
     }
 
     private func readOverlay(_ path: String, overlay: WorkspaceSearchOverlay, idx: Int) async throws -> SearchOutcome {

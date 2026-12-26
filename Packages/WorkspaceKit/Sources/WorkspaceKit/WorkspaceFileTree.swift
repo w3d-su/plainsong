@@ -86,7 +86,6 @@ public struct WorkspaceFileTree: Sendable, Equatable {
         root: WorkspaceFileNode, expandedNodeIDs: Set<WorkspaceFileNode.ID> = [],
         selectedNodeID: WorkspaceFileNode.ID? = nil
     ) {
-        (self.root, self.expandedNodeIDs, self.selectedNodeID) = (root, expandedNodeIDs, selectedNodeID)
         var index: [WorkspaceFileNode.ID: WorkspaceFileNode] = [:]
         func visit(_ node: WorkspaceFileNode) {
             if index[node.id] == nil { index[node.id] = node }
@@ -95,7 +94,16 @@ public struct WorkspaceFileTree: Sendable, Equatable {
             }
         }
         visit(root)
-        nodesByID = index
+        self.init(root: root, expandedNodeIDs: expandedNodeIDs, selectedNodeID: selectedNodeID, nodesByID: index)
+    }
+
+    private init(
+        root: WorkspaceFileNode, expandedNodeIDs: Set<WorkspaceFileNode.ID>,
+        selectedNodeID: WorkspaceFileNode.ID?, nodesByID: [WorkspaceFileNode.ID: WorkspaceFileNode]
+    ) {
+        (self.root, self.expandedNodeIDs, self.selectedNodeID, self.nodesByID) = (
+            root, expandedNodeIDs, selectedNodeID, nodesByID
+        )
     }
 
     public static func == (lhs: WorkspaceFileTree, rhs: WorkspaceFileTree) -> Bool {
@@ -106,30 +114,36 @@ public struct WorkspaceFileTree: Sendable, Equatable {
         previous: WorkspaceFileTree?, snapshot: WorkspaceFileSnapshot, options: Options
     ) -> WorkspaceFileTree {
         let entries = snapshot.entries
-        let projected: [WorkspacePureEntry] = entries.indices.compactMap { idx in
+        var projected: [WorkspacePureEntry] = []
+        projected.reserveCapacity(entries.count)
+        for idx in entries.indices {
             let entry = entries[idx]
-            guard options.showAllFiles || entry.kind.isVisibleByDefault else { return nil }
-            return .init(
+            guard options.showAllFiles || entry.kind.isVisibleByDefault else { continue }
+            projected.append(.init(
                 relativePath: entry.relativePath, kind: entry.kind, identity: entry.identity,
                 contentModificationDate: entry.contentModificationDate, sidecarIndex: idx
-            )
+            ))
         }
         let pure = WorkspacePureTree.reconcile(
             previousExpandedNodeIDs: previous?.expandedNodeIDs ?? [], previousSelectedNodeID: previous?.selectedNodeID,
             entries: projected, options: .init(showAllFiles: options.showAllFiles)
         )
+        var index: [WorkspaceFileNode.ID: WorkspaceFileNode] = [:]
+        index.reserveCapacity(projected.count + 1)
         func makeNode(_ node: WorkspacePureNode) -> WorkspaceFileNode {
             let exp = entries.indices.contains(node.sidecarIndex) ? entries[node.sidecarIndex].mutationExpectation : nil
-            return .init(
+            let built = WorkspaceFileNode(
                 id: node.id, name: node.name, relativePath: node.relativePath, kind: node.kind,
                 contentModificationDate: node.contentModificationDate, mutationExpectation: exp,
                 children: node.children.map(makeNode)
             )
+            if index[built.id] == nil { index[built.id] = built }
+            return built
         }
+        let root = makeNode(pure.root)
         return .init(
-            root: makeNode(pure.root),
-            expandedNodeIDs: pure.expandedNodeIDs,
-            selectedNodeID: pure.selectedNodeID
+            root: root, expandedNodeIDs: pure.expandedNodeIDs,
+            selectedNodeID: pure.selectedNodeID, nodesByID: index
         )
     }
 

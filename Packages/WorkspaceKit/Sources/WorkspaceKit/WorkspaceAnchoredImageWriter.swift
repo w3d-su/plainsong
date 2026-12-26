@@ -17,7 +17,8 @@ public enum WorkspaceImageAssetStoreError: LocalizedError, Equatable, Sendable {
         switch self {
         case let .currentFileOutsideWorkspace(url): return "\(url.lastPathComponent) is outside the open workspace."
         case let .assetFolderEscapesWorkspace(path): return "The asset folder path \(path) escapes the open workspace."
-        case let .unsupportedImageType(name): return "\(name) is not a supported image type. Use PNG, JPEG, GIF, or WebP."
+        case let .unsupportedImageType(name):
+            return "\(name) is not a supported image type. Use PNG, JPEG, GIF, or WebP."
         case let .importedImageTooLarge(name, maxBytes):
             let limit = maxBytes % 1_048_576 == 0 ? "\(maxBytes / 1_048_576) MiB" : "\(maxBytes) byte"
             return "\(name) is larger than the \(limit) image import limit."
@@ -37,11 +38,15 @@ public struct WorkspaceAnchoredImageProof: Sendable, Equatable {
 }
 
 public struct WorkspacePublishedImageAsset: Sendable, Equatable {
-    public let location: Location
+    public let location: WorkspaceFileSystemLocation
     public let proof: WorkspaceAnchoredImageProof
     public let createdDirectoryRelativePaths: [String]
 
-    public init(location: Location, proof: WorkspaceAnchoredImageProof, createdDirectoryRelativePaths: [String] = []) {
+    public init(
+        location: WorkspaceFileSystemLocation,
+        proof: WorkspaceAnchoredImageProof,
+        createdDirectoryRelativePaths: [String] = []
+    ) {
         self.location = location; self.proof = proof; self.createdDirectoryRelativePaths = createdDirectoryRelativePaths
     }
 }
@@ -54,7 +59,7 @@ public enum WorkspaceImageRollbackOutcome: Sendable, Equatable {
 /// Root-anchored atomic image publisher (`O_CREAT | O_EXCL` staging + `fsync` + `renameatx_np` + verified rollback).
 public enum WorkspaceAnchoredImageWriter {
     public static func ensureDirectory(relativePath dirPath: String,
-                                       under rootAuthority: Authority) throws -> [String]
+                                       under rootAuthority: WorkspaceFileSystemRootAuthority) throws -> [String]
     {
         let trimmed = dirPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != "." else { try rootAuthority.validateCanonicalBinding(); return [] }
@@ -94,7 +99,7 @@ public enum WorkspaceAnchoredImageWriter {
 
     public static func publish(
         data: Data, preferredFilename: String, inDirectory directoryRelativePath: String,
-        under rootAuthority: Authority,
+        under rootAuthority: WorkspaceFileSystemRootAuthority,
         allowUniqueSuffix: Bool = true, maximumBytes: Int64 = MarkdownImageAssetPolicy.maximumFileSizeBytes
     ) throws -> WorkspacePublishedImageAsset {
         guard Int64(data.count) <= maximumBytes else {
@@ -158,12 +163,15 @@ public enum WorkspaceAnchoredImageWriter {
                 removeEmptyDirs(asset.createdDirectoryRelativePaths, under: asset.location.rootAuthority)
             }
             return outcome
-        } catch AnchoredError.missing { return .alreadyMissing }
-        catch { return .indeterminate(error.localizedDescription) }
+        } catch AnchoredError.missing {
+            return .alreadyMissing
+        } catch {
+            return .indeterminate(error.localizedDescription)
+        }
     }
 
     public static func readProof(
-        at location: Location, maximumBytes: Int64 = MarkdownImageAssetPolicy.maximumFileSizeBytes
+        at location: WorkspaceFileSystemLocation, maximumBytes: Int64 = MarkdownImageAssetPolicy.maximumFileSizeBytes
     ) throws -> WorkspaceAnchoredImageProof {
         try SecurityScopedAccess.withAccess(to: location.securityScopedURL) {
             let res = try Anchored.fastReadOnly(

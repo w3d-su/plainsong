@@ -215,19 +215,13 @@ enum WorkspaceDirectoryCloneSourceSupport {
     }
 
     private static func directoryDescriptorIsEmpty(_ descriptor: Int32) throws -> Bool {
+        var empty = true
         do {
-            return try DarwinFS.withDirectoryStream(descriptor) { dir in
-                Darwin.rewinddir(dir)
-                errno = 0
-                while let entry = Darwin.readdir(dir) {
-                    let name = withUnsafePointer(to: &entry.pointee.d_name) {
-                        $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
-                    }
-                    if name != ".", name != ".." { return false }
-                }
-                guard errno == 0 else { throw WorkspaceItemMutationFailure.unreadable }
+            try DarwinFS.directoryEntries(descriptor, rewind: true) { name in
+                if name != ".", name != ".." { empty = false; return false }
                 return true
             }
+            return empty
         } catch {
             throw WorkspaceItemMutationFailure.unreadable
         }
