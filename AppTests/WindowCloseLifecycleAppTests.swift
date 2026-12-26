@@ -11,7 +11,7 @@ import XCTest
 @MainActor
 final class WindowCloseLifecycleAppTests: SharedRootAppTestCase {
     private var windows: [NSWindow] = []
-    private var firstWindow: NSWindow!
+    var firstWindow: NSWindow!
     private var secondWindow: NSWindow!
 
     override func setUp() async throws {
@@ -424,7 +424,7 @@ final class WindowCloseLifecycleAppTests: SharedRootAppTestCase {
     // MARK: - Helpers
 
     @discardableResult
-    private func install(_ session: DocumentSession, in facade: AppState) -> EditorDocumentBindingInstallation {
+    func install(_ session: DocumentSession, in facade: AppState) -> EditorDocumentBindingInstallation {
         let binding = facade.editorDocumentBinding(for: session)
         let installation = EditorDocumentBindingInstallation(
             bindingID: binding.id,

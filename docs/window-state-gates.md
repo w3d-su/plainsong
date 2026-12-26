@@ -381,6 +381,13 @@ SHA-256 digest, including when another process edits the same number of bytes in
 If the destination changes, report the failure where the user chose the file and let
 them choose again. The delayed write must never adopt a new overwrite target.
 
+A document with unsaved text blocks New File over its file even when no window shows it
+(a warm conflict, or one a closed window left behind). It matches by physical identity or
+by an alias of its path: letter case where the volume ignores it, Unicode normalization,
+or a linked folder. The check runs before a scene is requested and again, against the
+captured destination, before the receiving window's workspace closes. A saved document,
+and an untitled or unreadable one that does not own the chosen path, does not block it.
+
 | Entry point | Today | Target |
 |---|---|---|
 | Finder Open With, Dock drop, `open -a` (`onOpenURL`) | `WindowFacadeHolder.openExternalURL` (`App/WindowFacadeRoot.swift`); SwiftUI makes a scene for each event because close interception wraps window delegates (W0, probe D) | Same rule as Open; the event's scene is the new window, or closes as it attaches. |
@@ -915,6 +922,7 @@ scheduling root cause remains unknown. This is an additional gate, not closure b
   - Bullet 1, external events: `WindowExternalEventSceneAppTests` deliver each URL to a new scene before its window attaches, as SwiftUI does: an empty frontmost window takes the open and the event's window closes (`testAnEmptyFrontmostWindowTakesTheEventAndTheEventSceneCloses`); beside a document the event's scene is the new window and no other scene is requested (`testABusyFrontmostWindowOpensTheEventInItsOwnScene`, `testAFolderOpensInTheEventSceneBesideABusyWindow`, `testAFileInsideAnOpenRootOpensAnchoredInTheEventScene`); WD1 and refusals close it (`testAFileAnotherWindowShowsComesForwardAndTheEventSceneCloses`, `testAFileInsideAnOpenRootReusesAnEmptyFrontmostWindowAndTheEventSceneCloses`, `testAnUnsupportedFileIsRefusedInTheFrontmostWindowAndTheEventSceneCloses`, `testAnOverlappingRootIsRefusedInTheFrontmostWindowAndTheEventSceneCloses`); and `testTheReportedFiveStepSequenceLeavesOneWindowPerOpenAndNoBlankWindow` replays the smoke's trace. `WindowExternalEventSceneLifecycleAppTests` covers failed and expired opens, a second URL, launch, a closed owner window, claim tokens, and a scene that holds a New Window request; `WindowLateSceneAppTests/testAnExpiredOpenOnTheOwnerDoesNotCloseALaterOwnerScene` pins the token keys.
   - Bullet 1, owner smoke on `15000173` (2026-12-05): failed every Finder, Dock, and `open -a` row. Each event left a blank extra window, and later events then picked that window as the empty frontmost target (W0, probe D). Rerun the rows on the fix head; the box stays open until they pass.
   - Bullet 2: `testNewFileInTheKeyWindowsRootCreatesTheFileThere` and `testNewWindowOpensAnEmptyAdmittedWindowThatDoesNotRestore`. `testOnlyTheAppOwnedWindowIsRestorable` keeps `isRestorable` false on every other window until E (WD5), so a relaunch cannot bring those windows back empty.
+  - New File and unsaved owners (2026-12-27), `WindowOpenRoutingAppTests`: a file that an unshown conflicted document owns is refused, with its bytes and the document kept, by its exact path (`testNewFileRefusesAFileAnUnshownConflictOwns`), another letter case (`testNewFileRefusesAnotherLetterCaseOfAFileAnUnshownConflictOwns`), both Unicode spellings (`testNewFileRefusesBothUnicodeSpellingsOfAFileAnUnshownConflictOwns`), a linked folder (`testNewFileRefusesAFileAnUnshownConflictOwnsThroughASymlinkedParent`), an alias after another program replaced the file (`testNewFileRefusesAnotherLetterCaseAfterTheFileWasReplacedOnDisk`), and the new name of a moved file (`testNewFileRefusesTheNewNameOfAMovedFileAnUnshownConflictOwns`). `testNewFileRefusesAnOwnerThatBecameUnsavedWhileTheWindowOpened` covers the second check. `WindowCloseLifecycleAppTests/testNewFileRefusesAnotherLetterCaseOfAConflictTheLastRootCloseRetired` and `testNewFileRefusesAnAccentedFileAnOpenWorkspaceStillHoldsUnsaved` reach that state by closing a window and by an open workspace. Controls: `testNewFileReplacesAFileWhoseUnshownDocumentIsSaved` and `testNewFileIgnoresUnsavedDocumentsThatDoNotOwnTheChosenFile`.
 
 ### W9 — Restoration
 

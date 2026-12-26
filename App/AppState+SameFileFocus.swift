@@ -120,6 +120,39 @@ extension AppState {
         return true
     }
 
+    /// A document with unsaved text that owns this file, whether or not a window shows it: the
+    /// same physical file (which finds a moved file), or an alias of the same path (which finds
+    /// a file another program replaced or removed). Letter case counts only where the folder's
+    /// volume keeps it apart. A document whose file is unknown owns only its own path, so an
+    /// unrelated untitled or unreadable one never matches.
+    func unsavedSessionOwning(
+        _ location: WorkspaceFileSystemLocation,
+        identity: WorkspaceFileSystemIdentity?
+    ) -> DocumentSession? {
+        let parentIsCaseSensitive =
+            (try? WorkspaceNoFollowItemInspector.parentIsCaseSensitive(of: location)) ?? false
+        return registry.sessions(from: [
+            .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery, .windowDocuments,
+        ]).first { session in
+            guard session.isDirty else { return false }
+            if let identity, retainedPhysicalIdentity(of: session) == identity {
+                return true
+            }
+            guard var ownedURL = sessionStateURL(for: session) else { return false }
+            if retainedManagedSessionLocation(for: session) == nil,
+               let canonical = try? WorkspaceFileSystemLocation(fileURL: ownedURL)
+            {
+                // Without a proof the URL may still name its folder through an alias.
+                ownedURL = canonical.fileURL
+            }
+            return workspaceSaveCopyFileURLsMayAlias(
+                ownedURL,
+                location.fileURL,
+                parentIsCaseSensitive: parentIsCaseSensitive
+            )
+        }
+    }
+
     private func retainedPhysicalIdentity(of session: DocumentSession) -> WorkspaceFileSystemIdentity? {
         let sessionIdentity = ObjectIdentifier(session)
         if let binding = anchoredSessionFileBindings[sessionIdentity] {

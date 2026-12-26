@@ -51,6 +51,19 @@ empties it, after the refusals of #289 (unsaved text in a session that owns the 
 close that is blocked). A new window that never appears, or whose close is refused, leaves
 the chosen file's bytes alone.
 
+Amended 2026-12-27: #289 found the owner of unsaved text by the exact bytes of its path, so
+another spelling of the same file passed and was emptied: `A.md` for `a.md`, a file reached
+through a linked folder, and any name with a composed character such as `é.md` or `が.md`,
+even when the chosen URL had the file's own bytes, because `standardizedFileURL` decomposes
+the name and the folder scan does not. The save panel asks before replacing a file, but it cannot know
+that Plainsong holds unsaved text for it. New File now matches an unsaved document by physical
+identity (a moved file) or by path alias (a file another program replaced or removed), and
+checks again in the window that writes. A hard link to such a file is refused too, as WD1
+treats it as the same file. Saved documents still do not block New File. The Save Copy owner
+walk was not reused: it also refuses saved owners and fails for any open document without an
+ownership proof, so one untitled or unreadable document would block every New File. Open,
+Open Recent and preview links were left alone, because opening writes nothing.
+
 A preview link outside the root keeps #289's readability check, now before the Open rule:
 a target no window shows and that cannot be read is refused without a window appearing for
 it, in a single-file window too. #292's read before a workspace is replaced does not run in

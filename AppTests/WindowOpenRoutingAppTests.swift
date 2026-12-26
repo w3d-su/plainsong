@@ -408,7 +408,7 @@ final class WindowOpenRoutingAppTests: XCTestCase {
         facade.workspaceWatcher?.stop()
     }
 
-    private func waitUntil(_ description: String, condition: @escaping @MainActor () -> Bool) async throws {
+    func waitUntil(_ description: String, condition: @escaping @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while ContinuousClock.now < deadline {
             if condition() { return }

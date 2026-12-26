@@ -70,6 +70,14 @@ private struct NewFileDestination {
             throw MarkdownFileStoreError.unwritable(url)
         }
     }
+
+    /// The physical file the write would replace, or `nil` when it creates one.
+    var replacedIdentity: WorkspaceFileSystemIdentity? {
+        switch expectation {
+        case let .existing(identity), let .existingContent(identity, _): identity
+        case .missing, .existingOrMissing: nil
+        }
+    }
 }
 
 @MainActor
@@ -88,6 +96,7 @@ extension AppState {
             }
             try validateNewFile(at: url)
             let destination = try NewFileDestination(url)
+            try refuseNewFileOverUnsavedDocument(at: url, destination: destination)
             WorkspaceWindowRequests.shared.openNewWindow(
                 on: registry,
                 then: { [weak self] facade in
@@ -114,6 +123,8 @@ extension AppState {
     }
 
     private func publishNewFile(at url: URL, destination: NewFileDestination) throws {
+        // A document may have gained unsaved text while the window opened.
+        try refuseNewFileOverUnsavedDocument(at: url, destination: destination)
         try closeWorkspaceForReplacement()
         // An alias of the parent may now point elsewhere. Never switch the panel's
         // authority or recapture the overwrite expectation in the receiving window.
@@ -154,15 +165,12 @@ extension AppState {
         if let owner = windowShowingFile(at: url) {
             throw DocumentShownInAnotherWindow(fileURL: url, target: RegisteredWindowState(window: owner))
         }
-        // Unsaved text for the chosen file would be written over the new empty file, or lost.
-        let stateURL = url.standardizedFileURL
-        let dirtyOwner = registry.sessions(from: [
-            .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery, .windowDocuments,
-        ]).first { session in
-            guard session.isDirty, let ownedURL = sessionStateURL(for: session) else { return false }
-            return exactFileURLSpellingMatches(ownedURL, stateURL)
-        }
-        guard dirtyOwner == nil else {
+    }
+
+    /// Unsaved text for the chosen file would be written over the new empty file, or lost, so
+    /// its document keeps the file under every spelling of the name. A saved document does not.
+    private func refuseNewFileOverUnsavedDocument(at url: URL, destination: NewFileDestination) throws {
+        guard unsavedSessionOwning(destination.location, identity: destination.replacedIdentity) == nil else {
             throw AppStateError.duplicateSessionOwnership(url)
         }
     }
