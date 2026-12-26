@@ -395,9 +395,10 @@ revision.
   A failed or fenced eviction candidate is retained and protected for the whole trim
   pass; each candidate is tried at most once per pass. The cache may exceed 8 while
   saves cannot complete, preserving unsaved content until a later trim can succeed.
-  A session no App structure still owns (an untitled document, or a restored recovery copy
-  after Stop Tracking) releases its unavailable ownership record on document switch or
-  editor-binding removal, before its object identity can be reused.
+  A session no App structure still owns (a file replaced while no editor shows it, an
+  untitled document, or a restored recovery copy after Stop Tracking) releases its ownership
+  records on document switch, on editor-binding removal, or when its last external read ends,
+  before its object identity can be reused. An abandoned session is not read again.
 
 ---
 
