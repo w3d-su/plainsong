@@ -82,6 +82,7 @@ final class IOSPerformanceProbeTests: XCTestCase {
     func testPreviewRecognizesTheCommittedFixtureByContentAcrossRenames() {
         var report = makeReport(samples: 60)
         report.environment.previewWasVisible = true
+        report.configuration.previewSampleCount = 1
         report.preview = [previewSample(index: 0, milliseconds: 110)]
         report.document.name = "copy.md"
         report.document.utf8Bytes = 91486
@@ -93,6 +94,51 @@ final class IOSPerformanceProbeTests: XCTestCase {
         report.document.sha256 = String(repeating: "0", count: 64)
         report.summarize()
         XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight"])
+    }
+
+    func testPreviewBudgetNeedsEveryConfiguredSample() {
+        for (count, timeouts) in [(20, 0), (19, 1), (1, 3), (0, 3)] {
+            var report = makeReport(samples: 60)
+            report.environment.previewWasVisible = true
+            report.preview = (0 ..< count).map { previewSample(index: $0, milliseconds: 80) }
+            report.previewTimeouts = timeouts
+            report.summarize()
+
+            let preview = count == 20 ? ["preview render"] : []
+            XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight"] + preview)
+            XCTAssertTrue(report.budgets.allSatisfy(\.withinBudget))
+            XCTAssertTrue(report.isAdmissible)
+            XCTAssertEqual(report.previewRender?.count ?? 0, count)
+            XCTAssertEqual(report.previewTimeouts, timeouts)
+        }
+    }
+
+    func testPreviewThatStopsRenderingGetsNoBudgetFromItsOneFastSample() async throws {
+        let host = try ProbeHost(text: String(repeating: "123456789\n", count: 10000))
+        var render: (@MainActor (PreviewRenderTiming) -> Void)?
+        var target = host.target()
+        target.setRenderObserver = { render = $0 }
+        target.previewIsVisible = { true }
+        let probe = IOSPerformanceProbe()
+        probe.target = { target }
+        probe.configuration = .fast(samples: 0)
+        probe.configuration.warmUpCount = 0
+        probe.configuration.previewSampleCount = 20
+        probe.configuration.previewWaitMilliseconds = 500
+        host.onChange = {
+            guard let complete = render else { return }
+            render = nil
+            let now = CACurrentMediaTime()
+            complete(PreviewRenderTiming(renderID: 1, version: 1, sentUptime: now, completedUptime: now + 0.08))
+        }
+
+        let report = try await probe.run()
+        XCTAssertEqual(host.insertions, 4, "Three timeouts in a row end the phase")
+        XCTAssertTrue(report.environment.previewWasVisible)
+        XCTAssertEqual(report.previewRender?.count, 1)
+        XCTAssertEqual(report.previewTimeouts, 3)
+        XCTAssertFalse(report.budgets.contains { $0.metric == "preview render" })
+        XCTAssertTrue(report.documentRestored)
     }
 
     func testHiddenOrWrongSizePreviewKeepsDiagnosticsAndOtherBudgets() throws {

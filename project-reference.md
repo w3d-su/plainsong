@@ -1184,8 +1184,10 @@ render without its debounce, with raw samples as JSON. Its commit time alone doe
 close the keystroke-to-screen budget, and it does not exercise marked text.
 The probe compares preview render p95 against 100 ms only for an original 100,000-byte
 UTF-8 document or a byte-identical copy of `Fixtures/perf-100kb.md` (91,486 bytes).
-If any preview sampling check finds the pane hidden, or the workload differs, the full
-preview distribution remains diagnostic. Typing and highlight comparisons are independent.
+If any preview sampling check finds the pane hidden, the workload differs, or any
+configured preview sample is missing, the full preview distribution remains diagnostic. A
+render that times out leaves no sample, so the remaining ones would lean towards passing.
+Typing and highlight comparisons are independent.
 
 Record a new measurement as `docs/perf/YYYY-MM-DD-<slug>.md`, one file per entry.
 `docs/perf-log.md` is the archive and takes no new sections; its header has the file
