@@ -2,17 +2,11 @@ import Darwin
 import Foundation
 
 extension WorkspaceAnchoredFileSystem {
-    struct ArtifactRemovalContext {
-        let chain: DirectoryDescriptorChain
-        let parentDescriptor: Int32
-        let hooks: Hooks
-    }
-
-    struct ArtifactRemovalTarget {
+    struct ArtifactTarget {
         let name: String
         let location: WorkspaceFileSystemLocation
-        let expectedIdentity: WorkspaceFileSystemIdentity?
-        let borrowedDescriptor: Int32?
+        let expectedID: WorkspaceFileSystemIdentity?
+        let borrowedFD: Int32?
     }
 
     struct ArtifactRemovalResult {
@@ -20,286 +14,166 @@ extension WorkspaceAnchoredFileSystem {
         let failureReason: WorkspaceAnchoredFileSystemError?
     }
 
-    private struct QuarantinedArtifact {
-        let name: String
-        let location: WorkspaceFileSystemLocation
-    }
-
-    private enum QuarantineAttempt {
-        case quarantined(QuarantinedArtifact)
-        case failed(ArtifactRemovalResult)
-    }
-
     private enum ArtifactIdentityObservation {
-        case matchesExpected, missingOrDifferent
-        case inspectionFailed(WorkspaceAnchoredFileSystemError)
+        case matches, missingOrDifferent, failed(WorkspaceAnchoredFileSystemError)
     }
 
-    static func removeArtifact(
-        _ target: ArtifactRemovalTarget,
-        context: ArtifactRemovalContext,
-        unlinkCall: InjectedCall
-    ) -> WorkspaceFileWriteArtifactState {
-        removeArtifactResult(
-            target, context: context, unlinkCall: unlinkCall, syncCall: .syncCleanupDirectory
-        ).state
-    }
+    private struct ArtifactQuarantineFailure: Error { let result: ArtifactRemovalResult }
 
-    static func removeArtifactResult(
-        _ target: ArtifactRemovalTarget,
-        context: ArtifactRemovalContext,
-        unlinkCall: InjectedCall,
-        syncCall: InjectedCall
-    ) -> ArtifactRemovalResult {
-        guard let expectedIdentity = target.expectedIdentity else {
-            return ArtifactRemovalResult(state: .removalIndeterminate(target.location), failureReason: .cleanupFailed)
-        }
-        let quarantined: QuarantinedArtifact
-        let quarantineResult = quarantineArtifact(
-            target, expectedIdentity: expectedIdentity, context: context, unlinkCall: unlinkCall
-        )
-        switch quarantineResult {
-        case let .quarantined(artifact): quarantined = artifact
-        case let .failed(failure): return failure
-        }
-        let candidates = [(quarantined.name, quarantined.location), (target.name, target.location)]
-        if let unlinkFailure = unlinkQuarantinedArtifact(
-            quarantined, target: target, expectedIdentity: expectedIdentity, candidates: candidates, context: context
-        ) {
-            return unlinkFailure
-        }
-        return verifyArtifactRemoved(
-            quarantined: quarantined,
-            candidates: candidates,
-            expectedIdentity: expectedIdentity,
-            context: context,
-            syncCall: syncCall
-        )
-    }
+    struct ArtifactCleaner {
+        let chain: DirectoryDescriptorChain
+        let parent: Int32
+        let hooks: Hooks
 
-    private static func quarantineArtifact(
-        _ target: ArtifactRemovalTarget,
-        expectedIdentity: WorkspaceFileSystemIdentity,
-        context: ArtifactRemovalContext,
-        unlinkCall: InjectedCall
-    ) -> QuarantineAttempt {
-        let parent = context.parentDescriptor
-        do {
-            try context.chain.validateNamespace()
-            try validateArtifactIdentity(
-                parentDescriptor: parent,
-                name: target.name,
-                expectedIdentity: expectedIdentity
-            )
-        } catch {
-            return .failed(ArtifactRemovalResult(
-                state: .removalIndeterminate(target.location), failureReason: normalizedError(error)
-            ))
+        func remove(_ target: ArtifactTarget, unlinkCall: InjectedCall) -> WorkspaceFileWriteArtifactState {
+            removeResult(target, unlinkCall: unlinkCall, syncCall: .syncCleanupDirectory).state
         }
 
-        let qName = ".plainsong-cleanup-\(UUID().uuidString).tmp"
-        let currentState: () -> WorkspaceFileWriteArtifactState = {
-            artifactState(
-                named: target.name, location: target.location, expectedIdentity: expectedIdentity, context: context
-            )
-        }
-        guard let qLocation = target.location.sibling(named: qName) else {
-            return .failed(ArtifactRemovalResult(state: currentState(), failureReason: .cleanupFailed))
-        }
-        do {
-            try context.hooks.check(unlinkCall)
-            try context.chain.validateNamespace()
-            try validateArtifactIdentity(
-                parentDescriptor: parent,
-                name: target.name,
-                expectedIdentity: expectedIdentity
-            )
-            try context.hooks.check(.renameQuarantinedArtifactAfterValidation)
-        } catch {
-            return .failed(ArtifactRemovalResult(state: currentState(), failureReason: normalizedError(error)))
-        }
-        guard secureRename(parentDescriptor: parent, from: target.name, to: qName, flags: UInt32(RENAME_EXCL)) == 0
-        else {
-            return .failed(ArtifactRemovalResult(state: currentState(), failureReason: .cleanupFailed))
-        }
-        return .quarantined(QuarantinedArtifact(name: qName, location: qLocation))
-    }
-
-    private static func unlinkQuarantinedArtifact(
-        _ quarantined: QuarantinedArtifact,
-        target: ArtifactRemovalTarget,
-        expectedIdentity: WorkspaceFileSystemIdentity,
-        candidates: [(name: String, location: WorkspaceFileSystemLocation)],
-        context: ArtifactRemovalContext
-    ) -> ArtifactRemovalResult? {
-        do {
-            try validateBeforeQuarantineUnlink(
-                quarantined, target: target, expectedIdentity: expectedIdentity, context: context
-            )
-        } catch {
-            return ArtifactRemovalResult(
-                state: artifactState(
-                    candidates: candidates, fallback: quarantined.location,
-                    expectedIdentity: expectedIdentity, context: context
-                ),
-                failureReason: normalizedError(error)
-            )
+        func removeResult(
+            _ target: ArtifactTarget, unlinkCall: InjectedCall, syncCall: InjectedCall
+        ) -> ArtifactRemovalResult {
+            guard let expectedID = target.expectedID else {
+                return .init(state: .removalIndeterminate(target.location), failureReason: .cleanupFailed)
+            }
+            let quarantined: (name: String, loc: WorkspaceFileSystemLocation)
+            do { quarantined = try quarantine(target, expectedID, unlinkCall)
+            } catch let fail as ArtifactQuarantineFailure {
+                return fail.result
+            } catch {
+                return .init(state: .removalIndeterminate(target.location), failureReason: normalizedError(error))
+            }
+            let candidates = [(quarantined.name, quarantined.loc), (target.name, target.location)]
+            if let unlinkErr = unlinkQuarantined(quarantined, target, expectedID, candidates) { return unlinkErr }
+            return verifyRemoved(quarantined.loc, candidates, expectedID, syncCall)
         }
 
-        guard unlink(parentDescriptor: context.parentDescriptor, name: quarantined.name) == 0 else {
-            return ArtifactRemovalResult(
-                state: artifactState(
-                    named: quarantined.name, location: quarantined.location,
-                    expectedIdentity: expectedIdentity, context: context
-                ),
-                failureReason: .cleanupFailed
-            )
+        func state(
+            named name: String, loc: WorkspaceFileSystemLocation, expectedID: WorkspaceFileSystemIdentity
+        ) -> WorkspaceFileWriteArtifactState {
+            state(candidates: [(name, loc)], fallback: loc, expectedID: expectedID)
         }
-        return nil
-    }
 
-    private static func validateBeforeQuarantineUnlink(
-        _ quarantined: QuarantinedArtifact,
-        target: ArtifactRemovalTarget,
-        expectedIdentity: WorkspaceFileSystemIdentity,
-        context: ArtifactRemovalContext
-    ) throws {
-        let parent = context.parentDescriptor
-        try context.chain.validateNamespace()
-        try validateArtifactIdentity(
-            parentDescriptor: parent, name: quarantined.name, expectedIdentity: expectedIdentity
-        )
-        if let borrowedDescriptor = target.borrowedDescriptor {
-            try verifyQuarantinedDescriptor(
-                borrowedDescriptor, quarantined: quarantined, expectedIdentity: expectedIdentity, context: context
-            )
-        } else {
-            let opened = try openFile(
-                parentDescriptor: parent,
-                leaf: quarantined.name,
-                flags: O_EVTONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
-            )
-            try verifyQuarantinedDescriptor(
-                opened.rawValue, quarantined: quarantined, expectedIdentity: expectedIdentity, context: context
-            )
-            opened.close()
-        }
-    }
-
-    private static func verifyQuarantinedDescriptor(
-        _ checkFD: Int32,
-        quarantined: QuarantinedArtifact,
-        expectedIdentity: WorkspaceFileSystemIdentity,
-        context: ArtifactRemovalContext
-    ) throws {
-        guard try regularFileMetadata(descriptor: checkFD).identity == expectedIdentity else {
-            throw WorkspaceAnchoredFileSystemError.namespaceChanged
-        }
-        try context.hooks.check(.unlinkQuarantinedArtifact)
-        try context.chain.validateNamespace()
-        try validateArtifactIdentity(
-            parentDescriptor: context.parentDescriptor, name: quarantined.name, expectedIdentity: expectedIdentity
-        )
-        guard try regularFileMetadata(descriptor: checkFD).identity == expectedIdentity else {
-            throw WorkspaceAnchoredFileSystemError.namespaceChanged
-        }
-        try context.hooks.check(.unlinkQuarantinedArtifactAfterValidation)
-    }
-
-    private static func verifyArtifactRemoved(
-        quarantined: QuarantinedArtifact,
-        candidates: [(name: String, location: WorkspaceFileSystemLocation)],
-        expectedIdentity: WorkspaceFileSystemIdentity,
-        context: ArtifactRemovalContext,
-        syncCall: InjectedCall
-    ) -> ArtifactRemovalResult {
-        let parent = context.parentDescriptor
-        do {
-            try context.chain.validateNamespace()
-            try context.hooks.check(syncCall)
-            try syncDirectory(parent)
-            for (candName, candLoc) in candidates {
-                switch observeArtifact(
-                    parentDescriptor: parent, name: candName, expectedIdentity: expectedIdentity, context: context
-                ) {
-                case .matchesExpected:
-                    return ArtifactRemovalResult(state: .retained(candLoc), failureReason: .cleanupFailed)
-                case .missingOrDifferent:
-                    continue
-                case let .inspectionFailed(err):
-                    return ArtifactRemovalResult(state: .removalIndeterminate(quarantined.location), failureReason: err)
+        func state(
+            candidates: [(String, WorkspaceFileSystemLocation)],
+            fallback: WorkspaceFileSystemLocation, expectedID: WorkspaceFileSystemIdentity
+        ) -> WorkspaceFileWriteArtifactState {
+            for (name, loc) in candidates {
+                switch observe(name, expectedID) {
+                case .matches: return .retained(loc)
+                case .missingOrDifferent: continue
+                case .failed: return .removalIndeterminate(fallback)
                 }
             }
-            return ArtifactRemovalResult(state: .none, failureReason: nil)
-        } catch {
-            return ArtifactRemovalResult(
-                state: .removalIndeterminate(quarantined.location), failureReason: normalizedError(error)
-            )
+            return .removalIndeterminate(fallback)
         }
-    }
 
-    private static func validateArtifactIdentity(
-        parentDescriptor: Int32,
-        name: String,
-        expectedIdentity: WorkspaceFileSystemIdentity
-    ) throws {
-        let entry = try directoryEntryIdentity(parentDescriptor: parentDescriptor, component: name)
-        guard entry.isRegularFile, entry.identity == expectedIdentity else {
-            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+        private func quarantine(
+            _ target: ArtifactTarget, _ expectedID: WorkspaceFileSystemIdentity, _ unlinkCall: InjectedCall
+        ) throws -> (name: String, loc: WorkspaceFileSystemLocation) {
+            do { try chain.validateNamespace(); try validateArtifact(target.name, expectedID) } catch {
+                throw ArtifactQuarantineFailure(result: .init(
+                    state: .removalIndeterminate(target.location), failureReason: normalizedError(error)
+                ))
+            }
+            let qName = ".plainsong-cleanup-\(UUID().uuidString).tmp"
+            func fail(_ reason: WorkspaceAnchoredFileSystemError) -> ArtifactQuarantineFailure {
+                .init(result: .init(
+                    state: state(named: target.name, loc: target.location, expectedID: expectedID),
+                    failureReason: reason
+                ))
+            }
+            guard let qLoc = target.location.sibling(named: qName) else { throw fail(.cleanupFailed) }
+            do {
+                try hooks.check(unlinkCall); try chain.validateNamespace()
+                try validateArtifact(target.name, expectedID)
+                try hooks.check(.renameQuarantinedArtifactAfterValidation)
+            } catch { throw fail(normalizedError(error)) }
+            guard DarwinFS
+                .renameNoFollow(from: parent, target.name, to: parent, qName, flags: UInt32(RENAME_EXCL)) == 0
+            else {
+                throw fail(.cleanupFailed)
+            }
+            return (qName, qLoc)
         }
-    }
 
-    private static func observeArtifact(
-        parentDescriptor: Int32,
-        name: String,
-        expectedIdentity: WorkspaceFileSystemIdentity,
-        context: ArtifactRemovalContext
-    ) -> ArtifactIdentityObservation {
-        do { try context.chain.validateNamespace() } catch { return .inspectionFailed(normalizedError(error)) }
-        let result = Result { try directoryEntryIdentity(parentDescriptor: parentDescriptor, component: name) }
-        do { try context.chain.validateNamespace() } catch { return .inspectionFailed(normalizedError(error)) }
-        switch result {
-        case let .success(entry):
-            return entry.isRegularFile && entry.identity == expectedIdentity ? .matchesExpected : .missingOrDifferent
-        case let .failure(err):
-            return normalizedError(err) == .missing
-                ? .missingOrDifferent
-                : .inspectionFailed(normalizedError(err))
+        private func unlinkQuarantined(
+            _ qEntry: (name: String, loc: WorkspaceFileSystemLocation), _ target: ArtifactTarget,
+            _ expectedID: WorkspaceFileSystemIdentity, _ candidates: [(String, WorkspaceFileSystemLocation)]
+        ) -> ArtifactRemovalResult? {
+            do {
+                try chain.validateNamespace()
+                try validateArtifact(qEntry.name, expectedID)
+                func verifyFD(_ fd: Int32) throws {
+                    func checkID() throws {
+                        guard try regularFileMetadata(descriptor: fd).identity == expectedID else {
+                            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+                        }
+                    }
+                    try checkID(); try hooks.check(.unlinkQuarantinedArtifact)
+                    try chain.validateNamespace(); try validateArtifact(qEntry.name, expectedID)
+                    try checkID(); try hooks.check(.unlinkQuarantinedArtifactAfterValidation)
+                }
+                if let borrowed = target.borrowedFD {
+                    try verifyFD(borrowed)
+                } else {
+                    let opened = try openFile(
+                        parentDescriptor: parent, leaf: qEntry.name,
+                        flags: O_EVTONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
+                    )
+                    try verifyFD(opened.rawValue)
+                    opened.close()
+                }
+            } catch {
+                return .init(
+                    state: state(candidates: candidates, fallback: qEntry.loc, expectedID: expectedID),
+                    failureReason: normalizedError(error)
+                )
+            }
+            guard DarwinFS.unlinkat(parent, qEntry.name) == 0 else {
+                return .init(
+                    state: state(named: qEntry.name, loc: qEntry.loc, expectedID: expectedID),
+                    failureReason: .cleanupFailed
+                )
+            }
+            return nil
         }
-    }
 
-    static func artifactState(
-        named name: String,
-        location: WorkspaceFileSystemLocation,
-        expectedIdentity: WorkspaceFileSystemIdentity,
-        context: ArtifactRemovalContext
-    ) -> WorkspaceFileWriteArtifactState {
-        artifactState(
-            candidates: [(name, location)],
-            fallback: location,
-            expectedIdentity: expectedIdentity,
-            context: context
-        )
-    }
-
-    static func artifactState(
-        candidates: [(name: String, location: WorkspaceFileSystemLocation)],
-        fallback: WorkspaceFileSystemLocation,
-        expectedIdentity: WorkspaceFileSystemIdentity,
-        context: ArtifactRemovalContext
-    ) -> WorkspaceFileWriteArtifactState {
-        for (name, loc) in candidates {
-            switch observeArtifact(
-                parentDescriptor: context.parentDescriptor,
-                name: name,
-                expectedIdentity: expectedIdentity,
-                context: context
-            ) {
-            case .matchesExpected: return .retained(loc)
-            case .missingOrDifferent: continue
-            case .inspectionFailed: return .removalIndeterminate(fallback)
+        private func verifyRemoved(
+            _ qLoc: WorkspaceFileSystemLocation, _ candidates: [(String, WorkspaceFileSystemLocation)],
+            _ expectedID: WorkspaceFileSystemIdentity, _ syncCall: InjectedCall
+        ) -> ArtifactRemovalResult {
+            do {
+                try chain.validateNamespace(); try hooks.check(syncCall); try syncDirectory(parent)
+                for (name, loc) in candidates {
+                    switch observe(name, expectedID) {
+                    case .matches: return .init(state: .retained(loc), failureReason: .cleanupFailed)
+                    case .missingOrDifferent: continue
+                    case let .failed(err): return .init(state: .removalIndeterminate(qLoc), failureReason: err)
+                    }
+                }
+                return .init(state: .none, failureReason: nil)
+            } catch {
+                return .init(state: .removalIndeterminate(qLoc), failureReason: normalizedError(error))
             }
         }
-        return .removalIndeterminate(fallback)
+
+        private func validateArtifact(_ name: String, _ expectedID: WorkspaceFileSystemIdentity) throws {
+            let entry = try entryIdentity(parent, name)
+            guard entry.isRegularFile, entry.identity == expectedID else {
+                throw WorkspaceAnchoredFileSystemError.namespaceChanged
+            }
+        }
+
+        private func observe(_ name: String, _ expectedID: WorkspaceFileSystemIdentity) -> ArtifactIdentityObservation {
+            do { try chain.validateNamespace() } catch { return .failed(normalizedError(error)) }
+            let res = Result { try entryIdentity(parent, name) }
+            do { try chain.validateNamespace() } catch { return .failed(normalizedError(error)) }
+            return switch res {
+            case let .success(entry): entry.isRegularFile && entry
+                .identity == expectedID ? .matches : .missingOrDifferent
+            case let .failure(err): normalizedError(err) == .missing ? .missingOrDifferent :
+                .failed(normalizedError(err))
+            }
+        }
     }
 }

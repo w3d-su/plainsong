@@ -3,390 +3,250 @@ import Foundation
 import MarkdownCore
 import WorkspaceCore
 
+private typealias Anchored = WorkspaceAnchoredFileSystem
+private typealias AnchoredError = WorkspaceAnchoredFileSystemError
+private typealias Authority = WorkspaceFileSystemRootAuthority
+private typealias Location = WorkspaceFileSystemLocation
+
 public enum WorkspaceImageAssetStoreError: LocalizedError, Equatable, Sendable {
     case currentFileOutsideWorkspace(URL)
-    case assetFolderEscapesWorkspace(String)
-    case unsupportedImageType(String)
+    case assetFolderEscapesWorkspace(String), unsupportedImageType(String), couldNotCreateAssetFile(String)
     case importedImageTooLarge(String, maximumBytes: Int64)
-    case couldNotCreateAssetFile(String)
 
     public var errorDescription: String? {
         switch self {
-        case let .currentFileOutsideWorkspace(url):
-            "\(url.lastPathComponent) is outside the open workspace."
-        case let .assetFolderEscapesWorkspace(path):
-            "The asset folder path \(path) escapes the open workspace."
-        case let .unsupportedImageType(filename):
-            "\(filename) is not a supported image type. Use PNG, JPEG, GIF, or WebP."
-        case let .importedImageTooLarge(filename, maximumBytes):
-            "\(filename) is larger than the \(Self.formattedByteLimit(maximumBytes)) image import limit."
-        case let .couldNotCreateAssetFile(filename):
-            "Could not create \(filename) in the asset folder."
+        case let .currentFileOutsideWorkspace(url): return "\(url.lastPathComponent) is outside the open workspace."
+        case let .assetFolderEscapesWorkspace(path): return "The asset folder path \(path) escapes the open workspace."
+        case let .unsupportedImageType(name): return "\(name) is not a supported image type. Use PNG, JPEG, GIF, or WebP."
+        case let .importedImageTooLarge(name, maxBytes):
+            let limit = maxBytes % 1_048_576 == 0 ? "\(maxBytes / 1_048_576) MiB" : "\(maxBytes) byte"
+            return "\(name) is larger than the \(limit) image import limit."
+        case let .couldNotCreateAssetFile(name): return "Could not create \(name) in the asset folder."
         }
-    }
-
-    private static func formattedByteLimit(_ bytes: Int64) -> String {
-        let mebibyte = 1024 * 1024
-        guard bytes % Int64(mebibyte) == 0 else { return "\(bytes) byte" }
-        return "\(bytes / Int64(mebibyte)) MiB"
     }
 }
 
-/// Verified physical proof of a published or referenced workspace image asset.
 public struct WorkspaceAnchoredImageProof: Sendable, Equatable {
     public let identity: WorkspaceFileSystemIdentity
     public let byteCount: Int64
     public let sha256Digest: String
 
     public init(identity: WorkspaceFileSystemIdentity, byteCount: Int64, sha256Digest: String) {
-        self.identity = identity
-        self.byteCount = byteCount
-        self.sha256Digest = sha256Digest
+        self.identity = identity; self.byteCount = byteCount; self.sha256Digest = sha256Digest
     }
 }
 
-/// A newly staged and exclusively published image asset that can be rolled back if the calling
-/// edit transaction is abandoned, without retaining open ancestor file descriptors.
 public struct WorkspacePublishedImageAsset: Sendable, Equatable {
-    public let location: WorkspaceFileSystemLocation
+    public let location: Location
     public let proof: WorkspaceAnchoredImageProof
-    /// Non-empty relative paths of directories newly created while anchoring the destination folder,
-    /// deepest first, so rollback can remove empty created directories.
     public let createdDirectoryRelativePaths: [String]
 
-    public init(
-        location: WorkspaceFileSystemLocation,
-        proof: WorkspaceAnchoredImageProof,
-        createdDirectoryRelativePaths: [String] = []
-    ) {
-        self.location = location
-        self.proof = proof
-        self.createdDirectoryRelativePaths = createdDirectoryRelativePaths
+    public init(location: Location, proof: WorkspaceAnchoredImageProof, createdDirectoryRelativePaths: [String] = []) {
+        self.location = location; self.proof = proof; self.createdDirectoryRelativePaths = createdDirectoryRelativePaths
     }
 }
 
-/// Result of rolling back a `WorkspacePublishedImageAsset` after proving ownership.
 public enum WorkspaceImageRollbackOutcome: Sendable, Equatable {
-    case removed
-    case alreadyMissing
-    case retainedDifferentEntry
+    case removed, alreadyMissing, retainedDifferentEntry
     case indeterminate(String)
 }
 
-/// Reusable root-anchored atomic image publisher (`O_CREAT | O_EXCL` staging + `fsync` +
-/// `renameatx_np(RENAME_EXCL | RENAME_NOFOLLOW_ANY)` + verified rollback) with zero permanent
-/// open ancestor file descriptors.
+/// Root-anchored atomic image publisher (`O_CREAT | O_EXCL` staging + `fsync` + `renameatx_np` + verified rollback).
 public enum WorkspaceAnchoredImageWriter {
-    /// Creates any missing intermediate directories along `directoryRelativePath` beneath
-    /// `rootAuthority` using `mkdirat` + `openat(O_DIRECTORY | O_NOFOLLOW)`, returning the
-    /// relative paths of newly created directories (deepest first) for optional rollback.
-    public static func ensureDirectory(
-        relativePath directoryRelativePath: String,
-        under rootAuthority: WorkspaceFileSystemRootAuthority
-    ) throws -> [String] {
-        let trimmed = directoryRelativePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != "." else {
-            try rootAuthority.validateCanonicalBinding()
-            return []
-        }
-        let normalized = try WorkspaceRootContainment.normalizedRelativePath(trimmed)
-        let components = normalized.splitOnPathSeparator(omittingEmptySubsequences: true).map(String.init)
+    public static func ensureDirectory(relativePath dirPath: String,
+                                       under rootAuthority: Authority) throws -> [String]
+    {
+        let trimmed = dirPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "." else { try rootAuthority.validateCanonicalBinding(); return [] }
+        let comps = try WorkspaceRootContainment.normalizedRelativePath(trimmed)
+            .splitOnPathSeparator(omittingEmptySubsequences: true).map(String.init)
         var created: [String] = []
-
         try SecurityScopedAccess.withAccess(to: rootAuthority.securityScopedURL) {
             try rootAuthority.validateCanonicalBinding()
             try rootAuthority.withRetainedRootDescriptor { rootFD in
-                var currentFD = try dupDirectory(rootFD)
+                guard var curFD = OwnedFD(taking: Darwin.fcntl(rootFD, F_DUPFD_CLOEXEC, 0))
+                else { throw AnchoredError.unreadable }
                 var prefix = ""
-                for component in components {
-                    prefix = prefix.isEmpty ? component : "\(prefix)/\(component)"
-                    let made = component.withCStringPreservingErrno {
-                        Darwin.mkdirat(currentFD.rawValue, $0, mode_t(0o755))
-                    }
-                    if made == 0 {
-                        created.append(prefix)
-                        try WorkspaceAnchoredFileSystem.syncDirectory(currentFD.rawValue)
+                for comp in comps {
+                    prefix = prefix.isEmpty ? comp : "\(prefix)/\(comp)"
+                    if comp.withCStringPreservingErrno({ Darwin.mkdirat(curFD.rawValue, $0, 0o755) }) == 0 {
+                        created.append(prefix); try Anchored.syncDirectory(curFD.rawValue)
                     } else if errno != EEXIST {
-                        throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: errno, otherwise: .unreadable)
+                        throw Anchored.writeFailure(errorNumber: errno, otherwise: .unreadable)
                     }
-                    let nextRaw = component.withCStringPreservingErrno {
-                        Darwin.openat(currentFD.rawValue, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                    }
-                    guard let nextFD = OwnedFD(taking: nextRaw) else {
+                    guard let nextFD = OwnedFD(taking: DarwinFS.openat(
+                        curFD.rawValue, comp, flags: O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+                    )) else {
                         let code = errno
-                        throw (code == ELOOP || code == ENOTDIR)
-                            ? WorkspaceAnchoredFileSystemError.symbolicLink
-                            : WorkspaceAnchoredFileSystem.writeFailure(errorNumber: code, otherwise: .unreadable)
+                        throw (code == ELOOP || code == ENOTDIR) ? AnchoredError.symbolicLink : Anchored.writeFailure(
+                            errorNumber: code,
+                            otherwise: .unreadable
+                        )
                     }
-                    currentFD = consume nextFD
+                    curFD = consume nextFD
                 }
-                try WorkspaceAnchoredFileSystem.syncDirectory(currentFD.rawValue)
+                try Anchored.syncDirectory(curFD.rawValue)
             }
             try rootAuthority.validateCanonicalBinding()
         }
         return created.reversed()
     }
 
-    /// Stages `data` in a hidden sibling temp file under `directoryRelativePath`, syncs it,
-    /// publishes it exclusively under `preferredFilename` (or a suffixed variant `stem-2.ext`, …
-    /// when `allowUniqueSuffix` is `true`), syncs the directory, and verifies the published inode.
     public static func publish(
-        data: Data,
-        preferredFilename: String,
-        inDirectory directoryRelativePath: String,
-        under rootAuthority: WorkspaceFileSystemRootAuthority,
-        allowUniqueSuffix: Bool = true,
-        maximumBytes: Int64 = MarkdownImageAssetPolicy.maximumFileSizeBytes
+        data: Data, preferredFilename: String, inDirectory directoryRelativePath: String,
+        under rootAuthority: Authority,
+        allowUniqueSuffix: Bool = true, maximumBytes: Int64 = MarkdownImageAssetPolicy.maximumFileSizeBytes
     ) throws -> WorkspacePublishedImageAsset {
         guard Int64(data.count) <= maximumBytes else {
             throw WorkspaceImageAssetStoreError.importedImageTooLarge(preferredFilename, maximumBytes: maximumBytes)
         }
-        let sanitized = sanitizeFilename(preferredFilename)
+        let leaf = (preferredFilename.splitOnPathSeparator(omittingEmptySubsequences: true).last.map(String.init) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let sanitized = (!leaf.isEmpty && leaf != "." && leaf != "..") ? leaf : "image.png"
         let createdDirs = try ensureDirectory(relativePath: directoryRelativePath, under: rootAuthority)
         let digest = SHA256Hex.digest(of: data)
-
         do {
             return try SecurityScopedAccess.withAccess(to: rootAuthority.securityScopedURL) {
-                let normalizedDir = directoryRelativePath.isEmpty || directoryRelativePath == "."
-                    ? ""
-                    : try WorkspaceRootContainment.normalizedRelativePath(directoryRelativePath)
-                let probeLocation = try rootAuthority.location(
-                    relativePath: normalizedDir.isEmpty ? sanitized : "\(normalizedDir)/\(sanitized)"
-                )
-                return try WorkspaceAnchoredFileSystem.withAnchoredParent(
-                    at: probeLocation, hooks: .production
-                ) { chain, parentFD, _ in
-                    try stageAndPublish(
-                        StagePublishRequest(
-                            data: data,
-                            digest: digest,
-                            sanitizedName: sanitized,
-                            normalizedDir: normalizedDir,
-                            allowUniqueSuffix: allowUniqueSuffix,
-                            createdDirs: createdDirs,
-                            rootAuthority: rootAuthority
+                let normDir = (directoryRelativePath.isEmpty || directoryRelativePath == ".")
+                    ? "" : try WorkspaceRootContainment.normalizedRelativePath(directoryRelativePath)
+                let probe = try rootAuthority
+                    .location(relativePath: normDir.isEmpty ? sanitized : "\(normDir)/\(sanitized)")
+                return try Anchored.withAnchoredParent(at: probe, hooks: .production) { chain, parentFD, _ in
+                    let (chosen, meta) = try stageAndRename(data, sanitized, allowUniqueSuffix, chain, parentFD)
+                    let finalLoc = try rootAuthority
+                        .location(relativePath: normDir.isEmpty ? chosen : "\(normDir)/\(chosen)")
+                    return .init(
+                        location: finalLoc, proof: .init(
+                            identity: meta.identity,
+                            byteCount: meta.byteCount,
+                            sha256Digest: digest
                         ),
-                        chain: chain,
-                        parentFD: parentFD
+                        createdDirectoryRelativePaths: createdDirs
                     )
                 }
             }
-        } catch {
-            removeEmptyDirectories(createdDirs, under: rootAuthority)
-            throw error
-        }
+        } catch { removeEmptyDirs(createdDirs, under: rootAuthority); throw error }
     }
 
-    /// Removes a previously published asset only if the entry at `asset.location` still proves
-    /// exact inode identity and byte/SHA-256 content match, then prunes any empty directories
-    /// created by `publish`.
     public static func rollback(_ asset: WorkspacePublishedImageAsset) -> WorkspaceImageRollbackOutcome {
-        SecurityScopedAccess.withAccess(to: asset.location.securityScopedURL) {
-            do {
-                let outcome: WorkspaceImageRollbackOutcome = try WorkspaceAnchoredFileSystem.withAnchoredParent(
-                    at: asset.location, hooks: .production
-                ) { chain, parentFD, leaf in
+        do {
+            let outcome: WorkspaceImageRollbackOutcome = try Anchored
+                .withScopedParent(at: asset.location) { chain, parentFD, leaf in
                     try chain.validateNamespace()
-                    let entry: WorkspaceAnchoredFileSystem.DirectoryEntryIdentity
-                    do {
-                        entry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
-                            parentDescriptor: parentFD, component: leaf
-                        )
-                    } catch WorkspaceAnchoredFileSystemError.missing {
-                        return .alreadyMissing
-                    }
-                    guard entry.isRegularFile, entry.identity == asset.proof.identity else {
-                        return .retainedDifferentEntry
-                    }
-                    let readFD = try WorkspaceAnchoredFileSystem.openFile(
-                        parentDescriptor: parentFD, leaf: leaf,
+                    let entry: Anchored.DirectoryEntryIdentity
+                    do { entry = try Anchored.entryIdentity(parentFD, leaf) } catch AnchoredError
+                        .missing { return .alreadyMissing }
+                    guard entry.isRegularFile,
+                          entry.identity == asset.proof.identity else { return .retainedDifferentEntry }
+                    let readFD = try Anchored.openFile(
+                        parentDescriptor: parentFD,
+                        leaf: leaf,
                         flags: O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
                     )
-                    let meta = try WorkspaceAnchoredFileSystem.regularFileMetadata(descriptor: readFD.rawValue)
-                    guard meta.identity == asset.proof.identity, meta.byteCount == asset.proof.byteCount else {
-                        return .retainedDifferentEntry
-                    }
-                    let actualDigest = try WorkspaceAnchoredFileSystem.sha256Digest(descriptor: readFD.rawValue)
-                    guard actualDigest == asset.proof.sha256Digest else {
-                        return .retainedDifferentEntry
-                    }
+                    let meta = try Anchored.regularFileMetadata(descriptor: readFD.rawValue)
+                    guard meta.identity == asset.proof.identity, meta.byteCount == asset.proof.byteCount,
+                          try SHA256Hex.digest(descriptor: readFD.rawValue) == asset.proof.sha256Digest
+                    else { return .retainedDifferentEntry }
                     try chain.validateNamespace()
-                    let unlinked = leaf.withCStringPreservingErrno { Darwin.unlinkat(parentFD, $0, 0) }
-                    guard unlinked == 0 else {
-                        return errno == ENOENT
-                            ? .alreadyMissing
-                            : .indeterminate(String(cString: strerror(errno)))
+                    guard DarwinFS.unlinkat(parentFD, leaf) == 0 else {
+                        return errno == ENOENT ? .alreadyMissing : .indeterminate(String(cString: strerror(errno)))
                     }
-                    try WorkspaceAnchoredFileSystem.syncDirectory(parentFD)
+                    try Anchored.syncDirectory(parentFD)
                     return .removed
                 }
-                if outcome == .removed || outcome == .alreadyMissing {
-                    removeEmptyDirectories(asset.createdDirectoryRelativePaths, under: asset.location.rootAuthority)
-                }
-                return outcome
-            } catch WorkspaceAnchoredFileSystemError.missing {
-                return .alreadyMissing
-            } catch {
-                return .indeterminate(error.localizedDescription)
+            if outcome == .removed || outcome == .alreadyMissing {
+                removeEmptyDirs(asset.createdDirectoryRelativePaths, under: asset.location.rootAuthority)
             }
-        }
+            return outcome
+        } catch AnchoredError.missing { return .alreadyMissing }
+        catch { return .indeterminate(error.localizedDescription) }
     }
 
-    /// Reads and proves an existing in-workspace image file without opening permanent FDs.
     public static func readProof(
-        at location: WorkspaceFileSystemLocation,
-        maximumBytes: Int64 = MarkdownImageAssetPolicy.maximumFileSizeBytes
+        at location: Location, maximumBytes: Int64 = MarkdownImageAssetPolicy.maximumFileSizeBytes
     ) throws -> WorkspaceAnchoredImageProof {
         try SecurityScopedAccess.withAccess(to: location.securityScopedURL) {
-            let result = try WorkspaceAnchoredFileSystem.fastReadOnly(
-                rootAuthority: location.rootAuthority,
-                relativePath: location.relativePath,
+            let res = try Anchored.fastReadOnly(
+                rootAuthority: location.rootAuthority, relativePath: location.relativePath,
                 maximumByteCount: Int(maximumBytes) + 1
             )
-            guard Int64(result.data.count) <= maximumBytes else {
+            guard Int64(res.data.count) <= maximumBytes else {
                 throw WorkspaceImageAssetStoreError.importedImageTooLarge(
-                    location.fileURL.lastPathComponent, maximumBytes: maximumBytes
+                    location.fileURL.lastPathComponent,
+                    maximumBytes: maximumBytes
                 )
             }
-            return WorkspaceAnchoredImageProof(
-                identity: result.metadata.identity,
-                byteCount: result.metadata.byteCount,
-                sha256Digest: SHA256Hex.digest(of: result.data)
+            return .init(
+                identity: res.metadata.identity,
+                byteCount: res.metadata.byteCount,
+                sha256Digest: SHA256Hex.digest(of: res.data)
             )
         }
     }
-}
 
-private extension WorkspaceAnchoredImageWriter {
-    struct StagePublishRequest {
-        let data: Data
-        let digest: String
-        let sanitizedName: String
-        let normalizedDir: String
-        let allowUniqueSuffix: Bool
-        let createdDirs: [String]
-        let rootAuthority: WorkspaceFileSystemRootAuthority
-    }
-
-    static func stageAndPublish(
-        _ request: StagePublishRequest,
-        chain: WorkspaceAnchoredDirectoryChain,
-        parentFD: Int32
-    ) throws -> WorkspacePublishedImageAsset {
+    private static func stageAndRename(
+        _ data: Data, _ preferred: String, _ allowSuffix: Bool,
+        _ chain: WorkspaceAnchoredDirectoryChain, _ parentFD: Int32
+    ) throws -> (String, WorkspaceCoherentFileMetadata) {
         try chain.validateNamespace()
         let tempName = ".plainsong-img-\(UUID().uuidString.lowercased()).tmp"
-        let tempRaw = tempName.withCStringPreservingErrno {
-            Darwin.openat(parentFD, $0, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o644))
-        }
-        guard let tempFD = OwnedFD(taking: tempRaw) else {
-            throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: errno, otherwise: .unreadable)
-        }
+        guard let tempFD = OwnedFD(taking: DarwinFS.openat(
+            parentFD, tempName, flags: O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode: 0o644
+        )) else { throw Anchored.writeFailure(errorNumber: errno, otherwise: .unreadable) }
         var published = false
-        defer {
-            if !published {
-                _ = tempName.withCStringPreservingErrno { Darwin.unlinkat(parentFD, $0, 0) }
-            }
-        }
-
-        try DarwinFS.writeAllBytes(request.data, descriptor: tempFD.rawValue)
+        defer { if !published { _ = DarwinFS.unlinkat(parentFD, tempName) } }
+        try DarwinFS.writeAllBytes(data, descriptor: tempFD.rawValue)
         guard DarwinFS.syncDescriptor(tempFD.rawValue) == 0 else {
-            throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: errno, otherwise: .durabilityFailed)
+            throw Anchored.writeFailure(errorNumber: errno, otherwise: .durabilityFailed)
         }
-        let stagedMeta = try WorkspaceAnchoredFileSystem.regularFileMetadata(descriptor: tempFD.rawValue)
-        guard stagedMeta.byteCount == Int64(request.data.count) else {
-            throw WorkspaceAnchoredFileSystemError.unstable
-        }
-
+        let meta = try Anchored.regularFileMetadata(descriptor: tempFD.rawValue)
+        guard meta.byteCount == Int64(data.count) else { throw AnchoredError.unstable }
         try chain.validateNamespace()
-        let chosenName = try publishExclusive(
-            tempName: tempName,
-            preferredName: request.sanitizedName,
-            allowUniqueSuffix: request.allowUniqueSuffix,
-            parentFD: parentFD
-        )
+        let chosen = try publishExclusive(tempName, preferred, allowSuffix, parentFD)
         published = true
-        try WorkspaceAnchoredFileSystem.syncDirectory(parentFD)
-        try chain.validateNamespace()
-
-        let finalEntry = try WorkspaceAnchoredFileSystem.directoryEntryIdentity(
-            parentDescriptor: parentFD, component: chosenName
-        )
-        guard finalEntry.isRegularFile, finalEntry.identity == stagedMeta.identity else {
-            throw WorkspaceAnchoredFileSystemError.namespaceChanged
-        }
-        let finalRel = request.normalizedDir.isEmpty ? chosenName : "\(request.normalizedDir)/\(chosenName)"
-        let finalLoc = try request.rootAuthority.location(relativePath: finalRel)
-        return WorkspacePublishedImageAsset(
-            location: finalLoc,
-            proof: WorkspaceAnchoredImageProof(
-                identity: stagedMeta.identity,
-                byteCount: stagedMeta.byteCount,
-                sha256Digest: request.digest
-            ),
-            createdDirectoryRelativePaths: request.createdDirs
-        )
+        try Anchored.syncDirectory(parentFD); try chain.validateNamespace()
+        let finalEntry = try Anchored.entryIdentity(parentFD, chosen)
+        guard finalEntry.isRegularFile,
+              finalEntry.identity == meta.identity else { throw AnchoredError.namespaceChanged }
+        return (chosen, meta)
     }
 
-    static func publishExclusive(
-        tempName: String,
-        preferredName: String,
-        allowUniqueSuffix: Bool,
-        parentFD: Int32
+    private static func publishExclusive(
+        _ tempName: String,
+        _ preferred: String,
+        _ allowSuffix: Bool,
+        _ parentFD: Int32
     ) throws -> String {
-        let maxAttempts = allowUniqueSuffix ? 1000 : 1
-        let nsName = preferredName as NSString
-        let ext = nsName.pathExtension
-        let stem = ext.isEmpty ? preferredName : nsName.deletingPathExtension
-
-        for attempt in 1 ... maxAttempts {
-            let candidate = if attempt == 1 {
-                preferredName
-            } else if ext.isEmpty {
-                "\(stem)-\(attempt)"
-            } else {
-                "\(stem)-\(attempt).\(ext)"
+        let ns = preferred as NSString
+        let ext = ns.pathExtension
+        let stem = ext.isEmpty ? preferred : ns.deletingPathExtension
+        for attempt in 1 ... (allowSuffix ? 1000 : 1) {
+            let candidate = attempt == 1 ? preferred :
+                (ext.isEmpty ? "\(stem)-\(attempt)" : "\(stem)-\(attempt).\(ext)")
+            if DarwinFS
+                .renameNoFollow(from: parentFD, tempName, to: parentFD, candidate, flags: UInt32(RENAME_EXCL)) == 0
+            {
+                return candidate
             }
-            let result = tempName.withCStringPreservingErrno { src in
-                candidate.withCStringPreservingErrno { dst in
-                    Darwin.renameatx_np(parentFD, src, parentFD, dst, UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY))
-                }
-            }
-            if result == 0 { return candidate }
             let code = errno
-            if code == EEXIST, allowUniqueSuffix { continue }
-            throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: code, otherwise: .unreadable)
+            if code == EEXIST, allowSuffix { continue }
+            throw Anchored.writeFailure(errorNumber: code, otherwise: .unreadable)
         }
-        throw WorkspaceImageAssetStoreError.couldNotCreateAssetFile(preferredName)
+        throw WorkspaceImageAssetStoreError.couldNotCreateAssetFile(preferred)
     }
 
-    static func removeEmptyDirectories(
-        _ relativePaths: [String],
-        under rootAuthority: WorkspaceFileSystemRootAuthority
-    ) {
+    private static func removeEmptyDirs(_ relativePaths: [String], under rootAuthority: Authority) {
         guard !relativePaths.isEmpty else { return }
         SecurityScopedAccess.withAccess(to: rootAuthority.securityScopedURL) {
             rootAuthority.withRetainedRootDescriptor { rootFD in
                 for path in relativePaths {
-                    _ = path.withCStringPreservingErrno {
-                        Darwin.unlinkat(rootFD, $0, AT_REMOVEDIR | AT_SYMLINK_NOFOLLOW_ANY)
-                    }
+                    _ = DarwinFS.unlinkat(
+                        rootFD,
+                        path,
+                        flags: AT_REMOVEDIR | AT_SYMLINK_NOFOLLOW_ANY
+                    )
                 }
             }
         }
-    }
-
-    static func dupDirectory(_ fd: Int32) throws -> OwnedFD {
-        let duplicated = Darwin.fcntl(fd, F_DUPFD_CLOEXEC, 0)
-        guard let owned = OwnedFD(taking: duplicated) else {
-            throw WorkspaceAnchoredFileSystemError.unreadable
-        }
-        return owned
-    }
-
-    static func sanitizeFilename(_ raw: String) -> String {
-        let leaf = raw.splitOnPathSeparator(omittingEmptySubsequences: true).last.map(String.init) ?? ""
-        let cleaned = leaf.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return "image.png" }
-        return cleaned
     }
 }

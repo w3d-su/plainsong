@@ -17,28 +17,21 @@ public struct WorkspaceItemRecycleRequest: @unchecked Sendable {
 
     init(fileURL: URL, followSymlink: Bool) throws {
         if !followSymlink {
-            var status = stat()
+            var st = stat()
             let path = try WorkspaceLiteralFileURL.absolutePath(of: fileURL)
-            guard path.withCStringPreservingErrno({ Darwin.lstat($0, &status) }) == 0 else {
-                throw CocoaError(.fileNoSuchFile)
-            }
-            if (status.st_mode & S_IFMT) == S_IFLNK {
-                id = UUID()
-                lexicalURL = fileURL
-                fileReferenceURL = nil
-                return
+            guard path.withCStringPreservingErrno({ Darwin.lstat($0, &st) }) == 0
+            else { throw CocoaError(.fileNoSuchFile) }
+            if (st.st_mode & S_IFMT) == S_IFLNK {
+                id = UUID(); lexicalURL = fileURL; fileReferenceURL = nil; return
             }
         }
-        var referenceError: Unmanaged<CFError>?
-        guard let unmanagedReference = CFURLCreateFileReferenceURL(nil, fileURL as CFURL, &referenceError) else {
-            if let referenceError { throw referenceError.takeRetainedValue() as Error }
-            throw CocoaError(.fileReadUnknown)
+        var refErr: Unmanaged<CFError>?
+        guard let unmanaged = CFURLCreateFileReferenceURL(nil, fileURL as CFURL, &refErr) else {
+            throw (refErr?.takeRetainedValue() as Error?) ?? CocoaError(.fileReadUnknown)
         }
-        let reference = unmanagedReference.takeRetainedValue()
-        guard CFURLIsFileReferenceURL(reference) else { throw CocoaError(.fileReadUnknown) }
-        id = UUID()
-        lexicalURL = fileURL
-        fileReferenceURL = reference as NSURL
+        let ref = unmanaged.takeRetainedValue()
+        guard CFURLIsFileReferenceURL(ref) else { throw CocoaError(.fileReadUnknown) }
+        id = UUID(); lexicalURL = fileURL; fileReferenceURL = ref as NSURL
     }
 
     public func resolvedFileURL() throws -> URL {
@@ -47,20 +40,21 @@ public struct WorkspaceItemRecycleRequest: @unchecked Sendable {
         return resolved
     }
 
-    func retargeted(to lexicalURL: URL) -> WorkspaceItemRecycleRequest {
-        WorkspaceItemRecycleRequest(id: id, lexicalURL: lexicalURL, fileReferenceURL: fileReferenceURL)
+    func retargeted(to lexicalURL: URL) -> Self {
+        .init(
+            id: id,
+            lexicalURL: lexicalURL,
+            fileReferenceURL: fileReferenceURL
+        )
     }
 
     private init(id: UUID, lexicalURL: URL, fileReferenceURL: NSURL?) {
-        self.id = id
-        self.lexicalURL = lexicalURL
-        self.fileReferenceURL = fileReferenceURL
+        self.id = id; self.lexicalURL = lexicalURL; self.fileReferenceURL = fileReferenceURL
     }
 }
 
 public enum WorkspaceFileOperationError: LocalizedError, Equatable {
-    case emptyName
-    case invalidName
+    case emptyName, invalidName
 
     public var errorDescription: String? {
         switch self {
@@ -72,68 +66,49 @@ public enum WorkspaceFileOperationError: LocalizedError, Equatable {
 
 public struct WorkspaceFileOperations: @unchecked Sendable {
     private let recycler: any WorkspaceItemRecycling
-
     public init(recycler: any WorkspaceItemRecycling = NSWorkspaceItemRecycler()) {
         self.recycler = recycler
     }
 
     func createFile(
-        named name: String,
-        inDirectoryRelativePath directoryRelativePath: String,
-        rootAuthority: WorkspaceFileSystemRootAuthority,
-        expectingDirectory directoryExpectation: WorkspaceItemMutationExpectation
+        named name: String, inDirectoryRelativePath dir: String,
+        rootAuthority: WorkspaceFileSystemRootAuthority, expectingDirectory exp: WorkspaceItemMutationExpectation
     ) -> WorkspaceItemCreationOutcome {
-        do {
-            return try createFile(using: makeCreationPlan(
-                kind: .file, named: name, inDirectoryRelativePath: directoryRelativePath,
-                rootAuthority: rootAuthority, expectingDirectory: directoryExpectation
-            ))
-        } catch is WorkspaceFileOperationError {
-            return .notCreated(.invalidName)
-        } catch {
-            return .notCreated(.destinationChanged)
-        }
+        createItem(kind: .file, named: name, in: dir, rootAuthority: rootAuthority, expecting: exp)
     }
 
     func createFolder(
-        named name: String,
-        inDirectoryRelativePath directoryRelativePath: String,
-        rootAuthority: WorkspaceFileSystemRootAuthority,
-        expectingDirectory directoryExpectation: WorkspaceItemMutationExpectation
+        named name: String, inDirectoryRelativePath dir: String,
+        rootAuthority: WorkspaceFileSystemRootAuthority, expectingDirectory exp: WorkspaceItemMutationExpectation
     ) -> WorkspaceItemCreationOutcome {
-        do {
-            return try createFolder(using: makeCreationPlan(
-                kind: .folder, named: name, inDirectoryRelativePath: directoryRelativePath,
-                rootAuthority: rootAuthority, expectingDirectory: directoryExpectation
-            ))
-        } catch is WorkspaceFileOperationError {
-            return .notCreated(.invalidName)
-        } catch {
-            return .notCreated(.destinationChanged)
-        }
+        createItem(kind: .folder, named: name, in: dir, rootAuthority: rootAuthority, expecting: exp)
     }
 
     public func makeFileCreationPlan(
-        named name: String,
-        inDirectoryRelativePath directoryRelativePath: String,
+        named name: String, inDirectoryRelativePath directoryRelativePath: String,
         rootAuthority: WorkspaceFileSystemRootAuthority,
         expectingDirectory directoryExpectation: WorkspaceItemMutationExpectation
     ) throws -> WorkspaceItemCreationPlan {
         try makeCreationPlan(
-            kind: .file, named: name, inDirectoryRelativePath: directoryRelativePath,
-            rootAuthority: rootAuthority, expectingDirectory: directoryExpectation
+            kind: .file,
+            named: name,
+            in: directoryRelativePath,
+            rootAuthority: rootAuthority,
+            expecting: directoryExpectation
         )
     }
 
     public func makeFolderCreationPlan(
-        named name: String,
-        inDirectoryRelativePath directoryRelativePath: String,
+        named name: String, inDirectoryRelativePath directoryRelativePath: String,
         rootAuthority: WorkspaceFileSystemRootAuthority,
         expectingDirectory directoryExpectation: WorkspaceItemMutationExpectation
     ) throws -> WorkspaceItemCreationPlan {
         try makeCreationPlan(
-            kind: .folder, named: name, inDirectoryRelativePath: directoryRelativePath,
-            rootAuthority: rootAuthority, expectingDirectory: directoryExpectation
+            kind: .folder,
+            named: name,
+            in: directoryRelativePath,
+            rootAuthority: rootAuthority,
+            expecting: directoryExpectation
         )
     }
 
@@ -152,10 +127,8 @@ public struct WorkspaceFileOperations: @unchecked Sendable {
     }
 
     public func trash(
-        _ source: WorkspaceFileSystemLocation,
-        expecting expectation: WorkspaceItemMutationExpectation,
-        sourceParentExpectation: WorkspaceItemMutationExpectation,
-        stagingPlan: WorkspaceItemTrashStagingPlan
+        _ source: WorkspaceFileSystemLocation, expecting expectation: WorkspaceItemMutationExpectation,
+        sourceParentExpectation: WorkspaceItemMutationExpectation, stagingPlan: WorkspaceItemTrashStagingPlan
     ) async -> WorkspaceItemTrashOutcome {
         await WorkspaceAnchoredItemTrasher.trash(
             source, expecting: expectation, sourceParentExpectation: sourceParentExpectation,
@@ -168,8 +141,7 @@ public struct WorkspaceFileOperations: @unchecked Sendable {
     }
 
     public func rename(
-        _ source: WorkspaceFileSystemLocation,
-        to newName: String,
+        _ source: WorkspaceFileSystemLocation, to newName: String,
         expecting expectation: WorkspaceItemMutationExpectation,
         sourceParentExpectation: WorkspaceItemMutationExpectation
     ) -> WorkspaceItemMutationOutcome<Void> {
@@ -179,43 +151,36 @@ public struct WorkspaceFileOperations: @unchecked Sendable {
     }
 
     public func rename<Prepared>(
-        _ source: WorkspaceFileSystemLocation,
-        to newName: String,
+        _ source: WorkspaceFileSystemLocation, to newName: String,
         expecting expectation: WorkspaceItemMutationExpectation,
         sourceParentExpectation: WorkspaceItemMutationExpectation,
         preparingCommit: (WorkspaceItemRelocation) throws -> Prepared
     ) -> WorkspaceItemMutationOutcome<Prepared> {
         guard let validated = try? Self.validatedSingleComponentName(newName),
               let destination = source.sibling(named: validated)
-        else {
-            return .notMoved(.invalidName)
-        }
+        else { return .notMoved(.invalidName) }
         return WorkspaceAnchoredItemMutator.relocate(
             source, to: destination, expecting: expectation,
-            sourceParentExpectation: sourceParentExpectation,
-            destinationParentExpectation: sourceParentExpectation,
+            sourceParentExpectation: sourceParentExpectation, destinationParentExpectation: sourceParentExpectation,
             preparingCommit: preparingCommit
         )
     }
 
     public func move(
-        _ source: WorkspaceFileSystemLocation,
-        to destination: WorkspaceFileSystemLocation,
+        _ source: WorkspaceFileSystemLocation, to destination: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceItemMutationExpectation,
         sourceParentExpectation: WorkspaceItemMutationExpectation,
         destinationParentExpectation: WorkspaceItemMutationExpectation
     ) -> WorkspaceItemMutationOutcome<Void> {
         move(
             source, to: destination, expecting: expectation,
-            sourceParentExpectation: sourceParentExpectation,
-            destinationParentExpectation: destinationParentExpectation
+            sourceParentExpectation: sourceParentExpectation, destinationParentExpectation: destinationParentExpectation
         ) { _ in () }
     }
 
     // swiftlint:disable:next function_parameter_count
     public func move<Prepared>(
-        _ source: WorkspaceFileSystemLocation,
-        to destination: WorkspaceFileSystemLocation,
+        _ source: WorkspaceFileSystemLocation, to destination: WorkspaceFileSystemLocation,
         expecting expectation: WorkspaceItemMutationExpectation,
         sourceParentExpectation: WorkspaceItemMutationExpectation,
         destinationParentExpectation: WorkspaceItemMutationExpectation,
@@ -229,39 +194,52 @@ public struct WorkspaceFileOperations: @unchecked Sendable {
         )
     }
 
+    private func createItem(
+        kind: WorkspaceItemCreationPlanKind, named name: String, in dir: String,
+        rootAuthority: WorkspaceFileSystemRootAuthority, expecting exp: WorkspaceItemMutationExpectation
+    ) -> WorkspaceItemCreationOutcome {
+        do {
+            let plan = try makeCreationPlan(
+                kind: kind,
+                named: name,
+                in: dir,
+                rootAuthority: rootAuthority,
+                expecting: exp
+            )
+            return kind == .file ? createFile(using: plan) : createFolder(using: plan)
+        } catch is WorkspaceFileOperationError {
+            return .notCreated(.invalidName)
+        } catch {
+            return .notCreated(.destinationChanged)
+        }
+    }
+
     private func makeCreationPlan(
-        kind: WorkspaceItemCreationPlanKind,
-        named name: String,
-        inDirectoryRelativePath directoryRelativePath: String,
-        rootAuthority: WorkspaceFileSystemRootAuthority,
-        expectingDirectory directoryExpectation: WorkspaceItemMutationExpectation
+        kind: WorkspaceItemCreationPlanKind, named name: String, in dirPath: String,
+        rootAuthority: WorkspaceFileSystemRootAuthority, expecting exp: WorkspaceItemMutationExpectation
     ) throws -> WorkspaceItemCreationPlan {
         let validatedName = try Self.validatedSingleComponentName(name)
-        let directory: String
-        if directoryRelativePath.isEmpty {
-            directory = ""
+        let dir: String
+        if dirPath.isEmpty {
+            dir = ""
         } else {
-            let normalized = try WorkspaceRootContainment.normalizedRelativePath(directoryRelativePath)
-            guard normalized.utf8.elementsEqual(directoryRelativePath.utf8) else {
-                throw WorkspaceAnchoredFileSystemError.namespaceChanged
-            }
-            directory = normalized
+            let normalized = try WorkspaceRootContainment.normalizedRelativePath(dirPath)
+            guard normalized.utf8.elementsEqual(dirPath.utf8)
+            else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
+            dir = normalized
         }
-        let destination = try rootAuthority.location(
-            relativePath: directory.isEmpty ? validatedName : "\(directory)/\(validatedName)"
-        )
+        let destination = try rootAuthority
+            .location(relativePath: dir.isEmpty ? validatedName : "\(dir)/\(validatedName)")
         let staging = try WorkspaceAnchoredItemCreator.makeStagingLocation(
-            rootAuthority: rootAuthority, excluding: destination
+            rootAuthority: rootAuthority,
+            excluding: destination
         )
-        return WorkspaceItemCreationPlan(
-            kind: kind, destination: destination, parentExpectation: directoryExpectation, stagingLocation: staging
-        )
+        return .init(kind: kind, destination: destination, parentExpectation: exp, stagingLocation: staging)
     }
 
     private static func validatedSingleComponentName(_ name: String) throws -> String {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw WorkspaceFileOperationError.emptyName
-        }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw WorkspaceFileOperationError.emptyName }
         guard name != ".", name != "..", !name.utf8.contains(0), !name.containsPathSeparator else {
             throw WorkspaceFileOperationError.invalidName
         }
@@ -274,23 +252,21 @@ public final class NSWorkspaceItemRecycler: WorkspaceItemRecycling, @unchecked S
 
     public func recycle(_ requests: [WorkspaceItemRecycleRequest]) async throws -> [UUID: URL] {
         try await Task.detached(priority: .userInitiated) {
-            let fileManager = FileManager()
+            let fm = FileManager()
             var results: [UUID: URL] = [:]
-            for request in requests {
+            for req in requests {
                 try Task.checkCancellation()
                 let targetURL: URL
-                if let ref = request.fileReferenceURL {
-                    guard ref.isFileReferenceURL(), ref.filePathURL != nil else {
-                        throw CocoaError(.fileNoSuchFile)
-                    }
+                if let ref = req.fileReferenceURL {
+                    guard ref.isFileReferenceURL(), ref.filePathURL != nil else { throw CocoaError(.fileNoSuchFile) }
                     targetURL = ref as URL
                 } else {
-                    targetURL = request.lexicalURL
+                    targetURL = req.lexicalURL
                 }
                 var resultingURL: NSURL?
-                try fileManager.trashItem(at: targetURL, resultingItemURL: &resultingURL)
+                try fm.trashItem(at: targetURL, resultingItemURL: &resultingURL)
                 guard let resultingURL else { throw CocoaError(.fileWriteUnknown) }
-                results[request.id] = resultingURL as URL
+                results[req.id] = resultingURL as URL
             }
             return results
         }.value
