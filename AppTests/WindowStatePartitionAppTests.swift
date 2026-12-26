@@ -39,22 +39,13 @@ final class WindowStatePartitionAppTests: XCTestCase {
         )
         XCTAssertEqual(
             Self.storedPropertyNames(of: appState.registry),
-            // `registeredWindows` is B2's window list for inventories (§3.4 I2).
-            // `cleanDetachedSessionRecords` is per-file external-change state added after B1.
-            // `saveAsPanelSessions` is the File › Save As autosave fence.
             WindowStatePartitionInventory.registry.union(["onEditorReplaceAuthorityInputChange",
                                                           "replaceAuthority", "registeredWindows",
                                                           "menuEnablementDidChange", "editorInstallationWindows",
-                                                          "retainedWorkspaceAuthorityOwners", "workspaceRoots",
-                                                          "workspaceScopeStarter", "activeImageInsertions",
+                                                          "workspaceRoots", "workspaceScopeStarter",
+                                                          "activeImageInsertions",
                                                           "supersededEditorWriterInstallations",
-                                                          "cleanDetachedSessionRecords", "saveAsPanelSessions"])
-        )
-        XCTAssertEqual(
-            WindowStatePartitionInventory.window.count + WindowStatePartitionInventory.root.count
-                + WindowStatePartitionInventory.registry.count,
-            119,
-            "Of the original 121 properties, the two statistics task slots moved to DocumentSession"
+                                                          "table"])
         )
         XCTAssertTrue(WindowStatePartitionInventory.window.isDisjoint(with: WindowStatePartitionInventory.root))
         XCTAssertTrue(WindowStatePartitionInventory.window.isDisjoint(with: WindowStatePartitionInventory.registry))

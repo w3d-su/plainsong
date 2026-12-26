@@ -15,7 +15,7 @@ final class AppStateSessionStateCleanupTests: XCTestCase {
         let initialIdentity = ObjectIdentifier(appState.shownSession)
         XCTAssertEqual(
             appState.unanchoredManagedSessionOwnershipProofs[initialIdentity],
-            .unavailable(fileURL: nil)
+            .untitled
         )
         try "disk".write(to: fixture.url("post.md"), atomically: false, encoding: .utf8)
 
@@ -40,7 +40,7 @@ final class AppStateSessionStateCleanupTests: XCTestCase {
         XCTAssertEqual(appState.editorDocumentBindingIDs[initialIdentity], binding.id)
         XCTAssertEqual(
             appState.unanchoredManagedSessionOwnershipProofs[initialIdentity],
-            .unavailable(fileURL: nil)
+            .untitled
         )
         appState.removeEditorDocumentBindingRegistration(for: initialSession)
         XCTAssertNil(appState.unanchoredManagedSessionOwnershipProofs[initialIdentity])

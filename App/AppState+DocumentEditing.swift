@@ -10,86 +10,67 @@ extension AppState {
     }
 
     func replaceDocumentText(_ newText: String, in session: DocumentSession) {
-        guard session === shownSession,
-              !isExternalSourceMutationFenced(for: session),
+        guard session === shownSession, !isExternalSourceMutationFenced(for: session),
               !ExactSourceText.matches(newText, session.text)
-        else {
-            return
-        }
-
+        else { return }
         applyDocumentText(newText, to: session)
     }
 
     func applyDocumentText(_ newText: String, to session: DocumentSession) {
-        let previousVersion = session.version
+        let prev = session.version
         session.replaceText(newText, refreshStatistics: false)
-        scheduleDocumentTextSideEffects(
-            for: session,
-            shouldRefreshWorkspaceSearch: session.version != previousVersion
-        )
+        scheduleDocumentTextSideEffects(for: session, shouldRefreshWorkspaceSearch: session.version != prev)
     }
 
     func applyAuthorizedEditorText(_ newText: String, to session: DocumentSession) {
-        let previousVersion = session.version
+        let prev = session.version
         session.replaceTextFromAuthorizedEditor(newText, refreshStatistics: false)
-        scheduleDocumentTextSideEffects(
-            for: session,
-            shouldRefreshWorkspaceSearch: session.version != previousVersion
-        )
+        scheduleDocumentTextSideEffects(for: session, shouldRefreshWorkspaceSearch: session.version != prev)
     }
 
-    private func scheduleDocumentTextSideEffects(
-        for session: DocumentSession,
-        shouldRefreshWorkspaceSearch: Bool
-    ) {
-        if let url = sessionStateURL(for: session) {
-            sessionPolicy.updateDirtyState(for: url, isDirty: session.isDirty)
+    private func scheduleDocumentTextSideEffects(for session: DocumentSession, shouldRefreshWorkspaceSearch: Bool) {
+        if let url = sessionStateURL(for: session) { registry.sessionPolicy.updateDirtyState(
+            for: url,
+            isDirty: session.isDirty
+        )
         }
         scheduleWorkspaceMutationTextRecovery(for: session)
         session.scheduleStatisticsRefreshAfterEdit()
-        if session === shownSession {
-            scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
-            scheduleAutosave()
-        } else {
-            scheduleAutosave(for: session)
+        var facades = KeyWindowRouter.shared.facades(in: registry)
+        if !facades.contains(where: { $0 === self }) { facades.insert(self, at: 0) }
+        if session === shownSession { scheduleAutosave() } else { scheduleAutosave(for: session) }
+        for facade in facades where facade.shownSession === session {
+            facade.scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
+            facade.notifyEditorFindDocumentDidChange()
         }
         if shouldRefreshWorkspaceSearch {
-            cancelPendingEditorNavigationIfNeeded(targeting: session)
-            restartActiveWorkspaceSearchAfterRelevantEdit(in: session)
-        }
-        if session === shownSession {
-            notifyEditorFindDocumentDidChange()
+            for facade in facades {
+                facade.cancelPendingEditorNavigationIfNeeded(targeting: session)
+                facade.restartActiveWorkspaceSearchAfterRelevantEdit(in: session)
+            }
         }
     }
 
     func setTaskCheckbox(line: Int, checked: Bool, version: Int, in session: DocumentSession) {
         guard session === shownSession, version == session.version else { return }
-        var updatedText = session.text
-        guard let checkboxRange = MarkdownEditing.previewCheckboxStateRange(in: updatedText, line: line) else { return }
-        let current = updatedText[checkboxRange] == "x" || updatedText[checkboxRange] == "X"
+        var updated = session.text
+        guard let range = MarkdownEditing.previewCheckboxStateRange(in: updated, line: line) else { return }
+        let current = updated[range] == "x" || updated[range] == "X"
         guard current != checked else { return }
-        updatedText.replaceSubrange(checkboxRange, with: checked ? "x" : " ")
-        replaceDocumentText(updatedText)
+        updated.replaceSubrange(range, with: checked ? "x" : " ")
+        replaceDocumentText(updated)
     }
 
     func openPreviewLink(_ href: String) {
         guard let baseURL = shownSession.fileURL?.deletingLastPathComponent(),
               let path = Self.previewLinkRelativePath(href)
-        else {
-            return
-        }
-
+        else { return }
         let url = URL(fileURLWithPath: path, relativeTo: baseURL).standardizedFileURL
         guard FileKind(url: url) != nil else { return }
-
         if let workspaceURL = workspaceRootURL.flatMap({ Self.workspaceFileURL(for: url, under: $0) }) {
             openWorkspaceFile(workspaceURL)
         } else {
-            // Opening a file outside the workspace closes the workspace first. The sandbox
-            // grants no access to a file the user did not pick, so refuse before the close.
             guard workspaceRootURL == nil || FileManager.default.isReadableFile(atPath: url.path) else {
-                // The sandbox answers EPERM for a file it does not grant, so only a plain
-                // "no such entry" is reported as a missing target.
                 let isMissing = access(url.path, F_OK) != 0 && (errno == ENOENT || errno == ENOTDIR)
                 present(
                     CocoaError(
@@ -104,50 +85,21 @@ extension AppState {
         }
     }
 
-    /// `url` spelled under `rootURL`, or `nil` when it is outside the workspace.
-    ///
-    /// `standardizedFileURL` drops a leading `/private` (`/private/tmp/w/a.md` becomes
-    /// `/tmp/w/a.md`), and the workspace authority matches root components literally, so a
-    /// link URL is re-anchored on the root before it is opened.
     static func workspaceFileURL(for url: URL, under rootURL: URL) -> URL? {
         guard isDescendant(url, of: rootURL),
-              let relativePath = try? WorkspaceRootContainment.relativePath(for: url, rootURL: rootURL)
-        else {
-            return nil
-        }
-        return rootURL.appendingPathComponent(relativePath, isDirectory: false)
+              let rel = try? WorkspaceRootContainment.relativePath(for: url, rootURL: rootURL)
+        else { return nil }
+        return rootURL.appendingPathComponent(rel, isDirectory: false)
     }
 
-    /// The relative file path a preview link names, decoded, or `nil` when the link does
-    /// not name one.
-    ///
-    /// The preview sends the rendered `href` attribute, which remark percent-encodes:
-    /// `[中文](文章.md)` arrives as `%E6%96%87%E7%AB%A0.md` and a space as `%20` (MDX JSX
-    /// attributes may arrive unencoded, which decoding leaves alone). Only a scheme-less
-    /// relative path qualifies: `#anchor` links stay in the preview, and a scheme (`file:`,
-    /// `mailto:`, …), an absolute path or a `//host` reference is refused before and after
-    /// decoding. The query and fragment are cut off before decoding, so an encoded `%23`
-    /// or `%3F` stays part of the file name. Malformed escapes are refused.
     static func previewLinkRelativePath(_ href: String) -> String? {
         let pathEnd = href.firstIndex { $0 == "#" || $0 == "?" } ?? href.endIndex
-        let encodedPath = href[..<pathEnd]
-        guard !encodedPath.isEmpty,
-              !encodedPath.hasPrefix("/"),
-              !encodedPath.hasPrefix("\\")
-        else {
-            return nil
-        }
-        // RFC 3986 §4.2: a colon in the first segment makes it a scheme, not a path.
-        if let colon = encodedPath.firstIndex(of: ":"), !encodedPath[..<colon].contains("/") {
-            return nil
-        }
-        guard let decoded = encodedPath.removingPercentEncoding,
-              !decoded.isEmpty,
-              !decoded.hasPrefix("/"),
-              !decoded.contains("\0")
-        else {
-            return nil
-        }
+        let encoded = href[..<pathEnd]
+        guard !encoded.isEmpty, !encoded.hasPrefix("/"), !encoded.hasPrefix("\\") else { return nil }
+        if let colon = encoded.firstIndex(of: ":"), !encoded[..<colon].contains("/") { return nil }
+        guard let decoded = encoded.removingPercentEncoding,
+              !decoded.isEmpty, !decoded.hasPrefix("/"), !decoded.contains("\0")
+        else { return nil }
         return decoded
     }
 
@@ -156,403 +108,54 @@ extension AppState {
     }
 
     func editorDocumentIdentity(for session: DocumentSession) -> EditorDocumentIdentity? {
-        sessionStateURL(for: session).map {
-            EditorDocumentIdentity(rawValue: $0.absoluteString)
-        }
+        sessionStateURL(for: session).map { EditorDocumentIdentity(rawValue: $0.absoluteString) }
     }
 
-    @discardableResult
-    func activateWorkspaceSearchResult(
-        context: WorkspaceSearchContext,
-        fileResult: WorkspaceSearchFileResult,
-        match: TextSearchMatch
-    ) -> Bool {
-        guard isAcceptedWorkspaceSearchActivation(
-            context: context,
-            fileResult: fileResult,
-            match: match
-        ) else {
-            return false
-        }
-
-        guard let target = workspaceSearchActivationTarget(
-            fileResult: fileResult,
-            match: match
-        )
-        else {
-            return false
-        }
-
-        do {
-            guard let activation = try prepareWorkspaceSearchActivation(
-                target,
-                fileResult: fileResult,
-                match: match
-            ) else {
-                return false
-            }
-            try workspaceSearchPostActivationHook?()
-            cancelPendingEditorNavigationIfNeeded(force: true)
-            commitWorkspaceSearchActivation(activation)
-            // Fence in-document find before the search navigation claims an ID. A same-document
-            // activation never reaches `setCurrentDocument`, so this is the only place a find
-            // match still in flight is stopped from overriding the search selection later.
-            notifyEditorFindWorkspaceSearchWillNavigate(to: match.range)
-            issueWorkspaceSearchEditorNavigation(
-                documentIdentity: activation.documentIdentity,
-                selection: match.range
-            )
-            return true
-        } catch {
-            present(error, title: "Could Not Open Search Result")
-            return false
-        }
+    static func editorDocumentIdentity(for url: URL)
+        -> EditorDocumentIdentity
+    {
+        EditorDocumentIdentity(rawValue: url.absoluteString)
     }
 
-    private func prepareWorkspaceSearchActivation(
-        _ target: WorkspaceSearchActivationTarget,
-        fileResult: WorkspaceSearchFileResult,
-        match: TextSearchMatch
-    ) throws -> PreparedWorkspaceSearchActivation? {
-        guard workspaceTree != nil,
-              let rootAuthority = workspaceSearchRootAuthority,
-              workspaceInstalledCaptureGeneration == workspaceGeneration,
-              let fileAuthority = fileResult.fileAuthority,
-              fileAuthority.location.rootAuthority == rootAuthority,
-              fileAuthority.location == target.location,
-              fileAuthority.identity == target.expectedIdentity,
-              ExactSourceText.matches(
-                  fileAuthority.location.relativePath,
-                  fileResult.relativePath
-              )
-        else {
-            return nil
-        }
-
-        let preparedRead = try prepareEditorImageAssetDocumentRead(
-            fileStore: fileStore,
-            at: target.location,
-            expecting: target.expectedIdentity
-        )
-        let readResult = preparedRead.result
-        let anchoredActivation = try prepareAnchoredFileSessionActivation(
-            file: readResult.file,
-            at: target.location,
-            metadata: readResult.metadata,
-            sha256Digest: readResult.sha256Digest,
-            preparedImageAssetAuthority: preparedRead.preparedAuthority
-        )
-        var shouldFinishRejectedRetiredSession = switch anchoredActivation.source {
-        case .retired:
-            true
-        case .cached, .loaded:
-            false
-        }
-        defer {
-            if shouldFinishRejectedRetiredSession {
-                finishRetiredEditorDocumentSessionIfPossible(for: anchoredActivation.session)
-            }
-        }
-        guard anchoredActivation.binding.identity == target.expectedIdentity else {
-            return nil
-        }
-        if hasConflictingPhysicalSessionOwnership(
-            target.expectedIdentity,
-            excluding: anchoredActivation.session
-        ) {
-            accountForReusableWorkspaceSearchPhysicalOwnershipCollision(
-                anchoredActivation
-            )
-            return nil
-        }
-        supersedeExternalWorkAfterReusableWorkspaceSearchObservation(
-            anchoredActivation
-        )
-        guard reconcileReusableWorkspaceSearchObservation(anchoredActivation) else {
-            return nil
-        }
-
-        let usesLoadedSource = workspaceSearchActivationUsesLoadedSource(anchoredActivation)
-        let preparedText = usesLoadedSource
-            ? anchoredActivation.file.text
-            : anchoredActivation.session.text
-        let activeFingerprint = WorkspaceSearchContentFingerprint(text: preparedText)
-        guard activeFingerprint.sha256Digest == fileResult.contentFingerprint.sha256Digest,
-              activeFingerprint.utf8ByteCount == fileResult.contentFingerprint.utf8ByteCount
-        else {
-            return nil
-        }
-
-        guard match.range.fits(inUTF16Length: preparedText.utf16.count) else { return nil }
-
-        let activation = PreparedWorkspaceSearchActivation(
-            nodeID: target.nodeID,
-            anchoredActivation: anchoredActivation,
-            documentIdentity: EditorDocumentIdentity(
-                rawValue: target.location.fileURL.absoluteString
-            )
-        )
-        shouldFinishRejectedRetiredSession = false
-        return activation
+    static func editorDocumentIdentity(forCanonicalURL url: URL)
+        -> EditorDocumentIdentity
+    {
+        EditorDocumentIdentity(rawValue: url.absoluteString)
     }
 
-    /// A reusable session can still carry the disk proof from A while the coherent activation
-    /// load observes C. Account for C before fingerprint/range validation can reject navigation:
-    /// a clean session adopts C, while dirty or pending source retains A and records a conflict.
-    private func reconcileReusableWorkspaceSearchObservation(
-        _ activation: PreparedAnchoredFileSessionActivation
-    ) -> Bool {
-        switch activation.source {
-        case .loaded:
-            return true
-        case .cached, .retired:
-            let observation = ObservedRetainedFileVersion(
-                location: activation.binding.location,
-                file: activation.file,
-                identity: activation.binding.identity,
-                sha256Digest: activation.binding.sha256Digest
-            )
-            guard reconcileObservedRetainedFileVersion(
-                observation,
-                for: activation.session,
-                canonicalURL: activation.canonicalURL
-            ) else {
-                return false
-            }
-            adoptAnchoredFileBinding(
-                activation.binding,
-                for: activation.session,
-                preparedImageAssetAuthority: activation.preparedImageAssetAuthority
-            )
-            return true
-        }
+    var editorNavigationGeneration: UInt64 {
+        get { windowState.editorNavigationChannel.generation }
+        set { windowState.editorNavigationChannel.generation = newValue }
     }
 
-    /// A successful coherent load is the disk ordering boundary even when the retained
-    /// search result is rejected by a later fingerprint or range check. Retire older
-    /// observation work exactly once here, before any such validation can return early.
-    private func supersedeExternalWorkAfterReusableWorkspaceSearchObservation(
-        _ activation: PreparedAnchoredFileSessionActivation
-    ) {
-        switch activation.source {
-        case .cached, .retired:
-            supersedeExternalWorkAfterWorkspaceSearchObservation(
-                for: activation.session,
-                canonicalURL: activation.canonicalURL
-            )
-        case .loaded:
-            break
-        }
+    func cancelPendingWorkspaceSearchNavigationIfNeeded(file: StaticString = #fileID, line: UInt = #line) {
+        guard case let .navigate(req)? = windowState.editorNavigationCommand,
+              req.id == windowState.editorNavigationChannel.lastWorkspaceSearchNavigationID
+        else { return }
+        cancelPendingEditorNavigationIfNeeded(file: file, line: line)
     }
 
-    /// A cached or retired B whose path now names an inode already owned by A cannot adopt
-    /// that observation. Treat the replacement as B losing its retained namespace, then
-    /// advance the disk-event fence so an older inspection cannot later restore stale state.
-    /// A newly loaded candidate owns no reusable state and remains transactionally invisible.
-    private func accountForReusableWorkspaceSearchPhysicalOwnershipCollision(
-        _ activation: PreparedAnchoredFileSessionActivation
-    ) {
-        switch activation.source {
-        case .cached, .retired:
-            markSessionDetachedFromMissingFile(
-                activation.session,
-                url: activation.canonicalURL
-            )
-            supersedeExternalWorkAfterWorkspaceSearchObservation(
-                for: activation.session,
-                canonicalURL: activation.canonicalURL
-            )
-        case .loaded:
-            break
-        }
-    }
-
-    private func commitWorkspaceSearchActivation(_ activation: PreparedWorkspaceSearchActivation) {
-        let prepared = activation.anchoredActivation
-        let session = prepared.session
-        let canonicalURL = prepared.canonicalURL
-        let sessionIdentity = ObjectIdentifier(session)
-        var reactivatedRetiredSession = false
-        var shouldRestartRetiredInspection = false
-
-        if case let .retired(retiredURL) = prepared.source {
-            guard let retirement = retiredEditorDocumentSessions[retiredURL],
-                  retirement.session === session
-            else {
-                preconditionFailure("Prepared retired search activation changed before commit")
-            }
-            reactivatedRetiredSession = true
-            shouldRestartRetiredInspection = externalDiskInspectionTasks[sessionIdentity] != nil
-            _ = advanceSessionLifecycle(for: session)
-        }
-
-        if session !== shownSession {
-            moveCurrentDocumentWorkToBackgroundForSearchActivation()
-        }
-        registry.setWarmSession(session, at: canonicalURL)
-
-        switch prepared.source {
-        case .loaded:
-            session.reset(
-                text: prepared.file.text,
-                url: canonicalURL,
-                fileKind: prepared.file.fileKind,
-                isDirty: false
-            )
-            clearExternalChangeConflict(at: canonicalURL)
-            detachedSessionURLs.remove(canonicalURL)
-            adoptAnchoredFileBinding(
-                prepared.binding,
-                for: session,
-                preparedImageAssetAuthority: prepared.preparedImageAssetAuthority
-            )
-            recordKnownSessionDiskText(
-                prepared.file.text,
-                for: session,
-                canonicalURL: canonicalURL
-            )
-        case .cached, .retired:
-            // Reusable observations were reconciled and, when accepted, adopted before
-            // fingerprint/range validation. Commit only changes activation ownership here.
-            break
-        }
-
-        if session !== shownSession {
-            setCurrentDocument(session, synchronizingWorkspaceTree: false)
-        }
-        handleSessionAccess(url: canonicalURL, isDirty: session.isDirty)
-
-        if reactivatedRetiredSession {
-            restoreRecoveryPrompt(for: session)
-        }
-        if shouldRestartRetiredInspection ||
-            deferredExternalChangeResolutions[canonicalURL] != nil
-        {
-            handleExternalChange(for: session, advancingDiskEvent: false)
-        }
-        if reactivatedRetiredSession {
-            finishRetiredEditorDocumentSessionIfPossible(for: session)
-        }
-        if var tree = workspaceTree {
-            tree.selectNode(id: activation.nodeID)
-            workspaceTree = tree
-        }
-    }
-
-    private func moveCurrentDocumentWorkToBackgroundForSearchActivation() {
-        moveCurrentAutosaveToBackground(for: shownSession)
-    }
-
-    private func isAcceptedWorkspaceSearchActivation(
-        context: WorkspaceSearchContext,
-        fileResult: WorkspaceSearchFileResult,
-        match: TextSearchMatch
-    ) -> Bool {
-        guard isActiveWorkspaceSearchContext(context),
-              let storedResult = workspaceSearchState.fileResults.first(where: {
-                  ExactSourceText.matches($0.relativePath, fileResult.relativePath)
-              }),
-              storedResult == fileResult,
-              storedResult.matches.contains(match)
-        else {
-            return false
-        }
-        return true
-    }
-
-    private func workspaceSearchActivationTarget(
-        fileResult: WorkspaceSearchFileResult,
-        match: TextSearchMatch
-    ) -> WorkspaceSearchActivationTarget? {
-        guard match.range.fits(inUTF16Length: .max),
-              let rootAuthority = workspaceSearchRootAuthority,
-              workspaceInstalledCaptureGeneration == workspaceGeneration,
-              let tree = workspaceTree,
-              let node = firstNode(in: tree.root, relativePath: fileResult.relativePath),
-              node.isEditableMarkdown,
-              !hasConflictingWorkspaceTreeIdentity(
-                  in: tree.root,
-                  nodeID: node.id,
-                  expectedRelativePath: fileResult.relativePath,
-                  expectedMutationExpectation: node.mutationExpectation
-              ),
-              let fileAuthority = fileResult.fileAuthority,
-              fileAuthority.location.rootAuthority == rootAuthority,
-              ExactSourceText.matches(
-                  fileAuthority.location.relativePath,
-                  fileResult.relativePath
-              )
-        else {
-            return nil
-        }
-
-        return WorkspaceSearchActivationTarget(
-            location: fileAuthority.location,
-            expectedIdentity: fileAuthority.identity,
-            nodeID: node.id
-        )
-    }
-
-    private func workspaceSearchActivationUsesLoadedSource(
-        _ activation: PreparedAnchoredFileSessionActivation
-    ) -> Bool {
-        if case .loaded = activation.source {
-            return true
-        }
-        let session = activation.session
-        let sessionIdentity = ObjectIdentifier(session)
-        let canonicalURL = activation.canonicalURL
-        return !session.isDirty &&
-            !hasPendingEditorSource(for: session) &&
-            pendingExternalTexts[canonicalURL] == nil &&
-            pendingExternalFileVersions[canonicalURL] == nil &&
-            !detachedSessionURLs.contains(canonicalURL) &&
-            indeterminateSessionWrites[sessionIdentity] == nil &&
-            !indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
-    }
-
-    private func hasConflictingWorkspaceTreeIdentity(
-        in node: WorkspaceFileNode,
-        nodeID: WorkspaceFileNode.ID,
-        expectedRelativePath: String,
-        expectedMutationExpectation: WorkspaceItemMutationExpectation?
-    ) -> Bool {
-        if !ExactSourceText.matches(node.relativePath, expectedRelativePath) {
-            if node.id == nodeID {
-                return true
-            }
-            if let expectedMutationExpectation,
-               node.mutationExpectation == expectedMutationExpectation
-            {
-                return true
-            }
-        }
-        return node.children.contains { child in
-            hasConflictingWorkspaceTreeIdentity(
-                in: child,
-                nodeID: nodeID,
-                expectedRelativePath: expectedRelativePath,
-                expectedMutationExpectation: expectedMutationExpectation
-            )
-        }
-    }
-
-    func cancelPendingEditorNavigationIfNeeded(
-        force: Bool = false,
+    func publishEditorNavigationCommand(
+        _ command: EditorNavigationCommand?,
         file: StaticString = #fileID,
         line: UInt = #line
     ) {
-        if !force {
-            guard let command = editorNavigationCommand,
-                  case .navigate = command
-            else {
-                return
+        #if DEBUG
+            let prev = String(describing: windowState.editorNavigationCommand)
+            windowState.editorNavigationChannel.writeHistory.append(
+                "\(file):\(line) previous=\(prev) next=\(String(describing: command))"
+            )
+            if windowState.editorNavigationChannel.writeHistory.count > 24 {
+                windowState.editorNavigationChannel.writeHistory
+                    .removeFirst(windowState.editorNavigationChannel.writeHistory.count - 24)
             }
-        }
+        #endif
+        windowState.editorNavigationCommand = command
+    }
 
-        publishEditorNavigationCommand(
-            .cancel(id: advanceEditorNavigationGeneration()), file: file, line: line
-        )
+    func cancelPendingEditorNavigationIfNeeded(force: Bool = false, file: StaticString = #fileID, line: UInt = #line) {
+        if !force { guard case .navigate? = windowState.editorNavigationCommand else { return } }
+        publishEditorNavigationCommand(.cancel(id: advanceEditorNavigationGeneration()), file: file, line: line)
     }
 
     func cancelPendingEditorNavigationIfNeeded(
@@ -560,38 +163,19 @@ extension AppState {
         file: StaticString = #fileID,
         line: UInt = #line
     ) {
-        guard case let .navigate(request)? = editorNavigationCommand,
-              let documentIdentity = editorDocumentIdentity(for: session),
-              request.documentIdentity == documentIdentity
-        else {
-            return
-        }
-
-        publishEditorNavigationCommand(
-            .cancel(id: advanceEditorNavigationGeneration()), file: file, line: line
-        )
-    }
-
-    static func editorDocumentIdentity(for url: URL) -> EditorDocumentIdentity {
-        EditorDocumentIdentity(rawValue: url.absoluteString)
-    }
-
-    static func editorDocumentIdentity(forCanonicalURL url: URL) -> EditorDocumentIdentity {
-        EditorDocumentIdentity(rawValue: url.absoluteString)
+        guard case let .navigate(req)? = windowState.editorNavigationCommand,
+              let id = editorDocumentIdentity(for: session), req.documentIdentity == id
+        else { return }
+        publishEditorNavigationCommand(.cancel(id: advanceEditorNavigationGeneration()), file: file, line: line)
     }
 
     func issueWorkspaceSearchEditorNavigation(
-        documentIdentity: EditorDocumentIdentity,
-        selection: NSRange,
-        shouldFocusEditor: Bool = true
+        documentIdentity: EditorDocumentIdentity, selection: NSRange, shouldFocusEditor: Bool = true
     ) {
         let id = advanceEditorNavigationGeneration()
-        editorNavigationChannel.lastWorkspaceSearchNavigationID = id
+        windowState.editorNavigationChannel.lastWorkspaceSearchNavigationID = id
         publishEditorNavigationCommand(.navigate(EditorNavigationRequest(
-            id: id,
-            documentIdentity: documentIdentity,
-            selection: selection,
-            shouldFocusEditor: shouldFocusEditor
+            id: id, documentIdentity: documentIdentity, selection: selection, shouldFocusEditor: shouldFocusEditor
         )))
     }
 
@@ -601,12 +185,200 @@ extension AppState {
         editorNavigationGeneration += 1
         return editorNavigationGeneration
     }
-}
 
-private struct WorkspaceSearchActivationTarget {
-    let location: WorkspaceFileSystemLocation
-    let expectedIdentity: WorkspaceFileSystemIdentity
-    let nodeID: WorkspaceFileNode.ID
+    @discardableResult
+    func activateWorkspaceSearchResult(
+        context: WorkspaceSearchContext, fileResult: WorkspaceSearchFileResult, match: TextSearchMatch
+    ) -> Bool {
+        guard isAcceptedWorkspaceSearchActivation(context: context, fileResult: fileResult, match: match),
+              let target = workspaceSearchActivationTarget(fileResult: fileResult, match: match)
+        else { return false }
+        do {
+            guard let activation = try prepareWorkspaceSearchActivation(target, fileResult: fileResult, match: match)
+            else {
+                return false
+            }
+            try windowState.workspaceSearchPostActivationHook?()
+            cancelPendingEditorNavigationIfNeeded(force: true)
+            guard commitWorkspaceSearchActivation(activation) else { return false }
+            notifyEditorFindWorkspaceSearchWillNavigate(to: match.range)
+            issueWorkspaceSearchEditorNavigation(documentIdentity: activation.documentIdentity, selection: match.range)
+            return true
+        } catch {
+            present(error, title: "Could Not Open Search Result")
+            return false
+        }
+    }
+
+    // swiftlint:disable:next function_body_length
+    private func prepareWorkspaceSearchActivation(
+        _ target: WorkspaceSearchActivationTarget, fileResult: WorkspaceSearchFileResult, match: TextSearchMatch
+    ) throws -> PreparedWorkspaceSearchActivation? {
+        guard workspaceTree != nil, let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
+              let fileAuthority = fileResult.fileAuthority,
+              fileAuthority.location.rootAuthority == rootAuthority,
+              fileAuthority.location == target.location, fileAuthority.identity == target.expectedIdentity,
+              ExactSourceText.matches(fileAuthority.location.relativePath, fileResult.relativePath)
+        else { return nil }
+
+        let preparedRead = try prepareEditorImageAssetDocumentRead(
+            fileStore: registry.fileStore, at: target.location, expecting: target.expectedIdentity
+        )
+        let readResult = preparedRead.result
+        let anchored = try prepareAnchoredFileSessionActivation(
+            file: readResult.file, at: target.location, metadata: readResult.metadata,
+            sha256Digest: readResult.sha256Digest, preparedImageAssetAuthority: preparedRead.preparedAuthority
+        )
+        var shouldFinishRetired = { if case .retired = anchored.source { return true }; return false }()
+        defer { if shouldFinishRetired { finishRetiredEditorDocumentSessionIfPossible(for: anchored.session) } }
+        guard anchored.binding.identity == target.expectedIdentity else { return nil }
+        if hasConflictingPhysicalSessionOwnership(target.expectedIdentity, excluding: anchored.session) {
+            if case .loaded = anchored.source {} else {
+                markSessionDetachedFromMissingFile(anchored.session, url: anchored.canonicalURL)
+                supersedeExternalWorkAfterWorkspaceSearchObservation(
+                    for: anchored.session,
+                    canonicalURL: anchored.canonicalURL
+                )
+            }
+            return nil
+        }
+        if case .loaded = anchored.source {} else {
+            supersedeExternalWorkAfterWorkspaceSearchObservation(
+                for: anchored.session,
+                canonicalURL: anchored.canonicalURL
+            )
+            let observation = ObservedRetainedFileVersion(
+                location: anchored.binding.location, file: anchored.file,
+                identity: anchored.binding.identity, sha256Digest: anchored.binding.sha256Digest
+            )
+            guard reconcileObservedRetainedFileVersion(
+                observation,
+                for: anchored.session,
+                canonicalURL: anchored.canonicalURL
+            ) else {
+                return nil
+            }
+            adoptAnchoredFileBinding(
+                anchored.binding, for: anchored.session,
+                preparedImageAssetAuthority: anchored.preparedImageAssetAuthority
+            )
+        }
+        let preparedText = workspaceSearchActivationUsesLoadedSource(anchored) ? anchored.file.text : anchored.session
+            .text
+        let fp = WorkspaceSearchContentFingerprint(text: preparedText)
+        guard fp.sha256Digest == fileResult.contentFingerprint.sha256Digest,
+              fp.utf8ByteCount == fileResult.contentFingerprint.utf8ByteCount,
+              match.range.fits(inUTF16Length: preparedText.utf16.count)
+        else { return nil }
+        shouldFinishRetired = false
+        return PreparedWorkspaceSearchActivation(
+            nodeID: target.nodeID, anchoredActivation: anchored,
+            documentIdentity: EditorDocumentIdentity(rawValue: target.location.fileURL.absoluteString)
+        )
+    }
+
+    @discardableResult
+    private func commitWorkspaceSearchActivation(_ activation: PreparedWorkspaceSearchActivation) -> Bool {
+        let prepared = activation.anchoredActivation
+        let session = prepared.session
+        let canonicalURL = prepared.canonicalURL
+        var reactivated = false
+        var shouldRestart = false
+        if case let .retired(retiredURL) = prepared.source {
+            guard let retirement = registry.table[url: retiredURL].retiredSession, retirement.session === session else {
+                assertionFailure("Prepared retired search activation changed before commit"); return false
+            }
+            reactivated = true
+            shouldRestart = registry.table[session: ObjectIdentifier(session)].externalDiskInspectionTask != nil
+            _ = advanceSessionLifecycle(for: session)
+        }
+        if session !== shownSession { moveCurrentAutosaveToBackground(for: shownSession) }
+        registry.setWarmSession(session, at: canonicalURL)
+        if case .loaded = prepared.source {
+            session.reset(text: prepared.file.text, url: canonicalURL, fileKind: prepared.file.fileKind, isDirty: false)
+            clearExternalChangeConflict(at: canonicalURL)
+            registry.setDetached(false, for: canonicalURL)
+            adoptAnchoredFileBinding(
+                prepared.binding, for: session, preparedImageAssetAuthority: prepared.preparedImageAssetAuthority
+            )
+            recordKnownSessionDiskText(prepared.file.text, for: session, canonicalURL: canonicalURL)
+        }
+        if session !== shownSession { setCurrentDocument(session, synchronizingWorkspaceTree: false) }
+        handleSessionAccess(url: canonicalURL, isDirty: session.isDirty)
+        if reactivated { restoreRecoveryPrompt(for: session) }
+        if shouldRestart || registry.table[url: canonicalURL].deferredExternalResolution != nil {
+            handleExternalChange(for: session, advancingDiskEvent: false)
+        }
+        if reactivated { finishRetiredEditorDocumentSessionIfPossible(for: session) }
+        if var tree = workspaceTree {
+            tree.selectNode(id: activation.nodeID); workspaceTree = tree
+        }
+        return true
+    }
+
+    private func isAcceptedWorkspaceSearchActivation(
+        context: WorkspaceSearchContext, fileResult: WorkspaceSearchFileResult, match: TextSearchMatch
+    ) -> Bool {
+        guard isActiveWorkspaceSearchContext(context),
+              let stored = windowState.workspaceSearchState.fileResults.first(where: { ExactSourceText.matches(
+                  $0.relativePath,
+                  fileResult.relativePath
+              ) })
+        else { return false }
+        return stored == fileResult && stored.matches.contains(match)
+    }
+
+    private func workspaceSearchActivationTarget(
+        fileResult: WorkspaceSearchFileResult, match: TextSearchMatch
+    ) -> WorkspaceSearchActivationTarget? {
+        guard match.range.fits(inUTF16Length: .max),
+              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
+              let tree = workspaceTree, let node = firstNode(in: tree.root, relativePath: fileResult.relativePath),
+              node.isEditableMarkdown,
+              !hasConflictingWorkspaceTreeIdentity(
+                  in: tree.root, nodeID: node.id, expectedRelativePath: fileResult.relativePath,
+                  expectedMutationExpectation: node.mutationExpectation
+              ),
+              let auth = fileResult.fileAuthority, auth.location.rootAuthority == rootAuthority,
+              ExactSourceText.matches(auth.location.relativePath, fileResult.relativePath)
+        else { return nil }
+        return WorkspaceSearchActivationTarget(
+            location: auth.location, expectedIdentity: auth.identity, nodeID: node.id
+        )
+    }
+
+    private func workspaceSearchActivationUsesLoadedSource(_ activation: PreparedAnchoredFileSessionActivation)
+        -> Bool
+    {
+        if case .loaded = activation.source { return true }
+        let session = activation.session
+        let id = ObjectIdentifier(session)
+        let urlRecord = registry.table[url: activation.canonicalURL]
+        let sessionRecord = registry.table[session: id]
+        return !session.isDirty && !hasPendingEditorSource(for: session)
+            && urlRecord.pendingExternalText == nil && urlRecord.pendingExternalFileVersion == nil
+            && !urlRecord.isDetached && sessionRecord.indeterminateWrite == nil
+            && !sessionRecord.hasIndeterminateMutation
+    }
+
+    private func hasConflictingWorkspaceTreeIdentity(
+        in node: WorkspaceFileNode, nodeID: WorkspaceFileNode.ID,
+        expectedRelativePath: String, expectedMutationExpectation: WorkspaceItemMutationExpectation?
+    ) -> Bool {
+        if !ExactSourceText.matches(node.relativePath, expectedRelativePath),
+           node
+               .id == nodeID ||
+               (expectedMutationExpectation != nil && node.mutationExpectation == expectedMutationExpectation)
+        { return true }
+        return node.children.contains {
+            hasConflictingWorkspaceTreeIdentity(
+                in: $0, nodeID: nodeID, expectedRelativePath: expectedRelativePath,
+                expectedMutationExpectation: expectedMutationExpectation
+            )
+        }
+    }
 }
 
 @MainActor
@@ -614,4 +386,10 @@ private struct PreparedWorkspaceSearchActivation {
     let nodeID: WorkspaceFileNode.ID
     let anchoredActivation: PreparedAnchoredFileSessionActivation
     let documentIdentity: EditorDocumentIdentity
+}
+
+private struct WorkspaceSearchActivationTarget {
+    let location: WorkspaceFileSystemLocation
+    let expectedIdentity: WorkspaceFileSystemIdentity
+    let nodeID: WorkspaceFileNode.ID
 }

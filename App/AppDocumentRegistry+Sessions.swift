@@ -67,9 +67,9 @@ extension AppDocumentRegistry {
             case .fileBackedWindowDocuments:
                 append(connectedWindows.map(\.shownSession).filter { $0.fileURL != nil })
             case .warmCache:
-                append(sessionCache.values)
+                append(table.urls.values.compactMap(\.warmSession))
             case .retired:
-                append(retiredEditorDocumentSessions.values.map(\.session))
+                append(table.urls.values.compactMap { $0.retiredSession?.session })
             case .editorBindings:
                 append(editorDocumentBindingSessions.values)
             case .editorInstallations:
@@ -91,42 +91,44 @@ extension AppDocumentRegistry {
     // MARK: Warm cache
 
     func warmSession(at url: URL) -> DocumentSession? {
-        sessionCache[url]
+        table[url: url].warmSession
     }
 
     func setWarmSession(_ session: DocumentSession?, at url: URL) {
-        sessionCache[url] = session
+        table[url: url].warmSession = session
     }
 
     /// Clears `url` only when `session` is the warm session there.
     func removeWarmSession(_ session: DocumentSession, at url: URL) {
-        if sessionCache[url] === session {
-            sessionCache[url] = nil
+        if table[url: url].warmSession === session {
+            table[url: url].warmSession = nil
         }
     }
 
     func removeAllWarmSessions() {
-        sessionCache.removeAll()
+        table.clearAllWarmSessions()
     }
 
     func isWarmSession(_ session: DocumentSession, at url: URL) -> Bool {
-        sessionCache[url] === session
+        table[url: url].warmSession === session
     }
 
     func isWarmSession(_ session: DocumentSession) -> Bool {
-        sessionCache.values.contains { $0 === session }
+        table.urls.values.contains { $0.warmSession === session }
     }
 
     var warmSessionURLs: [URL] {
-        Array(sessionCache.keys)
+        table.urls.compactMap { $0.value.warmSession != nil ? $0.key : nil }
     }
 
     func warmSessionURLs(for session: DocumentSession) -> [URL] {
-        sessionCache.compactMap { url, warmSession in warmSession === session ? url : nil }
+        table.urls.compactMap { url, record in record.warmSession === session ? url : nil }
     }
 
     /// Warm sessions with their URLs, for callers that order them.
     var warmSessionEntries: [(url: URL, session: DocumentSession)] {
-        sessionCache.map { (url: $0.key, session: $0.value) }
+        table.urls.compactMap { url, record in
+            record.warmSession.map { (url: url, session: $0) }
+        }
     }
 }

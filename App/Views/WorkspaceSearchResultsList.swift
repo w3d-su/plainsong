@@ -2,18 +2,36 @@ import MarkdownCore
 import SwiftUI
 import WorkspaceKit
 
-/// Lazy grouped results list for workspace search (WS3C PR B/C).
-///
-/// Presentation is pure (`WorkspaceSearchResultsPresentation`); this view only renders,
-/// routes keyboard selection through `WorkspaceSearchSelectionNavigation`, and forwards
-/// activation through `activateWorkspaceSearchResult` with the retained context, file result,
-/// and match — never URL reconstruction.
+struct WorkspaceSearchSectionPathLabel: View {
+    let relativePath: String
+
+    var body: some View {
+        let components = relativePath.split(separator: "/", omittingEmptySubsequences: true)
+        let fileName = components.last.map(String.init) ?? relativePath
+        let folder = components.dropLast().joined(separator: "/")
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(fileName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if !folder.isEmpty {
+                Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+            }
+        }
+        .textCase(nil)
+        .help(relativePath)
+    }
+}
+
 struct WorkspaceSearchResultsList: View {
-    @EnvironmentObject private var appState: AppState
     let presentation: WorkspaceSearchResultsPresentation
+    let queryGeneration: UInt64
     @Binding var selectedRowID: WorkspaceSearchResultRowID?
     @Binding var isResultsFocused: Bool
     @ObservedObject var keyRouter: WorkspaceSearchKeyRouterController
+    var onActivateRow: (WorkspaceSearchResultRowID) -> Bool
+    var onRetrySearch: () -> Void
     var onEscapeToQueryField: () -> Void
     var onFocusTraversal: () -> Void
     var onActivationResolved: (Bool) -> Void
@@ -22,34 +40,23 @@ struct WorkspaceSearchResultsList: View {
     var body: some View {
         List(selection: $selectedRowID) {
             statusRows
-            bannerRows
+            if !presentation.banners.isEmpty {
+                Section {
+                    ForEach(presentation.banners) { bannerView($0) }
+                }
+                .accessibilityIdentifier(WorkspaceSearchAccessibility.banners)
+            }
             resultSections
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .accessibilityIdentifier(WorkspaceSearchAccessibility.resultsList)
         .accessibilityLabel("Search results")
-        .focusable(presentationHasRows)
-        .onKeyPress(.upArrow) {
-            guard isResultsFocused else { return .ignored }
-            applySelection(.moveUp)
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            guard isResultsFocused else { return .ignored }
-            applySelection(.moveDown)
-            return .handled
-        }
-        .onKeyPress(.return) {
-            guard isResultsFocused else { return .ignored }
-            activateSelection()
-            return .handled
-        }
-        .onKeyPress(.escape) {
-            guard isResultsFocused else { return .ignored }
-            onEscapeToQueryField()
-            return .handled
-        }
+        .focusable(presentation.sections.contains { !$0.rows.isEmpty })
+        .onKeyPress(.upArrow) { handleFocusedKey(.moveUp) }
+        .onKeyPress(.downArrow) { handleFocusedKey(.moveDown) }
+        .onKeyPress(.return) { handleFocusedKey(.activate) }
+        .onKeyPress(.escape) { handleFocusedKey(.escape) }
         .background(
             WorkspaceSearchResultsKeyRouterReader(
                 controller: keyRouter,
@@ -59,19 +66,11 @@ struct WorkspaceSearchResultsList: View {
         )
     }
 
-    private var presentationHasRows: Bool {
-        presentation.sections.contains { !$0.rows.isEmpty }
+    private func handleFocusedKey(_ command: WorkspaceSearchResultsKeyCommand) -> KeyPress.Result {
+        guard isResultsFocused else { return .ignored }
+        handleKeyRouterCommand(command)
+        return .handled
     }
-
-    private var orderedRowIDs: [WorkspaceSearchResultRowID] {
-        WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentation)
-    }
-
-    private var queryGeneration: UInt64 {
-        appState.workspaceSearchState.queryGeneration
-    }
-
-    // MARK: - Status / banners
 
     @ViewBuilder
     private var statusRows: some View {
@@ -83,8 +82,7 @@ struct WorkspaceSearchResultsList: View {
         case .waiting:
             statusSection("Waiting to search…")
         case let .searching(completed, total):
-            let text = total > 0 ? "Searching \(completed)/\(total)…" : "Searching…"
-            statusSection(text, showsProgress: true)
+            statusSection(total > 0 ? "Searching \(completed)/\(total)…" : "Searching…", showsProgress: true)
         case .noResults:
             statusSection("No Results")
         case let .validationFailure(message):
@@ -96,34 +94,22 @@ struct WorkspaceSearchResultsList: View {
                         .font(.callout)
                         .foregroundStyle(.red)
                         .accessibilityIdentifier(WorkspaceSearchAccessibility.status)
-                        .accessibilityLabel(
-                            WorkspaceSearchAccessibility.statusLabel(presentation.status) ?? message
-                        )
+                        .accessibilityLabel(WorkspaceSearchAccessibility.statusLabel(presentation.status) ?? message)
                     if presentation.showsRetry {
-                        Button("Retry") {
-                            retrySearch()
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier(WorkspaceSearchAccessibility.retry)
-                        .accessibilityLabel("Retry search")
+                        Button("Retry") { onRetrySearch() }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier(WorkspaceSearchAccessibility.retry)
+                            .accessibilityLabel("Retry search")
                     }
                 }
             }
         }
     }
 
-    private func statusSection(
-        _ message: String,
-        showsProgress: Bool = false,
-        isError: Bool = false
-    ) -> some View {
+    private func statusSection(_ message: String, showsProgress: Bool = false, isError: Bool = false) -> some View {
         Section {
             HStack(spacing: 8) {
-                if showsProgress {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
-                }
+                if showsProgress { ProgressView().controlSize(.small).accessibilityHidden(true) }
                 Text(message)
                     .font(.callout)
                     .foregroundStyle(isError ? .red : .secondary)
@@ -131,21 +117,7 @@ struct WorkspaceSearchResultsList: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(WorkspaceSearchAccessibility.status)
-            .accessibilityLabel(
-                WorkspaceSearchAccessibility.statusLabel(presentation.status) ?? message
-            )
-        }
-    }
-
-    @ViewBuilder
-    private var bannerRows: some View {
-        if !presentation.banners.isEmpty {
-            Section {
-                ForEach(presentation.banners) { banner in
-                    bannerView(banner)
-                }
-            }
-            .accessibilityIdentifier(WorkspaceSearchAccessibility.banners)
+            .accessibilityLabel(WorkspaceSearchAccessibility.statusLabel(presentation.status) ?? message)
         }
     }
 
@@ -154,19 +126,13 @@ struct WorkspaceSearchResultsList: View {
         switch banner {
         case let .skipped(count, detailLines, omitted):
             VStack(alignment: .leading, spacing: 4) {
-                Text(skippedTitle(count: count, omitted: omitted))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(skippedTitle(count: count, omitted: omitted)).font(.caption).foregroundStyle(.secondary)
                 ForEach(Array(detailLines.prefix(8).enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if detailLines.count > 8 {
-                    Text("…and \(detailLines.count - 8) more detail\(detailLines.count - 8 == 1 ? "" : "s")")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    let more = detailLines.count - 8
+                    Text("…and \(more) more detail\(more == 1 ? "" : "s")").font(.caption2).foregroundStyle(.tertiary)
                 }
             }
             .padding(.vertical, 2)
@@ -194,14 +160,10 @@ struct WorkspaceSearchResultsList: View {
     private var resultSections: some View {
         ForEach(presentation.sections) { section in
             Section {
-                ForEach(section.rows) { row in
-                    resultRow(row, section: section)
-                }
+                ForEach(section.rows) { resultRow($0, section: section) }
             } header: {
                 HStack(spacing: 6) {
-                    Image(systemName: "doc.text")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                    Image(systemName: "doc.text").foregroundStyle(.secondary).accessibilityHidden(true)
                     WorkspaceSearchSectionPathLabel(relativePath: section.relativePath)
                     Spacer(minLength: 4)
                     Text("\(section.matchCount)")
@@ -227,14 +189,12 @@ struct WorkspaceSearchResultsList: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier(WorkspaceSearchAccessibility.section(section.id))
-                .accessibilityLabel(
-                    WorkspaceSearchAccessibility.sectionLabel(
-                        relativePath: section.relativePath,
-                        matchCount: section.matchCount,
-                        isTruncated: section.isTruncated,
-                        canActivate: section.canActivate
-                    )
-                )
+                .accessibilityLabel(WorkspaceSearchAccessibility.sectionLabel(
+                    relativePath: section.relativePath,
+                    matchCount: section.matchCount,
+                    isTruncated: section.isTruncated,
+                    canActivate: section.canActivate
+                ))
             }
         }
     }
@@ -244,31 +204,21 @@ struct WorkspaceSearchResultsList: View {
         section: WorkspaceSearchResultFileSectionModel
     ) -> some View {
         let isSelected = selectedRowID == row.id
-        let label = WorkspaceSearchAccessibility.rowLabel(
-            relativePath: section.relativePath,
-            lineNumber: row.lineNumber,
-            snippet: row.snippet
-        )
-
         return Button {
-            activate(row)
+            guard row.canActivate else { return }
+            selectedRowID = row.id
+            onActivationResolved(onActivateRow(row.id))
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(row.lineNumber)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 28, alignment: .trailing)
-                // Lazy: attributed snippet is built only for visible rows.
-                Text(
-                    WorkspaceSearchSnippetHighlight.attributedSnippet(
-                        row.snippet,
-                        matchRange: row.previewMatchRange
-                    )
-                )
-                .font(.callout)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(WorkspaceSearchSnippetHighlight.attributedSnippet(row.snippet, matchRange: row.previewMatchRange))
+                    .font(.callout)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
             .opacity(row.canActivate ? 1 : 0.55)
@@ -276,111 +226,53 @@ struct WorkspaceSearchResultsList: View {
         .buttonStyle(.plain)
         .disabled(!row.canActivate)
         .tag(row.id)
-        .help(
-            row.canActivate
-                ? "Open \(section.relativePath) at line \(row.lineNumber)"
-                : "This result can’t be opened"
-        )
+        .help(row
+            .canActivate ? "Open \(section.relativePath) at line \(row.lineNumber)" : "This result can’t be opened")
         .accessibilityIdentifier(WorkspaceSearchAccessibility.row(row.id))
-        .accessibilityLabel(label)
+        .accessibilityLabel(WorkspaceSearchAccessibility.rowLabel(
+            relativePath: section.relativePath, lineNumber: row.lineNumber, snippet: row.snippet
+        ))
         .accessibilityValue(WorkspaceSearchAccessibility.rowValue(canActivate: row.canActivate))
         .accessibilityAddTraits(rowTraits(isSelected: isSelected, canActivate: row.canActivate))
     }
 
-    private func rowTraits(
-        isSelected: Bool,
-        canActivate: Bool
-    ) -> AccessibilityTraits {
+    private func rowTraits(isSelected: Bool, canActivate: Bool) -> AccessibilityTraits {
         switch (canActivate, isSelected) {
-        case (true, true):
-            [.isButton, .isSelected]
-        case (true, false):
-            .isButton
-        case (false, true):
-            .isSelected
-        case (false, false):
-            []
+        case (true, true): [.isButton, .isSelected]
+        case (true, false): .isButton
+        case (false, true): .isSelected
+        case (false, false): []
         }
     }
-
-    // MARK: - Keyboard actions
 
     private func applySelection(_ action: WorkspaceSearchSelectionAction) {
         selectedRowID = WorkspaceSearchSelectionNavigation.reduce(
             selection: selectedRowID,
             action: action,
-            orderedIDs: orderedRowIDs,
+            orderedIDs: WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentation),
             queryGeneration: queryGeneration
         )
         #if DEBUG
             onKeyboardSelectionHandled(action)
             WorkspaceSearchKeyboardSmokeProbe.publish(
-                selection: selectedRowID,
-                resultsFocused: keyRouter.isFirstResponder
+                selection: selectedRowID, resultsFocused: keyRouter.isFirstResponder
             )
         #endif
     }
 
     private func handleKeyRouterCommand(_ command: WorkspaceSearchResultsKeyCommand) {
         switch command {
-        case .moveUp:
-            applySelection(.moveUp)
-        case .moveDown:
-            applySelection(.moveDown)
+        case .moveUp: applySelection(.moveUp)
+        case .moveDown: applySelection(.moveDown)
         case .activate:
-            activateSelection()
-        case .escape:
-            onEscapeToQueryField()
+            guard let selectedRowID else { return }
+            onActivationResolved(onActivateRow(selectedRowID))
+        case .escape: onEscapeToQueryField()
         }
-    }
-
-    private func activateSelection() {
-        guard let selectedRowID else { return }
-        // Only activate a result still held by the current search state.
-        guard let payload = WorkspaceSearchResultsPresenter.activationLookup(
-            rowID: selectedRowID,
-            searchState: appState.workspaceSearchState
-        ) else {
-            return
-        }
-        let didActivate = appState.activateWorkspaceSearchResult(
-            context: payload.context,
-            fileResult: payload.fileResult,
-            match: payload.match
-        )
-        onActivationResolved(didActivate)
     }
 
     private func skippedTitle(count: Int, omitted: Int) -> String {
-        var text = "Skipped \(count) file\(count == 1 ? "" : "s")"
-        if omitted > 0 {
-            text += " (\(omitted) detail\(omitted == 1 ? "" : "s") omitted)"
-        }
-        return text
-    }
-
-    private func activate(_ row: WorkspaceSearchResultRowModel) {
-        guard row.canActivate else { return }
-        guard let payload = WorkspaceSearchResultsPresenter.activationLookup(
-            rowID: row.id,
-            searchState: appState.workspaceSearchState
-        ) else {
-            return
-        }
-        selectedRowID = row.id
-        let didActivate = appState.activateWorkspaceSearchResult(
-            context: payload.context,
-            fileResult: payload.fileResult,
-            match: payload.match
-        )
-        onActivationResolved(didActivate)
-    }
-
-    private func retrySearch() {
-        if appState.workspaceSearchState.activeQuery != nil {
-            appState.restartActiveWorkspaceSearchWithFreshOverlays()
-        } else {
-            appState.publishWorkspaceSearchQueryFromUI()
-        }
+        let base = "Skipped \(count) file\(count == 1 ? "" : "s")"
+        return omitted > 0 ? "\(base) (\(omitted) detail\(omitted == 1 ? "" : "s") omitted)" : base
     }
 }

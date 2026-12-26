@@ -2354,15 +2354,15 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
             .appendingPathComponent("Plainsong", isDirectory: true)
         let recoveryURL = plainsongURL
             .appendingPathComponent("WorkspaceMutationOperationRecovery", isDirectory: true)
-        var events: [WorkspaceMutationRecoveryDurableFileStore.Event] = []
+        let events = DurableEventRecorder()
 
-        try WorkspaceMutationRecoveryDurableFileStore.ensureDirectoryHierarchy(
+        try DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>.ensureDirectoryHierarchy(
             recoveryURL,
             existingHierarchyDurabilityBoundaryURL: applicationSupportURL,
-            eventHandler: { events.append($0) }
+            eventHandler: { events.record($0) }
         )
 
-        XCTAssertEqual(events, [
+        XCTAssertEqual(events.snapshot(), [
             .directoryCreated(applicationSupportURL),
             .directorySynchronized(applicationSupportURL),
             .directorySynchronized(containerURL),
@@ -2377,13 +2377,13 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
             .directorySynchronized(applicationSupportURL),
         ])
 
-        events.removeAll()
-        try WorkspaceMutationRecoveryDurableFileStore.ensureDirectoryHierarchy(
+        events.clear()
+        try DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>.ensureDirectoryHierarchy(
             recoveryURL,
             existingHierarchyDurabilityBoundaryURL: applicationSupportURL,
-            eventHandler: { events.append($0) }
+            eventHandler: { events.record($0) }
         )
-        XCTAssertEqual(events, [
+        XCTAssertEqual(events.snapshot(), [
             .directorySynchronized(recoveryURL),
             .directorySynchronized(plainsongURL),
             .directorySynchronized(applicationSupportURL),
@@ -2405,15 +2405,14 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
             .appendingPathComponent("Plainsong", isDirectory: true)
         let recoveryURL = plainsongURL
             .appendingPathComponent("WorkspaceMutationOperationRecovery", isDirectory: true)
-        var synchronizationCount = 0
+        let syncCounter = DurableSyncCounter()
 
         XCTAssertThrowsError(
-            try WorkspaceMutationRecoveryDurableFileStore.ensureDirectoryHierarchy(
+            try DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>.ensureDirectoryHierarchy(
                 recoveryURL,
                 existingHierarchyDurabilityBoundaryURL: applicationSupportURL,
                 descriptorSynchronizer: { descriptor in
-                    synchronizationCount += 1
-                    if synchronizationCount == 4 {
+                    if syncCounter.next() == 4 {
                         errno = EIO
                         return -1
                     }
@@ -2424,14 +2423,14 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: plainsongURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: recoveryURL.path))
 
-        var retryEvents: [WorkspaceMutationRecoveryDurableFileStore.Event] = []
-        try WorkspaceMutationRecoveryDurableFileStore.ensureDirectoryHierarchy(
+        let retryEvents = DurableEventRecorder()
+        try DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>.ensureDirectoryHierarchy(
             recoveryURL,
             existingHierarchyDurabilityBoundaryURL: applicationSupportURL,
-            eventHandler: { retryEvents.append($0) }
+            eventHandler: { retryEvents.record($0) }
         )
 
-        XCTAssertEqual(retryEvents, [
+        XCTAssertEqual(retryEvents.snapshot(), [
             .directoryCreated(recoveryURL),
             .directorySynchronized(recoveryURL),
             .directorySynchronized(plainsongURL),
@@ -2444,19 +2443,17 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
     func testRemoveMissingRecordSynchronizesDirectoryBeforeSuccess() throws {
         let fixture = try OperationStoreFixture()
         defer { fixture.cleanUp() }
-        let missingURL = fixture.directoryURL.appendingPathComponent(
-            WorkspaceMutationOperationRecoveryStore.recordFilename(for: UUID()),
-            isDirectory: false
+        let plistStore = DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>(
+            directoryURL: fixture.directoryURL
         )
-        var events: [WorkspaceMutationRecoveryDurableFileStore.Event] = []
+        let events = DurableEventRecorder()
 
-        try WorkspaceMutationRecoveryDurableFileStore.remove(
-            missingURL,
-            directoryURL: fixture.directoryURL,
-            eventHandler: { events.append($0) }
+        try plistStore.remove(
+            id: UUID(),
+            eventHandler: { events.record($0) }
         )
 
-        XCTAssertEqual(events, [
+        XCTAssertEqual(events.snapshot(), [
             .directorySynchronized(fixture.directoryURL),
         ])
     }
@@ -2466,10 +2463,12 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
         defer { fixture.cleanUp() }
         let record = fixture.record(payload: fixture.creationPayload())
         try fixture.store.upsert(record)
+        let plistStore = DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>(
+            directoryURL: fixture.directoryURL
+        )
 
         XCTAssertThrowsError(
-            try WorkspaceMutationRecoveryDurableFileStore.quarantineRecoveryDirectory(
-                fixture.directoryURL,
+            try plistStore.quarantineDirectory(
                 descriptorSynchronizer: { _ in
                     errno = EIO
                     return -1
@@ -2479,17 +2478,14 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: fixture.directoryURL.path
         ))
-        var retryEvents: [WorkspaceMutationRecoveryDurableFileStore.Event] = []
+        let retryEvents = DurableEventRecorder()
 
-        let result =
-            try WorkspaceMutationRecoveryDurableFileStore
-                .quarantineRecoveryDirectory(
-                    fixture.directoryURL,
-                    eventHandler: { retryEvents.append($0) }
-                )
+        let result = try plistStore.quarantineDirectory(
+            eventHandler: { retryEvents.record($0) }
+        )
 
         XCTAssertNil(result)
-        XCTAssertEqual(retryEvents, [
+        XCTAssertEqual(retryEvents.snapshot(), [
             .directorySynchronized(fixture.containerURL),
         ])
         XCTAssertEqual(
@@ -2498,6 +2494,35 @@ final class WorkspaceMutationOperationRecoveryStoreTests: XCTestCase {
             ).filter { $0.contains("-unreadable-") }.count,
             1
         )
+    }
+}
+
+private final class DurableEventRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>.Event] = []
+    func record(_ event: DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>.Event) {
+        lock.lock(); defer { lock.unlock() }
+        events.append(event)
+    }
+
+    func clear() {
+        lock.lock(); defer { lock.unlock() }
+        events.removeAll()
+    }
+
+    func snapshot() -> [DurablePlistStore<WorkspaceMutationOperationRecoveryRecord>.Event] {
+        lock.lock(); defer { lock.unlock() }
+        return events
+    }
+}
+
+private final class DurableSyncCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        count += 1
+        return count
     }
 }
 
@@ -2654,4 +2679,48 @@ private final class FailingNthUpsertWorkspaceMutationOperationRecoveryStore:
 
 private enum WorkspaceMutationBookmarkAuthorityTestError: Error {
     case unavailable
+}
+
+@MainActor
+private extension AppState {
+    func workspaceTrashRecoveryContextCapturingReportedAuthorityIfPossible(
+        _ context: WorkspaceTrashRecoveryContext
+    ) -> WorkspaceTrashRecoveryContext {
+        captureReportedTrashAuthorityIfPossible(context)
+    }
+
+    func restoredRelocationItemAuthority(
+        from record: WorkspaceMutationOperationRecoveryRecord
+    ) -> RestoredMutationBookmarkAuthority {
+        guard case let .relocation(r) = record.payload else { return .unavailable }
+        return restoredWorkspaceMutationBookmarkAuthority(
+            bookmarkData: r.relocatedItemBookmarkData,
+            recordedDisplayURL: r.relocatedItemDisplayURL,
+            expecting: r.expectation.runtimeValue
+        )
+    }
+
+    func restoredRelocationSourceParentAuthority(
+        from record: WorkspaceMutationOperationRecoveryRecord
+    ) -> RestoredMutationBookmarkAuthority {
+        guard case let .relocation(r) = record.payload else { return .unavailable }
+        return restoredWorkspaceMutationParentEntryAuthority(
+            bookmarkData: r.sourceParentBookmarkData,
+            recordedDisplayURL: r.sourceParentDisplayURL,
+            leafName: r.sourceLeafName,
+            expectingParent: r.sourceLocatorParentExpectation.runtimeValue
+        )
+    }
+
+    func restoredRelocationDestinationParentAuthority(
+        from record: WorkspaceMutationOperationRecoveryRecord
+    ) -> RestoredMutationBookmarkAuthority {
+        guard case let .relocation(r) = record.payload else { return .unavailable }
+        return restoredWorkspaceMutationParentEntryAuthority(
+            bookmarkData: r.destinationParentBookmarkData,
+            recordedDisplayURL: r.destinationParentDisplayURL,
+            leafName: r.destinationLeafName,
+            expectingParent: r.destinationLocatorParentExpectation.runtimeValue
+        )
+    }
 }

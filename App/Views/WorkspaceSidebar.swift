@@ -11,7 +11,7 @@ struct WorkspaceSidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             NavigatorSelector(
-                selection: appState.workspaceSearchUI.mode,
+                selection: appState.windowState.workspaceSearchUI.mode,
                 isSearchEnabled: appState.canUseWorkspaceSearch,
                 select: { appState.selectWorkspaceSidebarMode($0) }
             )
@@ -22,7 +22,7 @@ struct WorkspaceSidebar: View {
             .padding(.bottom, 6)
 
             Group {
-                switch appState.workspaceSearchUI.mode {
+                switch appState.windowState.workspaceSearchUI.mode {
                 case .files:
                     WorkspaceFilesSidebar()
                 case .search:
@@ -85,5 +85,29 @@ private struct NavigatorSelector: View {
         .help(isEnabled || mode == .files ? title : "Open a folder workspace to use Search")
         .accessibilityLabel(title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+enum WorkspaceSidebarCreationKind {
+    case file, folder
+
+    var title: String {
+        self == .file ? "New File" : "New Folder"
+    }
+
+    var prompt: String {
+        self == .file ? "Enter a name for the new file." : "Enter a name for the new folder."
+    }
+
+    var defaultName: String {
+        self == .file ? "Untitled.md" : "New Folder"
+    }
+}
+
+enum WorkspaceSidebarDragProvider {
+    static func make(nodeID: String, imageURL: URL?) -> NSItemProvider {
+        let provider = NSItemProvider(object: nodeID as NSString)
+        if let imageURL { provider.registerObject(imageURL as NSURL, visibility: .all) }
+        return provider
     }
 }

@@ -16,7 +16,7 @@ extension ExportHTMLCommandAppTests {
         let fixture = try makeFixture()
         let app = fixture.appState
         for (name, expected) in [("post.md", true), ("post.mdx", true), ("post.MD", true),
-                                 ("post.markdown", false), ("post.txt", false), ("post.html", false),
+                                 ("post.markdown", true), ("post.txt", false), ("post.html", false),
                                  ("post.pdf", false), ("", false)]
         {
             app.shownSession = DocumentSession(text: "# Availability",

@@ -4,6 +4,26 @@ import EditorKit
 import MarkdownCore
 import SwiftUI
 
+enum EditorLayoutMode: String, CaseIterable, Equatable {
+    case sourcePreview, sourceOnly, wysiwyg
+
+    var showsPreview: Bool {
+        self == .sourcePreview
+    }
+
+    var usesWYSIWYGPresentation: Bool {
+        self == .wysiwyg
+    }
+
+    func next(isWYSIWYGAvailable: Bool) -> EditorLayoutMode {
+        switch self {
+        case .sourcePreview: .sourceOnly
+        case .sourceOnly: isWYSIWYGAvailable ? .wysiwyg : .sourcePreview
+        case .wysiwyg: .sourcePreview
+        }
+    }
+}
+
 extension AppState {
     var isPreviewVisible: Bool {
         layoutMode.showsPreview
@@ -101,10 +121,47 @@ extension AppState {
     }
 
     func observeCurrentDocument() {
-        documentChangeCancellable?.cancel()
-        documentChangeCancellable = shownSession.objectWillChange.sink { [weak self] _ in
+        windowState.documentChangeCancellable?.cancel()
+        // Forward only structural/chrome session properties (`fileURL`, `fileKind`, `isDirty`).
+        // `availableStatistics` updates 300ms after every typing pause and is observed directly by
+        // `WorkspaceStatusBar` so stats refreshes never invalidate the entire window hierarchy.
+        windowState.documentChangeCancellable = Publishers.Merge3(
+            shownSession.$fileURL.dropFirst().map { _ in () },
+            shownSession.$fileKind.dropFirst().map { _ in () },
+            shownSession.$isDirty.dropFirst().map { _ in () }
+        ).sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+    }
+
+    /// In-memory workspace-relative path of the current document, avoiding `realpath` syscalls
+    /// during SwiftUI `body` evaluation in `DocumentJumpBar`.
+    var currentDocumentRelativePathInWorkspace: String? {
+        guard let rootURL = workspaceRootURL else { return nil }
+        if let location = retainedManagedSessionLocation(for: shownSession) {
+            if let authority = workspaceRootContext.workspaceSearchRootAuthority, location.rootAuthority == authority {
+                return location.relativePath
+            }
+            if exactFileURLSpellingMatches(location.rootAuthority.originalRootURL, rootURL) {
+                return location.relativePath
+            }
+        }
+        guard let fileURL = shownSession.fileURL else { return nil }
+        let filePath = fileURL.standardizedFileURL.path(percentEncoded: false)
+        var candidateRoots = [rootURL.standardizedFileURL.path(percentEncoded: false)]
+        if let canonicalRoot = (workspaceRootContext.workspaceSearchRootAuthority ?? workspaceRootContext
+            .registrationAuthority)?
+                    .canonicalRootURL.standardizedFileURL.path(percentEncoded: false)
+        {
+            candidateRoots.append(canonicalRoot)
+        }
+        for rootPath in candidateRoots {
+            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            if filePath.hasPrefix(prefix) {
+                return String(filePath.dropFirst(prefix.count))
+            }
+        }
+        return nil
     }
 
     func handlePreferencesChanged() {
@@ -152,6 +209,6 @@ extension AppState {
     }
 
     private func persistLayoutMode(_ mode: EditorLayoutMode) {
-        userDefaults.set(mode.rawValue, forKey: Self.layoutModeDefaultsKey)
+        registry.userDefaults.set(mode.rawValue, forKey: Self.layoutModeDefaultsKey)
     }
 }

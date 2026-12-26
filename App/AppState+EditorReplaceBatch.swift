@@ -41,8 +41,9 @@ extension AppState {
         advanceEditorReplaceAuthorityGeneration()
     }
 
-    /// Two phases: a bounded worker prepares B1, then one synchronous turn commits it.
-    /// Missing/recomputing sessions never retain an intent for a future Find result.
+    // Two phases: a bounded worker prepares B1, then one synchronous turn commits it.
+    // Missing/recomputing sessions never retain an intent for a future Find result.
+    // swiftlint:disable:next function_body_length
     func performEditorReplaceAll(
         replacement: String,
         invocation: EditorReplaceInvocation = .menu
@@ -80,14 +81,29 @@ extension AppState {
         let selection = plan.editorStamp.selection
         let hook = state.onChunkForTesting
         let began = ContinuousClock.now
-        let worker = Task.detached(priority: .userInitiated) { [weak self] in
-            // Serial drain: a newer explicit action cancels the old one, then waits for
-            // its bounded checkpoint before allocating another source/slice.
-            if let previousTask {
-                host.traceReplaceBarActionOffMain("workerWaitingOnPrevious actionID=\(capture.actionID)")
-                _ = await previousTask.value
-                host.traceReplaceBarActionOffMain("workerPreviousDrained actionID=\(capture.actionID)")
+        // Drain any cancelled predecessor before spawning a new detached worker so rapid
+        // repeated triggers never chain N workers retaining N copies of `source`.
+        if let previousTask {
+            host.traceReplaceBarAction("workerWaitingOnPrevious actionID=\(capture.actionID)")
+            _ = await withTaskCancellationHandler {
+                await previousTask.value
+            } onCancel: {
+                token.cancel()
             }
+            host.traceReplaceBarAction("workerPreviousDrained actionID=\(capture.actionID)")
+            if token.isCancelled || Task.isCancelled || !isCurrentEditorReplaceBatch(capture) {
+                observation?.stop()
+                let earlyResult = finishEditorReplaceBatchPreparation(
+                    .failure(.cancelled),
+                    capture: capture,
+                    token: token
+                )
+                host.traceReplaceBarAction("replaceAllFinished result=\(earlyResult.replaceBatchTraceSummary)")
+                state.finish(action: capture.actionID, result: earlyResult)
+                return earlyResult
+            }
+        }
+        let worker = Task.detached(priority: .userInitiated) { [weak self] in
             host.traceReplaceBarActionOffMain("workerEnteringPrepare actionID=\(capture.actionID)")
             let ranOffMain = pthread_main_np() == 0
             let result = EditorReplaceBatchPreparation.prepare(
@@ -126,8 +142,8 @@ extension AppState {
         if state.preparationActionID == capture.actionID {
             state.preparationMilliseconds = elapsedMilliseconds(since: began)
         }
-        if case .success = prepared, !token.isCancelled, isCurrentEditorReplaceBatch(capture) {
-            await presentEditorReplaceApplying(state)
+        if case let .success(preparedBatch) = prepared, !token.isCancelled, isCurrentEditorReplaceBatch(capture) {
+            await presentEditorReplaceApplying(state, totalMatches: preparedBatch.plan.totalCount)
         }
         // The selection observer covers the frame above; the final recheck takes over from here.
         observation?.stop()
@@ -171,10 +187,19 @@ extension AppState {
         return .ready(plan)
     }
 
-    /// Shows `Applying…` (Cancel withdrawn) and yields one frame so it can render. This is
-    /// before the final recheck, where the no-suspension rule starts: anything that changes
-    /// during the frame — an edit, selection, fence, close, or composition — still fails it.
-    private func presentEditorReplaceApplying(_ state: EditorReplaceBatchRuntime) async {
+    /// Shows `Applying…` (Cancel withdrawn) and yields one frame so it can render when the
+    /// batch is large enough to be perceptible (or when test seams observe the Applying frame).
+    /// This is before the final recheck, where the no-suspension rule starts: anything that
+    /// changes during the frame — an edit, selection, fence, close, or composition — still fails it.
+    private func presentEditorReplaceApplying(
+        _ state: EditorReplaceBatchRuntime,
+        totalMatches: Int
+    ) async {
+        let shouldYieldApplyingFrame = totalMatches >= 50
+            || state.didBeginApplyingForTesting != nil
+            || state.applyingFrameDidElapseForTesting != nil
+            || state.willCommitForTesting != nil
+        guard shouldYieldApplyingFrame else { return }
         state.beginApplying()
         objectWillChange.send()
         editorFindHost.traceReplaceBarAction("applyingPublished")
@@ -229,7 +254,8 @@ extension AppState {
             && EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() == .success(capture.plan.editorStamp)
     }
 
-    /// No await from this recheck through authorization, writer preflight and native insert.
+    // No await from this recheck through authorization, writer preflight and native insert.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func commitEditorReplaceBatch(
         _ batch: EditorReplacePreparedBatch,
         capture: EditorReplaceBatchCapture

@@ -4,19 +4,13 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
-/// File-scoped and app-global state (`docs/window-state-gates.md` §3.2). The §3.4 invariants
-/// and the session LRU must see every file's writer, fences, quarantine, external-change
-/// state, and recovery, so per-file state is keyed here rather than stored in a window.
-/// The registry also owns the injected services, preferences, notices, recents, restoration
-/// flags, and the app-global Replace authority generation.
+/// File-scoped and app-global state (`docs/window-state-gates.md` §3.2, §3.4 I1–I6).
 ///
-/// Windows PR B1: `AppState` owns the only instance and forwards every property under its
-/// original name (`AppState+RegistryForwarding.swift`, `AppState+SessionRegistryForwarding.swift`).
+/// Consolidates the 24 former parallel per-session / per-URL dictionaries into
+/// `ManagedSessionTable` (`sessions` + `urls`) while preserving exact Replace-authority and
+/// menu-enablement notifications on every mutation.
 @MainActor
 final class AppDocumentRegistry: ObservableObject {
-    /// Set by `AppState.init`. Receives the hooked property's own `#fileID`/`#line`, so the
-    /// Replace authority trace still names the input that changed. Until then a call goes
-    /// to `UnwiredContainerHook`.
     var onEditorReplaceAuthorityInputChange: @MainActor (StaticString, UInt) -> Void = { fileID, line in
         UnwiredContainerHook.report(
             "AppDocumentRegistry.onEditorReplaceAuthorityInputChange",
@@ -25,16 +19,11 @@ final class AppDocumentRegistry: ObservableObject {
         )
     }
 
-    /// One monotonic generation for every window's Find host (§3.2 `editorFindHost` row).
     let replaceAuthority = EditorReplaceAuthorityState()
-
-    var isSaving = false // Synchronous save guard; unpublished, since no view can observe `true`.
-    /// Save enablement only. Fences and quarantine stay off `objectWillChange` so they
-    /// do not wake every window; menus re-read `canSave` from this after the change.
+    var isSaving = false
     let menuEnablementDidChange = PassthroughSubject<Void, Never>()
     @Published var recentItemURLs: [URL] = []
-    @Published var workspaceMutationReconciliationPrompt:
-        WorkspaceMutationReconciliationPrompt?
+    @Published var workspaceMutationReconciliationPrompt: WorkspaceMutationReconciliationPrompt?
     @Published var fileWriteArtifactNotices: [FileWriteArtifactNotice] = []
     @Published var workspaceTrashCleanupNotices: [WorkspaceTrashCleanupNotice] = []
 
@@ -48,188 +37,65 @@ final class AppDocumentRegistry: ObservableObject {
     let workspaceSearchLimits: WorkspaceSearchLimits
     let workspaceSearchDebounceNanoseconds: UInt64
     let fileOperations: WorkspaceFileOperations
-    let workspaceMutationOperationRecoveryStore:
-        any WorkspaceOperationRecoveryPersisting
+    let workspaceMutationOperationRecoveryStore: any WorkspaceOperationRecoveryPersisting
     let workspaceMutationTextRecoveryStore: any WorkspaceMutationTextRecoveryPersisting
     let reportedTrashBookmarkAccess: any ReportedTrashBookmarkAccessing
     let userDefaults: UserDefaults
     let editorImageThumbnailAdapter: WorkspaceEditorImageThumbnailAdapter
-    var autosaveTask: Task<Void, Never>?
-    /// Deterministic test seam for typed anchored-save outcomes.
-    var anchoredFileSaveOverride: (@MainActor (
-        String,
-        WorkspaceFileSystemLocation,
-        WorkspaceNoFollowFileWriteExpectation
-    ) throws -> WorkspaceFileWriteOutcome)?
-    var editorDocumentBindingIDs: [ObjectIdentifier: EditorDocumentBindingID] = [:]
-    var editorDocumentBindingSessions: [EditorDocumentBindingID: DocumentSession] = [:]
-    var editorBindingInstallations: [
-        EditorDocumentBindingInstallation: DocumentSession
-    ] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
-    }
-
-    var retainedWorkspaceAuthorityOwners: [ObjectIdentifier: [RetiredWorkspaceAuthorityOwner]] = [:]
-
-    var editorWriterInstallations: [ObjectIdentifier: EditorDocumentBindingInstallation] = [:]
-    var pendingEditorSourceInstallations: [
-        EditorDocumentBindingInstallation: DocumentSession
-    ] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
-    }
-
-    var deferredExternalChangeResolutions: [URL: DeferredExternalChangeResolution] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
-    }
-
-    var externalResolutionIntentCaptures: [URL: ExternalResolutionIntentCapture] = [:]
-    var externalReloadTasks: [ObjectIdentifier: ExternalReloadTask] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
-    }
-
-    var externalDiskInspectionTasks: [ObjectIdentifier: ExternalDiskInspectionTask] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
-    }
-
-    var pendingExternalReloadApplications: [
-        ObjectIdentifier: PendingExternalReloadApplication
-    ] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
-    }
-
-    var nextExternalReloadGeneration: UInt64 = 0
-    var externalDiskEventGenerations: [ObjectIdentifier: UInt64] = [:]
-    var retiredEditorDocumentSessions: [URL: RetiredEditorDocumentSession] = [:]
-    var editorDocumentSourceFullComparisonCounts: [
-        EditorDocumentSourceFullComparisonKind: Int
-    ] = [:]
-    var editorDocumentSourceSynchronizers: [
-        EditorDocumentBindingInstallation: EditorDocumentSourceSynchronizer
-    ] = [:]
-    var sessionAutosaveTasks: [ObjectIdentifier: SessionBackgroundTask] = [:]
     let shouldRestoreLastOpenedFile: Bool
+    let preferences: PlainsongPreferences
+
+    var autosaveTask: Task<Void, Never>?
+    var anchoredFileSaveOverride: (@MainActor (
+        String, WorkspaceFileSystemLocation, WorkspaceNoFollowFileWriteExpectation
+    ) throws -> WorkspaceFileWriteOutcome)?
     var didAttemptRestore = false
-    /// Warm sessions by state URL. Read and written only through the registry's session API
-    /// (`AppDocumentRegistry+Sessions.swift`), so every inventory sees it (§3.4 I2).
-    var sessionCache: [URL: DocumentSession] = [:]
-    /// Every connected window, weakly. Inventories include each window's document.
-    var registeredWindows: [RegisteredWindowState] = []
-    /// One physical root and lifetime scope, shared by its connected windows.
-    var workspaceRoots: [WorkspaceFileSystemRootAuthority: WorkspaceRootReference] = [:]
-    /// Quit must see placements even after the originating window changes roots or closes.
-    var activeImageInsertions: [UUID: (window: RegisteredWindowState, rootURL: URL)] = [:]
+    var isWYSIWYGMechanismHealthy = true
     var workspaceScopeStarter: (URL) -> SecurityScopedResourceAccess = SecurityScopedAccess.startAccessing
+
+    /// Unified per-session & per-URL state (replaces 24 parallel dictionaries).
+    var table = ManagedSessionTable()
+
+    /// Editor installation & multi-window registry maps.
+    var editorDocumentBindingSessions: [EditorDocumentBindingID: DocumentSession] = [:]
+    var editorBindingInstallations: [EditorDocumentBindingInstallation: DocumentSession] = [:] {
+        didSet { noteEditorReplaceAuthorityInputDidChange() }
+    }
+
+    var pendingEditorSourceInstallations: [EditorDocumentBindingInstallation: DocumentSession] = [:] {
+        didSet { noteEditorReplaceAuthorityInputDidChange() }
+    }
+
+    var editorDocumentSourceFullComparisonCounts: [EditorDocumentSourceFullComparisonKind: Int] = [:]
+    var editorDocumentSourceSynchronizers: [EditorDocumentBindingInstallation: EditorDocumentSourceSynchronizer] = [:]
     var editorInstallationWindows: [EditorDocumentBindingInstallation: RegisteredWindowState] = [:]
     var supersededEditorWriterInstallations: Set<EditorDocumentBindingInstallation> = []
-    var sessionLifecycleGenerations: [ObjectIdentifier: UInt64] = [:]
+    var nextExternalReloadGeneration: UInt64 = 0
+
+    var registeredWindows: [RegisteredWindowState] = []
+    var workspaceRoots: [WorkspaceFileSystemRootAuthority: WorkspaceRootReference] = [:]
+    var activeImageInsertions: [UUID: (window: RegisteredWindowState, rootURL: URL)] = [:]
     var sessionPolicy = WorkspaceSessionLRUPolicy(limit: 8)
-    var lastKnownDiskHashes: [URL: String] = [:]
-    var lastKnownDiskModificationDates: [URL: Date] = [:]
-    var pendingExternalTexts: [URL: String] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
-    }
-
-    /// Coherent descriptor-bound observations that back pending external-change text. The
-    /// legacy text map remains the session-scoped save/autosave fence, while this companion
-    /// prevents Reload or Keep Mine from pairing one observed text version with a later,
-    /// unrelated identity/SHA proof.
-    var pendingExternalFileVersions: [URL: ObservedRetainedFileVersion] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
-    }
-
-    var detachedSessionURLs: Set<URL> = [] {
-        didSet {
-            noteEditorReplaceAuthorityInputDidChange()
-            // A record lives only while its URL is detached: every path that reattaches a
-            // file (Reload, Keep Mine, Save Copy, relocation, reactivation) drops it here, so
-            // a later detach can never reuse a revision recorded for an earlier one.
-            let reattached = oldValue.subtracting(detachedSessionURLs)
-            if !reattached.isEmpty, !cleanDetachedSessionRecords.isEmpty {
-                cleanDetachedSessionRecords = cleanDetachedSessionRecords.filter {
-                    !reattached.contains($0.value.stateURL)
-                }
-            }
-        }
-    }
-
-    /// The state URL and revision at which a clean session was detached (M2). While the
-    /// session still has that revision at that URL it holds no edits a reload could lose,
-    /// so when its file reads back it reloads like any clean document instead of raising
-    /// Reload/Keep Mine. Detaching still marks it dirty: if the file stays gone, the editor
-    /// copy is the only copy left.
-    var cleanDetachedSessionRecords: [ObjectIdentifier: CleanDetachedSessionRecord] = [:]
-
-    /// Exact authority, identity, and content installed for each anchored workspace session.
-    /// Saves use this proof instead of recapturing the session's mutable URL.
-    var anchoredSessionFileBindings: [ObjectIdentifier: AnchoredWorkspaceSessionFileBinding] = [:]
-    /// Descriptor-derived physical identity retained when an unanchored session becomes managed.
-    /// `.unavailable` is a durable fail-closed proof state, never permission to re-inspect a URL.
-    var unanchoredManagedSessionOwnershipProofs:
-        [ObjectIdentifier: UnanchoredManagedSessionOwnershipProof] = [:]
-    /// Descriptor-bound image placement authority cached for the exact retained document
-    /// binding. SwiftUI reads only this cache; opening and validating the namespace never
-    /// happens while evaluating `DocumentEditor.body`.
-    var editorImageAssetDocumentAuthorities:
-        [ObjectIdentifier: RetainedEditorImageAssetDocumentAuthority] = [:]
-    /// A typed indeterminate commit must be reconciled before this session can write again.
-    var indeterminateSessionWrites: [ObjectIdentifier: WorkspaceIndeterminateFileWrite] = [:] {
-        didSet {
-            noteEditorReplaceAuthorityInputDidChange()
-            noteMenuEnablementDidChange()
-        }
-    }
-
-    /// Retains the exact authority location and prepared-byte digest for safe reconciliation.
-    var indeterminateSessionWriteContexts: [ObjectIdentifier: IndeterminateSessionWriteContext] = [:]
-    /// Sessions whose retained namespace is being mutated. Save/autosave must not enter while
-    /// their authority is between the old and new lexical locations.
-    var workspaceMutationWriteFences: Set<ObjectIdentifier> = [] {
-        didSet {
-            noteEditorReplaceAuthorityInputDidChange()
-            noteMenuEnablementDidChange()
-        }
-    }
-
-    /// Sessions whose File › Save As panel is open. Autosave from any window — its timer or
-    /// the focus-loss flush the panel itself triggers — must not write the unsaved text to
-    /// the original before the user picks (or cancels) a destination.
-    var saveAsPanelSessions: Set<ObjectIdentifier> = []
-
-    /// A namespace mutation fences image placement across the workspace, including mutations
-    /// whose selected item is not itself an open document (for example an asset directory).
     var workspaceMutationNamespaceDepth = 0
-    /// An indeterminate rename/move/Trash result cannot authorize either spelling. Keep the
-    /// affected sessions quarantined until operation-level recovery proves one exact outcome
-    /// or the user explicitly promotes the editor source to detached recovery.
-    var indeterminateWorkspaceMutationSessions: Set<ObjectIdentifier> = [] {
-        didSet {
-            noteEditorReplaceAuthorityInputDidChange()
-            noteMenuEnablementDidChange()
-        }
-    }
 
     var workspaceMutationRecoveries: [UUID: WorkspaceMutationRecoveryContext] = [:]
-    var workspaceMutationOperationRecoveryRecords:
-        [UUID: WorkspaceMutationOperationRecoveryRecord] = [:]
+    // swiftlint:disable:next identifier_name
+    var workspaceMutationOperationRecoveryRecords: [UUID: WorkspaceMutationOperationRecoveryRecord] = [:]
+    // swiftlint:disable:next identifier_name
     var workspaceMutationOperationRecoveryIDsWithUnpromotedText: Set<UUID> = []
-    var workspaceMutationRecoveryIDBySession: [ObjectIdentifier: UUID] = [:]
-    var workspaceMutationTextRecoveryContexts:
-        [ObjectIdentifier: WorkspaceMutationTextRecoveryContext] = [:]
     var workspaceMutationTextRecoverySessions: [UUID: DocumentSession] = [:]
-    var workspaceMutationTextRecoveryTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
-    var pendingWorkspaceMutationTextRecoveryRecords:
-        [WorkspaceMutationTextRecoveryRecord] = []
-    var pendingWorkspaceMutationOperationRecoveryRecords:
-        [WorkspaceMutationOperationRecoveryRecord] = []
+    // swiftlint:disable:next identifier_name
+    var pendingWorkspaceMutationTextRecoveryRecords: [WorkspaceMutationTextRecoveryRecord] = []
+    // swiftlint:disable:next identifier_name
+    var pendingWorkspaceMutationOperationRecoveryRecords: [WorkspaceMutationOperationRecoveryRecord] = []
     var workspaceMutationRecoveryLoadErrors: [Error] = []
+    // swiftlint:disable:next identifier_name
     var workspaceMutationOperationRecoveryLoadError: Error?
     var workspaceMutationTextRecoveryLoadError: Error?
+    // swiftlint:disable:next identifier_name
     @Published var workspaceMutationOperationRecoveryLoadFailed = false
     @Published var workspaceMutationTextRecoveryLoadFailed = false
-    let preferences: PlainsongPreferences
-    var isWYSIWYGMechanismHealthy = true
 
-    /// Loads recents and each recovery store exactly once, in `AppState.init`'s order.
     init(
         fileStore: MarkdownFileStore,
         coherentFileReader: any WorkspaceCoherentFileReading,
@@ -268,16 +134,14 @@ final class AppDocumentRegistry: ObservableObject {
         self.preferences = preferences
         recentItemURLs = (try? recentItemStore.restore()) ?? []
         do {
-            pendingWorkspaceMutationOperationRecoveryRecords =
-                try workspaceMutationOperationRecoveryStore.load()
+            pendingWorkspaceMutationOperationRecoveryRecords = try workspaceMutationOperationRecoveryStore.load()
         } catch {
             workspaceMutationOperationRecoveryLoadFailed = true
             workspaceMutationOperationRecoveryLoadError = error
             workspaceMutationRecoveryLoadErrors.append(error)
         }
         do {
-            pendingWorkspaceMutationTextRecoveryRecords =
-                try workspaceMutationTextRecoveryStore.load()
+            pendingWorkspaceMutationTextRecoveryRecords = try workspaceMutationTextRecoveryStore.load()
         } catch {
             workspaceMutationTextRecoveryLoadFailed = true
             workspaceMutationTextRecoveryLoadError = error
@@ -286,31 +150,10 @@ final class AppDocumentRegistry: ObservableObject {
     }
 
     deinit {
-        for reload in externalReloadTasks.values {
-            reload.task.cancel()
-        }
-        for inspection in externalDiskInspectionTasks.values {
-            inspection.task.cancel()
-        }
-        for task in sessionAutosaveTasks.values {
-            task.task.cancel()
-        }
-        for task in workspaceMutationTextRecoveryTasks.values {
-            task.cancel()
-        }
-        var stoppedOwners: Set<ObjectIdentifier> = []
-        for retirement in retiredEditorDocumentSessions.values {
-            for owner in retirement.securityScopedAuthorityOwners
-                where stoppedOwners.insert(ObjectIdentifier(owner)).inserted
-            {
-                owner.stop()
-            }
-        }
+        autosaveTask?.cancel()
+        table.cancelAllTasksAndStopRetiredOwners()
     }
 
-    /// Every registry Replace-authority input that `canSave` also reads (pending external
-    /// text and versions, detached URLs, reload tasks, pending editor sources) lands here, so
-    /// Save enablement re-reads them too. `MenuBarState` drops an unchanged snapshot.
     func noteEditorReplaceAuthorityInputDidChange(fileID: StaticString = #fileID, line: UInt = #line) {
         onEditorReplaceAuthorityInputChange(fileID, line)
         menuEnablementDidChange.send()
@@ -318,5 +161,149 @@ final class AppDocumentRegistry: ObservableObject {
 
     func noteMenuEnablementDidChange() {
         menuEnablementDidChange.send()
+    }
+}
+
+// MARK: - O(1) ManagedSessionTable Mutators with Invariant Notifications
+
+@MainActor
+extension AppDocumentRegistry {
+    func setPendingExternalText(_ value: String?, for url: URL) {
+        table[url: url].pendingExternalText = value
+        noteEditorReplaceAuthorityInputDidChange()
+    }
+
+    func setPendingExternalFileVersion(_ value: ObservedRetainedFileVersion?, for url: URL) {
+        table[url: url].pendingExternalFileVersion = value
+        noteEditorReplaceAuthorityInputDidChange()
+    }
+
+    func setDeferredExternalResolution(_ value: DeferredExternalChangeResolution?, for url: URL) {
+        table[url: url].deferredExternalResolution = value
+        noteEditorReplaceAuthorityInputDidChange()
+    }
+
+    func setDetached(_ isDetached: Bool, for url: URL) {
+        let wasDetached = table[url: url].isDetached
+        table[url: url].isDetached = isDetached
+        noteEditorReplaceAuthorityInputDidChange()
+        if wasDetached, !isDetached {
+            table.clearCleanDetachedRecords(forStateURL: url)
+        }
+    }
+
+    func setExternalReloadTask(_ value: ExternalReloadTask?, for id: ObjectIdentifier) {
+        table[session: id].externalReloadTask = value
+        noteEditorReplaceAuthorityInputDidChange()
+    }
+
+    func setExternalDiskInspectionTask(_ value: ExternalDiskInspectionTask?, for id: ObjectIdentifier) {
+        table[session: id].externalDiskInspectionTask = value
+        noteEditorReplaceAuthorityInputDidChange()
+    }
+
+    func setPendingExternalReloadApplication(_ value: PendingExternalReloadApplication?, for id: ObjectIdentifier) {
+        table[session: id].pendingExternalReloadApplication = value
+        noteEditorReplaceAuthorityInputDidChange()
+    }
+
+    func setIndeterminateWrite(_ value: WorkspaceIndeterminateFileWrite?, for id: ObjectIdentifier) {
+        table[session: id].indeterminateWrite = value
+        noteEditorReplaceAuthorityInputDidChange()
+        noteMenuEnablementDidChange()
+    }
+
+    func setMutationWriteFence(_ value: Bool, for id: ObjectIdentifier) {
+        table[session: id].hasMutationWriteFence = value
+        noteEditorReplaceAuthorityInputDidChange()
+        noteMenuEnablementDidChange()
+    }
+
+    func setIndeterminateMutation(_ value: Bool, for id: ObjectIdentifier) {
+        table[session: id].hasIndeterminateMutation = value
+        noteEditorReplaceAuthorityInputDidChange()
+        noteMenuEnablementDidChange()
+    }
+
+    func cancelExternalReloadTask(for id: ObjectIdentifier) {
+        let task = table[session: id].externalReloadTask
+        table[session: id].externalReloadTask = nil
+        noteEditorReplaceAuthorityInputDidChange()
+        task?.task.cancel()
+    }
+
+    func cancelExternalDiskInspectionTask(for id: ObjectIdentifier) {
+        let task = table[session: id].externalDiskInspectionTask
+        table[session: id].externalDiskInspectionTask = nil
+        noteEditorReplaceAuthorityInputDidChange()
+        task?.task.cancel()
+    }
+
+    func clearAllMutationWriteFences() {
+        for id in Array(table.sessions.keys) where table[session: id].hasMutationWriteFence {
+            table[session: id].hasMutationWriteFence = false
+        }
+        noteEditorReplaceAuthorityInputDidChange()
+        noteMenuEnablementDidChange()
+    }
+
+    func pruneRetainedState(keepingURLs retainedURLs: Set<URL>, keepingSessions retainedIDs: Set<ObjectIdentifier>) {
+        for url in Array(table.urls.keys) where !retainedURLs.contains(url) {
+            let wasDetached = table[url: url].isDetached
+            var record = table[url: url]
+            record.pendingExternalText = nil
+            record.pendingExternalFileVersion = nil
+            record.deferredExternalResolution = nil
+            record.externalResolutionIntentCapture = nil
+            record.lastKnownDiskHash = nil
+            record.lastKnownDiskModificationDate = nil
+            record.isDetached = false
+            table[url: url] = record
+            if wasDetached { table.clearCleanDetachedRecords(forStateURL: url) }
+        }
+        for id in Array(table.sessions.keys) where !retainedIDs.contains(id) {
+            var record = table[session: id]
+            record.anchoredFileBinding = nil
+            record.unanchoredOwnershipProof = nil
+            record.imageAssetAuthority = nil
+            record.indeterminateWrite = nil
+            record.indeterminateWriteContext = nil
+            record.hasIndeterminateMutation = false
+            table[session: id] = record
+        }
+        noteEditorReplaceAuthorityInputDidChange()
+        noteMenuEnablementDidChange()
+    }
+
+    func clearExactURLState(matching target: URL, matcher: (URL, URL) -> Bool) {
+        for url in Array(table.urls.keys) where matcher(url, target) {
+            let wasDetached = table[url: url].isDetached
+            var record = table[url: url]
+            record.warmSession = nil
+            record.retiredSession = nil
+            record.lastKnownDiskHash = nil
+            record.lastKnownDiskModificationDate = nil
+            record.pendingExternalText = nil
+            record.pendingExternalFileVersion = nil
+            record.deferredExternalResolution = nil
+            record.externalResolutionIntentCapture = nil
+            record.isDetached = false
+            table[url: url] = record
+            if wasDetached { table.clearCleanDetachedRecords(forStateURL: url) }
+        }
+        noteEditorReplaceAuthorityInputDidChange()
+    }
+
+    func exactURLRecord(matching target: URL, matcher: (URL, URL) -> Bool) -> ManagedURLRecord? {
+        if let exact = table.urls.first(where: { matcher($0.key, target) }) {
+            return exact.value
+        }
+        return nil
+    }
+
+    func cancelTextRecoveryTask(for id: ObjectIdentifier) {
+        let task = table[session: id].textRecoveryTask
+        table[session: id].textRecoveryTask = nil
+        task?.cancel()
     }
 }

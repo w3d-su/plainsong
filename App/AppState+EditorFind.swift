@@ -45,37 +45,15 @@ extension AppState {
         }
     }
 
-    /// Whether the key window's first responder is the editor, its field editor, or the find field.
-    ///
-    /// The bar's toggles and buttons cannot be resolved in AppKit — SwiftUI flattens them and
-    /// the editor into one hosting view — so focus on those arrives from SwiftUI as a
-    /// per-window entry in `chromeFocusByWindow`, and only the **key** window's own entry
-    /// counts. Anything else — bar hidden, or no entry for the key window — falls through to
-    /// the AppKit responder check.
-    ///
-    /// Residual: if SwiftUI ever failed to clear its own focus when focus left the bar, a find
-    /// command could fire while focus sits elsewhere in that same window. That is bounded to
-    /// one window and one document, and is strictly less harmful than the alternative — the
-    /// commands and the bar's own buttons going dead under Full Keyboard Access.
     func isEditorFindCommandContextActive() -> Bool {
         guard hasOpenDocument else { return false }
-        if let override = editorFindHost.commandContextOverride {
-            return override
-        }
-        if editorFindHost.ui.isBarVisible, hasKeyWindowFindChromeFocus() {
-            return true
-        }
+        if let override = editorFindHost.commandContextOverride { return override }
+        if editorFindHost.ui.isBarVisible, hasKeyWindowFindChromeFocus() { return true }
         return EditorFindResponderSupport.keyWindowHasEditorOrFindField(override: editorFindHost.keyWindowOverride)
     }
 
-    /// ⌘F — show or re-focus; never closes.
-    ///
-    /// No-op when focus is not the editor or find field (sidebar / preview), even if the
-    /// bar is already visible — bar visibility alone does not grant command eligibility.
     func showOrRefocusEditorFind() {
-        guard hasOpenDocument else { return }
-        guard isEditorFindCommandContextActive() else { return }
-
+        guard hasOpenDocument, isEditorFindCommandContextActive() else { return }
         ensureEditorFindSessionObserverInstalled()
         refreshEditorFindCaretFromResponderIfPossible()
         let wasVisible = editorFindHost.ui.isBarVisible
@@ -89,16 +67,10 @@ extension AppState {
         }
     }
 
-    /// Escape / Done — close bar and return focus to editor.
-    ///
-    /// Suspends rather than re-runs: a query still inside the debounce window must not land
-    /// afterwards and move the editor selection, but a **resolved** session keeps its ordinal
-    /// so a later ⌘G continues from the match the user was on instead of restarting at the
-    /// caret anchor.
     func closeEditorFindBar() {
         guard editorFindHost.ui.isBarVisible else { return }
         var ui = editorFindHost.ui
-        ui.closeBar() // also supersedes pending focus
+        ui.closeBar()
         setEditorFindUI(ui)
         clearEditorFindChromeFocus()
         cancelPublishedFindNavigationOnSharedChannel()
@@ -106,10 +78,6 @@ extension AppState {
         requestEditorFocus()
     }
 
-    /// Escape delivered to the **editor** (`MarkdownSTTextView.cancelOperation`).
-    ///
-    /// Returns `false` when there is no bar to close, so the editor keeps its own Escape
-    /// behaviour. EditorKit has already ruled out marked text and an open completion list.
     @discardableResult
     func closeEditorFindBarFromEditorEscape() -> Bool {
         guard editorFindHost.ui.isBarVisible else { return false }
@@ -117,19 +85,8 @@ extension AppState {
         return true
     }
 
-    /// Escape delivered to find-bar chrome (SwiftUI `onExitCommand`).
-    ///
-    /// This is a responder-chain action, **not** a key equivalent: a key equivalent is
-    /// resolved before the field editor sees the event, which is exactly how the Done button's
-    /// old `.cancelAction` closed the bar mid-IME-composition. The composition guard is still
-    /// re-checked here, because a field editor that declines `cancelOperation:` lets the event
-    /// bubble up to this handler.
     func closeEditorFindBarFromExitCommand() {
-        guard editorFindHost.ui.isBarVisible,
-              !keyWindowFindFieldIsComposing()
-        else {
-            return
-        }
+        guard editorFindHost.ui.isBarVisible, !keyWindowFindFieldIsComposing() else { return }
         closeEditorFindBar()
     }
 
@@ -277,17 +234,17 @@ extension AppState {
     }
 
     func setEditorFindMatchCase(_ matchCase: Bool) {
-        guard editorFindHost.ui.matchCase != matchCase else { return }
-        var ui = editorFindHost.ui
-        ui.matchCase = matchCase
-        setEditorFindUI(ui)
-        handleEditorFindOptionsChange()
+        updateEditorFindOption(\.matchCase, to: matchCase)
     }
 
     func setEditorFindWholeWord(_ wholeWord: Bool) {
-        guard editorFindHost.ui.wholeWord != wholeWord else { return }
+        updateEditorFindOption(\.wholeWord, to: wholeWord)
+    }
+
+    private func updateEditorFindOption(_ keyPath: WritableKeyPath<EditorFindUIState, Bool>, to value: Bool) {
+        guard editorFindHost.ui[keyPath: keyPath] != value else { return }
         var ui = editorFindHost.ui
-        ui.wholeWord = wholeWord
+        ui[keyPath: keyPath] = value
         setEditorFindUI(ui)
         handleEditorFindOptionsChange()
     }
@@ -307,7 +264,7 @@ extension AppState {
         if editorFindHost.controller.documentBinding.identity != binding.identity {
             editorFindHost.controller.rebindDocument(binding)
         } else if editorFindHost.controller.documentBinding.revision != binding.revision
-            || editorFindHost.controller.documentBinding.text != binding.text
+            || !ExactSourceText.matches(editorFindHost.controller.documentBinding.text, binding.text)
         {
             editorFindHost.controller.documentTextDidChange(
                 text: binding.text,
