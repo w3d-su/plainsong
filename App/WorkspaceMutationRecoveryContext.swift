@@ -3,16 +3,11 @@ import MarkdownCore
 import WorkspaceKit
 
 enum WorkspaceMutationRecoveryOperation: Equatable {
-    case creation
-    case relocation
-    case textRecovery
-    case trash
+    case creation, relocation, textRecovery, trash
 }
 
 enum WorkspaceMutationRecoverySecondaryAction: Equatable {
-    case keepEditorCopy
-    case showEditorCopy
-    case stopTracking
+    case keepEditorCopy, showEditorCopy, stopTracking
 }
 
 struct WorkspaceMutationReconciliationPrompt: Equatable {
@@ -21,6 +16,10 @@ struct WorkspaceMutationReconciliationPrompt: Equatable {
     let sourceURL: URL
     let secondaryAction: WorkspaceMutationRecoverySecondaryAction
 }
+
+enum WorkspaceCreationPublicationState: Equatable { case unknown, planned, prepared, committed }
+enum WorkspaceRelocationSessionCommitState: Equatable { case unknown, pending, committed }
+enum WorkspaceTrashSessionCommitState: Equatable { case unknown, pending, committed }
 
 struct WorkspaceCreationRecoveryContext {
     let id: UUID
@@ -45,20 +44,12 @@ struct WorkspaceCreationRecoveryContext {
     var actualPublishedExpectation: WorkspaceItemMutationExpectation?
 
     var destinationParentAuthorityIsUnresolved: Bool {
-        destinationParentBookmarkData != nil &&
-            destinationParentAuthorityLocation == nil
+        destinationParentBookmarkData != nil && destinationParentAuthorityLocation == nil
     }
 
     var createdItemAuthorityIsUnresolved: Bool {
         createdItemBookmarkData != nil && createdItemAuthorityLocation == nil
     }
-}
-
-enum WorkspaceCreationPublicationState: Equatable {
-    case unknown
-    case planned
-    case prepared
-    case committed
 }
 
 struct WorkspaceRelocationRecoveryContext {
@@ -88,12 +79,6 @@ struct WorkspaceRelocationRecoveryContext {
     var remainingSessionIDs: Set<ObjectIdentifier>
 }
 
-enum WorkspaceRelocationSessionCommitState: Equatable {
-    case unknown
-    case pending
-    case committed
-}
-
 struct WorkspaceTrashRecoveryContext {
     let id: UUID
     let source: WorkspaceFileSystemLocation
@@ -116,7 +101,7 @@ struct WorkspaceTrashRecoveryContext {
     var cleanupState: WorkspaceTrashStagingCleanupState
     var actualStagedExpectation: WorkspaceItemMutationExpectation?
     var actualStagedEntryRecoveryLocation: WorkspaceFileSystemLocation?
-    let records: [AppState.WorkspaceTrashSessionRecord]
+    var records: [AppState.WorkspaceTrashSessionRecord]
     var remainingSessionIDs: Set<ObjectIdentifier>
 
     init(
@@ -151,8 +136,7 @@ struct WorkspaceTrashRecoveryContext {
         self.sourceParentBookmarkData = sourceParentBookmarkData
         self.sourceParentDisplayURL = sourceParentDisplayURL
         self.sourceLeafName = sourceLeafName
-        self.sourceParentAuthorityExpectation =
-            sourceParentAuthorityExpectation ?? sourceParentExpectation
+        self.sourceParentAuthorityExpectation = sourceParentAuthorityExpectation ?? sourceParentExpectation
         self.sourceParentAuthorityLocation = sourceParentAuthorityLocation
         self.expectedItemBookmarkData = expectedItemBookmarkData
         self.expectedItemDisplayURL = expectedItemDisplayURL
@@ -175,9 +159,6 @@ struct WorkspaceTrashRecoveryContext {
         return location
     }
 
-    /// A persisted locator that failed restart validation must never fall back to its display
-    /// URL. Recovery callers use this distinction to remain fail-closed instead of treating an
-    /// unavailable bookmark as if no authority had ever been captured.
     var expectedItemAuthorityIsUnresolved: Bool {
         expectedItemBookmarkData != nil && expectedItemAuthorityLocation == nil
     }
@@ -189,12 +170,6 @@ struct WorkspaceTrashRecoveryContext {
     var reportedTrashAuthorityIsUnresolved: Bool {
         reportedTrashBookmarkData != nil && reportedTrashAuthorityLocation == nil
     }
-}
-
-enum WorkspaceTrashSessionCommitState: Equatable {
-    case unknown
-    case pending
-    case committed
 }
 
 struct UnavailableMutationRecovery {
@@ -210,102 +185,67 @@ enum WorkspaceMutationRecoveryContext {
 
     var id: UUID {
         switch self {
-        case let .creation(context):
-            context.id
-        case let .relocation(context):
-            context.id
-        case let .trash(context):
-            context.id
-        case let .unavailable(context):
-            context.record.id
+        case let .creation(c): c.id
+        case let .relocation(r): r.id
+        case let .trash(t): t.id
+        case let .unavailable(u): u.record.id
         }
     }
 
     var operation: WorkspaceMutationRecoveryOperation {
         switch self {
-        case .creation:
-            .creation
-        case .relocation:
-            .relocation
-        case .trash:
-            .trash
-        case let .unavailable(context):
-            context.record.operation
+        case .creation: .creation
+        case .relocation: .relocation
+        case .trash: .trash
+        case let .unavailable(u): u.record.operation
         }
     }
 
     var sourceURL: URL {
         switch self {
-        case let .creation(context):
-            context.destination.fileURL
-        case let .relocation(context):
-            context.source.fileURL
-        case let .trash(context):
-            context.source.fileURL
-        case let .unavailable(context):
-            context.record.sourceURL
+        case let .creation(c): c.destination.fileURL
+        case let .relocation(r): r.source.fileURL
+        case let .trash(t): t.source.fileURL
+        case let .unavailable(u): u.record.sourceURL
         }
     }
 
     var remainingSessionIDs: Set<ObjectIdentifier> {
         switch self {
-        case .creation:
-            []
-        case let .relocation(context):
-            context.remainingSessionIDs
-        case let .trash(context):
-            context.remainingSessionIDs
-        case .unavailable:
-            []
+        case .creation, .unavailable: []
+        case let .relocation(r): r.remainingSessionIDs
+        case let .trash(t): t.remainingSessionIDs
         }
     }
 
     var remainingSessions: [DocumentSession] {
         switch self {
-        case .creation:
+        case .creation, .unavailable:
             []
-        case let .relocation(context):
-            context.records.compactMap { record in
-                context.remainingSessionIDs.contains(ObjectIdentifier(record.session))
-                    ? record.session
-                    : nil
-            }
-        case let .trash(context):
-            context.records.compactMap { record in
-                context.remainingSessionIDs.contains(ObjectIdentifier(record.session))
-                    ? record.session
-                    : nil
-            }
-        case .unavailable:
-            []
+        case let .relocation(r):
+            r.records.compactMap { r.remainingSessionIDs.contains(ObjectIdentifier($0.session)) ? $0.session : nil }
+        case let .trash(t):
+            t.records.compactMap { t.remainingSessionIDs.contains(ObjectIdentifier($0.session)) ? $0.session : nil }
         }
     }
 
     var retainedCandidateLocations: [WorkspaceFileSystemLocation] {
         switch self {
-        case let .creation(context):
-            [context.destination] +
-                [
-                    context.destinationParentAuthorityLocation,
-                    context.recoveryState.location,
-                    context.publicationSource,
-                    context.createdItemAuthorityLocation,
-                ].compactMap { $0 }
-        case let .relocation(context):
-            [context.source, context.destination] +
-                [
-                    context.sourceParentAuthorityLocation,
-                    context.destinationParentAuthorityLocation,
-                    context.relocatedItemAuthorityLocation,
-                ].compactMap { $0 }
-        case let .trash(context):
-            [context.source] + [
-                context.sourceParentAuthorityLocation,
-                context.expectedItemAuthorityLocation,
-                context.recoveryLocation,
-                context.reportedTrashAuthorityLocation,
-                context.stagingCleanupLocation,
-                context.actualStagedEntryRecoveryLocation,
+        case let .creation(c):
+            [c.destination] + [
+                c.destinationParentAuthorityLocation, c.recoveryState.location,
+                c.publicationSource, c.createdItemAuthorityLocation,
+            ].compactMap { $0 }
+        case let .relocation(r):
+            [r.source, r.destination] + [
+                r.sourceParentAuthorityLocation, r.destinationParentAuthorityLocation,
+                r.relocatedItemAuthorityLocation,
+            ].compactMap { $0 }
+        case let .trash(t):
+            [t.source] + [
+                t.sourceParentAuthorityLocation, t.expectedItemAuthorityLocation,
+                t.recoveryLocation, t.reportedTrashAuthorityLocation,
+                t.stagingCleanupLocation, t.actualStagedEntryRecoveryLocation,
             ].compactMap { $0 }
         case .unavailable:
             []
