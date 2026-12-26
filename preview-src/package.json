@@ -13,6 +13,9 @@
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   },
+  "overrides": {
+    "katex": "0.19.2"
+  },
   "dependencies": {
     "highlight.js": "^11.11.1",
     "mdast-util-mdx": "^3.0.0",
