@@ -80,7 +80,7 @@ struct EditorWorkspace: View {
 
             Divider()
 
-            WorkspaceStatusBar(statistics: appState.shownSession.availableStatistics)
+            WorkspaceStatusBar(session: appState.shownSession)
                 .columnRow()
         }
         // Top-aligned: in a window shorter than the chrome, the status bar leaves first.
