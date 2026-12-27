@@ -108,6 +108,7 @@ extension AppState {
             editorStamp = stamp
         }
         let session = shownSession
+        editorFindHost.replaceAuthority.willCapturePlan(in: editorFindHost, for: session)
         return .success(EditorReplacePlan(
             stamp: currentEditorReplaceAuthorityStamp(for: session),
             editorStamp: editorStamp,

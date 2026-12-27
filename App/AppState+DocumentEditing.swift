@@ -23,49 +23,40 @@ extension AppState {
     func applyDocumentText(_ newText: String, to session: DocumentSession) {
         let previousVersion = session.version
         session.replaceText(newText, refreshStatistics: false)
-        // The editor takes text from elsewhere when the session publishes, and refuses a key until
-        // then. With unsaved edits, one that keeps the counts (a date's next day) publishes nothing else.
-        scheduleDocumentTextSideEffects(
-            for: session,
-            shouldRefreshWorkspaceSearch: session.version != previousVersion,
-            onStatisticsReady: { $0.objectWillChange.send() }
-        )
-        if session === shownSession {
-            notifyEditorFindDocumentDidChange()
-        }
+        scheduleDocumentTextSideEffects(for: session, previousVersion: previousVersion, fromEditor: false)
     }
 
     func applyAuthorizedEditorText(_ newText: String, to session: DocumentSession) {
         let previousVersion = session.version
         session.replaceTextFromAuthorizedEditor(newText, refreshStatistics: false)
-        scheduleDocumentTextSideEffects(
-            for: session,
-            shouldRefreshWorkspaceSearch: session.version != previousVersion
-        )
-        if session === shownSession {
-            notifyEditorFindDocumentDidChange(fromEditor: true)
-        }
+        scheduleDocumentTextSideEffects(for: session, previousVersion: previousVersion, fromEditor: true)
     }
 
     private func scheduleDocumentTextSideEffects(
         for session: DocumentSession,
-        shouldRefreshWorkspaceSearch: Bool,
-        onStatisticsReady: (@MainActor @Sendable (DocumentSession) -> Void)? = nil
+        previousVersion: Int,
+        fromEditor: Bool
     ) {
+        let textChanged = session.version != previousVersion
         if let url = sessionStateURL(for: session) {
             sessionPolicy.updateDirtyState(for: url, isDirty: session.isDirty)
         }
         scheduleWorkspaceMutationTextRecovery(for: session)
-        session.scheduleStatisticsRefreshAfterEdit(onReady: onStatisticsReady)
+        // Inspector and reconciled edits need a session update even when counts stay equal.
+        // A later editor edit can replace the count task before that update reaches other views.
+        session.scheduleStatisticsRefreshAfterEdit(publishTextChange: textChanged && !fromEditor)
         if session === shownSession {
             scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
             scheduleAutosave()
         } else {
             scheduleAutosave(for: session)
         }
-        if shouldRefreshWorkspaceSearch {
+        if textChanged {
             cancelPendingEditorNavigationIfNeeded(targeting: session)
             restartActiveWorkspaceSearchAfterRelevantEdit(in: session)
+        }
+        if session === shownSession {
+            notifyEditorFindDocumentDidChange(fromEditor: fromEditor)
         }
     }
 

@@ -52,6 +52,7 @@ public final class DocumentSession: ObservableObject {
     }
 
     private(set) var statisticsTask: Task<Void, Never>?
+    private var needsTextPublicationAfterCount = false
 
     public private(set) var savedText: String?
     private var textChangeContinuations: [UUID: AsyncStream<DocumentTextChange>.Continuation] = [:]
@@ -103,8 +104,14 @@ public final class DocumentSession: ObservableObject {
 
     /// Count the most recent edit after a typing pause. The work follows this session
     /// through window switches and URL changes. Only a source change invalidates it.
-    /// `onReady` runs after the counts are applied, and not when a newer change cancels them.
-    public func scheduleStatisticsRefreshAfterEdit(onReady: (@MainActor @Sendable (DocumentSession) -> Void)? = nil) {
+    /// `publishTextChange` asks the session to notify observers once even if the counts stay
+    /// equal. The request follows the latest edit through rescheduling. Each `onReady` callback
+    /// still belongs only to the count it was given and is dropped if that count is cancelled.
+    public func scheduleStatisticsRefreshAfterEdit(
+        publishTextChange: Bool = false,
+        onReady: (@MainActor @Sendable (DocumentSession) -> Void)? = nil
+    ) {
+        if publishTextChange { needsTextPublicationAfterCount = true }
         scheduleStatisticsCount(debounced: true, onReady: onReady)
     }
 
@@ -208,8 +215,12 @@ public final class DocumentSession: ObservableObject {
     /// large document is O(n) and must stay off the typing hot path).
     public func applyStatistics(_ newStatistics: TextStatistics) {
         cancelStatisticsTask()
+        let publishTextChange = needsTextPublicationAfterCount
+        needsTextPublicationAfterCount = false
         if availableStatistics != newStatistics {
             availableStatistics = newStatistics
+        } else if publishTextChange {
+            objectWillChange.send()
         }
     }
 
@@ -313,6 +324,8 @@ public final class DocumentSession: ObservableObject {
         }
 
         if textChanged {
+            // A full replacement announces its own source and supersedes any pending edit.
+            needsTextPublicationAfterCount = false
             let counts = precomputedStatistics ?? TextStatistics(text: newText)
             // A full reload must still invalidate observers when its text changes but
             // all published metadata (including counts) would otherwise stay equal.

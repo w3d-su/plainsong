@@ -65,7 +65,7 @@ extension MarkdownTextViewCoordinator {
     }
 
     private func handlePaste(in textView: MarkdownSTTextView, pasteboard: NSPasteboard) -> Bool {
-        guard MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText()) else {
+        guard textView.canPerformDirectEdit else {
             return false
         }
 
@@ -116,7 +116,7 @@ extension MarkdownTextViewCoordinator {
 
     private func handleImageFileDrop(in textView: MarkdownSTTextView, urls: [URL]) -> Bool {
         guard imageAssetInserter != nil,
-              MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText()),
+              textView.canPerformDirectEdit,
               !urls.isEmpty
         else {
             return false
@@ -203,7 +203,7 @@ extension MarkdownTextViewCoordinator {
               imageAssetInsertionGeneration == context.generation,
               imageAssetContextIDMatches(context.imageAssetContextID),
               !context.requiresPublicationProof || installedDocument.hasSourceContract,
-              MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText())
+              textView.canPerformDirectEdit
         else {
             return false
         }
