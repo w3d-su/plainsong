@@ -56,12 +56,6 @@ extension MarkdownSTTextView {
         super.cancelComplete(sender)
     }
 
-    override var isEditable: Bool {
-        didSet {
-            if oldValue, !isEditable { cancelComplete(nil) }
-        }
-    }
-
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned { cancelComplete(nil) }

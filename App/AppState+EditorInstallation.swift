@@ -113,6 +113,19 @@ extension AppState {
         }
     }
 
+    /// Undo and Redo take the writer only when they edit the text. Menu lookup must
+    /// neither take it from another window nor reactivate a released one.
+    func previewUndoWriter(for session: DocumentSession) -> EditorDocumentBindingInstallation? {
+        guard shownSession === session,
+              let writer = editorWriterInstallations[ObjectIdentifier(session)],
+              editorInstallationWindows[writer]?.window === windowState,
+              !supersededEditorWriterInstallations.contains(writer),
+              isAuthorizedEditorDocumentBinding(writer, session: session),
+              !isExternalSourceMutationFenced(for: session)
+        else { return nil }
+        return writer
+    }
+
     func activateEditorDocumentWriter(
         _ installation: EditorDocumentBindingInstallation,
         baseSnapshot: EditorDocumentSourceSnapshot,
