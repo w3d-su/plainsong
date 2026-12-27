@@ -61,7 +61,7 @@ async function start({ above, mark, below, prefix = "", apart }: Case, eol: stri
      * after it. `|` is where the paragraph starts. */
     async expects(middle: string) {
       const text = applied(source);
-      const expected = middle.replace("|", gap) + (apart ? blank : "");
+      const expected = middle.replaceAll("|", gap) + (apart ? blank : "");
       expect(text).toBe(head + expected + tail);
       const root = document.createElement("main");
       root.innerHTML = await renderMarkdown(text);
