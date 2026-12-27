@@ -23,12 +23,10 @@ only the tree's update used to refresh.** Two such cases came up:
   replaced, the session now publishes itself, so that the editor asks for a new inserter. After
   saving an unchanged document, only the window's update did that.
 
-A folder read still updates the window once, when it starts: it resets the workspace search,
-whose state `WindowState` publishes. That one stays here on purpose. While an item is moved to the
-Trash, the same update tells the editor to refuse images, and nothing else does.
-[PR #413](https://github.com/w3d-su/plainsong/pull/413) moves the search state out of the window
-and tells the editor itself. With both changes, a folder read that finds no new, renamed, removed
-or replaced file updates only the navigators.
+The start of a folder read also resets the workspace search. Since
+[PR #413](https://github.com/w3d-su/plainsong/pull/413) that state publishes on its own too, and
+the editor is told directly to refuse images while an item is moved to the Trash. A folder read
+that finds no new, renamed, removed or replaced file therefore updates only the navigators.
 
 The [measurement](../perf/2026-12-24-file-tree-updates.md) found the stall gone for a key typed
 just as the folder read ends, and a cost: after a pause of 1.3 to 2 s the third key takes 0.7 to
