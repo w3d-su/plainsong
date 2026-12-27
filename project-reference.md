@@ -400,11 +400,11 @@ revision.
   chosen file empties it after checking ownership and the destination captured when the
   save panel returned. Creation is exclusive. A replacement requires the same parent,
   file identity and exact content digest. A stale choice fails without retrying.
-  A document with unsaved text keeps its file even when no window shows it: New File
-  refuses the same physical file and every alias of its path (letter case where the volume
-  ignores it, Unicode normalization, a folder reached through a link), before it asks for
-  a window and again before the window's workspace closes. A saved document does not
-  block it.
+  A document with unsaved text or pending editor input keeps its file even when no
+  window shows it. New File refuses the same physical file and every alias of its path
+  (letter case where the volume ignores it, Unicode normalization, a folder reached
+  through a link), before it asks for a window and again before the window's workspace
+  closes. A saved document with no pending input allows replacement.
   File › New Window (⇧⌘N) opens an empty window. Only the launch window restores the
   last file, and until PR E only the app-owned window is restorable.
 - Closing a window (⌘W, File › Close, the close button) is decided in

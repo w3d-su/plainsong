@@ -1,3 +1,4 @@
+@testable import EditorKit
 import Foundation
 import MarkdownCore
 @testable import Plainsong
@@ -62,6 +63,60 @@ extension WindowOpenRoutingAppTests {
         XCTAssertEqual(rename(owned.file.path, moved.path), 0)
 
         try assertNewFileIsRefused(at: moved, owner: owned)
+    }
+
+    /// The editor still holds marked text for the previous document. Its model is clean
+    /// until the editor publishes that input.
+    func testNewFileProtectsPendingInputBeforeRequestingAWindow() throws {
+        let file = try write("A.md", "alpha")
+        let other = try write("Other.md", "other")
+        let (binding, installation) = try leavePendingInput(in: file, showing: other)
+        defer { binding.onLifecycle(.revoked(installation)) }
+
+        primary.createNewFile(at: file)
+
+        XCTAssertEqual(sceneRequests, 0)
+        XCTAssertEqual(primary.presentedError?.title, "Could Not Create File")
+        XCTAssertEqual(try text(of: file), "alpha")
+        XCTAssertEqual(primary.shownSession.text, "other")
+
+        // Cancelling the composition leaves a saved document, so the same choice now works.
+        binding.sourceContract.pendingSource(.abandoned(installation))
+        primary.dismissError()
+        primary.createNewFile(at: file)
+        XCTAssertNil(primary.presentedError)
+        XCTAssertEqual(sceneRequests, 1)
+        XCTAssertEqual(try text(of: file), "")
+    }
+
+    func testNewFileRechecksPendingInputWhenTheWindowAttaches() throws {
+        let file = try write("A.md", "alpha")
+        let other = try write("Other.md", "other")
+        try primary.open(url: other, rememberAsLastOpened: false, preserveWorkspace: false)
+        attachesScenesImmediately = false
+        primary.createNewFile(at: file)
+        XCTAssertEqual(sceneRequests, 1)
+
+        let (binding, installation) = try leavePendingInput(in: file, showing: other)
+        defer { binding.onLifecycle(.revoked(installation)) }
+        let opened = attachNextScene()
+
+        XCTAssertFalse(KeyWindowRouter.shared.hasAttachedWindow(opened))
+        XCTAssertEqual(primary.presentedError?.title, "Could Not Create File")
+        XCTAssertEqual(try text(of: file), "alpha")
+        XCTAssertEqual(primary.shownSession.text, "other")
+        let edit = EditorDocumentSourcePublication(
+            installation: installation,
+            base: binding.sourceContract.snapshot(),
+            source: "alpha 字"
+        )
+        guard case .accepted = binding.sourceContract.publish(edit) else {
+            return XCTFail("The original editor must still be able to commit its pending input")
+        }
+        binding.sourceContract.pendingSource(.synchronized(installation))
+        primary.flushAutosaveIfNeeded()
+        XCTAssertEqual(try text(of: file), "alpha 字")
+        XCTAssertEqual(try text(of: other), "other")
     }
 
     func testNewFileRefusesAnOwnerThatBecameUnsavedWhileTheWindowOpened() throws {
@@ -153,6 +208,26 @@ extension WindowOpenRoutingAppTests {
     }
 
     // MARK: - Helpers
+
+    private func leavePendingInput(
+        in file: URL,
+        showing other: URL
+    ) throws -> (AppEditorDocumentBinding, EditorDocumentBindingInstallation) {
+        try primary.open(url: file, rememberAsLastOpened: false, preserveWorkspace: true)
+        let session = primary.shownSession
+        let binding = primary.editorDocumentBinding(for: session)
+        let installation = EditorDocumentBindingInstallation(
+            bindingID: binding.id,
+            installationID: EditorDocumentBindingInstallationID()
+        )
+        binding.onLifecycle(.installed(installation))
+        binding.sourceContract.pendingSource(.began(installation))
+        try primary.open(url: other, rememberAsLastOpened: false, preserveWorkspace: true)
+        XCTAssertFalse(primary.registry.isShownByAnyWindow(session))
+        XCTAssertFalse(session.isDirty)
+        XCTAssertTrue(primary.hasPendingEditorSource(for: session))
+        return (binding, installation)
+    }
 
     private struct UnshownConflict {
         let file: URL

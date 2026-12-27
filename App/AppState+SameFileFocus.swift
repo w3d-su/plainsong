@@ -134,7 +134,8 @@ extension AppState {
         return registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery, .windowDocuments,
         ]).first { session in
-            guard session.isDirty else { return false }
+            // A deferred editor switch can leave the previous file with unpublished input.
+            guard session.isDirty || hasPendingEditorSource(for: session) else { return false }
             if let identity, retainedPhysicalIdentity(of: session) == identity {
                 return true
             }

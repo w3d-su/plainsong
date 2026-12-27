@@ -66,6 +66,11 @@ walk was not reused: it also refuses saved owners and fails for any open documen
 ownership proof, so one untitled or unreadable document would block every New File. Open,
 Open Recent and preview links were left alone, because opening writes nothing.
 
+Amended 2026-12-27 for the D2 review: a native editor can hold marked text or another pending
+source publication after a document leaves the window while the model still reports it as
+clean. New File treats that pending editor source as an ownership fence until the editor
+publishes or abandons it, so the destination cannot be emptied during that interval.
+
 A preview link outside the root keeps #289's readability check, now before the Open rule:
 a target no window shows and that cannot be read is refused without a window appearing for
 it, in a single-file window too. #292's read before a workspace is replaced does not run in
