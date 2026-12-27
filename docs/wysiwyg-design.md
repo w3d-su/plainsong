@@ -721,15 +721,17 @@ closing-edge snapping fires on the natural traversal. Both directions are covere
   rendering deferred.
 - Keep WYSIWYG off by default and Experimental until §F is green.
 
-## 18. WYSIWYG mode-integration result — 2026-06-27
+## 18. WYSIWYG mode-integration result — 2026-06-27 (historical)
 
-**Recommendation: PASS for the automated §D AppState/persistence/recovery gates; WYSIWYG remains
-off by default behind an Experimental setting.** The App now has an explicit `EditorLayoutMode`
+**Historical recommendation: PASS for the automated §D AppState/persistence/recovery gates.**
+This section records the 2026-06-27 Experimental release, before the #213 promotion candidate.
+The candidate now offers WYSIWYG by default as a layout choice, keeps first launch source-only,
+and retains the Settings switch as a kill switch. The App has an explicit `EditorLayoutMode`
 enum with `.sourcePreview`, `.sourceOnly`, and `.wysiwyg`. The legacy
 `Plainsong.preview.isVisible` boolean migrates once to the new persisted enum
 (`true → .sourcePreview`, `false → .sourceOnly`), preserving existing layouts.
 
-### Mode and flag behavior
+### Historical mode and flag behavior
 
 - `⌘⇧P`/toolbar/menu plumbing uses one AppState cycle: when Experimental WYSIWYG is enabled and the
   editor mechanism is healthy, the cycle is source+preview → source-only → WYSIWYG → source+preview.
@@ -761,14 +763,14 @@ fragments, tables, Mermaid/math widgets, or real MDX rendering. Those constructs
 - `AppStateTests.testWYSIWYGMechanismFailureFallsBackToSourceOnlyWithoutChangingText`
 - `AppStateTests.testSourceModesNeverUseWYSIWYGPresentationEvenWhenExperimentalFlagIsEnabled`
 
-## 19. Experimental WYSIWYG manual sign-off — 2026-06-27
+## 19. Experimental WYSIWYG manual sign-off — 2026-06-27 (historical)
 
-**Recommendation: PASS for off-by-default Experimental sign-off; stable/default promotion remains
-blocked.** The Debug app was launched after PR #49 and manually verified against the release checklist
-UI gates. WYSIWYG remains available only through the Settings toggle, and turning that toggle off while
-in WYSIWYG falls back to source-only without changing the backing Markdown text.
+**Historical recommendation: PASS for the off-by-default Experimental sign-off.** The Debug app was
+launched after PR #49 and manually verified against the release checklist UI gates. The #213 candidate
+has since changed the default and labels, while retaining the same Settings kill switch and source-only
+fallback. Stable/default promotion remains blocked until D.4 owner evidence is recorded.
 
-### Manual UI evidence
+### Historical manual UI evidence
 
 - **Settings label/default — PASS.** Settings > Editor showed `WYSIWYG mode (Experimental)` with value `0`
   before enabling; the `Plainsong.settings.experimentalWYSIWYGEnabled` key was absent/false.
@@ -815,10 +817,12 @@ This is **bold**, *italic*, ~~strike~~, and `code`.
 Stable/default promotion remains blocked by `docs/wysiwyg-release-checklist.md`: the promotion checkbox is
 still unchecked and requires a Decision Log entry before WYSIWYG can become stable or on by default.
 
-## 20. Gated inline-link and image-thumbnail extensions — 2026-07-12
+## 20. Gated inline-link and image-thumbnail extensions — 2026-07-12 (historical release state)
 
 The original inline-first core scope above remains the architectural baseline. Two constructs later
-completed dedicated native-safety sub-gates and joined only the off-by-default Experimental mode:
+completed dedicated native-safety sub-gates and joined the then off-by-default Experimental mode.
+In the #213 candidate they remain available only in the WYSIWYG layout behind its Settings kill
+switch, which is on by default unless a stored opt-out exists:
 
 - Inline links completed `docs/link-folding-gates.md` L1-L9 in PRs #65/#67/#68. The App selects
   `.inlineFoldRevealWithLinkFolding` only when the Experimental flag, WYSIWYG layout, and mechanism
