@@ -188,7 +188,11 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
   services, and the one Replace authority generation. Its `sessions(from:)` enumerator over
   every connected window (`AppState.connect(_:)`), the warm cache, and the documented extras
   is the only session inventory, and only the registry touches the warm cache (§3.4 I2).
-  `AppState` forwards the containers' remaining properties under the old names.
+  `AppState` forwards the containers' remaining properties under the old names. It re-sends the
+  containers' own changes, but of the shown session only the file URL and kind: a view that
+  shows dirty state, word counts or workspace search state observes the `DocumentSession` or the
+  `WorkspaceSearchStore` itself
+  (`docs/decisions/2026-12-23-publish-typing-changes-only-where-they-show.md`).
   `KeyWindowRouter` (App) maps each workspace window to its façade. Menus, Find, and the
   Carbon ⇧⌘F hot key ask it for the key façade when the command runs. A key sheet or
   child window resolves to its workspace window; any other key non-workspace window has

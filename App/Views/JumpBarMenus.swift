@@ -5,8 +5,8 @@ import WorkspaceKit
 /// Click target laid over one jump bar segment, like Xcode's: left click pops the segment's
 /// menu, right click its copy menu, and hovering draws the segment highlight.
 ///
-/// Menus are AppKit menus built only when clicked, so a large workspace costs nothing while
-/// the jump bar re-renders on every edit. The target is its own accessibility pop-up button,
+/// Menus are AppKit menus built only when clicked, so a large workspace costs nothing when
+/// the jump bar re-renders with the window. The target is its own accessibility pop-up button,
 /// so the segment's text underneath keeps its identity (`plainsong.editor.fileName`).
 struct JumpBarMenuTarget: NSViewRepresentable {
     let accessibilityLabel: String
