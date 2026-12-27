@@ -20,8 +20,9 @@ struct ExternalEventScene {
 /// request in `WindowFacadeHolder.init`, and the request's action runs on that scene's façade
 /// once its window attaches. A request that no scene takes, or a scene whose window never
 /// attaches, expires, so a lost open can never run in an unrelated window later. A scene whose
-/// window attaches only after its open expired closes that window while it is still empty: the
-/// requesting window already reported the open, and no blank window is left behind (W8).
+/// window attaches only after its open expired, or that appears only then, closes that window
+/// while it is still empty: the requesting window already reported the open, and no blank window
+/// is left behind (W8).
 ///
 /// An external event's scene is WD7's new window (`adopt`) or, when another window takes the
 /// open, closes as it attaches while still empty (`closeWhenAttached`).
@@ -61,11 +62,17 @@ final class WorkspaceWindowRequests {
         weak var facade: AppState?
     }
 
+    private struct LateScene {
+        weak var registry: AppDocumentRegistry?
+    }
+
     private var waiting: [Request] = []
     private var claims: [SceneKey: Claim] = [:]
     /// Scenes whose window closes as it attaches while still empty: their open expired, or
     /// their external event opened in another window.
     private var blankScenes: [SceneKey: BlankScene] = [:]
+    /// Scenes that were asked for an open which expired before they appeared, as in a slow launch.
+    private var lateScenes: [LateScene] = []
 
     private init() {}
 
@@ -100,11 +107,21 @@ final class WorkspaceWindowRequests {
         return true
     }
 
-    /// A new workspace scene takes the oldest waiting request for its registry.
+    /// A new workspace scene takes the oldest waiting request for its registry. With none
+    /// waiting, a sibling is the late scene of an open that expired. A scene of the app-owned
+    /// façade can also be a Dock reopen, which has no request, so it is never taken for one.
     func claimNextRequest(for facade: AppState, ownerClaimToken: UUID?) {
         waiting.removeAll { $0.registry == nil }
-        guard let index = waiting.firstIndex(where: { $0.registry === facade.registry }) else { return }
-        claims[SceneKey(facade, ownerClaimToken)] = Claim(facade: facade, request: waiting.remove(at: index))
+        lateScenes.removeAll { $0.registry == nil }
+        let key = SceneKey(facade, ownerClaimToken)
+        if let index = waiting.firstIndex(where: { $0.registry === facade.registry }) {
+            claims[key] = Claim(facade: facade, request: waiting.remove(at: index))
+        } else if ownerClaimToken == nil,
+                  let index = lateScenes.firstIndex(where: { $0.registry === facade.registry })
+        {
+            lateScenes.remove(at: index)
+            blankScenes[key] = BlankScene(facade: facade)
+        }
     }
 
     /// WD7's new window for an external open is the event's own scene: no other scene is
@@ -171,6 +188,7 @@ final class WorkspaceWindowRequests {
             waiting.removeAll()
             claims.removeAll()
             blankScenes.removeAll()
+            lateScenes.removeAll()
         }
 
         /// Runs the three-second expiry now for every request still waiting or claimed.
@@ -208,7 +226,9 @@ final class WorkspaceWindowRequests {
         // File › New Window has no action: its late window is still the window that was asked
         // for. A late window for an open would be blank, so it closes when it attaches. The
         // scene's own key keeps that from closing a later scene of the app-owned façade.
-        if let claimed, let facade = claimed.value.facade, request?.action != nil {
+        if claimed == nil, let request, request.action != nil {
+            lateScenes.append(LateScene(registry: request.registry))
+        } else if let claimed, let facade = claimed.value.facade, request?.action != nil {
             if let token = claimed.key.ownerClaimToken {
                 releaseOwnerClaim(token, for: facade)
             } else {

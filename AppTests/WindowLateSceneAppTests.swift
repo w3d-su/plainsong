@@ -66,6 +66,43 @@ final class WindowLateSceneAppTests: XCTestCase {
         XCTAssertEqual(primary.shownSession.text, "alpha")
     }
 
+    /// The scene appears only after its open expired, as in a slow launch, so it took no request.
+    /// Only that one scene is late: the window of the next open stays.
+    func testASceneThatAppearsAfterItsOpenExpiredClosesInsteadOfStayingBlank() async throws {
+        try primary.open(url: write("A.md", "alpha"), rememberAsLastOpened: false, preserveWorkspace: false)
+
+        try primary.routeOpen(write("B.md", "beta"))
+        WorkspaceWindowRequests.shared.expireAllForTesting()
+        XCTAssertEqual(primary.presentedError?.title, "Could Not Open File")
+        let late = makeScene().facade
+        KeyWindowRouter.shared.attach(makeWindow(), to: late)
+        try await waitUntil("the late blank window closes") {
+            !KeyWindowRouter.shared.hasAttachedWindow(late)
+        }
+
+        try primary.routeOpen(write("C.md", "gamma"))
+        let next = makeScene().facade
+        KeyWindowRouter.shared.attach(makeWindow(), to: next)
+        await settle()
+        XCTAssertTrue(KeyWindowRouter.shared.hasAttachedWindow(next))
+        XCTAssertEqual(next.shownSession.text, "gamma")
+    }
+
+    /// A scene SwiftUI makes for a Finder open can take the late scene's place. It is that open's window.
+    func testAnEventSceneAfterAnExpiredOpenKeepsItsFile() async throws {
+        try primary.open(url: write("A.md", "alpha"), rememberAsLastOpened: false, preserveWorkspace: false)
+        try primary.routeOpen(write("B.md", "beta"))
+        WorkspaceWindowRequests.shared.expireAllForTesting()
+
+        let event = makeScene()
+        try event.openExternalURL(write("C.md", "gamma"))
+        KeyWindowRouter.shared.attach(makeWindow(), to: event.facade)
+        await settle()
+
+        XCTAssertTrue(KeyWindowRouter.shared.hasAttachedWindow(event.facade))
+        XCTAssertEqual(event.facade.shownSession.text, "gamma")
+    }
+
     /// Something opened in the late window before it could close: it stays.
     func testALateWindowThatIsNoLongerEmptyStays() async throws {
         try primary.open(url: write("A.md", "alpha"), rememberAsLastOpened: false, preserveWorkspace: false)
