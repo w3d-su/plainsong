@@ -95,7 +95,7 @@ extension EditorFindHostedGateTests {
 
     /// Another window on `hosted`'s registry with its own `AppState`, document and expanded
     /// row, ready to press. It is left key.
-    private func makeSiblingReplaceRow(beside hosted: HostedReplaceWorkspace) async throws -> HostedReplaceWorkspace {
+    func makeSiblingReplaceRow(beside hosted: HostedReplaceWorkspace) async throws -> HostedReplaceWorkspace {
         let sibling = hosted.appState.makeSiblingFacade(admitsFileOperations: true)
         XCTAssertTrue(sibling.editorFindHost.replaceAuthority === hosted.appState.editorFindHost.replaceAuthority)
         let file = hosted.fixture.root.appendingPathComponent("other.md")
@@ -131,7 +131,7 @@ extension EditorFindHostedGateTests {
     }
 
     /// STTextView can repeat its notification for a selection that did not change.
-    private func postDuplicateSelectionNotification(
+    func postDuplicateSelectionNotification(
         in hosted: HostedReplaceWorkspace,
         file: StaticString = #filePath,
         line: UInt = #line
@@ -142,15 +142,16 @@ extension EditorFindHostedGateTests {
         XCTAssertEqual(editor.selectedRange(), selection, file: file, line: line)
     }
 
-    private func assertReplacedOnce(
+    func assertReplacedOnce(
         _ hosted: HostedReplaceWorkspace,
         since before: EditorReplaceEffectSnapshot,
         action: UInt64,
+        text: String = "NEW three NEW four",
         file: StaticString = #filePath,
         line: UInt = #line
     ) throws {
         let app = hosted.appState
-        XCTAssertEqual(app.shownSession.text, "NEW three NEW four", file: file, line: line)
+        XCTAssertEqual(app.shownSession.text, text, file: file, line: line)
         XCTAssertEqual(app.shownSession.version, before.appVersion + 1, file: file, line: line)
         XCTAssertEqual(app.editorFindHost.replaceBatch.actionID, action + 1, file: file, line: line)
         let editor = try hostedEditor(hosted)

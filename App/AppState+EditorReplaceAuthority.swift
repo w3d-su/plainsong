@@ -42,6 +42,15 @@ final class EditorReplaceAuthorityState {
 
     private var keyWindowObservation: EditorReplaceKeyWindowObservation?
 
+    /// The window and document of the plan captured last.
+    private struct CapturedPlan {
+        let generation: UInt64
+        weak var host: EditorFindHost?
+        weak var session: DocumentSession?
+    }
+
+    private var capturedPlan: CapturedPlan?
+
     func observeAdvances(
         from owner: AnyObject,
         body: @escaping (StaticString, UInt) -> Void
@@ -59,6 +68,30 @@ final class EditorReplaceAuthorityState {
             observer.body(fileID, line)
         }
         onAdvance?(fileID, line)
+    }
+
+    /// Call before stamping a plan. At most one window owns a plan at the current generation:
+    /// the key-window change between two presses advances it, and so does this if none came.
+    func willCapturePlan(in host: EditorFindHost, for session: DocumentSession) {
+        if let capturedPlan, capturedPlan.generation == generation, capturedPlan.host !== host {
+            advance()
+        }
+        capturedPlan = CapturedPlan(generation: generation, host: host, session: session)
+    }
+
+    /// For an event about one window or document. All windows share the generation, so when
+    /// the current plan is not concerned, an advance could only drop another window's press.
+    func advance(
+        fileID: StaticString,
+        line: UInt,
+        concerning concerns: (EditorFindHost, DocumentSession) -> Bool
+    ) {
+        if let capturedPlan, capturedPlan.generation == generation,
+           let host = capturedPlan.host, let session = capturedPlan.session, !concerns(host, session)
+        {
+            return
+        }
+        advance(fileID: fileID, line: line)
     }
 
     /// Key-window changes supersede every outstanding plan. Installed with the first plan:
@@ -106,9 +139,11 @@ extension AppState {
         editorFindHost.replaceAuthority.generation
     }
 
-    /// Called from `didSet` on the fence and prompt maps `editorReplaceAuthorizationDecision`
-    /// reads directly and on editor installations: any of them set **or cleared** advances
-    /// the generation. Not hooked: `sessionStateURL`'s inputs (`anchoredSessionFileBindings`,
+    /// Called from `didSet` on this window's document, prompts and editor focus request. The
+    /// registry's fence maps and editor installations have their own hook
+    /// (`installSharedRegistryHook`). Any of them set **or cleared** advances the generation,
+    /// unless a plan is current and neither its window nor its document is concerned.
+    /// Not hooked: `sessionStateURL`'s inputs (`anchoredSessionFileBindings`,
     /// `unanchoredManagedSessionOwnershipProofs`, `indeterminateSessionWriteContexts`) and
     /// `externalResolutionIntentCaptures`. They are covered by the rekey notification, the
     /// write-fence `didSet`, and the live evaluation at commit.
@@ -117,21 +152,36 @@ extension AppState {
         scheduleStaleEditorReplaceBlockedStatusCheck()
     }
 
-    /// Rebind, reload, rekey, focus, and bar transitions call this directly.
-    func advanceEditorReplaceAuthorityGeneration(fileID: StaticString = #fileID, line: UInt = #line) {
-        editorFindHost.replaceAuthority.advance(fileID: fileID, line: line)
-    }
-
-    /// For events that concern only `plan`. Every window of a registry shares the generation:
-    /// once it has moved, `plan` is already superseded, and another advance could only drop a
-    /// newer press.
-    func supersedeEditorReplacePlan(
-        _ plan: EditorReplacePlan,
+    /// Rebind, reload, rekey, focus, and bar transitions call this directly. They supersede
+    /// this window's plan, and any window's plan for `session` (by default the one shown here).
+    func advanceEditorReplaceAuthorityGeneration(
+        for session: DocumentSession? = nil,
         fileID: StaticString = #fileID,
         line: UInt = #line
     ) {
-        guard plan.stamp.generation == editorReplaceAuthorityGeneration else { return }
-        advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
+        let session = session ?? shownSession
+        editorFindHost.replaceAuthority.advance(fileID: fileID, line: line) { host, planned in
+            host === editorFindHost || planned === session
+        }
+    }
+
+    /// Both selection observers of a Replace All call this; `false` means nothing changed.
+    /// STTextView can repeat its notification, for example while the bar action hands focus
+    /// back through AppKit. That is harmless while the complete editor stamp is unchanged.
+    /// Once the shared generation has moved, `plan` is already superseded, and another advance
+    /// could only drop a newer press.
+    @discardableResult
+    func supersedeEditorReplacePlanIfEditorChanged(
+        _ plan: EditorReplacePlan,
+        fileID: StaticString = #fileID,
+        line: UInt = #line
+    ) -> Bool {
+        guard EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() != .success(plan.editorStamp)
+        else { return false }
+        if plan.stamp.generation == editorReplaceAuthorityGeneration {
+            advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
+        }
+        return true
     }
 
     func currentEditorReplaceAuthorityStamp(
@@ -176,16 +226,17 @@ extension AppState {
 
     /// Reload or Keep Mine finished converging every live installation (§5.6 last rows).
     ///
-    /// No plan made before the resolution can commit: the generation advances. Find is then
-    /// revalidated against the accepted source and recomputes **counter-only** when its
-    /// binding does not already describe that exact source and revision. Nothing is
-    /// queued; the user makes a fresh explicit Replace against the recomputed session.
+    /// No earlier plan for `session`, or of this window, can commit: the generation advances
+    /// past it. Find is then revalidated against the accepted source and recomputes
+    /// **counter-only** when its binding does not already describe that exact source and
+    /// revision. Nothing is queued; the user makes a fresh explicit Replace against the
+    /// recomputed session.
     func editorReplaceExternalResolutionDidComplete(
         for session: DocumentSession,
         fileID: StaticString = #fileID,
         line: UInt = #line
     ) {
-        advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
+        advanceEditorReplaceAuthorityGeneration(for: session, fileID: fileID, line: line)
         guard session === shownSession else { return }
         // A "choose Reload or Keep Mine" refusal no longer describes the document.
         clearEditorReplaceStatus(fileID: fileID, line: line)

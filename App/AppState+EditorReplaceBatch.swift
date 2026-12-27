@@ -87,7 +87,7 @@ extension AppState {
         )
         let capture = start.starting(actionID: state.actionID)
         let observation = EditorReplaceCommandDispatcher.observeBatchSelectionChanges { [weak self] in
-            self?.supersedeEditorReplacePlan(plan)
+            guard self?.supersedeEditorReplacePlanIfEditorChanged(plan) != false else { return }
             token.cancel()
         }
         defer { observation?.stop() }

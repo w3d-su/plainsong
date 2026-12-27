@@ -36,7 +36,8 @@
 > file event opens a brief refusal window. Plans carry a monotonic App authority
 > generation plus the session revision. The generation advances when a fence or
 > prompt map the decision reads, or an editor installation, is set or cleared, and
-> on rebind, reload, rekey, focus, key-window, and bar transitions.
+> on rebind, reload, rekey, focus, key-window, and bar transitions. While a plan is
+> current, only events about its window or document count (§5.7 rule 7).
 > `sessionStateURL`'s inputs and `externalResolutionIntentCaptures` are not
 > hooked; the rekey notification, the write-fence `didSet`, and the live
 > evaluation at commit cover them. An EditorKit editor stamp adds key window,
@@ -44,7 +45,7 @@
 > `EditorReplaceCommandDispatcher` routes a plain command only to the installed
 > editor of the key window: its responder chain, or App's find-chrome/query-field
 > fallback exactly where Find uses it. Reload / Keep Mine completion supersedes
-> every plan and recounts Find counter-only. A write that is not applied
+> every plan for that document and recounts Find counter-only. A write that is not applied
 > (`.refused(.writeNotApplied)`) now leaves no undo step. There is still no product
 > UI; the PR G Replace All pipeline is implemented behind plain command seams,
 > R4/R5 now have PR G product evidence; R6 and R8–R10 stay open.
@@ -495,10 +496,15 @@ window, editor installation and selection, session, query, navigation and
 authority generations, and command eligibility before starting a worker.
 A stale press produces no progress, undo or late row message. Clearing a fence
 or finishing composition requires a fresh press. Selection observation starts
-at the press and ends before commit or on early return. Windows of one registry
+at the press and ends before commit or on early return. Before and during
+preparation it ignores a repeated notification whose editor stamp is unchanged; a
+selection that moves drops the command even if it returns. Windows of one registry
 share the authority generation, so a selection event advances it only while its
-own plan's generation is current; a late one cannot drop a newer press in
-another window.
+own plan's generation is current, and no other event moves it past a current plan
+that it does not concern (§5.7 rule 7). Late work of an older window about another
+document cannot drop a newer press in another window. Work that reaches the pressed
+document still drops it, for example when both windows show it, or when an autosave
+in the same open folder makes the app inspect it again.
 
 `AppTests/EditorReplaceUIHostedStartTests.swift` covers this interval under
 `EditorFindHostedGateTests`. It sends the mounted button action or the Edit
@@ -506,6 +512,14 @@ menu command and changes state in the same turn before awaiting the task.
 `AppTests/EditorReplaceUIHostedCrossWindowStartTests.swift` presses two windows
 of one registry in turn, then sends the older one a late selection notification
 before its first turn and while it prepares, with a control that sends none.
+`AppTests/EditorReplaceUIHostedPreparingSelectionTests.swift` repeats a selection
+notification, or moves the selection away and back, while one press prepares and
+while a second press waits behind it.
+`AppTests/EditorReplaceUIHostedOtherWindowEventTests.swift` opens a file, sets
+and clears fences and tears down the content in the older window, before the newer
+press's first turn and while it prepares. Its controls raise events about the
+pressed window or its document. `AppTests/EditorReplaceAuthorityScopeAppTests.swift`
+writes the hooked authority inputs for another document and for the plan's own.
 
 Replace All has two phases:
 
@@ -667,7 +681,11 @@ opened.
 7. **Exact snapshot.** Monotonic action/authority generations, identity, source
    revision, query/replacement generation, current ordinal, match range,
    key-window/editor installation, and applied-selection provenance must agree
-   at commit.
+   at commit. All windows share one authority generation. At most one window owns
+   a plan at the current generation: a key-window change always advances it, and so
+   does capturing a plan in another window. Any other event advances it unless a
+   plan is current and the event is about neither its window nor its document; a
+   selection event of an already superseded plan never does (§5.3).
 8. **No partial Replace All.** Overflow, cancellation, stale state, failed
    authorization, or failed preflight causes zero replacement and no new undo;
    stale-writer authoritative convergence remains limited to §5.6.
