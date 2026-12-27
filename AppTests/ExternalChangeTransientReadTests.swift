@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import MarkdownCore
 @testable import Plainsong
+import SwiftUI
 import WorkspaceKit
 import XCTest
 
@@ -54,6 +56,37 @@ final class ExternalChangeTransientReadTests: XCTestCase {
         XCTAssertEqual(session.text, "edited after the file vanished")
         XCTAssertTrue(appState.detachedSessionURLs.contains(post))
         XCTAssertEqual(appState.externalChangePrompt?.fileURL, post)
+    }
+
+    /// Typing after the banner appeared changes nothing the banner follows (the document is already
+    /// marked edited), so it reads whether there are edits when Close is clicked.
+    func testCloseWarnsAboutEditsTypedAfterTheBannerAppeared() async throws {
+        let fixture = try AnchoredSessionFixture(text: "disk A")
+        defer { fixture.cleanUp() }
+        let (appState, session, post) = (fixture.appState, fixture.session, fixture.post)
+        try FileManager.default.removeItem(at: post)
+        appState.handleExternalChange(for: session)
+        try await waitUntil("removal detaches") { appState.detachedSessionURLs.contains(post) }
+        // The first completion refresh updates the window once; let it finish before the edit.
+        appState.scheduleCompletionWorkspaceRefresh()
+        await appState.completionWorkspaceTask?.value
+        let window = hostMissingFileBanner(for: appState)
+        defer { window.close() }
+
+        let unedited = try await closeDialogMessage(in: window)
+        XCTAssertEqual(
+            unedited,
+            "The editor still shows the file's last saved text, which is no longer on disk. Closing discards it."
+        )
+        // Same word and character counts, so no statistics change announces the edit either.
+        var windowUpdates = 0
+        let observation = appState.objectWillChange.sink { windowUpdates += 1 }
+        defer { observation.cancel() }
+        appState.applyAuthorizedEditorText("disk B", to: session)
+        await appState.completionWorkspaceTask?.value
+        XCTAssertEqual(windowUpdates, 0)
+        let edited = try await closeDialogMessage(in: window)
+        XCTAssertEqual(edited, "Your unsaved edits exist only in the editor. Closing discards them.")
     }
 
     func testDocumentDirtyWhenItsFileVanishedIsNeverReloadedSilently() async throws {
@@ -193,6 +226,45 @@ final class ExternalChangeTransientReadTests: XCTestCase {
         // the record, so a later detach cannot reuse it.
         appState.detachedSessionURLs.remove(post)
         XCTAssertNil(appState.cleanDetachedSessionRecords[ObjectIdentifier(session)])
+    }
+
+    private func hostMissingFileBanner(for appState: AppState) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 640, height: 120),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.title = "MissingFileBanner-\(UUID().uuidString)"
+        window.contentView = NSHostingView(rootView: MissingFileBanner().environmentObject(appState))
+        window.orderFront(nil)
+        return window
+    }
+
+    /// Clicks Close in the banner, reads the confirmation's message and cancels it.
+    private func closeDialogMessage(in window: NSWindow) async throws -> String? {
+        try await waitUntil("the banner shows") {
+            AccessibilityQuery.find(identifier: nil, label: "Close", in: window) != nil
+        }
+        let close = try XCTUnwrap(
+            AccessibilityQuery.find(identifier: nil, label: "Close", in: window),
+            AccessibilityQuery.summary(in: window)
+        )
+        XCTAssertTrue(AccessibilityQuery.performPress(on: close))
+        try await waitUntil("the confirmation opens") { window.attachedSheet != nil }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let message = Self.views(NSTextField.self, in: sheet.contentView).map(\.stringValue)
+            .first { $0.contains("Closing discards") }
+        let cancel = Self.views(NSButton.self, in: sheet.contentView).first { $0.title == "Cancel" }
+        try XCTUnwrap(cancel).performClick(nil)
+        try await waitUntil("the confirmation closes") { window.attachedSheet == nil }
+        return message
+    }
+
+    private static func views<View: NSView>(_: View.Type, in view: NSView?) -> [View] {
+        guard let view else { return [] }
+        return [view as? View].compactMap(\.self) + view.subviews.flatMap { views(View.self, in: $0) }
     }
 
     private func waitUntil(

@@ -139,6 +139,24 @@ public enum EditorSelectionProbe {
         return editorTextView(focusedIn: window)
     }
 
+    /// The installed editor must still be the exact writer of the current revision.
+    /// A live binding alone cannot publish an Undo or Redo.
+    public static func previewUndoTarget(
+        in window: NSWindow,
+        writer: EditorDocumentBindingInstallation
+    ) -> NSResponder? {
+        guard let editor = EditorReplaceCommandDispatcher.installedEditor(in: window),
+              editor.isEditable, !editor.hasMarkedText(),
+              let coordinator = editor.textDelegate as? MarkdownTextViewCoordinator,
+              coordinator.isPreparedDocumentInstalled, coordinator.canProveCurrentInstalledSource(),
+              coordinator.currentDocumentBindingInstallation == writer,
+              let edit = coordinator.lastNativeEdit,
+              edit.binding == writer.bindingID,
+              edit.revision == coordinator.currentInstalledSourceSnapshot?.revision
+        else { return nil }
+        return editor
+    }
+
     /// Window-scoped counterpart of `keyWindowEditorTextView()`.
     public static func editorTextView(focusedIn window: NSWindow) -> NSView? {
         guard let first = window.firstResponder else {

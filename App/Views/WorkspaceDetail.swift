@@ -80,7 +80,7 @@ struct EditorWorkspace: View {
 
             Divider()
 
-            WorkspaceStatusBar(statistics: appState.shownSession.availableStatistics)
+            WorkspaceStatusBar(session: appState.shownSession)
                 .columnRow()
         }
         // Top-aligned: in a window shorter than the chrome, the status bar leaves first.
@@ -118,14 +118,6 @@ struct EditorWorkspace: View {
             // someone is typing in.
             scrollCoordinator.previewWillEditText()
             return appState.applyPreviewTextEdit(edit, in: session, window: controller?.hostWindow)
-        }
-        controller.textEditUndoManagerProvider = { [weak controller] in
-            // The stack the edits went to: an editor showing the session they are written to.
-            guard let window = controller?.hostWindow else { return nil }
-            return EditorSourceEditDispatcher.undoManager(
-                ofEditorIn: window,
-                installations: appState.liveEditorDocumentBindingInstallations(for: appState.shownSession)
-            )
         }
         controller.onLinkClicked = { href in
             appState.openPreviewLink(href)
@@ -207,7 +199,10 @@ private struct PreviewPane: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                MarkdownPreviewWebView(controller: controller)
+                MarkdownPreviewWebView(controller: controller) { [weak appState, weak session] window in
+                    guard let session, let writer = appState?.previewUndoWriter(for: session) else { return nil }
+                    return EditorSelectionProbe.previewUndoTarget(in: window, writer: writer)
+                }
                 if controller.remoteImageNetworkUnavailable {
                     ContentUnavailableView {
                         Label("Preview Unavailable", systemImage: "network.slash")

@@ -3,6 +3,52 @@ import XCTest
 
 /// The cached workspace half of completion metadata and its bounded sibling reads.
 final class CompletionWorkspaceBaseTests: XCTestCase {
+    func testHeadingAnchorsMatchPreviewSuffixesAndSkipExamples() throws {
+        let lines = [
+            "\u{FEFF}---", "# Comment", "---", "~~~markdown", "# Example", "~~~",
+            "  # Title", "## title-1", "### Title", "# Title", "# Title-1",
+            "####### Invalid", "    # Indented", " \t# Code", "#\u{A0}Nonbreaking", "#Not a heading",
+            "# 🙂", "#", "# _中文_ example",
+        ]
+        for newline in ["\n", "\r\n", "\r"] {
+            let text = lines.joined(separator: newline)
+            let workspace = try CompletionWorkspaceProvider().workspace(
+                rootURL: nil, currentFileURL: nil, currentText: text, tree: nil
+            )
+            XCTAssertEqual(workspace.currentFileHeadingAnchors, [
+                "#title", "#title-1", "#title-2", "#title-3", "#title-1-1", "#section", "#section-1", "#中文-example",
+            ])
+        }
+    }
+
+    func testAnchorCollisionsUseLiteralUnicodeSpelling() throws {
+        let source = "# É\n# E\u{301}\n# É\n"
+        let workspace = try CompletionWorkspaceProvider().workspace(
+            rootURL: nil, currentFileURL: nil, currentText: source, tree: nil
+        )
+        XCTAssertEqual(workspace.currentFileHeadingAnchors.map { Array($0.utf8) },
+                       ["#é", "#e\u{301}", "#é-1"].map { Array($0.utf8) })
+    }
+
+    func testAnchorsMatchPreviewCaseAndWordBoundaries() throws {
+        let source = "# ΟΣ\n# ος\n# ΟΣΑ\n# İ\n# a\u{FEFF}b\n# a\u{85}b\n# a\u{200B}b"
+        let workspace = try CompletionWorkspaceProvider().workspace(
+            rootURL: nil, currentFileURL: nil, currentText: source, tree: nil
+        )
+        XCTAssertEqual(workspace.currentFileHeadingAnchors,
+                       ["#ος", "#ος-1", "#οσα", "#i\u{307}", "#a-b", "#ab", "#ab-1"])
+    }
+
+    func testComponentsAndAnchorsShareFenceStateAcrossTheImportLimit() {
+        let base = CompletionWorkspaceBase(currentFilePath: "page.mdx", currentFileKind: .mdx,
+                                           markdownFilePaths: [], imageFilePaths: [], frontmatterKeys: [])
+        let prefix = "---\r\ntitle: Test\r\n---\r\n" + String(repeating: "\r\n", count: 196)
+        let source = prefix + "import Last from 'a'\r\nimport Late from 'b'\r\n# End"
+        let workspace = CompletionWorkspaceProvider().workspace(base: base, currentText: source)
+        XCTAssertEqual(workspace.componentNames, ["Last"])
+        XCTAssertEqual(workspace.currentFileHeadingAnchors, ["#end"])
+    }
+
     func testCachedBaseComposesToTheFullWorkspace() async throws {
         let root = try makeTemporaryDirectory()
         let currentFile = root.appendingPathComponent("page.mdx")

@@ -5,20 +5,24 @@ import SwiftUI
 
     public struct MarkdownPreviewWebView: NSViewRepresentable {
         private let controller: PreviewController
+        private let undoTarget: (@MainActor (NSWindow) -> NSResponder?)?
 
-        public init(controller: PreviewController) {
+        public init(controller: PreviewController, undoTarget: (@MainActor (NSWindow) -> NSResponder?)? = nil) {
             self.controller = controller
+            self.undoTarget = undoTarget
         }
 
         public func makeNSView(context _: Context) -> PreviewWebHostView {
             let view = PreviewWebHostView(webView: controller.webView)
             view.undoRouting = controller
+            view.undoTarget = undoTarget
             return view
         }
 
         public func updateNSView(_ nsView: PreviewWebHostView, context _: Context) {
             nsView.attach(webView: controller.webView)
             nsView.undoRouting = controller
+            nsView.undoTarget = undoTarget
         }
     }
 
@@ -40,6 +44,7 @@ import SwiftUI
     /// sizes the page.
     public final class PreviewWebHostView: NSView {
         private weak var hostedWebView: WKWebView?
+        fileprivate var undoTarget: (@MainActor (NSWindow) -> NSResponder?)?
         weak var undoRouting: (any PreviewUndoRouting)?
         /// What WebKit registers for a composition it applied goes here. Registration is
         /// off, so each one is dropped: undoing it would change the page without the source.
@@ -56,7 +61,10 @@ import SwiftUI
         }
 
         private var routedUndoManager: UndoManager? {
-            undoRouting?.textEditUndoManager
+            // A workspace can revoke the writer while its editor remains mounted.
+            // Never fall back to a live binding when the workspace refuses the target.
+            guard undoTarget != nil else { return undoRouting?.textEditUndoManager }
+            return focusedUndoTarget?.undoManager
         }
 
         /// `WKWebView` takes its undo manager from the responder chain.
@@ -84,6 +92,25 @@ import SwiftUI
         @objc func redo(_: Any?) {
             guard let manager = routedUndoManager, manager.canRedo else { return }
             manager.redo()
+        }
+
+        private var focusedUndoTarget: NSResponder? {
+            guard let window, window.isKeyWindow,
+                  let webView = hostedWebView, webView.superview === self,
+                  let focus = window.firstResponder as? NSView,
+                  focus === webView || focus.isDescendant(of: webView)
+            else { return nil }
+            return undoTarget?(window)
+        }
+
+        /// Leave validation, action titles and delivery to the same responder as in Source.
+        override public func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+            if action == Selector(("undo:")) || action == Selector(("redo:")),
+               let target = focusedUndoTarget, target.responds(to: action)
+            {
+                return target
+            }
+            return super.supplementalTarget(forAction: action, sender: sender)
         }
 
         init(webView: WKWebView) {

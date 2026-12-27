@@ -65,8 +65,8 @@ final class WindowStatePartitionPublishAppTests: XCTestCase {
         XCTAssertEqual(publishCount, 0)
     }
 
-    /// No new keystroke publish: body edits publish `AppState` only by forwarding the
-    /// session's own publishes (`observeCurrentDocument`), never a container's.
+    /// No keystroke publish: body edits publish at most the session's own dirty state, which
+    /// `observeCurrentDocument` does not forward, and nothing from a container.
     func testBodyEditsPublishOnlyTheSessionsOwnChanges() {
         let session = DocumentSession(text: "alpha", fileKind: .markdown)
         let appState = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
@@ -86,8 +86,8 @@ final class WindowStatePartitionPublishAppTests: XCTestCase {
         }
 
         XCTAssertEqual(session.text, text)
-        XCTAssertEqual(appPublishCount, sessionPublishCount)
-        XCTAssertLessThanOrEqual(sessionPublishCount, 1, "Only the first edit can change isDirty")
+        XCTAssertEqual(appPublishCount, 0, "Views that show dirty state observe the session")
+        XCTAssertEqual(sessionPublishCount, 1, "Only the first edit can change isDirty")
     }
 
     // MARK: - Lifetime

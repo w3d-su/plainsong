@@ -110,6 +110,25 @@ extension EditorFindHostedGateTests {
         XCTAssertTrue(hosted.window.firstResponder === controller.webView)
     }
 
+    func testEditablePreviewCannotConsumeUndoAfterWriterHandoff() async throws {
+        let hosted = try await makePreviewTextEditHost()
+        hosted.controller.setTextEditingEnabled(true)
+        let host = try await focusPreview(in: hosted.window)
+        let editor = try XCTUnwrap(hosted.editor as? NSTextInputClient)
+        editor.insertText("!", replacementRange: NSRange(location: 0, length: 0))
+        let item = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        XCTAssertTrue(host.validateUserInterfaceItem(item))
+        let source = hosted.session.text
+        let other = hosted.appState.makeSiblingFacade(admitsFileOperations: true)
+        other.setCurrentDocument(hosted.session, requestingEditorFocus: false)
+        defer { other.setCurrentDocument(DocumentSession(), requestingEditorFocus: false) }
+        XCTAssertNil(hosted.appState.previewUndoWriter(for: hosted.session))
+        XCTAssertFalse(host.validateUserInterfaceItem(item))
+        host.undo(nil)
+        XCTAssertEqual(hosted.session.text, source)
+        XCTAssertTrue(hosted.editor.undoManager?.canUndo == true)
+    }
+
     /// The range must hold what the preview expects, and an edit planned on one document
     /// does not reach the next one shown.
     func testPreviewTextEditsAreRefusedForAnotherRangeOrDocument() async throws {
@@ -169,9 +188,10 @@ extension EditorFindHostedGateTests {
             appState.shownSession.fileURL?.lastPathComponent == "a.md"
                 && appState.workspaceInstalledCaptureGeneration == appState.workspaceGeneration
         }
-        let host = makeWorkspaceHost(appState: appState)
-        registerTeardown(host: host, fixture: fixture)
-        let controller = try XCTUnwrap(host.previewLifecycle.controllerForShutdown)
+        let group = makeHostedWorkspaceGroup(fixture: fixture)
+        let mounted = mountDesignatedKeyWorkspace(in: group, appState: appState)
+        designateKeyWindow(mounted, in: group)
+        let controller = try XCTUnwrap(group.members.first?.host.previewLifecycle.controllerForShutdown)
         try await waitForPreviewToShow("Hello", in: controller)
         let window = try XCTUnwrap(controller.hostWindow)
         let editor = try XCTUnwrap(EditorReplaceCommandDispatcher.installedEditor(in: window))

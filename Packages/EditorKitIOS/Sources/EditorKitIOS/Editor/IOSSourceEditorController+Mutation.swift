@@ -95,7 +95,8 @@ extension IOSSourceEditorController {
                   command,
                   in: textView.textStorage,
                   selection: range,
-                  fileKind: fileKind
+                  fileKind: fileKind,
+                  afterTypingFence: typedFenceOpener.ends(at: range)
               )
         else {
             return false
