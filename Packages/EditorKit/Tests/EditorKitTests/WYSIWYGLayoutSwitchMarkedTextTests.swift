@@ -5,8 +5,9 @@ import XCTest
 
 /// Switching between a source layout and WYSIWYG swaps the content storage delegate and
 /// invalidates the whole document's layout (`setWYSIWYGZeroWidthFoldingEnabled`), with no
-/// `hasMarkedText()` guard. The switch can come from the toolbar while Zhuyin is composing,
-/// so it must leave the marked text, its range and the committed result alone.
+/// `hasMarkedText()` guard. In the app a switch made while Zhuyin is composing waits until the
+/// composition ends (`finishDocumentTransition`). These tests call the two methods directly, as a
+/// second guard: they must leave the marked text, its range and the committed result alone.
 @MainActor
 final class WYSIWYGLayoutSwitchMarkedTextTests: XCTestCase {
     func testImageLayoutSwitchDefersMarkerRemovalUntilCommitOrCancellation() async throws {

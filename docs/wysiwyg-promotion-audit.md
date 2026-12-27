@@ -19,6 +19,8 @@ test missed the full-storage attribute removal during teardown and context creat
 `WYSIWYGLayoutSwitchMarkedTextTests` now reproduces the premature removal on the old
 code and checks commit in source and cancellation after returning to WYSIWYG. Projection
 stops immediately; stale attributes are removed only after unmarking, before a fresh plan.
+The tests call the editor's methods directly. In the app a switch made during a composition
+already waits until it ends, so this is a second guard.
 
 **B1/I5/L5:** on macOS 26.6.2 with Traditional Zhuyin enabled, the first actual-event
 run failed at the heading boundary (unexpected committed text). The complete rerun
