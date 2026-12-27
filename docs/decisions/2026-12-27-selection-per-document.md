@@ -13,8 +13,9 @@ the same place there. The next key or a paste replaced them, and autosave wrote 
 - Each window has its own selections.
 - A selection written after a switch, for example when an input method composition ends late, still
   goes to the document it was made in.
-- Text committed that late also stays with its own document. It used to replace the highlight
-  request of the document now shown, which then stayed unstyled until the next edit or scroll.
+- Text committed that late also stays with its own document, and so does the old text that the
+  editor puts back when App refuses the edit. Both used to replace the highlight request of the
+  document now shown, which then stayed unstyled until the next edit or scroll.
 - An editor view without a binding ID has one selection, as before.
 
 A selection lasts as long as App keeps the document open and the window keeps its editor. A file that

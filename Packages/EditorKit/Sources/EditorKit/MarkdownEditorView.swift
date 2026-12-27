@@ -150,7 +150,11 @@ public struct MarkdownEditorView: View {
             imageThumbnailPresentationConfiguration: developmentImageThumbnails,
             onWYSIWYGMechanismFailure: onWYSIWYGMechanismFailure,
             onReconciledSourcePresentationInvalidated: {
-                scheduleHighlight()
+                // An edit refused after a switch also belongs to the document before it. The shown
+                // document's request stays, and its result still applies at this revision.
+                if highlightScheduler.shownBindingID == documentBindingID {
+                    scheduleHighlight()
+                }
                 return highlightRevision
             },
             font: MarkdownSyntaxHighlighter.editorFont(named: configuration.fontName, size: configuration.fontSize),

@@ -39,9 +39,20 @@ final class MarkdownEditorDocumentSelectionTests: XCTestCase {
         try await commitACompositionAfterTheSwitch(waiting: .milliseconds(500))
     }
 
-    private func commitACompositionAfterTheSwitch(waiting: Duration) async throws {
+    /// App refuses the edit, for example because another window became the writer. The editor puts the old
+    /// text back and asks for its highlight, although it is not shown any more.
+    func testACompositionRefusedAfterTheSwitchLeavesTheShownDocumentAlone() async throws {
+        try await commitACompositionAfterTheSwitch(waiting: .zero, refused: true)
+        try await commitACompositionAfterTheSwitch(waiting: .milliseconds(500), refused: true)
+    }
+
+    private func commitACompositionAfterTheSwitch(waiting: Duration, refused: Bool = false) async throws {
         let model = Model()
+        model.refusesEditsOfTheFirst = refused
         model.presentation = .inlineFoldRevealWithLinkFolding
+        // Longer than the second document. A visible range outside the last request asks for a new one, and
+        // that would hide a lost request.
+        model.documents[0].text = "abc hit def ghi jkl"
         model.documents[1].text = "abc SUN **def**"
         let editor = try await Editor(model)
         defer { editor.window.close() }
@@ -58,14 +69,17 @@ final class MarkdownEditorDocumentSelectionTests: XCTestCase {
 
         try await editor.waitForInstallation(of: 1)
         XCTAssertEqual(textView.selectedRange(), start)
-        XCTAssertEqual(model.documents.map(\.text), ["abc 中hit def", "abc SUN **def**"])
+        let first = refused ? "abc hit def ghi jkl" : "abc 中hit def ghi jkl"
+        XCTAssertEqual(model.documents.map(\.text), [first, "abc SUN **def**"])
         let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: textView))
         try await waitUntil("the shown document is highlighted") {
             storage.attribute(WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute, at: 8, effectiveRange: nil) != nil
         }
 
         try await editor.show(0)
-        XCTAssertEqual(textView.selectedRange(), NSRange(location: 5, length: 0))
+        if !refused {
+            XCTAssertEqual(textView.selectedRange(), NSRange(location: 5, length: 0))
+        }
     }
 
     /// A document shown for the first time starts at 0. That must not replace the target of a jump into it.
@@ -131,6 +145,23 @@ final class MarkdownEditorDocumentSelectionTests: XCTestCase {
         @Published var command: EditorNavigationCommand?
         @Published var updates = 0
         var presentation = MarkdownEditorDevelopmentPresentation.source
+        var refusesEditsOfTheFirst = false
+
+        var sourceContract: EditorDocumentSourceContract? {
+            guard refusesEditsOfTheFirst, shown == 0 else { return nil }
+            let snapshot = EditorDocumentSourceSnapshot(source: documents[0].text, revision: 1)
+            return EditorDocumentSourceContract(
+                bindingID: documents[0].id,
+                snapshot: { snapshot },
+                lifecycle: { _ in },
+                writer: { event in
+                    if case .activate = event { return .activated(snapshot) }
+                    return .released
+                },
+                pendingSource: { _ in },
+                publish: { _ in .rejected(snapshot) }
+            )
+        }
 
         func jump(_ id: UInt64, into index: Int, to target: NSRange) -> EditorNavigationCommand {
             .navigate(EditorNavigationRequest(
@@ -150,6 +181,7 @@ final class MarkdownEditorDocumentSelectionTests: XCTestCase {
                 documentIdentity: model.documents[model.shown].identity,
                 documentBindingID: model.documents[model.shown].id,
                 onDocumentBindingLifecycle: { _ in },
+                documentSourceContract: model.sourceContract,
                 navigationCommand: model.command,
                 _developmentPresentation: model.presentation
             )
