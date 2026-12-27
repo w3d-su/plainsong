@@ -19,8 +19,8 @@ for a window without a query, so the [shared-root rule](2026-10-30-windows-share
 against fanning body edits out still holds. Reload restarts the search at once in the same windows.
 
 The cost is one more folder search per typing pause for every other window that is searching. A
-key that lands on that refresh, about half a second after the last one, takes up to 34 ms instead of
-11 ms, as it already does with a search in its own window. Continuous typing does not change
+key that lands on that refresh, about half a second after the last one, can take about 34 ms instead
+of 11 ms, as it already does with a search in its own window. Continuous typing does not change
 ([measurements](../perf/2026-12-27-shared-folder-search-typing.md)). The owner has not accepted that
 cost yet.
 

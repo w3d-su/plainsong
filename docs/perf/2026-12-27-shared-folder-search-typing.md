@@ -10,7 +10,8 @@
   keys go into the large document in the first window. Autosave is set to its longest interval.
 - Procedure: three pairs of launches, in the order before/after, after/before, before/after. Four
   pairs were planned. The fourth did not start because the disk was too full, so nothing was left
-  out after reading results.
+  out after reading results. One short trial per build came first and is not counted. It showed the
+  slower key, and the longer pauses and the main thread table were added to the probe after it.
 - Result: **a key that lands on the refresh of another window's search is slower.** The slowest of
   eight such keys goes from 11 to 34 ms, as slow as it already is with a search in the window itself
   (30 ms before, 36 ms after). With a search in both windows it goes from 33 to 48 ms. **Continuous
@@ -26,8 +27,10 @@ describes the change.
 An edit restarts a 500 ms wait, and the refresh runs when the wait ends. Each round types 20 keys
 60 ms apart, then single keys after pauses of 505, 530, 570 and 650 ms, twice each. The 505 ms key
 is the worst case: it is timed to land on the refresh. A key's time runs from the insert until the
-window has laid out and drawn, on the main thread. Then the probe types nothing for 900 ms and asks
-the main thread for a turn every millisecond, which shows how long the refresh keeps it busy.
+window has laid out and drawn, on the main thread. It leaves out any wait before the insert: the
+probe's key starts only once the main thread is free, while a real key would wait for it. Then the
+probe types nothing for 900 ms and asks the main thread for a turn every millisecond, which shows how
+long the refresh keeps it busy.
 
 Each launch has four recorded rounds of five cases: no search, a search in the window with the keys
 (`needle`, 40 matches in 40 files), the same search in the other window, a search in the other
@@ -50,7 +53,9 @@ pair, with its range.
 
 Most keys at this pause miss the refresh. The median key goes from 6.9 to 7.8 ms with a search in the
 other window, and from 8.0 to 23.1 ms with a search in both. With both, the refresh also reaches the
-530 ms key: 6.6 to 17.8 ms. At 570 and 650 ms no case shows a difference beyond the scatter.
+530 ms key: 6.6 to 17.8 ms. At 570 and 650 ms no case shows a difference beyond the scatter, but
+these times leave out the wait before the insert, which the last table shows. The slowest single key
+of all launches took 36.5 ms with a search in the other window and 54.1 ms with a search in both.
 
 ### Continuous typing, median key of 80
 
@@ -76,6 +81,8 @@ search in the other window. That is too small to see in a key.
 
 A refresh of the other window's search therefore costs what a refresh in the window itself costs
 today. Starting it takes microseconds, so the time is spent while it runs and its results appear.
+The waits over 4 ms add up to nearly half of the 900 ms, so a real key later in the refresh can be
+delayed too, by at most the longest wait. No key was timed that way.
 
 ## Limits
 
