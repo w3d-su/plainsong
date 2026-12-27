@@ -111,8 +111,11 @@ struct IOSPerformanceDocument: Codable, Equatable {
     /// Use the original UTF-8 workload before the probe inserts its temporary characters.
     /// The canonical 100 KB fixture is 91,486 bytes. Match its content even on renamed copies
     /// (IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt).
+    /// Only Markdown qualifies. An MDX syntax error also posts `renderComplete`, with the last good
+    /// page still in place, so an MDX time may not be a finished render.
     var isPreviewBudgetWorkload: Bool {
-        utf8Bytes == 100_000 || (utf8Bytes == 91486 &&
+        guard fileKind == "markdown" else { return false }
+        return utf8Bytes == 100_000 || (utf8Bytes == 91486 &&
             sha256 == "abf647e3d51a8c7828aa9fcd6ea8078b55e2c3bfe332a797198712ef66df3297")
     }
 }

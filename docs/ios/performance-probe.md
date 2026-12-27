@@ -14,7 +14,7 @@
 | Commit | 主執行緒完成該次編輯的版面、繪製與送出 | 16 ms |
 | Refresh | commit 之後第一次螢幕更新 | — |
 | Highlight | 該次按鍵的可視範圍上色完成 | 50 ms |
-| Preview render | 交給 JavaScript 到 `renderComplete`，不含 150 ms 防抖 | p95 < 100 ms（預覽可見的 100 KB 文件） |
+| Preview render | 交給 JavaScript 到 `renderComplete`，不含 150 ms 防抖 | p95 < 100 ms（預覽可見的 100 KB Markdown 文件） |
 
 **Commit 不等於「按鍵到畫面」。** 字實際亮在面板上的時間通常比 Refresh 再晚一次螢幕
 更新，App 內部量不到。所以 Commit 的 p95 低於 16 ms 表示 App 沒有拖慢那一格，不能
@@ -60,14 +60,16 @@
 - `budgets` 只列出有樣本且適用預算的指標。p95 必須嚴格低於門檻，等於門檻也算超標。
 - `preview render` 以開始量測前的 UTF-8 內容判定工作量。100 KB 指 100,000 bytes，
   也包含專案的 `perf-100kb.md`（91,486 bytes，SHA-256 須與[素材清單](../../IOSAcceptanceTests/Resources/acceptance-resource-manifest.txt)一致）。
-  拷貝改名不影響判定，探針暫時插入的字元也不計入。
+  文件必須是 Markdown，拷貝可以改名，但要保留 `.md` 或 `.markdown`。探針暫時插入的字元不計入。
+- MDX 沒有預覽判定。MDX 語法錯誤也會送出 `renderComplete`，畫面仍是上一次成功的內容加上錯誤訊息，
+  量到的時間不代表轉譯完成。
 - `highlightMissing` 是等待時間內沒有上色完成的按鍵數。不為零表示上色慢於等待上限
   （預設 500 ms）或被後續按鍵取代，要看原始樣本。
 - 探針在每次預覽取樣前、等待期間與回報完成時檢查窗格。只要有一次隱藏，
   `environment.previewWasVisible` 就是 `false`。iPhone 原始碼模式的預覽仍掛在視窗中，
   也算隱藏。窗格尚未配置版面、面積為零或完全被裁掉時同樣算隱藏。
   舊報告只在結束時檢查視窗掛載，無法據此確認取樣期間的可見性。
-- 預覽隱藏或文件大小不符時，`preview` 原始樣本、`previewRender` 統計和
+- 預覽隱藏、文件是 MDX 或大小不符時，`preview` 原始樣本、`previewRender` 統計和
   `previewTimeouts` 仍供診斷。`budgets` 省略整組預覽判定，輸入與上色照常評估。
   取樣不完整時也一樣。缺少預覽判定時，該關卡仍為 OPEN。
 - 取樣不完整指 `preview` 的筆數少於 `configuration.previewSampleCount`（預設 20）。

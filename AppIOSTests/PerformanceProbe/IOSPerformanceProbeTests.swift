@@ -96,6 +96,24 @@ final class IOSPerformanceProbeTests: XCTestCase {
         XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight"])
     }
 
+    func testMDXGetsNoPreviewBudgetBecauseASyntaxErrorAlsoCompletes() {
+        let fixture = "abf647e3d51a8c7828aa9fcd6ea8078b55e2c3bfe332a797198712ef66df3297"
+        for (bytes, digest) in [(100_000, String(repeating: "a", count: 64)), (91486, fixture)] {
+            var report = makeReport(samples: 60)
+            report.environment.previewWasVisible = true
+            report.document.utf8Bytes = bytes
+            report.document.sha256 = digest
+            report.preview = (0 ..< 20).map { previewSample(index: $0, milliseconds: 5) }
+            report.summarize()
+            XCTAssertEqual(report.budgets.last?.metric, "preview render")
+
+            report.document.fileKind = "mdx"
+            report.summarize()
+            XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight"])
+            XCTAssertEqual(report.previewRender?.count, 20)
+        }
+    }
+
     func testPreviewBudgetNeedsEveryConfiguredSample() {
         for (count, timeouts) in [(20, 0), (19, 1), (1, 3), (0, 3)] {
             var report = makeReport(samples: 60)

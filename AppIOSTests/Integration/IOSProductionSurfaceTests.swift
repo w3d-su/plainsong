@@ -140,6 +140,7 @@ final class IOSProductionSurfaceTests: XCTestCase {
         let (runtime, container, preview) = try makeMountedPreviewPane()
         let target = try XCTUnwrap(runtime.performanceProbe.target())
         let window = try XCTUnwrap(preview.window)
+        XCTAssertEqual(target.fileKind, "markdown", "The preview budget looks for this name")
 
         XCTAssertFalse(target.previewIsVisible(), "The source-only layout leaves the preview mounted")
         runtime.scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
