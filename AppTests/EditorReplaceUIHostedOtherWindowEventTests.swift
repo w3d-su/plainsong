@@ -208,13 +208,18 @@ extension EditorFindHostedGateTests {
         XCTAssertNil(app.pendingExternalTexts[url])
     }
 
-    /// SwiftUI unmounts the window's bar, replacement row and editor in this call.
+    /// SwiftUI unmounts the window's bar, replacement row and editor in this call. On macOS 15 a
+    /// document switch can reach the editor on a later run-loop turn, so the editor may still be
+    /// bound to the previous document here.
     private func tearDownContent(of hosted: HostedReplaceWorkspace) throws {
-        let app = hosted.appState
-        XCTAssertFalse(app.liveEditorDocumentBindingInstallations(for: app.shownSession).isEmpty)
+        let registry = hosted.appState.registry
+        let installation = try XCTUnwrap(editorCoordinator(in: hosted.window)?.currentDocumentBindingInstallation)
+        XCTAssertNotNil(registry.editorBindingInstallations[installation])
+        let others = registry.editorBindingInstallations.count - 1
         let member = try XCTUnwrap(hosted.group.members.first { $0.window === hosted.window })
         member.host.hostingView.rootView = AnyView(EmptyView())
         member.host.hostingView.layoutSubtreeIfNeeded()
-        XCTAssertTrue(app.liveEditorDocumentBindingInstallations(for: app.shownSession).isEmpty)
+        XCTAssertNil(registry.editorBindingInstallations[installation])
+        XCTAssertEqual(registry.editorBindingInstallations.count, others)
     }
 }
