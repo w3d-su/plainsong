@@ -36,6 +36,22 @@ Each launch has four recorded rounds of five cases: no search, a search in the w
 (`needle`, 40 matches in 40 files), the same search in the other window, a search in the other
 window for a word that is also on 1,275 lines of the typed document (`editor`), and `needle` in both.
 
+## Load
+
+The one-minute load average at the start of each launch:
+
+| Pair | Order | Before | After |
+| --- | --- | ---: | ---: |
+| 1 | before, after | 101.2 | 100.4 |
+| 2 | after, before | 12.0 | 24.1 |
+| 3 | before, after | 9.4 | 35.0 |
+
+In pairs 2 and 3 the changed build ran under the higher load. That does not explain the slower key.
+The case without a search is the control, and it shows no difference: its median key after 505 ms is
+7.0 ms before and 6.9 ms after, and its longest main thread wait 10.5 and 9.5 ms. Pair 1 ran
+both builds at the same load and shows the slowdown too: with a search in the other window, its
+slowest key goes from 15.2 to 34.3 ms and its longest wait from 10.7 to 28.1 ms.
+
 ## Results
 
 Milliseconds, as the median of the three launches. The change is the median difference within a
