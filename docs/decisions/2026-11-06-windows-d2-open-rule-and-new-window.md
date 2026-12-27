@@ -34,13 +34,15 @@ in the window the request came from, so no blank window is left behind. When the
 window's own WD1 check finds the file in another window (that window opened it in the
 meantime), the new window closes the same way and the other window comes forward.
 
-Known limit: a request expires three seconds after it was made. A window that took the
-request and attaches later closes while still empty. A scene SwiftUI creates only after the
-expiry took nothing, so it stays as an ordinary empty window; the expired open is reported
-in the requesting window and never runs there
-(`testANewWindowThatNeverOpensIsReportedInTheRequestingWindow`). Closing such a scene was
-not done because nothing tells it apart from a scene the user asked for (a Dock reopen). An
-external event's scene is told apart: it receives the URL before its window attaches.
+A request expires three seconds after it was made, and the requesting window reports it. The
+open never runs there (`testANewWindowThatNeverOpensIsReportedInTheRequestingWindow`). A window
+that took the request and attaches later closes while still empty. So does a scene that SwiftUI
+creates only after the expiry, as in a slow launch: an expired open leaves a note, and the next
+new-window scene that finds no waiting request takes the note and closes
+(`testASceneThatAppearsAfterItsOpenExpiredClosesInsteadOfStayingBlank`). A scene of the
+app-owned window never takes one, because a Dock reopen also makes a scene without a request.
+An external event's scene is told apart: it receives the URL before its window attaches, and
+keeps its file (`testAnEventSceneAfterAnExpiredOpenKeepsItsFile`).
 
 Only the home window restores at launch: a window that New Window or a WD7 open creates
 never restores (§6.1). Until E decides restoration (WD5), only the app-owned window sets
