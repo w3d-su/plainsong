@@ -71,6 +71,11 @@ final class MarkdownSTTextView: STTextView {
         textDragOrigin = nil
     }
 
+    override init(frame frameRect: NSRect) {
+        _ = Self.selectionMenuValidation
+        super.init(frame: frameRect)
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshEditorSelectionColor()

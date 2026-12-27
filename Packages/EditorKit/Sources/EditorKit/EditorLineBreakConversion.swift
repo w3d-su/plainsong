@@ -212,11 +212,10 @@ extension MarkdownTextViewCoordinator {
             preWriteRevision = revision
             suspendedPresentation = suspendBatchReplacePresentation(in: textView)
             insertAuthorizedBatch(
-                edit.replacement,
+                .plain(edit.replacement),
                 enclosing: edit.range,
                 postSelection: postSelection,
-                preWriteSource: plan.source,
-                preWriteRevision: revision,
+                preWrite: EditorDocumentSourceSnapshot(source: plan.source, revision: revision),
                 in: textView
             )
         }
