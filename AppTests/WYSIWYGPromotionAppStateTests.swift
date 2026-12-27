@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MarkdownCore
 @testable import Plainsong
@@ -55,6 +56,78 @@ final class WYSIWYGPromotionAppStateTests: XCTestCase {
         XCTAssertEqual(MenuBarSnapshot(appState: relaunched).layoutModeCommandTitle, "Show WYSIWYG")
         relaunched.cycleLayoutMode()
         XCTAssertTrue(relaunched.shouldUseWYSIWYGPresentation)
+    }
+
+    func testMechanismFailureRecoversEveryWYSIWYGWindowAndRefreshesOtherLayoutChoices() throws {
+        let (defaults, suiteName) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let owner = AppState(shownSession: DocumentSession(text: "**原文**"), userDefaults: defaults)
+        let sibling = owner.makeSiblingFacade(admitsFileOperations: true)
+        let source = owner.makeSiblingFacade(admitsFileOperations: true)
+        let preview = owner.makeSiblingFacade(admitsFileOperations: true)
+        preview.setLayoutMode(.sourcePreview)
+        owner.setLayoutMode(.wysiwyg)
+        sibling.setLayoutMode(.wysiwyg)
+        XCTAssertEqual(source.layoutModeCommandTitle, "Show WYSIWYG")
+        var sourceWasNotified = false
+        let observation = source.objectWillChange.sink { _ in sourceWasNotified = true }
+        defer { observation.cancel() }
+
+        sibling.handleWYSIWYGMechanismFailure("storage unavailable")
+
+        for window in [owner, sibling] {
+            XCTAssertEqual(window.layoutMode, .sourceOnly)
+            XCTAssertFalse(window.shouldUseWYSIWYGPresentation)
+            XCTAssertTrue(window.wysiwygFallbackMessage?.contains("storage unavailable") == true)
+        }
+        XCTAssertEqual(owner.shownSession.text, "**原文**")
+        XCTAssertTrue(sourceWasNotified)
+        XCTAssertEqual(source.layoutMode, .sourceOnly)
+        XCTAssertEqual(source.layoutModeCommandTitle, "Show Preview")
+        XCTAssertNil(source.wysiwygFallbackMessage)
+        XCTAssertEqual(preview.layoutMode, .sourcePreview)
+        XCTAssertNil(preview.wysiwygFallbackMessage)
+        XCTAssertNil(defaults.object(forKey: "Plainsong.settings.experimentalWYSIWYGEnabled"))
+
+        owner.dismissWYSIWYGFallbackMessage()
+        sibling.handleWYSIWYGMechanismFailure("duplicate failure")
+        XCTAssertNil(owner.wysiwygFallbackMessage)
+    }
+
+    func testSiblingCreatedAfterMechanismFailureRechecksSharedHealth() throws {
+        let (defaults, suiteName) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let owner = AppState(userDefaults: defaults)
+        owner.registry.isWYSIWYGMechanismHealthy = false
+        defaults.set(EditorLayoutMode.wysiwyg.rawValue, forKey: AppState.layoutModeDefaultsKey)
+
+        let sibling = owner.makeSiblingFacade(admitsFileOperations: true)
+
+        XCTAssertEqual(sibling.layoutMode, .sourceOnly)
+        XCTAssertFalse(sibling.shouldUseWYSIWYGPresentation)
+        XCTAssertEqual(sibling.wysiwygFallbackMessage, unhealthyMessage)
+        XCTAssertEqual(
+            defaults.string(forKey: AppState.layoutModeDefaultsKey),
+            EditorLayoutMode.sourceOnly.rawValue
+        )
+    }
+
+    func testReopenedOwnerRechecksWYSIWYGAfterSettingsChangedWhileClosed() throws {
+        let (defaults, suiteName) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let owner = AppState(userDefaults: defaults)
+        XCTAssertTrue(WindowFacadeHolder(owner: owner).facade === owner)
+        owner.setLayoutMode(.wysiwyg)
+        KeyWindowRouter.shared.closeFacade(owner)
+
+        owner.preferences.setExperimentalWYSIWYGEnabled(false)
+
+        let reopened = WindowFacadeHolder(owner: owner)
+        defer { KeyWindowRouter.shared.closeFacade(owner) }
+        XCTAssertTrue(reopened.facade === owner)
+        XCTAssertEqual(reopened.facade.layoutMode, .sourceOnly)
+        XCTAssertEqual(reopened.facade.wysiwygFallbackMessage, disabledMessage)
+        XCTAssertEqual(defaults.string(forKey: AppState.layoutModeDefaultsKey), EditorLayoutMode.sourceOnly.rawValue)
     }
 
     func testOptOutStoredBeforeThePromotionStillTurnsWYSIWYGOff() throws {
@@ -124,6 +197,8 @@ final class WYSIWYGPromotionAppStateTests: XCTestCase {
 
     private let disabledMessage =
         "WYSIWYG is turned off in Settings; falling back to source-only layout without changing source text."
+    private let unhealthyMessage =
+        "WYSIWYG editor mechanism is unhealthy; falling back to source-only layout without changing source text."
 
     private func makeDefaults() throws -> (UserDefaults, String) {
         let suiteName = "PlainsongWYSIWYGPromotionTests.\(UUID().uuidString)"

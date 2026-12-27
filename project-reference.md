@@ -1257,6 +1257,9 @@ format. The 2026-10-18 profile above, and every earlier budget, stay in that arc
 On `main` WYSIWYG is Experimental and off by default. Draft #213 offers the layout by
 default, preserves stored opt-outs and keeps first launch source-only. Promotion requires
 owner dogfood, actual Zhuyin sign-off and a dated decision (`docs/wysiwyg-release-checklist.md` D.4).
+A mechanism failure disables WYSIWYG across the registry until relaunch. Each WYSIWYG
+window falls back to source only with a notice. Other layouts stay put. A retained
+window rechecks availability on reopen, including any Settings opt-out while closed.
 
 Approach: stay on TextKit 2 (no contentEditable). The source text remains the model; the
 editor *folds* markdown tokens via rendering, not text mutation:

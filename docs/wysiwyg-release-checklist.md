@@ -312,6 +312,15 @@ turned this into a **three-state** cycle per `project-reference.md` §13.
   disturbing a source + preview window. A direct request while disabled shows the same
   fallback notice. Evidence: `WYSIWYGPromotionAppStateTests`.
 
+The candidate adds three D.3 checks in `WYSIWYGPromotionAppStateTests`.
+
+- `testMechanismFailureRecoversEveryWYSIWYGWindowAndRefreshesOtherLayoutChoices` checks
+  per-window fallback and the notification that updates the source window’s layout choices.
+- `testSiblingCreatedAfterMechanismFailureRechecksSharedHealth` checks a newly connected
+  façade against the process-wide mechanism state.
+- `testReopenedOwnerRechecksWYSIWYGAfterSettingsChangedWhileClosed` checks the retained
+  window when the owner turns off WYSIWYG in Settings while that window is closed.
+
 ### D.4 Experimental vs stable labeling
 
 The two checked items record the **Experimental release**. Only the third item can

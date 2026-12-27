@@ -229,7 +229,8 @@ final class AppDocumentRegistry: ObservableObject {
     @Published var workspaceMutationOperationRecoveryLoadFailed = false
     @Published var workspaceMutationTextRecoveryLoadFailed = false
     let preferences: PlainsongPreferences
-    var isWYSIWYGMechanismHealthy = true
+    /// Source and preview windows also need to remove the layout from their pickers.
+    @Published var isWYSIWYGMechanismHealthy = true
 
     /// Loads recents and each recovery store exactly once, in `AppState.init`'s order.
     init(

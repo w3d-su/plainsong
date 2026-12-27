@@ -62,10 +62,13 @@ extension AppState {
     }
 
     func handleWYSIWYGMechanismFailure(_ reason: String) {
-        guard isWYSIWYGMechanismHealthy || layoutMode == .wysiwyg else { return }
+        guard isWYSIWYGMechanismHealthy else { return }
 
         storeWYSIWYGMechanismHealthy(false)
-        recoverFromUnavailableWYSIWYG(reason: reason)
+        // Health is shared, but each window owns its layout and fallback banner.
+        for peer in KeyWindowRouter.shared.peers(of: self) where peer.layoutMode == .wysiwyg {
+            peer.recoverFromUnavailableWYSIWYG(reason: reason)
+        }
     }
 
     /// Republishes only the shown session's file URL and kind, which the title, the jump bar and
@@ -87,7 +90,7 @@ extension AppState {
         scheduleAutosave()
     }
 
-    private func reconcileLayoutModeAvailability() {
+    func reconcileLayoutModeAvailability() {
         guard layoutMode == .wysiwyg, !isExperimentalWYSIWYGAvailable else { return }
 
         let reason = preferences.experimentalWYSIWYGEnabled

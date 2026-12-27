@@ -175,6 +175,8 @@ final class AppState: ObservableObject {
         KeyWindowRouter.shared.track(self)
         installSharedRegistryHook()
         installPreferencesFanoutIfNeeded()
+        // A sibling created after a process-wide mechanism failure must not restore WYSIWYG.
+        reconcileLayoutModeAvailability()
         observeCurrentDocument()
         if admitsFileOperations {
             retainUnanchoredManagedSessionOwnership(for: shownSession)
