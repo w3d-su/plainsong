@@ -33,151 +33,40 @@ extension CompletionEngine {
         ("Frontmatter Block", "---\ntitle: \ndescription: \ndate: \ntags: []\ndraft: false\nslug: \n---\n\n"),
     ]
 
-    func languageCompletions(context: CompletionContext, workspace: CompletionWorkspace) -> [Completion] {
-        let candidates = Self.languageIDs.enumerated().map { offset, language in
-            RankedCompletion(
-                completion: Completion(
-                    label: language,
-                    insertText: language,
-                    kind: .language,
-                    replacementRange: context.replacementRange
-                ),
-                matchText: language,
-                order: offset
-            )
+    func completions(for context: CompletionContext, in text: String, workspace: CompletionWorkspace) -> [Completion] {
+        let range = context.replacementRange
+        var ranking = CompletionRanking(context: context, recentIDs: workspace.recentlyUsedCompletionIDs)
+        switch context.source {
+        case let .destination(image, dotSlash):
+            if !image { ranking.add(workspace.markdownFilePaths, kind: .filePath, dotSlash: dotSlash) }
+            ranking.add(workspace.imageFilePaths, kind: .imagePath, dotSlash: dotSlash)
+            if !image { ranking.add(workspace.currentFileHeadingAnchors, kind: .headingAnchor) }
+        case .language:
+            ranking.add(Self.languageIDs, kind: .language)
+            return ranking.languages(keeping: context.query)
+        case .component:
+            ranking.add(unique(workspace.componentNames + MDXImportParser.componentNames(in: text)), kind: .component)
+        case .frontmatter:
+            ranking.add(unique(Self.builtInFrontmatterKeys + workspace.frontmatterKeys), kind: .frontmatterKey)
+        case .emoji:
+            for (name, character) in Self.emojiShortcodes {
+                ranking.offer(name) { range in
+                    Completion(id: "emoji:\(name)", label: ":\(name):", insertText: character,
+                               kind: .emoji, replacementRange: range)
+                }
+            }
+        case .snippet:
+            return Self.snippets.compactMap { label, insertion in
+                guard range.location == 0 || label != "Frontmatter Block" else { return nil }
+                return Completion(label: label, insertText: insertion, detail: "Markdown snippet",
+                                  kind: .snippet, replacementRange: range)
+            }
         }
-        return ranked(candidates, query: context.query, workspace: workspace)
+        return ranking.results
     }
 
-    func linkCompletions(context: DestinationContext, workspace: CompletionWorkspace) -> [Completion] {
-        var candidates: [RankedCompletion] = []
-        let paths = workspace.markdownFilePaths.map { ($0, Completion.Kind.filePath) } +
-            workspace.imageFilePaths.map { ($0, Completion.Kind.imagePath) }
-
-        for (offset, pathAndKind) in paths.enumerated() {
-            let (path, kind) = pathAndKind
-            let displayPath = context.prefixesDotSlash ? "./\(path)" : path
-            candidates.append(RankedCompletion(
-                completion: Completion(
-                    id: "\(kind.rawValue):\(path)",
-                    label: displayPath,
-                    insertText: displayPath,
-                    kind: kind,
-                    replacementRange: context.replacementRange
-                ),
-                matchText: path,
-                order: offset
-            ))
-        }
-
-        let anchorOffset = candidates.count
-        for (offset, anchor) in workspace.currentFileHeadingAnchors.enumerated() {
-            candidates.append(RankedCompletion(
-                completion: Completion(
-                    label: anchor,
-                    insertText: anchor,
-                    kind: .headingAnchor,
-                    replacementRange: context.replacementRange
-                ),
-                matchText: anchor,
-                order: anchorOffset + offset
-            ))
-        }
-
-        return ranked(candidates, query: context.matchQuery, workspace: workspace)
-    }
-
-    func imageCompletions(context: DestinationContext, workspace: CompletionWorkspace) -> [Completion] {
-        let candidates = workspace.imageFilePaths.enumerated().map { offset, path in
-            let displayPath = context.prefixesDotSlash ? "./\(path)" : path
-            return RankedCompletion(
-                completion: Completion(
-                    id: "imagePath:\(path)",
-                    label: displayPath,
-                    insertText: displayPath,
-                    kind: .imagePath,
-                    replacementRange: context.replacementRange
-                ),
-                matchText: path,
-                order: offset
-            )
-        }
-
-        return ranked(candidates, query: context.matchQuery, workspace: workspace)
-    }
-
-    func emojiCompletions(context: CompletionContext, workspace: CompletionWorkspace) -> [Completion] {
-        let candidates = Self.emojiShortcodes.enumerated().map { offset, emoji in
-            RankedCompletion(
-                completion: Completion(
-                    id: "emoji:\(emoji.name)",
-                    label: ":\(emoji.name):",
-                    insertText: emoji.character,
-                    kind: .emoji,
-                    replacementRange: context.replacementRange
-                ),
-                matchText: emoji.name,
-                order: offset
-            )
-        }
-
-        return ranked(candidates, query: context.query, workspace: workspace)
-    }
-
-    func frontmatterCompletions(context: CompletionContext, workspace: CompletionWorkspace) -> [Completion] {
-        let keys = unique(Self.builtInFrontmatterKeys + workspace.frontmatterKeys)
-        let candidates = keys.enumerated().map { offset, key in
-            RankedCompletion(
-                completion: Completion(
-                    label: key,
-                    insertText: "\(key): ",
-                    kind: .frontmatterKey,
-                    replacementRange: context.replacementRange
-                ),
-                matchText: key,
-                order: offset
-            )
-        }
-
-        return ranked(candidates, query: context.query, workspace: workspace)
-    }
-
-    func componentCompletions(
-        context: CompletionContext,
-        text: String,
-        workspace: CompletionWorkspace
-    ) -> [Completion] {
-        let names = unique(workspace.componentNames + MDXImportParser.componentNames(in: text))
-        let candidates = names.enumerated().map { offset, name in
-            RankedCompletion(
-                completion: Completion(
-                    label: name,
-                    insertText: name,
-                    kind: .component,
-                    replacementRange: context.replacementRange
-                ),
-                matchText: name,
-                order: offset
-            )
-        }
-
-        return ranked(candidates, query: context.query, workspace: workspace)
-    }
-
-    func snippetCompletions(context: CompletionContext) -> [Completion] {
-        var snippets = Self.snippets
-        if context.replacementRange.location > 0 {
-            snippets.removeAll { $0.label == "Frontmatter Block" }
-        }
-
-        return snippets.map { snippet in
-            Completion(
-                label: snippet.label,
-                insertText: snippet.insertText,
-                detail: "Markdown snippet",
-                kind: .snippet,
-                replacementRange: context.replacementRange
-            )
-        }
+    private func unique(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0).inserted }
     }
 }

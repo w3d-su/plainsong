@@ -8,14 +8,13 @@ extension MarkdownTextView {
         coordinator.detachCommandProxy(from: textView)
         coordinator.detachScrollProxy()
         coordinator.detachVisibleRangeReporter()
-        coordinator.cancelCompletionRequest()
         coordinator.cancelPendingNavigationTasks()
         coordinator.invalidateDeferredSelectionPublication()
         coordinator.detachDeferredDocumentTransitionInstallationHandler()
         coordinator.invalidateReconciledPresentation = nil
         coordinator.invalidateDeferredReconciledSourcePresentation()
         coordinator.minimumReconciledHighlightRevision = nil
-        coordinator.revokeInstalledDocumentBinding()
+        coordinator.revokeInstalledDocumentBinding(in: textView)
         coordinator.detachImageThumbnailPresentation(from: textView)
         textView.textDelegate = nil
     }

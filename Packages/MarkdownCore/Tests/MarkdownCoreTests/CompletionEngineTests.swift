@@ -20,12 +20,12 @@ final class CompletionEngineTests: XCTestCase {
     func testFenceInfoLanguageContext() {
         let results = completions(from: "```sw<caret>")
 
-        XCTAssertEqual(results.first?.label, "swift")
-        XCTAssertEqual(results.first?.insertText, "swift")
+        XCTAssertEqual(results.map(\.label), ["sw", "swift"])
+        XCTAssertEqual(results.first?.insertText, "sw")
         XCTAssertEqual(results.first?.replacementRange, NSRange(location: 3, length: 2))
 
         let tildeResults = completions(from: "~~~py<caret>")
-        XCTAssertEqual(tildeResults.first?.label, "python")
+        XCTAssertEqual(tildeResults.map(\.label), ["py", "python"])
         XCTAssertEqual(tildeResults.first?.replacementRange, NSRange(location: 3, length: 2))
     }
 
@@ -40,7 +40,7 @@ final class CompletionEngineTests: XCTestCase {
 
     func testFenceInfoContextReturnsAfterTheFenceCloses() {
         let results = completions(from: "```swift\nlet x = 1\n```\n\n```py<caret>")
-        XCTAssertEqual(results.first?.label, "python")
+        XCTAssertEqual(results.map(\.label), ["py", "python"])
         XCTAssertEqual(results.first?.replacementRange, NSRange(location: 27, length: 2))
     }
 

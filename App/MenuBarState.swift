@@ -11,9 +11,6 @@ struct MenuBarSnapshot: Equatable {
     /// Edit ▸ Replace / Replace All: bar visible, row expanded, valid value. Display only;
     /// the action re-checks this and the key-window responder context itself.
     var canReplace: Bool
-    var canSave: Bool
-    /// File ▸ Save As…: Save's eligibility, or a missing-file prompt for the shown document.
-    var canSaveAs: Bool
     var canExportHTML: Bool
     var canUseWorkspaceSearch: Bool
     var layoutModeCommandTitle: String
@@ -33,8 +30,6 @@ struct MenuBarSnapshot: Equatable {
         guard let appState else {
             hasOpenDocument = false
             canReplace = false
-            canSave = false
-            canSaveAs = false
             canExportHTML = false
             canUseWorkspaceSearch = false
             layoutModeCommandTitle = "Show Preview"
@@ -45,8 +40,6 @@ struct MenuBarSnapshot: Equatable {
         canReplace = appState.hasOpenDocument
             && appState.editorFindHost.ui.isReplaceRowActive
             && appState.editorFindHost.ui.replacementValidity == .valid
-        canSave = appState.canSave
-        canSaveAs = appState.canSaveAs
         canExportHTML = appState.canExportCurrentDocumentAsHTML
         canUseWorkspaceSearch = appState.canUseWorkspaceSearch
         layoutModeCommandTitle = appState.layoutModeCommandTitle
@@ -63,6 +56,8 @@ struct MenuBarSnapshot: Equatable {
 @MainActor
 final class MenuBarState: ObservableObject {
     @Published private(set) var snapshot: MenuBarSnapshot
+    /// File ▸ Save and Save As…: refreshed in the same pass, published separately.
+    let saveMenu: SaveMenuState
 
     private var subscription: AnyCancellable?
     private var subscribedFacadeID: ObjectIdentifier?
@@ -78,6 +73,7 @@ final class MenuBarState: ObservableObject {
             appState: target,
             recentItemURLs: registryFacade?.recentItemURLs ?? []
         )
+        saveMenu = SaveMenuState(appState: target)
         bind(target: target, registryFacade: registryFacade)
     }
 
@@ -85,6 +81,7 @@ final class MenuBarState: ObservableObject {
     init(appState: AppState) {
         overriddenFacade = appState
         snapshot = MenuBarSnapshot(appState: appState)
+        saveMenu = SaveMenuState(appState: appState)
         bind(target: appState, registryFacade: appState)
     }
 
@@ -128,6 +125,7 @@ final class MenuBarState: ObservableObject {
         if facadeID != subscribedFacadeID || registryID != subscribedRegistryID {
             bind(target: target, registryFacade: registryFacade)
         }
+        saveMenu.update(from: target)
         let next = MenuBarSnapshot(
             appState: target,
             recentItemURLs: registryFacade?.recentItemURLs ?? []

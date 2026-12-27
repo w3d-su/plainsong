@@ -25,12 +25,6 @@ extension MarkdownTextViewCoordinator {
         textView.imageFileDropHandler = nil
     }
 
-    func cancelCompletionRequest() {
-        completionRequestID += 1
-        completionTask?.cancel()
-        completionTask = nil
-    }
-
     func performCommand(_ command: MarkdownEditCommand, in textView: STTextView) {
         guard let proposal = EditingBehaviorsSupport.proposedCommand(
             command,
@@ -67,63 +61,6 @@ extension MarkdownTextViewCoordinator {
                     editingGuard: editingBehaviorGuard
                 )
             }
-        }
-    }
-
-    func textView(
-        _ textView: STTextView,
-        completionItemsAtLocation _: any NSTextLocation
-    ) async -> [any STCompletionItem]? {
-        guard !textView.hasMarkedText() else { return nil }
-        let text = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        let cursor = textView.selectedRange().location
-        var workspace = completionWorkspace
-        workspace.recentlyUsedCompletionIDs = recentCompletionIDs
-        completionRequestID += 1
-        let requestID = completionRequestID
-        completionTask?.cancel()
-
-        let task = Task.detached(priority: .userInitiated) {
-            CompletionEngine().complete(text: text, cursor: cursor, workspace: workspace)
-        }
-        completionTask = task
-        let completions = await task.value
-
-        if completionRequestID == requestID {
-            completionTask = nil
-        }
-
-        guard !task.isCancelled,
-              completionRequestID == requestID,
-              !completions.isEmpty
-        else {
-            return nil
-        }
-        return completions.map { MarkdownCompletionItem(completion: $0) }
-    }
-
-    func textView(_ textView: STTextView, insertCompletionItem item: any STCompletionItem) {
-        guard let item = item as? MarkdownCompletionItem else { return }
-        guard performPreflightedTextMutation(in: textView, {
-            EditorCompletionSupport.insert(
-                item.completion,
-                into: textView,
-                editingGuard: editingBehaviorGuard
-            )
-        }) else {
-            return
-        }
-        recentCompletionIDs = EditorCompletionSupport.recentCompletionIDs(
-            selecting: item.id,
-            existing: recentCompletionIDs
-        )
-    }
-
-    func requestCompletion(afterApplyingChangeIn textView: STTextView) {
-        Task { @MainActor [weak textView] in
-            await Task.yield()
-            guard let textView, !textView.hasMarkedText() else { return }
-            textView.complete(nil)
         }
     }
 

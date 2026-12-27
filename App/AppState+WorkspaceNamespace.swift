@@ -38,6 +38,7 @@ extension AppState {
             facade.completionWorkspaceTask?.cancel()
             facade.completionWorkspaceTask = nil
         }
+        publishNamespaceMutationToEditors()
         var seen: Set<ObjectIdentifier> = []
         for session in sessions where seen.insert(ObjectIdentifier(session)).inserted {
             let sessionIdentity = ObjectIdentifier(session)
@@ -59,6 +60,15 @@ extension AppState {
         precondition(workspaceMutationNamespaceDepth == 1)
         workspaceMutationWriteFences.removeAll()
         workspaceMutationNamespaceDepth = 0
+        publishNamespaceMutationToEditors()
+    }
+
+    /// The editor accepts no image during a namespace mutation (`editorImageAssetInserter`), and
+    /// a Trash can take a while. No published value changes with the depth.
+    private func publishNamespaceMutationToEditors() {
+        for facade in sharedWorkspaceFacades {
+            facade.shownSession.objectWillChange.send()
+        }
     }
 
     func drainWorkspaceMutationRefreshIfNeeded() {

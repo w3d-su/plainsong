@@ -12,7 +12,8 @@ final class MenuBarStateTests: XCTestCase {
         let menuState = MenuBarState(appState: appState)
 
         XCTAssertEqual(menuState.snapshot.hasOpenDocument, appState.hasOpenDocument)
-        XCTAssertEqual(menuState.snapshot.canSave, appState.canSave)
+        XCTAssertEqual(menuState.saveMenu.snapshot.canSave, appState.canSave)
+        XCTAssertEqual(menuState.saveMenu.snapshot.canSaveAs, appState.canSaveAs)
         XCTAssertEqual(
             menuState.snapshot.canUseWorkspaceSearch,
             appState.canUseWorkspaceSearch

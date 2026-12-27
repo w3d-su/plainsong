@@ -1,0 +1,16 @@
+arm	scenario	maxMs	count	passed
+main	markdown plain	0.002	200	1
+main	markdown newline	0.090	200	1
+main	markdown pair	0.145	50	1
+main	mdx plain	0.001	200	1
+main	mdx jsx trigger	0.213	50	1
+candidate	markdown plain	0.002	200	1
+candidate	markdown newline	0.138	200	1
+candidate	markdown pair	0.149	50	1
+candidate	mdx plain	0.001	200	1
+candidate	mdx jsx trigger	0.205	50	1
+fixed	markdown plain	0.005	200	1
+fixed	markdown newline	0.158	200	1
+fixed	markdown pair	0.187	50	1
+fixed	mdx plain	0.004	200	1
+fixed	mdx jsx trigger	0.247	50	1

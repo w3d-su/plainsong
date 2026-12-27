@@ -52,6 +52,7 @@ struct ActualIMEFoldBoundaryScenario: CaseIterable {
     let developmentPresentation: MarkdownEditorDevelopmentPresentation
     let verifiesLinkFoldAfterCommit: Bool
     let imagePresentationState: ActualIMEImagePresentationState?
+    let startsWithCompletion: Bool
 
     init(
         name: String,
@@ -60,7 +61,8 @@ struct ActualIMEFoldBoundaryScenario: CaseIterable {
         foldedRanges: [NSRange],
         developmentPresentation: MarkdownEditorDevelopmentPresentation = .inlineFoldReveal,
         verifiesLinkFoldAfterCommit: Bool = false,
-        imagePresentationState: ActualIMEImagePresentationState? = nil
+        imagePresentationState: ActualIMEImagePresentationState? = nil,
+        startsWithCompletion: Bool = false
     ) {
         self.name = name
         self.source = source
@@ -69,6 +71,7 @@ struct ActualIMEFoldBoundaryScenario: CaseIterable {
         self.developmentPresentation = developmentPresentation
         self.verifiesLinkFoldAfterCommit = verifiesLinkFoldAfterCommit
         self.imagePresentationState = imagePresentationState
+        self.startsWithCompletion = startsWithCompletion
     }
 
     static let allCases: [ActualIMEFoldBoundaryScenario] = {
