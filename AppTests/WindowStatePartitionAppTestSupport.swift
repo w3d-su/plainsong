@@ -129,7 +129,7 @@ struct WindowStatePartitionFixture {
         )
     }
 
-    /// The 16 `didSet { noteEditorReplaceAuthorityInputDidChange() }` inputs, each once
+    /// The 16 `didSet` inputs of the Replace authority generation, each once
     /// through the façade and once on its container.
     func authorityInputMutations() throws -> [WindowStatePartitionAuthorityMutation] {
         let facade = try facadeAuthorityWrites()

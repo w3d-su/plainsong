@@ -600,7 +600,7 @@ Format Table advances the restored caret to the end of a scalar if the new paddi
 | Use Selection for Find | ⌘E | set find pattern from selection; does not show bar |
 | Find and Replace… | (Edit menu, no shortcut; ⌥⌘F is Format Table) | show the find bar, expand its replacement row, focus/select the query |
 | Replace | (Edit menu, no shortcut) | replace the current match and advance; only while the bar is visible and the row expanded |
-| Replace All | (Edit menu, no shortcut) | replace every match as one undo step; same eligibility as Replace |
+| Replace All | (Edit menu, no shortcut) | replace the exact match set at invocation as one undo step. The button and menu recheck [eligibility](docs/editor-replace-gates.md#53-replace-all-ceiling-progress-and-cancellation) before preparation and commit. |
 | Link | ⌘K | `[sel](cursor)` |
 | Insert Inline Math | (Format menu) | `$x$` with `x` selected, or wrap a single-line selection as `$sel$`; inside an existing formula selects its content instead; refused (beep, no edit) in frontmatter, code, next to an unescaped `$`, or when the selection to wrap contains CR, LF, CRLF or a literal `$` (including one followed by a combining mark) |
 | Insert Display Math | (Format menu) | `$$` block padded to paragraph breaks; inside an existing formula selects its content; refused (beep, no edit) in frontmatter, code, or on list/quote/heading/table lines |

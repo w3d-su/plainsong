@@ -57,6 +57,8 @@ extension AppState {
     func toggleWorkspaceSearch() {
         guard canUseWorkspaceSearch else { return }
         if workspaceSearchUI.mode == .search, !isWorkspaceSidebarHiddenInKeyWindow {
+            // Both directions of ⇧⌘F supersede Replace All. Only opening Search requests focus.
+            advanceEditorReplaceAuthorityGeneration()
             selectWorkspaceSidebarMode(.files)
         } else {
             focusWorkspaceSearch()
