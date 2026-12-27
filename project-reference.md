@@ -705,6 +705,11 @@ names, and `completionWorkspace` republishes only when its value changes literal
   [one background query](docs/decisions/2026-12-21-export-diagrams-and-input.md)
   against its own temporary directory with rendering. The writer still checks
   the snapshot, ownership, actual destination and parent at publication.
+  After sending a complete artifact, the renderer closes its reply and waits for
+  request EOF. During repeated character edits, the host may coordinate normal
+  exit with the next edit in the same text storage for up to 100 ms. This is a
+  bounded exit-collision mitigation. It does not change revision cancellation,
+  successful-exit verification, or the release typing gate.
 - **Local assets:** custom scheme `asset://` via `WKURLSchemeHandler`. JS rewrites
   relative image/link `src` to `asset://<workspace-relative-path>`; the handler resolves
   against the current file's directory / workspace root. Render payloads carry an opaque

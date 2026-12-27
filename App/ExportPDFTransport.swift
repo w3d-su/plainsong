@@ -179,6 +179,14 @@ struct ExportPDFTransport: Sendable {
         return ExportRenderArtifact(data: data, omittedImageCount: omissions, shrunkPages: pages, timing: timing)
     }
 
+    /// The host validates the artifact and then closes its request pipe. The renderer
+    /// uses EOF as the release point for normal process exit.
+    func requireEOF() throws {
+        guard try (input.read(upToCount: 1) ?? Data()).isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
     private func read(_ count: Int) throws -> Data {
         var buffer = Data()
         // Callers validate the declared size against the limit for this frame first.

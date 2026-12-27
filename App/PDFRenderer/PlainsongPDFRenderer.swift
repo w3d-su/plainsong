@@ -52,6 +52,12 @@ private actor PDFChannel: PreviewAssetReading {
         finished = true
         try transport.sendArtifact(artifact, for: format, version: version)
     }
+
+    func closeReplyAndWaitForHost() throws {
+        // The host checks the complete artifact before releasing normal exit.
+        try transport.output.close()
+        try transport.requireEOF()
+    }
 }
 
 @main
@@ -74,6 +80,7 @@ private enum PlainsongPDFRenderer {
             do {
                 let request = try await channel.request()
                 try await render(request, channel: channel)
+                try await channel.closeReplyAndWaitForHost()
                 exit(EXIT_SUCCESS)
             } catch {
                 exit(EXIT_FAILURE)

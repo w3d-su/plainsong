@@ -21,6 +21,7 @@ final class ExportPDFWorker: Sendable {
     /// One queue per worker. A read left behind by a stalled export never holds up the next one.
     private let files = DispatchQueue(label: "app.plainsong.pdf-renderer.files", qos: .userInitiated)
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private let rendererExit: ExportRendererExit
     private let timeout: DispatchTimeInterval
     private let requestExit: @Sendable (Process) -> Void
     private let readTimeout: DispatchTimeInterval
@@ -29,12 +30,14 @@ final class ExportPDFWorker: Sendable {
     /// The renderer starts its own 15-second export timer before it asks for an image, so a read
     /// that reaches `readTimeout` belongs to an export that has already failed.
     init(timeout: DispatchTimeInterval = .seconds(180),
+         rendererExit: ExportRendererExit = ExportRendererExit(),
          requestExit: @escaping @Sendable (Process) -> Void = { $0.terminate() },
          readTimeout: DispatchTimeInterval = .seconds(15),
          loadAsset: @escaping @Sendable (URL, PreviewAssetAccessContext) throws -> (url: URL, data: Data) = {
              try PreviewController.exportAsset(at: $0, within: $1)
          })
     {
+        self.rendererExit = rendererExit
         self.timeout = timeout
         self.requestExit = requestExit
         self.readTimeout = readTimeout
@@ -57,6 +60,8 @@ final class ExportPDFWorker: Sendable {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 io.async { [self] in
+                    let edits = rendererExit.observeEdits()
+                    defer { NotificationCenter.default.removeObserver(edits) }
                     let location = PreviewController.exportAssetContext(
                         fileURL: change.fileURL,
                         workspaceRootURL: workspaceRootURL
@@ -81,12 +86,14 @@ final class ExportPDFWorker: Sendable {
 
     func stop(_ reason: ExportHTMLStopReason = .cancelled) {
         recordStop(reason)
+        rendererExit.cancel()
         terminate()
     }
 
     /// The app's run loop may stop before the normal grace period elapses.
     func stopForTermination() {
         recordStop(.cancelled)
+        rendererExit.cancel()
         forceExit()
     }
 
@@ -195,6 +202,11 @@ final class ExportPDFWorker: Sendable {
             case let .writeFailed(error): throw error
             }
         }
+        // The renderer has closed its response after the complete artifact. When the
+        // editor has a stable typing interval, release the child just after the next
+        // character notification to avoid overlapping STTextView's pointer call.
+        if rendererExit.arm() { rendererExit.waitForEdit() }
+        try channel.output.close()
         try requireSuccessfulExit(process, exited: exited)
         return artifact
     }
