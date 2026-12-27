@@ -202,8 +202,10 @@ final class ExportPDFWorker: Sendable {
             case let .writeFailed(error): throw error
             }
         }
-        // The renderer has closed its response after the complete artifact. When the
-        // editor has a stable typing interval, release the child just after the next
+        // The renderer has closed its response after the complete artifact. Verify that
+        // no trailing response bytes remain before releasing the request pipe.
+        try channel.requireEOF()
+        // When the editor has a stable typing interval, release the child just after the next
         // character notification to avoid overlapping STTextView's pointer call.
         if rendererExit.arm() { rendererExit.waitForEdit() }
         try channel.output.close()
