@@ -348,9 +348,12 @@ revision.
   the same canonical physical root share one `WorkspaceRootContext`, indexed weakly by
   the shared `AppDocumentRegistry` (D1c). A root has one scope start, watcher, snapshot,
   generation and scan per refresh; each participant keeps its own filtered tree,
-  expansion, selection, reload disposition and search. Namespace mutation is app-wide;
-  deferred refresh and image-placement counts stay per root, and drain services every
-  queued root. A departing participant clears only its own window tasks and search, and
+  expansion, selection, reload disposition and search. Namespace mutation is app-wide.
+  Once the write fences are installed and again when they are released, each distinct
+  session shown in a connected window publishes once so editors in every root can
+  disable and restore image drops and pastes. Deferred refresh and image-placement
+  counts stay per root, and drain services every queued root.
+  A departing participant clears only its own window tasks and search, and
   retires and releases only its own documents the root does not own, under the last
   release's preflight; the last reference runs D1b release. The warm-session
   LRU is one global cache: 8 warm sessions plus every installed document. An installed
@@ -529,7 +532,10 @@ replacement local to EditorKit.
   `scheme://…` with content after `://` (FTP, file or app links), or `mailto:` or `tel:`
   with content after the colon. The schemes `javascript`, `vbscript` and `data` (any case)
   always paste as text, as do `localhost:3000` and `Foo::bar`.
-- **Dragging selected text:** a drop outside the dragged text moves it, as one Undo step. A
+- **Dragging selected text:** the picture under the pointer shows the visible part of the
+  selection and starts exactly on top of it. It is drawn by EditorKit
+  (`EditorTextDragPicture`), because STTextView's own is misplaced and drops text from wrapped
+  lines. A drop outside the dragged text moves it, as one Undo step. A
   drop on the dragged text, either end included, changes nothing: the selection comes back
   and no Undo step is left. The drop is also refused, and nothing moves, when the text
   changed during the drag, when the view first has to install App's newer source, and during
@@ -553,6 +559,16 @@ replacement local to EditorKit.
   monospace cells per grapheme: two for East Asian Wide and Fullwidth characters (UAX #11)
   and emoji, none for combining marks and invisible format characters, and one for
   everything else, East Asian Ambiguous punctuation such as `’`, `—` and `…` included.
+- **Cut and Delete with several selections:** ⌘X and Edit ▸ Delete remove every selected
+  range as one edit, one App publication and one Undo step. The caret ends up at the first
+  range, as after the Delete key. App takes all of the ranges or none: a refused edit, a view
+  that first has to install App's newer source, and an IME composition all leave the text
+  undeleted, although Cut has already copied the selection. With only carets, neither command
+  does anything. A trailing caret still allows Copy, Cut and Delete when another range
+  has text. Undo selects the last nonempty range in selection order. A rejected publication
+  restores grouped selections and their direction. Read-only editors and active compositions
+  disable Cut and Delete. Copy requires a selectable editor and skips empty carets.
+  A single editable selection keeps STTextView's own deletion.
 - **Checkbox toggle:** ⌘L toggles `- [ ]`/`- [x]` on current line(s).
 - **Line-break conversions:** Format ▸ Line Breaks › Convert Soft Breaks to Hard Breaks…,
   Convert Hard Breaks to Soft Breaks… and Convert Soft Breaks to Paragraphs… (no
@@ -600,7 +616,7 @@ Format Table advances the restored caret to the end of a scalar if the new paddi
 | Use Selection for Find | ⌘E | set find pattern from selection; does not show bar |
 | Find and Replace… | (Edit menu, no shortcut; ⌥⌘F is Format Table) | show the find bar, expand its replacement row, focus/select the query |
 | Replace | (Edit menu, no shortcut) | replace the current match and advance; only while the bar is visible and the row expanded |
-| Replace All | (Edit menu, no shortcut) | replace every match as one undo step; same eligibility as Replace |
+| Replace All | (Edit menu, no shortcut) | replace the exact match set at invocation as one undo step. The button and menu recheck [eligibility](docs/editor-replace-gates.md#53-replace-all-ceiling-progress-and-cancellation) before preparation and commit. |
 | Link | ⌘K | `[sel](cursor)` |
 | Insert Inline Math | (Format menu) | `$x$` with `x` selected, or wrap a single-line selection as `$sel$`; inside an existing formula selects its content instead; refused (beep, no edit) in frontmatter, code, next to an unescaped `$`, or when the selection to wrap contains CR, LF, CRLF or a literal `$` (including one followed by a combining mark) |
 | Insert Display Math | (Format menu) | `$$` block padded to paragraph breaks; inside an existing formula selects its content; refused (beep, no edit) in frontmatter, code, or on list/quote/heading/table lines |
@@ -714,6 +730,49 @@ the rendered slug.
 
 ### 7.1 Web view setup
 
+- In macOS split view, Undo and Redo from the focused preview use the same native
+  history and Edit menu validation as Source, without moving focus. Only the editor
+  that published the current document revision and still owns the writer for
+  that window is eligible. Menu lookup never acquires the writer. Marked text,
+  an external resolution in progress, writer release (even on identical Reload)
+  and adoption by another window all block routing.
+  A whole-source write does not register an undo step. Switching document bindings
+  or installing different source from outside the editor (an App whole-source write,
+  reload, writer activation or reconciliation) discards stale undo and redo ranges,
+  including the edit still being published.
+  Rename, Move and an identical Reload release the writer but keep the text and its
+  history. In Source, the next Undo, Redo, paste, text drop from another view,
+  Services, yank or word-case edit takes the writer back before it changes the text,
+  as typing does, even if the view has not received the new revision yet.
+  A read-only editor or an active composition blocks paste, drop, Services insertion,
+  yank and word-case edits before writer activation. A blocked paste or drop cannot
+  start image placement. An outstanding placement checks editability again at commit.
+  Disabling input cancels marked text and restores any source it temporarily replaced.
+  Thumbnails recover without another keystroke. Navigation waiting for composition
+  retries when selection is available. A late IME update leaves both undisturbed.
+  A refused Services insertion or external text drop reports failure even if the
+  pasteboard read succeeded.
+  Paste, Services, yank, word-case commands and text dropped from another view first catch
+  up with App's revision. If the source has changed, the whole command is refused at every
+  caret, never applied to some of them. Typing or pressing Delete at several carets after a
+  cancelled composition follows the same rule; a commit still merges from its retained base.
+  When one native command edits several ranges, Source submits the result once.
+  Typing and keyboard deletion at several carets use native text replacement.
+  Decomposing Backspace removes one component at each insertion point and retains
+  each distinct resulting caret.
+  If two keyboard deletion ranges overlap, Source refuses the entire command
+  before changing the text. Adjacent ranges remain valid.
+  Single-selection behaviors such as pairing, skip-over, list continuation and
+  automatic completion do not run in the middle of a multi-range command.
+  An exact rollback restores every selection and keeps earlier Undo and Redo.
+  An accepted command is one Undo step, and Undo and Redo each submit once
+  ([multi-range history](docs/decisions/2026-12-23-multi-range-source-history.md)).
+  With several selections, Cut and Edit ▸ Delete check all ranges together (§6.3).
+  A rejected publication revokes Preview's target even when the text already
+  matches. Keep Mine with unchanged source preserves prior Undo and Redo. So do
+  refused typing, paste, text drops from another view, Services, yank, word-case and math commands, composition
+  commits and Replace operations that restore their exact starting revision and text; the
+  refusal itself is not registered. Formatting and Find remain focus-specific.
 - One `WKWebView` per editor pane loads the bundled `index.html` once and
   stays alive (re-render via JS, never reload the page per keystroke). Only the editor
   view's `@StateObject` state owns its `PreviewController`: closures stored on the
@@ -846,12 +905,12 @@ separate in-flight table with the same 64-entry bound. Failed renders remain
 reinitializes Mermaid, clears both tables, and re-renders every visible diagram because
 the theme is baked into its SVG. Checkbox inputs remain enabled and clickable. A click
 reaches a mounted editor as a native one-character edit (`EditorCommandProxy.replace`),
-its own ⌘Z step once the editor has focus (the click leaves focus in the preview), with
-the caret after it. A refused insertion or rejected publication preserves the selection
-and leaves no undo step. The editor takes it only with the clicked session's binding
-installed at the clicked revision, the expected character in place, and no WYSIWYG
-projection, marked text, pending writer lease or deferred document switch. The editor
-checks the binding, revision and expected UTF-16 text again after writer activation.
+its own ⌘Z step, with the caret after it. The click leaves focus in the preview, which
+routes Undo and Redo to that step (§7.1). A refused insertion or rejected publication
+preserves the selection and leaves no undo step. The editor takes it only with the clicked
+session's binding installed at the clicked revision, the expected character in place, and
+no WYSIWYG projection, marked text, pending writer lease or deferred document switch. The
+editor checks the binding, revision and expected UTF-16 text again after writer activation.
 If the editor is absent or refuses the click, App uses the same source range for a
 whole-source update. After a refusal, App rechecks that the same session is still
 shown at the clicked revision and that neither an external reload nor Keep Mine
@@ -1011,9 +1070,12 @@ attempt without a Decision Log entry.
   type-aware controls (string, date picker for `date`, tag token field for `tags`, toggle
   for `draft`).
 - Edits write back into the source text (panel ↔ text always derived from the document;
-  the text is the single source of truth). An inspector edit is computed from the session's
-  text at that moment and shown at once; editor typing reaches the panel after a 150 ms
-  pause, and the Yams parse reruns only when the frontmatter block itself changed.
+  the text is the single source of truth). The Inspector applies an edit to the current
+  session text and shows it in the panel immediately. Editor typing reaches the panel
+  after a 150 ms pause, and the Yams parse reruns only when the frontmatter block itself
+  changed. The session announces an Inspector edit when the latest count finishes, even
+  if typing replaced the pending count. Changed counts provide that update themselves.
+  With equal counts the session sends it explicitly. Typing alone requests no extra update.
 - Malformed YAML → panel shows raw text + error, never crashes, never rewrites what it
   cannot parse.
 - String and string-list form writes use explicitly quoted YAML scalars with serializer-owned

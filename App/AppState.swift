@@ -182,8 +182,9 @@ final class AppState: ObservableObject {
     }
 
     /// Each container's `didSet` hooks call back here, so a write through the façade or
-    /// directly on a container advances the Replace authority generation and records
-    /// Export as HTML… context changes exactly as the stored properties did.
+    /// directly on a container reaches the same Replace authority hook
+    /// (`noteEditorReplaceAuthorityInputDidChange` says when it advances the generation) and
+    /// records Export as HTML… context changes exactly as the stored properties did.
     private func connectContainers(registerWindow: Bool) {
         wire(windowState)
         if registerWindow {
@@ -200,19 +201,17 @@ final class AppState: ObservableObject {
         ]
     }
 
-    /// One registry callback fans out to every façade. The generation advances once.
+    /// One registry callback fans out to every façade. The generation advances at most once.
     private func installSharedRegistryHook() {
-        registry.onEditorReplaceAuthorityInputChange = { [weak registry] fileID, line in
+        registry.onEditorReplaceAuthorityInputChange = { [weak registry] mentions, fileID, line in
             guard let registry else { return }
             let peers = KeyWindowRouter.shared.facades(in: registry)
-            guard let first = peers.first else {
-                // No open window (the owner's closed and not yet reopened): the shared
-                // generation still advances, so a plan captured before the close is stale.
-                registry.replaceAuthority.advance(fileID: fileID, line: line)
-                return
+            registry.replaceAuthority.advance(fileID: fileID, line: line) { _, session in
+                // No open window (the owner's closed and not yet reopened): nothing resolves
+                // the URL, so a plan captured before the close becomes stale.
+                peers.first.map { mentions(session, $0.sessionStateURL(for: session)) } ?? true
             }
-            first.noteEditorReplaceAuthorityInputDidChange(fileID: fileID, line: line)
-            for peer in peers.dropFirst() {
+            for peer in peers {
                 peer.scheduleStaleEditorReplaceBlockedStatusCheck()
             }
         }

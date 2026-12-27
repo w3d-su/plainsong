@@ -50,6 +50,30 @@ final class WYSIWYGLayoutSwitchMarkedTextTests: XCTestCase {
         }
     }
 
+    func testReadOnlyCancellationClearsRetiredImageMarkersAfterLayoutSwitch() throws {
+        typealias Fixture = WYSIWYGImageThumbnailGateSupport
+        let end = Fixture.source.utf16.count
+        let editor = try Fixture.makeWindowedEditor(selection: NSRange(location: end, length: 0))
+        let view = editor.textView
+        view.setMarkedText("ㄓ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+        XCTAssertTrue(view.setWYSIWYGZeroWidthFoldingEnabled(false))
+        editor.coordinator.updateImageThumbnailPresentationConfiguration(
+            nil,
+            documentIdentity: EditorDocumentIdentity(rawValue: "test-document"),
+            isPresentationEnabled: false,
+            in: view
+        )
+        XCTAssertTrue(view.hasDeferredImageMarkerRemoval)
+        XCTAssertNotNil(Fixture.imageMarker(in: view, range: Fixture.imageRange))
+
+        view.isEditable = false
+
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(view.text, Fixture.source)
+        XCTAssertFalse(view.hasDeferredImageMarkerRemoval)
+        XCTAssertNil(Fixture.imageMarker(in: view, range: Fixture.imageRange))
+    }
+
     func testFreshThumbnailPlanSurvivesDeferredCleanupAfterLayoutSwitch() throws {
         typealias Fixture = WYSIWYGImageThumbnailGateSupport
         let end = Fixture.source.utf16.count

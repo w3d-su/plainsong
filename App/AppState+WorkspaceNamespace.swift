@@ -38,7 +38,6 @@ extension AppState {
             facade.completionWorkspaceTask?.cancel()
             facade.completionWorkspaceTask = nil
         }
-        publishNamespaceMutationToEditors()
         var seen: Set<ObjectIdentifier> = []
         for session in sessions where seen.insert(ObjectIdentifier(session)).inserted {
             let sessionIdentity = ObjectIdentifier(session)
@@ -49,6 +48,7 @@ extension AppState {
             _ = advanceSessionLifecycle(for: session)
             _ = advanceExternalDiskEventGeneration(for: session)
         }
+        publishNamespaceMutationToEditors()
     }
 
     func endWorkspaceNamespaceMutation(_ records: [WorkspaceSessionRelocationRecord]) {
@@ -63,11 +63,11 @@ extension AppState {
         publishNamespaceMutationToEditors()
     }
 
-    /// The editor accepts no image during a namespace mutation (`editorImageAssetInserter`), and
-    /// a Trash can take a while. No published value changes with the depth.
+    /// Image insertion checks the registry-wide depth, even in a different root. Refresh each
+    /// shown session once, after the write fences are in place or have all been released.
     private func publishNamespaceMutationToEditors() {
-        for facade in sharedWorkspaceFacades {
-            facade.shownSession.objectWillChange.send()
+        for session in registry.sessions(from: [.windowDocuments]) {
+            session.objectWillChange.send()
         }
     }
 
