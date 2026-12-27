@@ -39,6 +39,18 @@ small replies. Keep the existing termination and cancellation checks.
 Ordinary stops still allow 500 ms before escalation. Tell the user how to
 reduce the document instead of automatically suggesting an identical retry.
 
+The app reads each image for the renderer, and nothing can interrupt an open
+or a read inside the kernel, for example on a volume that stopped answering.
+Read on a second queue and wait for the bytes, a stop or 15 seconds. An edit,
+a cancel, termination or the 180-second limit ends the wait at once. The
+renderer starts its own fifteen-second export timer before it requests an
+image, so a read that takes this long belongs to an export that has already
+failed. The app reports the same time-out. The blocked read keeps one thread
+until the kernel returns, then its bytes are dropped. Each worker has its own
+read queue, so the next export does not wait behind that read. One queue for
+all workers would hold every later export behind a stalled volume. This does
+not cover the folder lookup before the process starts.
+
 ## Measure the end of the operation
 
 The first edit to the document being exported must still cancel without a

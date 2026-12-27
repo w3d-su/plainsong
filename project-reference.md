@@ -690,6 +690,8 @@ names, and `completionWorkspace` republishes only when its value changes literal
   `renderComplete`. Timing is optional. A broken transfer reports the renderer's
   exit status or signal without retaining stderr. Exceeding 8,192 image
   requests or 256 MiB of image transfers stops the export with a resource notice.
+  An image read that takes 15 seconds ends the export with the time-out notice.
+  A stop never waits for a blocked read.
   Before announcing readiness the renderer rejects HTML over 64 MiB and PDF
   over 128 MiB with a format-specific size notice. The host also enforces both limits.
   Print stays in the app. Only windowless captures on macOS 27 queue a no-op
