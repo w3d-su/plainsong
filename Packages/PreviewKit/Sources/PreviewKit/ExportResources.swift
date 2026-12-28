@@ -11,360 +11,239 @@ public enum ExportFileName {
     }
 
     public static func make(for fileURL: URL?, source: String = "", pathExtension: String = "html") -> String {
-        if let title = frontmatterTitle(in: source) {
-            let clean = sanitize(title)
-            if !clean.isEmpty { return "\(clean).\(pathExtension)" }
-        }
-        let fallback = sanitize(fileURL?.deletingPathExtension().lastPathComponent ?? "")
-        return "\(fallback.isEmpty ? "Untitled" : fallback).\(pathExtension)"
+        let raw = frontmatterTitle(in: source).map(sanitize).flatMap { $0.isEmpty ? nil : $0 }
+            ?? sanitize(fileURL?.deletingPathExtension().lastPathComponent ?? "")
+        return "\(raw.isEmpty ? "Untitled" : raw).\(pathExtension)"
     }
 
     private static func sanitize(_ value: String) -> String {
-        var cleaned = ""
-        for scalar in value.unicodeScalars {
-            let replace = CharacterSet.controlCharacters.contains(scalar) || scalar == "/" || scalar == ":"
-            cleaned.unicodeScalars.append(replace ? "-" : scalar)
-        }
-        let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "." })
+        let cleaned = String(String.UnicodeScalarView(value.unicodeScalars.map {
+            CharacterSet.controlCharacters.contains($0) || $0 == "/" || $0 == ":" ? "-" : $0
+        }))
         var bounded = ""
-        for ch in trimmed {
-            guard ch.utf8.count <= 200 - bounded.utf8.count else { break }
-            bounded.append(ch)
+        for ch in cleaned.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "." }) {
+            guard ch.utf8.count <= 200 - bounded.utf8.count else { break }; bounded.append(ch)
         }
         return bounded
     }
 }
 
-// MARK: - Bundled WOFF2 Font Manifest & Process-Wide Data URI Cache
-
 enum ExportFontManifest {
-    private struct Document: Decodable { let format: String; let files: [String] }
-    private static let maximumFontBytes = 1_048_576
+    private struct Document: Decodable { let format: String, files: [String] }
     private static let uriCache = OSAllocatedUnfairLock(initialState: [String: String]())
 
-    static func woff2FileNames(in previewDirectory: URL?) -> Set<String> {
-        guard let dir = previewDirectory,
-              let data = try? Data(contentsOf: dir.appendingPathComponent("font-manifest.json")),
-              let manifest = try? JSONDecoder().decode(Document.self, from: data),
-              manifest.format == "woff2"
-        else { return [] }
-        return Set(manifest.files.filter(isBundledWoff2Name))
+    static func woff2FileNames(in previewDir: URL?) -> Set<String> {
+        guard let dir = previewDir, let data = try? Data(contentsOf: dir.appendingPathComponent("font-manifest.json")),
+              let doc = try? JSONDecoder().decode(Document.self, from: data), doc.format == "woff2" else { return [] }
+        return Set(doc.files.filter { name in
+            name.hasSuffix(".woff2") && name.count > 6 && name.count < 200
+                && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
+        })
     }
 
-    static func dataURI(fileName: String, fontDirectory: URL, manifest: Set<String>) -> String? {
-        guard manifest.contains(fileName), isBundledWoff2Name(fileName) else { return nil }
-        let dir = fontDirectory.standardizedFileURL.resolvingSymlinksInPath()
-        let fileURL = dir.appendingPathComponent(fileName, isDirectory: false)
-            .standardizedFileURL.resolvingSymlinksInPath()
-        let dirPath = AssetContainment.directoryPath(dir)
-        let filePath = fileURL.path(percentEncoded: false)
-        guard fileURL.lastPathComponent == fileName,
-              AssetContainment.isContained(path: filePath, within: dirPath) else { return nil }
-        // Cache immutable bundled woff2 URIs across exports in the process.
-        if let cached = uriCache.withLock({ $0[filePath] }) { return cached }
-        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty, data.count <= maximumFontBytes else {
-            return nil
-        }
-        let uri = "data:font/woff2;base64,\(data.base64EncodedString())"
-        uriCache.withLock { if $0.count < 64 { $0[filePath] = uri } }
-        return uri
-    }
-
-    static func bundledFileName(from source: String) -> String? {
+    static func dataURI(for source: String, fontDirectory: URL, manifest: Set<String>) -> String? {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains(".."), !trimmed.contains("\\") else { return nil }
-        let path = trimmed.split(separator: "?", maxSplits: 1).first.map(String.init) ?? trimmed
-        let name = (path as NSString).lastPathComponent
-        guard isBundledWoff2Name(name) || isDroppedFontName(name) else { return nil }
-        return name
-    }
-
-    private static func isBundledWoff2Name(_ name: String) -> Bool {
-        name.hasSuffix(".woff2") && name.count > 6 && name.count < 200
-            && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
-    }
-
-    private static func isDroppedFontName(_ name: String) -> Bool {
-        name.hasSuffix(".woff") || name.hasSuffix(".ttf") || name.hasSuffix(".otf")
+        let name = ((trimmed.split(separator: "?", maxSplits: 1).first.map(String.init) ?? trimmed) as NSString)
+            .lastPathComponent
+        guard manifest.contains(name) else { return nil }
+        let dir = fontDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let url = dir.appendingPathComponent(name, isDirectory: false).standardizedFileURL.resolvingSymlinksInPath()
+        let path = url.path(percentEncoded: false)
+        guard url.lastPathComponent == name,
+              AssetContainment.isContained(path: path, within: AssetContainment.directoryPath(dir)) else { return nil }
+        if let hit = uriCache.withLock({ $0[path] }) { return hit }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty, data.count <= 1_048_576 else { return nil }
+        let uri = "data:font/woff2;base64,\(data.base64EncodedString())"
+        uriCache.withLock { if $0.count < 64 { $0[path] = uri } }; return uri
     }
 }
 
-// MARK: - Raster Sniffer & Data URI Normalization
-
 enum ExportRasterSniffer {
-    static let maximumRasterBytes = MarkdownImageAssetPolicy.maximumFileSizeBytes
-    static let maximumPixelCount = 268_435_456
-    private static let decodeProofMaxPixels = 16
+    static let maximumRasterBytes = MarkdownImageAssetPolicy.maximumFileSizeBytes, maximumPixelCount = 268_435_456
+    private static let allowedMIMEs: [String: String] = [
+        UTType.png.identifier: "image/png", UTType.jpeg.identifier: "image/jpeg",
+        UTType.gif.identifier: "image/gif", UTType.webP.identifier: "image/webp",
+    ]
 
     static func decodedMIMEType(of data: Data) -> String? {
         let opts = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, opts),
-              let uti = CGImageSourceGetType(source) as String?,
-              let mime = allowlistedMIME(uti),
-              CGImageSourceGetStatus(source) == .statusComplete,
-              CGImageSourceGetCount(source) > 0,
-              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
-              hasAcceptablePixelCount(source)
-        else { return nil }
-        let thumbOpts = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: decodeProofMaxPixels,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceShouldCache: false,
-        ] as CFDictionary
-        guard let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts),
-              decoded.width > 0, decoded.height > 0 else { return nil }
-        return mime
-    }
-
-    private static func hasAcceptablePixelCount(_ source: CGImageSource) -> Bool {
-        let opts = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, opts) as? [CFString: Any],
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts),
+              let uti = CGImageSourceGetType(src) as String?, let mime = allowedMIMEs[uti],
+              CGImageSourceGetStatus(src) == .statusComplete, CGImageSourceGetCount(src) > 0,
+              CGImageSourceGetStatusAtIndex(src, 0) == .statusComplete,
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, opts) as? [CFString: Any],
               let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              width > 0, height > 0 else { return false }
+              let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, width > 0, height > 0
+        else { return nil }
         let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
-        return !overflow && pixels <= maximumPixelCount
-    }
-
-    private static func allowlistedMIME(_ id: String) -> String? {
-        switch id {
-        case UTType.png.identifier: "image/png"
-        case UTType.jpeg.identifier: "image/jpeg"
-        case UTType.gif.identifier: "image/gif"
-        case UTType.webP.identifier: "image/webp"
-        default: nil
-        }
+        let thumbOpts = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 16,
+            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceShouldCache: false,
+        ] as CFDictionary
+        guard !overflow, pixels <= maximumPixelCount else { return nil }
+        guard let thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts),
+              thumb.width > 0, thumb.height > 0 else { return nil }
+        return mime
     }
 }
 
 enum ExportRasterDataURI {
-    struct Normalized: Equatable { let mimeType: String; let data: Data; let uri: String }
+    struct Normalized: Equatable { let mimeType: String, data: Data, uri: String }
 
     static func normalized(from source: String) -> Normalized? {
-        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let comma = trimmed.firstIndex(of: ","), trimmed[..<comma].lowercased().hasPrefix("data:") else {
-            return nil
-        }
-        let meta = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 5) ..< comma]
-        let payload = trimmed[trimmed.index(after: comma)...]
-        let maxBase64 = ((Int(ExportRasterSniffer.maximumRasterBytes) + 2) / 3) * 4 + 4
-        guard let mime = declaredImageMIME(meta), payload.count <= maxBase64,
-              let data = Data(base64Encoded: String(payload)),
-              data.count <= ExportRasterSniffer.maximumRasterBytes,
-              ExportRasterSniffer.decodedMIMEType(of: data) == mime
-        else { return nil }
-        return Normalized(mimeType: mime, data: data, uri: "data:\(mime);base64,\(data.base64EncodedString())")
+        let maxB = ExportRasterSniffer.maximumRasterBytes
+        guard let (params, payload) = split(source), params.count == 2, params[1] == "base64",
+              MarkdownImageAssetPolicy.mimeTypesByPathExtension.values.contains(params[0]),
+              payload.count <= ((Int(maxB) + 2) / 3) * 4 + 4,
+              let data = Data(base64Encoded: String(payload)), data.count <= maxB,
+              ExportRasterSniffer.decodedMIMEType(of: data) == params[0] else { return nil }
+        return .init(mimeType: params[0], data: data, uri: "data:\(params[0]);base64,\(data.base64EncodedString())")
     }
 
-    static func lookupKey(from source: String) -> String {
+    static func split(_ source: String) -> (params: [String], payload: Substring)? {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let comma = trimmed.firstIndex(of: ","), trimmed[..<comma].lowercased().hasPrefix("data:") else {
-            return trimmed
-        }
-        let meta = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 5) ..< comma]
-        let params = meta.split(separator: ";", omittingEmptySubsequences: false)
+        guard let comma = trimmed.firstIndex(of: ","),
+              trimmed[..<comma].lowercased().hasPrefix("data:") else { return nil }
+        let params = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 5) ..< comma]
+            .split(separator: ";", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        return "data:\(params.joined(separator: ";"))\(trimmed[comma...])"
-    }
-
-    private static func declaredImageMIME(_ meta: Substring) -> String? {
-        let parts = meta.split(separator: ";", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        guard parts.count == 2, parts[1] == "base64",
-              MarkdownImageAssetPolicy.mimeTypesByPathExtension.values.contains(parts[0])
-        else { return nil }
-        return parts[0]
+        return (params, trimmed[trimmed.index(after: comma)...])
     }
 }
 
-// MARK: - Export Resource Resolver
-
 enum ExportResourceResolver {
+    private typealias Desc = ExportResourceDescriptor
+    private typealias Outcome = ExportResourceOutcome
+    private typealias Norm = ExportRasterDataURI.Normalized
     static let maximumDistinctDecodedRasterBytes: Int64 = 32 * 1024 * 1024
     static let exportImageSizeLimitReason = "Export image size limit"
-
-    private struct FontSource {
-        let manifest: Set<String>
-        let directory: URL?
-        init(previewDirectory: URL?) {
-            manifest = ExportFontManifest.woff2FileNames(in: previewDirectory)
-            directory = previewDirectory?.appendingPathComponent("fonts", isDirectory: true)
-        }
-    }
-
-    private struct RasterBudget {
-        var decisions: [String: ImageDecision] = [:]
-        var totalBytes: Int64 = 0
-    }
-
-    private enum ImageDecision {
-        case accepted(firstResourceID: String)
-        case omitted(reason: String)
-    }
-
-    private enum Step {
-        case resolved(ExportResourceOutcome)
-        case loadAsset(fileURL: URL, identity: String)
-    }
+    private enum Decision { case accepted(String), omitted(String) }
+    private enum Step { case resolved(Outcome), load(URL, String) }
 
     static func resolve(
-        _ resources: [ExportResourceDescriptor],
-        assetRoot: URL?,
-        previewDirectory: URL?,
+        _ resources: [ExportResourceDescriptor], assetRoot: URL?, previewDirectory: URL?,
         normalizeDataURI: (String) -> ExportRasterDataURI.Normalized? = ExportRasterDataURI.normalized(from:)
     ) -> [ExportResourceOutcome] {
-        let fonts = FontSource(previewDirectory: previewDirectory)
-        let resolver = assetRoot.map(AssetURLResolver.init(allowedRoot:))
-        var state = RasterBudget()
-        return resources.map { resource in
-            // BUG-17 fix: drain transient CGImage/Data allocations per image on macOS too.
-            autoreleasepool {
-                switch prepare(resource, fonts: fonts, resolver: resolver, normalize: normalizeDataURI, state: &state) {
-                case let .resolved(outcome): return outcome
-                case let .loadAsset(fileURL, identity):
-                    let loaded = Result { try AssetURLPolicy.loadAsset(at: fileURL, inside: assetRoot) }
-                    return finishAsset(resource, identity: identity, loaded: loaded, state: &state)
+        var state = State(assetRoot: assetRoot, previewDir: previewDirectory)
+        return resources.map { res in
+            autoreleasepool { // BUG-17: drain transient CGImage/Data allocations per image.
+                switch state.prepare(res, normalize: normalizeDataURI) {
+                case let .resolved(out): out
+                case let .load(url, id):
+                    state.finish(res, id: id, Result { try AssetURLPolicy.loadAsset(at: url, inside: assetRoot) })
                 }
             }
         }
     }
 
     static func resolve(
-        _ resources: [ExportResourceDescriptor],
-        assetRoot: URL?,
-        previewDirectory: URL?,
+        _ resources: [ExportResourceDescriptor], assetRoot: URL?, previewDirectory: URL?,
         loadAsset: @escaping @Sendable (URL) async throws -> AssetURLPolicyResult
     ) async -> [ExportResourceOutcome] {
-        let fonts = FontSource(previewDirectory: previewDirectory)
-        let resolver = assetRoot.map(AssetURLResolver.init(allowedRoot:))
-        var state = RasterBudget()
-        var outcomes: [ExportResourceOutcome] = []
-        outcomes.reserveCapacity(resources.count)
-        for resource in resources {
-            switch prepare(
-                resource, fonts: fonts, resolver: resolver,
-                normalize: ExportRasterDataURI.normalized(from:), state: &state
-            ) {
-            case let .resolved(outcome):
-                outcomes.append(outcome)
-            case let .loadAsset(fileURL, identity):
+        var state = State(assetRoot: assetRoot, previewDir: previewDirectory)
+        var outcomes: [Outcome] = []; outcomes.reserveCapacity(resources.count)
+        for res in resources {
+            switch state.prepare(res, normalize: ExportRasterDataURI.normalized(from:)) {
+            case let .resolved(out): outcomes.append(out)
+            case let .load(url, id):
                 let loaded: Result<AssetURLPolicyResult, Error>
-                do { loaded = try await .success(loadAsset(fileURL)) } catch { loaded = .failure(error) }
-                guard !Task.isCancelled else {
-                    outcomes.append(.omit(resource, reason: "cancelled"))
-                    continue
-                }
-                outcomes.append(autoreleasepool {
-                    finishAsset(resource, identity: identity, loaded: loaded, state: &state)
-                })
+                do { loaded = try await .success(loadAsset(url)) } catch { loaded = .failure(error) }
+                guard !Task.isCancelled else { outcomes.append(.omit(res, reason: "cancelled")); continue }
+                outcomes.append(autoreleasepool { state.finish(res, id: id, loaded) })
             }
         }
         return outcomes
     }
 
-    private static func prepare(
-        _ res: ExportResourceDescriptor, fonts: FontSource, resolver: AssetURLResolver?,
-        normalize: (String) -> ExportRasterDataURI.Normalized?, state: inout RasterBudget
-    ) -> Step {
-        guard !Task.isCancelled else { return .resolved(.omit(res, reason: "cancelled")) }
-        if res.kind == .font {
-            guard let dir = fonts.directory, let name = ExportFontManifest.bundledFileName(from: res.src),
-                  let uri = ExportFontManifest.dataURI(fileName: name, fontDirectory: dir, manifest: fonts.manifest)
-            else { return .resolved(.omit(res, reason: "font-unavailable")) }
-            return .resolved(ExportResourceOutcome(
-                resourceID: res.resourceID, kind: .font, action: .embed, dataURI: uri
-            ))
-        }
-        let src = res.src.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !src.isEmpty else { return .resolved(.omit(res, reason: "missing")) }
-        if src.lowercased().hasPrefix("data:") {
-            return .resolved(resolveDataImage(res, source: src, normalize: normalize, state: &state))
-        }
-        guard src.lowercased().hasPrefix("asset:") else { return .resolved(.omit(res, reason: "rejected-scheme")) }
-        guard let resolver, let url = URL(string: src) else { return .resolved(.omit(res, reason: "unresolved")) }
-        let fileURL: URL
-        do {
-            fileURL = try resolver.resolve(url)
-        } catch AssetURLResolverError.pathEscapesRoot {
-            return .resolved(.omit(res, reason: "escapes-root"))
-        } catch {
-            return .resolved(.omit(res, reason: "unresolved"))
-        }
-        let id = fileURL.path(percentEncoded: false)
-        if let repeated = repeatedOutcome(res, identity: id, state: state) { return .resolved(repeated) }
-        return .loadAsset(fileURL: fileURL, identity: id)
-    }
+    private struct State {
+        let manifest: Set<String>, fontDir: URL?, resolver: AssetURLResolver?
+        var decisions: [String: Decision] = [:], totalBytes: Int64 = 0
 
-    private static func resolveDataImage(
-        _ res: ExportResourceDescriptor, source: String,
-        normalize: (String) -> ExportRasterDataURI.Normalized?, state: inout RasterBudget
-    ) -> ExportResourceOutcome {
-        let key = ExportRasterDataURI.lookupKey(from: source)
-        if let repeated = repeatedOutcome(res, identity: key, state: state) { return repeated }
-        guard let norm = normalize(source) else {
-            state.decisions[key] = .omitted(reason: "malformed-data")
-            return .omit(res, reason: "malformed-data")
+        init(assetRoot: URL?, previewDir: URL?) {
+            manifest = ExportFontManifest.woff2FileNames(in: previewDir)
+            fontDir = previewDir?.appendingPathComponent("fonts", isDirectory: true)
+            resolver = assetRoot.map(AssetURLResolver.init(allowedRoot:))
         }
-        let outcome = repeatedOutcome(res, identity: norm.uri, state: state)
-            ?? accept(res, identity: norm.uri, byteCount: Int64(norm.data.count), dataURI: norm.uri, state: &state)
-        state.decisions[key] = state.decisions[norm.uri]
-        return outcome
-    }
 
-    private static func finishAsset(
-        _ res: ExportResourceDescriptor, identity: String,
-        loaded: Result<AssetURLPolicyResult, Error>, state: inout RasterBudget
-    ) -> ExportResourceOutcome {
-        let asset: AssetURLPolicyResult
-        switch loaded {
-        case let .success(val): asset = val
-        case let .failure(err):
-            let reason = omissionReason(for: err)
-            state.decisions[identity] = .omitted(reason: reason)
-            return .omit(res, reason: reason)
+        mutating func prepare(_ res: Desc, normalize: (String) -> Norm?) -> Step {
+            guard !Task.isCancelled else { return .resolved(.omit(res, reason: "cancelled")) }
+            if res.kind == .font {
+                guard let dir = fontDir, let uri = ExportFontManifest.dataURI(
+                    for: res.src,
+                    fontDirectory: dir,
+                    manifest: manifest
+                )
+                else { return .resolved(.omit(res, reason: "font-unavailable")) }
+                return .resolved(.init(resourceID: res.resourceID, kind: .font, action: .embed, dataURI: uri))
+            }
+            let src = res.src.trimmingCharacters(in: .whitespacesAndNewlines), lower = src.lowercased()
+            guard !src.isEmpty else { return .resolved(.omit(res, reason: "missing")) }
+            if lower.hasPrefix("data:") { return .resolved(resolveDataImage(res, source: src, normalize: normalize)) }
+            guard lower.hasPrefix("asset:") else { return .resolved(.omit(res, reason: "rejected-scheme")) }
+            guard let resolver, let url = URL(string: src) else { return .resolved(.omit(res, reason: "unresolved")) }
+            let fileURL: URL
+            do { fileURL = try resolver.resolve(url) } catch {
+                let reason = (error as? AssetURLResolverError) == .pathEscapesRoot ? "escapes-root" : "unresolved"
+                return .resolved(.omit(res, reason: reason))
+            }
+            let id = fileURL.path(percentEncoded: false)
+            return repeated(res, id: id).map(Step.resolved) ?? .load(fileURL, id)
         }
-        guard ExportRasterSniffer.decodedMIMEType(of: asset.data) == asset.mimeType else {
-            state.decisions[identity] = .omitted(reason: "unsupported")
-            return .omit(res, reason: "unsupported")
-        }
-        return accept(
-            res, identity: identity, byteCount: Int64(asset.data.count),
-            dataURI: "data:\(asset.mimeType);base64,\(asset.data.base64EncodedString())", state: &state
-        )
-    }
 
-    private static func omissionReason(for error: Error) -> String {
-        switch error {
-        case is CancellationError: "cancelled"
-        case AssetURLResolverError.pathEscapesRoot, PreviewAssetReadFailure.outsideRoot: "escapes-root"
-        case AssetURLPolicyError.fileTooLarge, PreviewAssetReadFailure.tooLarge: "too-large"
-        default: "unresolved"
+        mutating func finish(_ res: Desc, id: String, _ loaded: Result<AssetURLPolicyResult, Error>) -> Outcome {
+            switch loaded {
+            case let .failure(err):
+                let reason = switch err {
+                case is CancellationError: "cancelled"
+                case AssetURLResolverError.pathEscapesRoot, PreviewAssetReadFailure.outsideRoot: "escapes-root"
+                case AssetURLPolicyError.fileTooLarge, PreviewAssetReadFailure.tooLarge: "too-large"
+                default: "unresolved"
+                }
+                return omit(res, id: id, reason)
+            case let .success(asset):
+                guard ExportRasterSniffer.decodedMIMEType(of: asset.data) == asset.mimeType else {
+                    return omit(res, id: id, "unsupported")
+                }
+                let uri = "data:\(asset.mimeType);base64,\(asset.data.base64EncodedString())"
+                return accept(res, id: id, bytes: Int64(asset.data.count), uri: uri)
+            }
         }
-    }
 
-    private static func repeatedOutcome(
-        _ res: ExportResourceDescriptor, identity: String, state: RasterBudget
-    ) -> ExportResourceOutcome? {
-        switch state.decisions[identity] {
-        case let .accepted(firstID):
-            ExportResourceOutcome(resourceID: res.resourceID, kind: .image, action: .embed, dataURIFrom: firstID)
-        case let .omitted(reason): .omit(res, reason: reason)
-        case nil: nil
+        private mutating func resolveDataImage(_ res: Desc, source: String, normalize: (String) -> Norm?) -> Outcome {
+            let key = ExportRasterDataURI.split(source).map { "data:\($0.params.joined(separator: ";")),\($0.payload)" }
+                ?? source.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let hit = repeated(res, id: key) { return hit }
+            guard let norm = normalize(source) else { return omit(res, id: key, "malformed-data") }
+            let len = Int64(norm.data.count)
+            let out = repeated(res, id: norm.uri) ?? accept(res, id: norm.uri, bytes: len, uri: norm.uri)
+            decisions[key] = decisions[norm.uri]; return out
         }
-    }
 
-    private static func accept(
-        _ res: ExportResourceDescriptor, identity: String, byteCount: Int64,
-        dataURI: @autoclosure () -> String, state: inout RasterBudget
-    ) -> ExportResourceOutcome {
-        let next = state.totalBytes.addingReportingOverflow(byteCount)
-        guard !next.overflow, next.partialValue <= maximumDistinctDecodedRasterBytes else {
-            state.decisions[identity] = .omitted(reason: exportImageSizeLimitReason)
-            return .omit(res, reason: exportImageSizeLimitReason)
+        private func repeated(_ res: Desc, id: String) -> Outcome? {
+            switch decisions[id] {
+            case let .accepted(first): Outcome(
+                    resourceID: res.resourceID,
+                    kind: .image,
+                    action: .embed,
+                    dataURIFrom: first
+                )
+            case let .omitted(reason): .omit(res, reason: reason)
+            case nil: nil
+            }
         }
-        state.totalBytes = next.partialValue
-        state.decisions[identity] = .accepted(firstResourceID: res.resourceID)
-        return ExportResourceOutcome(resourceID: res.resourceID, kind: .image, action: .embed, dataURI: dataURI())
+
+        private mutating func omit(_ res: Desc, id: String, _ reason: String) -> Outcome {
+            decisions[id] = .omitted(reason); return .omit(res, reason: reason)
+        }
+
+        private mutating func accept(_ res: Desc, id: String, bytes: Int64, uri: @autoclosure () -> String) -> Outcome {
+            let next = totalBytes.addingReportingOverflow(bytes)
+            guard !next.overflow, next.partialValue <= maximumDistinctDecodedRasterBytes else {
+                return omit(res, id: id, exportImageSizeLimitReason)
+            }
+            totalBytes = next.partialValue; decisions[id] = .accepted(res.resourceID)
+            return Outcome(resourceID: res.resourceID, kind: .image, action: .embed, dataURI: uri())
+        }
     }
 }

@@ -3,27 +3,19 @@ import Foundation
 import MarkdownCore
 import os
 @preconcurrency import WebKit
+#if os(macOS)
+    import AppKit
+#endif
 
-struct PreviewProvenance {
-    let renderID: Int?
-    let version: Int?
-    let identity: IOSDocumentIdentity?
-}
-
-private struct InitialRuleResolution {
-    let rules: PreviewRemoteImageRules?
-    let installed: WKContentRuleList?
-    let awaits: Bool
-}
+struct PreviewProvenance { let renderID: Int?, version: Int?, identity: IOSDocumentIdentity? }
 
 @MainActor
 public final class PreviewController: NSObject, ObservableObject {
     @Published public internal(set) var isReady = false
-    @Published public private(set) var remoteImageNetworkUnavailable = false
+    @Published public internal(set) var remoteImageNetworkUnavailable = false
 
     public let webView: WKWebView
-    public var onPreviewScrolled: ((Int) -> Void)?
-    public var onLinkClicked: ((String) -> Void)?
+    public var onPreviewScrolled: ((Int) -> Void)?, onLinkClicked: ((String) -> Void)?
     public var onCheckboxToggled: ((Int, Bool, Int, DocumentSession) -> Void)?
     public var renderTimingObserver: (@MainActor (PreviewRenderTiming) -> Void)?
 
@@ -35,56 +27,31 @@ public final class PreviewController: NSObject, ObservableObject {
     var exportPDFCaptureWillCaptureHook: (@MainActor (Int) async throws -> Void)?
     var exportPDFPageJoiner: (@Sendable ([Data], [CGFloat]) throws -> (data: Data, pageScales: [CGFloat]))?
 
-    let assetSchemeHandler: AssetURLSchemeHandler
-    let eventHub = PreviewEventHub()
-    private let scriptMessageProxy: ScriptMessageProxy
-    let teardown = PreviewTeardownBag()
-    let previewIndexURL: URL?
+    let assetSchemeHandler: AssetURLSchemeHandler, eventHub = PreviewEventHub()
+    let watchdogLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    let scriptMessageProxy: ScriptMessageProxy, previewIndexURL: URL?
     let initialReadinessScheduler: PreviewInitialReadiness.Scheduler
-    let retriesSilentInitialLoad: Bool
+    let retriesSilentInitialLoad: Bool, recoversFromWebContentTermination: Bool
+    let locksRemoteImagesOff: Bool, awaitsRemoteImageRules: Bool
     let pageLoadOverrideForTesting: (@MainActor (WKWebView, URL?) -> WKNavigation?)?
-    let recoversFromWebContentTermination: Bool
-    let locksRemoteImagesOff: Bool
-    let awaitsRemoteImageRules: Bool
-    var isPageLoadActivated = false
     let remoteImageRulesLoader: (@MainActor (@escaping (PreviewRemoteImageRules) -> Void) -> Void)?
+    var isPageLoadActivated = false
 
-    var initialReadiness = PreviewInitialReadiness()
-    var pageLoadGeneration = UUID()
-    var currentPageNavigation: WKNavigation?
-    var renderDispatch = PreviewRenderDispatch()
-    var renderWatchdogNanoseconds: UInt64 = 2_000_000_000
-    var lastSubmittedRender: PreviewRenderSubmission?
-    var assetContextCache: PreviewAssetContextCacheEntry?
-    var viewportScrollQueue = PreviewViewportScrollQueue()
-    var scrollDeliveryState = PreviewScrollDeliveryState()
-    var presentedDocumentIdentifier: String?
-    var consecutiveWebContentTerminations = 0
-    var nextExportID = 0
-    var exportSourceText = ""
-    var exportTimeoutNanoseconds: UInt64 = 15_000_000_000
-    var pdfPieceCapture = ExportPDFPieceCapture()
-    var pendingHTMLExport: PendingHTMLExport?
-    var pendingExportRender: PendingExportRender?
-    var liveRemoteImageRules: PreviewRemoteImageRules?
-    var activeContentRuleList: WKContentRuleList?
-    var remoteImageRecoveryInFlight = false
-    var remoteImageRecoveryDocumentID: String?
-    var didScheduleInitialRemoteImageRecovery = false
-    var exportAssetRootURL: URL?
-    var exportAssetAccess: PreviewAssetAccessContext?
-
+    var initialReadiness = PreviewInitialReadiness(), pageLoadGeneration = UUID(), currentPageNavigation: WKNavigation?
+    var renderDispatch = PreviewRenderDispatch(), renderWatchdogNanoseconds: UInt64 = 2_000_000_000
+    var lastSubmittedRender: PreviewRenderSubmission?, assetContextCache: PreviewAssetContextCacheEntry?
+    var scrollDeliveryState = PreviewScrollDeliveryState(), presentedDocumentIdentifier: String?
+    var consecutiveWebContentTerminations = 0, nextExportID = 0, exportSourceText = ""
+    var exportTimeoutNanoseconds: UInt64 = 15_000_000_000, pdfPieceCapture = ExportPDFPieceCapture()
+    var pendingHTMLExport: PendingHTMLExport?, pendingExportRender: PendingExportRender?, exportAssetRootURL: URL?
+    var exportAssetAccess: PreviewAssetAccessContext?, liveRemoteImageRules: PreviewRemoteImageRules?
+    var activeContentRuleList: WKContentRuleList?, remoteImageRecoveryInFlight = false
+    var remoteImageRecoveryDocumentID: String?, didScheduleInitialRemoteImageRecovery = false
     weak var checkboxSession: DocumentSession?
-    var checkboxRenderID: Int?
-    var checkboxVersion: Int?
-    var iosDocumentIdentity: IOSDocumentIdentity?
+    var checkboxRenderID: Int?, checkboxVersion: Int?, iosDocumentIdentity: IOSDocumentIdentity?
     private var nextRenderID = 0
-    private(set) var isInvalidated = false
-    var webContentProcessTerminated = false
-    private(set) var theme = "system"
-    private(set) var allowRemoteImages = false
-    private(set) var lineBreaks = PreviewLineBreaks.standard
-    private(set) var workspaceAssetRootURL: URL?
+    var isInvalidated = false, webContentProcessTerminated = false, allowRemoteImages = false
+    var theme = "system", lineBreaks = PreviewLineBreaks.standard, workspaceAssetRootURL: URL?
 
     override public convenience init() {
         self.init(
@@ -94,148 +61,160 @@ public final class PreviewController: NSObject, ObservableObject {
     }
 
     init(
-        previewIndexURL: URL?,
-        contentRuleList: WKContentRuleList? = nil,
-        websiteDataStore: WKWebsiteDataStore? = nil,
-        assetReader: (any PreviewAssetReading)? = nil,
-        recoversFromWebContentTermination: Bool = false,
+        previewIndexURL: URL?, contentRuleList: WKContentRuleList? = nil, websiteDataStore: WKWebsiteDataStore? = nil,
+        assetReader: (any PreviewAssetReading)? = nil, recoversFromWebContentTermination: Bool = false,
         retriesSilentInitialLoad: Bool = PreviewInitialReadiness.retriesSilentInitialLoadByDefault,
         initialReadinessScheduler: @escaping PreviewInitialReadiness.Scheduler = PreviewInitialReadiness.schedule,
         pageLoadOverrideForTesting: (@MainActor (WKWebView, URL?) -> WKNavigation?)? = nil,
-        remoteImageRules: PreviewRemoteImageRules? = nil,
-        locksRemoteImagesOff: Bool = false,
+        remoteImageRules: PreviewRemoteImageRules? = nil, locksRemoteImagesOff: Bool = false,
         remoteImageRulesLoader: (@MainActor (@escaping (PreviewRemoteImageRules) -> Void) -> Void)? = nil,
         loadImmediately: Bool = true
     ) {
-        let resolved = Self.resolveInitialRules(
-            contentRuleList: contentRuleList, remoteImageRules: remoteImageRules,
-            remoteImageRulesLoader: remoteImageRulesLoader
-        )
-        let schemeHandler = AssetURLSchemeHandler()
-        let proxy = ScriptMessageProxy()
+        let cached = remoteImageRulesLoader == nil ? PreviewRemoteImageRuleStore.cachedRules() : nil
+        let initRules = contentRuleList == nil ? (remoteImageRules ?? cached) : nil
+        let installed = contentRuleList ?? initRules?.blockAll
+        let awaits = contentRuleList == nil && remoteImageRules == nil && cached == nil
+        let schemeHandler = AssetURLSchemeHandler(), proxy = ScriptMessageProxy()
         #if os(macOS)
             schemeHandler.installReader(assetReader ?? DirectPreviewAssetReader())
         #else
             if let assetReader { schemeHandler.installReader(assetReader) }
         #endif
-        let configuration = Self.webViewConfiguration(
+        let config = Self.webViewConfiguration(
             assetSchemeHandler: schemeHandler, bridgeHandler: proxy,
-            contentRuleList: resolved.installed, websiteDataStore: websiteDataStore
+            contentRuleList: installed, websiteDataStore: websiteDataStore
         )
-        webView = WKWebView(frame: .zero, configuration: configuration)
-        assetSchemeHandler = schemeHandler
-        scriptMessageProxy = proxy
+        webView = WKWebView(frame: .zero, configuration: config)
+        assetSchemeHandler = schemeHandler; scriptMessageProxy = proxy
         self.previewIndexURL = previewIndexURL?.standardizedFileURL
         self.recoversFromWebContentTermination = recoversFromWebContentTermination
         self.initialReadinessScheduler = initialReadinessScheduler
         self.retriesSilentInitialLoad = retriesSilentInitialLoad
         self.pageLoadOverrideForTesting = pageLoadOverrideForTesting
-        liveRemoteImageRules = resolved.rules
-        activeContentRuleList = resolved.installed
-        self.locksRemoteImagesOff = locksRemoteImagesOff
-        self.remoteImageRulesLoader = remoteImageRulesLoader
-        awaitsRemoteImageRules = resolved.awaits
-        let blockListMissing = !resolved.awaits && contentRuleList == nil && resolved.installed == nil
+        liveRemoteImageRules = initRules; activeContentRuleList = installed; awaitsRemoteImageRules = awaits
+        self.locksRemoteImagesOff = locksRemoteImagesOff; self.remoteImageRulesLoader = remoteImageRulesLoader
         super.init()
-
-        proxy.delegate = self
-        webView.navigationDelegate = self
-        PreviewPlatform.configureTransparentBackground(webView)
-        schemeHandler.onCurrentFailure = { [weak self] failure in self?.emitPreviewEvent(.failed(failure)) }
-        if blockListMissing {
+        proxy.delegate = self; webView.navigationDelegate = self
+        #if os(macOS)
+            webView.underPageBackgroundColor = .clear; webView.wantsLayer = true
+            webView.layer?.backgroundColor = NSColor.clear.cgColor
+        #else
+            webView.isOpaque = false; webView.backgroundColor = .clear
+            webView.scrollView.backgroundColor = .clear; webView.underPageBackgroundColor = .clear
+        #endif
+        schemeHandler.onCurrentFailure = { [weak self] in self?.emitPreviewEvent(.failed($0)) }
+        if !awaits, contentRuleList == nil, installed == nil {
             reportRemoteImageNetworkUnavailable()
-        } else if resolved.awaits {
-            if loadImmediately { beginInitialPageLoad() }
         } else if loadImmediately {
             beginInitialPageLoad()
         }
     }
 
-    /// BUG-10 fix: cancels tracked background tasks and invalidates scheme reads if released without `invalidate()`.
-    deinit {
-        assetSchemeHandler.invalidateReads()
-        teardown.cancelAll()
+    public convenience init(loadImmediately: Bool, persistentWebsiteData: Bool = true) {
+        self.init(
+            previewIndexURL: Self.defaultPreviewIndexURL(),
+            websiteDataStore: persistentWebsiteData ? .default() : .nonPersistent(),
+            recoversFromWebContentTermination: true, loadImmediately: loadImmediately
+        )
     }
 
-    private static func resolveInitialRules(
-        contentRuleList: WKContentRuleList?,
-        remoteImageRules: PreviewRemoteImageRules?,
-        remoteImageRulesLoader: (@MainActor (@escaping (PreviewRemoteImageRules) -> Void) -> Void)?
-    ) -> InitialRuleResolution {
-        if let contentRuleList { return .init(rules: nil, installed: contentRuleList, awaits: false) }
-        if let remoteImageRules { return .init(
-            rules: remoteImageRules,
-            installed: remoteImageRules.blockAll,
-            awaits: false
-        ) }
-        if remoteImageRulesLoader == nil, let cached = PreviewRemoteImageRuleStore.cachedRules() {
-            return .init(rules: cached, installed: cached.blockAll, awaits: false)
+    public func activate() {
+        beginInitialPageLoad()
+    }
+
+    func beginInitialPageLoad() {
+        guard !isInvalidated, !isPageLoadActivated else { return }
+        isPageLoadActivated = true
+        if awaitsRemoteImageRules, liveRemoteImageRules == nil {
+            let load = remoteImageRulesLoader ?? PreviewRemoteImageRuleStore.whenReady
+            load { [weak self] in self?.applyCompiledRemoteImageRules($0) }
+        } else if activeContentRuleList != nil, !remoteImageNetworkUnavailable {
+            loadPreviewPage(); startInitialReadinessWatchdog()
         }
-        return .init(rules: nil, installed: nil, awaits: true)
     }
 
-    func nextAllocatedRenderID() -> Int {
-        let renderID = nextRenderID
-        nextRenderID += 1
-        return renderID
+    /// BUG-10: cancels tracked watchdog and invalidates scheme reads if released without `invalidate()`.
+    deinit {
+        assetSchemeHandler.invalidateReads(); watchdogLock.withLock { let task = $0; $0 = nil; return task }?.cancel()
     }
 
-    func markInvalidated() {
-        isInvalidated = true
+    public func installAssetReader(_ reader: any PreviewAssetReading) {
+        assetSchemeHandler.installReader(reader)
     }
 
-    func clearScriptMessageDelegate() {
-        scriptMessageProxy.delegate = nil
+    public func observe(_ session: DocumentSession, debounceNanoseconds: UInt64 = 150_000_000) async {
+        var pendingTask: Task<Void, Never>?; defer { pendingTask?.cancel() }
+        for await change in session.textChanges() {
+            pendingTask?.cancel()
+            pendingTask = Task { [weak self] in
+                if await (try? Task.sleep(nanoseconds: debounceNanoseconds)) != nil, !Task.isCancelled {
+                    self?.render(change, for: session)
+                }
+            }
+        }
     }
 
-    func setThemeFlag(_ value: String) {
-        theme = value
+    public func render(_ change: DocumentTextChange, for session: DocumentSession? = nil) {
+        if let session, lastSubmittedRender?.session === session,
+           lastSubmittedRender?.key == renderSubmissionKey(change) { return }
+        _ = submitRender(change, session: session)
     }
 
-    func setLineBreaksFlag(_ value: PreviewLineBreaks) {
-        lineBreaks = value
+    @discardableResult func renderForTesting(_ change: DocumentTextChange) -> Int {
+        submitRender(change)
     }
 
-    func setWorkspaceAssetRootFlag(_ value: URL?) {
-        workspaceAssetRootURL = value
+    func submitRender(_ change: DocumentTextChange, session: DocumentSession? = nil) -> Int {
+        guard !isInvalidated else { return -1 }
+        let ctx = cachedAssetContext(fileURL: change.fileURL); exportAssetAccess = nil
+        return prepareRender(
+            change, session: session, identity: nil, assetContext: ctx,
+            assetRootID: assetSchemeHandler.updateAllowedRoot(ctx.allowedRoot)
+        )
     }
 
-    func setRemoteImageNetworkUnavailableFlag(_ value: Bool) {
-        remoteImageNetworkUnavailable = value
+    func prepareRender(
+        _ change: DocumentTextChange, session: DocumentSession?, identity: IOSDocumentIdentity?,
+        assetContext: PreviewAssetContext, assetRootID: String
+    ) -> Int {
+        guard !isInvalidated else { return -1 }
+        beginRemoteImageRecovery(consumeDocumentAttempt: true)
+        exportSourceText = change.text; exportAssetRootURL = assetContext.allowedRoot
+        failPendingExportWork(reason: "render-superseded")
+        checkboxSession = session; checkboxVersion = change.version; iosDocumentIdentity = identity
+        return dispatchRender(change: change, baseDir: assetContext.baseDir, assetRootID: assetRootID)
     }
 
-    func setAllowRemoteImagesFlag(_ value: Bool) {
-        allowRemoteImages = value
+    func dispatchRender(change: DocumentTextChange, baseDir: String?, assetRootID: String) -> Int {
+        guard !isInvalidated else { return -1 }
+        let rid = nextRenderID; nextRenderID += 1; checkboxRenderID = rid
+        lastSubmittedRender = checkboxSession
+            .map { .init(session: $0, renderID: rid, key: renderSubmissionKey(change)) }
+        let docID = presentedDocumentIdentifier ?? change.fileURL?.standardizedFileURL.absoluteString
+        scrollDeliveryState.registerRender(rid, documentIdentifier: docID)
+        renderDispatch.pending = .init(change: change, renderID: rid, baseDir: baseDir, assetRootID: assetRootID)
+        if recoversFromWebContentTermination, webContentProcessTerminated,
+           consecutiveWebContentTerminations > Self.maximumConsecutiveRecoveries
+        {
+            consecutiveWebContentTerminations = Self.maximumConsecutiveRecoveries
+            webContentProcessTerminated = false; loadPreviewPage()
+        }
+        dispatchPendingRenderIfIdle(); return rid
     }
-}
 
-extension PreviewController {
     public func invalidate() {
-        guard !isInvalidated else { return }
-        markInvalidated()
-        finishInitialReadinessWatchdog()
-        invalidatePageReadiness()
-        isReady = false
-        resetRenderDispatch(keepingPending: false)
-        viewportScrollQueue.reset()
-        exportSourceText = ""
-        exportAssetRootURL = nil
-        exportAssetAccess = nil
-        scrollDeliveryState.failPendingDelivery()
-        webView.stopLoading()
-        webView.navigationDelegate = nil
+        guard !isInvalidated else { return }; isInvalidated = true
+        initialReadiness.finish(); pageLoadGeneration = UUID(); currentPageNavigation = nil; isReady = false
+        resetRenderDispatch(keepingPending: false); exportSourceText = ""; exportAssetRootURL = nil; exportAssetAccess =
+            nil
+        scrollDeliveryState.viewportInFlight = false; scrollDeliveryState.viewportPending = nil
+        scrollDeliveryState.viewportGeneration &+= 1; scrollDeliveryState.failPendingDelivery()
+        webView.stopLoading(); webView.navigationDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "bridge")
-        clearScriptMessageDelegate()
-        onPreviewScrolled = nil
-        onLinkClicked = nil
-        onCheckboxToggled = nil
-        renderCompletionObserver = nil
-        iosDocumentIdentity = nil
-        eventHub.invalidate()
-        assetSchemeHandler.invalidateReads()
-        teardown.cancelAll()
-        failPendingExportWork(reason: "invalidated")
-        failPendingExportPDFPiece()
+        scriptMessageProxy.delegate = nil; onPreviewScrolled = nil; onLinkClicked = nil
+        onCheckboxToggled = nil; renderCompletionObserver = nil; iosDocumentIdentity = nil
+        eventHub.invalidate(); assetSchemeHandler.invalidateReads()
+        failPendingExportWork(reason: "invalidated"); failPendingExportPDFPiece()
     }
 
     func shutdownForTesting() {
@@ -243,79 +222,47 @@ extension PreviewController {
     }
 
     var previewProvenanceForTesting: PreviewProvenance {
-        PreviewProvenance(renderID: checkboxRenderID, version: checkboxVersion, identity: iosDocumentIdentity)
-    }
-
-    func resubmitRender(_ request: PreviewRenderRequest) {
-        guard !isInvalidated else { return }
-        let renderID = nextAllocatedRenderID()
-        checkboxRenderID = renderID
-        lastSubmittedRender = checkboxSession.map { renderSubmission(request.change, session: $0, renderID: renderID) }
-        scrollDeliveryState.registerRender(
-            renderID,
-            documentIdentifier: presentedDocumentIdentifier
-                ?? request.change.fileURL?.standardizedFileURL.absoluteString
-        )
-        enqueueRender(PreviewRenderRequest(
-            change: request.change, renderID: renderID, baseDir: request.baseDir, assetRootID: request.assetRootID
-        ))
+        .init(renderID: checkboxRenderID, version: checkboxVersion, identity: iosDocumentIdentity)
     }
 
     func applyCompiledRemoteImageRules(_ rules: PreviewRemoteImageRules) {
         guard !isInvalidated, liveRemoteImageRules == nil else { return }
         guard rules.blockAll != nil else { reportRemoteImageNetworkUnavailable(); return }
-        liveRemoteImageRules = rules
-        let allowed = allowRemoteImages && rules.httpsImages != nil
-        setAllowRemoteImagesFlag(allowed)
-        guard let rule = rules.rule(allowingHTTPSImages: allowed) else {
+        liveRemoteImageRules = rules; allowRemoteImages = allowRemoteImages && rules.httpsImages != nil
+        guard let rule = rules.rule(allowingHTTPSImages: allowRemoteImages) else {
             reportRemoteImageNetworkUnavailable(); return
         }
         webView.configuration.userContentController.add(rule)
-        activeContentRuleList = rule
-        setRemoteImageNetworkUnavailableFlag(false)
+        activeContentRuleList = rule; remoteImageNetworkUnavailable = false
         if isPageLoadActivated {
-            loadPreviewPage()
-            startInitialReadinessWatchdog()
+            loadPreviewPage(); startInitialReadinessWatchdog()
         }
     }
 
     func reportRemoteImageNetworkUnavailable() {
-        setRemoteImageNetworkUnavailableFlag(true)
-        emitPreviewEvent(.contentRuleUnavailable)
-        scheduleInitialRemoteImageRecoveryIfNeeded()
+        remoteImageNetworkUnavailable = true; emitPreviewEvent(.contentRuleUnavailable)
+        guard awaitsRemoteImageRules, liveRemoteImageRules == nil,
+              !didScheduleInitialRemoteImageRecovery else { return }
+        didScheduleInitialRemoteImageRecovery = true
+        Task { @MainActor [weak self] in self?.beginRemoteImageRecovery(consumeDocumentAttempt: false) }
     }
 
     func loadPreviewPage(stoppingCurrentLoad: Bool = false) {
         guard activeContentRuleList != nil, !remoteImageNetworkUnavailable else { return }
-        isPageLoadActivated = true
-        pageLoadGeneration = UUID()
-        currentPageNavigation = nil
+        isPageLoadActivated = true; pageLoadGeneration = UUID(); currentPageNavigation = nil
         if stoppingCurrentLoad { webView.stopLoading() }
         if let override = pageLoadOverrideForTesting {
             currentPageNavigation = override(webView, previewIndexURL)
-        } else if let indexURL = previewIndexURL {
-            currentPageNavigation = webView.loadFileURL(
-                indexURL, allowingReadAccessTo: indexURL.deletingLastPathComponent()
-            )
+        } else if let url = previewIndexURL {
+            currentPageNavigation = webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
-            currentPageNavigation = webView.loadHTMLString(
-                "<!doctype html><meta charset=\"utf-8\"><main id=\"preview-root\"></main>"
-                    + "<script>window.PlainsongBridge={receive:function(){}}</script>",
-                baseURL: nil
-            )
+            let html = "<!doctype html><meta charset=\"utf-8\"><main id=\"preview-root\"></main>"
+                + "<script>window.PlainsongBridge={receive:function(){}}</script>"
+            currentPageNavigation = webView.loadHTMLString(html, baseURL: nil)
         }
     }
 
-    func invalidatePageReadiness() {
-        pageLoadGeneration = UUID(); currentPageNavigation = nil
-    }
-
-    func reloadPreviewPageAfterTermination() {
-        webContentProcessTerminated = false; loadPreviewPage()
-    }
-
     func sendPreviewSettings() {
-        guard isReady else { return }
-        send(.setTheme(SetThemePayload(theme: theme, allowRemoteImages: allowRemoteImages)))
+        if isReady { send(.setTheme(SetThemePayload(theme: theme, allowRemoteImages: allowRemoteImages))) }
     }
 }

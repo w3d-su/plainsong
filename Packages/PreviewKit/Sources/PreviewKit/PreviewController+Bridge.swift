@@ -2,46 +2,37 @@ import CoreFoundation
 import Foundation
 import MarkdownCore
 @preconcurrency import WebKit
+#if os(macOS)
+    import AppKit
+#else
+    import UIKit
+#endif
 
 extension ExportHTMLResultPayload {
     init?(bridgeBody: Any?) {
-        guard let dict = bridgeBody as? [String: Any],
-              let exportID = Self.nonNegativeInt(dict["exportID"]),
-              let renderID = Self.nonNegativeInt(dict["renderID"]),
-              let state = dict["state"] as? [String: Any],
-              let parsed = Self.parseState(state)
-        else { return nil }
-        self.init(exportID: exportID, renderID: renderID, state: parsed)
-    }
-
-    private static func nonNegativeInt(_ value: Any?) -> Int? {
-        guard let num = value as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID(),
-              let int = Int(exactly: num.doubleValue), int >= 0 else { return nil }
-        return int
-    }
-
-    private static func parseState(_ state: [String: Any]) -> ExportHTMLResultState? {
-        switch state["kind"] as? String {
-        case "ready":
-            return (state["html"] as? String).map { .ready(html: $0) }
-        case "failed":
-            return (state["reason"] as? String).map { .failed(reason: $0) }
-        case "resourcesNeeded":
-            guard let entries = state["resources"] as? [[String: Any]] else { return nil }
-            var resources: [ExportResourceDescriptor] = []
-            resources.reserveCapacity(entries.count)
-            for entry in entries {
-                guard let id = entry["resourceID"] as? String,
-                      let rawKind = entry["kind"] as? String,
-                      let resKind = ExportResourceKind(rawValue: rawKind),
-                      let src = entry["src"] as? String
-                else { return nil }
-                resources.append(ExportResourceDescriptor(resourceID: id, kind: resKind, src: src))
-            }
-            return .resourcesNeeded(resources: resources)
-        default:
-            return nil
+        let nonNeg: (Any?) -> Int? = {
+            guard let num = $0 as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID(),
+                  let int = Int(exactly: num.doubleValue), int >= 0 else { return nil }
+            return int
         }
+        guard let dict = bridgeBody as? [String: Any], let eid = nonNeg(dict["exportID"]),
+              let rid = nonNeg(dict["renderID"]), let st = dict["state"] as? [String: Any] else { return nil }
+        let parsed: ExportHTMLResultState? = switch st["kind"] as? String {
+        case "ready": (st["html"] as? String).map { .ready(html: $0) }
+        case "failed": (st["reason"] as? String).map { .failed(reason: $0) }
+        case "resourcesNeeded": (st["resources"] as? [[String: Any]]).flatMap { entries in
+                let list = entries.compactMap { entry -> ExportResourceDescriptor? in
+                    guard let id = entry["resourceID"] as? String, let raw = entry["kind"] as? String,
+                          let kind = ExportResourceKind(rawValue: raw),
+                          let src = entry["src"] as? String else { return nil }
+                    return .init(resourceID: id, kind: kind, src: src)
+                }
+                return list.count == entries.count ? .resourcesNeeded(resources: list) : nil
+            }
+        default: nil
+        }
+        guard let parsed else { return nil }
+        self.init(exportID: eid, renderID: rid, state: parsed)
     }
 }
 
@@ -52,12 +43,11 @@ final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
     }
 }
 
-extension PreviewController: WKScriptMessageHandler {
+extension PreviewController: WKScriptMessageHandler, WKNavigationDelegate {
     public func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
-        let accepted = Self.acceptsBridgeSender(
+        guard message.name == "bridge", Self.acceptsBridgeSender(
             isMainFrame: message.frameInfo.isMainFrame, sender: message.webView, owner: webView
-        )
-        guard message.name == "bridge", accepted else { return }
+        ) else { return }
         receiveBridgeBody(message.body)
     }
 
@@ -67,31 +57,20 @@ extension PreviewController: WKScriptMessageHandler {
 
     func receiveBridgeBody(_ body: Any) {
         guard !isInvalidated else { return }
-        if let envelope = body as? [String: Any], envelope["name"] as? String == "exportHTMLResult" {
-            if let payload = ExportHTMLResultPayload(bridgeBody: envelope["payload"]) {
-                handleExportHTMLResult(payload)
-            }
+        if let env = body as? [String: Any], env["name"] as? String == "exportHTMLResult" {
+            if let payload = ExportHTMLResultPayload(bridgeBody: env["payload"]) { handleExportHTMLResult(payload) }
             return
         }
-        guard let bridgeMessage = BridgeMessage(inboundBridgeBody: body) else { return }
-        receive(bridgeMessage)
+        if let msg = BridgeMessage(inboundBridgeBody: body) { receive(msg) }
     }
 
     /// Unified Swift->JS bridge transport via `callAsyncJavaScript` (no JSON string interpolation).
     func send(_ message: BridgeMessage, completion: (@MainActor (Bool) -> Void)? = nil) {
-        if let bridgeTransportOverrideForTesting {
-            bridgeTransportOverrideForTesting(message, completion)
-            return
-        }
+        if let override = bridgeTransportOverrideForTesting { override(message, completion); return }
         guard let body = message.outboundBridgeBody else { completion?(false); return }
         webView.callAsyncJavaScript(
-            "window.PlainsongBridge.receive(message);",
-            arguments: ["message": body],
-            in: nil,
-            in: .page
-        ) { result in
-            if case .failure = result { completion?(false) } else { completion?(true) }
-        }
+            "window.PlainsongBridge.receive(message);", arguments: ["message": body], in: nil, in: .page
+        ) { if case .failure = $0 { completion?(false) } else { completion?(true) } }
     }
 
     nonisolated static func renderMessageBody(_ payload: RenderPayload) -> [String: Any] {
@@ -101,12 +80,13 @@ extension PreviewController: WKScriptMessageHandler {
     nonisolated static func exportHTMLMessageBody(_ payload: ExportHTMLPayload) -> [String: Any] {
         BridgeMessage.exportHTMLBody(payload)
     }
-}
 
-extension PreviewController: WKNavigationDelegate {
     func receive(_ message: BridgeMessage) {
         switch message {
-        case let .ready(payload): handleReadyMessage(payload)
+        case let .ready(payload):
+            guard payload.protocolVersion == PreviewBridge.protocolVersion else { return }
+            if initialReadiness.requiresRetryProbe { if currentPageNavigation == nil { probePageReadiness() }; return }
+            markReadyAndFlushPendingRender()
         case let .renderComplete(payload): handleRenderCompleteMessage(payload)
         case let .previewScrolled(payload): onPreviewScrolled?(payload.topVisibleLine)
         case let .linkClicked(payload): openOrReportLink(payload.href)
@@ -116,86 +96,68 @@ extension PreviewController: WKNavigationDelegate {
         }
     }
 
-    private func handleReadyMessage(_ payload: ReadyPayload) {
-        guard payload.protocolVersion == PreviewBridge.protocolVersion else { return }
-        if initialReadiness.requiresRetryProbe {
-            if currentPageNavigation == nil { probePageReadiness() }
-            return
-        }
-        markReadyAndFlushPendingRender()
-    }
-
     private func handleRenderCompleteMessage(_ payload: RenderCompletePayload) {
-        reportRenderTiming(payload)
+        if let obs = renderTimingObserver, let sent = renderDispatch.sentUptimes.removeValue(forKey: payload.renderID) {
+            obs(.init(
+                renderID: payload.renderID, version: payload.version,
+                sentUptime: sent, completedUptime: ProcessInfo.processInfo.systemUptime
+            ))
+        }
         if scrollDeliveryState.recordRenderCompletion(payload.renderID) {
             renderCompletionObserver?(payload)
             if let id = iosDocumentIdentity {
-                emitPreviewEvent(.renderCompleted(
-                    documentID: id, renderID: payload.renderID, version: payload.version
-                ))
+                emitPreviewEvent(.renderCompleted(documentID: id, renderID: payload.renderID, version: payload.version))
             }
-            completePendingExportRender(payload.renderID)
-            flushPendingScrollDeliveryIfReady()
-            noteRenderCompletedForRecovery()
+            if let pending = pendingExportRender, pending.renderID == payload.renderID {
+                pendingExportRender = nil; pending.waiter.resolve(.completed(renderID: payload.renderID))
+            }
+            flushPendingScrollDeliveryIfReady(); consecutiveWebContentTerminations = 0
         }
         renderDidSettle(payload.renderID)
     }
 
     private func handleCheckboxToggledMessage(_ payload: CheckboxToggledPayload) {
         guard payload.renderID == checkboxRenderID, payload.version == checkboxVersion else { return }
-        if let session = checkboxSession {
-            onCheckboxToggled?(payload.line, payload.checked, payload.version, session)
-        }
+        if let session = checkboxSession { onCheckboxToggled?(payload.line, payload.checked, payload.version, session) }
         if let id = iosDocumentIdentity {
             emitPreviewEvent(.checkboxRequested(
-                revision: IOSDocumentRevision(documentID: id, version: payload.version),
+                revision: .init(documentID: id, version: payload.version),
                 renderID: payload.renderID, line: payload.line, checked: payload.checked
             ))
         }
     }
 
     public func webViewWebContentProcessDidTerminate(_: WKWebView) {
-        finishInitialReadinessWatchdog()
-        initialReadiness.requiresRetryProbe = false
-        invalidatePageReadiness()
-        isReady = false
-        webContentProcessTerminated = true
-        let newestRender = renderDispatch.pending ?? renderDispatch.lastSent
+        initialReadiness.finish(); initialReadiness.requiresRetryProbe = false
+        pageLoadGeneration = UUID(); currentPageNavigation = nil; isReady = false; webContentProcessTerminated = true
+        let newest = renderDispatch.pending ?? renderDispatch.lastSent
         resetRenderDispatch(keepingPending: !recoversFromWebContentTermination)
-        viewportScrollQueue.reset()
-        failPendingExportWork(reason: "web-content-process-terminated")
-        failPendingExportPDFPiece()
+        failPendingExportWork(reason: "web-content-process-terminated"); failPendingExportPDFPiece()
         scrollDeliveryState.failPendingDelivery()
-        scrollDeliveryState = PreviewScrollDeliveryState()
-        recoverFromWebContentTermination(resubmitting: newestRender)
+        let nextGen = scrollDeliveryState.viewportGeneration &+ 1
+        scrollDeliveryState = PreviewScrollDeliveryState(viewportGeneration: nextGen)
+        recoverFromWebContentTermination(resubmitting: newest)
     }
 
     public func webView(
-        _: WKWebView,
-        decidePolicyFor navigationAction: WKNavigationAction,
+        _: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
         let policy = Self.navigationPolicy(for: navigationAction.request.url, previewIndexURL: previewIndexURL)
-        onNavigationDecisionForTesting?(navigationAction.request.url, policy)
-        decisionHandler(policy)
+        onNavigationDecisionForTesting?(navigationAction.request.url, policy); decisionHandler(policy)
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === self.webView else { return }
-        // BUG-11 fix: skip redundant startup probe & double setTheme when `.ready` already succeeded.
-        guard !isReady || initialReadiness.requiresRetryProbe else { return }
-        guard !retriesSilentInitialLoad || currentPageNavigation == nil || navigation === currentPageNavigation else {
-            return
-        }
+        guard webView === self.webView, !isReady || initialReadiness.requiresRetryProbe else { return } // BUG-11
+        guard !retriesSilentInitialLoad || currentPageNavigation == nil || navigation === currentPageNavigation
+        else { return }
         probePageReadiness()
     }
 
     func probePageReadiness() {
         guard !isInvalidated, !webContentProcessTerminated else { return }
         let gen = pageLoadGeneration
-        let accept: @MainActor (Any?) -> Void = { [weak self] result in
-            self?.receiveReadinessProbe(result, generation: gen)
-        }
+        let accept: @MainActor (Any?) -> Void = { [weak self] in self?.receiveReadinessProbe($0, generation: gen) }
         if let override = readinessProbeOverrideForTesting { override(accept) } else {
             webView.evaluateJavaScript(
                 "window.PlainsongPreview && window.PlainsongPreview.PROTOCOL_VERSION",
@@ -205,17 +167,14 @@ extension PreviewController: WKNavigationDelegate {
     }
 
     func receiveReadinessProbe(_ result: Any?, generation: UUID) {
-        let version = (result as? NSNumber)?.intValue ?? (result as? Int)
-        guard generation == pageLoadGeneration, version == PreviewBridge.protocolVersion else { return }
-        initialReadiness.requiresRetryProbe = false
-        markReadyAndFlushPendingRender()
+        let ver = (result as? NSNumber)?.intValue ?? (result as? Int)
+        guard generation == pageLoadGeneration, ver == PreviewBridge.protocolVersion else { return }
+        initialReadiness.requiresRetryProbe = false; markReadyAndFlushPendingRender()
     }
 
     private func markReadyAndFlushPendingRender() {
         guard !isInvalidated else { return }
-        finishInitialReadinessWatchdog()
-        let becameReady = !isReady
-        isReady = true
+        initialReadiness.finish(); let becameReady = !isReady; isReady = true
         if becameReady { emitPreviewEvent(.ready) }
         if renderDispatch.pending != nil { dispatchPendingRenderIfIdle() } else { sendPreviewSettings() }
     }
@@ -226,11 +185,14 @@ extension PreviewController: WKNavigationDelegate {
             if let id = iosDocumentIdentity { emitPreviewEvent(.relativeLinkRequested(documentID: id, href: href)) }
             return
         }
-        if scheme == "http" || scheme == "https" {
-            emitPreviewEvent(.externalLinkRequested(url))
-            if let opener = externalURLOpenerOverrideForTesting { opener(url) } else {
-                PreviewPlatform.openExternalURL(url)
-            }
+        guard scheme == "http" || scheme == "https" else { return }
+        emitPreviewEvent(.externalLinkRequested(url))
+        if let opener = externalURLOpenerOverrideForTesting { opener(url) } else {
+            #if os(macOS)
+                NSWorkspace.shared.open(url)
+            #else
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            #endif
         }
     }
 
@@ -239,40 +201,38 @@ extension PreviewController: WKNavigationDelegate {
     }
 
     nonisolated static func navigationPolicy(for url: URL?, previewIndexURL: URL?) -> WKNavigationActionPolicy {
-        guard let url = url?.standardizedFileURL, let index = previewIndexURL?.standardizedFileURL,
-              url.isFileURL, url == index else { return .cancel }
+        guard let url = url?.standardizedFileURL, let idx = previewIndexURL?.standardizedFileURL,
+              url.isFileURL, url == idx else { return .cancel }
         return .allow
     }
 }
 
 public extension PreviewController {
     func setTheme(_ theme: String) {
-        guard theme != self.theme else { return }
-        setThemeFlag(theme)
-        // BUG-14: keep duplicate-suppression key synced with settings sent to JS.
-        if isReady { lastSubmittedRender?.key.theme = theme }
-        PreviewPlatform.setDrawsBaseBackground(!PreviewPlatform.transparentPageThemes.contains(theme), in: webView)
+        guard theme != self.theme else { return }; self.theme = theme
+        if isReady { lastSubmittedRender?.key.theme = theme } // BUG-14
+        #if os(macOS)
+            if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
+                webView.setValue(!PreviewPlatform.transparentPageThemes.contains(theme), forKey: "drawsBackground")
+            }
+        #endif
         sendPreviewSettings()
     }
 
     func setAllowsRemoteImages(_ allowRemoteImages: Bool) {
         guard !locksRemoteImagesOff else { return }
-        if awaitsRemoteImageRules, liveRemoteImageRules == nil {
-            setAllowRemoteImagesFlag(allowRemoteImages)
-            return
-        }
+        if awaitsRemoteImageRules, liveRemoteImageRules == nil { self.allowRemoteImages = allowRemoteImages; return }
         let enforced = enforcedRemoteImageAllowance(allowRemoteImages)
         guard enforced != self.allowRemoteImages else { return }
-        setAllowRemoteImagesFlag(enforced)
-        if isReady { lastSubmittedRender?.key.allowRemoteImages = enforced }
+        self.allowRemoteImages = enforced; if isReady { lastSubmittedRender?.key.allowRemoteImages = enforced }
         sendPreviewSettings()
     }
 
     func setLineBreaks(_ lineBreaks: PreviewLineBreaks) {
-        setLineBreaksFlag(lineBreaks)
+        self.lineBreaks = lineBreaks
     }
 
     func setWorkspaceAssetRoot(_ rootURL: URL?) {
-        setWorkspaceAssetRootFlag(rootURL?.standardizedFileURL)
+        workspaceAssetRootURL = rootURL?.standardizedFileURL
     }
 }

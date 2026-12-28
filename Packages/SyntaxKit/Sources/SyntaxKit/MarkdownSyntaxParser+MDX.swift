@@ -4,16 +4,13 @@ import SwiftTreeSitter
 
 extension MarkdownSyntaxParser {
     static let tsxHighlightQuerySource = """
-    [
-      "as" "async" "await" "break" "case" "catch" "class" "const" "continue" "debugger"
-      "default" "delete" "do" "else" "export" "extends" "finally" "for" "from" "function"
-      "if" "import" "in" "instanceof" "let" "new" "of" "return" "switch" "throw" "try"
-      "typeof" "var" "void" "while" "with" "yield" "abstract" "declare" "enum" "implements"
-      "interface" "keyof" "namespace" "private" "protected" "public" "readonly" "override"
-      "satisfies" "type"
-    ] @keyword
-    (string) @string
-    (template_string) @string
+    ["as" "async" "await" "break" "case" "catch" "class" "const" "continue" "debugger"
+     "default" "delete" "do" "else" "export" "extends" "finally" "for" "from" "function"
+     "if" "import" "in" "instanceof" "let" "new" "of" "return" "switch" "throw" "try"
+     "typeof" "var" "void" "while" "with" "yield" "abstract" "declare" "enum" "implements"
+     "interface" "keyof" "namespace" "private" "protected" "public" "readonly" "override"
+     "satisfies" "type"] @keyword
+    (string) @string (template_string) @string
     (jsx_opening_element name: [(identifier) (jsx_namespace_name)] @tag)
     (jsx_closing_element name: [(identifier) (jsx_namespace_name)] @tag)
     (jsx_self_closing_element name: [(identifier) (jsx_namespace_name)] @tag)
@@ -21,89 +18,68 @@ extension MarkdownSyntaxParser {
     ["<" ">" "</" "/>" "{" "}" "="] @punctuation
     """
 
-    func appendMDXTokens(
-        in nsSource: NSString,
-        htmlBlocks: [NSRange],
-        inlineHTMLs: [NSRange],
-        canParseTSX: Bool,
-        to tokens: inout [MarkdownSyntaxToken]
-    ) {
-        let excluded = MDXRangeSet(tokens.compactMap {
-            ($0.kind == .codeBlock || $0.kind == .frontmatter) ? $0.range : nil
-        })
-        guard canParseTSX else {
-            var location = 0
-            while location < nsSource.length {
-                let lineRange = nsSource.markdownLineRange(containing: location)
-                let trimmed = nsSource.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
-                if isMDXESMLine(trimmed) || isMDXJSXLine(trimmed), !excluded.intersects(lineRange) {
-                    tokens.append(MarkdownSyntaxToken(kind: .mdxSource, range: lineRange))
-                }
-                location = NSMaxRange(lineRange)
-            }
-            return
-        }
+    private static let tsxCaptureKinds: [String: MarkdownSyntaxToken.Kind] = [
+        "keyword": .tsxKeyword, "string": .tsxString, "string.special": .tsxString,
+        "tag": .tsxTag, "attribute": .tsxAttribute, "punctuation": .tsxPunctuation,
+    ]
 
-        var lineRanges: [NSRange] = []
-        var location = 0
-        while location < nsSource.length {
-            let lineRange = nsSource.markdownLineRange(containing: location)
+    func appendMDXTokens(
+        in nsSource: NSString, htmlBlocks: [NSRange], inlineHTMLs: [NSRange],
+        canParseTSX: Bool, to tokens: inout [MarkdownSyntaxToken]
+    ) {
+        let excluded = MDXRangeSet(tokens
+            .compactMap { $0.kind == .codeBlock || $0.kind == .frontmatter ? $0.range : nil })
+        var lineRanges: [NSRange] = [], loc = 0
+        while loc < nsSource.length {
+            let lineRange = nsSource.markdownLineRange(containing: loc)
             let rawLine = nsSource.substring(with: lineRange)
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if isMDXESMLine(trimmed) || isMDXJSXLine(trimmed), !excluded.intersects(lineRange) {
-                appendTSXTokens(in: rawLine, baseLocation: lineRange.location, fallbackRange: lineRange, to: &tokens)
-                lineRanges.append(lineRange)
+                if canParseTSX {
+                    appendTSXTokens(
+                        in: rawLine,
+                        baseLocation: lineRange.location,
+                        fallbackRange: lineRange,
+                        to: &tokens
+                    )
+                    lineRanges.append(lineRange)
+                } else { tokens.append(.init(kind: .mdxSource, range: lineRange)) }
             }
-            location = NSMaxRange(lineRange)
+            loc = NSMaxRange(lineRange)
         }
-        let lineRangeSet = MDXRangeSet(lineRanges)
-        for range in htmlBlocks where NSMaxRange(range) <= nsSource.length {
+        guard canParseTSX else { return }
+        let lineSet = MDXRangeSet(lineRanges)
+        for rng in htmlBlocks + inlineHTMLs.filter({ !lineSet.intersects($0) })
+            where NSMaxRange(rng) <= nsSource.length
+        {
             appendTSXTokens(
-                in: nsSource.substring(with: range),
-                baseLocation: range.location,
-                fallbackRange: range,
-                to: &tokens
-            )
-        }
-        for range in inlineHTMLs where !lineRangeSet.intersects(range) && NSMaxRange(range) <= nsSource.length {
-            appendTSXTokens(
-                in: nsSource.substring(with: range),
-                baseLocation: range.location,
-                fallbackRange: range,
+                in: nsSource.substring(with: rng),
+                baseLocation: rng.location,
+                fallbackRange: rng,
                 to: &tokens
             )
         }
     }
 
     func appendTSXTokens(
-        in source: String,
-        baseLocation: Int,
-        fallbackRange: NSRange,
-        to tokens: inout [MarkdownSyntaxToken]
+        in source: String, baseLocation: Int, fallbackRange: NSRange, to tokens: inout [MarkdownSyntaxToken]
     ) {
-        guard !source.isEmpty, let resources = tsxResources(),
-              let tree = resources.parser.parse(source), let root = tree.rootNode
+        guard !source.isEmpty, let res = tsxResources(), let tree = res.parser.parse(source),
+              let root = tree.rootNode
         else {
-            tokens.append(MarkdownSyntaxToken(kind: .mdxSource, range: fallbackRange))
-            return
+            tokens.append(.init(kind: .mdxSource, range: fallbackRange)); return
         }
-        for highlight in resources.query.execute(node: root, in: tree).highlights() {
-            guard let kind = MarkdownSyntaxToken.Kind(tsxCaptureName: highlight.name) else { continue }
-            tokens.append(MarkdownSyntaxToken(
-                kind: kind, range: NSRange(
-                    location: baseLocation + highlight.range.location,
-                    length: highlight.range.length
-                )
-            ))
+        for hit in res.query.execute(node: root, in: tree).highlights() {
+            if let kind = Self.tsxCaptureKinds[hit.name] {
+                tokens.append(.init(kind: kind, range: hit.range.offset(by: baseLocation)))
+            }
         }
     }
 
     func isMDXESMLine(_ line: String) -> Bool {
-        for kw in ["import", "export"] where line.hasPrefix(kw) {
-            let after = line.dropFirst(kw.count).first
-            if after == " " || after == "\t" || after == "{" || after == "*" { return true }
+        ["import", "export"].contains { kw in
+            line.hasPrefix(kw) && [" ", "\t", "{", "*"].contains(line.dropFirst(kw.count).first)
         }
-        return false
     }
 
     func isMDXESMBlock(_ paragraph: Node, storage: NSString) -> Bool {
@@ -111,25 +87,21 @@ extension MarkdownSyntaxParser {
             return false
         }
         let loc = nsRange(for: paragraph).location
-        guard loc + 7 <= storage.length else { return false }
-        if loc > 0 {
-            let prev = storage.character(at: loc - 1)
-            guard prev == 10 || prev == 13 else { return false }
-        }
-        return isMDXESMLine(storage.substring(with: NSRange(location: loc, length: 7)))
+        guard loc + 7 <= storage.length,
+              loc == 0 || storage.character(at: loc - 1) == 10 || storage.character(at: loc - 1) == 13
+        else { return false }
+        return isMDXESMLine(storage.substring(with: NSRange(loc, 7)))
     }
 
-    /// Recognizes JSX open/close/fragment tags (`<Card`, `</Card>`, `<>`, `</>`, `<_Card`, `<$Box`)
-    /// while rejecting CommonMark URI/email autolinks (`<https://...>`, `<mailto:...>`, `<user@host>`).
+    /// Recognizes JSX open/close/fragment tags while rejecting CommonMark URI/email autolinks.
     func isMDXJSXLine(_ line: String) -> Bool {
         guard line.hasPrefix("<") else { return false }
         let afterOpen = line.dropFirst()
         if afterOpen.hasPrefix(">") || afterOpen.hasPrefix("/>") { return true }
         let isClosing = afterOpen.hasPrefix("/")
-        let rest = isClosing ? afterOpen.dropFirst() : afterOpen
-        guard let first = rest.first, first.isLetter || first == "_" || first == "$" else { return false }
-        if !isClosing, Self.looksLikeAutolink(afterOpen) { return false }
-        return true
+        guard let first = (isClosing ? afterOpen.dropFirst() : afterOpen).first,
+              first.isLetter || first == "_" || first == "$" else { return false }
+        return isClosing || !Self.looksLikeAutolink(afterOpen)
     }
 
     private static func looksLikeAutolink(_ afterOpen: Substring) -> Bool {
@@ -137,55 +109,28 @@ extension MarkdownSyntaxParser {
         let inner = afterOpen[..<close]
         guard !inner.contains(where: \.isWhitespace) else { return false }
         if let colon = inner.firstIndex(of: ":") {
-            let scheme = inner[..<colon]
-            if (2 ... 32).contains(scheme.count), let first = scheme.first, first.isASCII, first.isLetter,
-               scheme.dropFirst().allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) })
-            {
-                let afterColon = inner[inner.index(after: colon)...]
-                if afterColon.hasPrefix("//") || afterColon.contains("@") || scheme.lowercased() == "mailto" {
-                    return true
-                }
+            let scheme = inner[..<colon], afterColon = inner[inner.index(after: colon)...]
+            let validScheme = (2 ... 32)
+                .contains(scheme.count) && (scheme.first.map { $0.isASCII && $0.isLetter } ?? false)
+                && scheme.dropFirst().allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) }
+            if validScheme, afterColon.hasPrefix("//") || afterColon.contains("@") || scheme.lowercased() == "mailto" {
+                return true
             }
         }
         return inner.contains("@") && !inner.contains("=")
     }
 }
 
-private extension MarkdownSyntaxToken.Kind {
-    init?(tsxCaptureName: String) {
-        switch tsxCaptureName {
-        case "keyword": self = .tsxKeyword
-        case "string", "string.special": self = .tsxString
-        case "tag": self = .tsxTag
-        case "attribute": self = .tsxAttribute
-        case "punctuation": self = .tsxPunctuation
-        default: return nil
-        }
-    }
-}
-
 /// Disjoint sorted ranges supporting O(log N) intersection checks.
 struct MDXRangeSet {
     private let ranges: [NSRange]
-
     init(_ ranges: [NSRange]) {
-        var merged: [NSRange] = []
-        for range in ranges.sorted(by: { $0.location < $1.location }) where range.length > 0 {
-            if let last = merged.last, range.location <= NSMaxRange(last) {
-                merged[merged.count - 1] = NSRange(
-                    location: last.location,
-                    length: max(NSMaxRange(last), NSMaxRange(range)) - last.location
-                )
-            } else {
-                merged.append(range)
-            }
-        }
-        self.ranges = merged
+        self.ranges = NSRange.merged(ranges)
     }
 
     func intersects(_ range: NSRange) -> Bool {
         guard range.length > 0 else { return false }
-        var low = 0; var high = ranges.count
+        var low = 0, high = ranges.count
         while low < high {
             let mid = (low + high) / 2
             if NSMaxRange(ranges[mid]) <= range.location { low = mid + 1 } else { high = mid }
@@ -196,45 +141,30 @@ struct MDXRangeSet {
 
 /// Document text prepared for a full or visible-range block parse.
 struct MarkdownParseFragment {
-    let text: String
-    let frontmatterRangeAtEOF: NSRange?
-    let base: Int
+    let text: String, frontmatterRangeAtEOF: NSRange?, base: Int
 
     init?(source: String, range: NSRange) {
         let nsSource = source as NSString
         guard range.location != NSNotFound, range.location >= 0, range.length >= 0,
               NSMaxRange(range) <= nsSource.length else { return nil }
-        let body: String
         // O(1) pure-ASCII direct UTF-8 slice avoids walking 1 MiB UTF-16 offsets from 0.
-        if source.utf8.count == nsSource.length {
-            let start = source.utf8.index(source.startIndex, offsetBy: range.location)
-            let end = source.utf8.index(start, offsetBy: range.length)
-            body = String(source[start ..< end])
-        } else {
-            body = nsSource.substring(with: range)
-        }
+        let body = source.utf8.count == nsSource.length
+            ? String(source[source.utf8.index(source.startIndex, offsetBy: range.location) ..<
+                    source.utf8.index(source.startIndex, offsetBy: NSMaxRange(range))])
+            : nsSource.substring(with: range)
         self.init(body, location: range.location, reachesEOF: NSMaxRange(range) == nsSource.length)
     }
 
     init(_ body: String, location: Int = 0, reachesEOF: Bool = true) {
-        let hasBOM = location == 0 && body.hasPrefix("\u{FEFF}")
-        let content = hasBOM ? body.dropFirst() : body[...]
+        let hasBOM = location == 0 && body.hasPrefix("\u{FEFF}"), content = hasBOM ? body.dropFirst() : body[...]
         if location > 0 || Self.hasIndentedFrontmatterMarker(content) {
-            text = "\n" + content
-            base = hasBOM ? 0 : location - 1
-            frontmatterRangeAtEOF = nil
+            text = "\n" + content; base = hasBOM ? 0 : location - 1; frontmatterRangeAtEOF = nil
         } else if reachesEOF, Self.hasMatchingFenceAtEOF(content),
                   let range = MarkdownFenceScanner.frontmatterRange(in: body), range.length == body.utf16.count
         {
             let start = hasBOM ? 1 : 0
-            text = body + "\n"
-            base = 0
-            frontmatterRangeAtEOF = NSRange(location: start, length: range.length - start)
-        } else {
-            text = body
-            base = location
-            frontmatterRangeAtEOF = nil
-        }
+            text = body + "\n"; base = 0; frontmatterRangeAtEOF = NSRange(start, range.length - start)
+        } else { text = body; base = location; frontmatterRangeAtEOF = nil }
     }
 
     private static func hasIndentedFrontmatterMarker(_ source: Substring) -> Bool {
@@ -252,28 +182,39 @@ struct MarkdownParseFragment {
     }
 
     func documentTokens(_ tokens: [MarkdownSyntaxToken]) -> [MarkdownSyntaxToken] {
-        let sorted = tokens
-            .filter { $0.range.location != NSNotFound && $0.range.length > 0 }
-            .sorted {
-                $0.range.location != $1.range.location ? $0.range.location < $1.range.location : $0.range.length > $1
-                    .range.length
-            }
-        guard base != 0 else { return sorted }
-        return sorted.map { MarkdownSyntaxToken(kind: $0.kind, range: $0.range.offset(by: base)) }
+        let sorted = tokens.filter { $0.range.location != NSNotFound && $0.range.length > 0 }.sorted {
+            $0.range.location != $1.range.location
+                ? $0.range.location < $1.range.location : $0.range.length > $1.range.length
+        }
+        return base == 0 ? sorted : sorted.map { .init(kind: $0.kind, range: $0.range.offset(by: base)) }
     }
 }
 
 extension NSRange {
+    init(_ loc: Int, _ len: Int) {
+        self.init(location: loc, length: len)
+    }
+
+    static func merged(_ ranges: [NSRange]) -> [NSRange] {
+        var out: [NSRange] = []
+        for range in ranges.filter({ $0.location != NSNotFound && $0.length > 0 })
+            .sorted(by: { $0.location != $1.location ? $0.location < $1.location : $0.length < $1.length })
+        {
+            if let last = out.last, range.location <= NSMaxRange(last) {
+                out[out.count - 1] = NSRange(last.location, max(NSMaxRange(last), NSMaxRange(range)) - last.location)
+            } else { out.append(range) }
+        }
+        return out
+    }
+
     func clamped(toLength length: Int) -> NSRange {
-        guard location != NSNotFound else { return NSRange(location: 0, length: 0) }
-        let loc = min(max(location, 0), length)
-        let (sum, overflow) = location.addingReportingOverflow(self.length)
-        let end = min(max(overflow ? (self.length > 0 ? Int.max : Int.min) : sum, loc), length)
-        return NSRange(location: loc, length: end - loc)
+        guard location != NSNotFound else { return NSRange(0, 0) }
+        let loc = min(max(location, 0), length), (sum, ovf) = location.addingReportingOverflow(self.length)
+        return NSRange(loc, min(max(ovf ? (self.length > 0 ? Int.max : Int.min) : sum, loc), length) - loc)
     }
 
     func offset(by delta: Int) -> NSRange {
-        NSRange(location: location + delta, length: length)
+        NSRange(location + delta, length)
     }
 
     func intersects(_ other: NSRange) -> Bool {
@@ -281,23 +222,32 @@ extension NSRange {
     }
 }
 
+struct LineBounds { let start: Int, contentsEnd: Int, end: Int }
+
 extension NSString {
-    func markdownLineRange(containing index: Int) -> NSRange {
-        guard length > 0 else { return NSRange(location: 0, length: 0) }
+    func markdownLineBounds(containing index: Int) -> LineBounds {
+        guard length > 0 else { return LineBounds(start: 0, contentsEnd: 0, end: 0) }
         var start = min(max(index, 0), length)
         if start > 0, start < length, character(at: start) == 10, character(at: start - 1) == 13 { start -= 1 }
-        while start > 0 {
-            let prev = character(at: start - 1)
-            if prev == 10 || prev == 13 { break }
+        while start > 0, character(at: start - 1) != 10, character(at: start - 1) != 13 {
             start -= 1
         }
-        var end = start
-        while end < length {
-            let unit = character(at: end)
-            end += 1
-            if unit == 10 { break }
-            if unit == 13 { if end < length, character(at: end) == 10 { end += 1 }; break }
+        var contentsEnd = start
+        while contentsEnd < length, character(at: contentsEnd) != 10,
+              character(at: contentsEnd) != 13
+        {
+            contentsEnd += 1
         }
-        return NSRange(location: start, length: end - start)
+        var end = contentsEnd
+        if end < length {
+            let unit = character(at: end); end += 1
+            if unit == 13, end < length, character(at: end) == 10 { end += 1 }
+        }
+        return LineBounds(start: start, contentsEnd: contentsEnd, end: end)
+    }
+
+    func markdownLineRange(containing index: Int) -> NSRange {
+        let bounds = markdownLineBounds(containing: index)
+        return NSRange(bounds.start, bounds.end - bounds.start)
     }
 }
