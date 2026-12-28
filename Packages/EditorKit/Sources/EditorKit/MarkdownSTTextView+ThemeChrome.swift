@@ -1,8 +1,8 @@
 import AppKit
+import MarkdownCore
 import STTextView
 
-/// Holds a custom selection color against `STSelectionHighlightView`, which
-/// otherwise writes the system selection color into its layer on appearance changes.
+/// Holds a custom selection color against `STSelectionHighlightView` across appearance changes.
 final class EditorSelectionTintLayer: CALayer {
     var enforcedColor: CGColor? {
         didSet { super.backgroundColor = enforcedColor ?? super.backgroundColor }
@@ -18,103 +18,71 @@ final class EditorSelectionTintLayer: CALayer {
 
 extension MarkdownSTTextView {
     func refreshEditorSelectionColor() {
-        guard let editorSelectionColor, editorSelectionColor != .selectedTextBackgroundColor else {
-            selectionColorRefresh?.cancel()
-            selectionColorRefresh = nil
+        guard let color = editorSelectionColor, color != .selectedTextBackgroundColor else {
             removeEditorSelectionColorObserver()
-            releaseCustomSelectionTint(in: self)
-            enforcesCustomSelectionColor = false
-            return
+            releaseCustomSelectionTint(in: self); enforcesCustomSelectionColor = false; return
         }
-        installEditorSelectionColorObserverIfNeeded()
-        paintEditorSelectionColor(editorSelectionColor)
-        enforcesCustomSelectionColor = true
+        if editorSelectionColorObserver == nil {
+            editorSelectionColorObserver = NotificationToken(NotificationCenter.default.addObserver(
+                forName: STTextView.didChangeSelectionNotification, object: self, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if let self, self.selectedRange().length > 0 { self.refreshEditorSelectionColor() }
+                }
+            })
+        }
+        paintEditorSelectionColor(color); enforcesCustomSelectionColor = true
         selectionColorRefresh?.cancel()
-        let color = editorSelectionColor
         selectionColorRefresh = Task { @MainActor [weak self] in
             await Task.yield()
-            guard !Task.isCancelled, let self, self.editorSelectionColor == color else { return }
+            guard !Task.isCancelled, let self, editorSelectionColor == color else { return }
             paintEditorSelectionColor(color)
         }
     }
 
     func paintEditorSelectionColor(_ color: NSColor) {
         guard color != .selectedTextBackgroundColor, let container = editorSelectionContainer() else { return }
-        for subview in container.subviews where String(describing: type(of: subview)) == "STSelectionHighlightView" {
-            enforceSelectionColor(color, on: subview)
+        for sub in container.subviews where String(describing: type(of: sub)) == "STSelectionHighlightView" {
+            sub.wantsLayer = true
+            let tint = (sub.layer as? EditorSelectionTintLayer) ?? {
+                let layer = EditorSelectionTintLayer()
+                layer.contentsScale = sub.window?.backingScaleFactor ?? sub.layer?.contentsScale ?? 2
+                sub.layer = layer; return layer
+            }()
+            var resolved = color.cgColor
+            sub.effectiveAppearance.performAsCurrentDrawingAppearance { resolved = color.cgColor }
+            tint.enforcedColor = resolved
         }
     }
 
     func releaseCustomSelectionTint(in view: NSView) {
-        if view === self {
-            guard let container = editorSelectionContainer() else { return }
-            releaseCustomSelectionTint(in: container)
-            return
-        }
+        if view === self { if let box = editorSelectionContainer() { releaseCustomSelectionTint(in: box) }; return }
         if let tint = view.layer as? EditorSelectionTintLayer {
             tint.enforcedColor = nil
-            let system = view.window?.isKeyWindow == true
-                ? NSColor.selectedTextBackgroundColor
-                : NSColor.unemphasizedSelectedTextBackgroundColor
-            tint.backgroundColor = system.cgColor
+            let sys: NSColor = view.window?.isKeyWindow == true
+                ? .selectedTextBackgroundColor : .unemphasizedSelectedTextBackgroundColor
+            tint.backgroundColor = sys.cgColor
         }
-        for subview in view.subviews {
-            releaseCustomSelectionTint(in: subview)
-        }
+        view.subviews.forEach(releaseCustomSelectionTint(in:))
     }
 
     func removeEditorSelectionColorObserver() {
-        selectionColorRefresh?.cancel()
-        selectionColorRefresh = nil
-        editorSelectionColorObserver = nil
-    }
-
-    private func installEditorSelectionColorObserverIfNeeded() {
-        guard editorSelectionColorObserver == nil else { return }
-        editorSelectionColorObserver = NotificationToken(NotificationCenter.default.addObserver(
-            forName: STTextView.didChangeSelectionNotification, object: self, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.selectedRange().length > 0 else { return }
-                self.refreshEditorSelectionColor()
-            }
-        })
+        selectionColorRefresh?.cancel(); selectionColorRefresh = nil; editorSelectionColorObserver = nil
     }
 
     private func editorSelectionContainer() -> NSView? {
         if didResolveEditorSelectionContainer { return cachedEditorSelectionContainer }
         selectionHighlightTreeScans += 1
-        let found = findEditorSelectionContainer(in: self)
-        cachedEditorSelectionContainer = found
-        didResolveEditorSelectionContainer = true
-        return found
-    }
-
-    private func findEditorSelectionContainer(in view: NSView) -> NSView? {
-        if String(describing: type(of: view)) == "STSelectionView" { return view }
-        for subview in view.subviews {
-            if let found = findEditorSelectionContainer(in: subview) { return found }
+        var stack: [NSView] = [self], found: NSView?
+        while let cur = stack.popLast() {
+            if String(describing: type(of: cur)) == "STSelectionView" { found = cur; break }
+            stack.append(contentsOf: cur.subviews.reversed())
         }
-        return nil
-    }
-
-    private func enforceSelectionColor(_ color: NSColor, on view: NSView) {
-        view.wantsLayer = true
-        let tint: EditorSelectionTintLayer
-        if let existing = view.layer as? EditorSelectionTintLayer {
-            tint = existing
-        } else {
-            tint = EditorSelectionTintLayer()
-            tint.contentsScale = view.window?.backingScaleFactor ?? view.layer?.contentsScale ?? 2
-            view.layer = tint
-        }
-        var resolved = color.cgColor
-        view.effectiveAppearance.performAsCurrentDrawingAppearance { resolved = color.cgColor }
-        tint.enforcedColor = resolved
+        cachedEditorSelectionContainer = found; didResolveEditorSelectionContainer = true; return found
     }
 }
 
-// MARK: - Line-Number Gutter & Presentation Mutations
+// MARK: - Line-Number Gutter, Presentation Invalidation & Bounds-Checked Accessibility
 
 extension MarkdownSTTextView {
     private static let lineNumberGutterPluginID = STPluginIdentifier("app.plainsong.lineNumberGutter")
@@ -122,68 +90,63 @@ extension MarkdownSTTextView {
     func setLineNumberGutterStyle(_ style: EditorLineNumberGutterView.Style?) {
         if showsLineNumbers { showsLineNumbers = false }
         guard let style else {
-            removeLineNumberGutter()
+            guard let gutter = lineNumberGutter else { return }
+            removePlugin(Self.lineNumberGutterPluginID); gutter.detach(); lineNumberGutter = nil
+            if let scroll = enclosingScrollView as? EditorScrollView, scroll.lineNumberGutter === gutter {
+                scroll.lineNumberGutter = nil
+            }
             return
         }
-        if let lineNumberGutter {
-            lineNumberGutter.update(style: style)
-            return
-        }
-        guard let scrollView = enclosingScrollView as? EditorScrollView,
-              scrollView.documentView === self else { return }
-        let gutter = EditorLineNumberGutterView(textView: self, scrollView: scrollView, style: style)
-        lineNumberGutter = gutter
-        scrollView.lineNumberGutter = gutter
+        if let lineNumberGutter { lineNumberGutter.update(style: style); return }
+        guard let scroll = enclosingScrollView as? EditorScrollView, scroll.documentView === self else { return }
+        let gutter = EditorLineNumberGutterView(textView: self, scrollView: scroll, style: style)
+        lineNumberGutter = gutter; scroll.lineNumberGutter = gutter
         addPlugin(LineNumberGutterLayoutPlugin(gutter: gutter), id: Self.lineNumberGutterPluginID)
-    }
-
-    private func removeLineNumberGutter() {
-        guard let gutter = lineNumberGutter else { return }
-        removePlugin(Self.lineNumberGutterPluginID)
-        gutter.detach()
-        lineNumberGutter = nil
-        if let scrollView = enclosingScrollView as? EditorScrollView, scrollView.lineNumberGutter === gutter {
-            scrollView.lineNumberGutter = nil
-        }
-    }
-
-    func performPresentationAttributeMutation(in textStorage: NSTextStorage, _ mutation: () -> Void) {
-        let originalSelection = selectedRange()
-        let clipView = enclosingScrollView?.contentView
-        let visibleOrigin = clipView?.bounds.origin
-        let manager = undoManager
-        let restoresUndo = manager?.isUndoRegistrationEnabled == true
-        if restoresUndo { manager?.disableUndoRegistration() }
-        mutation()
-        if restoresUndo { manager?.enableUndoRegistration() }
-        if selectedRange() != originalSelection {
-            textSelection = originalSelection.clamped(toLength: textStorage.length)
-        }
-        if let clipView, let visibleOrigin, clipView.bounds.origin != visibleOrigin {
-            clipView.scroll(to: visibleOrigin)
-            enclosingScrollView?.reflectScrolledClipView(clipView)
-        }
     }
 
     func invalidatePresentationParagraphs(containing ranges: [NSRange]) {
         guard !ranges.isEmpty,
-              let storage = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString
-        else { return }
+              let storage = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString else { return }
         var seen: Set<NSRange> = []
         for range in ranges {
-            let paragraphRange = storage.paragraphRange(for: range.clamped(toLength: storage.length))
-            guard seen.insert(paragraphRange).inserted,
-                  let textRange = NSTextRange(paragraphRange, in: textContentManager)
-            else { continue }
-            textLayoutManager.invalidateLayout(for: textRange)
+            let para = storage.paragraphRange(for: range.clamped(toLength: storage.length))
+            guard seen.insert(para).inserted, let tr = NSTextRange(para, in: textContentManager) else { continue }
+            textLayoutManager.invalidateLayout(for: tr)
         }
         needsDisplay = true
+    }
+
+    private var accessibilityDocLength: Int {
+        (textContentManager as? NSTextContentStorage)?.textStorage?.length
+            ?? NSRange(textContentManager.documentRange, in: textContentManager).length
+    }
+
+    override func setAccessibilitySelectedTextRange(_ range: NSRange) {
+        if range.fits(inUTF16Length: accessibilityDocLength) { super.setAccessibilitySelectedTextRange(range) }
+    }
+
+    override func accessibilityString(for range: NSRange) -> String? {
+        guard range.fits(inUTF16Length: accessibilityDocLength) else { return nil }
+        return range.length > 0 ? super.accessibilityString(for: range) : ""
+    }
+
+    override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
+        guard range.fits(inUTF16Length: accessibilityDocLength), range.length > 0 else { return nil }
+        return super.accessibilityAttributedString(for: range)
+    }
+
+    override func accessibilitySelectedText() -> String? {
+        guard wysiwygZeroWidthContentStorageDelegate != nil,
+              let storage = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString
+        else { return super.accessibilitySelectedText() }
+        return textLayoutManager.textSelections.flatMap(\.textRanges).filter { !$0.isEmpty }
+            .map { NSRange($0, in: textContentManager).clamped(toLength: storage.length) }
+            .sorted { $0.location < $1.location }.map { storage.substring(with: $0) }.joined(separator: "\n")
     }
 }
 
 private struct LineNumberGutterLayoutPlugin: STPlugin {
     weak var gutter: EditorLineNumberGutterView?
-
     func setUp(context: any Context) {
         context.events.onDidLayoutViewport { [weak gutter] _ in gutter?.textViewDidLayoutViewport() }
     }
@@ -209,91 +172,67 @@ enum WYSIWYGCaretSnap {
 
 extension MarkdownSTTextView {
     func wysiwygSnappedCaretOffset(_ offset: Int, preferring direction: WYSIWYGCaretSnap.Direction) -> Int {
-        if let imageSnapped = wysiwygImagePresentationSnappedCaretOffset(offset, preferring: direction) {
-            return imageSnapped
+        if let img = wysiwygImageRange(at: offset, interiorOnly: true) {
+            return WYSIWYGCaretSnap.snap(offset: offset, foldedDelimiterRanges: [img], preferring: direction)
         }
-        if let tableSnapped = wysiwygTablePresentationSnappedCaretOffset(offset, preferring: direction) {
-            return tableSnapped
+        if let mk = wysiwygTableRowMarker(at: offset), mk.kind != .delimiter {
+            let snapped = WYSIWYGTableRowCaretSnap.snap(
+                offset: offset, rowRange: mk.rowRange, contentRanges: mk.contentRanges,
+                tabOffsets: mk.tabOffsets, preferring: direction
+            )
+            if snapped != offset { return snapped }
         }
-        guard let foldedRange = wysiwygFoldedDelimiterRange(containingInterior: offset) else { return offset }
-        return WYSIWYGCaretSnap.snap(offset: offset, foldedDelimiterRanges: [foldedRange], preferring: direction)
+        guard let folded = wysiwygFoldedDelimiterRange(containingInterior: offset) else { return offset }
+        return WYSIWYGCaretSnap.snap(offset: offset, foldedDelimiterRanges: [folded], preferring: direction)
     }
 
     func wysiwygFoldedDelimiterRange(containingInterior offset: Int) -> NSRange? {
         guard wysiwygZeroWidthContentStorageDelegate != nil,
-              let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage,
-              offset > 0, offset < textStorage.length
-        else { return nil }
-        var effectiveRange = NSRange(location: 0, length: 0)
-        let value = textStorage.attribute(
-            WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute,
-            at: offset - 1,
-            longestEffectiveRange: &effectiveRange,
-            in: NSRange(location: 0, length: textStorage.length)
-        )
-        guard (value as? Bool) == true, offset < NSMaxRange(effectiveRange) else { return nil }
-        return effectiveRange
+              let storage = (textContentManager as? NSTextContentStorage)?.textStorage,
+              offset > 0, offset < storage.length else { return nil }
+        var eff = NSRange(0, 0)
+        let key = WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute
+        let val = storage.attribute(key, at: offset - 1, longestEffectiveRange: &eff, in: NSRange(0, storage.length))
+        return (val as? Bool) == true && offset < NSMaxRange(eff) ? eff : nil
     }
 
     func applyWYSIWYGComposedCharacterMovement(delta: Int, extending: Bool) -> Bool {
-        guard wysiwygZeroWidthContentStorageDelegate != nil,
-              !hasMarkedText(),
+        guard wysiwygZeroWidthContentStorageDelegate != nil, !hasMarkedText(),
               let storage = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString
         else { return false }
-        let selection = selectedRange().clamped(toLength: storage.length)
+        let boundary = { (off: Int) -> Int in
+            let pos = min(max(off, 0), storage.length)
+            if delta < 0 { return pos > 0 ? storage.rangeOfComposedCharacterSequence(at: pos - 1).location : 0 }
+            return pos < storage.length ? NSMaxRange(storage.rangeOfComposedCharacterSequence(at: pos)) : storage.length
+        }
+        let sel = selectedRange().clamped(toLength: storage.length)
         if extending {
-            guard let previous = currentWYSIWYGSelectionExtension() else { return false }
-            let moved = delta < 0
-                ? storage.composedCharacterBoundary(before: previous.activeEnd)
-                : storage.composedCharacterBoundary(after: previous.activeEnd)
-            setWYSIWYGSelection(anchor: previous.anchor, activeEnd: moved)
+            guard let prev = currentWYSIWYGSelectionExtension() else { return false }
+            setWYSIWYGSelection(anchor: prev.anchor, activeEnd: boundary(prev.activeEnd))
         } else {
-            let base = delta < 0 ? selection.location : NSMaxRange(selection)
-            let movedLocation = selection.length > 0 ? base : delta < 0
-                ? storage.composedCharacterBoundary(before: base)
-                : storage.composedCharacterBoundary(after: base)
-            let snapped = wysiwygSnappedCaretOffset(movedLocation, preferring: delta < 0 ? .backward : .forward)
-            textSelection = NSRange(location: snapped, length: 0)
+            let base = delta < 0 ? sel.location : NSMaxRange(sel), moved = sel.length > 0 ? base : boundary(base)
+            textSelection = NSRange(wysiwygSnappedCaretOffset(moved, preferring: delta < 0 ? .backward : .forward), 0)
         }
         return true
     }
 
     func currentWYSIWYGSelectionExtension() -> (anchor: Int, activeEnd: Int)? {
-        guard let selection = textLayoutManager.textSelections.last, let range = selection.textRanges.last else {
-            return nil
-        }
-        let docStart = textContentManager.documentRange.location
-        let start = textContentManager.offset(from: docStart, to: range.location)
-        let end = textContentManager.offset(from: docStart, to: range.endLocation)
-        return selection.affinity == .upstream ? (end, start) : (start, end)
+        guard let sel = textLayoutManager.textSelections.last, let range = sel.textRanges.last else { return nil }
+        let doc = textContentManager.documentRange.location
+        let lo = textContentManager.offset(from: doc, to: range.location)
+        let hi = textContentManager.offset(from: doc, to: range.endLocation)
+        return sel.affinity == .upstream ? (hi, lo) : (lo, hi)
     }
 
     func setWYSIWYGSelection(anchor: Int, activeEnd: Int) {
         guard isSelectable else { return }
-        if anchor == activeEnd {
-            textSelection = NSRange(location: anchor, length: 0)
-            return
-        }
-        let docStart = textContentManager.documentRange.location
-        guard let start = textContentManager.location(docStart, offsetBy: min(anchor, activeEnd)),
-              let end = textContentManager.location(docStart, offsetBy: max(anchor, activeEnd)),
-              let range = NSTextRange(location: start, end: end)
-        else { return }
-        textLayoutManager.textSelections = [NSTextSelection(
-            range: range, affinity: activeEnd < anchor ? .upstream : .downstream, granularity: .character
-        )]
+        if anchor == activeEnd { textSelection = NSRange(anchor, 0); return }
+        let doc = textContentManager.documentRange.location
+        guard let lo = textContentManager.location(doc, offsetBy: min(anchor, activeEnd)),
+              let hi = textContentManager.location(doc, offsetBy: max(anchor, activeEnd)),
+              let range = NSTextRange(location: lo, end: hi) else { return }
+        let affinity: NSTextSelection.Affinity = activeEnd < anchor ? .upstream : .downstream
+        textLayoutManager.textSelections = [NSTextSelection(range: range, affinity: affinity, granularity: .character)]
         needsLayout = true
-    }
-}
-
-private extension NSString {
-    func composedCharacterBoundary(before offset: Int) -> Int {
-        let clamped = min(max(offset, 0), length)
-        return clamped > 0 ? rangeOfComposedCharacterSequence(at: clamped - 1).location : 0
-    }
-
-    func composedCharacterBoundary(after offset: Int) -> Int {
-        let clamped = min(max(offset, 0), length)
-        return clamped < length ? NSMaxRange(rangeOfComposedCharacterSequence(at: clamped)) : length
     }
 }

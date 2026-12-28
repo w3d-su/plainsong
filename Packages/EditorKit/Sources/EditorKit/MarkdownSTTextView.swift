@@ -1,8 +1,6 @@
 import AppKit
-import ImageIO
 import MarkdownCore
 import STTextView
-import UniformTypeIdentifiers
 
 @MainActor
 final class MarkdownSTTextView: STTextView {
@@ -10,100 +8,74 @@ final class MarkdownSTTextView: STTextView {
     var imageFileDropHandler: ((MarkdownSTTextView, [URL]) -> Bool)?
     var windowAttachmentHandler: ((MarkdownSTTextView) -> Void)?
     private(set) var isSuppressingMarkedTextRemoval = false
-    private var markedTextReplacementRange: NSRange?
-    private var isMarkedTextReplacementRangeConfirmed = false
+    private var markedTextReplacementRange: NSRange?, isMarkedTextReplacementRangeConfirmed = false
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
     var replacePresentationSnapshot: EditorReplacePresentationSnapshot?
     private var previousTextContentStorageDelegate: NSTextContentStorageDelegate?
     private(set) lazy var lineIndexCache = EditorLineIndexCache(textView: self)
     var lineNumberGutter: EditorLineNumberGutterView?
-
     var editorSelectionColor: NSColor? {
-        didSet {
-            guard editorSelectionColor != oldValue else { return }
-            refreshEditorSelectionColor()
-        }
+        didSet { if editorSelectionColor != oldValue { refreshEditorSelectionColor() } }
     }
 
-    var selectionColorRefresh: Task<Void, Never>?
-    var editorSelectionColorObserver: NotificationToken?
-    var isEnforcingSelectionColor = false
-    var enforcesCustomSelectionColor = false
+    var selectionColorRefresh: Task<Void, Never>?, editorSelectionColorObserver: NotificationToken?
+    var isEnforcingSelectionColor = false, enforcesCustomSelectionColor = false
     weak var cachedEditorSelectionContainer: NSView?
-    var didResolveEditorSelectionContainer = false
-    var selectionHighlightTreeScans = 0
+    var didResolveEditorSelectionContainer = false, selectionHighlightTreeScans = 0
 
     override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refreshEditorSelectionColor()
+        super.viewDidChangeEffectiveAppearance(); refreshEditorSelectionColor()
     }
 
     override func layout() {
         super.layout()
         guard !isEnforcingSelectionColor else { return }
-        let usesCustomSelection = editorSelectionColor != nil
-            && editorSelectionColor != .selectedTextBackgroundColor
-        guard usesCustomSelection || enforcesCustomSelectionColor else { return }
-        isEnforcingSelectionColor = true
-        defer { isEnforcingSelectionColor = false }
-        if usesCustomSelection, let editorSelectionColor {
-            paintEditorSelectionColor(editorSelectionColor)
-            enforcesCustomSelectionColor = true
-        } else {
-            releaseCustomSelectionTint(in: self)
-            enforcesCustomSelectionColor = false
-        }
+        let usesCustom = editorSelectionColor != nil && editorSelectionColor != .selectedTextBackgroundColor
+        guard usesCustom || enforcesCustomSelectionColor else { return }
+        isEnforcingSelectionColor = true; defer { isEnforcingSelectionColor = false }
+        if usesCustom, let color = editorSelectionColor {
+            paintEditorSelectionColor(color); enforcesCustomSelectionColor = true
+        } else { releaseCustomSelectionTint(in: self); enforcesCustomSelectionColor = false }
     }
 
     override static func scrollableTextView(frame: NSRect = .zero) -> NSScrollView {
-        let scrollView = EditorScrollView(frame: frame)
-        let textView = MarkdownSTTextView()
-        scrollView.clipsToBounds = true
-        scrollView.wantsLayer = true
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = true
-        scrollView.drawsBackground = false
-        scrollView.documentView = textView
-        return scrollView
+        let scroll = EditorScrollView(frame: frame)
+        scroll.clipsToBounds = true; scroll.wantsLayer = true; scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
+        scroll.documentView = MarkdownSTTextView(); return scroll
     }
 
     static func isInstalled(
-        _ zeroWidthDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?,
-        in textContentStorage: NSTextContentStorage
+        _ delegate: WYSIWYGZeroWidthTextContentStorageDelegate?, in storage: NSTextContentStorage
     ) -> Bool {
-        guard let zeroWidthDelegate else { return false }
-        return textContentStorage.delegate === zeroWidthDelegate
+        delegate.map { storage.delegate === $0 } ?? false
     }
 
     @discardableResult
     func setWYSIWYGZeroWidthFoldingEnabled(_ isEnabled: Bool) -> Bool {
-        guard let textContentStorage = textContentManager as? NSTextContentStorage else { return false }
+        guard let storage = textContentManager as? NSTextContentStorage else { return false }
+        let installed = Self.isInstalled(wysiwygZeroWidthContentStorageDelegate, in: storage)
         if isEnabled {
-            if Self.isInstalled(wysiwygZeroWidthContentStorageDelegate, in: textContentStorage) { return true }
-            let previousDelegate = textContentStorage.delegate
-            let zeroWidthDelegate = WYSIWYGZeroWidthTextContentStorageDelegate(previousDelegate: previousDelegate)
-            previousTextContentStorageDelegate = previousDelegate
-            wysiwygZeroWidthContentStorageDelegate = zeroWidthDelegate
-            textContentStorage.delegate = zeroWidthDelegate
-            textLayoutManager.invalidateLayout(for: textLayoutManager.documentRange)
-            return true
+            if installed { return true }
+            let prev = storage.delegate, delegate = WYSIWYGZeroWidthTextContentStorageDelegate(previousDelegate: prev)
+            previousTextContentStorageDelegate = prev; wysiwygZeroWidthContentStorageDelegate = delegate
+            storage.delegate = delegate; textLayoutManager.invalidateLayout(for: textLayoutManager.documentRange)
+        } else {
+            if installed {
+                storage.delegate = previousTextContentStorageDelegate
+                textLayoutManager.invalidateLayout(for: textLayoutManager.documentRange)
+            }
+            wysiwygZeroWidthContentStorageDelegate?.previousDelegate = nil
+            wysiwygZeroWidthContentStorageDelegate = nil; previousTextContentStorageDelegate = nil
         }
-        if Self.isInstalled(wysiwygZeroWidthContentStorageDelegate, in: textContentStorage) {
-            textContentStorage.delegate = previousTextContentStorageDelegate
-            textLayoutManager.invalidateLayout(for: textLayoutManager.documentRange)
-        }
-        wysiwygZeroWidthContentStorageDelegate?.previousDelegate = nil
-        wysiwygZeroWidthContentStorageDelegate = nil
-        previousTextContentStorageDelegate = nil
         return true
     }
 
     override func keyDown(with event: NSEvent) {
         if Self.shouldReserveMarkedTextKeyForInputContext(event, hasMarkedText: hasMarkedText()) {
-            let markedSnapshot = captureMarkedTextSnapshot()
+            let snap = captureMarkedTextSnapshot()
             if let inputContext {
-                _ = inputContext.handleEvent(event)
-                restoreMarkedTextIfInputContextDiscarded(markedSnapshot, after: event)
+                _ = inputContext.handleEvent(event); restoreMarkedTextIfInputContextDiscarded(snap, after: event)
             }
             return
         }
@@ -111,35 +83,28 @@ final class MarkdownSTTextView: STTextView {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        guard !hasMarkedText(), !isCompletionActive else {
-            super.cancelOperation(sender)
-            return
-        }
-        if EditorFindActionHooks.cancelFind?(window) == true { return }
+        if !hasMarkedText(), !isCompletionActive, EditorFindActionHooks.cancelFind?(window) == true { return }
         super.cancelOperation(sender)
     }
 
     override func mouseDown(with event: NSEvent) {
         if acceptsFirstResponder, window?.firstResponder !== self {
-            ensureInsertionPointIfNeeded()
+            if selectedRange().location == NSNotFound { textSelection = NSRange(0, 0) }
             window?.makeFirstResponder(self)
         }
-        guard wysiwygZeroWidthContentStorageDelegate != nil,
-              !hasMarkedText(),
-              let caret = wysiwygZeroWidthCharacterIndex(at: convert(event.locationInWindow, from: nil))
-        else {
-            super.mouseDown(with: event)
-            return
-        }
+        let pt = convert(event.locationInWindow, from: nil)
+        let hitPt = CGPoint(x: pt.x - (gutterView?.frame.width ?? 0), y: pt.y)
+        guard wysiwygZeroWidthContentStorageDelegate != nil, !hasMarkedText(),
+              let caret = WYSIWYGPointerHitTest.characterIndex(at: hitPt, in: self).offset
+        else { super.mouseDown(with: event); return }
         if event.clickCount >= 2 {
-            textSelection = NSRange(location: caret, length: 0)
+            textSelection = NSRange(caret, 0)
             if event.clickCount == 2 { super.selectWord(self) } else { super.selectParagraph(self) }
         } else if event.modifierFlags.contains(.shift) {
             let anchor = currentWYSIWYGSelectionExtension()?.anchor ?? selectedRange().location
             setWYSIWYGSelection(anchor: anchor, activeEnd: caret)
         } else {
-            let snappedCaret = wysiwygSnappedCaretOffset(caret, preferring: .nearest)
-            textSelection = NSRange(location: snappedCaret, length: 0)
+            textSelection = NSRange(wysiwygSnappedCaretOffset(caret, preferring: .nearest), 0)
             revealWYSIWYGImagePresentationIfNeeded(at: caret)
         }
     }
@@ -147,8 +112,7 @@ final class MarkdownSTTextView: STTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil {
-            windowAttachmentHandler?(self)
-            refreshEditorSelectionColor()
+            windowAttachmentHandler?(self); refreshEditorSelectionColor()
         } else {
             removeEditorSelectionColorObserver()
         }
@@ -158,38 +122,37 @@ final class MarkdownSTTextView: STTextView {
         let storage = (textContentManager as? NSTextContentStorage)?.textStorage
         if hasMarkedText() {
             if replacementRange == .notFound {
-                let currentMarkedRange = markedRange()
-                if currentMarkedRange.location != NSNotFound {
-                    let rawReplacement = markedTextReplacementRange
-                        ?? NSRange(location: currentMarkedRange.location, length: 0)
-                    isSuppressingMarkedTextRemoval = true
-                    unmarkText()
-                    let effectiveRange = rawReplacement.clamped(toLength: storage?.length ?? 0)
-                    textSelection = effectiveRange
-                    isSuppressingMarkedTextRemoval = false
-                    markedTextReplacementRange = nil
-                    isMarkedTextReplacementRangeConfirmed = false
-                    let lengthBefore = storage?.length
-                    super.insertText(string, replacementRange: effectiveRange)
-                    ensureInsertionPointAfterInsertedText(
-                        string, replacing: effectiveRange, lengthBeforeInsertion: lengthBefore
-                    )
-                    return
+                let marked = markedRange()
+                if marked.location != NSNotFound {
+                    let raw = markedTextReplacementRange ?? NSRange(marked.location, 0)
+                    isSuppressingMarkedTextRemoval = true; unmarkText()
+                    let eff = raw.clamped(toLength: storage?.length ?? 0)
+                    textSelection = eff; isSuppressingMarkedTextRemoval = false
+                    commitMarkedInsert(string, range: eff, storage: storage); return
                 }
             } else {
-                markedTextReplacementRange = nil
-                isMarkedTextReplacementRangeConfirmed = false
-                let clamped = replacementRange.clamped(toLength: storage?.length ?? 0)
-                let lengthBefore = storage?.length
-                super.insertText(string, replacementRange: clamped)
-                ensureInsertionPointAfterInsertedText(
-                    string, replacing: clamped, lengthBeforeInsertion: lengthBefore
-                )
-                return
+                let eff = replacementRange.clamped(toLength: storage?.length ?? 0)
+                commitMarkedInsert(string, range: eff, storage: storage); return
             }
         }
-        if replacementRange == .notFound { ensureInsertionPointIfNeeded() }
+        if replacementRange == .notFound, selectedRange().location == NSNotFound { textSelection = NSRange(0, 0) }
         super.insertText(string, replacementRange: replacementRange)
+    }
+
+    private func commitMarkedInsert(_ string: Any, range: NSRange, storage: NSTextStorage?) {
+        markedTextReplacementRange = nil; isMarkedTextReplacementRangeConfirmed = false
+        let lenBefore = storage?.length
+        super.insertText(string, replacementRange: range)
+        let insLen = (string as? String)?.utf16.count ?? (string as? NSAttributedString)?.length
+        guard let insLen, let lenBefore, let text = storage?.mutableString,
+              text.length == lenBefore - range.length + insLen else { return }
+        let insRange = NSRange(range.location, insLen)
+        let inserted = (string as? NSAttributedString)?.string ?? string as? String
+        if NSMaxRange(insRange) <= text.length, let inserted,
+           ExactSourceText.matches(text.substring(with: insRange), inserted)
+        {
+            textSelection = NSRange(NSMaxRange(insRange), 0)
+        }
     }
 
     override func moveLeft(_ sender: Any?) {
@@ -211,42 +174,25 @@ final class MarkdownSTTextView: STTextView {
             super.moveRightAndModifySelection(sender)
         }
     }
-
-    private func ensureInsertionPointIfNeeded() {
-        if selectedRange().location == NSNotFound { textSelection = NSRange(location: 0, length: 0) }
-    }
-
-    private func wysiwygZeroWidthCharacterIndex(at pointInView: CGPoint) -> Int? {
-        let point = CGPoint(x: pointInView.x - (gutterView?.frame.width ?? 0), y: pointInView.y)
-        return WYSIWYGPointerHitTest.characterIndex(at: point, in: self).offset
-    }
 }
 
 // MARK: - Marked Text Commit & O(1) Input-Context Recovery
 
 private struct MarkedTextLocalSnapshot {
-    static let contextWindow = 32
-    let range: NSRange
-    let markedText: String
-    let totalUTF16Length: Int
-    let prefixSlice: String
-    let suffixSlice: String
+    let range: NSRange, markedText: String, totalUTF16Length: Int, prefixSlice, suffixSlice: String
 }
 
 extension MarkdownSTTextView {
     func capturePotentialMarkedTextReplacementRange(_ range: NSRange) {
         guard markedTextReplacementRange == nil, range.location != NSNotFound else { return }
-        markedTextReplacementRange = range
-        isMarkedTextReplacementRangeConfirmed = false
+        markedTextReplacementRange = range; isMarkedTextReplacementRangeConfirmed = false
     }
 
     func confirmPotentialMarkedTextReplacementRange(_ range: NSRange) {
-        guard let candidate = markedTextReplacementRange,
-              !isMarkedTextReplacementRangeConfirmed,
-              range.location != NSNotFound
-        else { return }
-        if range.length > 0 || range.location != candidate.location {
-            markedTextReplacementRange = NSRange(location: range.location, length: 0)
+        guard let cand = markedTextReplacementRange, !isMarkedTextReplacementRangeConfirmed,
+              range.location != NSNotFound else { return }
+        if range.length > 0 || range.location != cand.location {
+            markedTextReplacementRange = NSRange(range.location, 0)
         }
         isMarkedTextReplacementRangeConfirmed = true
     }
@@ -257,60 +203,28 @@ extension MarkdownSTTextView {
 
     func clearPotentialMarkedTextReplacementRangeIfUnmarked() {
         guard !hasMarkedText(), !isSuppressingMarkedTextRemoval else { return }
-        markedTextReplacementRange = nil
-        isMarkedTextReplacementRangeConfirmed = false
-    }
-
-    func ensureInsertionPointAfterInsertedText(
-        _ string: Any, replacing replacedRange: NSRange, lengthBeforeInsertion: Int?
-    ) {
-        guard let insertedLength = Self.utf16Length(ofInsertedText: string),
-              let lengthBeforeInsertion,
-              let text = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString,
-              text.length == lengthBeforeInsertion - replacedRange.length + insertedLength
-        else { return }
-        let insertedRange = NSRange(location: replacedRange.location, length: insertedLength)
-        let inserted = (string as? NSAttributedString)?.string ?? string as? String
-        guard NSMaxRange(insertedRange) <= text.length,
-              let inserted,
-              ExactSourceText.matches(text.substring(with: insertedRange), inserted)
-        else { return }
-        textSelection = NSRange(location: NSMaxRange(insertedRange), length: 0)
-    }
-
-    static func utf16Length(ofInsertedText string: Any) -> Int? {
-        switch string {
-        case let string as String: string.utf16.count
-        case let attributedString as NSAttributedString: attributedString.length
-        default: nil
-        }
+        markedTextReplacementRange = nil; isMarkedTextReplacementRangeConfirmed = false
     }
 
     static func shouldReserveMarkedTextKeyForInputContext(_ event: NSEvent, hasMarkedText: Bool) -> Bool {
-        guard event.type == .keyDown,
-              hasMarkedText,
-              event.modifierFlags.isDisjoint(with: [.command, .control, .option])
-        else { return false }
-        return event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76
+        event.type == .keyDown && hasMarkedText && event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+            && (event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76)
     }
 
     /// Exact code-unit check retained for unit tests exercising stray input-context discard.
     static func discardedReplacementLength(
         currentText: String, fullText: String, markedRange: NSRange, strayReplacements: [String]
     ) -> Int? {
-        let current = currentText as NSString
-        let full = fullText as NSString
+        let cur = currentText as NSString, full = fullText as NSString
         guard markedRange.location >= 0, NSMaxRange(markedRange) <= full.length else { return nil }
-        let lengthWithoutMarked = full.length - markedRange.length
-        for replacement in [""] + strayReplacements {
-            let repLen = replacement.utf16.count
-            let repRange = NSRange(location: markedRange.location, length: repLen)
-            guard current.length == lengthWithoutMarked + repLen,
-                  NSMaxRange(repRange) <= current.length,
-                  ExactSourceText.matches(current.substring(with: repRange), replacement)
+        let baseLen = full.length - markedRange.length
+        for rep in [""] + strayReplacements {
+            let repLen = rep.utf16.count, repRange = NSRange(markedRange.location, repLen)
+            guard cur.length == baseLen + repLen, NSMaxRange(repRange) <= cur.length,
+                  ExactSourceText.matches(cur.substring(with: repRange), rep),
+                  ExactSourceText.matches(full.replacingCharacters(in: markedRange, with: rep), currentText)
             else { continue }
-            let expected = full.replacingCharacters(in: markedRange, with: replacement)
-            if ExactSourceText.matches(expected, currentText) { return repLen }
+            return repLen
         }
         return nil
     }
@@ -319,65 +233,40 @@ extension MarkdownSTTextView {
         let range = markedRange()
         guard range.location != NSNotFound,
               let storage = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString,
-              range.location >= 0,
-              NSMaxRange(range) <= storage.length
-        else { return nil }
-        let prefixStart = max(0, range.location - MarkedTextLocalSnapshot.contextWindow)
-        let suffixStart = NSMaxRange(range)
-        let suffixLen = min(MarkedTextLocalSnapshot.contextWindow, storage.length - suffixStart)
+              range.fits(inUTF16Length: storage.length) else { return nil }
+        let preStart = max(0, range.location - 32), sufStart = NSMaxRange(range)
+        let sufLen = min(32, storage.length - sufStart)
         return MarkedTextLocalSnapshot(
-            range: range,
-            markedText: storage.substring(with: range),
-            totalUTF16Length: storage.length,
-            prefixSlice: storage.substring(with: NSRange(location: prefixStart, length: range.location - prefixStart)),
-            suffixSlice: storage.substring(with: NSRange(location: suffixStart, length: suffixLen))
+            range: range, markedText: storage.substring(with: range), totalUTF16Length: storage.length,
+            prefixSlice: storage.substring(with: NSRange(preStart, range.location - preStart)),
+            suffixSlice: storage.substring(with: NSRange(sufStart, sufLen))
         )
     }
 
     private func restoreMarkedTextIfInputContextDiscarded(_ snapshot: MarkedTextLocalSnapshot?, after event: NSEvent) {
-        guard let snapshot,
-              !hasMarkedText(),
-              let storage = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString,
-              let replacementLength = matchedDiscardedReplacementLength(
-                  in: storage, snapshot: snapshot, event: event
-              )
-        else { return }
-        let replacementRange = NSRange(location: snapshot.range.location, length: replacementLength)
-        textSelection = replacementRange
-        guard !snapshot.markedText.isEmpty else { return }
-        super.insertText(snapshot.markedText, replacementRange: replacementRange)
-    }
-
-    private func matchedDiscardedReplacementLength(
-        in storage: NSMutableString, snapshot: MarkedTextLocalSnapshot, event: NSEvent
-    ) -> Int? {
+        guard let snap = snapshot, !hasMarkedText(),
+              let storage = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString else { return }
         let strays: [String] = switch event.keyCode {
-        case 36, 76: ["\n", "\r"]
         case 49: [" "]
+        case 36, 76: ["\n", "\r"]
         default: []
         }
-        let baseLength = snapshot.totalUTF16Length - snapshot.range.length
-        let prefixLen = (snapshot.prefixSlice as NSString).length
-        let suffixLen = (snapshot.suffixSlice as NSString).length
-        for replacement in [""] + strays {
-            let repLen = replacement.utf16.count
-            guard storage.length == baseLength + repLen else { continue }
-            let repRange = NSRange(location: snapshot.range.location, length: repLen)
-            let prefixStart = snapshot.range.location - prefixLen
-            let suffixStart = NSMaxRange(repRange)
-            guard prefixStart >= 0,
-                  NSMaxRange(repRange) <= storage.length,
-                  suffixStart + suffixLen <= storage.length,
-                  ExactSourceText.matches(storage.substring(with: repRange), replacement),
-                  ExactSourceText.matches(
-                      storage.substring(with: NSRange(location: prefixStart, length: prefixLen)), snapshot.prefixSlice
-                  ),
-                  ExactSourceText.matches(
-                      storage.substring(with: NSRange(location: suffixStart, length: suffixLen)), snapshot.suffixSlice
-                  )
-            else { continue }
-            return repLen
-        }
-        return nil
+        let baseLen = snap.totalUTF16Length - snap.range.length
+        let preLen = (snap.prefixSlice as NSString).length, sufLen = (snap.suffixSlice as NSString).length
+        guard let repLen = ([""] + strays).compactMap({ rep -> Int? in
+            let len = rep.utf16.count
+            guard storage.length == baseLen + len else { return nil }
+            let repRange = NSRange(snap.range.location, len), preStart = snap.range.location - preLen
+            let sufStart = NSMaxRange(repRange)
+            guard preStart >= 0, NSMaxRange(repRange) <= storage.length, sufStart + sufLen <= storage.length,
+                  ExactSourceText.matches(storage.substring(with: repRange), rep),
+                  ExactSourceText.matches(storage.substring(with: NSRange(preStart, preLen)), snap.prefixSlice),
+                  ExactSourceText.matches(storage.substring(with: NSRange(sufStart, sufLen)), snap.suffixSlice)
+            else { return nil }
+            return len
+        }).first else { return }
+        let repRange = NSRange(snap.range.location, repLen)
+        textSelection = repRange
+        if !snap.markedText.isEmpty { super.insertText(snap.markedText, replacementRange: repRange) }
     }
 }
