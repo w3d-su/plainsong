@@ -206,7 +206,7 @@ final class WorkspaceSearchEditRefreshBatchTests: XCTestCase {
             appState.workspaceSearchRefreshBuffer == nil
                 && appState.workspaceSearchState.fileResults.count == 1
                 && appState.workspaceSearchState.fileResults[0].contentFingerprint
-                    == WorkspaceSearchContentFingerprint(text: "new needle")
+                == WorkspaceSearchContentFingerprint(text: "new needle")
         }
         XCTAssertEqual(publishCount, 1, "the terminal event publishes once")
     }
