@@ -53,8 +53,8 @@ final class WindowStatePartitionAppTests: XCTestCase {
         XCTAssertEqual(
             WindowStatePartitionInventory.window.count + WindowStatePartitionInventory.root.count
                 + WindowStatePartitionInventory.registry.count,
-            119,
-            "Of the original 121 properties, the two statistics task slots moved to DocumentSession"
+            120,
+            "Of the original 121 properties, the two statistics task slots moved to DocumentSession and the edit-refresh buffer was added to WindowState"
         )
         XCTAssertTrue(WindowStatePartitionInventory.window.isDisjoint(with: WindowStatePartitionInventory.root))
         XCTAssertTrue(WindowStatePartitionInventory.window.isDisjoint(with: WindowStatePartitionInventory.registry))

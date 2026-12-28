@@ -333,7 +333,7 @@ extension WorkspaceSearchActiveRefreshTests {
         XCTAssertEqual(fixture.appState.workspaceSearchUI.focusRequestID, 9)
         XCTAssertEqual(fixture.appState.workspaceSearchUI.focusAppliedID, 9)
         XCTAssertGreaterThan(
-            fixture.appState.workspaceSearchState.queryGeneration,
+            fixture.appState.workspaceSearchExecutionState().queryGeneration,
             generationBeforeRefresh
         )
         XCTAssertEqual(provider.requests[1].query.caseSensitivity, .sensitive)

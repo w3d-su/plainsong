@@ -203,7 +203,10 @@ final class WorkspaceSearchEditRefreshBatchTests: XCTestCase {
         provider.yield(.completed(context, activeSearchRefreshSummary()), to: 1)
         provider.finish(1)
         try await waitForActiveSearchRefresh("batched state publication") {
-            appState.workspaceSearchState.phase == .completed
+            appState.workspaceSearchRefreshBuffer == nil
+                && appState.workspaceSearchState.fileResults.count == 1
+                && appState.workspaceSearchState.fileResults[0].contentFingerprint
+                    == WorkspaceSearchContentFingerprint(text: "new needle")
         }
         XCTAssertEqual(publishCount, 1, "the terminal event publishes once")
     }
