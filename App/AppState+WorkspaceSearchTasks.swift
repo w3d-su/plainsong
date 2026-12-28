@@ -50,9 +50,13 @@ extension AppState {
         resetWorkspaceSearchUIState()
     }
 
-    func restartActiveWorkspaceSearchWithFreshOverlays() {
+    func restartActiveWorkspaceSearchWithFreshOverlays(preservingExistingResults: Bool = false) {
         guard let query = workspaceSearchState.activeQuery else { return }
-        startWorkspaceSearch(query, cancellingPendingEditorNavigation: false)
+        startWorkspaceSearch(
+            query,
+            cancellingPendingEditorNavigation: false,
+            preservingExistingResults: preservingExistingResults
+        )
     }
 
     /// Reload discards unsaved text that every window on the folder searched, and it writes
@@ -112,7 +116,8 @@ extension AppState {
 extension AppState {
     func startWorkspaceSearch(
         _ query: TextSearchQuery,
-        cancellingPendingEditorNavigation: Bool
+        cancellingPendingEditorNavigation: Bool,
+        preservingExistingResults: Bool = false
     ) {
         cancelWorkspaceSearchTask()
         if cancellingPendingEditorNavigation {
@@ -129,27 +134,12 @@ extension AppState {
             return
         }
 
-        let context = beginWorkspaceSearch(query: query, rootAuthority: rootAuthority)
+        let context = beginWorkspaceSearch(
+            query: query,
+            rootAuthority: rootAuthority,
+            preservingExistingResults: preservingExistingResults
+        )
         installWorkspaceSearchTask(query: query, context: context)
-    }
-
-    func beginWorkspaceSearch(
-        query: TextSearchQuery,
-        rootAuthority: WorkspaceFileSystemRootAuthority
-    ) -> WorkspaceSearchContext {
-        let queryGeneration = advanceWorkspaceSearchQueryGeneration()
-        let context = WorkspaceSearchContext(
-            rootIdentity: Self.workspaceSearchRootIdentity(for: rootAuthority),
-            workspaceGeneration: workspaceGeneration,
-            queryGeneration: queryGeneration
-        )
-        workspaceSearchState = WorkspaceSearchState(
-            activeQuery: query,
-            queryGeneration: queryGeneration,
-            activeContext: context,
-            phase: .debouncing
-        )
-        return context
     }
 
     func installWorkspaceSearchTask(
@@ -251,11 +241,12 @@ extension AppState {
         rootAuthority: WorkspaceFileSystemRootAuthority,
         dirtyOverlays: WorkspaceSearchOverlayCollection
     ) -> WorkspaceSearchRequest? {
+        let state = workspaceSearchExecutionState()
         guard workspaceSearchTaskToken == taskToken,
-              workspaceSearchQueriesMatch(workspaceSearchState.activeQuery, query),
-              workspaceSearchContextsMatch(workspaceSearchState.activeContext, context),
-              isActiveWorkspaceSearchContext(context),
-              workspaceSearchState.phase == .debouncing,
+              workspaceSearchQueriesMatch(state.activeQuery, query),
+              workspaceSearchContextsMatch(state.activeContext, context),
+              isActiveWorkspaceSearchExecutionContext(context),
+              state.phase == .debouncing,
               workspaceSearchRootAuthority == rootAuthority,
               workspaceSearchAuthorityMatchesCurrentRoot(rootAuthority),
               let snapshot = workspaceSnapshot
@@ -263,7 +254,11 @@ extension AppState {
             return nil
         }
 
-        workspaceSearchState.phase = .searching
+        if workspaceSearchRefreshBuffer != nil {
+            workspaceSearchRefreshBuffer!.beginSearch()
+        } else {
+            workspaceSearchState.phase = .searching
+        }
         return WorkspaceSearchRequest(
             rootAuthority: rootAuthority,
             rootIdentity: context.rootIdentity,
@@ -281,13 +276,15 @@ extension AppState {
         taskToken: UUID,
         wasCancelled: Bool
     ) {
+        let state = workspaceSearchExecutionState()
         guard workspaceSearchTaskToken == taskToken,
-              workspaceSearchContextsMatch(workspaceSearchState.activeContext, context)
+              workspaceSearchContextsMatch(state.activeContext, context)
         else {
             return
         }
-        if !wasCancelled, workspaceSearchState.phase == .debouncing {
-            workspaceSearchState.phase = .serviceFailure(.unexpectedProducerFailure)
+        if !wasCancelled, state.phase == .debouncing {
+            failWorkspaceSearchExecution(with: .serviceFailure(.unexpectedProducerFailure))
+            commitWorkspaceSearchRefreshBufferIfNeeded()
         }
         finishWorkspaceSearchTask(
             token: taskToken,
@@ -301,19 +298,23 @@ extension AppState {
         context: WorkspaceSearchContext,
         wasCancelled: Bool
     ) {
+        let state = workspaceSearchExecutionState()
         guard workspaceSearchTaskToken == token,
-              workspaceSearchContextsMatch(workspaceSearchState.activeContext, context)
+              workspaceSearchContextsMatch(state.activeContext, context)
         else {
             return
         }
 
         workspaceSearchTask = nil
         workspaceSearchTaskToken = nil
-        if !wasCancelled,
-           workspaceSearchState.phase == .searching || workspaceSearchState.phase == .debouncing
-        {
-            workspaceSearchState.phase = .serviceFailure(.unexpectedProducerFailure)
+        if wasCancelled {
+            workspaceSearchRefreshBuffer = nil
+            return
         }
+        if state.phase == .searching || state.phase == .debouncing {
+            failWorkspaceSearchExecution(with: .serviceFailure(.unexpectedProducerFailure))
+        }
+        commitWorkspaceSearchRefreshBufferIfNeeded()
     }
 
     /// Also drops a waiting edit-driven refresh: every caller ends the current search (a new
@@ -323,29 +324,13 @@ extension AppState {
         workspaceSearchTask?.cancel()
         workspaceSearchTask = nil
         workspaceSearchTaskToken = nil
+        workspaceSearchRefreshBuffer = nil
     }
 
     func advanceWorkspaceSearchQueryGeneration() -> UInt64 {
         precondition(workspaceSearchQueryGeneration < .max, "Workspace search query generation exhausted")
         workspaceSearchQueryGeneration += 1
         return workspaceSearchQueryGeneration
-    }
-
-    func isActiveWorkspaceSearchContext(_ context: WorkspaceSearchContext) -> Bool {
-        guard let rootAuthority = workspaceSearchRootAuthority,
-              workspaceSearchAuthorityMatchesCurrentRoot(rootAuthority),
-              workspaceSearchContextsMatch(workspaceSearchState.activeContext, context),
-              workspaceSearchState.queryGeneration == context.queryGeneration,
-              workspaceGeneration == context.workspaceGeneration,
-              ExactSourceText.matches(
-                  Self.workspaceSearchRootIdentity(for: rootAuthority),
-                  context.rootIdentity
-              )
-        else {
-            return false
-        }
-
-        return true
     }
 
     func workspaceSearchContextsMatch(

@@ -117,6 +117,11 @@ extension AppState {
         _modify { yield &windowState.workspaceSearchEditRefresh }
     }
 
+    var workspaceSearchRefreshBuffer: WorkspaceSearchRefreshBuffer? {
+        get { windowState.workspaceSearchRefreshBuffer }
+        _modify { yield &windowState.workspaceSearchRefreshBuffer }
+    }
+
     var workspaceSearchTaskToken: UUID? {
         get { windowState.workspaceSearchTaskToken }
         _modify { yield &windowState.workspaceSearchTaskToken }

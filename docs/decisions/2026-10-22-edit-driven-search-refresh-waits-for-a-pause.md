@@ -12,8 +12,9 @@ Now `restartActiveWorkspaceSearchAfterRelevantEdit` schedules
 touches no search state. While the Files navigator shows, the edit only marks the search
 for a refresh, which runs when Search shows again (`selectWorkspaceSidebarMode`,
 `focusWorkspaceSearch`). Any search start (a new query, a reload refresh) cancels a waiting
-edit refresh. The refresh itself is the existing restart with fresh dirty overlays, so the
-results it shows are unchanged.
+edit refresh. The refresh uses fresh dirty overlays and stages its events off the published state,
+so the last completed results remain visible until one completed or failed terminal state is ready.
+See [the batching decision](2026-12-28-batch-edit-driven-workspace-search-refresh.md).
 
 In the same lane: `applyWorkspaceSearchFileResult` places each result by binary search in
 the path-sorted array instead of a linear lookup plus a full re-sort per event, which was
@@ -25,5 +26,5 @@ overlay (deferred: the pipeline's overlay, fingerprint and navigation contracts 
 change, and the pause already removes the per-keystroke cost); restart immediately but skip
 the state reset (rejected: the old search would keep emitting results for the pre-edit text);
 pause only on a collapsed sidebar (rejected: switching to Files is the common way to leave a
-query behind); batch result events per run-loop turn (deferred: each event is already O(log n)
-plus the publish).
+query behind); publish every replacement event while retaining the old results (rejected: the
+Release path still pays the per-event publication cost).
