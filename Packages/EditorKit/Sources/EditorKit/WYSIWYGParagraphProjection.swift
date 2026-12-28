@@ -2,13 +2,11 @@ import AppKit
 import CoreText
 import Foundation
 import os
+import STTextView
 
 /// Presentation selector used by source mode and Experimental WYSIWYG.
 public enum MarkdownEditorDevelopmentPresentation: Equatable, Sendable {
-    case source
-    case inlineFoldReveal
-    case inlineFoldRevealWithLinkFolding
-
+    case source, inlineFoldReveal, inlineFoldRevealWithLinkFolding
     var enablesInlineFoldReveal: Bool {
         self != .source
     }
@@ -20,26 +18,20 @@ public enum MarkdownEditorDevelopmentPresentation: Equatable, Sendable {
 
 struct WYSIWYGInlineFoldPresentation {
     static let foldedDelimiterAttribute = NSAttributedString.Key("app.plainsong.wysiwyg.foldedDelimiter")
-
-    let theme: MarkdownSyntaxTheme
-    let baseFont: NSFont
+    let theme: MarkdownSyntaxTheme, baseFont: NSFont
 
     func apply(plan: WYSIWYGFoldPlan, visibleRange: NSRange, to attributed: NSMutableAttributedString) {
-        for region in plan.regions where Self.includes(region.kind, linkFoldingEnabled: plan.linkFoldingEnabled) {
-            let intersection = NSIntersectionRange(region.contentRange, visibleRange)
-            guard intersection.length > 0 else { continue }
-            let local = intersection.offset(by: -visibleRange.location)
-            guard NSMaxRange(local) <= attributed.length else { continue }
-            switch region.kind {
-            case .strikethrough:
+        for reg in plan.regions where Self.includes(reg.kind, linkFoldingEnabled: plan.linkFoldingEnabled) {
+            let clip = NSIntersectionRange(reg.contentRange, visibleRange)
+            let local = clip.offset(by: -visibleRange.location)
+            guard clip.length > 0, NSMaxRange(local) <= attributed.length else { continue }
+            if reg.kind == .strikethrough {
                 attributed.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: local)
-            case .inlineCode:
+            } else if reg.kind == .inlineCode {
                 attributed.addAttributes(
                     [.font: baseFont, .foregroundColor: theme.codeColor, .backgroundColor: theme.codeBackgroundColor],
                     range: local
                 )
-            case .heading, .strong, .emphasis, .link:
-                break
             }
         }
         Self.applyFoldedDelimiterAttributes(plan: plan, visibleRange: visibleRange, to: attributed)
@@ -48,15 +40,15 @@ struct WYSIWYGInlineFoldPresentation {
     static func applyFoldedDelimiterAttributes(
         plan: WYSIWYGFoldPlan, visibleRange: NSRange, to attributed: NSMutableAttributedString
     ) {
-        for region in plan.regions
-            where !region.isRevealed && includes(region.kind, linkFoldingEnabled: plan.linkFoldingEnabled)
-        {
-            for range in region.foldRanges {
-                let intersection = NSIntersectionRange(range, visibleRange)
-                guard intersection.length > 0 else { continue }
-                let local = intersection.offset(by: -visibleRange.location)
-                guard NSMaxRange(local) <= attributed.length else { continue }
-                attributed.addAttribute(foldedDelimiterAttribute, value: true, range: local)
+        for reg in plan.regions where !reg.isRevealed && includes(
+            reg.kind,
+            linkFoldingEnabled: plan.linkFoldingEnabled
+        ) {
+            for range in reg.foldRanges {
+                let clip = NSIntersectionRange(range, visibleRange), local = clip.offset(by: -visibleRange.location)
+                if clip.length > 0, NSMaxRange(local) <= attributed.length {
+                    attributed.addAttribute(foldedDelimiterAttribute, value: true, range: local)
+                }
             }
         }
     }
@@ -75,17 +67,8 @@ struct WYSIWYGInlineFoldPresentation {
 enum WYSIWYGLineEndHangingSpace {
     static let fontSize: CGFloat = 0.01
     private static let zeroWidthSpace: unichar = 0x200B
-
-    private struct CacheKey: Hashable {
-        let fontName: String
-        let sizeMilliPoints: Int
-    }
-
-    private struct CachedHangingFont: @unchecked Sendable {
-        let font: NSFont
-        let kern: CGFloat
-    }
-
+    private struct CacheKey: Hashable { let fontName: String, sizeMilliPoints: Int }
+    private struct CachedHangingFont: @unchecked Sendable { let font: NSFont, kern: CGFloat }
     private static let cache = OSAllocatedUnfairLock(initialState: [CacheKey: CachedHangingFont]())
 
     static func isLineTerminator(_ unit: unichar) -> Bool {
@@ -94,187 +77,193 @@ enum WYSIWYGLineEndHangingSpace {
 
     static func apply(to paragraph: NSMutableAttributedString, projectedRanges: [NSRange]) {
         guard !projectedRanges.isEmpty else { return }
-        let string = paragraph.mutableString
-        let length = string.length
-        var hangingOffsets: Set<Int> = []
+        let str = paragraph.mutableString, len = str.length
+        var hanging: Set<Int> = []
         for range in projectedRanges where range.length > 0 {
             let end = NSMaxRange(range)
-            guard end <= length,
-                  end == length || isLineTerminator(string.character(at: end)),
-                  string.character(at: end - 1) == zeroWidthSpace
-            else { continue }
-            hangingOffsets.insert(end - 1)
+            if end <= len, end == len || isLineTerminator(str.character(at: end)),
+               str.character(at: end - 1) == zeroWidthSpace { hanging.insert(end - 1) }
         }
-        for offset in hangingOffsets {
-            let unit = NSRange(location: offset, length: 1)
-            let base = paragraph.attribute(.font, at: offset, effectiveRange: nil) as? NSFont
+        for off in hanging {
+            let unit = NSRange(off, 1)
+            let base = (paragraph.attribute(.font, at: off, effectiveRange: nil) as? NSFont)
                 ?? MarkdownSyntaxHighlighter.defaultFont
-            let entry = hangingFont(for: base)
-            string.replaceCharacters(in: unit, with: " ")
+            let key = CacheKey(fontName: base.fontName, sizeMilliPoints: Int((base.pointSize * 1000).rounded()))
+            let entry = cache.withLock { $0[key] } ?? {
+                let font = NSFont(descriptor: base.fontDescriptor, size: fontSize) ?? base
+                var ch: UniChar = 0x0020, glyph: CGGlyph = 0, adv = CGSize.zero
+                if CTFontGetGlyphsForCharacters(font, &ch, &glyph, 1) {
+                    CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &adv, 1)
+                }
+                let created = CachedHangingFont(font: font, kern: -adv.width)
+                cache.withLock { map in if map.count > 64 { map.removeAll() }; map[key] = created }; return created
+            }()
+            str.replaceCharacters(in: unit, with: " ")
             paragraph.addAttributes([.font: entry.font, .kern: entry.kern], range: unit)
         }
-    }
-
-    private static func hangingFont(for font: NSFont) -> CachedHangingFont {
-        let key = CacheKey(fontName: font.fontName, sizeMilliPoints: Int((font.pointSize * 1000).rounded()))
-        if let cached = cache.withLock({ $0[key] }) { return cached }
-        let hanging = NSFont(descriptor: font.fontDescriptor, size: fontSize) ?? font
-        var character: UniChar = 0x0020
-        var glyph: CGGlyph = 0
-        var advance = CGSize.zero
-        if CTFontGetGlyphsForCharacters(hanging, &character, &glyph, 1) {
-            CTFontGetAdvancesForGlyphs(hanging, .horizontal, &glyph, &advance, 1)
-        }
-        let created = CachedHangingFont(font: hanging, kern: -advance.width)
-        cache.withLock { map in
-            if map.count > 64 { map.removeAll() }
-            map[key] = created
-        }
-        return created
     }
 }
 
 // TextKit 2 projection delegate for Experimental WYSIWYG.
-// Scans attributes in-place on `textStorage` before copying plain paragraphs, and preserves
-// all line terminators so multiline links/images never corrupt paragraph boundaries.
 // swiftlint:disable:next type_name
 final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentStorageDelegate {
-    private struct ParagraphMarkers {
-        var foldedRanges: [NSRange] = []
-        var imageMarkers: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)] = []
-        var tableMarkers: [(range: NSRange, marker: WYSIWYGTableRowPresentationMarker)] = []
-        var isEmpty: Bool {
-            foldedRanges.isEmpty && imageMarkers.isEmpty && tableMarkers.isEmpty
-        }
-    }
-
     weak var previousDelegate: NSTextContentStorageDelegate?
-    var imagePresentationGeneration: UInt64?
-    var tablePresentationGeneration: UInt64?
-
+    var imagePresentationGeneration, tablePresentationGeneration: UInt64?
     init(previousDelegate: NSTextContentStorageDelegate? = nil) {
-        self.previousDelegate = previousDelegate
-        super.init()
+        self.previousDelegate = previousDelegate; super.init()
     }
 
-    func textContentStorage(
-        _ textContentStorage: NSTextContentStorage,
-        textParagraphWith range: NSRange
-    ) -> NSTextParagraph? {
-        guard let textStorage = textContentStorage.textStorage else { return nil }
-        let markers = collectMarkers(in: textStorage, range: range)
-        guard !markers.isEmpty else {
-            return previousDelegate?.textContentStorage?(textContentStorage, textParagraphWith: range)
+    func textContentStorage(_ storage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
+        guard let textStorage = storage.textStorage else { return nil }
+        var folded: [NSRange] = []
+        var images: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)] = []
+        var tables: [(range: NSRange, marker: WYSIWYGTableRowPresentationMarker)] = []
+        let foldAttr = WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute
+        textStorage.enumerateAttribute(foldAttr, in: range) { val, sub, _ in
+            if (val as? Bool) == true { folded.append(sub.offset(by: -range.location)) }
         }
-        guard let paragraph = textStorage.attributedSubstring(from: range).mutableCopy() as? NSMutableAttributedString
+        if let gen = imagePresentationGeneration {
+            textStorage.enumerateAttribute(WYSIWYGImagePresentationMarker.attribute, in: range) { val, sub, _ in
+                if let mk = val as? WYSIWYGImagePresentationMarker, mk.generation == gen, sub == mk.sourceRange {
+                    images.append((sub.offset(by: -range.location), mk))
+                }
+            }
+        }
+        if let gen = tablePresentationGeneration {
+            textStorage.enumerateAttribute(WYSIWYGTableRowPresentationMarker.attribute, in: range) { val, sub, _ in
+                if let mk = val as? WYSIWYGTableRowPresentationMarker, mk.generation == gen, sub == mk.rowRange {
+                    tables.append((sub.offset(by: -range.location), mk))
+                }
+            }
+        }
+        guard !folded.isEmpty || !images.isEmpty || !tables.isEmpty else {
+            return previousDelegate?.textContentStorage?(storage, textParagraphWith: range)
+        }
+        guard let para = textStorage.attributedSubstring(from: range).mutableCopy() as? NSMutableAttributedString
         else { return nil }
-
-        let projectedFolds = replaceFoldedPreservingLineTerminators(markers.foldedRanges, in: paragraph)
-        let projectedImages = projectImages(markers.imageMarkers, in: paragraph)
-        var projectedTableTrailing: [NSRange] = []
-        for entry in markers.tableMarkers {
-            projectedTableTrailing.append(contentsOf: entry.marker.project(
-                into: paragraph, rowLocation: entry.range.location
-            ))
-        }
-        WYSIWYGLineEndHangingSpace.apply(
-            to: paragraph,
-            projectedRanges: projectedFolds + projectedImages + projectedTableTrailing
-        )
-        precondition(paragraph.length == range.length, "WYSIWYG projection must preserve every raw UTF-16 offset")
-        return NSTextParagraph(attributedString: paragraph)
-    }
-
-    private func collectMarkers(in textStorage: NSTextStorage, range: NSRange) -> ParagraphMarkers {
-        var markers = ParagraphMarkers()
-        textStorage.enumerateAttribute(
-            WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute, in: range
-        ) { value, attrRange, _ in
-            if (value as? Bool) == true { markers.foldedRanges.append(attrRange.offset(by: -range.location)) }
-        }
-        if let imageGen = imagePresentationGeneration {
-            textStorage.enumerateAttribute(
-                WYSIWYGImagePresentationMarker.attribute, in: range
-            ) { value, attrRange, _ in
-                if let marker = value as? WYSIWYGImagePresentationMarker,
-                   marker.generation == imageGen,
-                   attrRange == marker.sourceRange
-                {
-                    markers.imageMarkers.append((attrRange.offset(by: -range.location), marker))
-                }
-            }
-        }
-        if let tableGen = tablePresentationGeneration {
-            textStorage.enumerateAttribute(
-                WYSIWYGTableRowPresentationMarker.attribute, in: range
-            ) { value, attrRange, _ in
-                if let marker = value as? WYSIWYGTableRowPresentationMarker,
-                   marker.generation == tableGen,
-                   attrRange == marker.rowRange
-                {
-                    markers.tableMarkers.append((attrRange.offset(by: -range.location), marker))
-                }
-            }
-        }
-        return markers
+        let foldRuns = replaceFoldedPreservingLineTerminators(folded, in: para)
+        let imgRuns = projectImages(images, in: para)
+        let tblRuns = tables.flatMap { $0.marker.project(into: para, rowLocation: $0.range.location) }
+        WYSIWYGLineEndHangingSpace.apply(to: para, projectedRanges: foldRuns + imgRuns + tblRuns)
+        precondition(para.length == range.length, "WYSIWYG projection must preserve every raw UTF-16 offset")
+        return NSTextParagraph(attributedString: para)
     }
 
     private func projectImages(
-        _ imageMarkers: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)],
-        in paragraph: NSMutableAttributedString
+        _ imageMarkers: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)], in para: NSMutableAttributedString
     ) -> [NSRange] {
-        var projected: [NSRange] = []
-        for entry in imageMarkers where entry.range.length > 0 && !containsLineTerminator(
-            in: paragraph.mutableString, range: entry.range
-        ) {
-            paragraph.mutableString.replaceCharacters(
-                in: entry.range,
-                with: "\u{FFFC}" + String(repeating: "\u{200B}", count: entry.range.length - 1)
-            )
-            let head = NSRange(location: entry.range.location, length: 1)
-            paragraph.addAttribute(.attachment, value: entry.marker.makeAttachment(), range: head)
-            paragraph.addAttribute(.font, value: entry.marker.lineHeightFont, range: head)
+        var projected: [NSRange] = []; let str = para.mutableString
+        for entry in imageMarkers where entry.range.length > 0 && !(entry.range.location ..< NSMaxRange(entry.range))
+            .contains(where: { WYSIWYGLineEndHangingSpace.isLineTerminator(str.character(at: $0)) })
+        {
+            let rep = "\u{FFFC}" + String(repeating: "\u{200B}", count: entry.range.length - 1)
+            str.replaceCharacters(in: entry.range, with: rep)
+            let mk = entry.marker, att = NSTextAttachment(), sz = mk.canvasSize
+            att.image = mk.image; att.allowsTextAttachmentView = false
+            att.bounds = NSRect(x: 0, y: mk.lineHeightFont.descender, width: sz.width, height: sz.height)
+            para.addAttributes([.attachment: att, .font: mk.lineHeightFont], range: NSRange(entry.range.location, 1))
             projected.append(entry.range)
         }
-        if !projected.isEmpty { WYSIWYGImagePresentationMetrics.paintLinesWhereLaidOut(in: paragraph) }
+        if !projected.isEmpty { WYSIWYGImagePresentationMetrics.paintLinesWhereLaidOut(in: para) }
         return projected
     }
 
     private func replaceFoldedPreservingLineTerminators(
-        _ foldedRanges: [NSRange], in paragraph: NSMutableAttributedString
+        _ foldedRanges: [NSRange], in para: NSMutableAttributedString
     ) -> [NSRange] {
-        let string = paragraph.mutableString
-        var projected: [NSRange] = []
+        let str = para.mutableString; var projected: [NSRange] = []
+        let emit = { (start: Int, end: Int) in
+            guard end > start else { return }
+            let sub = NSRange(start, end - start)
+            str.replaceCharacters(in: sub, with: String(repeating: "\u{200B}", count: sub.length))
+            projected.append(sub)
+        }
         for fold in foldedRanges where fold.length > 0 {
-            var runStart = fold.location
-            let end = NSMaxRange(fold)
-            var cursor = fold.location
-            while cursor < end {
-                if WYSIWYGLineEndHangingSpace.isLineTerminator(string.character(at: cursor)) {
-                    if cursor > runStart {
-                        let sub = NSRange(location: runStart, length: cursor - runStart)
-                        string.replaceCharacters(in: sub, with: String(repeating: "\u{200B}", count: sub.length))
-                        projected.append(sub)
-                    }
-                    runStart = cursor + 1
-                }
-                cursor += 1
+            var runStart = fold.location; let end = NSMaxRange(fold)
+            for pos in fold.location ..< end where WYSIWYGLineEndHangingSpace.isLineTerminator(str.character(at: pos)) {
+                emit(runStart, pos); runStart = pos + 1
             }
-            if end > runStart {
-                let sub = NSRange(location: runStart, length: end - runStart)
-                string.replaceCharacters(in: sub, with: String(repeating: "\u{200B}", count: sub.length))
-                projected.append(sub)
-            }
+            emit(runStart, end)
         }
         return projected
     }
+}
 
-    private func containsLineTerminator(in string: NSMutableString, range: NSRange) -> Bool {
-        for offset in range.location ..< NSMaxRange(range)
-            where WYSIWYGLineEndHangingSpace.isLineTerminator(string.character(at: offset))
-        {
+/// Maps a pointer location to a raw UTF-16 caret offset in Experimental WYSIWYG.
+enum WYSIWYGPointerHitTest {
+    struct Result: Equatable { let offset: Int?, laidOutBand: Bool, visitedFragments: Int }
+    private struct NearestHit { let dist: CGFloat, line: NSTextLineFragment, frame: CGRect, frag: NSTextLayoutFragment }
+    static let bandReachInLines: CGFloat = 3
+
+    @MainActor
+    static func characterIndex(at point: CGPoint, in textView: STTextView) -> Result {
+        let lm = textView.textLayoutManager, doc = textView.textContentManager.documentRange
+        let vp: (offset: Int?, visited: Int) = if let vr = lm.textViewportLayoutController.viewportRange,
+                                                  vr.location.compare(doc.endLocation) != .orderedDescending
+        { scan(from: vr.location, before: vr.endLocation, maxY: .infinity, at: point, in: textView) } else { (nil, 0) }
+        if let offset = vp.offset { return .init(offset: offset, laidOutBand: false, visitedFragments: vp.visited) }
+        let band = bandScan(at: point, in: textView)
+        return .init(offset: band.offset, laidOutBand: true, visitedFragments: vp.visited + band.visited)
+    }
+
+    @MainActor
+    private static func bandScan(at point: CGPoint, in textView: STTextView) -> (offset: Int?, visited: Int) {
+        let lm = textView.textLayoutManager, font = textView.font
+        let reach = bandReachInLines * (font.ascender - font.descender + font.leading)
+            * max(textView.defaultParagraphStyle.lineHeightMultiple, 1)
+        let minY = max(0, point.y - reach), wid = textView.textContainer.size.width
+        let band = CGRect(x: 0, y: minY, width: wid, height: max(point.y + reach - minY, 1))
+        let next = textView.viewportBounds(for: lm.textViewportLayoutController)
+        let loY = (next.minY ... next.maxY).contains(point.y) ? min(next.minY, band.minY) : band.minY
+        lm.ensureLayout(for: CGRect(x: 0, y: loY, width: band.width, height: band.maxY - loY))
+        var tail: NSTextLayoutFragment?
+        if lm.textLayoutFragment(for: band.origin) == nil {
+            lm.enumerateTextLayoutFragments(from: nil, options: [.reverse]) { tail = $0; return false }
+            if let cur = tail, cur.state != .layoutAvailable || cur.layoutFragmentFrame.maxY > band.minY { tail = nil }
+        }
+        guard let start = lm.textLayoutFragment(for: band.origin) ?? tail else { return (nil, 0) }
+        return scan(from: start.rangeInElement.location, before: nil, maxY: band.maxY, at: point, in: textView)
+    }
+
+    @MainActor
+    private static func scan(
+        from location: NSTextLocation, before end: NSTextLocation?, maxY: CGFloat, at point: CGPoint,
+        in textView: STTextView
+    ) -> (offset: Int?, visited: Int) {
+        let cm = textView.textContentManager
+        var nearest: NearestHit?, visited = 0, firstMinY: CGFloat?, lastMaxY = -CGFloat.infinity, stopped = false
+        textView.textLayoutManager.enumerateTextLayoutFragments(from: location) { frag in
+            let pastEnd = end.map { frag.rangeInElement.location.compare($0) != .orderedAscending } ?? false
+            guard !pastEnd, frag.layoutFragmentFrame.minY <= maxY, frag.state == .layoutAvailable else {
+                stopped = true; return false
+            }
+            visited += 1; let origin = frag.layoutFragmentFrame.origin
+            for lineFrag in frag.textLineFragments {
+                let frame = lineFrag.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
+                firstMinY = firstMinY ?? frame.minY; lastMaxY = max(lastMaxY, frame.maxY)
+                let dist = point.y < frame.minY ? frame.minY - point.y : max(0, point.y - frame.maxY)
+                if let cur = nearest, dist >= cur.dist {
+                    if frame.minY > point.y { stopped = true; return false }
+                    continue
+                }
+                nearest = NearestHit(dist: dist, line: lineFrag, frame: frame, frag: frag)
+            }
             return true
         }
-        return false
+        let startsDoc = location.compare(cm.documentRange.location) != .orderedDescending
+        guard let hit = nearest, startsDoc || firstMinY.map({ point.y >= $0 }) == true,
+              !stopped || point.y <= lastMaxY else { return (nil, visited) }
+        let elemLoc = cm.offset(from: cm.documentRange.location, to: hit.frag.rangeInElement.location)
+        let local = CGPoint(x: point.x - hit.frame.minX, y: point.y - hit.frame.minY)
+        let lineRange = hit.line.characterRange, raw = hit.line.characterIndex(for: local)
+        let attr = hit.line.attributedString
+        var idx = raw
+        if raw >= lineRange.location, raw < NSMaxRange(lineRange), raw < attr.length,
+           (attr.string as NSString).character(at: raw) == 0x0009
+        {
+            let lo = hit.line.locationForCharacter(at: raw).x, hi = hit.line.locationForCharacter(at: raw + 1).x
+            if hi > lo, local.x >= (lo + hi) / 2 { idx = raw + 1 }
+        }
+        return (elemLoc + min(max(idx, lineRange.location), NSMaxRange(lineRange)), visited)
     }
 }

@@ -5,13 +5,9 @@ import STTextView
 /// Retains the model of the last applied attribute pass for WYSIWYG Replace proof.
 @MainActor
 struct EditorReplacePresentationSnapshot {
-    let styledText: HighlightedText
-    let installation: EditorDocumentBindingInstallation?
-    let sourceRevision: Int?
-
+    let styledText: HighlightedText, installation: EditorDocumentBindingInstallation?, sourceRevision: Int?
     init(styledText: HighlightedText, coordinator: MarkdownTextViewCoordinator?) {
-        self.styledText = styledText
-        installation = coordinator?.currentDocumentBindingInstallation
+        self.styledText = styledText; installation = coordinator?.currentDocumentBindingInstallation
         sourceRevision = coordinator?.currentInstalledSourceSnapshot?.revision
     }
 }
@@ -21,330 +17,213 @@ struct EditorReplacePresentationSnapshot {
 @MainActor
 extension MarkdownTextViewCoordinator {
     func isReplaceRangeRevealed(_ match: NSRange, in textView: STTextView) -> Bool {
-        guard let view = textView as? MarkdownSTTextView,
-              view.wysiwygZeroWidthContentStorageDelegate != nil
+        guard let view = textView as? MarkdownSTTextView, view.wysiwygZeroWidthContentStorageDelegate != nil
         else { return true }
-        guard let installed = view.replacePresentationSnapshot,
-              installed.installation == currentDocumentBindingInstallation,
-              installed.sourceRevision == currentInstalledSourceSnapshot?.revision,
-              let plan = installed.styledText.foldPlan,
-              let storage = MarkdownTextView.textStorage(of: view),
-              containsRange(installed.styledText.range, match),
-              containsRange(NSRange(location: 0, length: storage.length), installed.styledText.range)
+        guard let inst = view.replacePresentationSnapshot, inst.installation == currentDocumentBindingInstallation,
+              inst.sourceRevision == currentInstalledSourceSnapshot?.revision,
+              let plan = inst.styledText.foldPlan, let storage = MarkdownTextView.textStorage(of: view),
+              inst.styledText.range.containsRange(match, requireNonEmpty: true),
+              NSRange(0, storage.length).containsRange(inst.styledText.range, requireNonEmpty: true),
+              ExactSourceText.matches(
+                  (storage.string as NSString).substring(with: inst.styledText.range), inst.styledText.sourceString
+              )
         else { return false }
-
-        let rawSlice = (storage.string as NSString).substring(with: installed.styledText.range)
-        guard ExactSourceText.matches(rawSlice, installed.styledText.sourceString) else { return false }
-
-        var foldProofRanges = [match]
-        for region in plan.regions where NSIntersectionRange(region.sourceRange, match).length > 0
-            && WYSIWYGInlineFoldPresentation.includes(region.kind, linkFoldingEnabled: plan.linkFoldingEnabled)
+        var foldProof = [match], imageProof = [match]
+        for reg in plan.regions where reg.sourceRange.intersects(match)
+            && WYSIWYGInlineFoldPresentation.includes(reg.kind, linkFoldingEnabled: plan.linkFoldingEnabled)
         {
-            guard region.isRevealed, containsRange(installed.styledText.range, region.sourceRange) else { return false }
-            for range in region.foldRanges where range.length > 0 {
-                guard containsRange(region.sourceRange, range) else { return false }
-                foldProofRanges.append(range)
+            guard reg.isRevealed, inst.styledText.range.containsRange(reg.sourceRange, requireNonEmpty: true)
+            else { return false }
+            for sub in reg.foldRanges where sub.length > 0 {
+                guard reg.sourceRange.containsRange(sub, requireNonEmpty: true) else { return false }
+                foldProof.append(sub)
             }
         }
-        var imageProofRanges = [match]
-        for image in plan.imageRegions where NSIntersectionRange(image.sourceRange, match).length > 0 {
-            guard containsRange(installed.styledText.range, image.sourceRange) else { return false }
-            imageProofRanges.append(image.sourceRange)
+        for img in plan.imageRegions where img.sourceRange.intersects(match) {
+            guard inst.styledText.range.containsRange(img.sourceRange, requireNonEmpty: true) else { return false }
+            imageProof.append(img.sourceRange)
         }
-        let hasFold = foldProofRanges.contains { range in
-            storage.containsAttribute(in: range) { WYSIWYGInlineFoldPresentation.containsFoldedDelimiterAttributes($0) }
+        let has: ([NSRange], ([NSAttributedString.Key: Any]) -> Bool) -> Bool = { ranges, pred in
+            ranges.contains { range in
+                var found = false
+                storage.enumerateAttributes(in: range) { attrs, _, stop in
+                    if pred(attrs) { found = true; stop.pointee = true }
+                }
+                return found
+            }
         }
-        let hasImage = imageProofRanges.contains { range in
-            storage.containsAttribute(in: range) { $0[WYSIWYGImagePresentationMarker.attribute] != nil }
-        }
-        let hasTable = storage.containsAttribute(in: match) { $0[WYSIWYGTableRowPresentationMarker.attribute] != nil }
-        return !hasFold && !hasImage && !hasTable
+        return !has(foldProof, WYSIWYGInlineFoldPresentation.containsFoldedDelimiterAttributes)
+            && !has(imageProof) { $0[WYSIWYGImagePresentationMarker.attribute] != nil }
+            && !has([match]) { $0[WYSIWYGTableRowPresentationMarker.attribute] != nil }
     }
 
     func revealReplaceImageAfterNavigation(_ match: NSRange, in textView: STTextView) {
-        guard textView.selectedRange() == match,
-              let view = textView as? MarkdownSTTextView,
+        guard textView.selectedRange() == match, let view = textView as? MarkdownSTTextView,
               let storage = MarkdownTextView.textStorage(of: view),
-              containsRange(NSRange(location: 0, length: storage.length), match)
-        else { return }
-        var locations: Set<Int> = []
-        storage.enumerateAttribute(WYSIWYGImagePresentationMarker.attribute, in: match) { value, _, _ in
-            if let marker = value as? WYSIWYGImagePresentationMarker { locations.insert(marker.sourceRange.location) }
+              NSRange(0, storage.length).containsRange(match, requireNonEmpty: true) else { return }
+        var locs: Set<Int> = []
+        storage.enumerateAttribute(WYSIWYGImagePresentationMarker.attribute, in: match) { val, _, _ in
+            if let mk = val as? WYSIWYGImagePresentationMarker { locs.insert(mk.sourceRange.location) }
         }
-        for location in locations {
-            view.revealWYSIWYGImagePresentationIfNeeded(at: location)
-        }
+        locs.forEach { view.revealWYSIWYGImagePresentationIfNeeded(at: $0) }
     }
 
     /// Suspends WYSIWYG projection attributes over the paragraph-expanded enclosing batch slice.
     func suspendBatchReplacePresentation(in textView: STTextView, enclosing: NSRange? = nil) -> Bool {
-        guard let view = textView as? MarkdownSTTextView,
-              view.wysiwygZeroWidthContentStorageDelegate != nil,
-              let storage = MarkdownTextView.textStorage(of: view)
-        else { return false }
-        let manager = view.undoManager
-        let restoresRegistration = manager?.isUndoRegistrationEnabled == true
-        if restoresRegistration { manager?.disableUndoRegistration() }
-        let targetRange: NSRange = if let enclosing {
-            (storage.string as NSString).paragraphRange(for: enclosing.clamped(toLength: storage.length))
-        } else {
-            NSRange(location: 0, length: storage.length)
+        guard let view = textView as? MarkdownSTTextView, view.wysiwygZeroWidthContentStorageDelegate != nil,
+              let storage = MarkdownTextView.textStorage(of: view) else { return false }
+        let mgr = view.undoManager, restoreUndo = mgr?.isUndoRegistrationEnabled == true
+        if restoreUndo { mgr?.disableUndoRegistration() }
+        let target = enclosing
+            .map { (storage.string as NSString).paragraphRange(for: $0.clamped(toLength: storage.length)) }
+            ?? NSRange(0, storage.length)
+        let keys = [
+            WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute,
+            WYSIWYGImagePresentationMarker.attribute, WYSIWYGTableRowPresentationMarker.attribute,
+        ]
+        storage.beginEditing(); keys.forEach { storage.removeAttribute($0, range: target) }; storage.endEditing()
+        if restoreUndo { mgr?.enableUndoRegistration() }
+        view.replacePresentationSnapshot = nil; imageThumbnailPresentationController.documentTextDidChange(in: view)
+        if let tr = NSTextRange(target, in: view.textContentManager) { view.textLayoutManager.invalidateLayout(for: tr)
         }
-        storage.beginEditing()
-        storage.removeAttribute(WYSIWYGInlineFoldPresentation.foldedDelimiterAttribute, range: targetRange)
-        storage.removeAttribute(WYSIWYGImagePresentationMarker.attribute, range: targetRange)
-        storage.removeAttribute(WYSIWYGTableRowPresentationMarker.attribute, range: targetRange)
-        storage.endEditing()
-        if restoresRegistration { manager?.enableUndoRegistration() }
-        view.replacePresentationSnapshot = nil
-        imageThumbnailPresentationController.presentationWasReset(in: view)
-        if let textRange = NSTextRange(targetRange, in: view.textContentManager) {
-            view.textLayoutManager.invalidateLayout(for: textRange)
-        }
-        view.needsDisplay = true
-        return true
+        view.needsDisplay = true; return true
     }
 
     func restoreFailedBatchPresentation(in textView: STTextView, previousResetRevision: Int?) {
         guard minimumReconciledHighlightRevision == previousResetRevision,
-              let view = textView as? MarkdownSTTextView
-        else { return }
-        lastAppliedHighlightFoldPlan = nil
-        view.replacePresentationSnapshot = nil
-        imageThumbnailPresentationController.presentationWasReset(in: view)
+              let view = textView as? MarkdownSTTextView else { return }
+        lastAppliedHighlightFoldPlan = nil; view.replacePresentationSnapshot = nil
+        imageThumbnailPresentationController.documentTextDidChange(in: view)
         minimumReconciledHighlightRevision = invalidateReconciledPresentation?() ?? scheduleDirectHighlight(in: view)
-    }
-
-    private func containsRange(_ outer: NSRange, _ inner: NSRange) -> Bool {
-        outer.location != NSNotFound && inner.location != NSNotFound
-            && outer.location >= 0 && inner.location >= outer.location
-            && inner.length > 0 && outer.length >= inner.length
-            && inner.location - outer.location <= outer.length - inner.length
-    }
-}
-
-private extension NSAttributedString {
-    func containsAttribute(in range: NSRange, where predicate: ([NSAttributedString.Key: Any]) -> Bool) -> Bool {
-        var found = false
-        enumerateAttributes(in: range) { attributes, _, stop in
-            if predicate(attributes) { found = true; stop.pointee = true }
-        }
-        return found
     }
 }
 
 // MARK: - Cycle-Free Selection Undo & Rejected-Write Undo Guard
 
-/// Restores selection after native Undo/Redo finishes, using thread-safe `NotificationToken`
-/// and clamping restored selections to the live storage length.
 @MainActor
 final class EditorReplaceBatchSelectionUndo {
     private weak var textView: STTextView?
-
     init(textView: STTextView) {
         self.textView = textView
     }
 
     func register(priorSelection: NSRange, postSelection: NSRange) {
         textView?.undoManager?.registerUndo(withTarget: self) { [self] _ in
-            MainActor.assumeIsolated {
-                self.restoreAfterNativeGroup(priorSelection, inverse: postSelection)
-            }
+            MainActor.assumeIsolated { self.restoreAfterNativeGroup(priorSelection, inverse: postSelection) }
         }
     }
 
     private func restoreAfterNativeGroup(_ selection: NSRange, inverse: NSRange) {
-        guard let view = textView, let manager = view.undoManager else { return }
-        let notification = manager.isUndoing
-            ? Notification.Name.NSUndoManagerDidUndoChange
-            : Notification.Name.NSUndoManagerDidRedoChange
-        let token = NotificationToken()
-        token.set(NotificationCenter.default.addObserver(
-            forName: notification, object: manager, queue: nil
-        ) { [weak view, token] _ in
+        guard let view = textView, let mgr = view.undoManager else { return }
+        let name: Notification.Name = mgr.isUndoing ? .NSUndoManagerDidUndoChange : .NSUndoManagerDidRedoChange
+        let token = NotificationToken(), center = NotificationCenter.default
+        token.set(center.addObserver(forName: name, object: mgr, queue: nil) { [weak view, token] _ in
             token.cancel()
             MainActor.assumeIsolated {
                 guard let view else { return }
-                let length = MarkdownTextView.textStorage(of: view)?.length ?? 0
-                view.textSelection = selection.clamped(toLength: length)
+                let len = MarkdownTextView.textStorage(of: view)?.length ?? 0
+                view.textSelection = selection.clamped(toLength: len)
             }
         })
-        manager.registerUndo(withTarget: self) { [self] _ in
-            MainActor.assumeIsolated {
-                self.restoreAfterNativeGroup(inverse, inverse: selection)
-            }
+        mgr.registerUndo(withTarget: self) { [self] _ in
+            MainActor.assumeIsolated { self.restoreAfterNativeGroup(inverse, inverse: selection) }
         }
     }
 }
 
-/// Suppresses native undo group registration when a Replace write was rejected and restored.
 @MainActor
 final class EditorReplaceRejectedWriteUndo {
-    private weak var textView: STTextView?
-    private weak var coordinator: MarkdownTextViewCoordinator?
-    private let preWriteSource: String
-    private let preWriteRevision: Int
-    private let onAppliedChange: () -> Void
+    private weak var textView: STTextView?, coordinator: MarkdownTextViewCoordinator?
+    private let preWriteSource: String, preWriteRevision: Int, onAppliedChange: () -> Void
     private var observer: NotificationToken?
     private(set) var didSuppressUndoRegistration = false
 
     init(
-        textView: STTextView,
-        coordinator: MarkdownTextViewCoordinator,
-        preWriteSource: String,
-        preWriteRevision: Int,
-        onAppliedChange: @escaping () -> Void = {}
+        textView: STTextView, coordinator: MarkdownTextViewCoordinator,
+        preWriteSource: String, preWriteRevision: Int, onAppliedChange: @escaping () -> Void = {}
     ) {
-        self.textView = textView
-        self.coordinator = coordinator
-        self.preWriteSource = preWriteSource
-        self.preWriteRevision = preWriteRevision
-        self.onAppliedChange = onAppliedChange
+        self.textView = textView; self.coordinator = coordinator; self.preWriteSource = preWriteSource
+        self.preWriteRevision = preWriteRevision; self.onAppliedChange = onAppliedChange
     }
 
     func guarding(_ write: () -> Void) {
         observer = NotificationToken(NotificationCenter.default.addObserver(
             forName: STTextView.textDidChangeNotification, object: textView, queue: nil
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.textDidChange() }
-        })
-        defer { finish() }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.textDidChange() } })
+        defer { observer = nil; if didSuppressUndoRegistration { textView?.undoManager?.enableUndoRegistration() } }
         write()
     }
 
     private func textDidChange() {
         defer {
-            if !didSuppressUndoRegistration,
-               let snapshot = coordinator?.currentInstalledSourceSnapshot,
-               snapshot.revision > preWriteRevision
-            {
-                onAppliedChange()
-            }
+            if !didSuppressUndoRegistration, let snap = coordinator?.currentInstalledSourceSnapshot,
+               snap.revision > preWriteRevision { onAppliedChange() }
         }
-        guard !didSuppressUndoRegistration,
-              let textView, let coordinator,
-              let undoManager = textView.undoManager,
-              undoManager.isUndoRegistrationEnabled,
-              let snapshot = coordinator.currentInstalledSourceSnapshot,
-              snapshot.revision == preWriteRevision,
-              ExactSourceText.matches(snapshot.source, preWriteSource)
-        else { return }
-        let nativeMatches = MarkdownTextView.textStorage(of: textView) != nil
+        guard !didSuppressUndoRegistration, let textView, let coordinator, let mgr = textView.undoManager,
+              mgr.isUndoRegistrationEnabled, let snap = coordinator.currentInstalledSourceSnapshot,
+              snap.revision == preWriteRevision, ExactSourceText.matches(snap.source, preWriteSource) else { return }
+        let matches = MarkdownTextView.textStorage(of: textView) != nil
             ? MarkdownTextView.plainTextMatches(textView, preWriteSource)
             : ExactSourceText.matches(textView.text ?? "", preWriteSource)
-        guard nativeMatches else { return }
-        undoManager.disableUndoRegistration()
-        didSuppressUndoRegistration = true
-    }
-
-    private func finish() {
-        observer = nil
-        if didSuppressUndoRegistration { textView?.undoManager?.enableUndoRegistration() }
+        if matches { mgr.disableUndoRegistration(); didSuppressUndoRegistration = true }
     }
 }
 
 // MARK: - Replace Batch Spike Compatibility (`AppTests/EditorReplaceBatchSpikeAppTests`)
 
-enum EditorReplaceBatchMechanism: String {
-    case reverseOrderedNativeEdits, minimalEnclosingRange, fullDocument
-}
+enum EditorReplaceBatchMechanism: String { case reverseOrderedNativeEdits, minimalEnclosingRange, fullDocument }
 
 struct EditorReplaceBatchRequest {
-    let ranges: [NSRange]
-    let replacement: String
-    let isAuthorized: Bool
-    let postSelection: NSRange?
-
+    let ranges: [NSRange], replacement: String, isAuthorized: Bool, postSelection: NSRange?
     init(ranges: [NSRange], replacement: String, isAuthorized: Bool = true, postSelection: NSRange? = nil) {
-        self.ranges = ranges
-        self.replacement = replacement
-        self.isAuthorized = isAuthorized
-        self.postSelection = postSelection
+        self.ranges = ranges; self.replacement = replacement
+        self.isAuthorized = isAuthorized; self.postSelection = postSelection
     }
 }
 
 struct EditorReplaceBatchResult: Equatable {
-    let applied: Bool
-    let mechanism: EditorReplaceBatchMechanism
-    let nativeEditCount: Int
-}
-
-enum EditorReplaceBatchSpikePlan: Equatable {
-    case reverseOrderedNativeEdits
-    case minimalEnclosingRange(range: NSRange, text: String)
-    case fullDocument(text: String)
-}
-
-enum EditorReplaceBatchSpike {
-    static func plan(
-        source: String, ranges: [NSRange], replacement: String, mechanism: EditorReplaceBatchMechanism
-    ) -> EditorReplaceBatchSpikePlan? {
-        guard !ranges.isEmpty,
-              let enclosing = EditorReplaceSourceConstruction.enclosingRange(of: ranges),
-              let slice = EditorReplaceSourceConstruction.replacedSlice(
-                  source, enclosing: enclosing, ranges: ranges, replacement: replacement
-              )
-        else { return nil }
-        switch mechanism {
-        case .reverseOrderedNativeEdits: return .reverseOrderedNativeEdits
-        case .minimalEnclosingRange: return .minimalEnclosingRange(range: enclosing, text: slice)
-        case .fullDocument:
-            return EditorReplaceSourceConstruction.replacedSource(
-                source, ranges: ranges, replacement: replacement
-            ).map(EditorReplaceBatchSpikePlan.fullDocument)
-        }
-    }
+    let applied: Bool, mechanism: EditorReplaceBatchMechanism, nativeEditCount: Int
 }
 
 @MainActor
 extension MarkdownTextViewCoordinator {
     @discardableResult
     func performReplaceBatchSpike(
-        _ request: EditorReplaceBatchRequest,
-        using mechanism: EditorReplaceBatchMechanism,
-        in textView: STTextView
+        _ req: EditorReplaceBatchRequest, using mech: EditorReplaceBatchMechanism, in textView: STTextView
     ) -> EditorReplaceBatchResult {
-        let source = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        guard request.isAuthorized,
-              let plan = EditorReplaceBatchSpike.plan(
-                  source: source, ranges: request.ranges, replacement: request.replacement, mechanism: mechanism
-              )
-        else { return EditorReplaceBatchResult(applied: false, mechanism: mechanism, nativeEditCount: 0) }
-        var editCount = 0
+        let src = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
+        let construct = EditorReplaceSourceConstruction.self
+        guard req.isAuthorized, !req.ranges.isEmpty, let enc = construct.enclosingRange(of: req.ranges),
+              let slice = construct.replacedSlice(src, enclosing: enc, ranges: req.ranges, replacement: req.replacement)
+        else { return .init(applied: false, mechanism: mech, nativeEditCount: 0) }
+        let full: String? = mech == .fullDocument
+            ? construct.replacedSource(src, ranges: req.ranges, replacement: req.replacement) : nil
+        if mech == .fullDocument, full == nil { return .init(applied: false, mechanism: mech, nativeEditCount: 0) }
+        var count = 0
         let applied = performPreflightedTextMutation(in: textView) {
             textView.breakUndoCoalescing()
-            let manager = textView.undoManager
-            manager?.beginUndoGrouping()
-            defer { manager?.endUndoGrouping() }
-            let priorSelection = textView.selectedRange()
-            manager?.registerUndo(withTarget: textView) { view in
-                MainActor.assumeIsolated { view.textSelection = priorSelection }
-            }
+            let mgr = textView.undoManager, prior = textView.selectedRange()
+            mgr?.beginUndoGrouping(); defer { mgr?.endUndoGrouping() }
+            mgr?.registerUndo(withTarget: textView) { view in MainActor.assumeIsolated { view.textSelection = prior } }
             editingBehaviorGuard.isApplying = true
-            switch plan {
+            switch mech {
             case .reverseOrderedNativeEdits:
-                for range in request.ranges.reversed() {
-                    textView.insertText(request.replacement, replacementRange: range)
-                    editCount += 1
+                for range in req.ranges.reversed() {
+                    textView.insertText(
+                        req.replacement,
+                        replacementRange: range
+                    ); count += 1
                 }
-            case let .minimalEnclosingRange(range, text):
-                textView.insertText(text, replacementRange: range); editCount += 1
-            case let .fullDocument(text):
-                textView.insertText(text, replacementRange: NSRange(location: 0, length: (source as NSString).length))
-                editCount += 1
+            case .minimalEnclosingRange: textView.insertText(slice, replacementRange: enc); count += 1
+            case .fullDocument:
+                textView.insertText(full ?? "", replacementRange: NSRange(0, (src as NSString).length)); count += 1
             }
             editingBehaviorGuard.isApplying = false
-            if let post = request.postSelection {
+            if let post = req.postSelection {
                 textView.textSelection = post
-                EditorReplaceBatchSelectionUndo(textView: textView).register(
-                    priorSelection: priorSelection, postSelection: post
-                )
+                EditorReplaceBatchSelectionUndo(textView: textView).register(priorSelection: prior, postSelection: post)
             }
         }
-        return EditorReplaceBatchResult(
-            applied: applied && editCount > 0,
-            mechanism: mechanism,
-            nativeEditCount: editCount
-        )
+        return .init(applied: applied && count > 0, mechanism: mech, nativeEditCount: count)
     }
 }

@@ -7,137 +7,83 @@ import SyntaxKit
 @MainActor
 enum WYSIWYGTablePresentationPlanner {
     static let cellPadding: CGFloat = 8
-
-    struct Context {
-        let baseFont: NSFont
-        let baseParagraphStyle: NSParagraphStyle
-        let availableWidth: CGFloat
-        let generation: UInt64
-    }
-
-    struct Columns {
-        let widths: [CGFloat]
-        let contentLefts: [CGFloat]
-        let alignments: [MarkdownTableRowStructure.Alignment]
-        let hasLeadingPipe: Bool
-        let totalWidth: CGFloat
-    }
-
-    static func markers(
-        for region: WYSIWYGTableRegion,
-        in text: NSAttributedString,
-        context: Context
-    ) -> [WYSIWYGTableRowPresentationMarker]? {
-        guard region.isEligible, NSMaxRange(region.sourceRange) <= text.length else { return nil }
-        let rows = region.rows
-        let cellWidths: [[CGFloat]] = rows.enumerated().map { rowIndex, row in
-            rowIndex == 1 ? [] : row.cells.map { cell in
-                presentedWidth(of: cell.contentRange, in: text, baseFont: context.baseFont, isHeader: rowIndex == 0)
-            }
-        }
-        let cols = columns(rows: rows, cellWidths: cellWidths, baseFont: context.baseFont)
-        guard cols.totalWidth <= context.availableWidth else { return nil }
-        let collapsedStyle = collapsedRowStyle(base: context.baseParagraphStyle, font: context.baseFont)
-
-        return rows.enumerated().map { rowIndex, row in
-            let kind: WYSIWYGTableRowPresentationMarker
-                .Kind = rowIndex == 0 ? .header : (rowIndex == 1 ? .delimiter : .body)
-            return WYSIWYGTableRowPresentationMarker(
-                generation: context.generation,
-                rowRange: row.lineRange,
-                kind: kind,
-                contentRanges: kind == .delimiter ? [] : row.cells.map(\.contentRange),
-                tabOffsets: kind == .delimiter ? [] : tabOffsets(of: row),
-                paragraphStyle: kind == .delimiter
-                    ? collapsedStyle
-                    : rowStyle(base: context.baseParagraphStyle, cellWidths: cellWidths[rowIndex], columns: cols)
-            )
-        }
-    }
-
-    static func columns(rows: [MarkdownTableRowStructure], cellWidths: [[CGFloat]], baseFont: NSFont) -> Columns {
-        let header = rows[0]
-        var widths = [CGFloat](repeating: baseFont.pointSize, count: header.cells.count)
-        for row in cellWidths {
-            for (column, width) in row.enumerated() {
-                widths[column] = max(widths[column], width)
-            }
-        }
-        var contentLefts: [CGFloat] = []
-        var cursor: CGFloat = 0
-        for column in widths.indices {
-            let leftPadding = column == 0 && !header.hasLeadingPipe ? 0 : cellPadding
-            contentLefts.append(cursor + leftPadding)
-            cursor = contentLefts[column] + widths[column] + cellPadding
-        }
-        return Columns(
-            widths: widths, contentLefts: contentLefts,
-            alignments: rows[1].cells.map(\.alignment),
-            hasLeadingPipe: header.hasLeadingPipe, totalWidth: cursor
-        )
-    }
-
-    static func collapsedRowStyle(base: NSParagraphStyle, font: NSFont) -> NSParagraphStyle {
-        let style = base.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
-        let height = collapsedRowHeight(for: font)
-        style.tabStops = []
-        style.minimumLineHeight = height
-        style.maximumLineHeight = height
-        style.lineHeightMultiple = 0
-        style.paragraphSpacing = 0
-        style.paragraphSpacingBefore = 0
-        return style
-    }
+    struct Layout { let baseFont: NSFont, baseStyle: NSParagraphStyle, availableWidth: CGFloat, generation: UInt64 }
 
     static func collapsedRowHeight(for font: NSFont) -> CGFloat {
         ((font.ascender - font.descender + font.leading) / 2).rounded(.up)
     }
 
-    static func tabOffsets(of row: MarkdownTableRowStructure) -> [Int] {
-        row.cells.compactMap { cell in
-            let boundary = cell.rawRange.location - 1
-            return boundary >= row.lineRange.location ? boundary : nil
-        }
-    }
-
-    static func rowStyle(base: NSParagraphStyle, cellWidths: [CGFloat], columns: Columns) -> NSParagraphStyle {
-        var stops: [NSTextTab] = []
-        for (column, cellWidth) in cellWidths.enumerated() where column > 0 || columns.hasLeadingPipe {
-            let slack = max(0, columns.widths[column] - cellWidth)
-            let offset: CGFloat = switch columns.alignments[column] {
-            case .none, .left: 0
-            case .center: slack / 2
-            case .right: slack
+    static func markers(
+        for region: WYSIWYGTableRegion, in text: NSAttributedString, layout: Layout
+    ) -> [WYSIWYGTableRowPresentationMarker]? {
+        guard region.isEligible, NSMaxRange(region.sourceRange) <= text.length else { return nil }
+        let rows = region.rows, header = rows[0]
+        let cellWidths: [[CGFloat]] = rows.enumerated().map { idx, row in
+            idx == 1 ? [] : row.cells.map {
+                presentedWidth(of: $0.contentRange, in: text, baseFont: layout.baseFont, isHeader: idx == 0)
             }
-            stops.append(NSTextTab(textAlignment: .left, location: columns.contentLefts[column] + offset))
         }
-        let style = base.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
-        style.tabStops = stops
-        return style
+        var widths = [CGFloat](repeating: layout.baseFont.pointSize, count: header.cells.count)
+        for row in cellWidths {
+            for (col, wid) in row.enumerated() {
+                widths[col] = max(widths[col], wid)
+            }
+        }
+        var lefts: [CGFloat] = [], cursor: CGFloat = 0
+        for col in widths.indices {
+            lefts.append(cursor + (col == 0 && !header.hasLeadingPipe ? 0 : cellPadding))
+            cursor = lefts[col] + widths[col] + cellPadding
+        }
+        guard cursor <= layout.availableWidth else { return nil }
+        let aligns = rows[1].cells.map(\.alignment)
+        let collapsed = layout.baseStyle.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+        let colH = collapsedRowHeight(for: layout.baseFont)
+        collapsed.tabStops = []; collapsed.minimumLineHeight = colH; collapsed.maximumLineHeight = colH
+        collapsed.lineHeightMultiple = 0; collapsed.paragraphSpacing = 0; collapsed.paragraphSpacingBefore = 0
+        return rows.enumerated().map { idx, row in
+            let kind: WYSIWYGTableRowPresentationMarker.Kind = idx == 0 ? .header : (idx == 1 ? .delimiter : .body)
+            let isDelim = kind == .delimiter
+            let style: NSParagraphStyle
+            if isDelim {
+                style = collapsed
+            } else {
+                let para = layout.baseStyle.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                para.tabStops = cellWidths[idx].enumerated().compactMap { col, wid in
+                    guard col > 0 || header.hasLeadingPipe else { return nil }
+                    let slack = max(0, widths[col] - wid)
+                    let off: CGFloat = aligns[col] == .center ? slack / 2 : (aligns[col] == .right ? slack : 0)
+                    return NSTextTab(textAlignment: .left, location: lefts[col] + off)
+                }
+                style = para
+            }
+            return WYSIWYGTableRowPresentationMarker(
+                generation: layout.generation, rowRange: row.lineRange, kind: kind,
+                contentRanges: isDelim ? [] : row.cells.map(\.contentRange),
+                tabOffsets: isDelim ? [] : row.cells.compactMap {
+                    let pos = $0.rawRange.location - 1; return pos >= row.lineRange.location ? pos : nil
+                }, paragraphStyle: style
+            )
+        }
     }
 
-    static func presentedWidth(
+    private static func presentedWidth(
         of range: NSRange, in text: NSAttributedString, baseFont: NSFont, isHeader: Bool
     ) -> CGFloat {
         guard range.length > 0, NSMaxRange(range) <= text.length,
               let content = text.attributedSubstring(from: range).mutableCopy() as? NSMutableAttributedString
         else { return 0 }
-        let whole = NSRange(location: 0, length: content.length)
-        var fontless: [NSRange] = []
-        var folded: [NSRange] = []
-        content.enumerateAttributes(in: whole) { attributes, run, _ in
-            if attributes[.font] == nil { fontless.append(run) }
-            if WYSIWYGInlineFoldPresentation.containsFoldedDelimiterAttributes(attributes) { folded.append(run) }
+        let whole = NSRange(0, content.length)
+        var fontless: [NSRange] = [], folded: [NSRange] = []
+        content.enumerateAttributes(in: whole) { attrs, run, _ in
+            if attrs[.font] == nil { fontless.append(run) }
+            if WYSIWYGInlineFoldPresentation.containsFoldedDelimiterAttributes(attrs) { folded.append(run) }
         }
-        for run in fontless {
-            content.addAttribute(.font, value: baseFont, range: run)
-        }
-        for run in folded {
-            content.mutableString.replaceCharacters(in: run, with: String(repeating: "\u{200B}", count: run.length))
+        fontless.forEach { content.addAttribute(.font, value: baseFont, range: $0) }
+        for item in folded {
+            content.mutableString.replaceCharacters(in: item, with: String(repeating: "\u{200B}", count: item.length))
         }
         if isHeader { WYSIWYGTableRowPresentationMarker.embolden(content, in: whole) }
-        let line = CTLineCreateWithAttributedString(content)
-        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        return CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(content), nil, nil, nil))
     }
 }
 
@@ -145,222 +91,150 @@ enum WYSIWYGTablePresentationPlanner {
 final class WYSIWYGTableRowPresentationMarker: NSObject {
     static let attribute = NSAttributedString.Key("app.plainsong.wysiwyg.tableRowPresentation")
     static let collapsedRowAttribute = NSAttributedString.Key("app.plainsong.wysiwyg.tableCollapsedRow")
-
     enum Kind: Equatable { case header, delimiter, body }
 
-    let generation: UInt64
-    let rowRange: NSRange
-    let kind: Kind
-    let contentRanges: [NSRange]
-    let tabOffsets: [Int]
-    let paragraphStyle: NSParagraphStyle
+    let generation: UInt64, rowRange: NSRange, kind: Kind
+    let contentRanges: [NSRange], tabOffsets: [Int], paragraphStyle: NSParagraphStyle
 
     init(
         generation: UInt64, rowRange: NSRange, kind: Kind,
         contentRanges: [NSRange], tabOffsets: [Int], paragraphStyle: NSParagraphStyle
     ) {
-        self.generation = generation
-        self.rowRange = rowRange
-        self.kind = kind
-        self.contentRanges = contentRanges
-        self.tabOffsets = tabOffsets
-        self.paragraphStyle = paragraphStyle
+        self.generation = generation; self.rowRange = rowRange; self.kind = kind
+        self.contentRanges = contentRanges; self.tabOffsets = tabOffsets; self.paragraphStyle = paragraphStyle
         super.init()
     }
 
-    var structuralRanges: [NSRange] {
-        guard kind != .delimiter else { return [rowRange] }
-        var runs: [NSRange] = []
-        var cursor = rowRange.location
-        for content in contentRanges {
-            if content.location > cursor { runs.append(NSRange(location: cursor, length: content.location - cursor)) }
-            cursor = max(cursor, NSMaxRange(content))
-        }
-        if NSMaxRange(rowRange) > cursor {
-            runs.append(NSRange(location: cursor, length: NSMaxRange(rowRange) - cursor))
-        }
-        return runs
-    }
-
-    /// Projects this row into `paragraph` and returns paragraph-relative trailing structural ranges
-    /// for 0.01 pt hanging-space conversion.
     @discardableResult
     func project(into paragraph: NSMutableAttributedString, rowLocation: Int) -> [NSRange] {
-        let delta = rowLocation - rowRange.location
-        let tabs = Set(tabOffsets)
+        var structRuns: [NSRange] = []
+        if kind == .delimiter {
+            structRuns = [rowRange]
+        } else {
+            var cursor = rowRange.location
+            for content in contentRanges {
+                if content.location > cursor { structRuns.append(NSRange(cursor, content.location - cursor)) }
+                cursor = max(cursor, NSMaxRange(content))
+            }
+            if NSMaxRange(rowRange) > cursor { structRuns.append(NSRange(cursor, NSMaxRange(rowRange) - cursor)) }
+        }
+        let delta = rowLocation - rowRange.location, tabs = Set(tabOffsets)
         let trailingStart = contentRanges.last.map(NSMaxRange) ?? NSMaxRange(rowRange)
-        var trailingRanges: [NSRange] = []
-        for run in structuralRanges {
-            let localRun = run.offset(by: delta)
+        var trailing: [NSRange] = []
+        for run in structRuns {
+            let local = run.offset(by: delta)
             let units: [unichar] = (run.location ..< NSMaxRange(run)).map { tabs.contains($0) ? 0x0009 : 0x200B }
             paragraph.mutableString.replaceCharacters(
-                in: localRun, with: String(utf16CodeUnits: units, count: units.count)
+                in: local,
+                with: String(utf16CodeUnits: units, count: units.count)
             )
-            if kind != .delimiter, run.location >= trailingStart { trailingRanges.append(localRun) }
+            if kind != .delimiter, run.location >= trailingStart { trailing.append(local) }
         }
         if kind == .header {
             for content in contentRanges where content.length > 0 {
-                Self.embolden(paragraph, in: content.offset(by: delta))
+                Self.embolden(
+                    paragraph,
+                    in: content.offset(by: delta)
+                )
             }
         }
-        let whole = NSRange(location: 0, length: paragraph.length)
+        let whole = NSRange(0, paragraph.length)
         paragraph.addAttribute(.paragraphStyle, value: paragraphStyle, range: whole)
         if kind == .delimiter { paragraph.addAttribute(Self.collapsedRowAttribute, value: true, range: whole) }
-        return trailingRanges
+        return trailing
     }
 
-    /// Converts every font run in `range` to a CJK-safe bold variant without `NSFontManager`.
     static func embolden(_ attributed: NSMutableAttributedString, in range: NSRange) {
-        attributed.enumerateAttribute(.font, in: range) { value, run, _ in
-            guard let font = value as? NSFont else { return }
-            attributed.addAttribute(.font, value: EditorFontPalette.boldFont(for: font), range: run)
+        attributed.enumerateAttribute(.font, in: range) { val, run, _ in
+            if let font = val as? NSFont {
+                attributed.addAttribute(.font, value: EditorFontPalette.boldFont(for: font), range: run)
+            }
         }
     }
 }
 
 enum WYSIWYGTableRowCaretSnap {
     static func snap(
-        offset: Int,
-        rowRange: NSRange,
-        contentRanges: [NSRange],
-        tabOffsets: [Int],
+        offset: Int, rowRange: NSRange, contentRanges: [NSRange], tabOffsets: [Int],
         preferring direction: WYSIWYGCaretSnap.Direction
     ) -> Int {
         let rowStart = rowRange.location, rowEnd = NSMaxRange(rowRange)
-        guard offset >= rowStart, offset <= rowEnd,
-              let first = contentRanges.first, let last = contentRanges.last
+        guard offset >= rowStart, offset <= rowEnd, let first = contentRanges.first, let last = contentRanges.last
         else { return offset }
         if contentRanges.contains(where: { offset >= $0.location && offset <= NSMaxRange($0) }) { return offset }
         if offset < first.location { return direction == .backward ? rowStart : first.location }
         if offset > NSMaxRange(last) { return direction == .forward ? rowEnd : NSMaxRange(last) }
-        for index in 0 ..< contentRanges.count - 1 {
-            let before = contentRanges[index], after = contentRanges[index + 1]
+        for idx in 0 ..< contentRanges.count - 1 {
+            let before = contentRanges[idx], after = contentRanges[idx + 1]
             guard offset > NSMaxRange(before), offset < after.location else { continue }
             switch direction {
             case .forward: return after.location
             case .backward: return NSMaxRange(before)
             case .nearest:
-                let divider = tabOffsets.first { $0 >= NSMaxRange(before) && $0 < after.location } ?? NSMaxRange(before)
-                return offset <= divider ? NSMaxRange(before) : after.location
+                let div = tabOffsets.first { $0 >= NSMaxRange(before) && $0 < after.location } ?? NSMaxRange(before)
+                return offset <= div ? NSMaxRange(before) : after.location
             }
         }
         return offset
     }
 }
 
-// MARK: - TextView Table Presentation & T0 Hook
-
 @MainActor
 extension MarkdownSTTextView {
     private static var tableT0SpikeGeneration: UInt64 = 0
 
-    func applyWYSIWYGTableRowPresentationMarkers(
-        _ markers: [WYSIWYGTableRowPresentationMarker], generation: UInt64
-    ) {
-        guard let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage else { return }
-        let previousRows = tableRowMarkerRanges(in: textStorage)
+    func replaceTableRowMarkers(_ markers: [WYSIWYGTableRowPresentationMarker], generation: UInt64?) {
+        guard let storage = (textContentManager as? NSTextContentStorage)?.textStorage else { return }
+        let attr = WYSIWYGTableRowPresentationMarker.attribute; var prev: [NSRange] = []
+        if storage.length > 0 {
+            let full = NSRange(0, storage.length)
+            storage.enumerateAttribute(attr, in: full) { val, range, _ in if val != nil { prev.append(range) } }
+        }
         wysiwygZeroWidthContentStorageDelegate?.tablePresentationGeneration = generation
-        performPresentationAttributeMutation(in: textStorage) {
-            textStorage.beginEditing()
-            for range in previousRows {
-                textStorage.removeAttribute(WYSIWYGTableRowPresentationMarker.attribute, range: range)
+        guard !prev.isEmpty || !markers.isEmpty else { return }
+        preservingPresentationState(in: storage) {
+            storage.beginEditing(); prev.forEach { storage.removeAttribute(attr, range: $0) }
+            for mk in markers where mk.rowRange.length > 0 && mk.rowRange.fits(inUTF16Length: storage.length) {
+                storage.addAttribute(attr, value: mk, range: mk.rowRange)
             }
-            for marker in markers {
-                let target = marker.rowRange.clamped(toLength: textStorage.length)
-                if target == marker.rowRange, target.length > 0 {
-                    textStorage.addAttribute(WYSIWYGTableRowPresentationMarker.attribute, value: marker, range: target)
-                }
-            }
-            textStorage.endEditing()
+            storage.endEditing()
         }
-        invalidatePresentationParagraphs(containing: previousRows + markers.map(\.rowRange))
-    }
-
-    func removeAllWYSIWYGTableRowPresentationMarkers() {
-        guard let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage else { return }
-        let previousRows = tableRowMarkerRanges(in: textStorage)
-        wysiwygZeroWidthContentStorageDelegate?.tablePresentationGeneration = nil
-        guard !previousRows.isEmpty else { return }
-        performPresentationAttributeMutation(in: textStorage) {
-            textStorage.beginEditing()
-            for range in previousRows {
-                textStorage.removeAttribute(WYSIWYGTableRowPresentationMarker.attribute, range: range)
-            }
-            textStorage.endEditing()
-        }
-        invalidatePresentationParagraphs(containing: previousRows)
+        invalidatePresentationParagraphs(containing: prev + markers.map(\.rowRange))
     }
 
     func wysiwygTableRowMarker(at offset: Int) -> WYSIWYGTableRowPresentationMarker? {
-        guard let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage,
-              let generation = wysiwygZeroWidthContentStorageDelegate?.tablePresentationGeneration,
-              offset >= 0, offset <= textStorage.length
-        else { return nil }
-        for probe in [offset, offset - 1] where probe >= 0 && probe < textStorage.length {
-            if let marker = textStorage.attribute(
-                   WYSIWYGTableRowPresentationMarker.attribute, at: probe, effectiveRange: nil
-               ) as? WYSIWYGTableRowPresentationMarker,
-               marker.generation == generation,
-               offset >= marker.rowRange.location, offset <= NSMaxRange(marker.rowRange)
-            {
-                return marker
-            }
+        guard let storage = (textContentManager as? NSTextContentStorage)?.textStorage,
+              let gen = wysiwygZeroWidthContentStorageDelegate?.tablePresentationGeneration,
+              offset >= 0, offset <= storage.length else { return nil }
+        let attr = WYSIWYGTableRowPresentationMarker.attribute
+        for probe in [offset, offset - 1] where probe >= 0 && probe < storage.length {
+            if let mk = storage.attribute(attr, at: probe, effectiveRange: nil) as? WYSIWYGTableRowPresentationMarker,
+               mk.generation == gen, offset >= mk.rowRange.location, offset <= NSMaxRange(mk.rowRange) { return mk }
         }
         return nil
     }
 
-    func wysiwygTablePresentationSnappedCaretOffset(
-        _ offset: Int, preferring direction: WYSIWYGCaretSnap.Direction
-    ) -> Int? {
-        guard let marker = wysiwygTableRowMarker(at: offset), marker.kind != .delimiter else { return nil }
-        let snapped = WYSIWYGTableRowCaretSnap.snap(
-            offset: offset, rowRange: marker.rowRange, contentRanges: marker.contentRanges,
-            tabOffsets: marker.tabOffsets, preferring: direction
-        )
-        return snapped == offset ? nil : snapped
-    }
-
     @discardableResult
     func setWYSIWYGTableT0SpikeEnabled(_ isEnabled: Bool) -> Bool {
-        guard isEnabled else { removeAllWYSIWYGTableRowPresentationMarkers(); return true }
-        guard let parser = try? MarkdownSyntaxParser(),
-              setWYSIWYGZeroWidthFoldingEnabled(true),
-              let textStorage = (textContentManager as? NSTextContentStorage)?.textStorage
-        else { return false }
+        guard isEnabled else { replaceTableRowMarkers([], generation: nil); return true }
+        guard let parser = try? MarkdownSyntaxParser(), setWYSIWYGZeroWidthFoldingEnabled(true),
+              let storage = (textContentManager as? NSTextContentStorage)?.textStorage else { return false }
         Self.tableT0SpikeGeneration &+= 1
-        let generation = Self.tableT0SpikeGeneration
-        let availableWidth = textContainer.size.width - 2 * textContainer.lineFragmentPadding
-        let source = textStorage.string
+        let gen = Self.tableT0SpikeGeneration, availW = textContainer.size.width - 2 * textContainer.lineFragmentPadding
+        let src = storage.string, planner = WYSIWYGTablePresentationPlanner.self
         let regions = parser.foldPlan(
-            in: source, fileKind: .markdown,
-            visibleRange: NSRange(location: 0, length: (source as NSString).length),
-            selection: NSRange(location: 0, length: 0), tableRegionsEnabled: true
+            in: src, fileKind: .markdown, visibleRange: NSRange(0, (src as NSString).length),
+            selection: NSRange(0, 0), tableRegionsEnabled: true
         ).tableRegions
-        let markers = regions.flatMap { region in
-            let rowStart = region.sourceRange.location
-            let paragraphStyle = rowStart < textStorage.length
-                ? textStorage.attribute(.paragraphStyle, at: rowStart, effectiveRange: nil) as? NSParagraphStyle
-                : nil
-            return WYSIWYGTablePresentationPlanner.markers(
-                for: region, in: textStorage,
-                context: WYSIWYGTablePresentationPlanner.Context(
-                    baseFont: font, baseParagraphStyle: paragraphStyle ?? defaultParagraphStyle,
-                    availableWidth: availableWidth, generation: generation
-                )
-            ) ?? []
+        let markers = regions.flatMap { reg in
+            let own = reg.sourceRange.location < storage.length
+                ? storage.attribute(.paragraphStyle, at: reg.sourceRange.location, effectiveRange: nil) : nil
+            let style = (own as? NSParagraphStyle) ?? defaultParagraphStyle
+            let layout = WYSIWYGTablePresentationPlanner.Layout(
+                baseFont: font, baseStyle: style, availableWidth: availW, generation: gen
+            )
+            return planner.markers(for: reg, in: storage, layout: layout) ?? []
         }
-        applyWYSIWYGTableRowPresentationMarkers(markers, generation: generation)
-        return true
-    }
-
-    private func tableRowMarkerRanges(in textStorage: NSTextStorage) -> [NSRange] {
-        guard textStorage.length > 0 else { return [] }
-        var ranges: [NSRange] = []
-        textStorage.enumerateAttribute(
-            WYSIWYGTableRowPresentationMarker.attribute, in: NSRange(location: 0, length: textStorage.length)
-        ) { value, range, _ in
-            if value != nil { ranges.append(range) }
-        }
-        return ranges
+        replaceTableRowMarkers(markers, generation: gen); return true
     }
 }

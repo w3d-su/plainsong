@@ -1,28 +1,153 @@
 import AppKit
+import Combine
+import Foundation
 import MarkdownCore
+import os
 import SwiftUI
+import SyntaxKit
 
 /// Equatable snapshot of syntax/presentation settings passed into the coordinator so
-/// local typing never bounces through SwiftUI `@State`, while theme/font/mode changes
-/// immediately schedule a fresh off-main highlight.
+/// local typing never bounces through SwiftUI `@State`.
 struct EditorHighlightConfiguration: Equatable {
-    let fileKind: FileKind
-    let editorTheme: MarkdownEditorTheme
-    let customTheme: CustomThemeDocument?
-    let fontName: String
-    let fontSize: CGFloat
-    let appearanceID: String
+    let fileKind: FileKind, editorTheme: MarkdownEditorTheme, customTheme: CustomThemeDocument?
+    let fontName: String, fontSize: CGFloat, appearanceID: String
     let developmentPresentation: MarkdownEditorDevelopmentPresentation
 }
 
-/// Plainsong's source editor abstraction.
-///
-/// STTextView stays behind this view so App and lower layers never depend on concrete
-/// editor library types. The typing hot path moves plain `String` only; styling is
-/// debounced off the main thread and applied directly on the coordinator (project-reference.md §12).
+/// Revision-fenced debounced highlight scheduler delegating to `MarkdownCore.HighlightScheduler`.
+@MainActor
+final class EditorHighlightScheduler: ObservableObject {
+    typealias Debounce = HighlightScheduler.Debounce
+    private let scheduler: HighlightScheduler
+    init(debounce: @escaping Debounce = { await MarkdownEditorView.waitForHighlightDebounce() }) {
+        scheduler = HighlightScheduler(debounce: debounce)
+    }
+
+    func restart(revision: Int, apply: @escaping @MainActor (Int) async -> Void) {
+        scheduler.restart { _ in await apply(revision) }
+    }
+
+    func activate() {
+        scheduler.activate()
+    }
+
+    func cancel() {
+        scheduler.cancel()
+    }
+}
+
+/// Padded highlight viewport window delegating core math to `MarkdownCore.HighlightViewportWindow`.
+@MainActor
+final class EditorHighlightViewport: ObservableObject {
+    private var window = HighlightViewportWindow()
+    var visibleRange: NSRange? {
+        window.visibleRange
+    }
+
+    var requestedRange: NSRange? {
+        window.requestedRange
+    }
+
+    func update(_ range: NSRange) -> Bool {
+        window.update(range)
+    }
+
+    func didComplete(range: NSRange) {
+        window.didComplete(range: range)
+    }
+
+    func beginRequest(selection: NSRange?) {
+        window.didBeginRequest(range: MarkdownEditorView.highlightRequestRange(
+            visibleRange: visibleRange, selection: selection
+        ))
+    }
+
+    nonisolated static func padded(_ range: NSRange) -> NSRange {
+        HighlightViewportWindow.padded(range)
+    }
+}
+
+/// Pre-resolved font variants for one `(fontName, pointSize)` so highlighting avoids CoreText lookups per token.
+final class EditorFontPalette: @unchecked Sendable {
+    let regular, bold, italic, boldItalic: NSFont
+    private let headings, italicHeadings: [NSFont]
+    private struct CacheKey: Hashable { let fontName: String, sizeMilliPoints: Int }
+    private static let cache = OSAllocatedUnfairLock(initialState: [CacheKey: EditorFontPalette]())
+
+    static func palette(for baseFont: NSFont) -> EditorFontPalette {
+        let key = CacheKey(fontName: baseFont.fontName, sizeMilliPoints: Int((baseFont.pointSize * 1000).rounded()))
+        if let cached = cache.withLock({ $0[key] }) { return cached }
+        let created = EditorFontPalette(baseFont: baseFont)
+        cache.withLock { map in if map.count > 32 { map.removeAll() }; map[key] = created }
+        return created
+    }
+
+    init(baseFont: NSFont) {
+        regular = baseFont; bold = Self.deriveBold(baseFont, size: baseFont.pointSize, italic: false)
+        italic = Self.addingTraits(.italic, to: baseFont)
+        boldItalic = Self.deriveBold(baseFont, size: baseFont.pointSize, italic: true)
+        let pt = baseFont.pointSize
+        headings = (1 ... 6).map { Self.deriveBold(baseFont, size: pt + CGFloat(7 - $0), italic: false) }
+        italicHeadings = (1 ... 6).map { Self.deriveBold(baseFont, size: pt + CGFloat(7 - $0), italic: true) }
+    }
+
+    func font(bold isBold: Bool, italic isItalic: Bool, headingLevel: Int) -> NSFont {
+        if (1 ... 6).contains(headingLevel) { return (isItalic ? italicHeadings : headings)[headingLevel - 1] }
+        return isBold ? (isItalic ? boldItalic : bold) : (isItalic ? italic : regular)
+    }
+
+    static func boldFont(for font: NSFont) -> NSFont {
+        deriveBold(font, size: font.pointSize, italic: font.fontDescriptor.symbolicTraits.contains(.italic))
+    }
+
+    private static func deriveBold(_ font: NSFont, size: CGFloat, italic: Bool) -> NSFont {
+        if !font.fontName.hasPrefix("."), let family = font.familyName {
+            let traits: NSFontDescriptor.SymbolicTraits = italic ? [.bold, .italic] : [.bold]
+            let desc = NSFontDescriptor(fontAttributes: [.family: family]).withSymbolicTraits(traits)
+            if let cand = NSFont(descriptor: desc, size: size), cand.familyName == family,
+               cand.fontDescriptor.symbolicTraits.contains(.bold) { return cand }
+        }
+        let sysBold = NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
+        return italic ? addingTraits(.italic, to: sysBold) : sysBold
+    }
+
+    private static func addingTraits(_ traits: NSFontDescriptor.SymbolicTraits, to font: NSFont) -> NSFont {
+        let merged = font.fontDescriptor.symbolicTraits.union(traits)
+        return NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(merged), size: font.pointSize) ?? font
+    }
+}
+
+actor MarkdownHighlightService {
+    private struct CachedTheme {
+        let document: CustomThemeDocument, fallback: MarkdownEditorTheme, theme: MarkdownSyntaxTheme
+    }
+
+    private let parser = try? MarkdownSyntaxParser()
+    private var cachedCustomTheme: CachedTheme?
+
+    // swiftlint:disable:next function_parameter_count
+    func highlight(
+        _ text: String, fileKind: FileKind, visibleRange: NSRange, theme: MarkdownEditorTheme,
+        customTheme: CustomThemeDocument? = nil, fontName: String, fontSize: CGFloat,
+        developmentPresentation: MarkdownEditorDevelopmentPresentation = .source, selection: NSRange? = nil
+    ) -> MarkdownHighlightResult {
+        let resolved: MarkdownSyntaxTheme = customTheme.map { doc in
+            if let cached = cachedCustomTheme, cached.document == doc, cached.fallback == theme { return cached.theme }
+            let next = MarkdownSyntaxTheme.resolving(doc, builtIn: theme)
+            cachedCustomTheme = CachedTheme(document: doc, fallback: theme, theme: next); return next
+        } ?? .builtIn(theme)
+        return MarkdownSyntaxHighlighter(
+            theme: resolved, baseFont: MarkdownSyntaxHighlighter.editorFont(named: fontName, size: fontSize)
+        ).highlight(
+            text, fileKind: fileKind, visibleRange: visibleRange, parser: parser,
+            developmentPresentation: developmentPresentation, selection: selection
+        )
+    }
+}
+
+/// Plainsong's source editor abstraction (keeps STTextView inside EditorKit; project-reference.md §12).
 @MainActor
 public struct MarkdownEditorView: View {
-    @Binding private var text: String
     #if DEBUG
         @StateObject private var debugNavigationProbe = EditorNavigationDebugProbe.shared
     #endif
@@ -31,180 +156,86 @@ public struct MarkdownEditorView: View {
     static let highlightService = MarkdownHighlightService()
     nonisolated static let highlightDebounceNanoseconds: UInt64 = 20_000_000
 
-    private let fileKind: FileKind
-    private let fontName: String
-    private let fontSize: CGFloat
-    private let editorTheme: MarkdownEditorTheme
-    private let syntaxTheme: MarkdownSyntaxTheme?
-    private let customTheme: CustomThemeDocument?
-    private let appearanceID: String
-    private let showsLineNumbers: Bool
-    private let focusRequestID: Int
-    private let documentIdentity: EditorDocumentIdentity?
-    private let documentBindingID: EditorDocumentBindingID?
-    private let onDocumentBindingLifecycle: ((EditorDocumentBindingLifecycleEvent) -> Void)?
-    private let documentSourceContract: EditorDocumentSourceContract?
-    private let navigationCommand: EditorNavigationCommand?
-    private let findMatchHighlight: EditorFindMatchHighlightRequest?
-    private let scrollProxy: EditorScrollProxy?
-    private let commandProxy: EditorCommandProxy?
-    private let completionWorkspace: CompletionWorkspace
-    private let imageAssetInserter: EditorImageAssetInserter?
-    private let imageAssetContextID: String?
-    private let developmentPresentation: MarkdownEditorDevelopmentPresentation
-    private let developmentImageThumbnails: EditorImageThumbnailConfiguration?
-    private let onWYSIWYGMechanismFailure: ((String) -> Void)?
+    private let fileKind: FileKind, documentIdentity: EditorDocumentIdentity?
+    private let commandProxy: EditorCommandProxy?, editor: MarkdownTextView
 
     public init(
-        text: Binding<String>,
-        fileKind: FileKind,
+        text: Binding<String>, fileKind: FileKind,
         fontName: String = MarkdownSyntaxHighlighter.systemMonospacedFontName,
         fontSize: CGFloat = MarkdownSyntaxHighlighter.defaultFont.pointSize,
-        editorTheme: MarkdownEditorTheme = .standard,
-        syntaxTheme: MarkdownSyntaxTheme? = nil,
-        customTheme: CustomThemeDocument? = nil,
-        appearanceID: String = "standard",
-        showsLineNumbers: Bool = true,
-        focusRequestID: Int = 0,
-        documentIdentity: EditorDocumentIdentity? = nil,
-        documentBindingID: EditorDocumentBindingID? = nil,
+        editorTheme: MarkdownEditorTheme = .standard, syntaxTheme: MarkdownSyntaxTheme? = nil,
+        customTheme: CustomThemeDocument? = nil, appearanceID: String = "standard",
+        showsLineNumbers: Bool = true, focusRequestID: Int = 0,
+        documentIdentity: EditorDocumentIdentity? = nil, documentBindingID: EditorDocumentBindingID? = nil,
         onDocumentBindingLifecycle: ((EditorDocumentBindingLifecycleEvent) -> Void)? = nil,
         documentSourceContract: EditorDocumentSourceContract? = nil,
-        navigationCommand: EditorNavigationCommand? = nil,
-        findMatchHighlight: EditorFindMatchHighlightRequest? = nil,
-        scrollProxy: EditorScrollProxy? = nil,
-        commandProxy: EditorCommandProxy? = nil,
+        navigationCommand: EditorNavigationCommand? = nil, findMatchHighlight: EditorFindMatchHighlightRequest? = nil,
+        scrollProxy: EditorScrollProxy? = nil, commandProxy: EditorCommandProxy? = nil,
         completionWorkspace: CompletionWorkspace = .empty,
-        imageAssetInserter: EditorImageAssetInserter? = nil,
-        imageAssetContextID: String? = nil,
+        imageAssetInserter: EditorImageAssetInserter? = nil, imageAssetContextID: String? = nil,
         _developmentPresentation developmentPresentation: MarkdownEditorDevelopmentPresentation = .source,
         _developmentImageThumbnails developmentImageThumbnails: EditorImageThumbnailConfiguration? = nil,
         onWYSIWYGMechanismFailure: ((String) -> Void)? = nil
     ) {
-        _text = text
-        self.fileKind = fileKind
-        self.fontName = fontName
-        self.fontSize = fontSize
-        self.editorTheme = editorTheme
-        self.syntaxTheme = syntaxTheme
-        self.customTheme = customTheme
-        self.appearanceID = appearanceID
-        self.showsLineNumbers = showsLineNumbers
-        self.focusRequestID = focusRequestID
-        self.documentIdentity = documentIdentity
-        self.documentBindingID = documentBindingID
-        self.onDocumentBindingLifecycle = onDocumentBindingLifecycle
-        self.documentSourceContract = documentSourceContract
-        self.navigationCommand = navigationCommand
-        self.findMatchHighlight = findMatchHighlight
-        self.scrollProxy = scrollProxy
-        self.commandProxy = commandProxy
-        self.completionWorkspace = completionWorkspace
-        self.imageAssetInserter = imageAssetInserter
-        self.imageAssetContextID = imageAssetContextID
-        self.developmentPresentation = developmentPresentation
-        self.developmentImageThumbnails = developmentImageThumbnails
-        self.onWYSIWYGMechanismFailure = onWYSIWYGMechanismFailure
+        self.fileKind = fileKind; self.documentIdentity = documentIdentity; self.commandProxy = commandProxy
+        let config = EditorHighlightConfiguration(
+            fileKind: fileKind, editorTheme: editorTheme, customTheme: customTheme,
+            fontName: fontName, fontSize: fontSize, appearanceID: appearanceID,
+            developmentPresentation: developmentPresentation
+        )
+        editor = MarkdownTextView(
+            text: text, styledText: nil, selection: .constant(nil), showsLineNumbers: showsLineNumbers,
+            editorTheme: editorTheme, syntaxTheme: syntaxTheme, focusRequestID: focusRequestID,
+            documentIdentity: documentIdentity, documentBindingID: documentBindingID,
+            onDocumentBindingLifecycle: onDocumentBindingLifecycle, documentSourceContract: documentSourceContract,
+            navigationCommand: navigationCommand, findMatchHighlight: findMatchHighlight,
+            scrollProxy: scrollProxy, commandProxy: commandProxy, completionWorkspace: completionWorkspace,
+            imageAssetInserter: imageAssetInserter, imageAssetContextID: imageAssetContextID,
+            isWYSIWYGZeroWidthFoldingEnabled: developmentPresentation.enablesInlineFoldReveal,
+            imageThumbnailPresentationConfiguration: developmentImageThumbnails,
+            onWYSIWYGMechanismFailure: onWYSIWYGMechanismFailure, highlightConfiguration: config,
+            publishesSelectionBinding: false, font: MarkdownSyntaxHighlighter.editorFont(
+                named: fontName,
+                size: fontSize
+            )
+        )
     }
 
     public var body: some View {
-        let activeCommandProxy = commandProxy ?? defaultCommandProxy
-        let highlightConfiguration = EditorHighlightConfiguration(
-            fileKind: fileKind,
-            editorTheme: editorTheme,
-            customTheme: customTheme,
-            fontName: fontName,
-            fontSize: fontSize,
-            appearanceID: appearanceID,
-            developmentPresentation: developmentPresentation
-        )
-
-        MarkdownTextView(
-            text: $text,
-            styledText: nil,
-            selection: .constant(nil),
-            showsLineNumbers: showsLineNumbers,
-            editorTheme: editorTheme,
-            syntaxTheme: syntaxTheme,
-            focusRequestID: focusRequestID,
-            documentIdentity: documentIdentity,
-            documentBindingID: documentBindingID,
-            onDocumentBindingLifecycle: onDocumentBindingLifecycle,
-            documentSourceContract: documentSourceContract,
-            navigationCommand: navigationCommand,
-            findMatchHighlight: findMatchHighlight,
-            scrollProxy: scrollProxy,
-            commandProxy: activeCommandProxy,
-            completionWorkspace: completionWorkspace,
-            imageAssetInserter: imageAssetInserter,
-            imageAssetContextID: imageAssetContextID,
-            isWYSIWYGZeroWidthFoldingEnabled: developmentPresentation.enablesInlineFoldReveal,
-            imageThumbnailPresentationConfiguration: developmentImageThumbnails,
-            onWYSIWYGMechanismFailure: onWYSIWYGMechanismFailure,
-            highlightConfiguration: highlightConfiguration,
-            publishesSelectionBinding: false,
-            font: MarkdownSyntaxHighlighter.editorFont(named: fontName, size: fontSize)
-        )
-        .onChange(of: fileKind) { _, newValue in
-            activeCommandProxy.update(fileKind: newValue)
-        }
-        .onAppear {
-            activeCommandProxy.update(fileKind: fileKind)
-        }
+        let activeProxy = commandProxy ?? defaultCommandProxy
+        editor.withCommandProxy(activeProxy)
+            .onChange(of: fileKind) { _, next in activeProxy.update(fileKind: next) }
+            .onAppear { activeProxy.update(fileKind: fileKind) }
         #if DEBUG
-        .overlay(alignment: .topLeading) {
-            Text("Editor navigation selection")
-                .font(.system(size: 1))
-                .frame(width: 1, height: 1)
-                .opacity(0.001)
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier("plainsong.debug.editor.selectedRange")
-                .accessibilityLabel("Editor UTF-16 selection \(debugAppliedSelectionValue)")
-        }
+            .overlay(alignment: .topLeading) {
+                let obs = debugNavigationProbe.observation
+                let label = obs?.documentIdentity == documentIdentity
+                    ? obs.map { "\($0.selection.location):\($0.selection.length)" } ?? "none" : "none"
+                Text("Editor navigation selection")
+                    .font(.system(size: 1)).frame(width: 1, height: 1).opacity(0.001)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityIdentifier("plainsong.debug.editor.selectedRange")
+                    .accessibilityLabel("Editor UTF-16 selection \(label)")
+            }
         #endif
     }
 
-    #if DEBUG
-        private var debugAppliedSelectionValue: String {
-            guard let observation = debugNavigationProbe.observation,
-                  observation.documentIdentity == documentIdentity
-            else {
-                return "none"
-            }
-            return "\(observation.selection.location):\(observation.selection.length)"
-        }
-    #endif
-
-    nonisolated static func waitForHighlightDebounce(
-        nanoseconds: UInt64 = highlightDebounceNanoseconds
-    ) async -> Bool {
-        do {
-            try await Task.sleep(nanoseconds: nanoseconds)
-        } catch {
-            return false
-        }
-        return !Task.isCancelled
+    nonisolated static func waitForHighlightDebounce(nanoseconds: UInt64 = highlightDebounceNanoseconds) async -> Bool {
+        await (try? Task.sleep(nanoseconds: nanoseconds)) != nil && !Task.isCancelled
     }
 
     nonisolated static func shouldApplyScheduledHighlight(
-        revision: Int,
-        currentRevision: Int,
-        taskIsCancelled: Bool
+        revision: Int, currentRevision: Int, taskIsCancelled: Bool
     ) -> Bool {
         !taskIsCancelled && revision == currentRevision
     }
 
-    nonisolated static func highlightRequestRange(
-        visibleRange: NSRange?,
-        selection: NSRange?
-    ) -> NSRange {
-        if let visibleRange, visibleRange.location != NSNotFound, visibleRange.length > 0 {
-            return EditorHighlightViewport.padded(visibleRange)
+    nonisolated static func highlightRequestRange(visibleRange: NSRange?, selection: NSRange?) -> NSRange {
+        if let vis = visibleRange, vis.location != NSNotFound, vis.length > 0 {
+            return EditorHighlightViewport.padded(vis)
         }
-        let fallbackLength = MarkdownSyntaxParser.visibleHighlightMinimumLength
-        let selectionLocation = selection?.location ?? 0
-        let anchor = selectionLocation == NSNotFound ? 0 : selectionLocation
-        let safeAnchor = min(max(anchor, 0), Int.max - fallbackLength)
-        return NSRange(location: safeAnchor, length: fallbackLength)
+        let fallback = MarkdownSyntaxParser.visibleHighlightMinimumLength
+        let loc = selection?.location ?? 0, anchor = min(max(loc == NSNotFound ? 0 : loc, 0), Int.max - fallback)
+        return NSRange(anchor, fallback)
     }
 }

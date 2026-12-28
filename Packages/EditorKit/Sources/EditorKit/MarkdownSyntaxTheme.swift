@@ -3,12 +3,7 @@ import MarkdownCore
 import os
 
 public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Sendable {
-    case standard
-    case graphite
-    case glacierGlass = "glacier-glass"
-    case duskGlass = "dusk-glass"
-    case frostedGlass = "frosted-glass"
-
+    case standard, graphite, glacierGlass = "glacier-glass", duskGlass = "dusk-glass", frostedGlass = "frosted-glass"
     public var id: String {
         rawValue
     }
@@ -34,27 +29,21 @@ public enum MarkdownEditorTheme: String, CaseIterable, Codable, Identifiable, Se
 
     public func backdrop(for accessibility: EditorThemeAccessibility) -> EditorThemeBackdrop {
         guard let glass, !accessibility.increaseContrast else { return .none }
-        return .glass(glass, GlassBackdropView.Style(
-            animates: !accessibility.reduceMotion, isOpaque: accessibility.reduceTransparency
-        ))
+        return .glass(glass, .init(animates: !accessibility.reduceMotion, isOpaque: accessibility.reduceTransparency))
     }
 }
 
 public struct EditorThemeAccessibility: Equatable, Sendable {
-    public var reduceMotion: Bool
-    public var reduceTransparency: Bool
-    public var increaseContrast: Bool
-
+    public var reduceMotion, reduceTransparency, increaseContrast: Bool
     public init(reduceMotion: Bool = false, reduceTransparency: Bool = false, increaseContrast: Bool = false) {
-        self.reduceMotion = reduceMotion
-        self.reduceTransparency = reduceTransparency
+        self.reduceMotion = reduceMotion; self.reduceTransparency = reduceTransparency
         self.increaseContrast = increaseContrast
     }
 
     @MainActor
     public static var current: EditorThemeAccessibility {
         let ws = NSWorkspace.shared
-        return EditorThemeAccessibility(
+        return .init(
             reduceMotion: ws.accessibilityDisplayShouldReduceMotion,
             reduceTransparency: ws.accessibilityDisplayShouldReduceTransparency,
             increaseContrast: ws.accessibilityDisplayShouldIncreaseContrast
@@ -62,10 +51,7 @@ public struct EditorThemeAccessibility: Equatable, Sendable {
     }
 }
 
-public enum EditorThemeBackdrop: Equatable, Sendable {
-    case none
-    case glass(GlassTheme, GlassBackdropView.Style)
-}
+public enum EditorThemeBackdrop: Equatable, Sendable { case none, glass(GlassTheme, GlassBackdropView.Style) }
 
 public extension GlassPalette.Variant {
     init(appearance: NSAppearance) {
@@ -78,72 +64,59 @@ public struct MarkdownSyntaxTheme: @unchecked Sendable {
     public var textColor, mutedColor, headingColor, linkColor: NSColor
     public var codeColor, codeBackgroundColor, frontmatterColor, frontmatterBackgroundColor, listMarkerColor: NSColor
     public var tsxKeywordColor, tsxStringColor, tsxTagColor, tsxAttributeColor, tsxPunctuationColor: NSColor
-    public var backgroundColor, selectionColor, caretColor: NSColor
-    public var gutterBackgroundColor: NSColor?
+    public var backgroundColor, selectionColor, caretColor: NSColor, gutterBackgroundColor: NSColor?
 
     public init(
         textColor: NSColor, mutedColor: NSColor, headingColor: NSColor, linkColor: NSColor,
         codeColor: NSColor, codeBackgroundColor: NSColor, frontmatterColor: NSColor,
-        frontmatterBackgroundColor: NSColor, listMarkerColor: NSColor,
-        tsxKeywordColor: NSColor, tsxStringColor: NSColor, tsxTagColor: NSColor,
-        tsxAttributeColor: NSColor, tsxPunctuationColor: NSColor,
-        backgroundColor: NSColor = .textBackgroundColor,
-        selectionColor: NSColor = .selectedTextBackgroundColor,
-        caretColor: NSColor = .textInsertionPointColor,
-        gutterBackgroundColor: NSColor? = nil
+        frontmatterBackgroundColor: NSColor, listMarkerColor: NSColor, tsxKeywordColor: NSColor,
+        tsxStringColor: NSColor, tsxTagColor: NSColor, tsxAttributeColor: NSColor, tsxPunctuationColor: NSColor,
+        backgroundColor: NSColor = .textBackgroundColor, selectionColor: NSColor = .selectedTextBackgroundColor,
+        caretColor: NSColor = .textInsertionPointColor, gutterBackgroundColor: NSColor? = nil
     ) {
-        self.textColor = textColor; self.mutedColor = mutedColor
-        self.headingColor = headingColor; self.linkColor = linkColor
-        self.codeColor = codeColor; self.codeBackgroundColor = codeBackgroundColor
+        self.textColor = textColor; self.mutedColor = mutedColor; self.headingColor = headingColor
+        self.linkColor = linkColor; self.codeColor = codeColor; self.codeBackgroundColor = codeBackgroundColor
         self.frontmatterColor = frontmatterColor; self.frontmatterBackgroundColor = frontmatterBackgroundColor
         self.listMarkerColor = listMarkerColor; self.tsxKeywordColor = tsxKeywordColor
-        self.tsxStringColor = tsxStringColor; self.tsxTagColor = tsxTagColor
-        self.tsxAttributeColor = tsxAttributeColor; self.tsxPunctuationColor = tsxPunctuationColor
-        self.backgroundColor = backgroundColor; self.selectionColor = selectionColor
-        self.caretColor = caretColor; self.gutterBackgroundColor = gutterBackgroundColor
+        self.tsxStringColor = tsxStringColor; self.tsxTagColor = tsxTagColor; self.tsxAttributeColor = tsxAttributeColor
+        self.tsxPunctuationColor = tsxPunctuationColor; self.backgroundColor = backgroundColor
+        self.selectionColor = selectionColor; self.caretColor = caretColor
+        self.gutterBackgroundColor = gutterBackgroundColor
     }
 
-    private static let standardCodeBackground = controlBackground(alpha: 0.8)
-    private static let standardFrontmatterBackground = controlBackground(alpha: 0.6)
-    private static let graphiteCodeBackground = controlBackground(alpha: 0.7)
-    private static let graphiteFrontmatterBackground = controlBackground(alpha: 0.55)
-
     private static func controlBackground(alpha: CGFloat) -> NSColor {
-        NSColor(name: nil) { appearance in
+        NSColor(name: nil) { app in
             var color = NSColor.controlBackgroundColor
-            appearance.performAsCurrentDrawingAppearance { color = color.withAlphaComponent(alpha) }
-            return color
+            app.performAsCurrentDrawingAppearance { color = color.withAlphaComponent(alpha) }; return color
         }
     }
 
     public static let standard = MarkdownSyntaxTheme(
-        textColor: .labelColor, mutedColor: .secondaryLabelColor, headingColor: .labelColor,
-        linkColor: .linkColor, codeColor: .systemPurple, codeBackgroundColor: standardCodeBackground,
-        frontmatterColor: .systemTeal, frontmatterBackgroundColor: standardFrontmatterBackground,
+        textColor: .labelColor, mutedColor: .secondaryLabelColor, headingColor: .labelColor, linkColor: .linkColor,
+        codeColor: .systemPurple, codeBackgroundColor: controlBackground(alpha: 0.8),
+        frontmatterColor: .systemTeal, frontmatterBackgroundColor: controlBackground(alpha: 0.6),
         listMarkerColor: .systemOrange, tsxKeywordColor: .systemPink, tsxStringColor: .systemGreen,
         tsxTagColor: .systemBlue, tsxAttributeColor: .systemTeal, tsxPunctuationColor: .secondaryLabelColor
     )
 
     public static let graphite = MarkdownSyntaxTheme(
         textColor: .labelColor, mutedColor: .tertiaryLabelColor, headingColor: .controlAccentColor,
-        linkColor: .linkColor, codeColor: .systemIndigo, codeBackgroundColor: graphiteCodeBackground,
-        frontmatterColor: .systemBrown, frontmatterBackgroundColor: graphiteFrontmatterBackground,
+        linkColor: .linkColor, codeColor: .systemIndigo, codeBackgroundColor: controlBackground(alpha: 0.7),
+        frontmatterColor: .systemBrown, frontmatterBackgroundColor: controlBackground(alpha: 0.55),
         listMarkerColor: .systemGray, tsxKeywordColor: .systemPurple, tsxStringColor: .systemGreen,
         tsxTagColor: .systemBlue, tsxAttributeColor: .systemTeal, tsxPunctuationColor: .secondaryLabelColor
     )
 
+    private static let glassGlacier = makeGlass(.glacier), glassDusk = makeGlass(.dusk)
+    private static let glassFrosted = makeGlass(.frosted)
+
     public static func builtIn(_ theme: MarkdownEditorTheme) -> MarkdownSyntaxTheme {
-        switch theme {
-        case .standard: standard
-        case .graphite: graphite
-        case .glacierGlass: glass(.glacier)
-        case .duskGlass: glass(.dusk)
-        case .frostedGlass: glass(.frosted)
-        }
+        if let glassTheme = theme.glass { return glass(glassTheme) }
+        return theme == .graphite ? graphite : standard
     }
 
     public static func glass(_ theme: GlassTheme) -> MarkdownSyntaxTheme {
-        GlassSyntaxColors.theme(theme)
+        theme == .glacier ? glassGlacier : (theme == .dusk ? glassDusk : glassFrosted)
     }
 
     public static func noteAccessibilityIncreaseContrast(_ enabled: Bool) {
@@ -152,170 +125,108 @@ public struct MarkdownSyntaxTheme: @unchecked Sendable {
 
     /// Resolves a validated custom theme using cached anonymous dynamic colors (zero global AppKit table leak).
     public static func resolving(
-        _ document: CustomThemeDocument,
-        builtIn fallback: MarkdownEditorTheme = .standard
+        _ document: CustomThemeDocument, builtIn fallback: MarkdownEditorTheme = .standard
     ) -> MarkdownSyntaxTheme {
         #if DEBUG
-            EditorThemeResolutionProbe.recordResolve()
+            EditorThemeResolutionProbe.count.withLock { $0 += 1 }
         #endif
-        let base = MarkdownSyntaxTheme.builtIn(fallback)
-        let light = document.light.editor
-        let dark = document.dark?.editor
+        let base = builtIn(fallback), light = document.light.editor, dark = document.dark?.editor
         let darkOmitted = document.dark == nil
-
-        func slot(_ key: String, builtIn color: NSColor) -> NSColor {
+        let slot = { (key: String, color: NSColor) in
             EditorThemeDynamicColor.resolving(
                 lightHex: light[key], darkHex: darkOmitted ? nil : dark?[key],
                 darkPaletteOmitted: darkOmitted, builtIn: color
             )
         }
-
-        let specifiesGutter = light["gutter"] != nil || (!darkOmitted && dark?["gutter"] != nil)
-        return MarkdownSyntaxTheme(
-            textColor: slot("text", builtIn: base.textColor),
-            mutedColor: slot("muted", builtIn: base.mutedColor),
-            headingColor: slot("heading", builtIn: base.headingColor),
-            linkColor: slot("link", builtIn: base.linkColor),
-            codeColor: slot("code", builtIn: base.codeColor),
-            codeBackgroundColor: slot("codeBackground", builtIn: base.codeBackgroundColor),
-            frontmatterColor: slot("frontmatter", builtIn: base.frontmatterColor),
-            frontmatterBackgroundColor: slot("frontmatterBackground", builtIn: base.frontmatterBackgroundColor),
-            listMarkerColor: slot("listMarker", builtIn: base.listMarkerColor),
-            tsxKeywordColor: slot("tsxKeyword", builtIn: base.tsxKeywordColor),
-            tsxStringColor: slot("tsxString", builtIn: base.tsxStringColor),
-            tsxTagColor: slot("tsxTag", builtIn: base.tsxTagColor),
-            tsxAttributeColor: slot("tsxAttribute", builtIn: base.tsxAttributeColor),
-            tsxPunctuationColor: slot("tsxPunctuation", builtIn: base.tsxPunctuationColor),
-            backgroundColor: slot("background", builtIn: base.backgroundColor),
-            selectionColor: slot("selection", builtIn: base.selectionColor),
-            caretColor: slot("caret", builtIn: base.caretColor),
-            gutterBackgroundColor: specifiesGutter ? slot("gutter", builtIn: base.backgroundColor) : nil
-        )
-    }
-}
-
-enum GlassSyntaxColors {
-    static let glacier = make(.glacier)
-    static let dusk = make(.dusk)
-    static let frosted = make(.frosted)
-
-    static func theme(_ theme: GlassTheme) -> MarkdownSyntaxTheme {
-        switch theme {
-        case .glacier: glacier
-        case .dusk: dusk
-        case .frosted: frosted
-        }
+        let hasGutter = light["gutter"] != nil || (!darkOmitted && dark?["gutter"] != nil)
+        return mapped(
+            from: base, bg: slot("background", base.backgroundColor),
+            gutter: hasGutter ? slot("gutter", base.backgroundColor) : nil
+        ) { key, _, color in slot(key, color) }
     }
 
-    static var usesBuiltInColors: Bool {
-        EditorThemeDynamicColor.increaseContrast.withLock { $0 }
-    }
-
-    private static func make(_ theme: GlassTheme) -> MarkdownSyntaxTheme {
-        let std = MarkdownSyntaxTheme.standard
-        func color(_ slot: KeyPath<GlassPalette.Text, GlassRGBA>, builtIn: NSColor) -> NSColor {
-            let light = nsColor(GlassPalette.palette(for: theme, variant: .light).text[keyPath: slot])
-            let dark = nsColor(GlassPalette.palette(for: theme, variant: .dark).text[keyPath: slot])
-            return NSColor(name: nil) { appearance in
-                usesBuiltInColors ? builtIn : (GlassPalette.Variant(appearance: appearance) == .dark ? dark : light)
+    private static func makeGlass(_ theme: GlassTheme) -> MarkdownSyntaxTheme {
+        let lightTxt = GlassPalette.palette(for: theme, variant: .light).text
+        let darkTxt = GlassPalette.palette(for: theme, variant: .dark).text
+        let toNS = { (col: GlassRGBA) in NSColor(srgbRed: col.red, green: col.green, blue: col.blue, alpha: col.alpha) }
+        let useBuiltIn = { EditorThemeDynamicColor.increaseContrast.withLock { $0 } }
+        return mapped(
+            from: standard, bg: NSColor(name: nil) { _ in useBuiltIn() ? standard.backgroundColor : .clear },
+            gutter: nil
+        ) { _, path, builtIn in
+            let light = toNS(lightTxt[keyPath: path]), dark = toNS(darkTxt[keyPath: path])
+            return NSColor(name: nil) {
+                useBuiltIn() ? builtIn : (GlassPalette.Variant(appearance: $0) == .dark ? dark : light)
             }
         }
-        return MarkdownSyntaxTheme(
-            textColor: color(\.text, builtIn: std.textColor),
-            mutedColor: color(\.muted, builtIn: std.mutedColor),
-            headingColor: color(\.heading, builtIn: std.headingColor),
-            linkColor: color(\.link, builtIn: std.linkColor),
-            codeColor: color(\.code, builtIn: std.codeColor),
-            codeBackgroundColor: color(\.codeBackground, builtIn: std.codeBackgroundColor),
-            frontmatterColor: color(\.frontmatter, builtIn: std.frontmatterColor),
-            frontmatterBackgroundColor: color(\.frontmatterBackground, builtIn: std.frontmatterBackgroundColor),
-            listMarkerColor: color(\.listMarker, builtIn: std.listMarkerColor),
-            tsxKeywordColor: color(\.tsxKeyword, builtIn: std.tsxKeywordColor),
-            tsxStringColor: color(\.tsxString, builtIn: std.tsxStringColor),
-            tsxTagColor: color(\.tsxTag, builtIn: std.tsxTagColor),
-            tsxAttributeColor: color(\.tsxAttribute, builtIn: std.tsxAttributeColor),
-            tsxPunctuationColor: color(\.tsxPunctuation, builtIn: std.tsxPunctuationColor),
-            backgroundColor: NSColor(name: nil) { _ in usesBuiltInColors ? std.backgroundColor : .clear },
-            selectionColor: color(\.selection, builtIn: std.selectionColor),
-            caretColor: color(\.caret, builtIn: std.caretColor),
-            gutterBackgroundColor: nil
-        )
     }
 
-    private static func nsColor(_ rgba: GlassRGBA) -> NSColor {
-        NSColor(srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha)
+    private static func mapped(
+        from base: Self, bg: NSColor, gutter: NSColor?,
+        _ pick: (String, KeyPath<GlassPalette.Text, GlassRGBA>, NSColor) -> NSColor
+    ) -> Self {
+        let fn = pick
+        return Self(
+            textColor: fn("text", \.text, base.textColor), mutedColor: fn("muted", \.muted, base.mutedColor),
+            headingColor: fn("heading", \.heading, base.headingColor), linkColor: fn("link", \.link, base.linkColor),
+            codeColor: fn("code", \.code, base.codeColor),
+            codeBackgroundColor: fn("codeBackground", \.codeBackground, base.codeBackgroundColor),
+            frontmatterColor: fn("frontmatter", \.frontmatter, base.frontmatterColor),
+            frontmatterBackgroundColor: fn(
+                "frontmatterBackground",
+                \.frontmatterBackground,
+                base.frontmatterBackgroundColor
+            ),
+            listMarkerColor: fn("listMarker", \.listMarker, base.listMarkerColor),
+            tsxKeywordColor: fn("tsxKeyword", \.tsxKeyword, base.tsxKeywordColor),
+            tsxStringColor: fn("tsxString", \.tsxString, base.tsxStringColor),
+            tsxTagColor: fn("tsxTag", \.tsxTag, base.tsxTagColor),
+            tsxAttributeColor: fn("tsxAttribute", \.tsxAttribute, base.tsxAttributeColor),
+            tsxPunctuationColor: fn("tsxPunctuation", \.tsxPunctuation, base.tsxPunctuationColor),
+            backgroundColor: bg, selectionColor: fn("selection", \.selection, base.selectionColor),
+            caretColor: fn("caret", \.caret, base.caretColor), gutterBackgroundColor: gutter
+        )
     }
 }
 
 enum EditorThemeDynamicColor {
     private struct CacheKey: Hashable {
-        let lightHex: String?
-        let darkHex: String?
-        let darkPaletteOmitted: Bool
-        let builtInID: ObjectIdentifier
+        let lightHex, darkHex: String?, darkPaletteOmitted: Bool, builtInID: ObjectIdentifier
     }
 
     private struct CachedColor: @unchecked Sendable { let color: NSColor }
-
     static let increaseContrast = OSAllocatedUnfairLock(initialState: false)
     private static let cache = OSAllocatedUnfairLock(initialState: [CacheKey: CachedColor]())
 
-    static func resolving(
-        lightHex: String?, darkHex: String?, darkPaletteOmitted: Bool, builtIn: NSColor
-    ) -> NSColor {
+    static func resolving(lightHex: String?, darkHex: String?, darkPaletteOmitted: Bool, builtIn: NSColor) -> NSColor {
         guard lightHex != nil || (!darkPaletteOmitted && darkHex != nil) else { return builtIn }
         let key = CacheKey(
-            lightHex: lightHex, darkHex: darkHex,
-            darkPaletteOmitted: darkPaletteOmitted, builtInID: ObjectIdentifier(builtIn)
+            lightHex: lightHex, darkHex: darkHex, darkPaletteOmitted: darkPaletteOmitted,
+            builtInID: ObjectIdentifier(builtIn)
         )
         if let cached = cache.withLock({ $0[key] }) { return cached.color }
-        let light = lightHex.flatMap(color(hex:))
-        let dark = darkHex.flatMap(color(hex:))
-        // Bounded-cache anonymous dynamic color: never leaks into AppKit's permanent global name table.
-        let created = NSColor(name: nil) { appearance in
-            if EditorThemeDynamicColor.increaseContrast.withLock({ $0 }) { return builtIn }
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let light = lightHex.flatMap(color(hex:)), dark = darkHex.flatMap(color(hex:))
+        let created = NSColor(name: nil) { app in
+            if increaseContrast.withLock({ $0 }) { return builtIn }
+            let isDark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return isDark ? ((darkPaletteOmitted || dark == nil) ? builtIn : (dark ?? builtIn)) : (light ?? builtIn)
         }
         let boxed = CachedColor(color: created)
-        cache.withLock { map in
-            if map.count > 256 { map.removeAll() }
-            map[key] = boxed
-        }
+        cache.withLock { map in if map.count > 256 { map.removeAll() }; map[key] = boxed }
         return created
     }
 
     static func color(hex: String) -> NSColor? {
         let digits = hex.dropFirst()
-        guard digits.count == 6 || digits.count == 8, let value = UInt32(digits, radix: 16) else { return nil }
-        let shift = digits.count == 8 ? 8 : 0
+        guard digits.count == 6 || digits.count == 8, let val = UInt32(digits, radix: 16) else { return nil }
+        let sh = digits.count == 8 ? 8 : 0
         return NSColor(
-            srgbRed: CGFloat((value >> (16 + shift)) & 0xFF) / 255,
-            green: CGFloat((value >> (8 + shift)) & 0xFF) / 255,
-            blue: CGFloat((value >> shift) & 0xFF) / 255,
-            alpha: digits.count == 8 ? CGFloat(value & 0xFF) / 255 : 1
+            srgbRed: CGFloat((val >> (16 + sh)) & 0xFF) / 255, green: CGFloat((val >> (8 + sh)) & 0xFF) / 255,
+            blue: CGFloat((val >> sh) & 0xFF) / 255, alpha: digits.count == 8 ? CGFloat(val & 0xFF) / 255 : 1
         )
     }
 }
 
-enum EditorSyntaxThemeChrome {
-    @MainActor
-    static func apply(
-        _ theme: MarkdownSyntaxTheme, showsLineNumbers: Bool, font: NSFont, to textView: MarkdownSTTextView
-    ) {
-        if textView.backgroundColor != theme.backgroundColor { textView.backgroundColor = theme.backgroundColor }
-        if textView.insertionPointColor != theme.caretColor { textView.insertionPointColor = theme.caretColor }
-        if textView.editorSelectionColor != theme
-            .selectionColor { textView.editorSelectionColor = theme.selectionColor }
-        textView.setLineNumberGutterStyle(.init(showing: showsLineNumbers, syntaxTheme: theme, font: font))
-    }
-}
-
 #if DEBUG
-    enum EditorThemeResolutionProbe {
-        static let count = OSAllocatedUnfairLock(initialState: 0)
-        static func recordResolve() {
-            count.withLock { $0 += 1 }
-        }
-    }
+    enum EditorThemeResolutionProbe { static let count = OSAllocatedUnfairLock(initialState: 0) }
 #endif

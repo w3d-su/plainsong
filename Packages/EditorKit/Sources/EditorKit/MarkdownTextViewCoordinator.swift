@@ -6,367 +6,236 @@ import SwiftUI
 @MainActor
 final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     let documentBindingInstallationID = EditorDocumentBindingInstallationID()
-    var installedDocument: EditorInstalledDocumentState
-    weak var liveTextView: MarkdownSTTextView?
-    var publishesSelectionBinding = true
+    var textBinding: Binding<String>, selectionBinding: Binding<NSRange?>
+    var documentBinding: EditorDocumentBindingRegistration?
+    var currentInstalledSourceSnapshot: EditorDocumentSourceSnapshot?
+    var currentDocumentIdentity: EditorDocumentIdentity?, isDocumentInstalled = false
+    var nextCandidateGeneration: UInt64 = 0
+    var preparedDocumentTransitionGeneration, installedCandidateGeneration: UInt64?
+    var preparedNativeSourceGeneration: UInt64?, deferredCandidate: EditorDocumentTransitionCandidate?
+    weak var deferredTextView, liveTextView: MarkdownSTTextView?
+    var deferredRetryTask: Task<Void, Never>?, deferredInstallationHandler: EditorDeferredInstallationHandler?
 
+    var publishesSelectionBinding = true, isUpdating = false, isUserEditing = false
     var text: String {
-        get { installedDocument.text }
-        set { installedDocument.text = newValue }
+        get { textBinding.wrappedValue } set { textBinding.wrappedValue = newValue }
     }
 
     var selection: NSRange? {
-        get { installedDocument.selection }
-        set { installedDocument.selection = newValue }
+        get { selectionBinding.wrappedValue } set { selectionBinding.wrappedValue = newValue }
     }
 
-    var isUpdating = false
-    var isUserEditing = false
-    var lastAppliedHighlightRevision: Int?
-    var invalidateReconciledPresentation: (() -> Int)?
-    var minimumReconciledHighlightRevision: Int?
-    var reconciledSourcePresentationGeneration: UInt64 = 0
-    var hasDeferredReconciliationPresentation = false
-    var lastAppliedHighlightFoldPlan: WYSIWYGFoldPlan?
+    var isPreparedDocumentInstalled: Bool {
+        isDocumentInstalled && preparedDocumentTransitionGeneration == installedCandidateGeneration
+    }
+
+    var lastAppliedHighlightRevision, minimumReconciledHighlightRevision: Int?
+    var invalidateReconciledPresentation: (() -> Int)?, lastAppliedHighlightFoldPlan: WYSIWYGFoldPlan?
+    var reconciledSourcePresentationGeneration: UInt64 = 0, hasDeferredReconciliationPresentation = false
 
     // Direct off-main highlight pipeline (avoids SwiftUI @State rebuilds on keystrokes/scrolls).
     var highlightConfiguration: EditorHighlightConfiguration?
-    private var lastHighlightDocumentIdentity: EditorDocumentIdentity?
+    private var lastHighlightDocumentIdentity: EditorDocumentIdentity?, highlightRevision = 0
     private let highlightScheduler = EditorHighlightScheduler()
-    private let highlightViewport = EditorHighlightViewport()
-    private var highlightRevision = 0
-    private var userEditingResetGeneration: UInt64 = 0
-    private var userEditingResetTask: Task<Void, Never>?
+    let highlightViewport = EditorHighlightViewport()
+    private var userEditingResetGeneration: UInt64 = 0, userEditingResetTask: Task<Void, Never>?
 
     var appliedFindMatchHighlight: EditorFindMatchHighlightRequest?
     var appliedFindHighlightDocument: EditorDocumentIdentity?
-    var appliedFindMatchHighlightSpan: NSRange?
-    var appliedFindMatchHighlightMaterialisation: NSRange?
+    var appliedFindMatchHighlightSpan, appliedFindMatchHighlightMaterialisation: NSRange?
     weak var findHighlightStorage: NSTextStorage?
     var findHighlightEditObserver: NotificationToken?
 
-    var currentDocumentIdentity: EditorDocumentIdentity? {
-        installedDocument.identity
-    }
-
-    var currentInstalledSourceSnapshot: EditorDocumentSourceSnapshot? {
-        installedDocument.installedSourceSnapshot
-    }
-
-    var preparedDocumentTransitionGeneration: UInt64? {
-        installedDocument.preparedCandidateGeneration
-    }
-
     var navigationState = EditorNavigationStateMachine()
-    var navigationRetryTask: Task<Void, Never>?
-    var navigationInputDeferralTask: Task<Void, Never>?
+    var navigationRetryTask, navigationInputDeferralTask: Task<Void, Never>?
     var isApplyingNavigation = false
-    private(set) var lastHandledFocusRequestID: Int?
-    private(set) var pendingFocusRequestID: Int?
+    private(set) var lastHandledFocusRequestID, pendingFocusRequestID: Int?
     private weak var pendingFocusTextView: STTextView?
     private var focusRetryTask: Task<Void, Never>?
 
-    var scrollProxy: EditorScrollProxy?
-    var commandProxy: EditorCommandProxy?
+    var scrollProxy: EditorScrollProxy?, commandProxy: EditorCommandProxy?
     let editingBehaviorGuard = EditingBehaviorGuard()
     var writerAuthorizedTextMutationDepth = 0
     weak var writerAuthorizedTextView: STTextView?
     var completionWorkspace: CompletionWorkspace = .empty
-    var imageAssetInserter: EditorImageAssetInserter?
-    var imageAssetContextID: String?
+    var imageAssetInserter: EditorImageAssetInserter?, imageAssetContextID: String?
     var imageAssetInsertionGeneration: UInt64 = 0
     let imageThumbnailPresentationController = WYSIWYGImagePresentationController()
-    var recentCompletionIDs: [String] = []
-    var completionRequestID = 0
-    var completionTask: Task<[Completion], Never>?
+    var recentCompletionIDs: [String] = [], completionRequestID = 0, completionTask: Task<[Completion], Never>?
 
     weak var visibleRangeTextView: STTextView?
-    var visibleRangeObserver: NotificationToken?
-    var visibleRangeChangeHandler: ((NSRange) -> Void)?
-    var lastVisibleTextRange: NSRange?
-    var lastCacheTrimSelection: NSRange?
+    var visibleRangeObserver: NotificationToken?, visibleRangeChangeHandler: ((NSRange) -> Void)?
+    var lastVisibleTextRange, lastCacheTrimSelection: NSRange?
     let textElementCacheTrimmer = EditorTextElementCacheTrimmer()
     var markedTextCleanupTask: Task<Void, Never>?
-    var representableUpdateDepth = 0
-    var selectionPublicationGeneration: UInt64 = 0
-    var isSourceSynchronizationPending = false
-    var asynchronousTextMutationLeaseCount = 0
+    var representableUpdateDepth = 0, selectionPublicationGeneration: UInt64 = 0
+    var isSourceSynchronizationPending = false, asynchronousTextMutationLeaseCount = 0
     var isNativeSourceSynchronized = true
-    var documentTransition = EditorDocumentTransitionState()
-
     var hasPendingWriterLease: Bool {
         isSourceSynchronizationPending || asynchronousTextMutationLeaseCount > 0
     }
 
+    var currentDocumentBindingInstallation: EditorDocumentBindingInstallation? {
+        documentBinding.map { .init(bindingID: $0.id, installationID: documentBindingInstallationID) }
+    }
+
     init(text: Binding<String>, selection: Binding<NSRange?>) {
-        installedDocument = EditorInstalledDocumentState(text: text, selection: selection)
+        textBinding = text; selectionBinding = selection
     }
 
     func teardown(textView: MarkdownSTTextView) {
         highlightScheduler.cancel()
-        userEditingResetTask?.cancel()
-        userEditingResetTask = nil
-        markedTextCleanupTask?.cancel()
-        markedTextCleanupTask = nil
-        findHighlightEditObserver = nil
-        findHighlightStorage = nil
-        detachFocusHandler(from: textView)
+        userEditingResetTask?.cancel(); userEditingResetTask = nil
+        markedTextCleanupTask?.cancel(); markedTextCleanupTask = nil
+        findHighlightEditObserver = nil; findHighlightStorage = nil
+        textView.windowAttachmentHandler = nil
+        if pendingFocusTextView === textView { cancelPendingFocusRequest() }
         detachPasteAndDragHandlers(from: textView)
-        detachCommandProxy(from: textView)
-        detachScrollProxy()
-        detachVisibleRangeReporter()
-        cancelCompletionRequest()
-        cancelPendingNavigationTasks()
-        invalidateDeferredSelectionPublication()
-        detachDeferredDocumentTransitionInstallationHandler()
-        invalidateReconciledPresentation = nil
-        invalidateDeferredReconciledSourcePresentation()
-        minimumReconciledHighlightRevision = nil
-        revokeInstalledDocumentBinding()
-        detachImageThumbnailPresentation(from: textView)
-        textView.textDelegate = nil
-        liveTextView = nil
+        commandProxy?.detach(from: textView); commandProxy = nil
+        scrollProxy?.detach(); scrollProxy = nil; detachVisibleRangeReporter()
+        completionRequestID += 1; completionTask?.cancel(); completionTask = nil
+        cancelPendingNavigationTasks(); invalidateDeferredSelectionPublication()
+        cancelDeferredTransition(); deferredInstallationHandler = nil; invalidateReconciledPresentation = nil
+        reconciledSourcePresentationGeneration &+= 1; hasDeferredReconciliationPresentation = false
+        minimumReconciledHighlightRevision = nil; revokeInstalledDocumentBinding()
+        detachImageThumbnailPresentation(from: textView); textView.textDelegate = nil; liveTextView = nil
     }
-}
 
-extension MarkdownTextViewCoordinator {
     func configureDirectHighlighting(
-        _ configuration: EditorHighlightConfiguration?,
-        documentIdentity: EditorDocumentIdentity?,
-        didAssignWholeSource: Bool,
-        in textView: MarkdownSTTextView
+        _ configuration: EditorHighlightConfiguration?, documentIdentity: EditorDocumentIdentity?,
+        didAssignWholeSource: Bool, in textView: MarkdownSTTextView
     ) {
-        guard let configuration else {
-            highlightConfiguration = nil
-            highlightScheduler.cancel()
-            return
-        }
-        let changed = highlightConfiguration != configuration
-            || lastHighlightDocumentIdentity != documentIdentity
-            || didAssignWholeSource
-            || highlightRevision == 0
-        highlightConfiguration = configuration
-        lastHighlightDocumentIdentity = documentIdentity
+        guard let configuration else { highlightConfiguration = nil; highlightScheduler.cancel(); return }
+        let changed = highlightConfiguration != configuration || lastHighlightDocumentIdentity != documentIdentity
+            || didAssignWholeSource || highlightRevision == 0
+        highlightConfiguration = configuration; lastHighlightDocumentIdentity = documentIdentity
         highlightScheduler.activate()
-        if changed {
-            scheduleDirectHighlight(in: textView)
-        }
+        if changed { scheduleDirectHighlight(in: textView) }
     }
 
     @discardableResult
     func scheduleDirectHighlight(in textView: MarkdownSTTextView) -> Int? {
-        guard let configuration = highlightConfiguration else { return nil }
-        let selection = textView.selectedRange()
-        highlightViewport.beginRequest(selection: selection)
-        highlightRevision += 1
-        let scheduledRevision = highlightRevision
-        highlightScheduler.restart(revision: scheduledRevision) { [weak self, weak textView] revision in
+        guard let config = highlightConfiguration else { return nil }
+        highlightViewport.beginRequest(selection: textView.selectedRange())
+        highlightRevision += 1; let rev = highlightRevision
+        highlightScheduler.restart(revision: rev) { [weak self, weak textView] scheduled in
             guard let self, let textView else { return }
-            await applyDirectHighlight(for: revision, configuration: configuration, in: textView)
+            await applyDirectHighlight(for: scheduled, configuration: config, in: textView)
         }
-        return scheduledRevision
-    }
-
-    func noteVisibleRangeForDirectHighlight(_ range: NSRange, in textView: MarkdownSTTextView) {
-        guard highlightConfiguration != nil, highlightViewport.update(range) else { return }
-        scheduleDirectHighlight(in: textView)
+        return rev
     }
 
     func scheduleUserEditingReset() {
-        userEditingResetGeneration &+= 1
-        let generation = userEditingResetGeneration
+        userEditingResetGeneration &+= 1; let gen = userEditingResetGeneration
         guard userEditingResetTask == nil else { return }
         userEditingResetTask = Task { @MainActor [weak self] in
-            await Task.yield()
-            guard let self else { return }
+            await Task.yield(); guard let self else { return }
             userEditingResetTask = nil
-            if userEditingResetGeneration == generation {
-                isUserEditing = false
-            } else {
-                scheduleUserEditingReset()
-            }
+            if userEditingResetGeneration == gen { isUserEditing = false } else { scheduleUserEditingReset() }
         }
     }
 
     private func applyDirectHighlight(
-        for revision: Int,
-        configuration: EditorHighlightConfiguration,
-        in textView: MarkdownSTTextView
+        for revision: Int, configuration: EditorHighlightConfiguration, in textView: MarkdownSTTextView
     ) async {
         guard MarkdownEditorView.shouldApplyScheduledHighlight(
-            revision: revision,
-            currentRevision: highlightRevision,
-            taskIsCancelled: Task.isCancelled
-        ) else { return }
-
-        guard let storage = MarkdownTextView.textStorage(of: textView) else { return }
+            revision: revision, currentRevision: highlightRevision, taskIsCancelled: Task.isCancelled
+        ), let storage = MarkdownTextView.textStorage(of: textView) else { return }
         let source = ExactSourceText.nativeCopy(of: storage.mutableString) ?? storage.string
-        let selection = textView.selectedRange()
-        let requestedRange = highlightViewport.requestedRange ?? MarkdownEditorView.highlightRequestRange(
-            visibleRange: highlightViewport.visibleRange,
-            selection: selection
+        let sel = textView.selectedRange()
+        let reqRange = highlightViewport.requestedRange ?? MarkdownEditorView.highlightRequestRange(
+            visibleRange: highlightViewport.visibleRange, selection: sel
         )
-
-        let highlighted = await MarkdownEditorView.highlightService.highlight(
-            source,
-            fileKind: configuration.fileKind,
-            visibleRange: requestedRange,
-            theme: configuration.editorTheme,
-            customTheme: configuration.customTheme,
-            fontName: configuration.fontName,
-            fontSize: configuration.fontSize,
-            developmentPresentation: configuration.developmentPresentation,
-            selection: selection
+        let res = await MarkdownEditorView.highlightService.highlight(
+            source, fileKind: configuration.fileKind, visibleRange: reqRange, theme: configuration.editorTheme,
+            customTheme: configuration.customTheme, fontName: configuration.fontName, fontSize: configuration.fontSize,
+            developmentPresentation: configuration.developmentPresentation, selection: sel
         )
-
         guard MarkdownEditorView.shouldApplyScheduledHighlight(
-                  revision: revision,
-                  currentRevision: highlightRevision,
-                  taskIsCancelled: Task.isCancelled
-              ),
-              canApplyHighlightRevision(revision),
-              !isUserEditing,
-              !textView.hasMarkedText()
-        else { return }
-
-        highlightViewport.didComplete(range: highlighted.range)
-        let styled = HighlightedText(revision: revision, result: highlighted)
-        isUpdating = true
-        let previousFoldPlan = lastAppliedHighlightFoldPlan
-        let didApply = MarkdownTextView.applyHighlightedText(styled, to: textView, previousFoldPlan: previousFoldPlan)
-        if didApply {
-            lastAppliedHighlightRevision = revision
-            lastAppliedHighlightFoldPlan = highlighted.foldPlan
-        }
+            revision: revision, currentRevision: highlightRevision, taskIsCancelled: Task.isCancelled
+        ), canApplyHighlightRevision(revision), !isUserEditing, !textView.hasMarkedText() else { return }
+        highlightViewport.didComplete(range: res.range); isUpdating = true
+        let didApply = MarkdownTextView.applyHighlightedText(
+            HighlightedText(revision: revision, result: res), to: textView,
+            previousFoldPlan: lastAppliedHighlightFoldPlan
+        )
+        if didApply { lastAppliedHighlightRevision = revision; lastAppliedHighlightFoldPlan = res.foldPlan }
         isUpdating = false
-        if didApply {
-            applyImageThumbnailPresentation(foldPlan: highlighted.foldPlan, in: textView, forceReapply: false)
-        }
+        if didApply { applyImageThumbnailPresentation(foldPlan: res.foldPlan, in: textView, forceReapply: false) }
     }
-}
 
-extension MarkdownTextViewCoordinator {
     func refreshFindMatchHighlightAfterViewportChange(in textView: STTextView) {
-        guard !isUpdating,
-              !hasPendingWriterLease,
-              !textView.hasMarkedText(),
-              let request = appliedFindMatchHighlight,
-              let visibleRange = lastVisibleTextRange,
+        guard !isUpdating, !hasPendingWriterLease, !textView.hasMarkedText(),
+              let req = appliedFindMatchHighlight, let vis = lastVisibleTextRange,
               let applied = appliedFindMatchHighlightMaterialisation,
-              !EditorFindMatchHighlight.range(applied, contains: visibleRange),
-              let textStorage = MarkdownTextView.textStorage(of: textView)
-        else { return }
+              !EditorFindMatchHighlight.range(applied, contains: vis),
+              let storage = MarkdownTextView.textStorage(of: textView) else { return }
+        let prev = EditorFindMatchHighlight.PreviousHighlightState(
+            request: req, decoratedSpan: appliedFindMatchHighlightSpan, materialisation: applied
+        )
         appliedFindMatchHighlightSpan = EditorFindMatchHighlight.apply(
-            request,
-            previous: .init(
-                request: request, decoratedSpan: appliedFindMatchHighlightSpan, materialisation: applied
-            ),
-            visibleRange: visibleRange,
-            to: textStorage
+            req, previous: prev, visibleRange: vis, to: storage
         )
         appliedFindMatchHighlightMaterialisation = EditorFindMatchHighlight.materialisationRange(
-            for: visibleRange, storageLength: textStorage.length
+            for: vis, storageLength: storage.length
         )
         textView.needsDisplay = true
     }
 
     func trackFindHighlightEdits(in textStorage: NSTextStorage) {
         guard findHighlightStorage !== textStorage else { return }
-        findHighlightEditObserver = nil
-        findHighlightStorage = textStorage
+        findHighlightEditObserver = nil; findHighlightStorage = textStorage
         findHighlightEditObserver = NotificationToken(NotificationCenter.default.addObserver(
-            forName: NSTextStorage.didProcessEditingNotification,
-            object: textStorage,
-            queue: .main
-        ) { [weak self] notification in
-            guard let storage = notification.object as? NSTextStorage,
-                  storage.editedMask.contains(.editedCharacters)
-            else { return }
-            let editedRange = storage.editedRange
-            let changeInLength = storage.changeInLength
-            let storageLength = storage.length
+            forName: NSTextStorage.didProcessEditingNotification, object: textStorage, queue: .main
+        ) { [weak self] note in
+            guard let storage = note.object as? NSTextStorage,
+                  storage.editedMask.contains(.editedCharacters) else { return }
+            let ed = storage.editedRange, delta = storage.changeInLength, len = storage.length
             MainActor.assumeIsolated { [weak self] in
-                self?.findHighlightTextDidChange(
-                    editedRange: editedRange, changeInLength: changeInLength, storageLength: storageLength
-                )
+                guard let self else { return }
+                let shift = { (range: NSRange) in
+                    EditorFindMatchHighlight.range(range, afterEditing: ed, changeInLength: delta, storageLength: len)
+                }
+                appliedFindMatchHighlightSpan = appliedFindMatchHighlightSpan.flatMap(shift)
+                appliedFindMatchHighlightMaterialisation = appliedFindMatchHighlightMaterialisation.flatMap(shift)
             }
         })
-    }
-
-    private func findHighlightTextDidChange(editedRange: NSRange, changeInLength: Int, storageLength: Int) {
-        appliedFindMatchHighlightSpan = appliedFindMatchHighlightSpan.flatMap {
-            EditorFindMatchHighlight.range(
-                $0, afterEditing: editedRange, changeInLength: changeInLength, storageLength: storageLength
-            )
-        }
-        appliedFindMatchHighlightMaterialisation = appliedFindMatchHighlightMaterialisation.flatMap {
-            EditorFindMatchHighlight.range(
-                $0, afterEditing: editedRange, changeInLength: changeInLength, storageLength: storageLength
-            )
-        }
     }
 
     func attachFocusHandler(to textView: MarkdownSTTextView) {
         textView.windowAttachmentHandler = { [weak self, weak textView] _ in
             guard let self, let textView else { return }
-            focusPendingRequestIfPossible(in: textView)
-            applyPendingNavigationIfPossible(in: textView)
+            _ = focusPendingRequestIfPossible(in: textView); applyPendingNavigationIfPossible(in: textView)
         }
-    }
-
-    func detachFocusHandler(from textView: MarkdownSTTextView) {
-        textView.windowAttachmentHandler = nil
-        if pendingFocusTextView === textView { cancelPendingFocusRequest() }
-        cancelPendingNavigationTasks()
-    }
-
-    func cancelPendingFocusRequest() {
-        focusRetryTask?.cancel()
-        focusRetryTask = nil
-        pendingFocusRequestID = nil
-        pendingFocusTextView = nil
     }
 
     func focusIfNeeded(_ requestID: Int, textView: STTextView) {
         guard requestID > 0, lastHandledFocusRequestID != requestID else { return }
-        if focus(requestID, textView: textView) {
-            cancelPendingFocusRequest()
-            return
-        }
-        pendingFocusRequestID = requestID
-        pendingFocusTextView = textView
-        scheduleFocusRetry(for: requestID, textView: textView)
-    }
-
-    private func scheduleFocusRetry(for requestID: Int, textView: STTextView) {
-        focusRetryTask?.cancel()
+        if focus(requestID, textView: textView) { cancelPendingFocusRequest(); return }
+        pendingFocusRequestID = requestID; pendingFocusTextView = textView; focusRetryTask?.cancel()
         focusRetryTask = Task { @MainActor [weak self, weak textView] in
             for _ in 0 ..< 16 {
-                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
-                guard let self, let textView, pendingFocusRequestID == requestID else { return }
+                guard await (try? Task.sleep(nanoseconds: 50_000_000)) != nil,
+                      let self, let textView, pendingFocusRequestID == requestID else { return }
                 if focusPendingRequestIfPossible(in: textView) { return }
             }
         }
     }
 
-    @discardableResult
-    private func focusPendingRequestIfPossible(in textView: STTextView) -> Bool {
-        guard let requestID = pendingFocusRequestID, pendingFocusTextView === textView else { return false }
-        if focus(requestID, textView: textView) {
-            cancelPendingFocusRequest()
-            return true
-        }
-        return false
+    func cancelPendingFocusRequest() {
+        focusRetryTask?.cancel(); focusRetryTask = nil; pendingFocusRequestID = nil; pendingFocusTextView = nil
     }
 
-    @discardableResult
+    private func focusPendingRequestIfPossible(in textView: STTextView) -> Bool {
+        guard let reqID = pendingFocusRequestID, pendingFocusTextView === textView,
+              focus(reqID, textView: textView) else { return false }
+        cancelPendingFocusRequest(); return true
+    }
+
     private func focus(_ requestID: Int, textView: STTextView) -> Bool {
-        guard textView.acceptsFirstResponder, let window = textView.window else { return false }
-        if textView.selectedRange().location == NSNotFound {
-            textView.textSelection = NSRange(location: 0, length: 0)
-        }
-        guard window.firstResponder === textView || window.makeFirstResponder(textView) else { return false }
-        lastHandledFocusRequestID = requestID
-        return true
+        guard textView.acceptsFirstResponder, let win = textView.window else { return false }
+        if textView.selectedRange().location == NSNotFound { textView.textSelection = NSRange(0, 0) }
+        guard win.firstResponder === textView || win.makeFirstResponder(textView) else { return false }
+        lastHandledFocusRequestID = requestID; return true
     }
 }
