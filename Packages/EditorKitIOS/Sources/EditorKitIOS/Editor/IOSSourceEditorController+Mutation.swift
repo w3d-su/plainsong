@@ -2,38 +2,25 @@ import MarkdownCore
 import UIKit
 
 extension IOSSourceEditorController {
-    // MARK: - Authorized Mutation & History
-
     public func apply(_ edit: IOSAuthorizedEdit) -> IOSEditOutcome {
-        if let refusal = refusal(for: edit) { return .refused(refusal) }
-        guard let installation else { return .refused(.unavailable) }
+        if let reason = refusal(for: edit) { return .refused(reason) }
+        guard let cur = installation else { return .refused(.unavailable) }
         if let beforeNativeMutation {
-            isMutating = true
-            beforeNativeMutation(self)
-            isMutating = false
-            if let refusal = refusal(for: edit) { return .refused(refusal) }
+            isMutating = true; beforeNativeMutation(self); isMutating = false
+            if let reason = refusal(for: edit) { return .refused(reason) }
         }
-        guard commit(edit.result, actionName: edit.undoActionName, exact: true) else {
-            return .refused(.invalidRange)
-        }
+        guard commit(edit.result, actionName: edit.undoActionName) else { return .refused(.invalidRange) }
         finishLocalMutation()
-        return .applied(currentRevision(installation))
+        return .applied(currentRevision(cur))
     }
 
     public func reveal(_ range: NSRange, expected: IOSDocumentRevision) -> Bool {
-        guard isHostAlive, textView.isTextKit2, let installation,
-              installation.identity == expected.documentID,
-              installation.session.version == expected.version,
-              textView.markedTextRange == nil, !isMutating,
-              range.fits(inUTF16Length: textView.textStorage.length)
+        guard isHostAlive, textView.isTextKit2, let cur = installation,
+              cur.identity == expected.documentID, cur.session.version == expected.version,
+              textView.markedTextRange == nil, !isMutating, range.fits(inUTF16Length: textView.textStorage.length)
         else { return false }
-        isAdjustingSelection = true
-        textView.selectedRange = range
-        textView.scrollRangeToVisible(range)
-        isAdjustingSelection = false
-        selectionGeneration &+= 1
-        lastSelection = textView.selectedRange
-        emitSnapshot()
+        setSelectionSilently(range); textView.scrollRangeToVisible(range)
+        selectionGeneration &+= 1; lastSelection = textView.selectedRange; emitSnapshot()
         return true
     }
 
@@ -46,42 +33,42 @@ extension IOSSourceEditorController {
     }
 
     func performOutdent() {
-        guard isHostAlive, let installation, installation.canWrite,
-              textView.markedTextRange == nil, !isMutating,
-              let result = MarkdownEditing.apply(
-                  .insertTab(backwards: true), in: textView.textStorage,
-                  selection: textView.selectedRange, fileKind: installation.session.fileKind
-              )
-        else { return }
-        _ = commit(result, actionName: "Outdent")
-        finishLocalMutation()
+        _ = applyCommand(.insertTab(backwards: true), range: textView.selectedRange)
     }
 
     /// Returns true when the default insertion must not also run.
     func consumeReplacement(_ text: String, range: NSRange) -> Bool {
         if isMutating || isReconciling { return false }
-        guard isHostAlive, let installation, installation.canWrite else { return true }
-        guard textView.markedTextRange == nil,
-              let command = MarkdownEditCommand(typedText: text, fileKind: installation.session.fileKind),
+        guard isHostAlive, let cur = installation, cur.canWrite else { return true }
+        guard let cmd = MarkdownEditCommand(typedText: text, fileKind: cur.session.fileKind) else { return false }
+        return applyCommand(cmd, range: range)
+    }
+
+    func applyCommand(_ command: MarkdownEditCommand, range: NSRange) -> Bool {
+        guard isHostAlive, let cur = installation, cur.canWrite, textView.markedTextRange == nil, !isMutating,
               let result = MarkdownEditing.apply(
-                  command, in: textView.textStorage, selection: range, fileKind: installation.session.fileKind
-              )
-        else { return false }
-        _ = commit(result, actionName: command.undoActionName)
-        finishLocalMutation()
+                  command, in: textView.textStorage, selection: range, fileKind: cur.session.fileKind
+              ) else { return false }
+        let name: String = switch command {
+        case .insertNewline: "New Line"
+        case let .insertTab(back): back ? "Outdent" : "Indent"
+        case .type: "Typing"
+        default: "Format"
+        }
+        _ = commit(result, actionName: name); finishLocalMutation()
         return true
     }
 
     func refusal(for edit: IOSAuthorizedEdit) -> IOSEditRefusal? {
-        guard isHostAlive, textView.isTextKit2, let installation else { return .unavailable }
-        if edit.bindingID != installation.bindingID { return .bindingChanged }
-        if edit.baseRevision.documentID != installation.identity { return .documentChanged }
-        if edit.baseRevision.version != installation.session.version
-            || !ExactSourceText.matches(storage: textView.textStorage.mutableString, source: installation.session.text)
-        { return .sourceChanged }
+        guard isHostAlive, textView.isTextKit2, let cur = installation else { return .unavailable }
+        let src = textView.textStorage.mutableString
+        if edit.bindingID != cur.bindingID { return .bindingChanged }
+        if edit.baseRevision.documentID != cur.identity { return .documentChanged }
+        if edit.baseRevision.version != cur.session.version
+            || !ExactSourceText.matches(storage: src, source: cur.session.text) { return .sourceChanged }
         if edit.selectionGeneration != selectionGeneration { return .selectionChanged }
-        if edit.accessGeneration != installation.accessGeneration { return .accessChanged }
-        if !installation.canWrite { return .readOnly }
+        if edit.accessGeneration != cur.accessGeneration { return .accessChanged }
+        if !cur.canWrite { return .readOnly }
         if textView.markedTextRange != nil { return .markedText }
         if !isCommandFocused { return .notFocused }
         if isMutating || isReconciling { return .busy }
@@ -89,38 +76,47 @@ extension IOSSourceEditorController {
     }
 
     private func finishLocalMutation() {
-        publishCurrentText()
-        selectionGeneration &+= 1
-        lastSelection = textView.selectedRange
-        coveredHighlightWindow = nil
-        scheduleHighlight()
-        emitSnapshot()
+        publishCurrentText(); selectionGeneration &+= 1; lastSelection = textView.selectedRange
+        coveredHighlightWindow = nil; scheduleHighlight(); emitSnapshot()
     }
 
-    private func commit(_ result: MarkdownEditResult, actionName: String, exact: Bool = false) -> Bool {
+    private func commit(_ result: MarkdownEditResult, actionName: String) -> Bool {
         if result.replacementString.isEmpty, result.replacementRange.length == 0 {
             guard result.newSelection.fits(inUTF16Length: textView.textStorage.length) else { return false }
-            isAdjustingSelection = true
-            textView.selectedRange = result.newSelection
-            isAdjustingSelection = false
-            return true
+            setSelectionSilently(result.newSelection); return true
         }
-        guard isValid(result) else { return false }
-        isMutating = true
-        defer { isMutating = false }
-        let applied = exact
-            ? IOSNativeTextMutation.replaceExactly(result, in: textView, actionName: actionName)
-            : IOSNativeTextMutation.replaceAsInput(result, in: textView, actionName: actionName)
-        if applied { applyLineNumberChrome() }
-        return applied
+        guard isValid(result), let orig = textView.textStorage.mutableString.utf16Substring(result.replacementRange)
+        else { return false }
+        isMutating = true; defer { isMutating = false }
+        let inv = MarkdownEditResult(
+            replacementRange: NSRange(result.replacementRange.location, (result.replacementString as NSString).length),
+            replacementString: orig, newSelection: textView.selectedRange
+        )
+        textView.undoManager?.beginUndoGrouping()
+        Self.applyUndoable(result, inverse: inv, in: textView, actionName: actionName)
+        textView.undoManager?.endUndoGrouping(); applyLineNumberChrome(); return true
+    }
+
+    private static func applyUndoable(
+        _ edit: MarkdownEditResult, inverse: MarkdownEditResult, in view: IOSMarkdownTextView, actionName: String
+    ) {
+        guard edit.replacementRange.fits(inUTF16Length: view.textStorage.length) else { return }
+        view.undoManager?.registerUndo(withTarget: view) { target in
+            MainActor.assumeIsolated {
+                guard target.editor?.canUseHistory() == true else { target.discardHistoryAfterReplay(); return }
+                applyUndoable(inverse, inverse: edit, in: target, actionName: actionName)
+            }
+        }
+        view.undoManager?.setActionName(actionName); view.suppressesUndoRegistration = true
+        view.textStorage.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
+        view.suppressesUndoRegistration = false
+        view.selectedRange = edit.newSelection; view.delegate?.textViewDidChange?(view)
     }
 
     private func isValid(_ result: MarkdownEditResult) -> Bool {
-        let length = textView.textStorage.length
-        guard result.replacementRange.fits(inUTF16Length: length) else { return false }
-        return result.newSelection.fits(
-            inUTF16Length: length - result.replacementRange.length + (result.replacementString as NSString).length
-        )
+        let len = textView.textStorage.length
+        let next = len - result.replacementRange.length + (result.replacementString as NSString).length
+        return result.replacementRange.fits(inUTF16Length: len) && result.newSelection.fits(inUTF16Length: next)
     }
 
     func canUseHistory() -> Bool {
@@ -129,255 +125,132 @@ extension IOSSourceEditorController {
     }
 
     func publishCurrentText() {
-        guard let installation else { return }
-        guard installation.canWrite else {
-            restoreSessionTextAfterRefusedNativeEdit(installation.session)
-            return
-        }
-        let current = nativeSourceText()
-        guard !ExactSourceText.matches(current, installation.session.text) else { return }
-        installation.session.replaceTextFromAuthorizedEditor(current, refreshStatistics: false)
-        scheduleStatisticsRefresh(for: installation.session)
+        guard let cur = installation else { return }
+        let src = textView.textStorage.mutableString
+        guard cur.canWrite else { restoreIfDiverged(cur.session); return }
+        let current = ExactSourceText.nativeCopy(of: src) ?? textView.textStorage.string
+        guard !ExactSourceText.matches(current, cur.session.text) else { return }
+        cur.session.replaceTextFromAuthorizedEditor(current, refreshStatistics: false)
+        scheduleStatisticsRefresh(for: cur.session)
     }
-
-    // MARK: - Reconciliation & Write Guard
 
     func invalidateHost() {
-        isHostAlive = false
-        countStatisticsAfterComposition()
-        scheduler.cancel()
-        cacheTrimmer.reset()
-        presentationGeneration &+= 1
-        presentationFloor = presentationGeneration
-        let active = observations
-        observations.removeAll()
-        active.forEach { $0.cancel() }
+        isHostAlive = false; fenceInstallation(reactivate: false)
+        let active = observations; observations.removeAll(); active.forEach { $0.cancel() }
     }
 
-    func fenceInstallation() {
-        countStatisticsAfterComposition()
-        scheduler.cancel()
-        scheduler.activate()
-        cacheTrimmer.reset()
-        coveredHighlightWindow = nil
-        presentationGeneration &+= 1
-        presentationFloor = presentationGeneration
-        textView.undoManager?.removeAllActions()
-        hadMarkedText = false
+    func fenceInstallation(reactivate: Bool = true) {
+        if hasUncountedComposition, let session = installation?.session {
+            scheduleStatisticsRefresh(for: session, force: true)
+        }
+        scheduler.cancel(); cacheTrimmer.reset()
+        presentationGeneration &+= 1; presentationFloor = presentationGeneration
+        if reactivate {
+            scheduler.activate(); coveredHighlightWindow = nil
+            textView.undoManager?.removeAllActions(); hadMarkedText = false
+        }
     }
 
     public func installExternalReload(_ proposal: IOSDocumentReloadProposal) -> IOSDocumentReloadOutcome {
-        guard isHostAlive, textView.isTextKit2, let installation else { return .refused(.unavailable) }
-        if proposal.capturedRevision.documentID != installation.identity { return .refused(.documentChanged) }
-        if proposal.accessGeneration != installation.accessGeneration { return .refused(.accessChanged) }
-        guard proposal.capturedRevision.version == installation.session.version,
-              ExactSourceText.matches(storage: textView.textStorage.mutableString, source: installation.session.text)
-        else { return .refused(.sourceChanged) }
+        guard isHostAlive, textView.isTextKit2, let cur = installation else { return .refused(.unavailable) }
+        let src = textView.textStorage.mutableString
+        if proposal.capturedRevision.documentID != cur.identity { return .refused(.documentChanged) }
+        if proposal.accessGeneration != cur.accessGeneration { return .refused(.accessChanged) }
+        guard proposal.capturedRevision.version == cur.session.version,
+              ExactSourceText.matches(storage: src, source: cur.session.text) else { return .refused(.sourceChanged) }
         if textView.markedTextRange != nil || isMutating { return .deferred }
-        if ExactSourceText.matches(storage: textView.textStorage.mutableString, source: proposal.text) {
-            return .installed(currentRevision(installation))
+        if ExactSourceText.matches(storage: src, source: proposal.text) { return .installed(currentRevision(cur)) }
+        replaceWholeBuffer(proposal.text) {
+            cur.session.replaceTextFromAuthorizedEditor(proposal.text, refreshStatistics: false)
+            cur.session.applyStatistics(proposal.statistics)
         }
-        replaceWholeBuffer(proposal.text, deferringUndoClearDuringReplay: false) {
-            installation.session.replaceTextFromAuthorizedEditor(proposal.text, refreshStatistics: false)
-            installation.session.applyStatistics(proposal.statistics)
-        }
-        scheduleHighlight()
-        emitSnapshot()
-        return .installed(currentRevision(installation))
-    }
-
-    func nativeSourceText() -> String {
-        ExactSourceText.nativeCopy(of: textView.textStorage.mutableString) ?? textView.textStorage.string
+        scheduleHighlight(); emitSnapshot()
+        return .installed(currentRevision(cur))
     }
 
     var refusesNativeInput: Bool {
         isHostAlive && !isMutating && !isReconciling && installation?.canWrite != true
     }
 
-    func restoreSessionTextAfterRefusedNativeEdit(_ session: DocumentSession) {
-        let storage = textView.textStorage.mutableString
-        guard !ExactSourceText.matches(storage: storage, source: session.text) else { return }
-        replaceWholeBuffer(session.text, deferringUndoClearDuringReplay: true, afterWrite: {})
-    }
-
     func endCompositionAfterRefusedInput() {
         guard textView.markedTextRange != nil, let session = installation?.session else { return }
-        isReconciling = true
-        textView.unmarkText()
-        isReconciling = false
-        restoreSessionTextAfterRefusedNativeEdit(session)
+        isReconciling = true; textView.unmarkText(); isReconciling = false
+        restoreIfDiverged(session)
     }
 
-    private func replaceWholeBuffer(
-        _ text: String,
-        deferringUndoClearDuringReplay: Bool,
-        afterWrite: () -> Void
+    private func restoreIfDiverged(_ session: DocumentSession) {
+        if !ExactSourceText.matches(storage: textView.textStorage.mutableString, source: session.text) {
+            replaceWholeBuffer(session.text, deferUndoClearDuringReplay: true)
+        }
+    }
+
+    func replaceWholeBuffer(
+        _ text: String, resetSelection: Bool = false, deferUndoClearDuringReplay: Bool = false,
+        afterWrite: () -> Void = {}
     ) {
-        isReconciling = true
-        defer { isReconciling = false }
+        isReconciling = true; defer { isReconciling = false }
         if textView.markedTextRange != nil { textView.unmarkText() }
-        let selected = textView.selectedRange
-        IOSNativeTextMutation.replaceBufferWithoutUndo(text, in: textView)
-        if deferringUndoClearDuringReplay,
-           let manager = textView.undoManager, manager.isUndoing || manager.isRedoing
-        {
+        let sel = textView.selectedRange, storage = textView.textStorage
+        textView.suppressesUndoRegistration = true; storage.beginEditing()
+        storage.replaceCharacters(in: NSRange(0, storage.length), with: text)
+        storage.endEditing(); textView.suppressesUndoRegistration = false
+        if deferUndoClearDuringReplay, let mgr = textView.undoManager, mgr.isUndoing || mgr.isRedoing {
             textView.discardHistoryAfterReplay()
-        } else {
-            textView.undoManager?.removeAllActions()
-        }
-        afterWrite()
-        isAdjustingSelection = true
-        textView.selectedRange = IOSTextRanges.clamped(selected, length: textView.textStorage.length)
-        isAdjustingSelection = false
-        selectionGeneration &+= 1
-        lastSelection = textView.selectedRange
-        coveredHighlightWindow = nil
-        cacheTrimmer.reset()
-        raisePresentationFloor()
-        IOSHighlightPresenter.clearOwnedAttributes(
-            in: NSRange(location: 0, length: textView.textStorage.length), of: textView, theme: theme
-        )
-        rebuildLineIndex()
-    }
-}
-
-enum IOSNativeTextMutation {
-    @MainActor
-    static func replaceAsInput(_ edit: MarkdownEditResult, in textView: UITextView, actionName: String) -> Bool {
-        guard let range = IOSTextRanges.textRange(for: edit.replacementRange, in: textView) else { return false }
-        let undoManager = textView.undoManager
-        undoManager?.beginUndoGrouping()
-        textView.replace(range, withText: edit.replacementString)
-        if let selection = IOSTextRanges.textRange(for: edit.newSelection, in: textView) {
-            textView.selectedTextRange = selection
-        }
-        undoManager?.setActionName(actionName)
-        undoManager?.endUndoGrouping()
-        return true
-    }
-
-    @MainActor
-    static func replaceExactly(
-        _ edit: MarkdownEditResult, in textView: IOSMarkdownTextView, actionName: String
-    ) -> Bool {
-        guard let original = IOSTextRanges.substring(
-            textView.textStorage.mutableString, range: edit.replacementRange
-        ) else { return false }
-        let inverse = MarkdownEditResult(
-            replacementRange: NSRange(
-                location: edit.replacementRange.location,
-                length: (edit.replacementString as NSString).length
-            ),
-            replacementString: original,
-            newSelection: textView.selectedRange
-        )
-        let undoManager = textView.undoManager
-        undoManager?.beginUndoGrouping()
-        apply(edit, inverse: inverse, in: textView, actionName: actionName)
-        undoManager?.endUndoGrouping()
-        return true
-    }
-
-    @MainActor
-    private static func apply(
-        _ edit: MarkdownEditResult, inverse: MarkdownEditResult, in textView: IOSMarkdownTextView, actionName: String
-    ) {
-        guard edit.replacementRange.fits(inUTF16Length: textView.textStorage.length) else { return }
-        let undoManager = textView.undoManager
-        undoManager?.registerUndo(withTarget: textView) { view in
-            MainActor.assumeIsolated {
-                guard view.editor?.canUseHistory() == true else {
-                    view.discardHistoryAfterReplay()
-                    return
-                }
-                apply(inverse, inverse: edit, in: view, actionName: actionName)
-            }
-        }
-        undoManager?.setActionName(actionName)
-        textView.suppressesUndoRegistration = true
-        textView.textStorage.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
+        } else { textView.undoManager?.removeAllActions() }
+        afterWrite(); let len = storage.length
+        setSelectionSilently(resetSelection ? NSRange(0, 0) : sel.clipped(toUTF16Length: len))
+        selectionGeneration &+= 1; lastSelection = textView.selectedRange
+        coveredHighlightWindow = nil; cacheTrimmer.reset(); raisePresentationFloor()
+        var editing = false; textView.suppressesUndoRegistration = true
+        let baseStyle: [NSAttributedString.Key: Any] = [
+            .font: theme.baseFont, .foregroundColor: resolvedAppearanceColor(theme.baseColor),
+        ]
+        storage.restyle(NSRange(0, len), style: baseStyle, clearOwned: true, editing: &editing)
+        if editing { storage.endEditing() }
         textView.suppressesUndoRegistration = false
-        textView.selectedRange = edit.newSelection
-        textView.delegate?.textViewDidChange?(textView)
-    }
-
-    @MainActor
-    static func replaceBufferWithoutUndo(_ text: String, in textView: UITextView) {
-        let markdownView = textView as? IOSMarkdownTextView
-        markdownView?.suppressesUndoRegistration = true
-        let storage = textView.textStorage
-        storage.beginEditing()
-        storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
-        storage.endEditing()
-        markdownView?.suppressesUndoRegistration = false
+        lineIndex = IOSSourceLineIndex(utf16: storage.mutableString); applyLineNumberChrome()
     }
 }
 
 /// High-water TextKit 2 tail cache trimmer so viewing EOF never slows edits above it.
 @MainActor
 final class IOSTextElementCacheTrimmer {
-    private static let settleNanoseconds: UInt64 = 400_000_000
-    private static let chunkLength = 32768
-
-    private var task: Task<Void, Never>?
-    private var highestCachedOffset = 0
-
+    private static let settleNs: UInt64 = 400_000_000, chunk = 32768, margin = 8192
+    private var task: Task<Void, Never>?, highestCachedOffset = 0
     deinit { task?.cancel() }
-
     func reset() {
-        task?.cancel()
-        task = nil
-        highestCachedOffset = 0
+        task?.cancel(); task = nil; highestCachedOffset = 0
     }
 
     func visibleRangeDidChange(
         _ visible: NSRange, in textView: IOSMarkdownTextView, canTrim: @escaping () -> Bool
     ) {
         guard visible.location != NSNotFound else { return }
-        let length = textView.textStorage.length
-        let keepEnd = min(length, NSMaxRange(visible) + max(visible.length, 8192))
+        let len = textView.textStorage.length, keep = min(len, NSMaxRange(visible) + max(visible.length, Self.margin))
         let selEnd = textView.selectedRange.location != NSNotFound ? NSMaxRange(textView.selectedRange) : 0
-        highestCachedOffset = min(length, max(highestCachedOffset, keepEnd, selEnd))
-        guard highestCachedOffset - keepEnd >= Self.chunkLength else {
-            task?.cancel()
-            task = nil
-            return
-        }
-        task?.cancel()
+        highestCachedOffset = min(len, max(highestCachedOffset, keep, selEnd))
+        task?.cancel(); task = nil
+        guard highestCachedOffset - keep >= Self.chunk else { return }
         task = Task { [weak self, weak textView] in
-            do {
-                try await Task.sleep(nanoseconds: Self.settleNanoseconds)
-                guard let self, let textView else { return }
-                var end = min(highestCachedOffset, textView.textStorage.length)
-                while canTrim(), textView.markedTextRange == nil, textView.textStorage.editedMask.isEmpty {
-                    let liveLen = textView.textStorage.length
-                    let liveVis = IOSViewport.visibleUTF16Range(in: textView)
-                    let liveKeep = min(liveLen, NSMaxRange(liveVis) + max(liveVis.length, 8192))
-                    end = min(end, liveLen)
-                    guard end > liveKeep else {
-                        highestCachedOffset = liveKeep
-                        return
-                    }
-                    let chunk = NSRange(location: max(liveKeep, end - Self.chunkLength), length: 0)
-                    let range = NSRange(location: chunk.location, length: end - chunk.location)
-                    let sel = textView.selectedRange
-                    if sel.location != NSNotFound, sel.fits(inUTF16Length: liveLen) {
-                        let para = textView.textStorage.mutableString.paragraphRange(for: sel)
-                        if NSMaxRange(range) > max(0, para.location - 8192),
-                           range.location < min(liveLen, NSMaxRange(para) + 8192)
-                        {
-                            end = max(0, para.location - 8192)
-                            continue
-                        }
-                    }
-                    textView.textStorage.beginEditing()
-                    textView.textStorage.edited(.editedAttributes, range: range, changeInLength: 0)
-                    textView.textStorage.endEditing()
-                    end = range.location
-                    highestCachedOffset = max(liveKeep, end)
-                    try await Task.sleep(nanoseconds: 1_000_000)
+            try? await Task.sleep(nanoseconds: Self.settleNs)
+            guard !Task.isCancelled, let self, let textView else { return }
+            let storage = textView.textStorage
+            var end = min(highestCachedOffset, storage.length)
+            while !Task.isCancelled, canTrim(), textView.markedTextRange == nil, storage.editedMask.isEmpty {
+                let len = storage.length, vis = IOSViewport.visibleUTF16Range(in: textView)
+                let keep = min(len, NSMaxRange(vis) + max(vis.length, Self.margin))
+                end = min(end, len); guard end > keep else { highestCachedOffset = keep; return }
+                let start = max(keep, end - Self.chunk), range = NSRange(start, end - start),
+                    sel = textView.selectedRange
+                if sel.location != NSNotFound, sel.fits(inUTF16Length: len) {
+                    let para = storage.mutableString.paragraphRange(for: sel)
+                    let lo = max(0, para.location - Self.margin), hi = min(len, NSMaxRange(para) + Self.margin)
+                    if NSMaxRange(range) > lo, range.location < hi { end = lo; continue }
                 }
-            } catch {}
+                storage.beginEditing(); storage.edited(.editedAttributes, range: range, changeInLength: 0)
+                storage.endEditing(); end = start; highestCachedOffset = max(keep, end)
+                if await (try? Task.sleep(nanoseconds: 1_000_000)) == nil { return }
+            }
         }
     }
 }

@@ -2,50 +2,37 @@ import Foundation
 import MarkdownCore
 
 public struct IOSSourceEditorSnapshot: Sendable {
-    public let bindingID: UUID
-    public let revision: IOSDocumentRevision
-    public let document: DocumentSnapshot
-    public let selection: NSRange
-    public let visibleRange: NSRange
-    public let selectionGeneration: UInt64
-    public let accessGeneration: UInt64
-    public let hasMarkedText: Bool
-    public let canWrite: Bool
-    public let isFocused: Bool
-
+    public let bindingID: UUID, revision: IOSDocumentRevision, document: DocumentSnapshot
+    public let selection, visibleRange: NSRange
+    public let selectionGeneration, accessGeneration: UInt64
+    public let hasMarkedText, canWrite, isFocused: Bool
     public init(
-        bindingID: UUID, revision: IOSDocumentRevision, document: DocumentSnapshot,
-        selection: NSRange, visibleRange: NSRange, selectionGeneration: UInt64,
-        accessGeneration: UInt64, hasMarkedText: Bool, canWrite: Bool, isFocused: Bool
+        bindingID: UUID, revision: IOSDocumentRevision, document: DocumentSnapshot, selection: NSRange,
+        visibleRange: NSRange, selectionGeneration: UInt64, accessGeneration: UInt64,
+        hasMarkedText: Bool, canWrite: Bool, isFocused: Bool
     ) {
-        self.bindingID = bindingID; self.revision = revision; self.document = document
-        self.selection = selection; self.visibleRange = visibleRange
-        self.selectionGeneration = selectionGeneration; self.accessGeneration = accessGeneration
-        self.hasMarkedText = hasMarkedText; self.canWrite = canWrite; self.isFocused = isFocused
+        self.bindingID = bindingID; self.revision = revision; self.document = document; self.selection = selection
+        self.visibleRange = visibleRange; self.selectionGeneration = selectionGeneration
+        self.accessGeneration = accessGeneration; self.hasMarkedText = hasMarkedText
+        self.canWrite = canWrite; self.isFocused = isFocused
     }
 }
 
 public struct IOSAuthorizedEdit: Sendable {
-    public let bindingID: UUID
-    public let baseRevision: IOSDocumentRevision
-    public let selectionGeneration: UInt64
-    public let accessGeneration: UInt64
-    public let result: MarkdownEditResult
-    public let undoActionName: String
-
+    public let bindingID: UUID, baseRevision: IOSDocumentRevision
+    public let selectionGeneration, accessGeneration: UInt64
+    public let result: MarkdownEditResult, undoActionName: String
     public init(
         bindingID: UUID, baseRevision: IOSDocumentRevision, selectionGeneration: UInt64,
         accessGeneration: UInt64, result: MarkdownEditResult, undoActionName: String
     ) {
-        self.bindingID = bindingID; self.baseRevision = baseRevision
-        self.selectionGeneration = selectionGeneration; self.accessGeneration = accessGeneration
-        self.result = result; self.undoActionName = undoActionName
+        self.bindingID = bindingID; self.baseRevision = baseRevision; self.selectionGeneration = selectionGeneration
+        self.accessGeneration = accessGeneration; self.result = result; self.undoActionName = undoActionName
     }
 }
 
 public enum IOSEditOutcome: Equatable, Sendable {
-    case applied(IOSDocumentRevision)
-    case refused(IOSEditRefusal)
+    case applied(IOSDocumentRevision), refused(IOSEditRefusal)
 }
 
 public enum IOSEditRefusal: Error, Equatable, Sendable {
@@ -64,12 +51,8 @@ public protocol IOSSourceEditorControlling: AnyObject {
 
 @MainActor
 public struct IOSSourceEditorDocumentBinding {
-    public let bindingID: UUID
-    public let identity: IOSDocumentIdentity
-    public let session: DocumentSession
-    public let accessGeneration: UInt64
-    public let canWrite: Bool
-
+    public let bindingID: UUID, identity: IOSDocumentIdentity, session: DocumentSession
+    public let accessGeneration: UInt64, canWrite: Bool
     public init(
         bindingID: UUID, identity: IOSDocumentIdentity, session: DocumentSession,
         accessGeneration: UInt64, canWrite: Bool
@@ -80,8 +63,7 @@ public struct IOSSourceEditorDocumentBinding {
 }
 
 public enum IOSSourceEditorEvent: Sendable {
-    case snapshotChanged(IOSSourceEditorSnapshot)
-    case detached(documentID: IOSDocumentIdentity, bindingID: UUID)
+    case snapshotChanged(IOSSourceEditorSnapshot), detached(documentID: IOSDocumentIdentity, bindingID: UUID)
 }
 
 @MainActor
@@ -96,25 +78,14 @@ public protocol IOSSourceEditorBinding: IOSSourceEditorControlling {
 
 @MainActor
 final class IOSSourceEditorObservation: IOSObservation {
-    private var handler: (@MainActor (IOSSourceEditorEvent) -> Void)?
+    typealias Handler = @MainActor (IOSSourceEditorEvent) -> Void
+    var handler: Handler?
     private var onCancel: (@MainActor (IOSSourceEditorObservation) -> Void)?
-
-    init(
-        handler: @escaping @MainActor (IOSSourceEditorEvent) -> Void,
-        onCancel: @escaping @MainActor (IOSSourceEditorObservation) -> Void
-    ) {
-        self.handler = handler
-        self.onCancel = onCancel
+    init(handler: @escaping Handler, onCancel: @escaping @MainActor (IOSSourceEditorObservation) -> Void) {
+        self.handler = handler; self.onCancel = onCancel
     }
 
     func cancel() {
-        handler = nil
-        let cleanup = onCancel
-        onCancel = nil
-        cleanup?(self)
-    }
-
-    func emit(_ event: IOSSourceEditorEvent) {
-        handler?(event)
+        handler = nil; let cleanup = onCancel; onCancel = nil; cleanup?(self)
     }
 }

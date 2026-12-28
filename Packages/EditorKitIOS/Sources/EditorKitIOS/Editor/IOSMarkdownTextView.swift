@@ -5,7 +5,6 @@ import UIKit
 /// Hosts the existing UITextView; parents hide it in place to keep undo, selection, and marked text.
 public struct IOSMarkdownEditorRepresentable: UIViewRepresentable {
     public let controller: IOSSourceEditorController
-
     public init(controller: IOSSourceEditorController) {
         self.controller = controller
     }
@@ -18,19 +17,17 @@ public struct IOSMarkdownEditorRepresentable: UIViewRepresentable {
         controller.acceptInterfaceUpdate()
     }
 
-    public static func dismantleUIView(_ textView: IOSMarkdownTextView, coordinator _: Coordinator) {
-        textView.editor?.invalidateHost()
+    public static func dismantleUIView(_ view: IOSMarkdownTextView, coordinator _: Coordinator) {
+        view.editor?.invalidateHost()
     }
 }
 
 /// Source-mode editor surface. TextKit 2 only (never touch `.layoutManager`).
 public final class IOSMarkdownTextView: UITextView {
     weak var editor: IOSSourceEditorController?
-    var viewportOverride: NSRange?
-    var suppressesUndoRegistration = false
+    var viewportOverride: NSRange?, suppressesUndoRegistration = false
     let lineNumberGutter = IOSLineNumberGutterView()
-    private(set) var baseTextContainerInset = UIEdgeInsets.zero
-    private(set) var lineNumberGutterWidth: CGFloat = 0
+    private(set) var baseTextContainerInset = UIEdgeInsets.zero, lineNumberGutterWidth: CGFloat = 0
 
     override public var undoManager: UndoManager? {
         suppressesUndoRegistration ? nil : super.undoManager
@@ -43,17 +40,13 @@ public final class IOSMarkdownTextView: UITextView {
     public init() {
         super.init(frame: .zero, textContainer: nil)
         font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        autocorrectionType = .no
-        spellCheckingType = .no
-        smartQuotesType = .no
-        smartDashesType = .no
-        smartInsertDeleteType = .no
-        backgroundColor = .systemBackground
-        textColor = .label
-        alwaysBounceVertical = true
+        autocorrectionType = .no; spellCheckingType = .no; smartQuotesType = .no
+        smartDashesType = .no; smartInsertDeleteType = .no
+        backgroundColor = .systemBackground; textColor = .label; alwaysBounceVertical = true
         baseTextContainerInset = textContainerInset
-        lineNumberGutter.isHidden = true
-        addSubview(lineNumberGutter)
+        lineNumberGutter.isUserInteractionEnabled = false; lineNumberGutter.isAccessibilityElement = false
+        lineNumberGutter.accessibilityElementsHidden = true; lineNumberGutter.contentMode = .redraw
+        lineNumberGutter.isHidden = true; addSubview(lineNumberGutter)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: IOSMarkdownTextView, _: UITraitCollection) in
             view.lineNumberGutter.setNeedsDisplay()
         }
@@ -65,35 +58,24 @@ public final class IOSMarkdownTextView: UITextView {
     }
 
     override public var keyCommands: [UIKeyCommand]? {
-        let outdent = UIKeyCommand(
-            input: "\t", modifierFlags: .shift, action: #selector(performOutdentFromKeyCommand)
-        )
-        outdent.wantsPriorityOverSystemBehavior = true
-        return (super.keyCommands ?? []) + [outdent]
+        let cmd = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(performOutdentFromKeyCommand))
+        cmd.wantsPriorityOverSystemBehavior = true
+        return (super.keyCommands ?? []) + [cmd]
     }
 
     override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-        if editor?.refusesNativeInput == true {
-            editor?.endCompositionAfterRefusedInput()
-            return
-        }
+        if editor?.refusesNativeInput == true { editor?.endCompositionAfterRefusedInput(); return }
         super.setMarkedText(markedText, selectedRange: selectedRange)
         editor?.noteMarkedText(markedTextRange != nil || markedText?.isEmpty == false)
     }
 
     override public func unmarkText() {
-        super.unmarkText()
-        editor?.noteMarkedText(markedTextRange != nil)
+        super.unmarkText(); editor?.noteMarkedText(markedTextRange != nil)
     }
 
     override public func insertText(_ text: String) {
-        if editor?.refusesNativeInput == true {
-            editor?.endCompositionAfterRefusedInput()
-            return
-        }
-        if markedTextRange == nil, editor?.consumeReplacement(text, range: selectedRange) == true {
-            return
-        }
+        if editor?.refusesNativeInput == true { editor?.endCompositionAfterRefusedInput(); return }
+        if markedTextRange == nil, editor?.consumeReplacement(text, range: selectedRange) == true { return }
         super.insertText(text)
     }
 
@@ -101,46 +83,30 @@ public final class IOSMarkdownTextView: UITextView {
         editor?.performOutdent()
     }
 
-    func installInterfaceStyle(_ style: UIUserInterfaceStyle) {
-        for view in [self as UIView, lineNumberGutter] {
-            view.overrideUserInterfaceStyle = style
-            if style == .unspecified {
-                view.traitOverrides.remove(UITraitUserInterfaceStyle.self)
-            } else {
-                view.traitOverrides.userInterfaceStyle = style
-            }
-        }
+    func preservingViewport(suppressUndo: Bool = false, _ body: () -> Void) {
+        let sel = selectedRange, off = contentOffset
+        if suppressUndo { suppressesUndoRegistration = true }; body()
+        if suppressUndo { suppressesUndoRegistration = false }
+        if selectedRange != sel { selectedRange = sel }; if contentOffset != off { contentOffset = off }
     }
 
     func applyLineNumberGutter(width: CGFloat, background: UIColor) {
-        let nextWidth = max(0, width)
-        let hidden = nextWidth <= 0
-        let changed = abs(lineNumberGutterWidth - nextWidth) > 0.5 || lineNumberGutter.isHidden != hidden
-        lineNumberGutterWidth = nextWidth
-        lineNumberGutter.backgroundColor = background
-        lineNumberGutter.isHidden = hidden
+        let next = max(0, width), hidden = next <= 0
+        let changed = abs(lineNumberGutterWidth - next) > 0.5 || lineNumberGutter.isHidden != hidden
+        lineNumberGutterWidth = next; lineNumberGutter.backgroundColor = background; lineNumberGutter.isHidden = hidden
         if changed {
-            let selected = selectedRange
-            let offset = contentOffset
-            textContainerInset.left = baseTextContainerInset.left + nextWidth
-            if selectedRange != selected { selectedRange = selected }
-            if contentOffset != offset { contentOffset = offset }
-            setNeedsLayout()
+            preservingViewport { textContainerInset.left = baseTextContainerInset.left + next }; setNeedsLayout()
         }
         lineNumberGutter.setNeedsDisplay()
     }
 
     func contentY(forUTF16Offset offset: Int) -> CGFloat? {
-        guard let manager = textLayoutManager, let content = manager.textContentManager else { return nil }
-        let doc = content.documentRange
-        let length = content.offset(from: doc.location, to: doc.endLocation)
-        guard length >= 0,
-              let location = content.location(doc.location, offsetBy: min(max(offset, 0), length))
-        else { return nil }
+        guard let mgr = textLayoutManager, let content = mgr.textContentManager else { return nil }
+        let doc = content.documentRange, len = content.offset(from: doc.location, to: doc.endLocation)
+        guard len >= 0, let loc = content.location(doc.location, offsetBy: min(max(offset, 0), len)) else { return nil }
         var minY: CGFloat?
-        manager.enumerateTextLayoutFragments(from: location, options: [.ensuresLayout]) { fragment in
-            minY = fragment.layoutFragmentFrame.minY
-            return false
+        mgr.enumerateTextLayoutFragments(from: loc, options: [.ensuresLayout]) {
+            minY = $0.layoutFragmentFrame.minY; return false
         }
         return minY
     }
@@ -154,57 +120,26 @@ public final class IOSMarkdownTextView: UITextView {
     }
 
     func discardHistoryAfterReplay() {
-        guard let manager = undoManager else { return }
-        let name: Notification.Name = manager.isUndoing ? .NSUndoManagerDidUndoChange : .NSUndoManagerDidRedoChange
-        let center = NotificationCenter.default
-        center.removeObserver(self, name: name, object: manager)
-        center.addObserver(self, selector: #selector(discardStaleHistory), name: name, object: manager)
+        guard let mgr = undoManager else { return }
+        let name: Notification.Name = mgr.isUndoing ? .NSUndoManagerDidUndoChange : .NSUndoManagerDidRedoChange
+        let center = NotificationCenter.default; center.removeObserver(self, name: name, object: mgr)
+        center.addObserver(self, selector: #selector(discardStaleHistory), name: name, object: mgr)
     }
 
     @objc private func discardStaleHistory(_ notification: Notification) {
-        guard let manager = notification.object as? UndoManager else { return }
-        NotificationCenter.default.removeObserver(self, name: notification.name, object: manager)
-        manager.removeAllActions()
+        guard let mgr = notification.object as? UndoManager else { return }
+        NotificationCenter.default.removeObserver(self, name: notification.name, object: mgr); mgr.removeAllActions()
     }
 }
 
-enum IOSTextRanges {
-    static func substring(_ text: NSString, range: NSRange) -> String? {
-        range.fits(inUTF16Length: text.length) ? text.substring(with: range) : nil
-    }
-
-    static func clamped(_ range: NSRange, length: Int) -> NSRange {
-        guard length > 0 else { return NSRange(location: 0, length: 0) }
-        let location = min(max(range.location, 0), length)
-        return NSRange(location: location, length: min(max(range.length, 0), length - location))
-    }
-
-    @MainActor
-    static func textRange(for range: NSRange, in textView: UITextView) -> UITextRange? {
-        guard let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
-              let end = textView.position(from: start, offset: range.length)
-        else { return nil }
-        return textView.textRange(from: start, to: end)
-    }
-
-    static func nsRange(for textRange: NSTextRange, content: NSTextContentManager?) -> NSRange? {
-        guard let content else { return nil }
-        let origin = content.documentRange.location
-        let start = content.offset(from: origin, to: textRange.location)
-        let end = content.offset(from: origin, to: textRange.endLocation)
-        return start >= 0 && end >= start ? NSRange(location: start, length: end - start) : nil
+extension NSRange {
+    init(_ loc: Int, _ len: Int) {
+        self.init(location: loc, length: len)
     }
 }
 
-extension MarkdownEditCommand {
-    var undoActionName: String {
-        switch self {
-        case .insertNewline: "New Line"
-        case let .insertTab(backwards): backwards ? "Outdent" : "Indent"
-        case .type: "Typing"
-        case .toggleCheckbox: "Checkbox"
-        case .formatTable: "Format Table"
-        case .format: "Format"
-        }
+extension NSString {
+    func utf16Substring(_ range: NSRange) -> String? {
+        range.fits(inUTF16Length: length) ? substring(with: range) : nil
     }
 }
