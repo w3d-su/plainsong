@@ -60,7 +60,7 @@ else
 SWIFTFORMAT := .tools/swiftformat-$(SWIFTFORMAT_VERSION)
 endif
 
-.PHONY: bootstrap generate build test test-packages test-packages-tooling test-packages-sandbox test-hosted test-hosted-build test-hosted-shard test-preview test-f2-tooling format lint lint-style check-preview-layering preview-bundle release clean swiftformat-pin swiftlint-version-check
+.PHONY: bootstrap generate build test verify test-packages test-packages-tooling test-packages-sandbox test-hosted test-hosted-build test-hosted-shard test-preview test-preview-typecheck test-f2-tooling test-plan test-changed test-watch diff-check format lint lint-style check-preview-layering preview-bundle release clean swiftformat-pin swiftlint-version-check
 
 # Downloads the pinned release binary unless PATH already has an exact match.
 # Verifies the zip against the pinned SHA-256 and the extracted binary's
@@ -117,8 +117,39 @@ build: generate
 	xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug -onlyUsePackageVersionsFromResolvedFile $(if $(XCODE_DERIVED_DATA),-derivedDataPath "$(XCODE_DERIVED_DATA)") build
 
 # CI runs these groups as parallel jobs (.github/workflows/ci.yml); locally
-# `make test` still runs all of them in sequence.
+# `make test` keeps the same three stages in one serialized entry point.
 test: test-packages test-hosted test-preview
+
+# Review gate for local Mac changes. This is the one command to run before handing
+# work to Claude or opening a PR. It keeps formatting non-mutating by using lint,
+# checks the preview TypeScript and committed bundle, then verifies whitespace.
+verify:
+	+$(MAKE) lint
+	+$(MAKE) test-ios-tooling
+	+$(MAKE) test
+	+$(MAKE) test-preview-typecheck
+	+$(MAKE) check-preview-bundle
+	+$(MAKE) diff-check
+
+# TypeScript is intentionally separate from Vitest because a type error can leave
+# runtime tests green while the shipped preview still fails to compile.
+test-preview-typecheck:
+	cd preview-src && npm run typecheck
+
+diff-check:
+	git diff --check
+
+# Local edit loop. The selector maps changed files to their owning package,
+# hosted bundle or preview tests. Use TEST_FILE for one area and TEST_BASE to
+# include committed changes since a local ref.
+test-plan:
+	@python3 -B Scripts/local_tests.py --plan
+
+test-changed:
+	@python3 -B Scripts/local_tests.py
+
+test-watch:
+	@python3 -B Scripts/local_tests.py --watch
 
 # CI builds the six packages' tests in one workspace. Local SwiftPM builds run
 # one package at a time before any test runs (each

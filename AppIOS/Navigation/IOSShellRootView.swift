@@ -30,7 +30,6 @@ extension IOSFileLocation {
 
 struct IOSShellRootView: View {
     @ObservedObject var scene: IOSShellSceneState
-    @ObservedObject var router: IOSShellActionRouter
     let recovery: IOSRecoveryController?
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -39,13 +38,6 @@ struct IOSShellRootView: View {
     init(scene: IOSShellSceneState, recovery: IOSRecoveryController? = nil) {
         self.recovery = recovery
         _scene = ObservedObject(wrappedValue: scene)
-        _router = ObservedObject(wrappedValue: scene.actionRouter)
-    }
-
-    init(scene: IOSShellSceneState, router: IOSShellActionRouter, recovery: IOSRecoveryController? = nil) {
-        self.recovery = recovery
-        _scene = ObservedObject(wrappedValue: scene)
-        _router = ObservedObject(wrappedValue: router)
     }
 
     var body: some View {
@@ -54,14 +46,14 @@ struct IOSShellRootView: View {
                 NavigationSplitView {
                     IOSWorkspaceBrowserView(scene: scene, recovery: recovery)
                 } detail: {
-                    IOSDocumentScreen(scene: scene, router: router)
+                    IOSDocumentScreen(scene: scene, router: scene.actionRouter)
                 }
             } else {
                 NavigationStack(path: $scene.navigationPath) {
                     IOSWorkspaceBrowserView(scene: scene, recovery: recovery)
                         .navigationDestination(for: IOSShellRoute.self) { route in
                             switch route {
-                            case .document: IOSDocumentScreen(scene: scene, router: router)
+                            case .document: IOSDocumentScreen(scene: scene, router: scene.actionRouter)
                             }
                         }
                 }

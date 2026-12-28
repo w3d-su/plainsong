@@ -179,12 +179,8 @@ enum IOSShellWorkspaceProjection {
                 left.location.accessGeneration == right.location.accessGeneration &&
                 left.location.relativePath.utf8.elementsEqual(right.location.relativePath.utf8) &&
                 left.location.fileURL.absoluteString.utf8.elementsEqual(right.location.fileURL.absoluteString.utf8) &&
-                left.location.resourceID == right.location.resourceID && matches(left.children, rhs: right.children)
+                left.location.resourceID == right.location.resourceID && matches(left.children, right.children)
         }
-    }
-
-    private static func matches(_ lhs: [IOSWorkspaceEntry], rhs: [IOSWorkspaceEntry]) -> Bool {
-        matches(lhs, rhs)
     }
 }
 

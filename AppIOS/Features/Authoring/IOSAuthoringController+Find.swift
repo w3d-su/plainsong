@@ -31,8 +31,7 @@ extension IOSAuthoringController {
     }
 
     func beginFindQuery(using editor: any IOSSourceEditorControlling) {
-        replaceAllTask?.cancel()
-        replaceAllTask = nil
+        cancelReplaceAllTask()
         find.queryGeneration &+= 1
         find.pendingSteps = 0
         find.hasRevealedCurrentMatch = false
@@ -156,8 +155,7 @@ extension IOSAuthoringController {
         guard let snapshot = verifiedReplaceSnapshot(using: editor),
               let session = find.session, session.query == makeQuery()
         else { return }
-        replaceAllTask?.cancel()
-        replaceAllTask = nil
+        cancelReplaceAllTask()
         let source = snapshot.document.text
         let replacement = find.replacement
         let selection = snapshot.selection
@@ -212,6 +210,11 @@ extension IOSAuthoringController {
             return nil
         }
         return find.status == .searching ? nil : snapshot
+    }
+
+    private func cancelReplaceAllTask() {
+        replaceAllTask?.cancel()
+        replaceAllTask = nil
     }
 
     private struct PreparedReplaceAll: Sendable {

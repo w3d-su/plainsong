@@ -95,9 +95,14 @@ make bootstrap && make build
 ```sh
 make bootstrap   # xcodegen、swiftformat、swiftlint、node + npm ci
 make build       # 產生 Plainsong.xcodeproj 並建置
-make test        # Swift 套件測試 + App 測試 + 預覽 vitest 測試
-cd preview-src && npm run typecheck
+make test-changed # 依目前改動執行最小必要測試
+make verify      # lint + iOS tooling + 完整 Mac 測試 + 預覽檢查
 ```
+
+只需要完整 Mac 測試時使用 `make test`。可以用
+`TEST_FILE=path/to/file` 聚焦單一改動，或用 `TEST_BASE=origin/main` 把本地 ref
+之後已提交的改動一起納入。完整的本機測試說明在
+[`docs/local-testing.md`](docs/local-testing.md)。
 
 需要 Xcode 16+ 與 macOS 14+。
 

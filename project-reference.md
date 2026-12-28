@@ -588,6 +588,11 @@ names, and `completionWorkspace` republishes only when its value changes literal
   Only iOS arms the one-shot 2.5 s silent-initial-page retry; macOS retains its normal
   initial load. A retry with no navigation token probes the current page when ready
   arrives, and accepts only a protocol match from the current page generation.
+- iOS production keeps the preview provider available to the frozen scene contract,
+  while its first navigation is deferred until the preview pane is requested. The
+  source-only layout therefore avoids the bundled page startup path. iOS uses
+  `WKWebsiteDataStore.nonPersistent()` for this bundled, offline preview so its
+  website data stays in memory instead of accumulating a persistent WebKit cache.
 - **Security:** strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'
   'unsafe-inline'; img-src asset: data: https:`), `isElementFullscreenEnabled` off, and
   no remote loads by default. Two layers enforce Allow Remote Images. The JS layer still
@@ -1177,10 +1182,13 @@ make generate         # Scripts/generate-project.sh: xcodegen generate, then ins
 make preview-bundle   # build preview-src → App/Resources/preview/ (commit the output)
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
+make test-changed     # select the smallest checks for staged, unstaged and untracked edits
+make test-watch       # rerun selected checks after saves until Ctrl-C
+make verify           # lint + iOS tooling + full Mac tests + preview checks + diff check
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
 make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
-cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this separately
+make test-preview-typecheck  # preview TypeScript check
 make format           # swiftformat . && swiftlint --fix
 ```
 
@@ -1250,6 +1258,15 @@ make format           # swiftformat . && swiftlint --fix
   is why 1 is the default. A new package needs a `package-test-<name>` step in one lane
   (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
   requirements before building the packages.
+- The local edit loop is `make test-changed`. It selects the owning package, hosted
+  test bundle, preview tests, tooling entry point or iOS entry point from the Git
+  changes, and accepts `TEST_FILE` or `TEST_BASE` for a narrower or branch-wide
+  selection. `make test-plan` prints the selection without running it, while
+  `make test-watch` repeats automatic checks after saves. The review command is
+  `make verify`, which runs lint, iOS tooling tests, the full Mac `make test`, preview
+  TypeScript typechecking, the committed preview bundle check and `git diff --check`.
+  iOS simulator and device gates remain explicit `ios-*` commands because they
+  require an installed destination or owner-operated hardware.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
   On a clean `make build`, the generator creates the app plists and entitlements

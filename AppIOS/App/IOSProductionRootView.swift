@@ -186,9 +186,7 @@ struct IOSProductionDocumentPicker: UIViewControllerRepresentable {
     let onURLs: ([URL]) -> Void
 
     init(request: IOSProductionPickerRequest, onURLs: @escaping ([URL]) -> Void) {
-        contentTypes = request.contentTypes
-        asCopy = false
-        self.onURLs = onURLs
+        self.init(contentTypes: request.contentTypes, onURLs: onURLs)
     }
 
     init(contentTypes: [UTType], asCopy: Bool = false, onURLs: @escaping ([URL]) -> Void) {

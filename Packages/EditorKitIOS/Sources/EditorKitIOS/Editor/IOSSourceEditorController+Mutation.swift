@@ -38,11 +38,16 @@ extension IOSSourceEditorController {
     }
 
     public func undo() {
-        if canUseHistory() { textView.undoManager?.undo() }
+        performHistoryAction { $0.undo() }
     }
 
     public func redo() {
-        if canUseHistory() { textView.undoManager?.redo() }
+        performHistoryAction { $0.redo() }
+    }
+
+    private func performHistoryAction(_ action: (UndoManager) -> Void) {
+        guard canUseHistory(), let undoManager = textView.undoManager else { return }
+        action(undoManager)
     }
 
     func performOutdent() {

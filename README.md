@@ -101,9 +101,14 @@ The [project reference](project-reference.md) preserves the architecture, cross-
 ```sh
 make bootstrap   # xcodegen, swiftformat, swiftlint, node + npm ci
 make build       # generates Plainsong.xcodeproj and builds
-make test        # Swift package tests + app tests + preview vitest suite
-cd preview-src && npm run typecheck
+make test-changed # runs the smallest checks for the current edits
+make verify      # lint + iOS tooling + full Mac tests + preview checks
 ```
+
+Use `make test` when you need the full Mac test suite by itself. Set
+`TEST_FILE=path/to/file` to focus the changed-test loop, or use
+`TEST_BASE=origin/main` to include committed changes since a local ref.
+The complete local testing guide is in [`docs/local-testing.md`](docs/local-testing.md).
 
 Requires Xcode 16+ and macOS 14+.
 

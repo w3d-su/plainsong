@@ -70,60 +70,6 @@ extension EditorFindHostedGateTests {
         try await assertHostedLargeFixtureTyping(layoutMode: .sourceOnly)
     }
 
-    func makeHostedEditorWorkspace(source: String,
-                                   query: String? = nil,
-                                   localEdit: String? = nil,
-                                   assets: [String: Data] = [:],
-                                   layoutMode: EditorLayoutMode = .sourceOnly,
-                                   showsLineNumbers: Bool = true,
-                                   windowWidth: CGFloat = 1000) async throws -> HostedReplaceWorkspace
-    {
-        let fixture = try makeWorkspaceFixture(files: ["post.md": source])
-        for (name, data) in assets {
-            try data.write(to: fixture.root.appendingPathComponent(name))
-        }
-        if !assets.isEmpty {
-            settleFixtureFileSystemEvents(at: fixture.root)
-        }
-        let appState = fixture.appState
-        if layoutMode == .wysiwyg {
-            appState.preferences.setExperimentalWYSIWYGEnabled(true)
-        }
-        appState.setLayoutMode(layoutMode)
-        appState.preferences.setAutosaveIntervalSeconds(30)
-        appState.preferences.setShowsLineNumbers(showsLineNumbers)
-        appState.openExternalFile(fixture.root)
-        try await waitUntil("workspace document opens") {
-            appState.shownSession.fileURL?.lastPathComponent == "post.md"
-        }
-        let group = makeHostedWorkspaceGroup(fixture: fixture)
-        let window = mountDesignatedKeyWorkspace(in: group, appState: appState, width: windowWidth)
-        designateKeyWindow(window, in: group)
-        let hosted = HostedReplaceWorkspace(fixture: fixture, group: group, window: window)
-        try await waitUntil("editor installs and applies its initial styling", timeout: 20) {
-            guard let editor = self.editorTextView(in: window),
-                  let coordinator = editor.textDelegate as? MarkdownTextViewCoordinator
-            else { return false }
-            return coordinator.lastAppliedHighlightRevision != nil
-                && (layoutMode != .wysiwyg || editor.wysiwygZeroWidthContentStorageDelegate != nil)
-        }
-        let editor = try hostedEditor(hosted)
-        XCTAssertTrue(window.makeFirstResponder(editor))
-        editor.undoManager?.removeAllActions()
-        if let query {
-            designateReplaceKeyWindow(in: group)
-            if let localEdit {
-                appState.replaceDocumentText(localEdit)
-            }
-            openFindBar(appState, query: query)
-            // Replace PR H: Replace executes only from a visible bar with an expanded row.
-            appState.setEditorReplaceExpanded(true)
-            try await focusEditorOnCurrentMatch(hosted, window: window)
-            try await waitForHostedReplaceObservationQuiescence(hosted)
-        }
-        return hosted
-    }
-
     private func assertHostedLargeFixtureTyping(layoutMode: EditorLayoutMode) async throws {
         try Self.requireHostedOptIn("PLAINSONG_RUN_HOSTED_TYPING_GATE", purpose: "hosted large-1mb.md typing gate")
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "large-1mb", withExtension: "md"))

@@ -174,7 +174,8 @@ final class IOSShellSceneState: ObservableObject {
     }
 
     var previewHostView: UIView? {
-        hostedViews.previewView(for: facade.capabilities.preview, make: surfaces.makePreviewView)
+        guard layout.showsPreview else { return nil }
+        return hostedViews.previewView(for: facade.capabilities.preview, make: surfaces.makePreviewView)
     }
 
     @discardableResult

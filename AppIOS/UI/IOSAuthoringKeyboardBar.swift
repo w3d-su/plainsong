@@ -50,11 +50,15 @@ final class IOSShellActionRouter: ObservableObject {
     }
 
     func presentFrontmatter() {
-        if scene.chrome.hasDocument { scene.present(.frontmatter) }
+        presentDocumentSheet(.frontmatter)
     }
 
     func presentImagePicker() {
-        if scene.chrome.hasDocument { scene.present(.imagePicker) }
+        presentDocumentSheet(.imagePicker)
+    }
+
+    private func presentDocumentSheet(_ presentation: IOSShellPresentation) {
+        if scene.chrome.hasDocument { scene.present(presentation) }
     }
 
     private func performEditorMutation(_ mutation: (any IOSSourceEditorControlling) -> Void) -> IOSShellActionOutcome {

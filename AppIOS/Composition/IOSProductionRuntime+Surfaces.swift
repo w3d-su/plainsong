@@ -67,7 +67,11 @@ extension IOSProductionRuntime {
         scene.surfaces = IOSShellFeatureSurfaces(
             authoring: authoring, imageInsertion: images,
             makeEditorView: { [editor] in $0 === editor ? editor.textView : nil },
-            makePreviewView: { [preview] in $0 === preview ? preview.webView : nil },
+            makePreviewView: { [preview] in
+                guard $0 === preview else { return nil }
+                preview.activate()
+                return preview.webView
+            },
             makeAuthoringPanel: { [weak self] in self?.authoringPanel($0, context: $1) },
             makeImagePicker: { [weak self] in self?.imagePanel($0) },
             currentGrant: currentGrant, readWorkspaceDocument: readWorkspaceDocument,

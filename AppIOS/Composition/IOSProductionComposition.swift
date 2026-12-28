@@ -72,7 +72,9 @@ struct IOSProductionComposition {
         ).appendingPathComponent("Plainsong/Recovery", isDirectory: true)
         let documents = IOSUIDocumentStore(coordinatedAccess: access, recoveryDirectory: recovery)
         let editor = try IOSSourceEditorController(syntaxTokenizer: MarkdownSyntaxTokenizer())
-        let preview = PreviewController()
+        let preview = PreviewController(
+            loadImmediately: false, persistentWebsiteData: false
+        )
         preview.installAssetReader(access)
         let controller = IOSDocumentSceneController(
             documents: documents, workspace: access, editor: editor, preview: preview, assets: access,

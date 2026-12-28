@@ -59,11 +59,15 @@ extension EditorFindHostedGateTests {
 
     /// Menu and Find fallbacks read the router pin; point it at the fixture.
     func routeMenuCommands(to appState: AppState) {
+        #if DEBUG
         let previous = KeyWindowRouter.shared.testingPin
         KeyWindowRouter.shared.testingPin = appState
         addTeardownBlock { @MainActor in
             KeyWindowRouter.shared.testingPin = previous
         }
+        #else
+            XCTFail("Menu routing requires a Debug test host")
+        #endif
     }
 
     func replacementField(in window: NSWindow) -> NSTextField? {
@@ -77,6 +81,13 @@ extension EditorFindHostedGateTests {
             self.replacementField(in: window) != nil
         }
         return try XCTUnwrap(replacementField(in: window))
+    }
+
+    /// An owned AppKit status label in `window`.
+    func label(_ identifier: String, in window: NSWindow) -> NSTextField? {
+        firstDescendant(of: NSTextField.self, in: window.contentView) {
+            $0.accessibilityIdentifier() == identifier && !$0.isEditable
+        }
     }
 
     /// An owned AppKit bar control (`EditorFindBarButton`) in `window`.
@@ -108,11 +119,12 @@ extension EditorFindHostedGateTests {
         source: String = "hit one hit two",
         query: String = "hit",
         replacement: String? = "NEW",
-        layoutMode: EditorLayoutMode = .sourceOnly
+        layoutMode: EditorLayoutMode = .sourceOnly,
+        routeMenus: Bool = true
     ) async throws -> HostedReplaceWorkspace {
         let hosted = try await makeHostedBatchWorkspace(source: source, query: query, layoutMode: layoutMode)
         installProductionKeyWindowSeams(hosted.appState, group: hosted.group)
-        routeMenuCommands(to: hosted.appState)
+        if routeMenus { routeMenuCommands(to: hosted.appState) }
         let disclosure = try await waitForBarButton(EditorFindAccessibility.replaceDisclosure, in: hosted.window)
         if !hosted.appState.editorFindHost.ui.isReplaceExpanded {
             disclosure.performClick(nil)

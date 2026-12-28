@@ -46,6 +46,7 @@ public final class PreviewController: NSObject, ObservableObject {
     let recoversFromWebContentTermination: Bool
     let locksRemoteImagesOff: Bool
     let awaitsRemoteImageRules: Bool
+    var isPageLoadActivated = false
     let remoteImageRulesLoader: (@MainActor (@escaping (PreviewRemoteImageRules) -> Void) -> Void)?
 
     var initialReadiness = PreviewInitialReadiness()
@@ -86,7 +87,10 @@ public final class PreviewController: NSObject, ObservableObject {
     private(set) var workspaceAssetRootURL: URL?
 
     override public convenience init() {
-        self.init(previewIndexURL: Self.defaultPreviewIndexURL(), recoversFromWebContentTermination: true)
+        self.init(
+            previewIndexURL: Self.defaultPreviewIndexURL(), recoversFromWebContentTermination: true,
+            loadImmediately: true
+        )
     }
 
     init(
@@ -100,7 +104,8 @@ public final class PreviewController: NSObject, ObservableObject {
         pageLoadOverrideForTesting: (@MainActor (WKWebView, URL?) -> WKNavigation?)? = nil,
         remoteImageRules: PreviewRemoteImageRules? = nil,
         locksRemoteImagesOff: Bool = false,
-        remoteImageRulesLoader: (@MainActor (@escaping (PreviewRemoteImageRules) -> Void) -> Void)? = nil
+        remoteImageRulesLoader: (@MainActor (@escaping (PreviewRemoteImageRules) -> Void) -> Void)? = nil,
+        loadImmediately: Bool = true
     ) {
         let resolved = Self.resolveInitialRules(
             contentRuleList: contentRuleList, remoteImageRules: remoteImageRules,
@@ -140,10 +145,9 @@ public final class PreviewController: NSObject, ObservableObject {
         if blockListMissing {
             reportRemoteImageNetworkUnavailable()
         } else if resolved.awaits {
-            loadRemoteImageRules { [weak self] rules in self?.applyCompiledRemoteImageRules(rules) }
-        } else {
-            loadPreviewPage()
-            startInitialReadinessWatchdog()
+            if loadImmediately { beginInitialPageLoad() }
+        } else if loadImmediately {
+            beginInitialPageLoad()
         }
     }
 
@@ -206,89 +210,6 @@ public final class PreviewController: NSObject, ObservableObject {
 }
 
 extension PreviewController {
-    public func installAssetReader(_ reader: any PreviewAssetReading) {
-        assetSchemeHandler.installReader(reader)
-    }
-
-    public func observe(_ session: DocumentSession, debounceNanoseconds: UInt64 = 150_000_000) async {
-        var pendingTask: Task<Void, Never>?
-        defer { pendingTask?.cancel() }
-        for await change in session.textChanges() {
-            pendingTask?.cancel()
-            pendingTask = Task { [weak self] in
-                do { try await Task.sleep(nanoseconds: debounceNanoseconds) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.render(change, for: session)
-            }
-        }
-    }
-
-    public func render(_ change: DocumentTextChange, for session: DocumentSession? = nil) {
-        if let session, isAlreadySubmitted(change, session: session) { return }
-        _ = submitRender(change, session: session)
-    }
-
-    @discardableResult
-    func renderForTesting(_ change: DocumentTextChange) -> Int {
-        submitRender(change)
-    }
-
-    func submitRender(_ change: DocumentTextChange, session: DocumentSession? = nil) -> Int {
-        guard !isInvalidated else { return -1 }
-        let context = cachedAssetContext(fileURL: change.fileURL)
-        let rootID = assetSchemeHandler.updateAllowedRoot(context.allowedRoot)
-        exportAssetAccess = nil
-        return prepareRender(change, session: session, identity: nil, assetContext: context, assetRootID: rootID)
-    }
-
-    func prepareIOSRender(
-        _ snapshot: DocumentSnapshot,
-        identity: IOSDocumentIdentity,
-        assetAccess: PreviewAssetAccessContext?
-    ) {
-        guard !isInvalidated else { return }
-        setPresentedDocumentIdentifier(identity.rawValue.uuidString)
-        let install = assetSchemeHandler.updateAuthority(assetAccess)
-        if install.reportsMissingDirectoryGrant { emitPreviewEvent(.failed(.unavailable)) }
-        let change = DocumentTextChange(
-            text: snapshot.text, version: snapshot.version, fileKind: snapshot.fileKind, fileURL: snapshot.fileURL
-        )
-        exportAssetAccess = assetAccess
-        _ = prepareRender(
-            change, session: nil, identity: identity,
-            assetContext: Self.grantedAssetContext(fileURL: snapshot.fileURL, access: assetAccess),
-            assetRootID: install.token
-        )
-    }
-
-    func prepareRender(
-        _ change: DocumentTextChange,
-        session: DocumentSession?,
-        identity: IOSDocumentIdentity?,
-        assetContext: PreviewAssetContext,
-        assetRootID: String
-    ) -> Int {
-        guard !isInvalidated else { return -1 }
-        recoverRemoteImageNetworkPolicyIfNeeded()
-        exportSourceText = change.text
-        exportAssetRootURL = assetContext.allowedRoot
-        failPendingExportWork(reason: "render-superseded")
-        let renderID = nextAllocatedRenderID()
-        checkboxSession = session
-        checkboxRenderID = renderID
-        checkboxVersion = change.version
-        iosDocumentIdentity = identity
-        lastSubmittedRender = session.map { renderSubmission(change, session: $0, renderID: renderID) }
-        scrollDeliveryState.registerRender(
-            renderID,
-            documentIdentifier: presentedDocumentIdentifier ?? change.fileURL?.standardizedFileURL.absoluteString
-        )
-        enqueueRender(PreviewRenderRequest(
-            change: change, renderID: renderID, baseDir: assetContext.baseDir, assetRootID: assetRootID
-        ))
-        return renderID
-    }
-
     public func invalidate() {
         guard !isInvalidated else { return }
         markInvalidated()
@@ -352,8 +273,10 @@ extension PreviewController {
         webView.configuration.userContentController.add(rule)
         activeContentRuleList = rule
         setRemoteImageNetworkUnavailableFlag(false)
-        loadPreviewPage()
-        startInitialReadinessWatchdog()
+        if isPageLoadActivated {
+            loadPreviewPage()
+            startInitialReadinessWatchdog()
+        }
     }
 
     func reportRemoteImageNetworkUnavailable() {
@@ -364,6 +287,7 @@ extension PreviewController {
 
     func loadPreviewPage(stoppingCurrentLoad: Bool = false) {
         guard activeContentRuleList != nil, !remoteImageNetworkUnavailable else { return }
+        isPageLoadActivated = true
         pageLoadGeneration = UUID()
         currentPageNavigation = nil
         if stoppingCurrentLoad { webView.stopLoading() }

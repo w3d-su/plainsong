@@ -35,6 +35,45 @@ final class PreviewInitialReadinessTests: XCTestCase {
         }
     }
 
+    func testDeferredInitialLoadWaitsForActivationAndKeepsQueuedRender() {
+        let clock = InitialReadinessTestClock()
+        let page = InitialReadinessTestPage()
+        let controller = PreviewController(
+            previewIndexURL: nil,
+            retriesSilentInitialLoad: true,
+            initialReadinessScheduler: clock.scheduler,
+            pageLoadOverrideForTesting: page.load,
+            loadImmediately: false
+        )
+        page.installBridgeTransport(on: controller)
+        defer { controller.invalidate() }
+
+        let renderID = controller.renderForTesting(InitialReadinessTestFixture.change("deferred source"))
+        XCTAssertEqual(page.loads.count, 0)
+        XCTAssertTrue(page.renderedPayloads.isEmpty)
+        XCTAssertEqual(clock.deadlines.count, 0)
+
+        controller.activate()
+        XCTAssertEqual(page.loads.count, 1)
+        XCTAssertEqual(clock.deadlines.map(\.delay), [2_500_000_000])
+
+        controller.receive(InitialReadinessTestFixture.ready)
+        XCTAssertTrue(controller.isReady)
+        XCTAssertEqual(page.renderedPayloads.map(\.renderID), [renderID])
+
+        controller.activate()
+        XCTAssertEqual(page.loads.count, 1)
+        XCTAssertEqual(clock.deadlines.count, 1)
+    }
+
+    func testNonPersistentWebsiteDataStoreDoesNotPersistPreviewWebsiteData() {
+        let controller = PreviewController(loadImmediately: false, persistentWebsiteData: false)
+        defer { controller.invalidate() }
+
+        XCTAssertFalse(controller.webView.configuration.websiteDataStore.isPersistent)
+        XCTAssertFalse(controller.isPageLoadActivated)
+    }
+
     func testLegalReadyBeforeTheDeadlineCancelsItPermanently() {
         let fixture = InitialReadinessTestFixture()
         defer { fixture.controller.invalidate() }

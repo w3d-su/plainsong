@@ -13,6 +13,18 @@ public struct SourceLineIndex: Equatable {
     private var blocks: [Block]
     public private(set) var lineCount: Int, textUTF16Count: Int
 
+    /// Incremental edits can split a block at a different position from a fresh scan.
+    /// The line mapping and document length define the index independently of those
+    /// internal block boundaries.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.textUTF16Count == rhs.textUTF16Count, lhs.lineCount == rhs.lineCount else { return false }
+        return lhs.blocks == rhs.blocks || lhs.absoluteStarts.elementsEqual(rhs.absoluteStarts)
+    }
+
+    private var absoluteStarts: some Sequence<Int> {
+        blocks.lazy.flatMap { block in block.relativeStarts.lazy.map { block.baseOffset + $0 } }
+    }
+
     public var lineStarts: [Int] {
         blocks.flatMap { block in block.relativeStarts.map { block.baseOffset + $0 } }
     }

@@ -138,9 +138,7 @@ final class IOSProductionRuntime: ObservableObject {
         editor.textView.isUserInteractionEnabled = true
         editorObservation?.cancel()
         editorObservation = nil
-        focusTask?.cancel()
-        focusTask = nil
-        pendingFocus = nil
+        cancelPendingFocus()
     }
 
     func observeSceneDisconnection(_ scene: UIWindowScene) {
@@ -206,9 +204,7 @@ final class IOSProductionRuntime: ObservableObject {
             if let current = editor.captureSnapshot(), current.isFocused {
                 inactiveFocus = IOSProductionFocus(identity: current.revision.documentID, bindingID: current.bindingID)
             }
-            pendingFocus = nil
-            focusTask?.cancel()
-            focusTask = nil
+            cancelPendingFocus()
             scene.releaseCommandFocus()
         }
     }
@@ -229,9 +225,7 @@ final class IOSProductionRuntime: ObservableObject {
                 identity: current.revision.documentID, bindingID: current.bindingID
             )
         }
-        pendingFocus = nil
-        focusTask?.cancel()
-        focusTask = nil
+        cancelPendingFocus()
         scene.releaseCommandFocus()
         retireAuthoringCapture()
         if editor.textView.markedTextRange == nil {
@@ -279,10 +273,15 @@ private extension IOSProductionRuntime {
             exporter.cancel()
             observedBindingID = nil
             isReviewingCloudVersions = false
-            pendingFocus = nil
-            focusTask?.cancel()
+            cancelPendingFocus()
             retireAuthoringCapture()
         }
+    }
+
+    func cancelPendingFocus() {
+        focusTask?.cancel()
+        focusTask = nil
+        pendingFocus = nil
     }
 
     func noteNewBinding(_ snapshot: IOSSourceEditorSnapshot) {
