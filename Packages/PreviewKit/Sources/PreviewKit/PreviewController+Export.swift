@@ -1,29 +1,25 @@
-import Darwin
 import Foundation
 import MarkdownCore
 @preconcurrency import WebKit
 
 public enum PreviewExportRenderResult: Equatable, Sendable {
-    case completed(renderID: Int)
-    case failed(reason: String, renderID: Int)
+    case completed(renderID: Int), failed(reason: String, renderID: Int)
 }
 
 extension PreviewController {
-    public static func makeHTMLExportController(
-        websiteDataStore: WKWebsiteDataStore? = nil
-    ) async throws -> PreviewController {
+    public static func makeHTMLExportController(websiteDataStore: WKWebsiteDataStore? = nil) async throws
+        -> PreviewController
+    {
         try await makeHTMLExportController(
             previewIndexURL: defaultPreviewIndexURL(), websiteDataStore: websiteDataStore ?? .nonPersistent()
         )
     }
 
     static func makeHTMLExportController(
-        previewIndexURL: URL?,
-        websiteDataStore: WKWebsiteDataStore? = nil
+        previewIndexURL: URL?, websiteDataStore: WKWebsiteDataStore? = nil
     ) async throws -> PreviewController {
-        guard let rule = await PreviewRemoteImageRuleStore.rules().blockAll else {
-            throw URLError(.resourceUnavailable)
-        }
+        guard let rule = await PreviewRemoteImageRuleStore.rules().blockAll
+        else { throw URLError(.resourceUnavailable) }
         try Task.checkCancellation()
         return PreviewController(
             previewIndexURL: previewIndexURL, contentRuleList: rule,
@@ -32,127 +28,66 @@ extension PreviewController {
     }
 
     public func renderForExport(_ change: DocumentTextChange) async -> PreviewExportRenderResult {
-        if let reason = exportRenderFailureReason() { return .failed(reason: reason, renderID: -1) }
-        return await awaitExportRender(submitRender(change))
+        await runExportRender { submitRender(change) }
     }
 
     public func renderForExport(
-        _ change: DocumentTextChange,
-        assetAccess: PreviewAssetAccessContext?
+        _ change: DocumentTextChange, assetAccess: PreviewAssetAccessContext?
     ) async -> PreviewExportRenderResult {
-        if let reason = exportRenderFailureReason() { return .failed(reason: reason, renderID: -1) }
-        let install = assetSchemeHandler.updateAuthority(assetAccess)
-        exportAssetAccess = assetAccess
-        let rid = prepareRender(
-            change, session: nil, identity: nil,
-            assetContext: Self.grantedAssetContext(fileURL: change.fileURL, access: assetAccess),
-            assetRootID: install.token
-        )
-        return await awaitExportRender(rid)
+        await runExportRender {
+            let install = assetSchemeHandler.updateAuthority(assetAccess); exportAssetAccess = assetAccess
+            let ctx = Self.grantedAssetContext(fileURL: change.fileURL, access: assetAccess)
+            return prepareRender(change, session: nil, identity: nil, assetContext: ctx, assetRootID: install.token)
+        }
     }
 
-    private func exportRenderFailureReason() -> String? {
-        if Task.isCancelled { return "cancelled" }
-        if isInvalidated { return "invalidated" }
+    private func runExportRender(_ start: () -> Int) async -> PreviewExportRenderResult {
+        if Task.isCancelled { return .failed(reason: "cancelled", renderID: -1) }
+        if isInvalidated { return .failed(reason: "invalidated", renderID: -1) }
         if webContentProcessTerminated, !recoversFromWebContentTermination {
-            return "web-content-process-terminated"
+            return .failed(reason: "web-content-process-terminated", renderID: -1)
         }
-        return nil
-    }
-
-    private func awaitExportRender(_ renderID: Int) async -> PreviewExportRenderResult {
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { cont in
-                guard !Task.isCancelled else {
-                    cont.resume(returning: .failed(reason: "cancelled", renderID: renderID)); return
-                }
-                let waiter = CancellableTimeoutWaiter<PreviewExportRenderResult>(
-                    continuation: cont, timeoutNanoseconds: exportTimeoutNanoseconds
-                ) { [weak self] in
-                    if self?.pendingExportRender?.renderID == renderID { self?.pendingExportRender = nil }
-                    return .failed(reason: "timeout", renderID: renderID)
-                }
-                pendingExportRender = PendingExportRender(renderID: renderID, waiter: waiter)
-            }
-        } onCancel: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.failPendingExportRender(reason: "cancelled", matchingRenderID: renderID)
-            }
-        }
-    }
-
-    func completePendingExportRender(_ renderID: Int) {
-        guard pendingExportRender?.renderID == renderID else { return }
-        finishPendingExportRender(.completed(renderID: renderID))
-    }
-
-    func failPendingExportRender(reason: String, matchingRenderID: Int? = nil) {
-        guard let pending = pendingExportRender,
-              matchingRenderID == nil || matchingRenderID == pending.renderID else { return }
-        finishPendingExportRender(.failed(reason: reason, renderID: pending.renderID))
+        let rid = start()
+        return await CancellableTimeoutWaiter.run(timeout: exportTimeoutNanoseconds, abort: { [weak self] timedOut in
+            if self?.pendingExportRender?.renderID == rid { self?.pendingExportRender = nil }
+            return .failed(reason: timedOut ? "timeout" : "cancelled", renderID: rid)
+        }, start: { pendingExportRender = PendingExportRender(renderID: rid, waiter: $0) })
     }
 
     func failPendingExportWork(reason: String) {
-        failPendingExportRender(reason: reason)
+        if let pending = pendingExportRender {
+            pendingExportRender = nil; pending.waiter.resolve(.failed(reason: reason, renderID: pending.renderID))
+        }
         failPendingHTMLExport(reason: reason)
     }
 
-    private func finishPendingExportRender(_ result: PreviewExportRenderResult) {
-        guard let pending = pendingExportRender else { return }
-        pendingExportRender = nil
-        pending.waiter.resolve(result)
-    }
-
     public func exportHTML(matchingRenderID renderID: Int) async -> PreviewHTMLExportResult {
-        let exportID = nextExportID
-        nextExportID += 1
-        guard !Task.isCancelled else { return .failed(reason: "cancelled", exportID: exportID, renderID: renderID) }
+        let eid = nextExportID; nextExportID += 1
+        guard !Task.isCancelled else { return .failed(reason: "cancelled", exportID: eid, renderID: renderID) }
         guard isReady, renderID == scrollDeliveryState.completedRenderID else {
-            return .failed(reason: "stale-or-missing-render", exportID: exportID, renderID: renderID)
+            return .failed(reason: "stale-or-missing-render", exportID: eid, renderID: renderID)
         }
         failPendingHTMLExport(reason: "superseded")
-
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { cont in
-                guard !Task.isCancelled else {
-                    cont.resume(returning: .failed(reason: "cancelled", exportID: exportID, renderID: renderID))
-                    return
+        return await CancellableTimeoutWaiter.run(timeout: exportTimeoutNanoseconds, abort: { [weak self] timedOut in
+            _ = self?.takePendingHTMLExport(matchingExportID: eid)
+            return .failed(reason: timedOut ? "timeout" : "cancelled", exportID: eid, renderID: renderID)
+        }, start: { waiter in
+            let source = exportSourceText
+            let prep = Task.detached { [weak self] in
+                let title = ExportFileName.frontmatterTitle(in: source) // BUG-22
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, pendingHTMLExport?.exportID == eid else { return }
+                    pendingHTMLExport?.documentTitle = title
+                    if let cur = pendingHTMLExport { sendExportRequest(cur, phase: .discovery) }
                 }
-                let waiter = CancellableTimeoutWaiter<PreviewHTMLExportResult>(
-                    continuation: cont, timeoutNanoseconds: exportTimeoutNanoseconds
-                ) { [weak self] in
-                    self?.clearPendingHTMLExportTasks(matchingExportID: exportID)
-                    return .failed(reason: "timeout", exportID: exportID, renderID: renderID)
-                }
-                let source = exportSourceText
-                // BUG-22 fix: unified frontmatter title extraction matching ExportFileName.
-                let prep = Task.detached { [weak self] in
-                    let title = ExportFileName.frontmatterTitle(in: source)
-                    guard !Task.isCancelled else { return }
-                    await self?.beginHTMLExport(exportID: exportID, title: title)
-                }
-                pendingHTMLExport = PendingHTMLExport(
-                    exportID: exportID, renderID: renderID, waiter: waiter, preparationTask: prep
-                )
             }
-        } onCancel: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.failPendingHTMLExport(reason: "cancelled", matchingExportID: exportID)
-            }
-        }
-    }
-
-    private func beginHTMLExport(exportID: Int, title: String?) {
-        guard pendingHTMLExport?.exportID == exportID else { return }
-        pendingHTMLExport?.documentTitle = title
-        guard let pending = pendingHTMLExport else { return }
-        sendExportRequest(pending, phase: .discovery)
+            pendingHTMLExport = .init(exportID: eid, renderID: renderID, waiter: waiter, preparationTask: prep)
+        })
     }
 
     private func sendExportRequest(
-        _ pending: PendingHTMLExport,
-        phase: ExportHTMLPhase,
-        outcomes: [ExportResourceOutcome] = []
+        _ pending: PendingHTMLExport, phase: ExportHTMLPhase, outcomes: [ExportResourceOutcome] = []
     ) {
         let payload = ExportHTMLPayload(
             exportID: pending.exportID, renderID: pending.renderID, phase: phase,
@@ -173,37 +108,32 @@ extension PreviewController {
                 failPendingHTMLExport(reason: "invalid-export-resources"); return
             }
             pendingHTMLExport?.phase = .finalization
-            let exportID = pending.exportID
-            let assetRoot = exportAssetRootURL
-            let previewDir = previewIndexURL?.deletingLastPathComponent()
-            let access = exportAssetAccess
-            let reader = assetSchemeHandler.currentReader()
+            let eid = pending.exportID, root = exportAssetRootURL, dir = previewIndexURL?.deletingLastPathComponent()
+            let access = exportAssetAccess, reader = assetSchemeHandler.currentReader()
+            let loader: @Sendable (URL) async throws -> AssetURLPolicyResult = if let access {
+                Self.exportAssetLoader(reader: reader, access: access)
+            } else { { try AssetURLPolicy.loadAsset(at: $0, inside: root) } }
             pendingHTMLExport?.resolutionTask = Task.detached { [weak self] in
-                let outcomes: [ExportResourceOutcome] = if let access {
-                    await ExportResourceResolver.resolve(
-                        resources, assetRoot: assetRoot, previewDirectory: previewDir,
-                        loadAsset: Self.exportAssetLoader(reader: reader, access: access)
-                    )
-                } else {
-                    await ExportResourceResolver.resolve(
-                        resources, assetRoot: assetRoot, previewDirectory: previewDir,
-                        loadAsset: { url in try AssetURLPolicy.loadAsset(at: url, inside: assetRoot) }
-                    )
-                }
+                let outs = await ExportResourceResolver.resolve(
+                    resources, assetRoot: root, previewDirectory: dir, loadAsset: loader
+                )
                 guard !Task.isCancelled else { return }
-                await self?.completeResourceResolution(exportID: exportID, outcomes: outcomes)
+                await MainActor.run { [weak self] in
+                    guard let self, let cur = pendingHTMLExport,
+                          cur.exportID == eid, cur.phase == .finalization else { return }
+                    sendExportRequest(cur, phase: .finalization, outcomes: outs)
+                }
             }
         case let .ready(html):
             guard pending.phase == .finalization else { failPendingHTMLExport(reason: "invalid-export-phase"); return }
-            finishHTMLExport(.ready(html: html, exportID: payload.exportID, renderID: payload.renderID))
-        case let .failed(reason):
-            failPendingHTMLExport(reason: reason)
+            let out = PreviewHTMLExportResult.ready(html: html, exportID: payload.exportID, renderID: payload.renderID)
+            takePendingHTMLExport()?.waiter.resolve(out)
+        case let .failed(reason): failPendingHTMLExport(reason: reason)
         }
     }
 
     nonisolated static func exportAssetLoader(
-        reader: (any PreviewAssetReading)?,
-        access: PreviewAssetAccessContext
+        reader: (any PreviewAssetReading)?, access: PreviewAssetAccessContext
     ) -> @Sendable (URL) async throws -> AssetURLPolicyResult {
         { fileURL in
             guard let reader else { throw PreviewAssetReadFailure.unavailable }
@@ -212,110 +142,53 @@ extension PreviewController {
                 requestID: UUID(), resolvedURL: fileURL, access: access,
                 maximumByteCount: Int(exactly: AssetURLPolicy.maxAssetBytes) ?? .max
             )
-            let result = try await reader.read(req)
-            try Task.checkCancellation()
-            guard result.requestID == req.requestID, AssetAuthority.matches(result.access, access) else {
+            let res = try await reader.read(req); try Task.checkCancellation()
+            guard res.requestID == req.requestID, AssetAuthority.matches(res.access, access) else {
                 throw PreviewAssetReadFailure.accessChanged
             }
-            let contained = try AssetContainment.fileURL(result.coordinatedURL, isContainedIn: access.allowedRoot)
-            return try AssetURLPolicy.deliveredAsset(data: result.bytes, fileURL: contained)
+            let contained = try AssetContainment.fileURL(res.coordinatedURL, isContainedIn: access.allowedRoot)
+            return try AssetURLPolicy.deliveredAsset(data: res.bytes, fileURL: contained)
         }
     }
 
     func failPendingHTMLExport(reason: String, matchingExportID: Int? = nil) {
+        guard let pending = takePendingHTMLExport(matchingExportID: matchingExportID) else { return }
+        pending.waiter.resolve(.failed(reason: reason, exportID: pending.exportID, renderID: pending.renderID))
+    }
+
+    private func takePendingHTMLExport(matchingExportID: Int? = nil) -> PendingHTMLExport? {
         guard let pending = pendingHTMLExport,
-              matchingExportID == nil || matchingExportID == pending.exportID else { return }
-        finishHTMLExport(.failed(reason: reason, exportID: pending.exportID, renderID: pending.renderID))
-    }
-
-    private func completeResourceResolution(exportID: Int, outcomes: [ExportResourceOutcome]) {
-        guard let pending = pendingHTMLExport, pending.exportID == exportID, pending.phase == .finalization else {
-            return
-        }
-        sendExportRequest(pending, phase: .finalization, outcomes: outcomes)
-    }
-
-    private func clearPendingHTMLExportTasks(matchingExportID: Int) {
-        guard let pending = pendingHTMLExport, pending.exportID == matchingExportID else { return }
-        pendingHTMLExport = nil
-        pending.preparationTask?.cancel()
-        pending.resolutionTask?.cancel()
-    }
-
-    private func finishHTMLExport(_ result: PreviewHTMLExportResult) {
-        guard let pending = pendingHTMLExport else { return }
-        pendingHTMLExport = nil
-        pending.preparationTask?.cancel()
-        pending.resolutionTask?.cancel()
-        pending.waiter.resolve(result)
+              matchingExportID == nil || matchingExportID == pending.exportID else { return nil }
+        pendingHTMLExport = nil; pending.preparationTask?.cancel(); pending.resolutionTask?.cancel(); return pending
     }
 }
 
-struct PendingExportRender {
-    let renderID: Int
-    let waiter: CancellableTimeoutWaiter<PreviewExportRenderResult>
-}
+struct PendingExportRender { let renderID: Int, waiter: CancellableTimeoutWaiter<PreviewExportRenderResult> }
 
+@MainActor
 struct PendingHTMLExport {
-    let exportID: Int
-    let renderID: Int
-    let waiter: CancellableTimeoutWaiter<PreviewHTMLExportResult>
-    var phase: ExportHTMLPhase = .discovery
-    var documentTitle: String?
-    var preparationTask: Task<Void, Never>?
-    var resolutionTask: Task<Void, Never>?
+    let exportID: Int, renderID: Int, waiter: CancellableTimeoutWaiter<PreviewHTMLExportResult>
+    var phase: ExportHTMLPhase = .discovery, documentTitle: String?
+    var preparationTask: Task<Void, Never>?, resolutionTask: Task<Void, Never>?
+}
 
-    @MainActor
-    init(
-        exportID: Int,
-        renderID: Int,
-        waiter: CancellableTimeoutWaiter<PreviewHTMLExportResult>,
-        phase: ExportHTMLPhase = .discovery,
-        preparationTask: Task<Void, Never>? = nil
-    ) {
-        self.exportID = exportID; self.renderID = renderID; self.waiter = waiter
-        self.phase = phase; self.preparationTask = preparationTask
-    }
-
-    @MainActor
-    init(
-        exportID: Int,
-        renderID: Int,
-        continuation: CheckedContinuation<PreviewHTMLExportResult, Never>,
+extension PendingHTMLExport {
+    @MainActor init(
+        exportID: Int, renderID: Int, continuation: CheckedContinuation<PreviewHTMLExportResult, Never>,
         phase: ExportHTMLPhase = .discovery
     ) {
-        self.init(
-            exportID: exportID, renderID: renderID,
-            waiter: CancellableTimeoutWaiter(continuation: continuation), phase: phase
-        )
+        self.init(exportID: exportID, renderID: renderID, waiter: .init(continuation: continuation), phase: phase)
     }
 }
 
-extension PreviewHTMLExportResult {
-    static let omittedImagePlaceholderTag = #"<span class="export-image-placeholder" role="img""#
-
-    public var omittedImageCount: Int {
+public extension PreviewHTMLExportResult {
+    var omittedImageCount: Int {
         guard case let .ready(html, _, _) = self else { return 0 }
-        return Self.occurrences(of: Self.omittedImagePlaceholderTag, in: html)
-    }
-
-    static func occurrences(of marker: String, in text: String) -> Int {
-        var copy = text
-        let needle = Array(marker.utf8)
-        guard !needle.isEmpty else { return 0 }
-        return copy.withUTF8 { hay in
-            guard let base = hay.baseAddress, hay.count >= needle.count else { return 0 }
-            return needle.withUnsafeBufferPointer { pat in
-                var count = 0
-                var offset = 0
-                while hay.count - offset >= pat.count,
-                      let hit = memmem(base + offset, hay.count - offset, pat.baseAddress, pat.count)
-                {
-                    count += 1
-                    offset = UnsafeRawPointer(hit) - UnsafeRawPointer(base) + pat.count
-                }
-                return count
-            }
+        let marker = #"<span class="export-image-placeholder" role="img""#
+        var count = 0, search = html.startIndex ..< html.endIndex
+        while let hit = html.range(of: marker, range: search) {
+            count += 1; search = hit.upperBound ..< html.endIndex
         }
+        return count
     }
 }

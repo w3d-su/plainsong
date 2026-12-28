@@ -3,50 +3,32 @@ import MarkdownCore
 import SwiftTreeSitter
 
 public struct WYSIWYGTableParseRange: Equatable, Sendable {
-    public let range: NSRange
-    public let leadingCut: Int?
-    public let trailingCut: Int?
+    public let range: NSRange, leadingCut: Int?, trailingCut: Int?
 
     public init(range: NSRange, leadingCut: Int? = nil, trailingCut: Int? = nil) {
-        self.range = range
-        self.leadingCut = leadingCut
-        self.trailingCut = trailingCut
+        self.range = range; self.leadingCut = leadingCut; self.trailingCut = trailingCut
     }
 }
 
 public struct WYSIWYGTableRegion: Equatable, Sendable {
     public enum RawReason: Equatable, Sendable {
-        case nested
-        case overCaps
-        case truncated
-        case containsTab
-        case structureMismatch
-        case inconsistentLeadingPipe
-        case extraCells
-        case unanchoredFirstColumn
+        case nested, overCaps, truncated, containsTab, structureMismatch
+        case inconsistentLeadingPipe, extraCells, unanchoredFirstColumn
     }
 
-    public enum Placement: Equatable, Sendable {
-        case complete, nested, truncated
-    }
+    public enum Placement: Equatable, Sendable { case complete, nested, truncated }
 
-    public static let maximumRowCount = 500
-    public static let maximumColumnCount = 32
-    public static let maximumSourceLength = 32 * 1024
+    public static let maximumRowCount = 500, maximumColumnCount = 32, maximumSourceLength = 32 * 1024
 
-    public let sourceRange: NSRange
-    public let rows: [MarkdownTableRowStructure]
-    public let alignments: [MarkdownTableRowStructure.Alignment]
-    public let rawReason: RawReason?
+    public let sourceRange: NSRange, rows: [MarkdownTableRowStructure]
+    public let alignments: [MarkdownTableRowStructure.Alignment], rawReason: RawReason?
 
     public init(
         sourceRange: NSRange, rows: [MarkdownTableRowStructure],
         alignments: [MarkdownTableRowStructure.Alignment], rawReason: RawReason?
     ) {
-        self.sourceRange = sourceRange
-        self.rows = rows
-        self.alignments = alignments
-        self.rawReason = rawReason
+        self.sourceRange = sourceRange; self.rows = rows
+        self.alignments = alignments; self.rawReason = rawReason
     }
 
     public static func raw(_ reason: RawReason, sourceRange: NSRange) -> Self {
@@ -64,31 +46,24 @@ public struct WYSIWYGTableRegion: Equatable, Sendable {
     public func structuralRanges(ofRow index: Int) -> [NSRange] {
         let row = rows[index]
         guard index != 1 else { return row.lineRange.length > 0 ? [row.lineRange] : [] }
-        var ranges: [NSRange] = []
-        var cursor = row.lineRange.location
+        var ranges: [NSRange] = [], cursor = row.lineRange.location
         for cell in row.cells {
-            if cell.contentRange.location > cursor {
-                ranges.append(NSRange(location: cursor, length: cell.contentRange.location - cursor))
-            }
+            if cell.contentRange
+                .location > cursor { ranges.append(NSRange(cursor, cell.contentRange.location - cursor)) }
             cursor = max(cursor, NSMaxRange(cell.contentRange))
         }
-        if NSMaxRange(row.lineRange) > cursor {
-            ranges.append(NSRange(location: cursor, length: NSMaxRange(row.lineRange) - cursor))
-        }
+        if NSMaxRange(row.lineRange) > cursor { ranges.append(NSRange(cursor, NSMaxRange(row.lineRange) - cursor)) }
         return ranges
     }
 
     static func make(
-        sourceRange: NSRange,
-        sourceText: String,
-        rows parsedRows: [MarkdownTableRowStructure?],
-        parsedPipeOffsets: [[Int]],
-        placement: Placement
+        sourceRange: NSRange, sourceText: String,
+        rows parsedRows: [MarkdownTableRowStructure?], parsedPipeOffsets: [[Int]], placement: Placement
     ) -> Self {
         if placement == .nested { return .raw(.nested, sourceRange: sourceRange) }
         // Check column cap in `.overCaps` before `.truncated`/`.containsTab`/`.structureMismatch` (BUG-13).
-        let overColumnCap = (parsedRows.first?.map(\.cells.count) ?? 0) > maximumColumnCount
-        if parsedRows.count > maximumRowCount || sourceRange.length > maximumSourceLength || overColumnCap {
+        let overCols = (parsedRows.first?.map(\.cells.count) ?? 0) > maximumColumnCount
+        if parsedRows.count > maximumRowCount || sourceRange.length > maximumSourceLength || overCols {
             return .raw(.overCaps, sourceRange: sourceRange)
         }
         if placement == .truncated { return .raw(.truncated, sourceRange: sourceRange) }
@@ -115,36 +90,29 @@ public struct WYSIWYGTableRegion: Equatable, Sendable {
 
 public extension MarkdownSyntaxParser {
     static func tableParseRange(in source: String, expanding range: NSRange) -> WYSIWYGTableParseRange {
-        let text = source as NSString
-        let (rangeEnd, overflow) = range.location.addingReportingOverflow(range.length)
-        guard range.location >= 0, range.length > 0, !overflow, rangeEnd <= text.length else {
+        let text = source as NSString, (rangeEnd, ovf) = range.location.addingReportingOverflow(range.length)
+        guard range.location >= 0, range.length > 0, !ovf, rangeEnd <= text.length else {
             return WYSIWYGTableParseRange(range: range)
         }
         let lines = MarkdownTableLineScanner(text: text)
-        var start = range.location
-        var end = rangeEnd
-        var leadingCut: Int?
-        var trailingCut: Int?
-
-        if let block = lines.tableBlock(containing: lines.lineStart(containing: range.location)) {
-            if block.start < start { start = block.start }
-            leadingCut = block.startIsCut ? block.start : nil
+        var start = range.location, end = rangeEnd, leadingCut: Int?, trailingCut: Int?
+        if let block = lines.tableBlock(containing: range.location) {
+            start = min(start, block.start); leadingCut = block.startIsCut ? block.start : nil
         }
-        if let block = lines.tableBlock(containing: lines.lineStart(containing: rangeEnd - 1)) {
-            let blockEnd = lines.nextLineStart(afterContentsEnd: block.contentsEnd)
-            if blockEnd > end { end = blockEnd }
+        if let block = lines.tableBlock(containing: rangeEnd - 1) {
+            end = max(end, text.markdownLineBounds(containing: block.contentsEnd).end)
             trailingCut = block.endIsCut ? block.contentsEnd : nil
         }
-        let grown = NSRange(location: start, length: end - start)
+        let grown = NSRange(start, end - start)
         guard grown != range else {
             return WYSIWYGTableParseRange(range: range, leadingCut: leadingCut, trailingCut: trailingCut)
         }
-        let context = MarkdownFenceScanner.contextRange(in: source, expanding: grown).clamped(toLength: text.length)
+        let ctx = MarkdownFenceScanner.contextRange(in: source, expanding: grown).clamped(toLength: text.length)
+        let trailing = trailingCut.flatMap { text.markdownLineBounds(containing: $0).end == NSMaxRange(ctx) ? $0 : nil }
         return WYSIWYGTableParseRange(
-            range: context,
-            leadingCut: leadingCut == context.location ? leadingCut : nil,
-            trailingCut: trailingCut
-                .flatMap { lines.nextLineStart(afterContentsEnd: $0) == NSMaxRange(context) ? $0 : nil }
+            range: ctx,
+            leadingCut: leadingCut == ctx.location ? leadingCut : nil,
+            trailingCut: trailing
         )
     }
 }
@@ -160,17 +128,13 @@ extension MarkdownSyntaxParser {
                 from: node, fragment: fragment, parseRange: parseRange,
                 base: fragmentBase ?? parseRange.range.location, isNested: isNested
             ))
-            return
-        case "paragraph", "inline", "fenced_code_block", "indented_code_block", "minus_metadata", "plus_metadata",
-             "html_block":
-            return
-        default: break
-        }
-        let childNested = isNested || !(node.nodeType == "document" || node.nodeType == "section")
-        for idx in 0 ..< node.childCount {
-            if let child = node.child(at: idx) {
+        case "paragraph", "inline", "fenced_code_block", "indented_code_block",
+             "minus_metadata", "plus_metadata", "html_block": return
+        default:
+            let childNested = isNested || !(node.nodeType == "document" || node.nodeType == "section")
+            node.forEachChild {
                 appendTableRegions(
-                    from: child, fragment: fragment, parseRange: parseRange,
+                    from: $0, fragment: fragment, parseRange: parseRange,
                     fragmentBase: fragmentBase, isNested: childNested, to: &regions
                 )
             }
@@ -180,116 +144,64 @@ extension MarkdownSyntaxParser {
     func tableRegion(
         from table: Node, fragment: NSString, parseRange: WYSIWYGTableParseRange, base: Int, isNested: Bool
     ) -> WYSIWYGTableRegion {
-        let lines = MarkdownTableLineScanner(text: fragment)
-        var rows: [MarkdownTableRowStructure?] = []
-        var pipeOffsets: [[Int]] = []
-        var firstLineStart: Int?
-        var lastContentsEnd = 0
-        for idx in 0 ..< table.childCount {
-            guard let row = table.child(at: idx),
-                  let rowType = row.nodeType,
+        var rows: [MarkdownTableRowStructure?] = [], pipeOffsets: [[Int]] = []
+        var firstLineStart: Int?, lastContentsEnd = 0
+        table.forEachChild { row in
+            guard let rowType = row.nodeType,
                   rowType == "pipe_table_header" || rowType == "pipe_table_delimiter_row" || rowType == "pipe_table_row"
-            else { continue }
-            let lineStart = lines.lineStart(containing: nsRange(for: row).location)
-            let contentsEnd = lines.contentsEnd(ofLineStartingAt: lineStart)
-            firstLineStart = firstLineStart ?? lineStart
-            lastContentsEnd = contentsEnd
-            let line = fragment.substring(with: NSRange(location: lineStart, length: contentsEnd - lineStart))
-            rows.append(MarkdownTableRowStructure(line: line, lineStart: base + lineStart))
-            pipeOffsets.append((0 ..< row.childCount).compactMap { pIdx in
-                guard let pipe = row.child(at: pIdx), pipe.nodeType == "|" else { return nil }
-                return nsRange(for: pipe, offset: base).location
-            })
+            else { return }
+            let bounds = fragment.markdownLineBounds(containing: nsRange(for: row).location)
+            firstLineStart = firstLineStart ?? bounds.start; lastContentsEnd = bounds.contentsEnd
+            let line = fragment.substring(with: NSRange(bounds.start, bounds.contentsEnd - bounds.start))
+            rows.append(MarkdownTableRowStructure(line: line, lineStart: base + bounds.start))
+            var pipes: [Int] = []
+            row.forEachChild { if $0.nodeType == "|" { pipes.append(nsRange(for: $0, offset: base).location) } }
+            pipeOffsets.append(pipes)
         }
         let localStart = firstLineStart ?? nsRange(for: table).location
-        let sourceRange = NSRange(location: base + localStart, length: max(0, lastContentsEnd - localStart))
-        let placement: WYSIWYGTableRegion.Placement = isNested ? .nested
-            :
-            (sourceRange.location == parseRange.leadingCut || NSMaxRange(sourceRange) == parseRange
-                .trailingCut ? .truncated : .complete)
+        let sourceRange = NSRange(base + localStart, max(0, lastContentsEnd - localStart))
+        let isCut = sourceRange.location == parseRange.leadingCut || NSMaxRange(sourceRange) == parseRange.trailingCut
         return WYSIWYGTableRegion.make(
-            sourceRange: sourceRange,
-            sourceText: fragment.substring(with: NSRange(location: localStart, length: sourceRange.length)),
-            rows: rows, parsedPipeOffsets: pipeOffsets, placement: placement
+            sourceRange: sourceRange, sourceText: fragment.substring(with: NSRange(localStart, sourceRange.length)),
+            rows: rows, parsedPipeOffsets: pipeOffsets, placement: isNested ? .nested : (isCut ? .truncated : .complete)
         )
     }
 }
 
-struct MarkdownTableLineScanner {
-    struct Block { let start: Int; let contentsEnd: Int; let startIsCut: Bool; let endIsCut: Bool }
+private struct MarkdownTableLineScanner {
+    struct Block { let start: Int, contentsEnd: Int, startIsCut: Bool, endIsCut: Bool }
     let text: NSString
 
-    func lineStart(containing offset: Int) -> Int {
-        var idx = min(max(offset, 0), text.length)
-        if idx > 0, idx < text.length, text.character(at: idx) == 10, text.character(at: idx - 1) == 13 { idx -= 1 }
-        while idx > 0 {
-            let unit = text.character(at: idx - 1)
-            if unit == 10 || unit == 13 { break }
-            idx -= 1
+    func tableBlock(containing offset: Int) -> Block? {
+        let limit = WYSIWYGTableRegion.maximumSourceLength, edge = text.markdownLineBounds(containing: offset)
+        guard !isBlank(edge) else { return nil }
+        var hasDelim = isDelimiterShaped(edge), start = edge.start, startIsCut = false
+        while start > 0 {
+            var term = start - 1
+            if text.character(at: term) == 10, term > 0, text.character(at: term - 1) == 13 { term -= 1 }
+            let prev = text.markdownLineBounds(containing: term)
+            guard !isBlank(prev), !isInterrupter(prev, fences: false) else { break }
+            guard edge.start - prev.start <= limit else { startIsCut = true; break }
+            hasDelim = hasDelim || isDelimiterShaped(prev); start = prev.start
         }
-        return idx
-    }
-
-    func contentsEnd(ofLineStartingAt start: Int) -> Int {
-        var idx = start
-        while idx < text.length {
-            let unit = text.character(at: idx)
-            if unit == 10 || unit == 13 { break }
-            idx += 1
+        var end = edge.contentsEnd, nextStart = edge.end, endIsCut = false
+        while nextStart < text.length {
+            let next = text.markdownLineBounds(containing: nextStart)
+            guard !isBlank(next), !isInterrupter(next, fences: true) else { break }
+            guard next.contentsEnd - edge.contentsEnd <= limit else { endIsCut = true; break }
+            hasDelim = hasDelim || isDelimiterShaped(next); end = next.contentsEnd; nextStart = next.end
         }
-        return idx
+        return hasDelim ? Block(start: start, contentsEnd: end, startIsCut: startIsCut, endIsCut: endIsCut) : nil
     }
 
-    func nextLineStart(afterContentsEnd end: Int) -> Int {
-        guard end < text.length else { return end }
-        return (text.character(at: end) == 13 && end + 1 < text.length && text.character(at: end + 1) == 10) ? end + 2 :
-            end + 1
+    private func isBlank(_ line: LineBounds) -> Bool {
+        (line.start ..< line.contentsEnd)
+            .allSatisfy { let unit = text.character(at: $0); return unit == 32 || unit == 9 }
     }
 
-    func previousLineStart(before start: Int) -> Int? {
-        guard start > 0 else { return nil }
-        var term = start - 1
-        if text.character(at: term) == 10, term > 0, text.character(at: term - 1) == 13 { term -= 1 }
-        return lineStart(containing: term)
-    }
-
-    func tableBlock(containing lineStart: Int) -> Block? {
-        let limit = WYSIWYGTableRegion.maximumSourceLength
-        let edgeEnd = contentsEnd(ofLineStartingAt: lineStart)
-        guard !isBlank(lineStart, edgeEnd) else { return nil }
-        var hasDelimiter = isDelimiterShaped(lineStart, edgeEnd)
-
-        var start = lineStart
-        var startIsCut = false
-        while let prev = previousLineStart(before: start) {
-            let prevEnd = contentsEnd(ofLineStartingAt: prev)
-            guard !isBlank(prev, prevEnd), !startsBlockInterrupter(prev, prevEnd, includeFences: false) else { break }
-            guard lineStart - prev <= limit else { startIsCut = true; break }
-            hasDelimiter = hasDelimiter || isDelimiterShaped(prev, prevEnd)
-            start = prev
-        }
-
-        var end = edgeEnd
-        var endIsCut = false
-        while end < text.length {
-            let next = nextLineStart(afterContentsEnd: end)
-            guard next < text.length else { break }
-            let nextEnd = contentsEnd(ofLineStartingAt: next)
-            guard !isBlank(next, nextEnd), !startsBlockInterrupter(next, nextEnd, includeFences: true) else { break }
-            guard nextEnd - edgeEnd <= limit else { endIsCut = true; break }
-            hasDelimiter = hasDelimiter || isDelimiterShaped(next, nextEnd)
-            end = nextEnd
-        }
-        return hasDelimiter ? Block(start: start, contentsEnd: end, startIsCut: startIsCut, endIsCut: endIsCut) : nil
-    }
-
-    private func isBlank(_ start: Int, _ end: Int) -> Bool {
-        (start ..< end).allSatisfy { let unit = text.character(at: $0); return unit == 32 || unit == 9 }
-    }
-
-    private func isDelimiterShaped(_ start: Int, _ end: Int) -> Bool {
-        var hasPipe = false; var hasDash = false
-        for idx in start ..< end {
+    private func isDelimiterShaped(_ line: LineBounds) -> Bool {
+        var hasPipe = false, hasDash = false
+        for idx in line.start ..< line.contentsEnd {
             switch text.character(at: idx) {
             case 124: hasPipe = true
             case 45: hasDash = true
@@ -301,31 +213,24 @@ struct MarkdownTableLineScanner {
     }
 
     /// Stops table block expansion at ATX headings, blockquotes, and (downward) fenced code blocks (BUG-13).
-    private func startsBlockInterrupter(_ start: Int, _ end: Int, includeFences: Bool) -> Bool {
-        var idx = start
-        var spaces = 0
-        while idx < end, text.character(at: idx) == 32, spaces < 4 {
+    private func isInterrupter(_ line: LineBounds, fences: Bool) -> Bool {
+        var idx = line.start, spaces = 0
+        while idx < line.contentsEnd, text.character(at: idx) == 32, spaces < 4 {
             idx += 1; spaces += 1
         }
-        guard spaces <= 3, idx < end else { return false }
+        guard spaces <= 3, idx < line.contentsEnd else { return false }
         let first = text.character(at: idx)
         if first == 0x3E { return true }
+        var run = 0
+        while idx + run < line.contentsEnd, text.character(at: idx + run) == first {
+            run += 1
+        }
         if first == 0x23 {
-            var hashes = 0
-            while idx + hashes < end, text.character(at: idx + hashes) == 0x23 {
-                hashes += 1
-            }
+            let after = idx + run
             return (1 ... 6)
-                .contains(hashes) &&
-                (idx + hashes == end || text.character(at: idx + hashes) == 32 || text.character(at: idx + hashes) == 9)
+                .contains(run) &&
+                (after == line.contentsEnd || text.character(at: after) == 32 || text.character(at: after) == 9)
         }
-        if includeFences, first == 0x60 || first == 0x7E {
-            var run = 0
-            while idx + run < end, text.character(at: idx + run) == first {
-                run += 1
-            }
-            return run >= 3
-        }
-        return false
+        return fences && (first == 0x60 || first == 0x7E) && run >= 3
     }
 }

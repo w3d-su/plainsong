@@ -10,33 +10,21 @@ protocol PreviewAssetSchemeTask: AnyObject {
     func fail(_ error: Error)
 }
 
-struct AssetAuthorityInstallation: Equatable {
-    let token: String
-    let reportsMissingDirectoryGrant: Bool
-}
-
-enum AssetReadBegin: Sendable {
-    case ready(AssetReadCapture)
-    case missingURL
-    case staleToken
-    case missingAuthority
-    case invalidated
-}
-
 final class AssetURLSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
     private struct LockedState: @unchecked Sendable {
-        var allowedRoot: URL?
-        var plainsongRootToken = UUID().uuidString
-        var access: PreviewAssetAccessContext?
-        var providerGrantInstalled = false
-        var reportedMissingDirectoryGrant = false
-        var macGeneration: UInt64 = 0
-        var invalidated = false
-        var activeTaskIDs: Set<ObjectIdentifier> = []
-        var stoppedTaskIDs: Set<ObjectIdentifier> = []
-        var reads: [ObjectIdentifier: Task<Void, Never>] = [:]
-        var reader: (any PreviewAssetReading)?
+        var allowedRoot: URL?, token = UUID().uuidString, access: PreviewAssetAccessContext?
+        var providerGrantInstalled = false, reportedMissingDirectoryGrant = false, invalidated = false
+        var macGeneration: UInt64 = 0, active: Set<ObjectIdentifier> = [], stopped: Set<ObjectIdentifier> = []
+        var reads: [ObjectIdentifier: Task<Void, Never>] = [:], reader: (any PreviewAssetReading)?
     }
+
+    private struct TaskSink: @unchecked Sendable {
+        let url: () -> URL?, resp: (URLResponse) -> Void, data: (Data) -> Void, done: () -> Void, fail: (Error) -> Void
+    }
+
+    private typealias Failure = PreviewAssetReadFailure
+    private struct LockedJob: Sendable { let url: URL, token: String, access: PreviewAssetAccessContext, root: URL }
+    private struct ReadJob: @unchecked Sendable { let sink: TaskSink, id: ObjectIdentifier, info: LockedJob, req: UUID }
 
     private nonisolated static let macDirectGrantIdentity = UUID(uuidString: "C0FFEE00-0000-4000-8000-000000000007")!
     private let lock = OSAllocatedUnfairLock(initialState: LockedState())
@@ -50,46 +38,8 @@ final class AssetURLSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Send
         lock.withLock { $0.reader }
     }
 
-    @discardableResult
-    func updateAllowedRoot(_ root: URL?) -> String {
-        lock.withLock { state in
-            let prev = state.allowedRoot?.absoluteString ?? ""
-            let next = root?.absoluteString ?? ""
-            if !prev.utf8.elementsEqual(next.utf8) || state.providerGrantInstalled {
-                state.plainsongRootToken = UUID().uuidString
-                if let root {
-                    state.macGeneration += 1
-                    state.access = PreviewAssetAccessContext(
-                        allowedRoot: root, rootToken: UUID(),
-                        grantIdentity: Self.macDirectGrantIdentity, accessGeneration: state.macGeneration
-                    )
-                } else {
-                    state.access = nil
-                }
-                state.providerGrantInstalled = false
-            }
-            state.allowedRoot = root
-            return state.plainsongRootToken
-        }
-    }
-
-    func updateAuthority(_ context: PreviewAssetAccessContext?) -> AssetAuthorityInstallation {
-        lock.withLock { state in
-            if !AssetAuthority.matches(state.access, context) { state.plainsongRootToken = UUID().uuidString }
-            state.access = context
-            state.allowedRoot = context?.allowedRoot
-            state.providerGrantInstalled = context != nil
-            let reportsMissing = context == nil && !state.reportedMissingDirectoryGrant
-            state.reportedMissingDirectoryGrant = context == nil
-            return AssetAuthorityInstallation(
-                token: state.plainsongRootToken,
-                reportsMissingDirectoryGrant: reportsMissing
-            )
-        }
-    }
-
     func currentPlainsongRootToken() -> String {
-        lock.withLock { $0.plainsongRootToken }
+        lock.withLock { $0.token }
     }
 
     func isCurrent(_ context: PreviewAssetAccessContext) -> Bool {
@@ -97,32 +47,61 @@ final class AssetURLSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Send
     }
 
     var trackedTaskCount: Int {
-        lock.withLock { $0.activeTaskIDs.count + $0.stoppedTaskIDs.count + $0.reads.count }
+        lock.withLock { $0.active.count + $0.stopped.count + $0.reads.count }
+    }
+
+    @discardableResult
+    func updateAllowedRoot(_ root: URL?) -> String {
+        lock.withLock { st in
+            let changed = !(st.allowedRoot?.absoluteString ?? "").utf8.elementsEqual((root?.absoluteString ?? "").utf8)
+            if changed || st.providerGrantInstalled {
+                st.token = UUID().uuidString; st.providerGrantInstalled = false
+                if let root {
+                    st.macGeneration += 1
+                    st.access = .init(
+                        allowedRoot: root, rootToken: UUID(),
+                        grantIdentity: Self.macDirectGrantIdentity, accessGeneration: st.macGeneration
+                    )
+                } else { st.access = nil }
+            }
+            st.allowedRoot = root; return st.token
+        }
+    }
+
+    func updateAuthority(_ context: PreviewAssetAccessContext?) -> (token: String, reportsMissingDirectoryGrant: Bool) {
+        lock.withLock { st in
+            if !AssetAuthority.matches(st.access, context) { st.token = UUID().uuidString }
+            st.access = context; st.allowedRoot = context?.allowedRoot; st.providerGrantInstalled = context != nil
+            let missing = context == nil && !st.reportedMissingDirectoryGrant
+            st.reportedMissingDirectoryGrant = context == nil; return (st.token, missing)
+        }
     }
 
     nonisolated func invalidateReads() {
-        let pending = lock.withLock { state -> [Task<Void, Never>] in
-            state.invalidated = true
-            state.plainsongRootToken = UUID().uuidString
-            state.access = nil
-            state.allowedRoot = nil
-            let tasks = Array(state.reads.values)
-            state.reads.removeAll()
-            return tasks
-        }
-        pending.forEach { $0.cancel() }
+        lock.withLock { st -> [Task<Void, Never>] in
+            st.invalidated = true; st.token = UUID().uuidString; st.access = nil; st.allowedRoot = nil
+            let tasks = Array(st.reads.values); st.reads.removeAll(); return tasks
+        }.forEach { $0.cancel() }
     }
 
-    func webView(_: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        start(WKAssetSchemeTask(urlSchemeTask), taskID: ObjectIdentifier(urlSchemeTask as AnyObject))
+    func webView(_: WKWebView, start task: any WKURLSchemeTask) {
+        let sink = TaskSink(
+            url: { task.request.url }, resp: task.didReceive,
+            data: task.didReceive, done: task.didFinish, fail: task.didFailWithError
+        )
+        start(sink, taskID: ObjectIdentifier(task as AnyObject))
     }
 
-    func webView(_: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
-        stopTask(ObjectIdentifier(urlSchemeTask as AnyObject))
+    func webView(_: WKWebView, stop task: any WKURLSchemeTask) {
+        stopTask(ObjectIdentifier(task as AnyObject))
     }
 
     func start(_ task: any PreviewAssetSchemeTask) {
-        start(task, taskID: ObjectIdentifier(task))
+        let sink = TaskSink(
+            url: { task.requestURL }, resp: task.receive(response:),
+            data: task.receive(data:), done: task.finish, fail: task.fail
+        )
+        start(sink, taskID: ObjectIdentifier(task))
     }
 
     func stop(_ task: any PreviewAssetSchemeTask) {
@@ -130,230 +109,103 @@ final class AssetURLSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Send
     }
 
     private func stopTask(_ taskID: ObjectIdentifier) {
-        let task = lock.withLock { state -> Task<Void, Never>? in
-            if state.activeTaskIDs.contains(taskID) { state.stoppedTaskIDs.insert(taskID) }
-            return state.reads.removeValue(forKey: taskID)
-        }
-        task?.cancel()
+        lock.withLock { st -> Task<Void, Never>? in
+            if st.active.contains(taskID) { st.stopped.insert(taskID) }; return st.reads.removeValue(forKey: taskID)
+        }?.cancel()
     }
 
-    private func begin(url: URL?, taskID: ObjectIdentifier) -> AssetReadBegin {
-        lock.withLock { state in
-            state.stoppedTaskIDs.remove(taskID)
-            if state.invalidated { return .invalidated }
-            guard let url else { return .missingURL }
-            guard let root = state.allowedRoot, let access = state.access else { return .missingAuthority }
-            let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first { $0.name == "plainsong-root" }?.value
-            guard token == state.plainsongRootToken else { return .staleToken }
-            state.activeTaskIDs.insert(taskID)
-            return .ready(AssetReadCapture(
-                plainsongRootToken: state.plainsongRootToken, access: access, allowedRoot: root, requestID: UUID()
+    /// LANE07_COMPLETION_FENCE: delivers a read only when token, grant, and generation still match.
+    private func permittedRoot(for job: ReadJob) -> URL? {
+        lock.withLock { st in
+            !st.stopped.contains(job.id) && !st.invalidated && job.info.token == st.token
+                && AssetAuthority.matches(job.info.access, st.access) ? st.allowedRoot : nil
+        }
+    }
+
+    private func beginJob(taskID: ObjectIdentifier, requestURL: URL?) -> Result<LockedJob?, Error> {
+        lock.withLock { st in
+            st.stopped.remove(taskID); if st.invalidated { return .success(nil) }
+            guard let url = requestURL else { return .failure(URLError(.badURL)) }
+            guard let root = st.allowedRoot, let acc = st.access else { return .failure(Failure.unavailable) }
+            let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "plainsong-root" }?.value
+            guard token == st.token else { return .failure(CocoaError(.fileReadNoPermission)) }
+            st.active.insert(taskID); return .success(.init(url: url, token: st.token, access: acc, root: root))
+        }
+    }
+
+    private func start(_ sink: TaskSink, taskID id: ObjectIdentifier) {
+        switch beginJob(taskID: id, requestURL: sink.url()) {
+        case .success(nil): return
+        case .failure(Failure.unavailable):
+            sink.fail(CocoaError(.fileReadNoPermission))
+            Task { @MainActor [weak self] in
+                if let self, !lock.withLock({ $0.invalidated }) { onCurrentFailure?(.unavailable) } // BUG-21
+            }
+        case let .failure(error): sink.fail(error)
+        case let .success(info?):
+            let job = ReadJob(sink: sink, id: id, info: info, req: UUID()), reader = currentReader()
+            let readTask = Task.detached { [weak self] in
+                defer { self?.lock.withLock { $0.active.remove(id); $0.stopped.remove(id); $0.reads[id] = nil } }
+                await self?.executeRead(job, reader: reader)
+            }
+            let superseded = lock.withLock { st -> Bool in
+                if st.invalidated || st.stopped.contains(id) { return true }
+                if st.active.contains(id) { st.reads[id] = readTask }; return false
+            }
+            if superseded { readTask.cancel() }
+        }
+    }
+
+    private nonisolated func executeRead(_ job: ReadJob, reader: (any PreviewAssetReading)?) async {
+        do {
+            let resolved = try AssetURLResolver(allowedRoot: job.info.root).resolve(job.info.url)
+            if !AssetURLPolicy.isSVG(resolved) { _ = try AssetURLPolicy.mimeType(for: resolved) }
+            let maxBytes = AssetURLPolicy.maximumPreviewByteCount(for: resolved)
+            if let sz = try? resolved.resourceValues(forKeys: [.fileSizeKey]).fileSize, Int64(sz) > maxBytes {
+                throw AssetURLPolicyError.fileTooLarge(actualBytes: Int64(sz), maxBytes: maxBytes)
+            }
+            guard await MainActor.run(body: { permittedRoot(for: job) != nil }) else { return }
+            try Task.checkCancellation()
+            guard let reader else { await failCurrent(job, failure: .unavailable); return }
+            let result = try await reader.read(.init(
+                requestID: job.req, resolvedURL: resolved, access: job.info.access,
+                maximumByteCount: Int(exactly: maxBytes) ?? .max
             ))
-        }
-    }
-
-    private func permission(for capture: AssetReadCapture, taskID: ObjectIdentifier) -> AssetReadCompletionPermission {
-        lock.withLock { state in
-            let current = AssetFenceState(
-                stopped: state.stoppedTaskIDs.contains(taskID), invalidated: state.invalidated,
-                token: state.plainsongRootToken, access: state.access, root: state.allowedRoot
-            )
-            return AssetReadCompletionFence.permission(captured: capture, current: current)
-        }
-    }
-
-    private func start(_ task: any PreviewAssetSchemeTask, taskID: ObjectIdentifier) {
-        switch begin(url: task.requestURL, taskID: taskID) {
-        case .invalidated: return
-        case .missingURL: task.fail(URLError(.badURL))
-        case .staleToken: task.fail(CocoaError(.fileReadNoPermission))
-        case .missingAuthority:
-            task.fail(CocoaError(.fileReadNoPermission))
-            report(.unavailable, capture: nil, taskID: taskID)
-        case let .ready(capture):
-            beginRead(task, capture: capture, taskID: taskID)
-        }
-    }
-
-    private func beginRead(_ task: any PreviewAssetSchemeTask, capture: AssetReadCapture, taskID: ObjectIdentifier) {
-        guard let requestURL = task.requestURL else { return }
-        let reader = currentReader()
-        let box = SchemeTaskBox(task)
-        let readTask = Task.detached { [weak self] in
-            defer { self?.finishTrackedTask(taskID) }
-            await self?.executeRead(requestURL: requestURL, capture: capture, taskID: taskID, reader: reader, box: box)
-        }
-        let superseded = lock.withLock { state -> Bool in
-            if state.invalidated || state.stoppedTaskIDs.contains(taskID) { return true }
-            if state.activeTaskIDs.contains(taskID) { state.reads[taskID] = readTask }
-            return false
-        }
-        if superseded { readTask.cancel() }
-    }
-
-    private nonisolated func finishTrackedTask(_ taskID: ObjectIdentifier) {
-        lock.withLock { state in
-            state.activeTaskIDs.remove(taskID)
-            state.stoppedTaskIDs.remove(taskID)
-            state.reads.removeValue(forKey: taskID)
-        }
-    }
-
-    private nonisolated func executeRead(
-        requestURL: URL, capture: AssetReadCapture, taskID: ObjectIdentifier,
-        reader: (any PreviewAssetReading)?, box: SchemeTaskBox
-    ) async {
-        let resolved: URL
-        do {
-            resolved = try AssetFilesystemPreparation.resolvedAssetURL(requestURL, allowedRoot: capture.allowedRoot)
-        } catch {
-            await failCurrent(box.task, failure: .mapped(from: error), capture: capture, taskID: taskID)
-            return
-        }
-        guard await acceptsDelivery(capture, taskID: taskID) else { return }
-        let request = PreviewAssetReadRequest(
-            requestID: capture.requestID, resolvedURL: resolved, access: capture.access,
-            maximumByteCount: Int(exactly: AssetURLPolicy.maximumPreviewByteCount(for: resolved)) ?? .max
-        )
-        do {
             try Task.checkCancellation()
-            guard let reader else {
-                await failCurrent(box.task, failure: .unavailable, capture: capture, taskID: taskID)
-                return
-            }
-            let result = try await reader.read(request)
-            try Task.checkCancellation()
-            guard let root = await deliveryRoot(box.task, result: result, capture: capture, taskID: taskID) else {
-                return
-            }
+            guard let root = await MainActor.run(body: { () -> URL? in
+                guard let root = permittedRoot(for: job) else { return nil }
+                guard result.requestID == job.req, AssetAuthority.matches(result.access, job.info.access) else {
+                    failCurrent(job, failure: .accessChanged); return nil
+                }
+                return root
+            }) else { return }
             let prepared = try AssetFilesystemPreparation.containedAsset(
                 result.bytes, fileURL: result.coordinatedURL, requestedURL: resolved, root: root
             )
-            try Task.checkCancellation()
-            await deliverPrepared(
-                box.task, asset: prepared.asset, displayURL: prepared.fileURL, capture: capture, taskID: taskID
-            )
-        } catch is CancellationError {
-            return
-        } catch {
-            await failCurrent(box.task, failure: .mapped(from: error), capture: capture, taskID: taskID)
-        }
+            try Task.checkCancellation(); await deliver(prepared, for: job)
+        } catch is CancellationError { return } catch { await failCurrent(job, failure: .mapped(from: error)) }
     }
 
     @MainActor
-    private func acceptsDelivery(_ capture: AssetReadCapture, taskID: ObjectIdentifier) -> Bool {
-        permission(for: capture, taskID: taskID).acceptsDelivery
+    private func deliver(_ prepared: AssetFilesystemPreparation.ContainedAsset, for job: ReadJob) {
+        let ok = { self.permittedRoot(for: job) != nil }; guard ok() else { return }
+        guard let response = AssetDeliveryResponse.make(url: job.sink.url() ?? prepared.fileURL, asset: prepared.asset)
+        else { failCurrent(job, failure: .providerFailed); return }
+        job.sink.resp(response); guard ok() else { return }
+        job.sink.data(prepared.asset.data); guard ok() else { return }
+        job.sink.done()
     }
 
     @MainActor
-    private func deliveryRoot(
-        _ task: any PreviewAssetSchemeTask, result: PreviewAssetReadResult,
-        capture: AssetReadCapture, taskID: ObjectIdentifier
-    ) -> URL? {
-        let perm = permission(for: capture, taskID: taskID)
-        guard perm.acceptsDelivery, let root = perm.allowedRoot else { return nil }
-        guard result.requestID == capture.requestID, AssetAuthority.matches(result.access, capture.access) else {
-            failCurrent(task, failure: .accessChanged, capture: capture, taskID: taskID)
-            return nil
-        }
-        return root
-    }
-
-    @MainActor
-    private func deliverPrepared(
-        _ task: any PreviewAssetSchemeTask, asset: AssetURLPolicyResult,
-        displayURL: URL, capture: AssetReadCapture, taskID: ObjectIdentifier
-    ) {
-        guard permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-        guard let response = AssetDeliveryResponse.make(url: task.requestURL ?? displayURL, asset: asset) else {
-            failCurrent(task, failure: .providerFailed, capture: capture, taskID: taskID)
-            return
-        }
-        task.receive(response: response)
-        guard permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-        task.receive(data: asset.data)
-        guard permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-        task.finish()
-    }
-
-    @MainActor
-    private func failCurrent(
-        _ task: any PreviewAssetSchemeTask, failure: PreviewAssetReadFailure,
-        capture: AssetReadCapture, taskID: ObjectIdentifier
-    ) {
-        guard permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-        task.fail(failure.schemeError)
-        onCurrentFailure?(failure)
-    }
-
-    private func report(_ failure: PreviewAssetReadFailure, capture: AssetReadCapture?, taskID: ObjectIdentifier) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            // BUG-21 fix: never deliver failure events after invalidation, even when capture == nil.
-            guard !lock.withLock({ $0.invalidated }) else { return }
-            if let capture { guard permission(for: capture, taskID: taskID).acceptsDelivery else { return } }
-            onCurrentFailure?(failure)
-        }
-    }
-}
-
-private extension PreviewAssetReadFailure {
-    var schemeError: Error {
-        switch self {
+    private func failCurrent(_ job: ReadJob, failure: PreviewAssetReadFailure) {
+        guard permittedRoot(for: job) != nil else { return }
+        let error: Error = switch failure {
         case .unavailable, .accessChanged, .outsideRoot: CocoaError(.fileReadNoPermission)
         case .unsupportedType: CocoaError(.fileReadCorruptFile)
         case .tooLarge: CocoaError(.fileReadTooLarge)
         case .providerFailed: CocoaError(.fileReadUnknown)
         }
-    }
-
-    static func mapped(from error: Error) -> PreviewAssetReadFailure {
-        switch error {
-        case let failure as PreviewAssetReadFailure: return failure
-        case let policy as AssetURLPolicyError:
-            switch policy {
-            case .unsupportedType, .kindChangedDuringRead: return .unsupportedType
-            case let .rejectedSVG(reason): SVGAssetDiagnostics.logRejection(reason); return .unsupportedType
-            case .fileTooLarge: return .tooLarge
-            case .missingFileSize: return .providerFailed
-            }
-        case is AssetURLResolverError: return .outsideRoot
-        default: return .providerFailed
-        }
-    }
-}
-
-private final class SchemeTaskBox: @unchecked Sendable {
-    let task: any PreviewAssetSchemeTask
-    init(_ task: any PreviewAssetSchemeTask) {
-        self.task = task
-    }
-}
-
-private final class WKAssetSchemeTask: PreviewAssetSchemeTask {
-    private let task: any WKURLSchemeTask
-    var requestURL: URL? {
-        task.request.url
-    }
-
-    init(_ task: any WKURLSchemeTask) {
-        self.task = task
-    }
-
-    func receive(response: URLResponse) {
-        task.didReceive(response)
-    }
-
-    func receive(data: Data) {
-        task.didReceive(data)
-    }
-
-    func finish() {
-        task.didFinish()
-    }
-
-    func fail(_ error: Error) {
-        task.didFailWithError(error)
+        job.sink.fail(error); onCurrentFailure?(failure)
     }
 }

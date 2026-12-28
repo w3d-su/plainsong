@@ -1,22 +1,13 @@
+import CryptoKit
 import Foundation
 import MarkdownCore
-import os
 @preconcurrency import WebKit
-#if os(macOS)
-    import AppKit
-#else
-    import UIKit
-#endif
 
-public enum PreviewKitInfo {
-    public static let version = "0.1.0"
-}
+public enum PreviewKitInfo { public static let version = "0.1.0" }
+enum PreviewPlatform { static let transparentPageThemes: Set = ["glacier-glass", "dusk-glass", "frosted-glass"] }
 
 public struct PreviewRenderTiming: Sendable, Equatable {
-    public let renderID: Int
-    public let version: Int
-    public let sentUptime: TimeInterval
-    public let completedUptime: TimeInterval
+    public let renderID: Int, version: Int, sentUptime: TimeInterval, completedUptime: TimeInterval
     public var duration: TimeInterval {
         completedUptime - sentUptime
     }
@@ -27,129 +18,169 @@ public struct PreviewRenderTiming: Sendable, Equatable {
     }
 }
 
-/// Nonisolated task registry so `PreviewController.deinit` cancels pending background/timeout
-/// work cleanly under Swift 6 strict concurrency (BUG-10).
-final class PreviewTeardownBag: Sendable {
-    private let tasks = OSAllocatedUnfairLock(initialState: [UUID: Task<Void, Never>]())
-
-    @discardableResult
-    func track(_ task: Task<Void, Never>) -> UUID {
-        let token = UUID()
-        tasks.withLock { $0[token] = task }
-        return token
-    }
-
-    func remove(_ token: UUID) {
-        tasks.withLock { _ = $0.removeValue(forKey: token) }
-    }
-
-    func cancelAll() {
-        let all = tasks.withLock { state -> [Task<Void, Never>] in
-            let values = Array(state.values)
-            state.removeAll()
-            return values
-        }
-        all.forEach { $0.cancel() }
-    }
-}
-
-/// Shared timeout + task-cancellation continuation state machine for export render, HTML export,
-/// and PDF piece capture. First resolution wins; timeout task is cancelled on settlement.
+/// Shared timeout + task-cancellation continuation state machine for export render, HTML export, and PDF capture.
 @MainActor
 final class CancellableTimeoutWaiter<Value: Sendable> {
-    private var continuation: CheckedContinuation<Value, Never>?
-    private var timeoutTask: Task<Void, Never>?
+    @MainActor private final class Box { var waiter: CancellableTimeoutWaiter<Value>? }
+    private var continuation: CheckedContinuation<Value, Never>?, timeoutTask: Task<Void, Never>?
 
     init(
         continuation: CheckedContinuation<Value, Never>,
-        timeoutNanoseconds: UInt64? = nil,
-        onTimeout: (@MainActor () -> Value)? = nil
+        timeoutNanoseconds: UInt64? = nil, onTimeout: (@MainActor () -> Value)? = nil
     ) {
         self.continuation = continuation
-        if let timeoutNanoseconds, let onTimeout {
+        if let ns = timeoutNanoseconds, let onTimeout {
             timeoutTask = Task { [weak self] in
-                do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
-                self?.resolve(onTimeout())
+                if await (try? Task.sleep(nanoseconds: ns)) != nil { self?.resolve(onTimeout()) }
             }
         }
     }
 
     func resolve(_ value: Value) {
         guard let cont = continuation else { return }
-        continuation = nil
-        timeoutTask?.cancel()
-        timeoutTask = nil
-        cont.resume(returning: value)
+        continuation = nil; timeoutTask?.cancel(); timeoutTask = nil; cont.resume(returning: value)
+    }
+
+    static func run(
+        timeout: UInt64, abort: @escaping @MainActor (Bool) -> Value, start: (CancellableTimeoutWaiter<Value>) -> Void
+    ) async -> Value {
+        let box = Box()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                guard !Task.isCancelled else { cont.resume(returning: abort(false)); return }
+                let waiter = CancellableTimeoutWaiter(
+                    continuation: cont, timeoutNanoseconds: timeout, onTimeout: { abort(true) }
+                )
+                box.waiter = waiter; start(waiter)
+            }
+        } onCancel: { Task { @MainActor in box.waiter?.resolve(abort(false)) } }
     }
 }
-
-enum PreviewPlatform {
-    static let transparentPageThemes: Set<String> = ["glacier-glass", "dusk-glass", "frosted-glass"]
-
-    @MainActor
-    static func configureTransparentBackground(_ webView: WKWebView) {
-        #if os(macOS)
-            webView.underPageBackgroundColor = .clear
-            webView.wantsLayer = true
-            webView.layer?.backgroundColor = NSColor.clear.cgColor
-        #else
-            webView.isOpaque = false
-            webView.backgroundColor = .clear
-            webView.scrollView.backgroundColor = .clear
-            webView.underPageBackgroundColor = .clear
-        #endif
-    }
-
-    @MainActor
-    static func setDrawsBaseBackground(_ draws: Bool, in webView: WKWebView) {
-        #if os(macOS)
-            guard webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) else { return }
-            webView.setValue(draws, forKey: "drawsBackground")
-        #endif
-    }
-
-    @MainActor
-    static func openExternalURL(_ url: URL) {
-        #if os(macOS)
-            NSWorkspace.shared.open(url)
-        #else
-            UIApplication.shared.open(url, options: [:], completionHandler: nil)
-        #endif
-    }
-}
-
-// MARK: - Initial Readiness Watchdog & WebContent Recovery
 
 @MainActor
 struct PreviewInitialReadiness {
     typealias Cancellation = @MainActor () -> Void
     typealias Scheduler = @MainActor (UInt64, @escaping @MainActor () -> Void) -> Cancellation
-
     static let timeoutNanoseconds: UInt64 = 2_500_000_000
     #if os(iOS)
         static let retriesSilentInitialLoadByDefault = true
     #else
         static let retriesSilentInitialLoadByDefault = false
     #endif
-    var epoch: UUID?
-    var cancellation: Cancellation?
-    var isFinished = false
-    var requiresRetryProbe = false
+    var epoch: UUID?, cancellation: Cancellation?, isFinished = false, requiresRetryProbe = false
 
     mutating func finish() {
-        isFinished = true
-        epoch = nil
-        let cancel = cancellation
-        cancellation = nil
-        cancel?()
+        isFinished = true; epoch = nil; let cancel = cancellation; cancellation = nil; cancel?()
     }
 
     static func schedule(after delay: UInt64, fire: @escaping @MainActor () -> Void) -> Cancellation {
-        let task = Task { @MainActor in
-            do { try await Task.sleep(nanoseconds: delay) } catch { return }
-            fire()
-        }
+        let task = Task { @MainActor in if await (try? Task.sleep(nanoseconds: delay)) != nil { fire() } }
         return { task.cancel() }
+    }
+}
+
+struct PreviewRemoteImageRules {
+    let blockAll: WKContentRuleList?, httpsImages: WKContentRuleList?
+    func rule(allowingHTTPSImages: Bool) -> WKContentRuleList? {
+        allowingHTTPSImages && blockAll != nil ? httpsImages : blockAll
+    }
+}
+
+@MainActor
+enum PreviewRemoteImageRuleStore {
+    private static let blockEntries = #"{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},"#
+        + #"{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}}"#
+    static let blockSource = "[\(blockEntries)]"
+    static let imagesSource = "[\(blockEntries),"
+        + #"{"trigger":{"url-filter":"^https://","resource-type":["image"]},"#
+        + #""action":{"type":"ignore-previous-rules"}}]"#
+    static var blockIdentifier: String {
+        identifier(prefix: "plainsong-preview-block", source: blockSource)
+    }
+
+    static var imagesIdentifier: String {
+        identifier(prefix: "plainsong-preview-https-images", source: imagesSource)
+    }
+
+    static func identifier(prefix: String, source: String) -> String {
+        "\(prefix)-\(SHA256.hash(data: Data(source.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined())"
+    }
+
+    private static var cached: PreviewRemoteImageRules?, inFlight = false, retiredRemoved = false
+    private static var protectedIdentifiers: Set<String> = [], waiters: [UUID: (PreviewRemoteImageRules) -> Void] = [:]
+
+    static func cachedRules() -> PreviewRemoteImageRules? {
+        cached
+    }
+
+    static func protectStoredRules(_ ids: [String]) {
+        protectedIdentifiers.formUnion(ids)
+    }
+
+    static func unprotectStoredRules(_ ids: [String]) {
+        protectedIdentifiers.subtract(ids)
+    }
+
+    static func isProtected(_ id: String) -> Bool {
+        protectedIdentifiers.contains(id)
+    }
+
+    static func whenReady(_ completion: @escaping (PreviewRemoteImageRules) -> Void) {
+        if let cached, cached.httpsImages != nil { completion(cached); return } // BUG-15
+        waiters[UUID()] = completion; startIfNeeded()
+    }
+
+    /// BUG-15: observes Task cancellation so cancelled callers never hang if WebKit stalls.
+    static func rules() async -> PreviewRemoteImageRules {
+        if let cached, cached.httpsImages != nil { return cached }
+        guard !Task.isCancelled else { return .init(blockAll: nil, httpsImages: nil) }
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                if Task.isCancelled { cont.resume(returning: .init(blockAll: nil, httpsImages: nil)); return }
+                waiters[token] = { cont.resume(returning: $0) }; startIfNeeded()
+            }
+        } onCancel: {
+            Task { @MainActor in waiters.removeValue(forKey: token)?(.init(blockAll: nil, httpsImages: nil)) }
+        }
+    }
+
+    static func removeUnprotectedStaleRules() async {
+        let keep: Set = [blockIdentifier, imagesIdentifier]
+        let stale = await (WKContentRuleListStore.default().availableIdentifiers() ?? []).filter {
+            ($0.hasPrefix("plainsong-preview-") || $0 == "plainsong-export-no-http-v1")
+                && !keep.contains($0) && !protectedIdentifiers.contains($0)
+        }
+        for id in stale where !protectedIdentifiers.contains(id) {
+            try? await WKContentRuleListStore.default().removeContentRuleList(forIdentifier: id)
+        }
+    }
+
+    static func loadRule(identifier: String, source: String) async -> WKContentRuleList? {
+        guard let store = WKContentRuleListStore.default() else { return nil }
+        if let hit = await withCheckedContinuation({ (cont: CheckedContinuation<WKContentRuleList?, Never>) in
+            store.lookUpContentRuleList(forIdentifier: identifier) { rule, _ in cont.resume(returning: rule) }
+        }) { return hit }
+        return await withCheckedContinuation { cont in
+            store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: source) { rule, _ in
+                cont.resume(returning: rule)
+            }
+        }
+    }
+
+    private static func startIfNeeded() {
+        guard !inFlight else { return }; inFlight = true
+        if !retiredRemoved { retiredRemoved = true; Task { await removeUnprotectedStaleRules() } }
+        let existingBlock = cached?.blockAll
+        Task { @MainActor in
+            async let blockTask = existingBlock == nil
+                ? loadRule(identifier: blockIdentifier, source: blockSource) : existingBlock
+            async let imagesTask = loadRule(identifier: imagesIdentifier, source: imagesSource)
+            let block = await blockTask, images = block == nil ? nil : await imagesTask
+            let result = PreviewRemoteImageRules(blockAll: block, httpsImages: images)
+            inFlight = false; cached = block == nil ? nil : result
+            let pending = Array(waiters.values); waiters.removeAll(); pending.forEach { $0(result) }
+        }
     }
 }
 
@@ -158,73 +189,81 @@ extension PreviewController {
 
     func startInitialReadinessWatchdog() {
         guard retriesSilentInitialLoad, !initialReadiness.isFinished, initialReadiness.epoch == nil else { return }
-        let epoch = UUID()
-        initialReadiness.epoch = epoch
+        let epoch = UUID(); initialReadiness.epoch = epoch
         let cancel = initialReadinessScheduler(PreviewInitialReadiness.timeoutNanoseconds) { [weak self] in
-            self?.initialReadinessTimedOut(epoch: epoch)
+            guard let self, initialReadiness.epoch == epoch else { return }
+            initialReadiness.finish()
+            guard !isInvalidated, !isReady, !webContentProcessTerminated, renderDispatch.inFlightRenderID == nil,
+                  renderDispatch.lastSent == nil, pendingHTMLExport == nil else { return }
+            initialReadiness.requiresRetryProbe = true; resetRenderDispatch(keepingPending: true)
+            loadPreviewPage(stoppingCurrentLoad: true)
         }
         if initialReadiness.epoch == epoch { initialReadiness.cancellation = cancel } else { cancel() }
-    }
-
-    func finishInitialReadinessWatchdog() {
-        initialReadiness.finish()
-    }
-
-    private func initialReadinessTimedOut(epoch: UUID) {
-        guard initialReadiness.epoch == epoch else { return }
-        finishInitialReadinessWatchdog()
-        guard !isInvalidated, !isReady, !webContentProcessTerminated,
-              renderDispatch.inFlightRenderID == nil, renderDispatch.lastSent == nil,
-              pendingHTMLExport == nil else { return }
-        initialReadiness.requiresRetryProbe = true
-        resetRenderDispatch(keepingPending: true)
-        loadPreviewPage(stoppingCurrentLoad: true)
     }
 
     func recoverFromWebContentTermination(resubmitting request: PreviewRenderRequest?) {
         guard recoversFromWebContentTermination, !isInvalidated else { return }
         consecutiveWebContentTerminations += 1
         guard consecutiveWebContentTerminations <= Self.maximumConsecutiveRecoveries else { return }
-        if let request { resubmitRender(request) }
-        reloadPreviewPageAfterTermination()
+        if let req = request {
+            _ = dispatchRender(change: req.change, baseDir: req.baseDir, assetRootID: req.assetRootID)
+        }
+        webContentProcessTerminated = false; loadPreviewPage()
     }
 
-    func noteRenderCompletedForRecovery() {
-        consecutiveWebContentTerminations = 0
+    func enforcedRemoteImageAllowance(_ requested: Bool) -> Bool {
+        guard !locksRemoteImagesOff else { return false }
+        guard let rules = liveRemoteImageRules else { return requested }
+        let allowed = requested && rules.httpsImages != nil, next = rules.rule(allowingHTTPSImages: allowed)
+        if activeContentRuleList !== next {
+            let ucc = webView.configuration.userContentController, prev = activeContentRuleList
+            if let next { ucc.add(next) }; if let prev { ucc.remove(prev) }; activeContentRuleList = next
+        }
+        return allowed
     }
 
-    func retryExhaustedRecoveryForNewRender() {
-        guard recoversFromWebContentTermination, webContentProcessTerminated, !isInvalidated,
-              consecutiveWebContentTerminations > Self.maximumConsecutiveRecoveries
-        else { return }
-        consecutiveWebContentTerminations = Self.maximumConsecutiveRecoveries
-        reloadPreviewPageAfterTermination()
+    func beginRemoteImageRecovery(consumeDocumentAttempt: Bool) {
+        guard awaitsRemoteImageRules, remoteImageNetworkUnavailable,
+              liveRemoteImageRules == nil, !remoteImageRecoveryInFlight else { return }
+        if consumeDocumentAttempt {
+            let docID = presentedDocumentIdentifier ?? ""
+            guard docID != remoteImageRecoveryDocumentID else { return }; remoteImageRecoveryDocumentID = docID
+        }
+        remoteImageRecoveryInFlight = true
+        (remoteImageRulesLoader ?? PreviewRemoteImageRuleStore.whenReady) { [weak self] rules in
+            guard let self else { return }; remoteImageRecoveryInFlight = false
+            guard !isInvalidated, liveRemoteImageRules == nil, remoteImageNetworkUnavailable,
+                  rules.blockAll != nil else { return }
+            applyCompiledRemoteImageRules(rules)
+        }
     }
 
     /// Completion-handler bridge avoiding mixed Swift-5/6 async `evaluateJavaScript` thunk crashes.
     func evaluateJavaScriptReply(_ script: String) async throws -> Any? {
-        let reply = JavaScriptReplyBox()
+        @MainActor final class Box { var value: Any? }; let reply = Box()
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            webView.evaluateJavaScript(script, completionHandler: { result, error in
-                if let error { cont.resume(throwing: error) } else { reply.value = result; cont.resume() }
+            webView.evaluateJavaScript(script, completionHandler: { res, err in
+                if let err { cont.resume(throwing: err) } else { reply.value = res; cont.resume() }
             })
         }
         return reply.value
     }
 }
 
-@MainActor
-private final class JavaScriptReplyBox { var value: Any? }
-
-// MARK: - iOS Preview Contracts & Event Hub
-
 extension PreviewController: IOSPreviewControlling, PreviewAssetAccessChecking {
     public func render(
-        _ snapshot: DocumentSnapshot,
-        identity: IOSDocumentIdentity,
-        assetAccess: PreviewAssetAccessContext?
+        _ snapshot: DocumentSnapshot, identity: IOSDocumentIdentity, assetAccess: PreviewAssetAccessContext?
     ) {
-        prepareIOSRender(snapshot, identity: identity, assetAccess: assetAccess)
+        guard !isInvalidated else { return }
+        setPresentedDocumentIdentifier(identity.rawValue.uuidString)
+        let install = assetSchemeHandler.updateAuthority(assetAccess)
+        if install.reportsMissingDirectoryGrant { emitPreviewEvent(.failed(.unavailable)) }
+        let change = DocumentTextChange(
+            text: snapshot.text, version: snapshot.version, fileKind: snapshot.fileKind, fileURL: snapshot.fileURL
+        )
+        exportAssetAccess = assetAccess
+        let ctx = Self.grantedAssetContext(fileURL: snapshot.fileURL, access: assetAccess)
+        _ = prepareRender(change, session: nil, identity: identity, assetContext: ctx, assetRootID: install.token)
     }
 
     public func setRemoteImagesAllowed(_ allowed: Bool) {
@@ -240,98 +279,62 @@ extension PreviewController: IOSPreviewControlling, PreviewAssetAccessChecking {
     }
 
     public func observe(_ handler: @escaping @MainActor (IOSPreviewEvent) -> Void) -> any IOSObservation {
-        let observation = eventHub.add(handler)
+        let obs = eventHub.add(handler)
         if remoteImageNetworkUnavailable { handler(.contentRuleUnavailable) }
-        return observation
+        return obs
     }
 
     func emitPreviewEvent(_ event: IOSPreviewEvent) {
-        guard !isInvalidated else { return }
-        eventHub.emit(event)
+        if !isInvalidated { eventHub.emit(event) }
     }
 
     nonisolated static func assetContext(fileURL: URL?, workspaceRootURL: URL?) -> PreviewAssetContext {
-        guard let fileURL = fileURL?.standardizedFileURL else {
-            return PreviewAssetContext(allowedRoot: workspaceRootURL?.standardizedFileURL, baseDir: nil)
+        guard let url = fileURL?.standardizedFileURL else {
+            return .init(allowedRoot: workspaceRootURL?.standardizedFileURL, baseDir: nil)
         }
-        guard let root = workspaceRootURL?.standardizedFileURL else {
-            return PreviewAssetContext(
-                allowedRoot: fileURL.deletingLastPathComponent().standardizedFileURL,
-                baseDir: nil
-            )
-        }
-        let rootPath = AssetContainment.directoryPath(root.resolvingSymlinksInPath())
-        let candidatePath = fileURL.resolvingSymlinksInPath().path(percentEncoded: false)
-        guard AssetContainment.isContained(path: candidatePath, within: rootPath) else {
-            return PreviewAssetContext(
-                allowedRoot: fileURL.deletingLastPathComponent().standardizedFileURL,
-                baseDir: nil
-            )
-        }
-        return PreviewAssetContext(
-            allowedRoot: root,
-            baseDir: AssetContainment.pathRelative(of: fileURL.deletingLastPathComponent(), to: root)
-        )
+        let parent = url.deletingLastPathComponent().standardizedFileURL
+        guard let root = workspaceRootURL?.standardizedFileURL, AssetContainment.isContained(
+            path: url.resolvingSymlinksInPath().path(percentEncoded: false),
+            within: AssetContainment.directoryPath(root.resolvingSymlinksInPath())
+        ) else { return .init(allowedRoot: parent, baseDir: nil) }
+        return .init(allowedRoot: root, baseDir: AssetContainment.pathRelative(of: parent, to: root))
     }
 
     nonisolated static func grantedAssetContext(
-        fileURL: URL?,
-        access: PreviewAssetAccessContext?
+        fileURL: URL?, access: PreviewAssetAccessContext?
     ) -> PreviewAssetContext {
-        guard let access else { return PreviewAssetContext(allowedRoot: nil, baseDir: nil) }
-        guard let fileURL = fileURL?.standardizedFileURL else {
-            return PreviewAssetContext(allowedRoot: access.allowedRoot, baseDir: nil)
-        }
-        return PreviewAssetContext(
-            allowedRoot: access.allowedRoot,
-            baseDir: AssetContainment.pathRelative(of: fileURL.deletingLastPathComponent(), to: access.allowedRoot)
-        )
-    }
-}
-
-@MainActor
-final class PreviewEventObservation: IOSObservation {
-    private var handler: (@MainActor (IOSPreviewEvent) -> Void)?
-    var onCancel: (@MainActor () -> Void)?
-
-    init(_ handler: @escaping @MainActor (IOSPreviewEvent) -> Void) {
-        self.handler = handler
-    }
-
-    func emit(_ event: IOSPreviewEvent) {
-        handler?(event)
-    }
-
-    func cancel() {
-        handler = nil; onCancel?(); onCancel = nil
+        guard let access else { return .init(allowedRoot: nil, baseDir: nil) }
+        let parent = fileURL?.standardizedFileURL.deletingLastPathComponent()
+        let base = parent.flatMap { AssetContainment.pathRelative(of: $0, to: access.allowedRoot) }
+        return .init(allowedRoot: access.allowedRoot, baseDir: base)
     }
 }
 
 @MainActor
 final class PreviewEventHub {
-    private var observations: [ObjectIdentifier: PreviewEventObservation] = [:]
-    private var invalidated = false
-    var observationCount: Int {
-        observations.count
+    private final class Token: IOSObservation {
+        var onCancel: (@MainActor () -> Void)?
+        func cancel() {
+            onCancel?(); onCancel = nil
+        }
     }
 
-    func add(_ handler: @escaping @MainActor (IOSPreviewEvent) -> Void) -> PreviewEventObservation {
-        let obs = PreviewEventObservation(handler)
-        guard !invalidated else { obs.cancel(); return obs }
-        let key = ObjectIdentifier(obs)
-        observations[key] = obs
-        obs.onCancel = { [weak self] in self?.observations.removeValue(forKey: key) }
-        return obs
+    private var handlers: [ObjectIdentifier: @MainActor (IOSPreviewEvent) -> Void] = [:], invalidated = false
+    var observationCount: Int {
+        handlers.count
+    }
+
+    func add(_ handler: @escaping @MainActor (IOSPreviewEvent) -> Void) -> any IOSObservation {
+        let token = Token(); guard !invalidated else { return token }
+        let key = ObjectIdentifier(token); handlers[key] = handler
+        token.onCancel = { [weak self] in self?.handlers.removeValue(forKey: key) }; return token
     }
 
     func emit(_ event: IOSPreviewEvent) {
-        observations.values.forEach { $0.emit(event) }
+        handlers.values.forEach { $0(event) }
     }
 
     func invalidate() {
-        invalidated = true
-        let pending = Array(observations.values)
-        observations.removeAll()
-        pending.forEach { $0.cancel() }
+        invalidated = true; handlers.removeAll()
     }
 }

@@ -1,313 +1,267 @@
 import Foundation
 import MarkdownCore
+import SwiftUI
+@preconcurrency import WebKit
 
-struct PreviewRenderRequest {
-    let change: DocumentTextChange
-    let renderID: Int
-    let baseDir: String?
-    let assetRootID: String
+#if os(macOS)
+    public typealias PreviewPlatformView = NSView
+    private typealias PreviewPlatformRepresentable = NSViewRepresentable
+#else
+    public typealias PreviewPlatformView = UIView
+    private typealias PreviewPlatformRepresentable = UIViewRepresentable
+#endif
+
+public struct MarkdownPreviewWebView: PreviewPlatformRepresentable {
+    private let controller: PreviewController
+    public init(controller: PreviewController) {
+        self.controller = controller
+    }
+
+    #if os(macOS)
+        public func makeNSView(context _: Context) -> PreviewWebHostView {
+            .init(webView: controller.webView)
+        }
+
+        public func updateNSView(_ view: PreviewWebHostView, context _: Context) {
+            view.attach(webView: controller.webView)
+        }
+    #else
+        public func makeUIView(context _: Context) -> PreviewWebHostView {
+            .init(webView: controller.webView)
+        }
+
+        public func updateUIView(_ view: PreviewWebHostView, context _: Context) {
+            view.attach(webView: controller.webView)
+        }
+    #endif
 }
 
+public final class PreviewWebHostView: PreviewPlatformView {
+    private weak var hostedWebView: WKWebView?
+
+    init(webView: WKWebView) {
+        super.init(frame: .zero)
+        #if os(macOS)
+            wantsLayer = true
+        #else
+            backgroundColor = .clear
+        #endif
+        attach(webView: webView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    #if os(macOS)
+        override public var isFlipped: Bool {
+            true
+        }
+
+        override public func layout() {
+            super.layout(); hostedWebView?.frame = bounds
+        }
+    #else
+        override public var intrinsicContentSize: CGSize {
+            CGSize(width: 320, height: 240)
+        }
+
+        override public func layoutSubviews() {
+            super.layoutSubviews(); hostedWebView?.frame = bounds
+        }
+    #endif
+
+    public func attach(webView: WKWebView) {
+        guard hostedWebView !== webView || webView.superview !== self else { return }
+        hostedWebView?.removeFromSuperview(); hostedWebView = webView
+        webView.removeFromSuperview(); webView.frame = bounds
+        #if os(macOS)
+            webView.autoresizingMask = [.width, .height]; addSubview(webView); needsLayout = true
+        #else
+            webView.translatesAutoresizingMaskIntoConstraints = true
+            webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]; addSubview(webView); setNeedsLayout()
+        #endif
+    }
+}
+
+struct PreviewRenderRequest { let change: DocumentTextChange, renderID: Int, baseDir: String?, assetRootID: String }
+struct PreviewAssetContextCacheEntry { let fileURL: URL?, workspaceRootURL: URL?, context: PreviewAssetContext }
+
 struct PreviewRenderDispatch {
-    var inFlightRenderID: Int?
-    var pending: PreviewRenderRequest?
-    var watchdogTask: Task<Void, Never>?
-    var watchdogToken: UUID?
-    var lastSent: PreviewRenderRequest?
-    /// BUG-18 fix: bounded renderID -> sentUptime table so >2s renders completing after the
-    /// watchdog fires still report accurate telemetry instead of being silently dropped.
-    var sentUptimes: [Int: TimeInterval] = [:]
-    var sentUptimeOrder: [Int] = []
+    var inFlightRenderID: Int?, pending: PreviewRenderRequest?, lastSent: PreviewRenderRequest?
+    /// BUG-18: bounded renderID -> sentUptime table so >2s renders completing after watchdog still report telemetry.
+    var sentUptimes: [Int: TimeInterval] = [:], sentUptimeOrder: [Int] = []
     var inFlightSentUptime: TimeInterval? {
         inFlightRenderID.flatMap { sentUptimes[$0] }
     }
 
     mutating func recordSentUptime(_ uptime: TimeInterval, for renderID: Int) {
-        sentUptimes[renderID] = uptime
-        sentUptimeOrder.append(renderID)
+        sentUptimes[renderID] = uptime; sentUptimeOrder.append(renderID)
         while sentUptimeOrder.count > 16 {
-            let evicted = sentUptimeOrder.removeFirst()
-            sentUptimes.removeValue(forKey: evicted)
+            sentUptimes.removeValue(forKey: sentUptimeOrder.removeFirst())
         }
     }
 }
 
 struct PreviewRenderSubmission {
     struct Key: Equatable {
-        let version: Int
-        let fileKind: FileKind
-        let fileURL: URL?
-        let documentIdentifier: String?
-        let workspaceAssetRootURL: URL?
-        var theme: String
-        var allowRemoteImages: Bool
-        var lineBreaks: PreviewLineBreaks
+        let version: Int, fileKind: FileKind, fileURL: URL?, documentIdentifier: String?, workspaceAssetRootURL: URL?
+        var theme: String, allowRemoteImages: Bool, lineBreaks: PreviewLineBreaks
     }
 
-    weak var session: DocumentSession?
-    let renderID: Int
-    var key: Key
-}
-
-struct PreviewAssetContextCacheEntry {
-    let fileURL: URL?
-    let workspaceRootURL: URL?
-    let context: PreviewAssetContext
+    weak var session: DocumentSession?; let renderID: Int; var key: Key
 }
 
 extension PreviewController {
-    func renderSubmission(
-        _ change: DocumentTextChange, session: DocumentSession, renderID: Int
-    ) -> PreviewRenderSubmission {
-        PreviewRenderSubmission(session: session, renderID: renderID, key: renderSubmissionKey(change))
-    }
-
-    func isAlreadySubmitted(_ change: DocumentTextChange, session: DocumentSession) -> Bool {
-        guard let last = lastSubmittedRender, last.session === session else { return false }
-        return last.key == renderSubmissionKey(change)
-    }
-
-    private func renderSubmissionKey(_ change: DocumentTextChange) -> PreviewRenderSubmission.Key {
-        PreviewRenderSubmission.Key(
+    func renderSubmissionKey(_ change: DocumentTextChange) -> PreviewRenderSubmission.Key {
+        .init(
             version: change.version, fileKind: change.fileKind, fileURL: change.fileURL,
             documentIdentifier: presentedDocumentIdentifier ?? change.fileURL?.standardizedFileURL.absoluteString,
-            workspaceAssetRootURL: workspaceAssetRootURL,
-            theme: theme, allowRemoteImages: allowRemoteImages, lineBreaks: lineBreaks
+            workspaceAssetRootURL: workspaceAssetRootURL, theme: theme,
+            allowRemoteImages: allowRemoteImages, lineBreaks: lineBreaks
         )
-    }
-
-    func enqueueRender(_ request: PreviewRenderRequest) {
-        renderDispatch.pending = request
-        retryExhaustedRecoveryForNewRender()
-        dispatchPendingRenderIfIdle()
     }
 
     func dispatchPendingRenderIfIdle() {
         guard isReady, !isInvalidated, renderDispatch.inFlightRenderID == nil,
-              let request = renderDispatch.pending else { return }
-        renderDispatch.pending = nil
-        renderDispatch.inFlightRenderID = request.renderID
-        renderDispatch.lastSent = request
+              let req = renderDispatch.pending else { return }
+        let rid = req.renderID; renderDispatch.pending = nil
+        renderDispatch.inFlightRenderID = rid; renderDispatch.lastSent = req
         if renderTimingObserver != nil {
-            renderDispatch.recordSentUptime(ProcessInfo.processInfo.systemUptime, for: request.renderID)
+            renderDispatch.recordSentUptime(ProcessInfo.processInfo.systemUptime, for: rid)
         }
-        startRenderWatchdog(for: request.renderID)
-        if lastSubmittedRender?.renderID == request.renderID {
-            lastSubmittedRender?.key.theme = theme
-            lastSubmittedRender?.key.allowRemoteImages = allowRemoteImages
+        let timeout = renderWatchdogNanoseconds
+        setRenderWatchdog(Task { [weak self] in
+            if await (try? Task.sleep(nanoseconds: timeout)) != nil { self?.renderDidSettle(rid) }
+        })
+        if lastSubmittedRender?.renderID == rid {
+            lastSubmittedRender?.key.theme = theme; lastSubmittedRender?.key.allowRemoteImages = allowRemoteImages
             lastSubmittedRender?.key.lineBreaks = lineBreaks
         }
         let payload = RenderPayload(
-            change: request.change, renderID: request.renderID, theme: theme,
-            allowRemoteImages: allowRemoteImages, baseDir: request.baseDir,
-            assetRootID: request.assetRootID, lineBreaks: lineBreaks
+            change: req.change, renderID: rid, theme: theme, allowRemoteImages: allowRemoteImages,
+            baseDir: req.baseDir, assetRootID: req.assetRootID, lineBreaks: lineBreaks
         )
-        let rid = request.renderID
-        send(.render(payload)) { [weak self] delivered in
-            guard !delivered else { return }
-            self?.renderDeliveryFailed(rid)
+        send(.render(payload)) { [weak self] ok in
+            guard !ok, let self else { return }
+            if lastSubmittedRender?.renderID == rid { lastSubmittedRender = nil }
+            renderDispatch.sentUptimes.removeValue(forKey: rid); renderDidSettle(rid)
         }
-    }
-
-    func reportRenderTiming(_ payload: RenderCompletePayload) {
-        guard let observer = renderTimingObserver,
-              let sent = renderDispatch.sentUptimes.removeValue(forKey: payload.renderID)
-        else { return }
-        observer(PreviewRenderTiming(
-            renderID: payload.renderID, version: payload.version,
-            sentUptime: sent, completedUptime: ProcessInfo.processInfo.systemUptime
-        ))
     }
 
     func renderDidSettle(_ renderID: Int) {
         guard let inFlight = renderDispatch.inFlightRenderID, renderID >= inFlight else { return }
-        renderDispatch.inFlightRenderID = nil
-        clearRenderWatchdog()
-        dispatchPendingRenderIfIdle()
+        renderDispatch.inFlightRenderID = nil; setRenderWatchdog(nil); dispatchPendingRenderIfIdle()
     }
 
     func resetRenderDispatch(keepingPending: Bool) {
-        clearRenderWatchdog()
-        let pending = keepingPending ? renderDispatch.pending : nil
-        renderDispatch = PreviewRenderDispatch(pending: pending)
-        lastSubmittedRender = nil
+        setRenderWatchdog(nil); lastSubmittedRender = nil
+        renderDispatch = PreviewRenderDispatch(pending: keepingPending ? renderDispatch.pending : nil)
     }
 
-    private func renderDeliveryFailed(_ renderID: Int) {
-        if lastSubmittedRender?.renderID == renderID { lastSubmittedRender = nil }
-        renderDispatch.sentUptimes.removeValue(forKey: renderID)
-        renderDidSettle(renderID)
-    }
-
-    private func startRenderWatchdog(for renderID: Int) {
-        clearRenderWatchdog()
-        let timeout = renderWatchdogNanoseconds
-        let task = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: timeout) } catch { return }
-            self?.renderDidSettle(renderID)
-        }
-        renderDispatch.watchdogTask = task
-        renderDispatch.watchdogToken = teardown.track(task)
-    }
-
-    private func clearRenderWatchdog() {
-        renderDispatch.watchdogTask?.cancel()
-        renderDispatch.watchdogTask = nil
-        if let token = renderDispatch.watchdogToken {
-            teardown.remove(token)
-            renderDispatch.watchdogToken = nil
-        }
+    private func setRenderWatchdog(_ task: Task<Void, Never>?) {
+        watchdogLock.withLock { let old = $0; $0 = task; return old }?.cancel()
     }
 
     func cachedAssetContext(fileURL: URL?) -> PreviewAssetContext {
-        if let cached = assetContextCache,
-           cached.fileURL == fileURL, cached.workspaceRootURL == workspaceAssetRootURL
-        {
-            return cached.context
-        }
-        let context = Self.assetContext(fileURL: fileURL, workspaceRootURL: workspaceAssetRootURL)
-        assetContextCache = PreviewAssetContextCacheEntry(
-            fileURL: fileURL, workspaceRootURL: workspaceAssetRootURL, context: context
-        )
-        return context
+        if let hit = assetContextCache, hit.fileURL == fileURL,
+           hit.workspaceRootURL == workspaceAssetRootURL { return hit.context }
+        let ctx = Self.assetContext(fileURL: fileURL, workspaceRootURL: workspaceAssetRootURL)
+        assetContextCache = .init(fileURL: fileURL, workspaceRootURL: workspaceAssetRootURL, context: ctx); return ctx
     }
 }
-
-// MARK: - Viewport & Document-Bound Scroll Delivery
 
 public extension PreviewController {
     func setPresentedDocumentIdentifier(_ identifier: String?) {
         presentedDocumentIdentifier = identifier
-        scrollDeliveryState.presentedDocumentDidChange(to: identifier)
+        if let pending = scrollDeliveryState.pendingDelivery, pending.documentIdentifier != identifier {
+            scrollDeliveryState.failPendingDelivery()
+        }
     }
 
     func scrollToLine(
-        _ line: Int,
-        animated: Bool,
-        documentIdentifier: String? = nil,
-        completion: (@MainActor (Bool) -> Void)? = nil
+        _ line: Int, animated: Bool, documentIdentifier: String? = nil, completion: (@MainActor (Bool) -> Void)? = nil
     ) {
         let payload = ScrollToLinePayload(line: line, animated: animated)
         guard let documentIdentifier else {
-            if let completion { send(.scrollToLine(payload), completion: completion) } else {
-                sendViewportScroll(payload)
-            }
-            return
+            guard let completion else { sendViewportScroll(payload); return }
+            send(.scrollToLine(payload), completion: completion); return
         }
-        viewportScrollQueue.pending = nil
+        scrollDeliveryState.viewportPending = nil
         if let delivery = scrollDeliveryState.requestScroll(
             payload: payload, documentIdentifier: documentIdentifier, isReady: isReady, completion: completion
-        ) {
-            send(.scrollToLine(delivery.payload), completion: delivery.completion)
-        }
+        ) { send(.scrollToLine(delivery.payload), completion: delivery.completion) }
     }
 
     internal func flushPendingScrollDeliveryIfReady() {
-        guard let delivery = scrollDeliveryState.takeDeliverable(isReady: isReady) else { return }
-        viewportScrollQueue.pending = nil
-        send(.scrollToLine(delivery.payload), completion: delivery.completion)
+        let state = scrollDeliveryState
+        guard let pending = state.pendingDelivery, state.canDeliver(pending, isReady: isReady) else { return }
+        scrollDeliveryState.pendingDelivery = nil; scrollDeliveryState.viewportPending = nil
+        send(.scrollToLine(pending.payload), completion: pending.completion)
     }
 
     private func sendViewportScroll(_ payload: ScrollToLinePayload) {
-        guard !viewportScrollQueue.isInFlight else { viewportScrollQueue.pending = payload; return }
-        viewportScrollQueue.isInFlight = true
-        let gen = viewportScrollQueue.generation
-        send(.scrollToLine(payload)) { [weak self] _ in self?.viewportScrollDidFinish(generation: gen) }
-    }
-
-    private func viewportScrollDidFinish(generation: UInt64) {
-        guard viewportScrollQueue.generation == generation else { return }
-        viewportScrollQueue.isInFlight = false
-        guard let next = viewportScrollQueue.pending else { return }
-        viewportScrollQueue.pending = nil
-        sendViewportScroll(next)
-    }
-}
-
-struct PreviewViewportScrollQueue {
-    var isInFlight = false
-    var pending: ScrollToLinePayload?
-    var generation: UInt64 = 0
-
-    mutating func reset() {
-        isInFlight = false
-        pending = nil
-        generation &+= 1
+        guard !scrollDeliveryState.viewportInFlight else { scrollDeliveryState.viewportPending = payload; return }
+        scrollDeliveryState.viewportInFlight = true; let gen = scrollDeliveryState.viewportGeneration
+        send(.scrollToLine(payload)) { [weak self] _ in
+            guard let self, scrollDeliveryState.viewportGeneration == gen else { return }
+            scrollDeliveryState.viewportInFlight = false
+            if let next = scrollDeliveryState.viewportPending {
+                scrollDeliveryState.viewportPending = nil; sendViewportScroll(next)
+            }
+        }
     }
 }
 
 @MainActor
 struct PreviewScrollDeliveryState {
     struct Delivery {
-        let payload: ScrollToLinePayload
-        let documentIdentifier: String
-        var requiredRenderID: Int?
+        let payload: ScrollToLinePayload, documentIdentifier: String; var requiredRenderID: Int?
         let completion: (@MainActor (Bool) -> Void)?
     }
 
-    private var pendingDelivery: Delivery?
-    private var latestRequestedRenderID = -1
-    private var latestRequestedDocumentIdentifier: String?
-    private var latestCompletedRenderID = -1
+    var viewportInFlight = false, viewportPending: ScrollToLinePayload?, viewportGeneration: UInt64 = 0
+    var pendingDelivery: Delivery?
+    private var requestedRenderID = -1, requestedDocID: String?, completedID = -1
 
     var completedRenderID: Int? {
-        latestRequestedRenderID >= 0 && latestCompletedRenderID == latestRequestedRenderID
-            ? latestCompletedRenderID : nil
-    }
-
-    mutating func presentedDocumentDidChange(to identifier: String?) {
-        if let pending = pendingDelivery, pending.documentIdentifier != identifier { failPendingDelivery() }
+        requestedRenderID >= 0 && completedID == requestedRenderID ? completedID : nil
     }
 
     mutating func registerRender(_ renderID: Int, documentIdentifier: String?) {
-        latestRequestedRenderID = renderID
-        latestRequestedDocumentIdentifier = documentIdentifier
+        requestedRenderID = renderID; requestedDocID = documentIdentifier
         guard var pending = pendingDelivery else { return }
         guard pending.documentIdentifier == documentIdentifier else {
-            if pending.requiredRenderID != nil { failPendingDelivery() }
-            return
+            if pending.requiredRenderID != nil { failPendingDelivery() }; return
         }
-        pending.requiredRenderID = renderID
-        pendingDelivery = pending
+        pending.requiredRenderID = renderID; pendingDelivery = pending
     }
 
     mutating func recordRenderCompletion(_ renderID: Int) -> Bool {
-        guard renderID >= latestRequestedRenderID else { return false }
-        latestCompletedRenderID = max(latestCompletedRenderID, renderID)
-        return true
+        guard renderID >= requestedRenderID else { return false }
+        completedID = max(completedID, renderID); return true
     }
 
     mutating func requestScroll(
-        payload: ScrollToLinePayload, documentIdentifier: String,
-        isReady: Bool, completion: (@MainActor (Bool) -> Void)?
+        payload: ScrollToLinePayload, documentIdentifier: String, isReady: Bool,
+        completion: (@MainActor (Bool) -> Void)?
     ) -> Delivery? {
         failPendingDelivery()
+        let reqID = requestedDocID == documentIdentifier ? requestedRenderID : nil
         let delivery = Delivery(
-            payload: payload, documentIdentifier: documentIdentifier,
-            requiredRenderID: latestRequestedDocumentIdentifier == documentIdentifier ? latestRequestedRenderID : nil,
-            completion: completion
+            payload: payload, documentIdentifier: documentIdentifier, requiredRenderID: reqID, completion: completion
         )
         guard !canDeliver(delivery, isReady: isReady) else { return delivery }
-        pendingDelivery = delivery
-        return nil
-    }
-
-    mutating func takeDeliverable(isReady: Bool) -> Delivery? {
-        guard let pending = pendingDelivery, canDeliver(pending, isReady: isReady) else { return nil }
-        pendingDelivery = nil
-        return pending
+        pendingDelivery = delivery; return nil
     }
 
     mutating func failPendingDelivery() {
-        guard let pending = pendingDelivery else { return }
-        pendingDelivery = nil
-        pending.completion?(false)
+        guard let pending = pendingDelivery else { return }; pendingDelivery = nil; pending.completion?(false)
     }
 
-    private func canDeliver(_ delivery: Delivery, isReady: Bool) -> Bool {
-        guard isReady, let req = delivery.requiredRenderID,
-              delivery.documentIdentifier == latestRequestedDocumentIdentifier,
-              req == latestRequestedRenderID else { return false }
-        return completedRenderID == req
+    func canDeliver(_ delivery: Delivery, isReady: Bool) -> Bool {
+        isReady && delivery.requiredRenderID != nil && delivery.requiredRenderID == requestedRenderID
+            && delivery.documentIdentifier == requestedDocID && completedRenderID == delivery.requiredRenderID
     }
 }
