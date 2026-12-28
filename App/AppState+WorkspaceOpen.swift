@@ -3,274 +3,154 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
+struct PreparedReplacementFileRead { let location: FSLocation, read: PreparedEditorImageAssetDocumentRead }
+
 extension AppState {
-    // swiftlint:disable:next function_body_length
     func openWorkspace(url: URL, rememberAsLastOpened: Bool) throws {
         try refuseWindowFileOpenIfNeeded()
         if let shared = matchingWorkspaceRoot(for: url) {
             if shared === workspaceRootContext, workspaceRootURL != nil {
-                rememberWorkspaceIfNeeded(url, remember: rememberAsLastOpened)
-                return
+                rememberWorkspaceIfNeeded(url, remember: rememberAsLastOpened); return
             }
-            guard let rootAuthority = shared.registrationAuthority else {
-                throw CocoaError(.fileNoSuchFile)
-            }
+            guard let rootAuth = shared.registrationAuthority else { throw CocoaError(.fileNoSuchFile) }
             try validateWorkspaceRootInstallation(url: url, sharing: shared)
             try closeWorkspaceForReplacement()
-            workspaceRootContext = shared
-            connectWorkspaceRootContext()
-            let root = rootAuthority.originalRootURL
-            workspaceRootURL = root
-            shared.attach(self)
-            installSharedWorkspaceTreeIfReady()
-            rememberWorkspaceIfNeeded(url, remember: rememberAsLastOpened)
-            return
+            workspaceRootContext = shared; connectWorkspaceRootContext()
+            workspaceRootURL = rootAuth.originalRootURL; shared.attach(self)
+            installSharedWorkspaceTreeIfReady(); rememberWorkspaceIfNeeded(url, remember: rememberAsLastOpened); return
         }
-
-        // Preflight before retiring the outgoing workspace or starting the new scope.
         try validateWorkspaceRootInstallation(url: url, sharing: nil)
-        let access = registry.workspaceScopeStarter(url)
-        let authority: WorkspaceFileSystemRootAuthority
+        let access = registry.workspaceScopeStarter(url); let authority: FSRootAuthority
         do {
-            authority = try WorkspaceFileSystemRootAuthority(rootURL: url)
+            authority = try FSRootAuthority(rootURL: url)
             try validateWorkspaceRootInstallation(url: authority.canonicalRootURL, sharing: nil)
             try closeWorkspaceForReplacement()
-        } catch {
-            access.stop()
-            throw error
-        }
-        let context = workspaceRootContext
-        context.registrationAuthority = authority
-        registry.workspaceRoots[authority] = WorkspaceRootReference(context: context)
-        workspaceRootContext.workspaceAccess = access
-        workspaceRootURL = url
-        context.attach(self)
-        workspaceTree = WorkspaceFileTree(
-            root: WorkspaceFileNode(
-                id: "__workspace_root__",
-                name: url.lastPathComponent,
-                relativePath: "",
-                kind: .directory,
-                contentModificationDate: nil
-            )
-        )
+        } catch { access.stop(); throw error }
+        let ctx = workspaceRootContext; ctx.registrationAuthority = authority
+        registry.workspaceRoots[authority] = .init(context: ctx)
+        ctx.workspaceAccess = access; workspaceRootURL = url; ctx.attach(self)
+        workspaceTree = WorkspaceFileTree(root: WorkspaceFileNode(
+            id: "__workspace_root__", name: url.lastPathComponent, relativePath: "",
+            kind: .directory, contentModificationDate: nil
+        ))
         rememberWorkspaceIfNeeded(url, remember: rememberAsLastOpened)
         startSharedWorkspaceWatcher(root: url)
-        scheduleWorkspaceReload(
-            root: url,
-            selectFirstIfNeeded: true,
-            errorTitle: "Could Not Open Workspace"
-        )
+        scheduleWorkspaceReload(root: url, selectFirstIfNeeded: true, errorTitle: "Could Not Open Workspace")
     }
 
     private func rememberWorkspaceIfNeeded(_ root: URL, remember: Bool) {
         guard remember else { return }
-        rememberLastOpenedFile(root)
-        rememberRecentItem(root)
+        rememberLastOpenedFile(root); rememberRecentItem(root)
     }
 
-    /// Reads a file that will replace the workspace while the workspace is still open, so a file
-    /// this window cannot load fails first and activation reuses the read. `nil` when a session
-    /// that outlives the close (retired, or shown by another window) serves it from memory, or
-    /// when the close may save this window's copy first.
     func prepareReplacementFileRead(url: URL) throws -> PreparedReplacementFileRead? {
-        // Activation runs with no workspace installed, where `canonicalSessionURL` keeps `url`.
-        let location = try WorkspaceFileSystemLocation(fileURL: url)
-        let key = location.fileURL
-        // Closing the workspace releases this window's own sessions; only one another window
-        // still shows serves the reopened file.
-        if let warmSession = registry.warmSession(at: key),
-           retainedManagedSessionLocation(for: warmSession) == location,
-           isPreservedForAnotherWindow(warmSession)
-        {
-            return nil
-        }
-        if retiredSessionMatch(for: key, matching: location) != nil {
-            return nil
-        }
-        let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: location)
-        // Closing the workspace saves this window's dirty copy of the file, so activation reads
-        // the saved file instead.
-        let shownURL = sessionStateURL(for: shownSession)
-        if registry.warmSession(at: key) != nil
-            || shownURL.map({ exactFileURLSpellingMatches($0, key) }) == true
-        {
-            return nil
-        }
-        return PreparedReplacementFileRead(location: location, read: read)
+        let loc = try FSLocation(fileURL: url); let key = loc.fileURL
+        if let warm = registry.warmSession(at: key), retainedManagedSessionLocation(for: warm) == loc,
+           isPreservedForAnotherWindow(warm)
+        { return nil }
+        if retiredSessionMatch(for: key, matching: loc) != nil { return nil }
+        let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: loc)
+        if registry.warmSession(at: key) != nil || sessionStateURL(for: shownSession)?
+            .matchesPath(key) == true { return nil }
+        return .init(location: loc, read: read)
     }
 
-    // swiftlint:disable:next function_body_length
-    func activateFileSession(
-        url: URL,
-        preparedRead replacementRead: PreparedReplacementFileRead? = nil
-    ) throws {
+    func activateFileSession(url: URL, preparedRead replacementRead: PreparedReplacementFileRead? = nil) throws {
         let requestedURL = try canonicalSessionURL(for: url)
-        // The candidate location is only a cache discriminator. A cached or retired session
-        // must match it through its existing retained authority; its new authority/metadata is
-        // never adopted from this capture before external-change arbitration.
-        let location = try WorkspaceFileSystemLocation(fileURL: requestedURL)
-        let key = location.fileURL
-        // URL-keyed prompt/detachment state is only safe while it belongs to the same retained
-        // authority. Do not let a replacement parent B install at A's lexical spelling and
-        // inherit, clear, or overwrite a still-stateful retired/current A session.
-        guard !hasStatefulRetainedAuthorityCollision(
-            at: key,
-            candidateLocation: location
-        ) else {
+        let loc = try FSLocation(fileURL: requestedURL); let key = loc.fileURL
+        guard !hasStatefulRetainedAuthorityCollision(at: key, candidateLocation: loc) else {
             throw AppStateError.invalidSessionIdentity(key)
         }
-        if let cachedSession = registry.warmSession(at: key) {
-            guard retainedManagedSessionLocation(for: cachedSession) == location else {
-                throw AppStateError.invalidSessionIdentity(key)
+        if let cached = registry.warmSession(at: key) {
+            guard retainedManagedSessionLocation(for: cached) == loc,
+                  sessionStateURL(for: cached)?.matchesPath(key) == true
+            else { throw AppStateError.invalidSessionIdentity(key) }
+            if cached === shownSession {
+                synchronizeWorkspaceTreeSelection(for: cached); handleSessionAccess(
+                    url: key,
+                    isDirty: cached.isDirty
+                ); return
             }
-            guard let cachedURL = sessionStateURL(for: cachedSession),
-                  exactFileURLSpellingMatches(cachedURL, key)
-            else {
-                throw AppStateError.invalidSessionIdentity(key)
-            }
-            if cachedSession === shownSession {
-                synchronizeWorkspaceTreeSelection(for: cachedSession)
-                handleSessionAccess(url: key, isDirty: cachedSession.isDirty)
-                return
-            }
-            moveCurrentDocumentWorkToBackgroundBeforeSwitch()
-            setCurrentDocument(cachedSession)
-            handleExternalChange(for: cachedSession, advancingDiskEvent: false)
-            handleSessionAccess(url: key, isDirty: cachedSession.isDirty)
-            return
+            moveCurrentDocumentWorkToBackgroundBeforeSwitch(); setCurrentDocument(cached)
+            handleExternalChange(for: cached, advancingDiskEvent: false)
+            handleSessionAccess(url: key, isDirty: cached.isDirty); return
         }
-
-        if let retiredSession = recoverRetiredSession(
-            for: key,
-            matching: location
-        ) {
-            activateRetiredFileSession(retiredSession, canonicalURL: key)
-            return
+        if let retired = recoverRetiredSession(for: key, matching: loc) {
+            activateRetiredFileSession(retired, canonicalURL: key); return
         }
-
-        let loadLocation = if let installedAuthority = workspaceRootContext.workspaceSearchRootAuthority,
-                              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext
-                                  .workspaceGeneration,
-                              let installedLocation = try? installedAuthority.canonicalizedLocation(
-                                  forFileURL: requestedURL
-                              )
-        {
-            installedLocation
-        } else {
-            location
-        }
-        let preparedRead = if let replacementRead, replacementRead.location == loadLocation {
-            replacementRead.read
-        } else {
-            try prepareEditorImageAssetDocumentRead(
-                fileStore: registry.fileStore,
-                at: loadLocation
-            )
-        }
-        let loaded = preparedRead.result
-        let file = loaded.file
-        let session = DocumentSession(
-            opening: file.text,
-            url: file.url,
-            fileKind: file.fileKind
+        try loadAndActivateFreshFileSession(
+            requestedURL: requestedURL, location: loc, key: key, replacementRead: replacementRead
         )
+    }
+
+    private func loadAndActivateFreshFileSession(
+        requestedURL: URL, location: FSLocation, key: URL, replacementRead: PreparedReplacementFileRead?
+    ) throws {
+        let loadLoc: FSLocation =
+            if let auth = workspaceRootContext.workspaceSearchRootAuthority,
+            workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
+            let installed = try? auth.canonicalizedLocation(forFileURL: requestedURL)
+            { installed } else { location }
+        let read = (replacementRead?.location == loadLoc)
+            ? replacementRead!.read : try prepareEditorImageAssetDocumentRead(
+                fileStore: registry.fileStore,
+                at: loadLoc
+            )
+        let file = read.result.file
+        let session = DocumentSession(opening: file.text, url: file.url, fileKind: file.fileKind)
         moveCurrentDocumentWorkToBackgroundBeforeSwitch()
         retainUnanchoredManagedSessionOwnership(
-            for: session,
-            location: loadLocation,
-            identity: loaded.metadata.identity,
-            sha256Digest: loaded.sha256Digest,
-            preparedImageAssetAuthority: preparedRead.preparedAuthority
+            for: session, location: loadLoc, identity: read.result.metadata.identity,
+            sha256Digest: read.result.sha256Digest, preparedImageAssetAuthority: read.preparedAuthority
         )
-        registry.setWarmSession(session, at: key)
-        registry.setDetached(false, for: key)
-        if let prompt = windowState.missingFilePrompt,
-           exactFileURLSpellingMatches(prompt.fileURL, key)
-        {
-            windowState.missingFilePrompt = nil
-        }
-        recordKnownDiskText(file.text, for: key)
-        setCurrentDocument(session)
+        registry.setWarmSession(session, at: key); registry.setDetached(false, for: key)
+        if windowState.missingFilePrompt?.fileURL.matchesPath(key) == true { windowState.missingFilePrompt = nil }
+        recordKnownDiskText(file.text, for: key); setCurrentDocument(session)
         handleSessionAccess(url: key, isDirty: session.isDirty)
     }
 
     func setCurrentDocument(
-        _ session: DocumentSession,
-        synchronizingWorkspaceTree: Bool = true,
+        _ session: DocumentSession, synchronizingWorkspaceTree: Bool = true,
         requestingEditorFocus: Bool = WorkspaceSelectionFocus.requestsEditorFocus
     ) {
         guard shownSession !== session else { return }
-        let previousSession = shownSession
-        moveCurrentDocumentWorkToBackgroundBeforeSwitch()
-        if requestingEditorFocus {
-            requestEditorFocus()
-        }
-        if synchronizingWorkspaceTree {
-            synchronizeWorkspaceTreeSelection(for: session)
-        }
-        cancelPendingEditorNavigationIfNeeded()
-        transferEditorWriterForAdoption(of: session)
-        shownSession = session
-        releaseUnreferencedSessionOwnership(for: previousSession)
-        refreshWorkspaceWatcherEventFilter()
-        clearPromptsNotMatchingCurrentDocument()
+        let previous = shownSession; moveCurrentDocumentWorkToBackgroundBeforeSwitch()
+        if requestingEditorFocus { requestEditorFocus() }
+        if synchronizingWorkspaceTree { synchronizeWorkspaceTreeSelection(for: session) }
+        cancelPendingEditorNavigationIfNeeded(); transferEditorWriterForAdoption(of: session)
+        shownSession = session; releaseUnreferencedSessionOwnership(for: previous)
+        refreshWorkspaceWatcherEventFilter(); clearPromptsNotMatchingCurrentDocument()
         restoreRecoveryPrompt(for: session)
-        if registry.table[session: ObjectIdentifier(session)].indeterminateWrite != nil {
-            refreshIndeterminateFileWriteReconciliation(for: session)
-        }
-        observeCurrentDocument()
-        scheduleCompletionWorkspaceRefresh()
-        notifyEditorFindDocumentDidSwitch()
+        if registry[session].indeterminateWrite != nil { refreshIndeterminateFileWriteReconciliation(for: session) }
+        observeCurrentDocument(); scheduleCompletionWorkspaceRefresh(); notifyEditorFindDocumentDidSwitch()
     }
 
     func handleSessionAccess(url: URL, isDirty: Bool) {
-        let evictions = registry.sessionPolicy.access(
-            url,
-            isDirty: isDirty,
-            protectedURLs: protectedSessionURLs(),
-            installedURLs: installedSessionURLs()
-        )
-        handleSessionEvictions(evictions)
+        handleSessionEvictions(registry.sessionPolicy.access(
+            url, isDirty: isDirty, protectedURLs: protectedSessionURLs(), installedURLs: installedSessionURLs()
+        ))
     }
 
-    private func activateRetiredFileSession(
-        _ session: DocumentSession,
-        canonicalURL: URL
-    ) {
+    private func activateRetiredFileSession(_ session: DocumentSession, canonicalURL: URL) {
         _ = advanceSessionLifecycle(for: session)
         if session !== shownSession {
             moveCurrentDocumentWorkToBackgroundBeforeSwitch()
-            registry.setWarmSession(session, at: canonicalURL)
-            setCurrentDocument(session)
+            registry.setWarmSession(session, at: canonicalURL); setCurrentDocument(session)
         } else {
-            registry.setWarmSession(session, at: canonicalURL)
-            synchronizeWorkspaceTreeSelection(for: session)
+            registry.setWarmSession(session, at: canonicalURL); synchronizeWorkspaceTreeSelection(for: session)
         }
         handleExternalChange(for: session, advancingDiskEvent: false)
-        restoreRecoveryPrompt(for: session)
-        handleSessionAccess(url: canonicalURL, isDirty: session.isDirty)
+        restoreRecoveryPrompt(for: session); handleSessionAccess(url: canonicalURL, isDirty: session.isDirty)
     }
 
     func rememberLastOpenedFile(_ url: URL) {
-        do {
-            try registry.lastOpenedFileStore.save(url)
-        } catch {
-            present(error, title: "Could Not Remember Last File")
-        }
+        presentError(title: "Could Not Remember Last File") { try registry.lastOpenedFileStore.save(url) }
     }
 
     func rememberRecentItem(_ url: URL) {
         do {
             try registry.recentItemStore.save(url)
             registry.recentItemURLs = try registry.recentItemStore.restore()
-        } catch {
-            registry.recentItemURLs = (try? registry.recentItemStore.restore()) ?? registry.recentItemURLs
-        }
+        } catch { registry.recentItemURLs = (try? registry.recentItemStore.restore()) ?? registry.recentItemURLs }
     }
-}
-
-struct PreparedReplacementFileRead {
-    let location: WorkspaceFileSystemLocation
-    let read: PreparedEditorImageAssetDocumentRead
 }

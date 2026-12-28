@@ -387,11 +387,11 @@ extension AppState {
     }
 
     var workspaceMutationOperationRecoveryStore: any WorkspaceOperationRecoveryPersisting {
-        registry.opRecoveryStore
+        registry.workspaceMutationOperationRecoveryStore
     }
 
     var workspaceMutationTextRecoveryStore: any WorkspaceMutationTextRecoveryPersisting {
-        registry.textRecoveryStore
+        registry.workspaceMutationTextRecoveryStore
     }
 
     var reportedTrashBookmarkAccess: any ReportedTrashBookmarkAccessing {
@@ -428,58 +428,58 @@ extension AppState {
     }
 
     var workspaceMutationRecoveries: [UUID: WorkspaceMutationRecoveryContext] {
-        get { registry.mutationRecoveries }
-        _modify { yield &registry.mutationRecoveries }
+        get { registry.workspaceMutationRecoveries }
+        _modify { yield &registry.workspaceMutationRecoveries }
     }
 
     var workspaceMutationOperationRecoveryRecords: [UUID: WorkspaceMutationOperationRecoveryRecord] {
-        get { registry.opRecoveryRecords }
-        _modify { yield &registry.opRecoveryRecords }
+        get { registry.workspaceMutationOperationRecoveryRecords }
+        _modify { yield &registry.workspaceMutationOperationRecoveryRecords }
     }
 
     var workspaceMutationOperationRecoveryIDsWithUnpromotedText: Set<UUID> {
-        get { registry.unpromotedTextOpIDs }
-        _modify { yield &registry.unpromotedTextOpIDs }
+        get { registry.workspaceMutationOperationRecoveryIDsWithUnpromotedText }
+        _modify { yield &registry.workspaceMutationOperationRecoveryIDsWithUnpromotedText }
     }
 
     var workspaceMutationTextRecoverySessions: [UUID: DocumentSession] {
-        get { registry.textRecoverySessions }
-        _modify { yield &registry.textRecoverySessions }
+        get { registry.workspaceMutationTextRecoverySessions }
+        _modify { yield &registry.workspaceMutationTextRecoverySessions }
     }
 
     var pendingWorkspaceMutationTextRecoveryRecords: [WorkspaceMutationTextRecoveryRecord] {
-        get { registry.pendingTextRecoveryRecords }
-        _modify { yield &registry.pendingTextRecoveryRecords }
+        get { registry.pendingWorkspaceMutationTextRecoveryRecords }
+        _modify { yield &registry.pendingWorkspaceMutationTextRecoveryRecords }
     }
 
     var pendingWorkspaceMutationOperationRecoveryRecords: [WorkspaceMutationOperationRecoveryRecord] {
-        get { registry.pendingOpRecoveryRecords }
-        _modify { yield &registry.pendingOpRecoveryRecords }
+        get { registry.pendingWorkspaceMutationOperationRecoveryRecords }
+        _modify { yield &registry.pendingWorkspaceMutationOperationRecoveryRecords }
     }
 
     var workspaceMutationRecoveryLoadErrors: [Error] {
-        get { registry.recoveryLoadErrors }
-        _modify { yield &registry.recoveryLoadErrors }
+        get { registry.workspaceMutationRecoveryLoadErrors }
+        _modify { yield &registry.workspaceMutationRecoveryLoadErrors }
     }
 
     var workspaceMutationOperationRecoveryLoadError: Error? {
-        get { registry.opRecoveryLoadError }
-        _modify { yield &registry.opRecoveryLoadError }
+        get { registry.workspaceMutationOperationRecoveryLoadError }
+        _modify { yield &registry.workspaceMutationOperationRecoveryLoadError }
     }
 
     var workspaceMutationTextRecoveryLoadError: Error? {
-        get { registry.textRecoveryLoadError }
-        _modify { yield &registry.textRecoveryLoadError }
+        get { registry.workspaceMutationTextRecoveryLoadError }
+        _modify { yield &registry.workspaceMutationTextRecoveryLoadError }
     }
 
     var workspaceMutationOperationRecoveryLoadFailed: Bool {
-        get { registry.opRecoveryLoadFailed }
-        _modify { yield &registry.opRecoveryLoadFailed }
+        get { registry.workspaceMutationOperationRecoveryLoadFailed }
+        _modify { yield &registry.workspaceMutationOperationRecoveryLoadFailed }
     }
 
     var workspaceMutationTextRecoveryLoadFailed: Bool {
-        get { registry.textRecoveryLoadFailed }
-        _modify { yield &registry.textRecoveryLoadFailed }
+        get { registry.workspaceMutationTextRecoveryLoadFailed }
+        _modify { yield &registry.workspaceMutationTextRecoveryLoadFailed }
     }
 
     // MARK: Session registry forwarding
@@ -886,19 +886,7 @@ extension AppState {
     }
 
     func markWorkspaceMutationRecoveryBundledTextCommitted(id: UUID) {
-        registry.unpromotedTextOpIDs.remove(id)
-    }
-}
-
-extension AppDocumentRegistry {
-    var workspaceMutationOperationRecoveryLoadFailed: Bool {
-        get { opRecoveryLoadFailed }
-        _modify { yield &opRecoveryLoadFailed }
-    }
-
-    var workspaceMutationTextRecoveryLoadFailed: Bool {
-        get { textRecoveryLoadFailed }
-        _modify { yield &textRecoveryLoadFailed }
+        registry.workspaceMutationOperationRecoveryIDsWithUnpromotedText.remove(id)
     }
 }
 
