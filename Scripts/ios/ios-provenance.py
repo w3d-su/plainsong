@@ -194,6 +194,9 @@ def select_archive(output_root, repository):
             continue
         if (isinstance(receipt, dict) and type(receipt.get("exit_code")) is int
                 and receipt["exit_code"] == 0
+                and receipt.get("schema") == "IOS-ARCHIVE-v1"
+                and receipt.get("contract_version") == CONTRACT
+                and receipt.get("configuration") == "Release"
                 and receipt.get("source_sha") == current["source_sha"]
                 and receipt.get("source_fingerprint") == current["source_fingerprint"]):
             candidates.append(archive)
