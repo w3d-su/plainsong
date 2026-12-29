@@ -1182,8 +1182,12 @@ make generate         # Scripts/generate-project.sh: xcodegen generate, then ins
 make preview-bundle   # build preview-src → App/Resources/preview/ (commit the output)
 make build            # xcodebuild -scheme Plainsong build
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
+make test-parallel    # the full suite with two concurrent package test lanes
+make test-packages-parallel  # package stage with two lanes, tooling and signed probes
 make test-changed     # select the smallest checks for staged, unstaged and untracked edits
 make test-watch       # rerun selected checks after saves until Ctrl-C
+make test-fast        # run the selected checks, or TEST_METHOD=Bundle/Class/method
+make test-method TEST_METHOD=Bundle/Class/method  # run one hosted XCTest method
 make verify           # lint + iOS tooling + full Mac tests + preview checks + diff check
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
 make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
@@ -1262,7 +1266,19 @@ make format           # swiftformat . && swiftlint --fix
   test bundle, preview tests, tooling entry point or iOS entry point from the Git
   changes, and accepts `TEST_FILE` or `TEST_BASE` for a narrower or branch-wide
   selection. `make test-plan` prints the selection without running it, while
-  `make test-watch` repeats automatic checks after saves. The review command is
+  `make test-watch` repeats automatic checks after saves. `make test-fast` keeps the
+  same selector and accepts `TEST_METHOD=Bundle/Class/method` for one hosted XCTest
+  method. A changed hosted test file with one unambiguous XCTest owner is narrowed
+  to its `test...` methods automatically, while shared helpers remain conservative.
+  `make test-method` validates and forwards that exact identifier to Xcode.
+  `make test-parallel` and `make test-packages-parallel` set the package lane count
+  to 2 for faster local feedback. A command-line `TEST_PACKAGES_JOBS` still takes
+  precedence. Only package test lanes overlap. Builds, signed probes, hosted tests
+  and preview tests keep their normal ordering. Use plain `make test` for timing
+  checks that need the default single lane.
+  Hosted local runs reuse incremental XcodeGen project generation. The watcher
+  remembers completed steps after a failure, so a later save reruns failed or newly
+  affected steps and leaves unrelated successful steps alone. The review command is
   `make verify`, which runs lint, iOS tooling tests, the full Mac `make test`, preview
   TypeScript typechecking, the committed preview bundle check and `git diff --check`.
   iOS simulator and device gates remain explicit `ios-*` commands because they

@@ -193,6 +193,7 @@ f2_wait_runner() {
             f2_runner_enter_reap_only "$F2_ACTIVE_RUNNER_PID" || F2_TERMINATION_FAILED=1
             : > "$session_drain"
         else
+            F2_TERMINATION_FAILED=1
             f2_terminate_run_tree "$F2_ACTIVE_RUNNER_PID" KILL || F2_TERMINATION_FAILED=1
         fi
     fi

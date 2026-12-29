@@ -102,13 +102,20 @@ The [project reference](project-reference.md) preserves the architecture, cross-
 make bootstrap   # xcodegen, swiftformat, swiftlint, node + npm ci
 make build       # generates Plainsong.xcodeproj and builds
 make test-changed # runs the smallest checks for the current edits
+make test-fast    # same selector, or one XCTest method with TEST_METHOD=Bundle/Class/testMethod
 make verify      # lint + iOS tooling + full Mac tests + preview checks
 ```
 
-Use `make test` when you need the full Mac test suite by itself. Set
+Use `make test-method TEST_METHOD=Bundle/Class/testMethod` when one hosted XCTest
+method is the useful feedback unit. Use `make test` when you need the full Mac test suite by itself. Set
 `TEST_FILE=path/to/file` to focus the changed-test loop, or use
 `TEST_BASE=origin/main` to include committed changes since a local ref.
 The complete local testing guide is in [`docs/local-testing.md`](docs/local-testing.md).
+
+For the full suite with up to two package test lanes at once, run
+`make test-parallel`. Use `make test-packages-parallel` for just the packages,
+tooling and signed sandbox probes. If a timing check fails under load, rerun
+`make test` with the default single lane.
 
 Requires Xcode 16+ and macOS 14+.
 

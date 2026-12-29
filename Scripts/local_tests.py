@@ -20,6 +20,7 @@ from local_test_plan import ROOT, committed_changes, plan, working_changes
 
 LOCK = Path("/private/tmp/plainsong-xcodebuild-test.lock")
 PASSED = re.compile(r"Test Case '-\[(\w+)\.(\w+) [^\]]+\]' passed\b")
+SUITE_PASSED = re.compile(r"Test Suite '([^']+)' passed\b")
 
 
 @contextmanager
@@ -76,6 +77,10 @@ def check_xctests(step, cwd):
             sys.stdout.write(line)
             for module, name in PASSED.findall(line):
                 passed.update((module, f"{module}/{name}"))
+            for suite in SUITE_PASSED.findall(line):
+                bundle = suite.removesuffix(".xctest")
+                if bundle in step.xctests:
+                    passed.add(bundle)
         if process.wait():
             raise subprocess.CalledProcessError(process.returncode, step.command)
     missing = set(step.xctests) - passed
@@ -99,7 +104,7 @@ def check_preview(step, cwd):
             raise ValueError("No passing Vitest cases for " + (", ".join(sorted(missing)) or "preview-src"))
 
 
-def execute(step):
+def validate_step(step):
     if step.command[:2] in (("make", "test"), ("make", "test-hosted")):
         # A shard's test phase would reuse stale products. An inherited skip
         # list could also narrow the advertised selection without notice.
@@ -111,6 +116,10 @@ def execute(step):
                 raise ValueError(f"Unset {option} before running the local selection.")
     if step.simulator and not os.environ.get("IOS_DESTINATION"):
         raise ValueError(f"Set IOS_DESTINATION to an installed simulator for {step}. See docs/ios/build-and-ipa.md.")
+
+
+def execute(step):
+    validate_step(step)
     cwd = ROOT / step.directory
     if step.xctests:
         check_xctests(step, cwd)
@@ -148,6 +157,8 @@ def run_steps(steps, *, turn=None, watching=False):
             steps = list(steps)
             if turn is not None and any(not s.native or s.manual for s in steps):
                 raise ValueError("A queued turn requires automatic native checks only.")
+            for step in steps:
+                validate_step(step)
             for native, group in groupby(steps, key=lambda step: step.native):
                 with native_lock() if native and turn is None else nullcontext():
                     for step in group:
@@ -185,31 +196,67 @@ def snapshot():
 class WatchedChecks:
     """Retry a failed group on the next save without repeating the other group."""
 
-    def __init__(self, *, native):
+    def __init__(self, *, native, planner=None):
         self.native = native
+        self.planner = planner
         self.paths = set()
         self.failed = False
+        self._successful_steps = set()
 
     def include(self, paths, steps):
         self.failed = False
-        if any(step.native == self.native for step in steps):
+        selected = [step for step in steps if step.native == self.native]
+        if selected:
             self.paths.update(paths)
+            self._successful_steps.difference_update(self._step_key(step) for step in selected)
 
     @property
     def pending(self):
         return bool(self.paths) and not self.failed
 
+    @staticmethod
+    def _step_key(step):
+        command = step.command
+        if command[:2] in (("swift", "build"), ("swift", "test")):
+            return ("swift", step.directory, command[1])
+        if command[:2] == ("./node_modules/.bin/vitest", "run"):
+            return ("vitest", step.directory)
+        if command[:2] == ("npm", "run"):
+            return ("npm", step.directory, command[2] if len(command) > 2 else "")
+        if command[:2] == ("make", "test-hosted"):
+            bundles = tuple(sorted({name.partition("/")[0] for name in step.xctests}))
+            return ("hosted", bundles)
+        return ("command", step.directory, command)
+
     def steps(self):
         # Replan once for the combined saves. A bridge edit can affect both
         # groups, but a retry always stays within the group that failed.
-        for step in plan(self.paths, watching=True):
-            if not step.manual and step.native == self.native:
-                yield step
+        planned = (self.planner or plan)(set(self.paths), watching=True)
+        return [
+            step for step in planned
+            if not step.manual
+            and step.native == self.native
+            and self._step_key(step) not in self._successful_steps
+        ]
 
     def run(self, *, turn=None):
-        self.failed = not run_steps(self.steps(), turn=turn, watching=True)
-        if not self.failed:
-            self.paths.clear()
+        steps = self.steps()
+        try:
+            with turn.result() if turn is not None else (
+                native_lock() if self.native else nullcontext()
+            ):
+                for step in steps:
+                    validate_step(step)
+                for step in steps:
+                    run_timed(step)
+                    self._successful_steps.add(self._step_key(step))
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+            print(f"Local checks failed. {error}", file=sys.stderr, flush=True)
+            self.failed = True
+            return
+        self.failed = False
+        self.paths.clear()
+        self._successful_steps.clear()
 
 
 def watch_edits(initial, focus):

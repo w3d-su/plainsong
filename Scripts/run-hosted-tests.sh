@@ -1,8 +1,9 @@
 #!/bin/bash
 # Preserve the local combined test action; CI exposes bundle resources before execution.
-# XCODE_TEST_TARGETS (space-separated test bundle names) runs only those bundles so CI
-# can split them across parallel jobs; unset keeps the scheme's full test set. Xcode
-# still builds every bundle in the scheme: -only-testing only narrows execution.
+# XCODE_TEST_TARGETS (space-separated bundle, class or method identifiers) runs only
+# those selections so CI can split bundles across parallel jobs and local runs can
+# focus one XCTest method. Unset keeps the scheme's full test set. Xcode still builds
+# every bundle in the scheme: -only-testing only narrows execution.
 # XCODE_SKIP_TESTS (space-separated bundles or Bundle/Class names) subtracts from that set.
 # XCODE_TEST_PHASE lets CI build once and test on other machines: `build` stops after
 # build-for-testing, and `test` runs the products already in XCODE_DERIVED_DATA, without
@@ -15,7 +16,16 @@ args=(-project Plainsong.xcodeproj -scheme Plainsong -configuration Debug -onlyU
 if [ -n "${XCODE_DERIVED_DATA:-}" ]; then
     args+=(-derivedDataPath "$XCODE_DERIVED_DATA")
 fi
+python3="${PLAINSONG_PYTHON3:-/usr/bin/python3}"
 phase="${XCODE_TEST_PHASE:-}"
+case "$phase" in
+""|build|test)
+    ;;
+*)
+    echo "error: XCODE_TEST_PHASE must be empty, build, or test: $phase" >&2
+    exit 2
+    ;;
+esac
 if [ -n "$phase" ]; then
     : "${XCODE_ARTIFACT_DIR:?XCODE_TEST_PHASE requires an evidence directory}"
     : "${XCODE_DERIVED_DATA:?XCODE_TEST_PHASE requires isolated DerivedData}"
@@ -37,9 +47,11 @@ if [ -n "${XCODE_TEST_TARGETS:-}" ]; then
     runs_performance_tests=false
     for target in $XCODE_TEST_TARGETS; do
         test_args+=("-only-testing:$target")
-        if [ "$target" = PerformanceTests ]; then
+        case "$target" in
+        PerformanceTests|PerformanceTests/?*)
             runs_performance_tests=true
-        fi
+            ;;
+        esac
     done
 fi
 for target in ${XCODE_SKIP_TESTS:-}; do
@@ -55,12 +67,63 @@ run_xcode() {
         xcodebuild "${args[@]}" "$@"
     fi
 }
-# ExportHTMLOfflineTests reads the loopback request recorder's port and skips
-# without it, so a run that did not start the recorder never checked that an
-# export makes no network request. Start it for every run that executes tests.
-if [ "$phase" != build ] && [ -z "${TEST_RUNNER_PLAINSONG_EXPORT_TEST_PROXY_PORT:-}" ]; then
-    proxy_root="$(mktemp -d /private/tmp/plainsong-export-f-proxy.XXXXXX)"
-    /usr/bin/python3 Scripts/export_html_network_proxy.py --port-file "$proxy_root/port" > "$proxy_root/proxy.log" 2>&1 &
+
+if ! command -v xcodebuild >/dev/null 2>&1; then
+    echo "error: xcodebuild is required to run hosted tests" >&2
+    exit 127
+fi
+
+is_ci=false
+for marker in "${CI:-}" "${GITHUB_ACTIONS:-}" "${TEST_RUNNER_CI:-}" "${TEST_RUNNER_GITHUB_ACTIONS:-}"; do
+    if [ "$marker" = true ]; then
+        is_ci=true
+        break
+    fi
+done
+
+# A fully qualified class or method, or one of the two bundles that cannot contain
+# the recorder-dependent AppTests, can exclude the recorder. Other bundle
+# selections, unknown forms, CI, and unset selections remain conservative.
+selection_excludes_export_recorder() {
+    [ "$is_ci" = false ] || return 1
+    [ -n "${XCODE_TEST_TARGETS:-}" ] || return 1
+    saw_target=false
+    for target in $XCODE_TEST_TARGETS; do
+        saw_target=true
+        case "$target" in
+        PerformanceTests|PlainsongUITests)
+            continue
+            ;;
+        esac
+        if [[ ! "$target" =~ ^(PlainsongTests|PerformanceTests|PlainsongUITests)/[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)?$ ]]; then
+            return 1
+        fi
+        case "$target" in
+        PlainsongTests/ExportHTMLOfflineTests|PlainsongTests/ExportHTMLOfflineTests/*|\
+        PlainsongTests/ExportPDFOfflineTests|PlainsongTests/ExportPDFOfflineTests/*)
+            return 1
+            ;;
+        esac
+    done
+    [ "$saw_target" = true ]
+}
+
+need_export_recorder=true
+if selection_excludes_export_recorder; then
+    need_export_recorder=false
+fi
+
+# ExportHTMLOfflineTests and ExportPDFOfflineTests read the loopback request
+# recorder's port and skip without it. Keep the recorder for every broad or
+# uncertain run, and let focused non-offline selections avoid its startup cost.
+if [ "$phase" != build ] && [ "$need_export_recorder" = true ] && [ -z "${TEST_RUNNER_PLAINSONG_EXPORT_TEST_PROXY_PORT:-}" ]; then
+    if [ ! -x "$python3" ]; then
+        echo "error: Python 3 is required to start the hosted export recorder: $python3" >&2
+        exit 127
+    fi
+    proxy_tmp="${PLAINSONG_EXPORT_PROXY_TMPDIR:-${TMPDIR:-/private/tmp}}"
+    proxy_root="$(mktemp -d "$proxy_tmp/plainsong-export-f-proxy.XXXXXX")"
+    "$python3" Scripts/export_html_network_proxy.py --port-file "$proxy_root/port" > "$proxy_root/proxy.log" 2>&1 &
     proxy_pid=$!
     trap 'kill "$proxy_pid" 2>/dev/null || true; rm -rf "$proxy_root"' EXIT
     for _ in {1..100}; do
@@ -81,8 +144,12 @@ if [ -n "${XCODE_ARTIFACT_DIR:-}" ]; then
         exit 0
     fi
     if [ "$runs_performance_tests" = true ]; then
+        if [ ! -x "$python3" ]; then
+            echo "error: Python 3 is required for PerformanceTests resource preflight: $python3" >&2
+            exit 127
+        fi
         bundle="$XCODE_DERIVED_DATA/Build/Products/Debug/Plainsong.app/Contents/PlugIns/PerformanceTests.xctest"
-        /usr/bin/python3 Scripts/preflight-performance-resources.py \
+        "$python3" Scripts/preflight-performance-resources.py \
             "$bundle" "$XCODE_ARTIFACT_DIR/performance-resources.json" \
             2>&1 | tee "$XCODE_ARTIFACT_DIR/preflight.log"
     fi

@@ -16,6 +16,7 @@ IOS = ("AppIOS/", "AppIOSTests/", "Packages/EditorKitIOS/", "Packages/WorkspaceK
 BRIDGE = ("Packages/PreviewKit/Sources/PreviewKit/BridgeMessage.swift",
           "Packages/PreviewKit/Sources/PreviewKit/ExportBridgeMessages.swift")
 TEST_CLASS = re.compile(r"^[ \t]*(?:@MainActor\s+)?(?:(?:final\s+)?class|extension)\s+([A-Za-z_]\w*Tests)\b", re.M)
+TEST_METHOD = re.compile(r"\bfunc\s+(test[A-Za-z0-9_]*)\s*\(")
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,22 @@ def test_names(path):
     # declaration, even when the file also contains a familiar class.
     declared = set(re.findall(r"\bclass\s+(\w+)\s*:\s*(?:XCTest\.)?XCTestCase\b", text))
     return names if declared <= names else set()
+
+
+def hosted_test_names(path):
+    """Return method selectors when one XCTest owner is unambiguous."""
+    names = test_names(path)
+    if len(names) != 1:
+        return names
+    try:
+        text = (ROOT / path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return names
+    methods = sorted(set(TEST_METHOD.findall(text)))
+    if not methods:
+        return names
+    owner = next(iter(names))
+    return {f"{owner}/{method}" for method in methods}
 
 
 def include(suites, suite, names):
@@ -133,7 +150,7 @@ def plan(paths, *, watching=False):
             if path in BRIDGE:
                 include(preview, "vitest", set())
         elif top in HOSTED:
-            include(hosted, HOSTED[top], test_names(path))
+            include(hosted, HOSTED[top], hosted_test_names(path))
         elif path.startswith(("preview-src/", "App/Resources/preview/")):
             test = top == "preview-src" and rest.startswith("test/") and rest.endswith(".test.ts")
             include(preview, "vitest", {rest} if test and (ROOT / path).is_file() else set())

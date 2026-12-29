@@ -14,12 +14,37 @@ import local_test_plan
 class LocalTestFlowTests(unittest.TestCase):
     def test_makefile_exposes_the_three_local_entry_points_and_review_gate(self):
         makefile = (ROOT / "Makefile").read_text()
-        for target in ("test-plan", "test-changed", "test-watch", "verify"):
+        for target in ("test-plan", "test-changed", "test-watch", "test-fast", "test-method", "verify"):
             self.assertRegex(makefile, rf"(?m)^{re.escape(target)}:")
-        self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) lint$")
+        self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) diff-check$")
+        self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) test-ci-tooling$")
         self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) test-ios-tooling$")
-        self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) test$")
         self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) test-preview-typecheck$")
+        self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) lint$")
+        self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) check-preview-bundle$")
+        self.assertRegex(makefile, r"(?m)^\s*\+\$\(MAKE\) test$")
+        self.assertRegex(makefile, r"(?m)^test-hosted: test-hosted-local-env generate$")
+        self.assertIn("unset XCODE_TEST_PHASE for local test-hosted", makefile)
+        self.assertIn("unset XCODE_SKIP_TESTS for local test-hosted", makefile)
+
+    def test_verify_runs_cheap_checks_before_the_full_suite(self):
+        makefile = (ROOT / "Makefile").read_text()
+        body = makefile.split("verify:\n", 1)[1].split("\n\n", 1)[0]
+        patterns = ("$(MAKE) diff-check", "$(MAKE) test-ci-tooling", "$(MAKE) test-ios-tooling",
+                    "$(MAKE) test-preview-typecheck", "$(MAKE) lint", "$(MAKE) check-preview-bundle")
+        order = [body.index(pattern) for pattern in patterns] + [body.rindex("$(MAKE) test")]
+        self.assertEqual(order, sorted(order))
+
+    def test_hosted_targets_enable_incremental_project_generation(self):
+        makefile = (ROOT / "Makefile").read_text()
+        for target in ("test-hosted", "test-hosted-build"):
+            self.assertRegex(makefile, rf"(?m)^{re.escape(target)}: export PLAINSONG_INCREMENTAL_PROJECT = 1$")
+
+    def test_fast_method_entry_point_forwards_the_exact_xctest_identifier(self):
+        makefile = (ROOT / "Makefile").read_text()
+        self.assertIn('test-hosted XCODE_TEST_TARGETS="$(TEST_METHOD)"', makefile)
+        self.assertIn("Bundle/Class/testMethod", makefile)
+        self.assertIn("PlainsongUITests/*", makefile)
 
     def test_package_source_selects_build_then_filtered_package_tests(self):
         steps = local_test_plan.plan([
@@ -37,7 +62,18 @@ class LocalTestFlowTests(unittest.TestCase):
         ])
         self.assertEqual(len(steps), 1)
         self.assertEqual(steps[0].command[:2], ("make", "test-hosted"))
-        self.assertEqual(steps[0].xctests, ("PlainsongTests/EditorFindHostedGateTests",))
+        self.assertTrue(steps[0].xctests)
+        self.assertTrue(all(
+            selector.startswith("PlainsongTests/EditorFindHostedGateTests/")
+            for selector in steps[0].xctests
+        ))
+
+    def test_shared_hosted_helper_without_test_methods_stays_conservative(self):
+        steps = local_test_plan.plan([
+            "AppTests/EditorReplaceUIHostedTestSupport.swift",
+        ])
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0].xctests, ("PlainsongTests",))
 
     def test_preview_test_selection_avoids_a_full_preview_run(self):
         steps = local_test_plan.plan(["preview-src/test/asset-path.test.ts"])

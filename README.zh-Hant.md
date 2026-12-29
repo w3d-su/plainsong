@@ -96,13 +96,19 @@ make bootstrap && make build
 make bootstrap   # xcodegen、swiftformat、swiftlint、node + npm ci
 make build       # 產生 Plainsong.xcodeproj 並建置
 make test-changed # 依目前改動執行最小必要測試
+make test-fast    # 同樣的選測流程，或用 TEST_METHOD=Bundle/Class/testMethod 跑單一 XCTest
 make verify      # lint + iOS tooling + 完整 Mac 測試 + 預覽檢查
 ```
 
-只需要完整 Mac 測試時使用 `make test`。可以用
+若只需要一個 hosted XCTest 方法的回饋，可使用
+`make test-method TEST_METHOD=Bundle/Class/testMethod`。只需要完整 Mac 測試時使用 `make test`。可以用
 `TEST_FILE=path/to/file` 聚焦單一改動，或用 `TEST_BASE=origin/main` 把本地 ref
 之後已提交的改動一起納入。完整的本機測試說明在
 [`docs/local-testing.md`](docs/local-testing.md)。
+
+想加快完整測試，可用 `make test-parallel`，讓套件測試最多同時跑兩組。
+只需驗證套件、工具和簽署過的沙盒探針時，用 `make test-packages-parallel`。
+若機器忙碌時有測試超過效能門檻，請用預設單組的 `make test` 複查。
 
 需要 Xcode 16+ 與 macOS 14+。
 
