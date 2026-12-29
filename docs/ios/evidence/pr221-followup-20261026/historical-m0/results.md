@@ -13,14 +13,14 @@ Actual ZIP CRC, fixture bytes and artifact hash were verified.
 
 [runs.json](runs.json) binds all 35 named results and prototype input hashes to
 [ipa-receipt.json](ipa-receipt.json), including the current artifact path.
-The [PR #221 repair packet](../pr221-race-fixes-20261026/README.md) retains complete
+The [PR #221 repair packet](../../pr221-race-fixes-20261026/README.md) retains complete
 logs and negative probes. Its later publication changes evidence only; compiled
 module and prototype inputs remain byte-identical to their passing runs.
 
 The earlier 32-case receipt and IPA are preserved unchanged in
-[historical results](../pr221-race-fixes-20261026/historical-m0/results.md),
-[historical runs](../pr221-race-fixes-20261026/historical-m0/runs.json) and
-[historical IPA receipt](../pr221-race-fixes-20261026/historical-m0/ipa-receipt.json).
+[historical results](../../pr221-race-fixes-20261026/historical-m0/results.md),
+[historical runs](../../pr221-race-fixes-20261026/historical-m0/runs.json) and
+[historical IPA receipt](../../pr221-race-fixes-20261026/historical-m0/ipa-receipt.json).
 Earlier pre-round2 records remain in this directory under `historical-before-round2-*`.
 
 Owner signing/install, actual Files/iCloud bookmark restoration, real Chinese
