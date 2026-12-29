@@ -67,34 +67,42 @@ endif
 # reported version, like the CI install step. Extraction goes through a
 # temporary directory so a partial download never leaves a runnable binary.
 swiftformat-pin:
-	@if [ "$(SWIFTFORMAT)" != swiftformat ] && [ ! -x "$(SWIFTFORMAT)" ]; then \
-		set -e; \
-		if [ "$$(uname)" != Darwin ] && [ "$$(uname -m)" != x86_64 ]; then \
-			echo "error: no pinned SwiftFormat asset for $$(uname)/$$(uname -m); install swiftformat $(SWIFTFORMAT_VERSION) onto PATH" >&2; \
-			exit 1; \
+	@if [ "$(SWIFTFORMAT)" = swiftformat ]; then \
+		exit 0; \
+	fi; \
+	set -e; \
+	if [ -x "$(SWIFTFORMAT)" ]; then \
+		actual="$$($(SWIFTFORMAT) --version 2>/dev/null || true)"; \
+		if [ "$$actual" = "$(SWIFTFORMAT_VERSION)" ]; then \
+			exit 0; \
 		fi; \
-		mkdir -p .tools; \
-		tmp=$$(mktemp -d ".tools/swiftformat-$(SWIFTFORMAT_VERSION).XXXXXX"); \
-		trap 'rm -rf "$$tmp"' EXIT; \
-		zip="$$tmp/$(SWIFTFORMAT_ASSET)"; \
-		echo "downloading SwiftFormat $(SWIFTFORMAT_VERSION) release binary ($(SWIFTFORMAT_ASSET))"; \
-		curl -fsSL --retry 3 -o "$$zip" "https://github.com/nicklockwood/SwiftFormat/releases/download/$(SWIFTFORMAT_VERSION)/$(SWIFTFORMAT_ASSET)"; \
-		if command -v shasum >/dev/null 2>&1; then \
-			echo "$(SWIFTFORMAT_ZIP_SHA256)  $$zip" | shasum -a 256 -c -; \
-		else \
-			echo "$(SWIFTFORMAT_ZIP_SHA256)  $$zip" | sha256sum -c -; \
-		fi; \
-		unzip -oq "$$zip" "$(SWIFTFORMAT_BINARY_IN_ZIP)" -d "$$tmp"; \
-		binary="$$tmp/$(SWIFTFORMAT_BINARY_IN_ZIP)"; \
-		chmod +x "$$binary"; \
-		actual="$$("$$binary" --version)"; \
-		if [ "$$actual" != "$(SWIFTFORMAT_VERSION)" ]; then \
-			echo "error: downloaded swiftformat reports $$actual, expected $(SWIFTFORMAT_VERSION)" >&2; \
-			exit 1; \
-		fi; \
-		mv -f "$$binary" "$(SWIFTFORMAT)"; \
-		echo "swiftformat $(SWIFTFORMAT_VERSION) ready at $(SWIFTFORMAT)"; \
-	fi
+		echo "cached swiftformat reports $$actual, expected $(SWIFTFORMAT_VERSION); replacing it" >&2; \
+	fi; \
+	if [ "$$(uname)" != Darwin ] && [ "$$(uname -m)" != x86_64 ]; then \
+		echo "error: no pinned SwiftFormat asset for $$(uname)/$$(uname -m); install swiftformat $(SWIFTFORMAT_VERSION) onto PATH" >&2; \
+		exit 1; \
+	fi; \
+	mkdir -p .tools; \
+	tmp=$$(mktemp -d ".tools/swiftformat-$(SWIFTFORMAT_VERSION).XXXXXX"); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	zip="$$tmp/$(SWIFTFORMAT_ASSET)"; \
+	echo "downloading SwiftFormat $(SWIFTFORMAT_VERSION) release binary ($(SWIFTFORMAT_ASSET))"; \
+	curl -fsSL --retry 3 -o "$$zip" "https://github.com/nicklockwood/SwiftFormat/releases/download/$(SWIFTFORMAT_VERSION)/$(SWIFTFORMAT_ASSET)"; \
+	if command -v shasum >/dev/null 2>&1; then \
+		echo "$(SWIFTFORMAT_ZIP_SHA256)  $$zip" | shasum -a 256 -c -; \
+	else \
+		echo "$(SWIFTFORMAT_ZIP_SHA256)  $$zip" | sha256sum -c -; \
+	fi; \
+	unzip -oq "$$zip" "$(SWIFTFORMAT_BINARY_IN_ZIP)" -d "$$tmp"; \
+	binary="$$tmp/$(SWIFTFORMAT_BINARY_IN_ZIP)"; \
+	chmod +x "$$binary"; \
+	actual="$$("$$binary" --version)"; \
+	if [ "$$actual" != "$(SWIFTFORMAT_VERSION)" ]; then \
+		echo "error: downloaded swiftformat reports $$actual, expected $(SWIFTFORMAT_VERSION)" >&2; \
+		exit 1; \
+	fi; \
+	mv -f "$$binary" "$(SWIFTFORMAT)"; \
+	echo "swiftformat $(SWIFTFORMAT_VERSION) ready at $(SWIFTFORMAT)"
 
 # SwiftLint stays on Homebrew locally (CI runs the pinned Linux binary), so drift
 # is still possible there; it changes lint results far less often than SwiftFormat.
