@@ -185,6 +185,7 @@ define newline
 
 endef
 test-packages-lane-%:
+	@test -n "$(TEST_LANE_$*)" || { echo "error: unknown test package lane '$*'" >&2; exit 2; }
 	$(foreach step,$(TEST_LANE_$*),$(MAKE) $(step)$(newline))
 
 # A package that no lane tests would be built and never run.
