@@ -8,6 +8,7 @@ from pathlib import Path
 
 CI = Path(__file__).resolve().parents[1]
 WORKFLOW = CI.parents[1] / ".github" / "workflows" / "publish-appcast.yml"
+APPCAST = CI.parents[1] / "Scripts" / "make-appcast.sh"
 REPOSITORY = "w3d-su/plainsong"
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 
@@ -83,6 +84,25 @@ class PagesCheckoutTests(unittest.TestCase):
         self.assertNotIn("--orphan", text)
         self.assertIn("Scripts/ci/checkout-pages-branch.sh pages", text)
         self.assertIn("git-with-token.sh\" push", text)
+
+    def testReleaseEntryPointsUseTheStrictReleaseTagContract(self):
+        workflow = WORKFLOW.read_text()
+        script = APPCAST.read_text()
+        for text in (workflow, script):
+            self.assertIn("(0|[1-9][0-9]*)", text)
+            self.assertNotIn("^v[0-9A-Za-z.+-]+$", text)
+
+    def testAppcastScriptRejectsMalformedReleaseTagsBeforeOtherInputs(self):
+        for tag in ("v1.2", "vnext", "v01.2.3", "v1.2.3-beta..1"):
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as temporary:
+                dmg = Path(temporary) / "Plainsong.dmg"
+                dmg.write_bytes(b"fixture")
+                result = subprocess.run([
+                    str(APPCAST), "--dmg", str(dmg), "--tag", tag,
+                    "--feed-dir", str(Path(temporary) / "feed"),
+                ], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("tag must look like", result.stderr)
 
 
 class FeedCheckTests(unittest.TestCase):
