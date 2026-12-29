@@ -26,27 +26,27 @@ struct WorkspaceMutationTextRecoveryRecord: WorkspaceMutationRecoveryRecord, Equ
     }
 
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(UUID.self, forKey: .id)
-        originalURL = try container.decode(URL.self, forKey: .originalURL)
-        fileKind = try container.decode(FileKind.self, forKey: .fileKind)
-        revision = try container.decode(Int.self, forKey: .revision)
-        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
-        reason = try container.decode(Reason.self, forKey: .reason)
-        guard let decoded = try String(data: container.decode(Data.self, forKey: .sourceUTF8), encoding: .utf8) else {
+        let dec = try decoder.container(keyedBy: CodingKeys.self)
+        id = try dec.decode(UUID.self, forKey: .id); originalURL = try dec.decode(URL.self, forKey: .originalURL)
+        fileKind = try dec.decode(FileKind.self, forKey: .fileKind); revision = try dec.decode(
+            Int.self,
+            forKey: .revision
+        )
+        updatedAt = try dec.decode(Date.self, forKey: .updatedAt); reason = try dec.decode(Reason.self, forKey: .reason)
+        guard let decoded = try String(data: dec.decode(Data.self, forKey: .sourceUTF8), encoding: .utf8) else {
             throw DecodingError.dataCorruptedError(
-                forKey: .sourceUTF8, in: container, debugDescription: "Recovery source is not valid UTF-8"
+                forKey: .sourceUTF8, in: dec, debugDescription: "Recovery source is not valid UTF-8"
             )
         }
         source = decoded
     }
 
     func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id); try container.encode(originalURL, forKey: .originalURL)
-        try container.encode(fileKind, forKey: .fileKind); try container.encode(revision, forKey: .revision)
-        try container.encode(updatedAt, forKey: .updatedAt); try container.encode(reason, forKey: .reason)
-        try container.encode(Data(source.utf8), forKey: .sourceUTF8)
+        var enc = encoder.container(keyedBy: CodingKeys.self)
+        try enc.encode(id, forKey: .id); try enc.encode(originalURL, forKey: .originalURL)
+        try enc.encode(fileKind, forKey: .fileKind); try enc.encode(revision, forKey: .revision)
+        try enc.encode(updatedAt, forKey: .updatedAt); try enc.encode(reason, forKey: .reason)
+        try enc.encode(Data(source.utf8), forKey: .sourceUTF8)
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -68,14 +68,6 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
 
     struct Expectation: Codable, Equatable, Sendable {
         let device: UInt64, inode: UInt64, kind: WorkspaceFileSystemItemKind
-        init(device: UInt64, inode: UInt64, kind: WorkspaceFileSystemItemKind) {
-            self.device = device; self.inode = inode; self.kind = kind
-        }
-
-        init(_ exp: ItemExp) {
-            device = exp.identity.device; inode = exp.identity.inode; kind = exp.kind
-        }
-
         var runtimeValue: ItemExp {
             .init(identity: .init(device: device, inode: inode), kind: kind)
         }
@@ -181,13 +173,11 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
 
         mutating func applyDurableLocators(from other: Self) {
             sourceParentBookmarkData = other.sourceParentBookmarkData
-            sourceParentDisplayURL = other.sourceParentDisplayURL
-            sourceLeafName = other.sourceLeafName
+            sourceParentDisplayURL = other.sourceParentDisplayURL; sourceLeafName = other.sourceLeafName
             sourceParentAuthorityExpectation = other.sourceLocatorParentExpectation
-            expectedItemBookmarkData = other.expectedItemBookmarkData
-            expectedItemDisplayURL = other.expectedItemDisplayURL
-            reportedTrashURL = other.reportedTrashURL
-            reportedTrashBookmarkData = other.reportedTrashBookmarkData
+            expectedItemBookmarkData = other.expectedItemBookmarkData; expectedItemDisplayURL = other
+                .expectedItemDisplayURL
+            reportedTrashURL = other.reportedTrashURL; reportedTrashBookmarkData = other.reportedTrashBookmarkData
             sessionCommitPhase = other.sessionCommitPhase
         }
     }
@@ -222,8 +212,10 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
             if let item = ctx.createdItemDisplayURL { retained.append(item) }
             add(ctx.destinationParentDisplayURL, ctx.destinationLeafName, isDir: ctx.kind == .folder)
         case let .relocation(ctx):
-            add(ctx.sourceParentDisplayURL, ctx.sourceLeafName)
-            add(ctx.destinationParentDisplayURL, ctx.destinationLeafName)
+            add(ctx.sourceParentDisplayURL, ctx.sourceLeafName); add(
+                ctx.destinationParentDisplayURL,
+                ctx.destinationLeafName
+            )
             if let item = ctx.relocatedItemDisplayURL { retained.append(item) }
         case let .trash(ctx):
             add(ctx.sourceParentDisplayURL, ctx.sourceLeafName)
@@ -245,6 +237,12 @@ struct WorkspaceMutationOperationRecoveryRecord: WorkspaceMutationRecoveryRecord
             id: id, updatedAt: updatedAt, rootBookmarkData: bookmark, rootDisplayURL: rootDisplayURL,
             rootExpectation: rootExpectation, payload: payload, textRecoveryRecords: textRecoveryRecords
         )
+    }
+}
+
+extension OpRecord.Expectation {
+    init(_ exp: ItemExp) {
+        device = exp.identity.device; inode = exp.identity.inode; kind = exp.kind
     }
 }
 
@@ -286,8 +284,10 @@ final class WorkspaceMutationRecoveryRecordStore<Record: WorkspaceMutationRecove
 
     convenience init(fileManager: FileManager = .default) {
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
+            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
+                "Library/Application Support",
+                isDirectory: true
+            )
         let dir = support.appendingPathComponent(Self.applicationSupportDirectoryName, isDirectory: true)
             .appendingPathComponent(Self.recoveryDirectoryName, isDirectory: true)
         self.init(directoryURL: dir, fileManager: fileManager, directoryDurabilityBoundaryURL: support)
@@ -331,7 +331,6 @@ extension WorkspaceMutationRecoveryRecordStore where Record == TextRecord {
 
 typealias WorkspaceMutationOperationRecoveryStore = WorkspaceMutationRecoveryRecordStore<OpRecord>
 typealias WorkspaceMutationTextRecoveryStore = WorkspaceMutationRecoveryRecordStore<TextRecord>
-
 extension WorkspaceMutationRecoveryRecordStore: WorkspaceOperationRecoveryPersisting where Record == OpRecord {}
 extension WorkspaceMutationRecoveryRecordStore: WorkspaceMutationTextRecoveryPersisting where Record == TextRecord {}
 
@@ -360,11 +359,10 @@ final class TransientMutationRecoveryStore<Record: WorkspaceMutationRecoveryReco
 
 typealias TransientMutationOperationStore = TransientMutationRecoveryStore<OpRecord>
 typealias TransientMutationTextStore = TransientMutationRecoveryStore<TextRecord>
-
 extension TransientMutationRecoveryStore: WorkspaceOperationRecoveryPersisting where Record == OpRecord {}
 extension TransientMutationRecoveryStore: WorkspaceMutationTextRecoveryPersisting where Record == TextRecord {}
 
-private func sortRecoveryRecords<Record: WorkspaceMutationRecoveryRecord>(_ records: [Record]) -> [Record] {
+func sortRecoveryRecords<Record: WorkspaceMutationRecoveryRecord>(_ records: [Record]) -> [Record] {
     records.sorted {
         $0.updatedAt != $1.updatedAt
             ? $0.updatedAt < $1.updatedAt

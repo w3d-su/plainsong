@@ -106,18 +106,17 @@ extension AppState {
     }
 
     func finishWorkspaceCreation(
-        _ outcome: WorkspaceItemCreationOutcome,
-        recoveryIntent: WorkspaceCreationRecoveryContext
+        _ outcome: WorkspaceItemCreationOutcome, recoveryIntent: WorkspaceCreationRecoveryContext
     ) throws {
         var ctx = recoveryIntent; ctx.data.isPlanned = false
         switch outcome {
         case let .notCreated(failure):
             ctx.data.expectedCreatedItem = nil; ctx.data.reason = failure; ctx.data.recoveryState = .none
             ctx.data.recoveryExpectation = nil; ctx.data.actualPublishedExpectation = nil
-            try persistCreationOrInstall(ctx)
-            do { try releaseWorkspaceMutationRecovery(id: ctx.id, knownRecovery: .creation(ctx)) } catch {
-                installCreationRecoveryContext(ctx); throw error
-            }
+            do {
+                try persistWorkspaceMutationRecoveryIntent(.creation(ctx))
+                try releaseWorkspaceMutationRecovery(id: ctx.id, knownRecovery: .creation(ctx))
+            } catch { installCreationRecoveryContext(ctx); throw error }
             throw MutErr.operationFailed(failure, ctx.destination.fileURL)
         case let .createdAndDurable(created):
             ctx.data.expectedCreatedItem = created.expectation.recordExpectation; ctx.data.reason = .namespaceChanged
@@ -127,15 +126,15 @@ extension AppState {
                 ctx = try resolveWorkspaceCreationAuthorities(ctx)
                 try requirePublishedCreation(ctx, expecting: created.expectation)
                 ctx.data.publicationPhase = .committedCleanup
-                try persistCreationOrInstall(ctx); try commitVerifiedCreation(&ctx, expecting: created.expectation)
+                try persistWorkspaceMutationRecoveryIntent(.creation(ctx))
+                try commitVerifiedCreation(&ctx, expecting: created.expectation)
             } catch { installCreationRecoveryContext(ctx); throw error }
         case let .creationStateIndeterminate(ind): try finishIndeterminateCreation(ind, base: ctx)
         }
     }
 
     private func finishIndeterminateCreation(
-        _ ind: WorkspaceIndeterminateItemCreation,
-        base: WorkspaceCreationRecoveryContext
+        _ ind: WorkspaceIndeterminateItemCreation, base: WorkspaceCreationRecoveryContext
     ) throws {
         guard ind.destination == base.destination else { throw MutErr.unexpectedDestination(ind.destination.fileURL) }
         var ctx = base
@@ -146,7 +145,17 @@ extension AppState {
             .publicationSourceRelativePath
         let actual = ind.actualPublishedExpectation?.recordExpectation ?? base.data.actualPublishedExpectation
         ctx.data.actualPublishedExpectation = actual == ctx.data.expectedCreatedItem ? nil : actual
-        captureMissingCreationItemAuthority(&ctx)
+        if let expected = ctx.data.expectedCreatedItem?.runtimeValue, let source = ctx.publicationSource,
+           ctx.data.createdItemBookmarkData == nil
+        {
+            do {
+                let auth = try captureWorkspaceMutationItemBookmarkAuthority(at: source.fileURL, expecting: expected)
+                ctx.data.createdItemBookmarkData = auth.bookmarkData; ctx.data.createdItemDisplayURL = auth.displayURL
+                ctx.locations[.creationItem] = auth.location; ctx.data.publicationPhase = .prepared
+            } catch { ctx.locations[.creationItem] = nil; ctx.data.publicationPhase = nil }
+        } else if ctx.data.expectedCreatedItem != nil, ctx.data.createdItemBookmarkData == nil {
+            ctx.data.publicationPhase = nil
+        }
         do { try persistAndInstallWorkspaceMutationRecovery(.creation(ctx)) } catch {
             installCreationRecoveryContext(ctx); throw error
         }
@@ -180,9 +189,14 @@ extension AppState {
             try releaseWorkspaceMutationRecovery(id: ctx.id, knownRecovery: .creation(ctx))
             refreshWorkspaceAfterFileSystemChange(); return .creation
         case .prepared:
-            guard let exp = ctx.data.expectedCreatedItem?.runtimeValue, isCreationPrepared(ctx, expecting: exp) else {
-                throw MutErr.indeterminateOperation(ctx.destination.fileURL, ctx.data.reason)
-            }
+            guard let exp = ctx.data.expectedCreatedItem?.runtimeValue,
+                  mutationProvenTwice({
+                      ctx.publicationState == .prepared && ctx.data.expectedCreatedItem?.runtimeValue == exp
+                          && ctx.data.actualPublishedExpectation == nil && hasCreationPublicationAuthority(
+                              ctx,
+                              expecting: exp
+                          )
+                  }) else { throw MutErr.indeterminateOperation(ctx.destination.fileURL, ctx.data.reason) }
             ctx.data.isPlanned = false; ctx.data.recoveryState = .none
             ctx.data.recoveryExpectation = nil; ctx.data.publicationPhase = .committedCleanup
             try persistWorkspaceMutationRecoveryUpdate(.creation(ctx))
@@ -213,20 +227,14 @@ extension AppState {
                   ctx.data.recoveryExpectation == nil, ctx.data.actualPublishedExpectation == nil,
                   let parentExp = ctx.data.parentExpectation?.runtimeValue,
                   ctx.data.destinationLocatorParentExpectation?.runtimeValue == parentExp,
-                  !ctx.destParentUnresolved, let destAuth = ctx.locations[.creationDestParent],
+                  let destAuth = ctx.locations[.creationDestParent],
                   creationEntryAddress(destAuth, matches: ctx.destination, parentExp: parentExp)
             else { return false }
             return [ctx.destination, ctx.publicationSource, ctx.recoveryLocation].compactMap(\.self).allSatisfy {
-                do { _ = try WorkspaceNoFollowItemInspector.inspect(at: $0); return false } catch
-                WorkspaceAnchoredFileSystemError.missing { return true } catch { return false }
+                do {
+                    _ = try WorkspaceNoFollowItemInspector.inspect(at: $0); return false
+                } catch WorkspaceAnchoredFileSystemError.missing { return true } catch { return false }
             }
-        }
-    }
-
-    private func isCreationPrepared(_ ctx: WorkspaceCreationRecoveryContext, expecting exp: ItemExp) -> Bool {
-        mutationProvenTwice {
-            ctx.publicationState == .prepared && ctx.data.expectedCreatedItem?.runtimeValue == exp
-                && ctx.data.actualPublishedExpectation == nil && hasCreationPublicationAuthority(ctx, expecting: exp)
         }
     }
 
@@ -261,8 +269,7 @@ extension AppState {
     {
         guard let source = ctx.publicationSource, let parentExp = ctx.data.parentExpectation?.runtimeValue,
               ctx.data.destinationLocatorParentExpectation?.runtimeValue == parentExp,
-              !ctx.destParentUnresolved, let destAuth = ctx.locations[.creationDestParent],
-              !ctx.createdItemUnresolved, let itemAuth = ctx.locations[.creationItem],
+              let destAuth = ctx.locations[.creationDestParent], let itemAuth = ctx.locations[.creationItem],
               ctx.data.kind == .file ? exp.kind == .regularFile : exp.kind == .directory,
               creationEntryAddress(destAuth, matches: ctx.destination, parentExp: parentExp),
               creationEntryAddress(itemAuth, matches: ctx.destination, parentExp: parentExp),
@@ -272,8 +279,7 @@ extension AppState {
                   at: source,
                   expecting: exp,
                   parent: source.rootAuthority.directoryMutationExpectation
-              )
-              == .missing
+              ) == .missing
         else { return false }
         return true
     }
@@ -281,20 +287,6 @@ extension AppState {
     private func creationEntryAddress(_ auth: FSLocation, matches logical: FSLocation, parentExp: ItemExp) -> Bool {
         mutationEntryAddressMatches(auth, logical) && (try? WorkspaceNoFollowItemInspector.inspectParent(of: auth)) ==
             parentExp
-    }
-
-    private func captureMissingCreationItemAuthority(_ ctx: inout WorkspaceCreationRecoveryContext) {
-        if let expected = ctx.data.expectedCreatedItem?.runtimeValue, let source = ctx.publicationSource,
-           ctx.data.createdItemBookmarkData == nil
-        {
-            do {
-                let auth = try captureWorkspaceMutationItemBookmarkAuthority(at: source.fileURL, expecting: expected)
-                ctx.data.createdItemBookmarkData = auth.bookmarkData; ctx.data.createdItemDisplayURL = auth.displayURL
-                ctx.locations[.creationItem] = auth.location; ctx.data.publicationPhase = .prepared
-            } catch { ctx.locations[.creationItem] = nil; ctx.data.publicationPhase = nil }
-        } else if ctx.data.expectedCreatedItem != nil, ctx.data.createdItemBookmarkData == nil {
-            ctx.data.publicationPhase = nil
-        }
     }
 
     private func creationRecordRecoveryState(_ state: WorkspaceItemCreationRecoveryState) -> OpRecord
@@ -305,12 +297,6 @@ extension AppState {
         case let .removalIndeterminate(loc): .removalIndeterminate(relativePath: loc.relativePath)
         case let .retained(loc): .retained(relativePath: loc.relativePath)
         case .unknown: .unknown
-        }
-    }
-
-    private func persistCreationOrInstall(_ ctx: WorkspaceCreationRecoveryContext) throws {
-        do { try persistWorkspaceMutationRecoveryIntent(.creation(ctx)) } catch {
-            installCreationRecoveryContext(ctx); throw error
         }
     }
 

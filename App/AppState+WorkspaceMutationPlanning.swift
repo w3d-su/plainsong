@@ -43,9 +43,8 @@ extension AppState {
     }
 
     func workspaceMoveDestination(source: FSLocation, directoryRelativePath: String) throws -> FSLocation {
-        guard let leaf = exactRelativePathComponents(source.relativePath).last else {
-            throw MutErr.workspaceRootIsImmutable
-        }
+        guard let leaf = exactRelativePathComponents(source.relativePath).last
+        else { throw MutErr.workspaceRootIsImmutable }
         return try source.rootAuthority.location(
             relativePath: (exactRelativePathComponents(directoryRelativePath) + [leaf]).joined(separator: "/")
         )
@@ -55,22 +54,26 @@ extension AppState {
         source: FSLocation, destination: FSLocation, expectation: ItemExp
     ) throws -> WorkspaceRelocationPlan {
         try validateWorkspaceMutationSource(source)
-        guard destination.rootAuthority == source.rootAuthority else {
-            throw MutErr.itemOutsideWorkspace(destination.fileURL)
-        }
+        guard destination.rootAuthority == source.rootAuthority
+        else { throw MutErr.itemOutsideWorkspace(destination.fileURL) }
         let records = try workspaceSessionRelocationRecords(
-            source: source, destination: destination, expectation: expectation
+            source: source,
+            destination: destination,
+            expectation: expectation
         )
         try validateWorkspaceRelocationDestinations(records, destination: destination)
         var policy = registry.sessionPolicy
         for record in records where record.hadLRUEntry {
-            do { try policy.relocate(from: record.oldURL, to: record.newURL) } catch {
-                throw MutErr.sessionDestinationConflict(record.newURL)
-            }
+            do {
+                try policy.relocate(from: record.oldURL, to: record.newURL)
+            } catch { throw MutErr.sessionDestinationConflict(record.newURL) }
         }
         return .init(
-            source: source, destination: destination, expectation: expectation,
-            records: records, relocatedSessionPolicy: policy
+            source: source,
+            destination: destination,
+            expectation: expectation,
+            records: records,
+            relocatedSessionPolicy: policy
         )
     }
 
@@ -92,8 +95,7 @@ extension AppState {
     func workspaceSessionRelocationRecords(
         source: FSLocation, destination: FSLocation, expectation: ItemExp
     ) throws -> [WorkspaceSessionRelocationRecord] {
-        let isDir = expectation.kind == .directory
-        let srcCount = exactRelativePathComponents(source.relativePath).count
+        let isDir = expectation.kind == .directory, srcCount = exactRelativePathComponents(source.relativePath).count
         let dstParts = exactRelativePathComponents(destination.relativePath)
         return try affectedWorkspaceSessions(source: source, expectation: expectation).map { item in
             let (session, proof, oldURL) = (item.session, item.proof, item.oldURL)
@@ -153,12 +155,13 @@ extension AppState {
     }
 
     func workspaceMutationManagedSessions() -> [DocumentSession] {
-        registry.sessions(from: RegistrySessionSource.allManaged)
+        registry
+            .sessions(from: RegistrySessionSource.allManaged)
     }
 
     func validateWorkspaceMutationDestinationOwnership(
-        _ destination: FSLocation,
-        excludingSessionIdentities: Set<ObjectIdentifier> = [], excludingSourceURLs: [URL] = []
+        _ destination: FSLocation, excludingSessionIdentities: Set<ObjectIdentifier> = [],
+        excludingSourceURLs: [URL] = []
     ) throws {
         let caseSensitive = try WorkspaceNoFollowItemInspector.parentIsCaseSensitive(of: destination)
         let destKey = workspaceSaveCopyAliasKey(destination.relativePath, parentIsCaseSensitive: caseSensitive)
@@ -175,7 +178,9 @@ extension AppState {
     }
 
     func workspaceMutationDestination(
-        _ destinationKey: String, owns candidateRelativePath: String, parentIsCaseSensitive: Bool
+        _ destinationKey: String,
+        owns candidateRelativePath: String,
+        parentIsCaseSensitive: Bool
     ) -> Bool {
         let key = workspaceSaveCopyAliasKey(candidateRelativePath, parentIsCaseSensitive: parentIsCaseSensitive)
         return workspaceMutationRelativePathIsAffected(key, source: destinationKey, sourceIsDirectory: true)
@@ -219,18 +224,16 @@ extension AppState {
     private func affectedManagedSessionProof(
         for session: DocumentSession, source: FSLocation, expectation: ItemExp, isDir: Bool
     ) throws -> WorkspaceManagedSessionProof? {
-        let rec = registry[session]; let proof: WorkspaceManagedSessionProof? = if let binding = rec
-            .anchoredFileBinding,
-            binding.location
-                .rootAuthority == source
-                .rootAuthority
-        {
-            .init(location: binding.location, identity: binding.identity, sha256Digest: binding.sha256Digest)
+        let rec = registry[session], proof: WorkspaceManagedSessionProof?
+        if let binding = rec.anchoredFileBinding, binding.location.rootAuthority == source.rootAuthority {
+            proof = .init(location: binding.location, identity: binding.identity, sha256Digest: binding.sha256Digest)
         } else if case let .proven(own)? = rec.unanchoredOwnershipProof,
                   let loc = own.installedWorkspaceLocation?.rootAuthority == source.rootAuthority
                   ? own.installedWorkspaceLocation
                   : (own.location.rootAuthority == source.rootAuthority ? own.location : nil)
-        { .init(location: loc, identity: own.identity, sha256Digest: own.sha256Digest) } else { nil }
+        {
+            proof = .init(location: loc, identity: own.identity, sha256Digest: own.sha256Digest)
+        } else { proof = nil }
         guard let proof else {
             if let stateURL = sessionStateURL(for: session),
                let rel = try? source.rootAuthority.relativePath(forFileURL: stateURL),
@@ -239,14 +242,17 @@ extension AppState {
             return nil
         }
         guard workspaceMutationRelativePathIsAffected(
-            proof.location.relativePath, source: source.relativePath, sourceIsDirectory: isDir
-        ) else { return nil }
+            proof.location.relativePath,
+            source: source.relativePath,
+            sourceIsDirectory: isDir
+        )
+        else { return nil }
         if !isDir, proof.identity != expectation.identity { throw MutErr.staleWorkspaceSnapshot(source.fileURL) }
         return proof
     }
 
     private func validatedOldURL(for session: DocumentSession, proof: WorkspaceManagedSessionProof) throws -> URL {
-        let rec = registry[session]; let fallback = sessionStateURL(for: session) ?? proof.location.fileURL
+        let rec = registry[session], fallback = sessionStateURL(for: session) ?? proof.location.fileURL
         guard rec.indeterminateWrite == nil, rec.indeterminateWriteContext == nil, !rec.hasIndeterminateMutation else {
             throw MutErr.indeterminateSession(fallback)
         }
@@ -259,7 +265,8 @@ extension AppState {
     }
 
     private func validateWorkspaceRelocationDestinations(
-        _ records: [WorkspaceSessionRelocationRecord], destination: FSLocation
+        _ records: [WorkspaceSessionRelocationRecord],
+        destination: FSLocation
     ) throws {
         let relocatingIDs = Set(records.map { ObjectIdentifier($0.session) })
         try validateWorkspaceMutationDestinationOwnership(

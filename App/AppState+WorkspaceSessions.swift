@@ -5,13 +5,6 @@ import WorkspaceKit
 
 @MainActor
 extension AppState {
-    func canonicalSessionURL(for url: URL) throws -> URL {
-        guard let workspaceRootURL else { return url }
-        let resolvedURL = url.standardizedFileURL.resolvingSymlinksInPath()
-        _ = try WorkspaceRootContainment.relativePath(for: resolvedURL, rootURL: workspaceRootURL)
-        return resolvedURL
-    }
-
     func synchronizeWorkspaceTreeSelection(for session: DocumentSession, revealingAncestors: Bool = false) {
         guard let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
               workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
@@ -20,14 +13,16 @@ extension AppState {
         else { return }
         guard let node = firstNode(
             in: tree.root, canonicalRelativePath: location.relativePath, rootURL: rootAuthority.originalRootURL
-        ) else { if revealingAncestors { tree.selectNode(id: nil); workspaceTree = tree }; return }
+        ) else {
+            if revealingAncestors { tree.selectNode(id: nil); workspaceTree = tree }
+            return
+        }
         tree.selectNode(id: node.id)
         if revealingAncestors {
             var ancestorPath = ""
             for component in node.relativePath.split(separator: "/").dropLast() {
                 ancestorPath = ancestorPath.isEmpty ? String(component) : "\(ancestorPath)/\(component)"
-                if let ancestor = firstNode(in: tree.root, relativePath: ancestorPath) {
-                    tree.setExpanded(true, for: ancestor.id)
+                if let anc = firstNode(in: tree.root, relativePath: ancestorPath) { tree.setExpanded(true, for: anc.id)
                 }
             }
             windowState.workspaceTreeRevealRequest &+= 1
@@ -65,24 +60,6 @@ extension AppState {
         moveCurrentAutosaveToBackground(for: session)
     }
 
-    func retiredEditorDocumentSession(for canonicalURL: URL) -> RetiredEditorDocumentSession? {
-        registry[canonicalURL].retiredSession
-    }
-
-    func validateCanonicalSessionOwnership(at canonicalURL: URL, cachedSession: DocumentSession?) throws {
-        guard let retirement = registry[canonicalURL].retiredSession else { return }
-        if let cachedSession, cachedSession !== retirement.session {
-            assertionFailure("Duplicate active and retired sessions share one physical URL")
-            throw AppStateError.duplicateSessionOwnership(canonicalURL)
-        }
-        if registry.sessions(from: [.windowDocuments]).contains(where: {
-            $0 !== retirement.session && sessionStateURL(for: $0)?.matchesPath(canonicalURL) == true
-        }) {
-            assertionFailure("Current and retired sessions share one physical URL")
-            throw AppStateError.duplicateSessionOwnership(canonicalURL)
-        }
-    }
-
     func discardRetiredEditorDocumentSession(_ session: DocumentSession, canonicalURL: URL) {
         guard !registry[session].hasIndeterminateMutation else { cancelAutosave(for: session); return }
         if let ret = registry[canonicalURL].retiredSession, ret.session === session {
@@ -107,11 +84,11 @@ extension AppState {
     ) -> URL? {
         let pool = candidates ?? registry.sessions(from: [.warmCache, .fileBackedWindowDocuments])
         return pool.filter { !retiredSessions.contains(ObjectIdentifier($0)) }.compactMap { session -> URL? in
-            guard session.isDirty, let url = sessionStateURL(for: session),
-                  registry[url].pendingExternalText != nil || registry[url].pendingExternalFileVersion != nil
-            else { return nil }
+            guard session.isDirty, let url = sessionStateURL(for: session), registry[url].hasExternalConflict else {
+                return nil
+            }
             return url
-        }.sorted { $0.absoluteString < $1.absoluteString }.first
+        }.min { $0.absoluteString < $1.absoluteString }
     }
 
     func retiredSessionMatch(
@@ -119,22 +96,10 @@ extension AppState {
     ) -> (key: URL, retirement: RetiredEditorDocumentSession)? {
         let matches = registry.table.urls.compactMap { key, rec -> (URL, RetiredEditorDocumentSession)? in
             guard let ret = rec.retiredSession, retainedManagedSessionLocation(for: ret.session) == candidateLocation,
-                  sessionStateURL(for: ret.session)?.matchesPath(canonicalURL) == true
-            else { return nil }
+                  sessionStateURL(for: ret.session)?.matchesPath(canonicalURL) == true else { return nil }
             return (key, ret)
         }
         return matches.count == 1 ? matches[0] : nil
-    }
-
-    func recoverRetiredSession(for canonicalURL: URL, matching candidateLocation: FSLocation) -> DocumentSession? {
-        guard let match = retiredSessionMatch(for: canonicalURL, matching: candidateLocation) else { return nil }
-        if match.1.awaitingInstallations.isEmpty {
-            registry[match.0].retiredSession = nil
-            for owner in match.1.securityScopedAuthorityOwners {
-                owner.release(match.1.session)
-            }
-        }
-        return match.1.session
     }
 
     func hasStatefulRetainedAuthorityCollision(
@@ -143,9 +108,7 @@ extension AppState {
         if isWorkspaceMutationRecoveryCandidate(candidateLocation, excludingRecoveryID: excludingRecoveryID) {
             return true
         }
-        let urlRec = registry[canonicalURL]
-        let hasURLState = urlRec.pendingExternalText != nil || urlRec.pendingExternalFileVersion != nil || urlRec
-            .isDetached
+        let urlRec = registry[canonicalURL], hasURLState = urlRec.hasExternalConflict || urlRec.isDetached
         let sessions = registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery, .fileBackedWindowDocuments,
         ])
@@ -154,11 +117,10 @@ extension AppState {
             if hasURLState { foundOwner = true }
             let rec = registry[session]
             guard hasURLState || rec.indeterminateWrite != nil || rec.indeterminateWriteContext != nil
-                || rec.hasIndeterminateMutation
-            else { continue }
-            if rec
-                .hasIndeterminateMutation || retainedManagedSessionLocation(for: session) !=
-                candidateLocation { return true }
+                || rec.hasIndeterminateMutation else { continue }
+            if rec.hasIndeterminateMutation || retainedManagedSessionLocation(for: session) != candidateLocation {
+                return true
+            }
         }
         return hasURLState && !foundOwner
     }
@@ -179,14 +141,13 @@ extension AppState {
             guard session !== candidateSession else { return false }
             let rec = registry[session]
             if rec.anchoredFileBinding?.identity == expectedIdentity { return true }
-            if case let .proven(proof)? = rec.unanchoredOwnershipProof,
-               proof.identity == expectedIdentity { return true }
+            if case let .proven(proof)? = rec.unanchoredOwnershipProof { return proof.identity == expectedIdentity }
             return false
         }
     }
 
     func handleSessionEvictions(_ evictions: [WorkspaceSessionEviction]) {
-        var (pending, idx, retainedURLs) = (evictions, 0, Set<URL>())
+        var pending = evictions, idx = 0, retainedURLs: Set<URL> = []
         while idx < pending.count {
             let eviction = pending[idx]; idx += 1
             guard let session = registry.warmSession(at: eviction.url) else { continue }
@@ -221,8 +182,7 @@ extension AppState {
 
     func protectedSessionURLs() -> Set<URL> {
         var urls = Set(registry.table.urls.compactMap { url, rec in
-            (rec.retiredSession != nil || rec.pendingExternalText != nil
-                || rec.pendingExternalFileVersion != nil || rec.isDetached) ? url : nil
+            (rec.retiredSession != nil || rec.hasExternalConflict || rec.isDetached) ? url : nil
         })
         for rec in registry.table.sessions.values where rec.indeterminateWrite != nil {
             if let ctx = rec.indeterminateWriteContext { urls.insert(ctx.location.fileURL) }
@@ -234,19 +194,9 @@ extension AppState {
             let rec = registry[session]
             if rec.hasIndeterminateMutation || rec.hasMutationWriteFence || rec.externalReloadTask != nil
                 || rec.pendingExternalReloadApplication != nil || rec.isSaveAsPanelOpen,
-               let stateURL = sessionStateURL(for: session)
-            { urls.insert(stateURL) }
+               let stateURL = sessionStateURL(for: session) { urls.insert(stateURL) }
         }
         return urls
-    }
-
-    func nodeForCurrentDocument(in tree: WorkspaceFileTree) -> WorkspaceFileNode? {
-        guard let loc = retainedManagedSessionLocation(for: shownSession),
-              let auth = workspaceRootContext.workspaceSearchRootAuthority,
-              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
-              loc.rootAuthority == auth
-        else { return nil }
-        return firstNode(in: tree.root, canonicalRelativePath: loc.relativePath, rootURL: auth.originalRootURL)
     }
 
     func firstNode(in node: WorkspaceFileNode, canonicalRelativePath: String, rootURL: URL) -> WorkspaceFileNode? {
@@ -291,12 +241,15 @@ extension AppState {
             guard presentError(title: "Could Not Save Warm File", { try save(session: session) }) else { return false }
         }
         guard !session.isDirty else { return false }
+        let isRetired = isRetiredEditorSession(session)
         clearSessionTracking(
-            for: session, removesBinding: !isRetiredEditorSession(session),
-            clearMutation: true, cancelsDiskInspection: false
+            for: session,
+            removesBinding: !isRetired,
+            clearMutation: true,
+            cancelsDiskInspection: false
         )
         registry[session].externalDiskEventGeneration = 0; registry.setWarmSession(nil, at: eviction.url)
-        if !isRetiredEditorSession(session) {
+        if !isRetired {
             registry[eviction.url].lastKnownDiskHash = nil; registry[eviction.url].lastKnownDiskModificationDate = nil
         }
         releaseRetainedWorkspaceAuthorityIfUnreferenced(for: session); return true
@@ -309,8 +262,7 @@ extension AppState {
            node.relativePath.precomposedStringWithCanonicalMapping.lowercased() == foldedTarget,
            let nodeURL = try? WorkspaceRootContainment.containedURL(rootURL: rootURL, relativePath: node.relativePath),
            let nodePath = try? WorkspaceRootContainment.relativePath(for: nodeURL, rootURL: rootURL),
-           ExactSourceText.matches(nodePath, canonicalRelativePath)
-        { return node }
+           ExactSourceText.matches(nodePath, canonicalRelativePath) { return node }
         for child in node.children {
             if let match = firstNodeResolvingAlias(
                 in: child, canonicalRelativePath: canonicalRelativePath, foldedTarget: foldedTarget, rootURL: rootURL

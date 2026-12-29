@@ -32,39 +32,26 @@ extension AppState {
     }
 
     func refreshWorkspaceAfterFileSystemChange(fileID: StaticString = #fileID, line: UInt = #line) {
-        guard registry.workspaceMutationNamespaceDepth == 0 else {
-            workspaceRootContext.workspaceMutationRefreshPending = true
-            workspaceRootContext.workspaceMutationExternalRefreshPending = true
-            if workspaceRootContext.workspaceMutationRefreshRootAuthority == nil {
-                workspaceRootContext.workspaceMutationRefreshRootAuthority = workspaceRootContext
-                    .workspaceSearchRootAuthority
-            }
-            if let auth = workspaceRootContext.workspaceMutationRefreshRootAuthority
-                ?? workspaceRootContext.workspaceSearchRootAuthority
-            { supersedeManagedWorkspaceSessionsExternalWork(rootAuthority: auth) }
-            return
-        }
-        guard let workspaceRootURL else { handleCurrentDocumentExternalChange(fileID: fileID, line: line); return }
-        if let auth = workspaceRootContext.workspaceSearchRootAuthority,
-           workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
-        {
-            handleManagedWorkspaceSessionsExternalChange(rootAuthority: auth, fileID: fileID, line: line)
-        } else { handleCurrentDocumentExternalChange(fileID: fileID, line: line) }
-        scheduleWorkspaceReload(
-            root: workspaceRootURL,
-            selectFirstIfNeeded: false,
-            errorTitle: "Could Not Refresh Workspace"
-        )
+        refreshWorkspace(retainedAuthority: nil, inspectManagedSessions: true, fileID: fileID, line: line)
     }
 
     func refreshWorkspaceAfterNamespaceMutation(
         using retainedRootAuthority: FSRootAuthority, inspectManagedSessions: Bool,
         fileID: StaticString = #fileID, line: UInt = #line
     ) {
+        refreshWorkspace(
+            retainedAuthority: retainedRootAuthority, inspectManagedSessions: inspectManagedSessions,
+            fileID: fileID, line: line
+        )
+    }
+
+    private func refreshWorkspace(
+        retainedAuthority: FSRootAuthority?, inspectManagedSessions: Bool, fileID: StaticString, line: UInt
+    ) {
         guard registry.workspaceMutationNamespaceDepth == 0 else {
-            workspaceRootContext.workspaceMutationRefreshPending = true
-            workspaceRootContext.workspaceMutationExternalRefreshPending =
-                workspaceRootContext.workspaceMutationExternalRefreshPending || inspectManagedSessions
+            deferWorkspaceRefreshDuringMutation(
+                retainedAuthority: retainedAuthority, inspectManagedSessions: inspectManagedSessions
+            )
             return
         }
         guard let workspaceRootURL else {
@@ -72,10 +59,17 @@ extension AppState {
             return
         }
         if inspectManagedSessions {
-            if workspaceRootContext.workspaceSearchRootAuthority == retainedRootAuthority {
-                handleManagedWorkspaceSessionsExternalChange(
-                    rootAuthority: retainedRootAuthority, fileID: fileID, line: line
-                )
+            let matchingAuth: FSRootAuthority? =
+                if let retainedAuthority {
+                    workspaceRootContext.workspaceSearchRootAuthority == retainedAuthority ? retainedAuthority : nil
+                } else if let auth = workspaceRootContext.workspaceSearchRootAuthority,
+                          workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext
+                              .workspaceGeneration
+                { auth } else { nil }
+            if let matchingAuth {
+                for session in managedWorkspaceSessions(rootAuthority: matchingAuth) {
+                    handleExternalChange(for: session, fileID: fileID, line: line)
+                }
             } else { handleCurrentDocumentExternalChange(fileID: fileID, line: line) }
         }
         scheduleWorkspaceReload(
@@ -85,16 +79,20 @@ extension AppState {
         )
     }
 
-    private func handleManagedWorkspaceSessionsExternalChange(
-        rootAuthority: FSRootAuthority, fileID: StaticString = #fileID, line: UInt = #line
+    private func deferWorkspaceRefreshDuringMutation(
+        retainedAuthority: FSRootAuthority?, inspectManagedSessions: Bool
     ) {
-        for session in managedWorkspaceSessions(rootAuthority: rootAuthority) {
-            handleExternalChange(for: session, fileID: fileID, line: line)
+        workspaceRootContext.workspaceMutationRefreshPending = true
+        workspaceRootContext.workspaceMutationExternalRefreshPending =
+            workspaceRootContext.workspaceMutationExternalRefreshPending || inspectManagedSessions
+        guard retainedAuthority == nil else { return }
+        if workspaceRootContext.workspaceMutationRefreshRootAuthority == nil {
+            workspaceRootContext.workspaceMutationRefreshRootAuthority =
+                workspaceRootContext.workspaceSearchRootAuthority
         }
-    }
-
-    private func supersedeManagedWorkspaceSessionsExternalWork(rootAuthority: FSRootAuthority) {
-        for session in managedWorkspaceSessions(rootAuthority: rootAuthority) {
+        guard let auth = workspaceRootContext.workspaceMutationRefreshRootAuthority
+            ?? workspaceRootContext.workspaceSearchRootAuthority else { return }
+        for session in managedWorkspaceSessions(rootAuthority: auth) {
             let id = ObjectIdentifier(session); guard !registry[id].hasIndeterminateMutation else { continue }
             registry.setMutationWriteFence(true, for: id); _ = advanceExternalDiskEventGeneration(for: session)
             registry.cancelExternalDiskInspectionTask(for: id); supersedeExternalResolutionRead(for: session)
@@ -247,24 +245,18 @@ extension AppState {
     ) async throws -> PreparedWorkspaceNodeSelection? {
         guard let location = workspaceNodeSelectionLocation(id: nodeID) else { return nil }
         try validateWorkspaceMutationRecoveryStoresLoaded(at: location.fileURL)
-        let (gen, state, fileStore) = (
-            workspaceRootContext.workspaceGeneration, workspaceNodeSelectionSessionState(at: location),
-            registry.fileStore
-        )
-        return try await withThrowingTaskGroup(of: PreparedWorkspaceNodeSelection.self) { group in
-            group.addTask(priority: .userInitiated) {
-                try Task.checkCancellation(); beforeRead?(); try Task.checkCancellation()
-                let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: location)
-                try Task.checkCancellation()
-                return .init(nodeID: nodeID, generation: gen, location: location, read: read, sessionState: state)
-            }
-            return try await group.next()
+        let gen = workspaceRootContext.workspaceGeneration
+        let state = workspaceNodeSelectionSessionState(at: location), fileStore = registry.fileStore
+        return try await cancellableDetachedOp(priority: .userInitiated) {
+            beforeRead?(); try Task.checkCancellation()
+            let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: location)
+            return .init(nodeID: nodeID, generation: gen, location: location, read: read, sessionState: state)
         }
     }
 
     @discardableResult
-    func commitWorkspaceNodeSelection(_ prepared: PreparedWorkspaceNodeSelection,
-                                      requestingEditorFocus: Bool) throws -> Bool
+    func commitWorkspaceNodeSelection(_ prepared: PreparedWorkspaceNodeSelection, requestingEditorFocus: Bool) throws
+        -> Bool
     {
         guard prepared.generation == workspaceRootContext.workspaceGeneration,
               workspaceRootContext.workspaceInstalledCaptureGeneration == prepared.generation,
@@ -307,10 +299,10 @@ extension AppState {
 
     static func isDescendant(_ url: URL, of directory: URL) -> Bool {
         let candPath = url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
-        let rootPath = normalizedDirectoryPath(directory.standardizedFileURL.resolvingSymlinksInPath()
-            .path(percentEncoded: false))
-        let prefix = rootPath == "/" ? rootPath : "\(rootPath)/"
-        return candPath == rootPath || candPath.hasPrefix(prefix)
+        let rootPath = normalizedDirectoryPath(
+            directory.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
+        )
+        return candPath == rootPath || candPath.hasPrefix(rootPath == "/" ? rootPath : "\(rootPath)/")
     }
 
     static func normalizedDirectoryPath(_ path: String) -> String {
@@ -318,9 +310,5 @@ extension AppState {
         var norm = path; while norm.hasSuffix("/") {
             norm.removeLast()
         }; return norm
-    }
-
-    static func workspaceRelativePath(for url: URL, root: URL) -> String? {
-        try? WorkspaceRootContainment.relativePath(for: url, rootURL: root)
     }
 }

@@ -133,18 +133,21 @@ extension AppState {
         throw MutErr.indeterminateOperation(ctx.source.fileURL, ctx.data.reason)
     }
 
+    private func trashCommonAuthorities(
+        _ ctx: WorkspaceTrashRecoveryContext, phase: WorkspaceMutationSessionCommitState
+    ) -> (sourceAuth: FSLocation, itemAuth: FSLocation)? {
+        guard ctx.sessionCommitState == phase,
+              ctx.data.sourceParentBookmarkData != nil, let src = ctx.locations[.trashSrcParent],
+              ctx.data.expectedItemBookmarkData != nil, let item = ctx.locations[.trashItem]
+        else { return nil }
+        return (src, item)
+    }
+
     func isTrashSourceSoleLocation(_ ctx: WorkspaceTrashRecoveryContext) -> Bool {
-        let exp = ctx.data.expectation.runtimeValue
-        guard ctx.sessionCommitState == .pending,
-              ctx.data.sourceParentBookmarkData != nil, let sourceAuth = ctx.locations[.trashSrcParent],
-              ctx.data.expectedItemBookmarkData != nil, !ctx.expectedItemUnresolved,
-              let expectedItemAuth = ctx.locations[.trashItem],
-              mutationEntryAddressMatches(sourceAuth, ctx.source), mutationEntryAddressMatches(
-                  expectedItemAuth,
-                  ctx.source
-              ),
+        guard let (sourceAuth, itemAuth) = trashCommonAuthorities(ctx, phase: .pending),
+              mutationEntryAddressMatches(sourceAuth, ctx.source), mutationEntryAddressMatches(itemAuth, ctx.source),
               ctx.data.actualStagedExpectation == nil || ctx.data.actualStagedExpectation == ctx.data.expectation,
-              !ctx.reportedTrashUnresolved
+              !(ctx.data.reportedTrashBookmarkData != nil && ctx.locations[.reportedTrash] == nil)
         else { return false }
         let cleared = [
             ctx.recoveryLocation,
@@ -156,28 +159,27 @@ extension AppState {
         return verifyTrashTwice(
             expected: [
                 (ctx.source, ctx.data.sourceParentExpectation.runtimeValue),
-                (sourceAuth, ctx.data.sourceLocatorParentExpectation.runtimeValue), (expectedItemAuth, nil),
+                (sourceAuth, ctx.data.sourceLocatorParentExpectation.runtimeValue), (itemAuth, nil),
             ],
-            matchingTarget: ctx.source, cleared: cleared, expectation: exp
+            matchingTarget: ctx.source, cleared: cleared, expectation: ctx.data.expectation.runtimeValue
         )
     }
 
     func provenReportedTrashLocation(_ ctx: WorkspaceTrashRecoveryContext) -> FSLocation? {
-        let exp = ctx.data.expectation.runtimeValue
-        guard ctx.sessionCommitState == .committed,
-              ctx.data.sourceParentBookmarkData != nil, let sourceAuth = ctx.locations[.trashSrcParent],
-              ctx.data.expectedItemBookmarkData != nil, !ctx.expectedItemUnresolved,
-              let expectedItemAuth = ctx.locations[.trashItem],
+        guard let (sourceAuth, itemAuth) = trashCommonAuthorities(ctx, phase: .committed),
               ctx.data.reportedTrashBookmarkData != nil, let reported = ctx.locations[.reportedTrash],
-              mutationEntryAddressMatches(expectedItemAuth, reported)
+              mutationEntryAddressMatches(itemAuth, reported)
         else { return nil }
         let cleared: [(FSLocation, ItemExp?)] =
             [(ctx.source, nil), (sourceAuth, ctx.data.sourceLocatorParentExpectation.runtimeValue)]
-                + [ctx.recoveryLocation, ctx.stagingCleanupLocation, ctx.actualStagedEntryLocation]
-                .compactMap(\.self).map { ($0, nil) }
+                + [ctx.recoveryLocation, ctx.stagingCleanupLocation, ctx.actualStagedEntryLocation].compactMap(\.self)
+                .map { (
+                    $0,
+                    nil
+                ) }
         return verifyTrashTwice(
-            expected: [(reported, nil), (expectedItemAuth, nil)], matchingTarget: reported, cleared: cleared,
-            expectation: exp
+            expected: [(reported, nil), (itemAuth, nil)], matchingTarget: reported, cleared: cleared,
+            expectation: ctx.data.expectation.runtimeValue
         ) ? reported : nil
     }
 
@@ -263,10 +265,9 @@ extension AppState {
     {
         let staging = ctx.stagingCleanupLocation ?? ctx.recoveryLocation
         guard let actual = ctx.data.actualStagedExpectation?.runtimeValue, actual != ctx.data.expectation.runtimeValue,
-              let staging, let target = ctx.actualStagedEntryLocation
-        else { return ctx }
-        let other = target == ctx.source ? staging : ctx.source
-        let srcParent = ctx.data.sourceParentExpectation.runtimeValue
+              let staging, let target = ctx.actualStagedEntryLocation else { return ctx }
+        let other = target == ctx.source ? staging : ctx.source,
+            srcParent = ctx.data.sourceParentExpectation.runtimeValue
         try verifyUnexpectedMutationEntryRestored(
             expected: (target, target == ctx.source ? srcParent : nil),
             cleared: (other, other == ctx.source ? srcParent : nil),
@@ -278,12 +279,10 @@ extension AppState {
     }
 
     private func restoreTrashRecoveryLocationIfPossible(_ ctx: WorkspaceTrashRecoveryContext) throws -> Bool {
-        let (exp, srcParent) = (ctx.data.expectation.runtimeValue, ctx.data.sourceParentExpectation.runtimeValue)
-        guard ctx.sessionCommitState == .pending, let sourceAuth = ctx.locations[.trashSrcParent],
-              ctx.data.sourceParentBookmarkData != nil, ctx.data.sourceLeafName != nil,
-              mutationEntryAddressMatches(sourceAuth, ctx.source), !ctx.expectedItemUnresolved,
-              let expectedItem = ctx.locations[.trashItem], let recoveryLoc = ctx.recoveryLocation,
-              mutationEntryAddressMatches(expectedItem, recoveryLoc),
+        let exp = ctx.data.expectation.runtimeValue, srcParent = ctx.data.sourceParentExpectation.runtimeValue
+        guard let (sourceAuth, expectedItem) = trashCommonAuthorities(ctx, phase: .pending),
+              ctx.data.sourceLeafName != nil, mutationEntryAddressMatches(sourceAuth, ctx.source),
+              let recoveryLoc = ctx.recoveryLocation, mutationEntryAddressMatches(expectedItem, recoveryLoc),
               mutationExpectationState(at: expectedItem, expecting: exp) == .expected,
               mutationExpectationState(at: ctx.source, expecting: exp, parent: srcParent) == .missing,
               mutationExpectationState(at: recoveryLoc, expecting: exp) == .expected

@@ -13,7 +13,9 @@ struct ProductionMutationBookmarkAccess: WorkspaceMutationBookmarkAccessing {
     func makeBookmark(for fileURL: URL) throws -> Data {
         try SecurityScopedAccess.withAccess(to: fileURL) {
             try fileURL.bookmarkData(
-                options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil
+                options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
             )
         }
     }
@@ -68,8 +70,7 @@ extension AppState {
     struct RestoredRecoveryAuthorities {
         var locations: [RecoveryLocatorSlot: FSLocation] = [:], reportedTrashDisplayURL: URL?
         subscript(_ slot: RecoveryLocatorSlot) -> FSLocation? {
-            get { locations[slot] }
-            set { locations[slot] = newValue }
+            get { locations[slot] } set { locations[slot] = newValue }
         }
     }
 
@@ -126,14 +127,14 @@ extension AppState {
         guard let record = registry.opRecoveryRecords[id] else { return nil }
         let restored = restoreRecordBookmarkLocators(record)
         if persistIfUpdated, restored.didUpdate {
-            try registry.opRecoveryStore.upsert(restored.record)
-            registry.opRecoveryRecords[restored.record.id] = restored.record
+            try registry.opRecoveryStore.upsert(restored.record); registry
+                .opRecoveryRecords[restored.record.id] = restored.record
         }
         return restored
     }
 
     func restoreRecordBookmarkLocators(_ record: OpRecord) -> RestoredRecordBookmarkLocators {
-        var auth = RestoredRecoveryAuthorities(); var didUpdate = false; var payload = record.payload
+        var auth = RestoredRecoveryAuthorities(), didUpdate = false, payload = record.payload
         switch payload {
         case var .creation(ctx):
             if let exp = ctx.destinationLocatorParentExpectation {
@@ -166,7 +167,7 @@ extension AppState {
             ).location
             payload = .relocation(ctx)
         case var .trash(ctx):
-            restoreTrashBookmarkLocators(&ctx, auth: &auth, didUpdate: &didUpdate)
+            restoreTrashLocators(&ctx, auth: &auth, didUpdate: &didUpdate)
             payload = .trash(ctx)
         }
         let updated = didUpdate ? record
@@ -174,7 +175,7 @@ extension AppState {
         return .init(record: updated, authorities: auth, didUpdate: didUpdate)
     }
 
-    private func restoreTrashBookmarkLocators(
+    private func restoreTrashLocators(
         _ ctx: inout OpRecord.Trash, auth: inout RestoredRecoveryAuthorities, didUpdate: inout Bool
     ) {
         auth[.trashSrcParent] = restoreParentLocator(
@@ -269,7 +270,7 @@ extension AppState {
     private func resolveBookmark(
         _ data: Data, validating locForURL: (URL) -> FSLocation?
     ) throws -> (authority: WorkspaceMutationBookmarkAuthority, didRefresh: Bool)? {
-        var bookmark = data; var res = try workspaceMutationBookmarkAccess.resolveBookmark(bookmark)
+        var bookmark = data, res = try workspaceMutationBookmarkAccess.resolveBookmark(bookmark)
         guard var location = locForURL(res.fileURL) else { return nil }
         let refreshed = res.isStale
         if refreshed {

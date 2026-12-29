@@ -945,11 +945,11 @@ extension WorkspaceCreationRecoveryContext {
     }
 
     var destinationParentAuthorityIsUnresolved: Bool {
-        destParentUnresolved
+        data.destinationParentBookmarkData != nil && locations[.creationDestParent] == nil
     }
 
     var createdItemAuthorityIsUnresolved: Bool {
-        createdItemUnresolved
+        data.createdItemBookmarkData != nil && locations[.creationItem] == nil
     }
 
     var isPlanned: Bool {
@@ -1137,7 +1137,7 @@ extension WorkspaceTrashRecoveryContext {
     }
 
     var expectedItemAuthorityIsUnresolved: Bool {
-        expectedItemUnresolved
+        data.expectedItemBookmarkData != nil && locations[.trashItem] == nil
     }
 
     var reason: WorkspaceItemMutationFailure {
@@ -1150,7 +1150,8 @@ extension WorkspaceTrashRecoveryContext {
             switch data.cleanupState {
             case .notCreated: .notCreated
             case let .removalIndeterminate(path):
-                (try? rootAuthority.location(relativePath: path)).map { .removalIndeterminate($0) } ?? .notCreated
+                (try? source.rootAuthority.location(relativePath: path))
+                    .map { .removalIndeterminate($0) } ?? .notCreated
             case .removed: .removed
             }
         }

@@ -67,32 +67,20 @@ struct WorkspaceCreationRecoveryContext {
     let id: UUID, destination: FSLocation
     var data: OpRecord.Creation, locations: [AppState.RecoveryLocatorSlot: FSLocation] = [:]
 
-    var rootAuthority: FSRootAuthority {
-        destination.rootAuthority
-    }
-
     var publicationState: WorkspaceCreationPublicationState {
-        get { .init(data.publicationPhase) }
-        set { data.publicationPhase = newValue.recordPhase }
+        get { .init(data.publicationPhase) } set { data.publicationPhase = newValue.recordPhase }
     }
 
     var publicationSource: FSLocation? {
-        data.publicationSourceRelativePath.flatMap { try? rootAuthority.location(relativePath: $0) }
+        data.publicationSourceRelativePath.flatMap { try? destination.rootAuthority.location(relativePath: $0) }
     }
 
     var recoveryLocation: FSLocation? {
         switch data.recoveryState {
-        case let .removalIndeterminate(path), let .retained(path): try? rootAuthority.location(relativePath: path)
+        case let .removalIndeterminate(path), let .retained(path):
+            try? destination.rootAuthority.location(relativePath: path)
         case .none, .unknown: nil
         }
-    }
-
-    var destParentUnresolved: Bool {
-        data.destinationParentBookmarkData != nil && locations[.creationDestParent] == nil
-    }
-
-    var createdItemUnresolved: Bool {
-        data.createdItemBookmarkData != nil && locations[.creationItem] == nil
     }
 }
 
@@ -103,8 +91,7 @@ struct WorkspaceRelocationRecoveryContext {
     var remainingSessionIDs: Set<ObjectIdentifier>
 
     var sessionCommitState: WorkspaceMutationSessionCommitState {
-        get { .init(data.sessionCommitPhase) }
-        set { data.sessionCommitPhase = newValue.recordPhase }
+        get { .init(data.sessionCommitPhase) } set { data.sessionCommitPhase = newValue.recordPhase }
     }
 }
 
@@ -113,34 +100,21 @@ struct WorkspaceTrashRecoveryContext {
     var data: OpRecord.Trash, locations: [AppState.RecoveryLocatorSlot: FSLocation] = [:]
     var records: [AppState.WorkspaceTrashSessionRecord], remainingSessionIDs: Set<ObjectIdentifier>
 
-    var rootAuthority: FSRootAuthority {
-        source.rootAuthority
-    }
-
     var sessionCommitState: WorkspaceMutationSessionCommitState {
-        get { .init(data.sessionCommitPhase) }
-        set { data.sessionCommitPhase = newValue.recordPhase }
+        get { .init(data.sessionCommitPhase) } set { data.sessionCommitPhase = newValue.recordPhase }
     }
 
     var recoveryLocation: FSLocation? {
-        data.recoveryRelativePath.flatMap { try? rootAuthority.location(relativePath: $0) }
+        data.recoveryRelativePath.flatMap { try? source.rootAuthority.location(relativePath: $0) }
     }
 
     var stagingCleanupLocation: FSLocation? {
         guard case let .removalIndeterminate(path) = data.cleanupState else { return nil }
-        return try? rootAuthority.location(relativePath: path)
+        return try? source.rootAuthority.location(relativePath: path)
     }
 
     var actualStagedEntryLocation: FSLocation? {
-        data.actualStagedEntryRecoveryRelativePath.flatMap { try? rootAuthority.location(relativePath: $0) }
-    }
-
-    var expectedItemUnresolved: Bool {
-        data.expectedItemBookmarkData != nil && locations[.trashItem] == nil
-    }
-
-    var reportedTrashUnresolved: Bool {
-        data.reportedTrashBookmarkData != nil && locations[.reportedTrash] == nil
+        data.actualStagedEntryRecoveryRelativePath.flatMap { try? source.rootAuthority.location(relativePath: $0) }
     }
 }
 
@@ -188,29 +162,25 @@ enum WorkspaceMutationRecoveryContext {
     var remainingSessions: [DocumentSession] {
         switch self {
         case .creation, .unavailable: []
-        case let .relocation(ctx):
-            ctx.records.map(\.session).filter { ctx.remainingSessionIDs.contains(ObjectIdentifier($0)) }
-        case let .trash(ctx):
-            ctx.records.map(\.session).filter { ctx.remainingSessionIDs.contains(ObjectIdentifier($0)) }
+        case let .relocation(ctx): ctx.records.map(\.session)
+            .filter { ctx.remainingSessionIDs.contains(ObjectIdentifier($0)) }
+        case let .trash(ctx): ctx.records.map(\.session)
+            .filter { ctx.remainingSessionIDs.contains(ObjectIdentifier($0)) }
         }
     }
 
     var retainedCandidateLocations: [FSLocation] {
         switch self {
         case let .creation(ctx):
-            [ctx.destination] + [
-                ctx.locations[.creationDestParent], ctx.recoveryLocation,
-                ctx.publicationSource, ctx.locations[.creationItem],
-            ].compactMap(\.self)
+            [ctx.destination, ctx.locations[.creationDestParent], ctx.recoveryLocation,
+             ctx.publicationSource, ctx.locations[.creationItem]].compactMap(\.self)
         case let .relocation(ctx):
-            [ctx.source, ctx.destination] + [
-                ctx.locations[.relocSrcParent], ctx.locations[.relocDstParent], ctx.locations[.relocItem],
-            ].compactMap(\.self)
+            [ctx.source, ctx.destination, ctx.locations[.relocSrcParent],
+             ctx.locations[.relocDstParent], ctx.locations[.relocItem]].compactMap(\.self)
         case let .trash(ctx):
-            [ctx.source] + [
-                ctx.locations[.trashSrcParent], ctx.locations[.trashItem], ctx.recoveryLocation,
-                ctx.locations[.reportedTrash], ctx.stagingCleanupLocation, ctx.actualStagedEntryLocation,
-            ].compactMap(\.self)
+            [ctx.source, ctx.locations[.trashSrcParent], ctx.locations[.trashItem], ctx.recoveryLocation,
+             ctx.locations[.reportedTrash], ctx.stagingCleanupLocation, ctx.actualStagedEntryLocation]
+                .compactMap(\.self)
         case .unavailable: []
         }
     }

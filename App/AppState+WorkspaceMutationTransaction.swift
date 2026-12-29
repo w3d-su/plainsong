@@ -23,13 +23,10 @@ extension AppState {
     private func commitSingleSessionRelocation(
         _ record: WorkspaceSessionRelocationRecord, preparedCommit: PreparedWorkspaceRelocationCommit
     ) {
-        let session = record.session
-        let preparedAuthority = preparedCommit.imageAuthorities[ObjectIdentifier(session)]
+        let session = record.session, preparedAuthority = preparedCommit.imageAuthorities[ObjectIdentifier(session)]
         precondition(preparedAuthority != nil)
         relocateURLRecord(record, preparedAuthority: preparedAuthority)
-        var windows = registry.connectedWindows
-        if !windows.contains(where: { $0 === windowState }) { windows.append(windowState) }
-        for window in windows {
+        for window in allPromptWindows() {
             window.relocateFilePrompts(from: record.oldURL, to: record.newURL)
         }
         registry[session].writerInstallation = nil
@@ -38,8 +35,7 @@ extension AppState {
         )
         registry[session].unanchoredOwnershipProof = nil
         registry[session].imageAssetAuthority = preparedAuthority.map(RetainedEditorImageAssetDocumentAuthority.init)
-        session.relocate(to: record.newURL)
-        notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing: session)
+        session.relocate(to: record.newURL); notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing: session)
         relocateWorkspaceMutationTextRecovery(for: session, to: record.newURL)
         if let res = record.urlRecord?.deferredExternalResolution {
             registry.setDeferredExternalResolution(res, for: record.newURL)
@@ -79,10 +75,9 @@ extension AppState {
     }
 
     func finishWorkspaceTrash(_ records: [WorkspaceTrashSessionRecord]) {
-        var detached: [WorkspaceTrashSessionRecord] = []; var removedCurrent = false
+        var detached: [WorkspaceTrashSessionRecord] = [], removedCurrent = false
         for record in records {
-            let session = record.session
-            discardEditorImageAssetDocumentAuthority(for: session)
+            let session = record.session; discardEditorImageAssetDocumentAuthority(for: session)
             if session.version != record.initialVersion || session.isDirty || hasPendingEditorSource(for: session) {
                 presentError(title: "Could Not Preserve Recovery Copy") {
                     try persistWorkspaceMutationTextRecovery(for: session)
@@ -144,8 +139,10 @@ extension AppState {
         guard case let .removalIndeterminate(location) = cleanupState else { return }
         if !registry.workspaceTrashCleanupNotices.contains(where: { $0.stagingLocation == location }) {
             let notice = WorkspaceTrashCleanupNotice(stagingLocation: location)
-            registry.workspaceTrashCleanupNotices.append(notice)
-            KeyWindowRouter.shared.routeNotice(notice.id, owner: self)
+            registry.workspaceTrashCleanupNotices.append(notice); KeyWindowRouter.shared.routeNotice(
+                notice.id,
+                owner: self
+            )
         }
         let dir = WorkspaceAnchoredItemTrasher.stagingDirectory(containing: location) ?? location
         present(

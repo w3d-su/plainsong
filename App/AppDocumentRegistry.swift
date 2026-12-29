@@ -267,9 +267,7 @@ extension AppDocumentRegistry {
     }
 
     func clearAllMutationWriteFences() {
-        for id in Array(table.sessions.keys)
-            where self[id].hasMutationWriteFence
-        {
+        for id in Array(table.sessions.keys) where self[id].hasMutationWriteFence {
             self[id].hasMutationWriteFence = false
         }
         noteEditorReplaceAuthorityInputDidChange()
@@ -358,10 +356,6 @@ extension AppDocumentRegistry {
 
     func removeWarmSession(_ session: DocumentSession, at url: URL) {
         if self[url].warmSession === session { self[url].warmSession = nil }
-    }
-
-    func removeAllWarmSessions() {
-        table.clearAllWarmSessions()
     }
 
     func isWarmSession(_ session: DocumentSession, at url: URL) -> Bool {

@@ -44,20 +44,24 @@ extension AppState {
     }
 
     func prepareReplacementFileRead(url: URL) throws -> PreparedReplacementFileRead? {
-        let loc = try FSLocation(fileURL: url); let key = loc.fileURL
+        let loc = try FSLocation(fileURL: url), key = loc.fileURL
         if let warm = registry.warmSession(at: key), retainedManagedSessionLocation(for: warm) == loc,
-           isPreservedForAnotherWindow(warm)
-        { return nil }
+           isPreservedForAnotherWindow(warm) { return nil }
         if retiredSessionMatch(for: key, matching: loc) != nil { return nil }
         let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: loc)
-        if registry.warmSession(at: key) != nil || sessionStateURL(for: shownSession)?
-            .matchesPath(key) == true { return nil }
+        if registry.warmSession(at: key) != nil || sessionStateURL(for: shownSession)?.matchesPath(key) == true {
+            return nil
+        }
         return .init(location: loc, read: read)
     }
 
     func activateFileSession(url: URL, preparedRead replacementRead: PreparedReplacementFileRead? = nil) throws {
-        let requestedURL = try canonicalSessionURL(for: url)
-        let loc = try FSLocation(fileURL: requestedURL); let key = loc.fileURL
+        let requestedURL: URL
+        if let workspaceRootURL {
+            requestedURL = url.standardizedFileURL.resolvingSymlinksInPath()
+            _ = try WorkspaceRootContainment.relativePath(for: requestedURL, rootURL: workspaceRootURL)
+        } else { requestedURL = url }
+        let loc = try FSLocation(fileURL: requestedURL), key = loc.fileURL
         guard !hasStatefulRetainedAuthorityCollision(at: key, candidateLocation: loc) else {
             throw AppStateError.invalidSessionIdentity(key)
         }
@@ -65,22 +69,39 @@ extension AppState {
             guard retainedManagedSessionLocation(for: cached) == loc,
                   sessionStateURL(for: cached)?.matchesPath(key) == true
             else { throw AppStateError.invalidSessionIdentity(key) }
-            if cached === shownSession {
-                synchronizeWorkspaceTreeSelection(for: cached); handleSessionAccess(
-                    url: key,
-                    isDirty: cached.isDirty
-                ); return
-            }
-            moveCurrentDocumentWorkToBackgroundBeforeSwitch(); setCurrentDocument(cached)
-            handleExternalChange(for: cached, advancingDiskEvent: false)
-            handleSessionAccess(url: key, isDirty: cached.isDirty); return
+            activateWarmOrRetiredSession(cached, canonicalURL: key, isRetired: false); return
         }
-        if let retired = recoverRetiredSession(for: key, matching: loc) {
-            activateRetiredFileSession(retired, canonicalURL: key); return
+        if let match = retiredSessionMatch(for: key, matching: loc) {
+            if match.1.awaitingInstallations.isEmpty {
+                registry[match.0].retiredSession = nil
+                for owner in match.1.securityScopedAuthorityOwners {
+                    owner.release(match.1.session)
+                }
+            }
+            activateWarmOrRetiredSession(match.1.session, canonicalURL: key, isRetired: true); return
         }
         try loadAndActivateFreshFileSession(
             requestedURL: requestedURL, location: loc, key: key, replacementRead: replacementRead
         )
+    }
+
+    private func activateWarmOrRetiredSession(_ session: DocumentSession, canonicalURL key: URL, isRetired: Bool) {
+        if isRetired { _ = advanceSessionLifecycle(for: session) }
+        if session === shownSession {
+            if isRetired { registry.setWarmSession(session, at: key) }
+            synchronizeWorkspaceTreeSelection(for: session)
+            if isRetired {
+                handleExternalChange(for: session, advancingDiskEvent: false)
+                restoreRecoveryPrompt(for: session)
+            }
+        } else {
+            moveCurrentDocumentWorkToBackgroundBeforeSwitch()
+            if isRetired { registry.setWarmSession(session, at: key) }
+            setCurrentDocument(session)
+            handleExternalChange(for: session, advancingDiskEvent: false)
+            if isRetired { restoreRecoveryPrompt(for: session) }
+        }
+        handleSessionAccess(url: key, isDirty: session.isDirty)
     }
 
     private func loadAndActivateFreshFileSession(
@@ -91,11 +112,8 @@ extension AppState {
             workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
             let installed = try? auth.canonicalizedLocation(forFileURL: requestedURL)
             { installed } else { location }
-        let read = (replacementRead?.location == loadLoc)
-            ? replacementRead!.read : try prepareEditorImageAssetDocumentRead(
-                fileStore: registry.fileStore,
-                at: loadLoc
-            )
+        let read = try (replacementRead?.location == loadLoc ? replacementRead?.read : nil)
+            ?? prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: loadLoc)
         let file = read.result.file
         let session = DocumentSession(opening: file.text, url: file.url, fileKind: file.fileKind)
         moveCurrentDocumentWorkToBackgroundBeforeSwitch()
@@ -129,18 +147,6 @@ extension AppState {
         handleSessionEvictions(registry.sessionPolicy.access(
             url, isDirty: isDirty, protectedURLs: protectedSessionURLs(), installedURLs: installedSessionURLs()
         ))
-    }
-
-    private func activateRetiredFileSession(_ session: DocumentSession, canonicalURL: URL) {
-        _ = advanceSessionLifecycle(for: session)
-        if session !== shownSession {
-            moveCurrentDocumentWorkToBackgroundBeforeSwitch()
-            registry.setWarmSession(session, at: canonicalURL); setCurrentDocument(session)
-        } else {
-            registry.setWarmSession(session, at: canonicalURL); synchronizeWorkspaceTreeSelection(for: session)
-        }
-        handleExternalChange(for: session, advancingDiskEvent: false)
-        restoreRecoveryPrompt(for: session); handleSessionAccess(url: canonicalURL, isDirty: session.isDirty)
     }
 
     func rememberLastOpenedFile(_ url: URL) {

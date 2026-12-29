@@ -14,7 +14,7 @@ struct PreparedAutosave {
 
     static func prepare(for session: DocumentSession) async -> Self? {
         let text = session.text; guard session.isDirty, text.utf8.count >= 512 * 1024 else { return nil }
-        let (saved, version) = (session.savedText, session.version)
+        let saved = session.savedText, version = session.version
         let content = await Task.detached(priority: .utility) {
             WorkspacePreparedMarkdownSave(text: text, previousText: saved)
         }.value
@@ -40,20 +40,23 @@ extension AppState {
         if hasPendingEditorSource(for: session) { return AppStateError.pendingEditorSource(url) }
         if let ind = rec.indeterminateWrite {
             return MarkdownFileStoreError.writeRequiresReconciliation(
-                rec.indeterminateWriteContext?.location.fileURL ?? url,
-                ind
+                rec.indeterminateWriteContext?.location.fileURL ?? url, ind
             )
         }
-        if isDetachedFromMissingFile(at: url) { return AppStateError.missingFile(url) }
+        if registry[url].isDetached || registry.connectedWindows
+            .contains(where: { $0.missingFilePrompt?.fileURL.matchesPath(url) == true })
+        {
+            return AppStateError.missingFile(url)
+        }
         if requiresWriteAuthority, managedSessionWriteContext(for: session) == nil {
             return AppStateError.invalidSessionIdentity(url)
         }
         let urlRec = registry[url]
         let hasExternalPrompt = registry.connectedWindows
             .contains { $0.externalChangePrompt?.fileURL.matchesPath(url) == true }
-        if urlRec.pendingExternalText != nil || urlRec.pendingExternalFileVersion != nil || hasExternalPrompt
-            || rec.externalReloadTask != nil || rec.pendingExternalReloadApplication != nil
-            || urlRec.deferredExternalResolution != nil || rec.externalDiskInspectionTask != nil
+        if urlRec.hasExternalConflict || hasExternalPrompt || rec.externalReloadTask != nil
+            || rec.pendingExternalReloadApplication != nil || urlRec.deferredExternalResolution != nil
+            || rec.externalDiskInspectionTask != nil
         { return AppStateError.unresolvedExternalChange(url) }
         return nil
     }
@@ -62,8 +65,9 @@ extension AppState {
         try validateWorkspaceMutationRecoveryStoresLoaded(at: sessionStateURL(for: session) ?? session.fileURL)
         guard session.fileURL != nil, let url = sessionStateURL(for: session) else { return }
         if let err = saveBlockingError(for: session, at: url, requiresWriteAuthority: true) { throw err }
-        guard let ctx = managedSessionWriteContext(for: session)
-        else { throw AppStateError.invalidSessionIdentity(url) }
+        guard let ctx = managedSessionWriteContext(for: session) else {
+            throw AppStateError.invalidSessionIdentity(url)
+        }
         cancelAutosave(for: session); registry.isSaving = true
         defer { registry.isSaving = false; registry.noteMenuEnablementDidChange() }
         let text = session.text
@@ -80,7 +84,7 @@ extension AppState {
         _ outcome: WorkspaceFileWriteOutcome, text: String, session: DocumentSession,
         context ctx: ManagedSessionWriteContext
     ) throws {
-        let (id, dest) = (ObjectIdentifier(session), ctx.location.fileURL)
+        let id = ObjectIdentifier(session), dest = ctx.location.fileURL
         let cleanupResult: WorkspaceDurableFileWrite?; let textDigest: String
         switch outcome {
         case let .committedAndDurable(result):
@@ -95,8 +99,9 @@ extension AppState {
                 for: session, preparedImageAssetAuthority: imgAuth
             )
         case let .notCommitted(result):
-            if result.reason == .changedIdentity || result
-                .reason == .changedContent { handleExternalChange(for: session) }
+            if result.reason == .changedIdentity || result.reason == .changedContent {
+                handleExternalChange(for: session)
+            }
             throw notCommittedFileWriteError(result, destinationURL: dest)
         case let .committedButIndeterminate(result):
             registry.setIndeterminateWrite(result, for: id)
@@ -127,11 +132,6 @@ extension AppState {
             )
         }
         return nil
-    }
-
-    private func isDetachedFromMissingFile(at url: URL) -> Bool {
-        registry[url].isDetached || registry.connectedWindows
-            .contains { $0.missingFilePrompt?.fileURL.matchesPath(url) == true }
     }
 
     func performAnchoredFileSave(
@@ -228,10 +228,11 @@ extension AppState {
     }
 
     func scheduleAutosave(for session: DocumentSession) {
-        guard session === shownSession, KeyWindowRouter.shared.isHome(self) else {
-            scheduleBackgroundAutosave(for: session); return
+        if session === shownSession, KeyWindowRouter.shared.isHome(self) {
+            scheduleAutosave()
+        } else {
+            scheduleBackgroundAutosave(for: session)
         }
-        scheduleAutosave()
     }
 
     func moveCurrentAutosaveToBackground(for session: DocumentSession) {
@@ -248,19 +249,16 @@ extension AppState {
     private func scheduleBackgroundAutosave(for session: DocumentSession) {
         cancelBackgroundAutosave(for: session)
         guard session.isDirty, canAutosave(session: session) else { return }
-        let (id, token, delay) = (
-            ObjectIdentifier(session),
-            UUID(),
-            UInt64(preferences.autosaveIntervalSeconds * 1_000_000_000)
-        )
+        let id = ObjectIdentifier(session), token = UUID()
+        let delay = UInt64(preferences.autosaveIntervalSeconds * 1_000_000_000)
         let task = Task { @MainActor [weak self, registry, weak session] in
             do { try await Task.sleep(nanoseconds: delay) } catch { return }
             guard let session, !Task.isCancelled, registry[id].autosaveTask?.token == token else { return }
             let prepared = await PreparedAutosave.prepare(for: session)
             guard !Task.isCancelled, registry[id].autosaveTask?.token == token else { return }
             registry[id].autosaveTask = nil
-            let facade = self ?? KeyWindowRouter.shared.home(for: registry) ?? KeyWindowRouter.shared
-                .closedOwner(for: registry)
+            let facade = self ?? KeyWindowRouter.shared.home(for: registry)
+                ?? KeyWindowRouter.shared.closedOwner(for: registry)
                 ?? WorkspaceSceneReopener.shared.knownOwner.flatMap { $0.registry === registry ? $0 : nil }
             guard let facade, session.isDirty, facade.canAutosave(session: session) else { return }
             do { try facade.save(session: session, preparedAutosave: prepared) } catch {
@@ -284,8 +282,8 @@ extension AppState {
 
     func canAutosave(session: DocumentSession) -> Bool {
         guard !hasWorkspaceMutationRecoveryLoadFailure, let url = sessionStateURL(for: session),
-              registry.isShownByAnyWindow(session) || registry
-                  .isWarmSession(session, at: url) || isRetiredEditorSession(session)
+              registry.isShownByAnyWindow(session) || registry.isWarmSession(session, at: url)
+              || isRetiredEditorSession(session)
         else { return false }
         return saveBlockingError(for: session, at: url, requiresWriteAuthority: false) == nil
             && !isSaveBlockedByWindowPrompt(at: url)

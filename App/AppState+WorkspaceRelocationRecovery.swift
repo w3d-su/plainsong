@@ -74,12 +74,13 @@ extension AppState {
     ) {
         var ctx = installedContext
         ctx.data.reason = reason; ctx.data.actualMovedExpectation = actualMovedExpectation?.recordExpectation
-        persistOrRetainRelocation(ctx, failureTitle: "Could Not Preserve Workspace Recovery")
+        persistAndInstallOrRetainRecovery(.relocation(ctx), failureTitle: "Could Not Preserve Workspace Recovery")
+        quarantineWorkspaceMutationSessions(recoveryID: ctx.id, sessions: ctx.records.map(\.session))
     }
 
     func installWorkspaceRelocationCleanupRecovery(_ ctx: WorkspaceRelocationRecoveryContext) {
-        persistOrRetainRelocation(ctx, failureTitle: "Workspace Recovery Cleanup Needs Attention")
-        refreshWorkspaceMutationReconciliationPrompt()
+        persistAndInstallOrRetainRecovery(.relocation(ctx), failureTitle: "Workspace Recovery Cleanup Needs Attention")
+        quarantineWorkspaceMutationSessions(recoveryID: ctx.id, sessions: ctx.records.map(\.session))
     }
 
     func resolveRelocationContext(_ ctx: WorkspaceRelocationRecoveryContext) throws
@@ -94,14 +95,17 @@ extension AppState {
         guard let restored = try restorePersistedOperationRecord(id: ctx.id, persistIfUpdated: false),
               case let .relocation(durable) = restored.record.payload
         else { return ResolvedRelocationAuthorities(context: ctx) }
+        func revalidate(_ loc: FSLocation?, parentExp: ItemExp) -> FSLocation? {
+            loc.flatMap { (try? WorkspaceNoFollowItemInspector.inspectParent(of: $0)) == parentExp ? $0 : nil }
+        }
         let auth = restored.authorities; var updated = ctx
         updated.locations[.relocSrcParent] = auth[.relocSrcParent]
-            ?? revalidatedLocation(
+            ?? revalidate(
                 ctx.locations[.relocSrcParent],
                 parentExp: ctx.data.sourceLocatorParentExpectation.runtimeValue
             )
         updated.locations[.relocDstParent] = auth[.relocDstParent]
-            ?? revalidatedLocation(
+            ?? revalidate(
                 ctx.locations[.relocDstParent],
                 parentExp: ctx.data.destinationLocatorParentExpectation.runtimeValue
             )
@@ -111,10 +115,11 @@ extension AppState {
         updated.data.mergeDurableLocators(from: durable)
         if restored.didUpdate {
             try persistWorkspaceMutationRecoveryUpdate(.relocation(updated))
-        } else { registry.mutationRecoveries[updated.id] = .relocation(updated) }
+        } else {
+            registry.mutationRecoveries[updated.id] = .relocation(updated)
+        }
         return .init(
-            context: updated,
-            srcFromBookmark: auth[.relocSrcParent] != nil,
+            context: updated, srcFromBookmark: auth[.relocSrcParent] != nil,
             dstFromBookmark: auth[.relocDstParent] != nil
         )
     }
@@ -148,8 +153,9 @@ extension AppState {
 
     func isRelocationPhaseProven(_ ctx: WorkspaceRelocationRecoveryContext) -> Bool {
         let exp = ctx.data.expectation.runtimeValue
-        guard ctx.data.actualMovedExpectation == nil || ctx.data.actualMovedExpectation == ctx.data.expectation
-        else { return false }
+        guard ctx.data.actualMovedExpectation == nil || ctx.data.actualMovedExpectation == ctx.data.expectation else {
+            return false
+        }
         let empty = ResolvedRelocationAuthorities(context: ctx)
         return mutationProvenTwice {
             guard let target = relocationTarget(ctx),
@@ -159,32 +165,25 @@ extension AppState {
             let opposite = ctx.sessionCommitState == .pending ? ctx.destination : ctx.source
             let matchesTarget: (RelocationEntry) -> Bool = { self.relocationEntry($0, matches: target) }
             return entries.count == 2
-                && entries.contains {
-                    guard let loc = $0.location else { return false }
-                    return matchesTarget($0) && mutationExpectationState(
-                        at: loc,
-                        expecting: exp,
-                        parent: $0.parentExp
-                    ) ==
-                        .expected
+                && entries.contains { entry in
+                    entry.location.map {
+                        matchesTarget(entry)
+                            && mutationExpectationState(at: $0, expecting: exp, parent: entry.parentExp) == .expected
+                    } ?? false
                 }
-                && entries.allSatisfy {
-                    guard let loc = $0.location else { return false }
-                    return matchesTarget($0)
-                        || mutationLocationClear(mutationExpectationState(
-                            at: loc,
-                            expecting: exp,
-                            parent: $0.parentExp
-                        ))
+                && entries.allSatisfy { entry in
+                    entry.location.map {
+                        matchesTarget(entry)
+                            || mutationLocationClear(mutationExpectationState(
+                                at: $0,
+                                expecting: exp,
+                                parent: entry.parentExp
+                            ))
+                    } ?? false
                 }
                 && mutationLocationClear(mutationExpectationState(at: opposite, expecting: exp))
                 && itemMatchesRelocationTarget(ctx, target: target)
         }
-    }
-
-    private func persistOrRetainRelocation(_ ctx: WorkspaceRelocationRecoveryContext, failureTitle: String) {
-        persistAndInstallOrRetainRecovery(.relocation(ctx), failureTitle: failureTitle)
-        quarantineWorkspaceMutationSessions(recoveryID: ctx.id, sessions: ctx.records.map(\.session))
     }
 
     private func makeRelocationContext(
@@ -299,10 +298,6 @@ extension AppState {
         throw MutErr.indeterminateOperation(target.location.fileURL, ctx.data.reason)
     }
 
-    private func revalidatedLocation(_ loc: FSLocation?, parentExp: ItemExp) -> FSLocation? {
-        loc.flatMap { (try? WorkspaceNoFollowItemInspector.inspectParent(of: $0)) == parentExp ? $0 : nil }
-    }
-
     private func relocationEntries(
         _ resolved: ResolvedRelocationAuthorities, expecting exp: ItemExp? = nil, requiringBookmark: Bool = false
     ) -> [RelocationEntry] {
@@ -344,13 +339,13 @@ extension AppState {
         case .committed: (loc, parentExp) = (ctx.destination, ctx.data.destinationParentExpectation.runtimeValue)
         }
         guard let leaf = exactRelativePathComponents(loc.relativePath).last,
-              (try? WorkspaceNoFollowItemInspector.inspectParent(of: loc)) == parentExp
-        else { return nil }
+              (try? WorkspaceNoFollowItemInspector.inspectParent(of: loc)) == parentExp else { return nil }
         return .init(location: loc, parentExp: parentExp, leafName: leaf)
     }
 
     private func relocationEntry(_ auth: RelocationEntry, matches target: RelocationTarget) -> Bool {
-        guard let loc = auth.location else { return false }
-        return auth.parentExp == target.parentExp && loc.relativePath.utf8.elementsEqual(target.leafName.utf8)
+        auth.location
+            .map { auth.parentExp == target.parentExp && $0.relativePath.utf8.elementsEqual(target.leafName.utf8) } ??
+            false
     }
 }

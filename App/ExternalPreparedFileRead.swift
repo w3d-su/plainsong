@@ -27,10 +27,8 @@ struct ObservedRetainedFileVersion: Equatable {
         location: FSLocation, result: MarkdownFileReadResult,
         preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority? = nil
     ) {
-        self.init(
-            location: location, file: result.file, identity: result.metadata.identity,
-            sha256Digest: result.sha256Digest, preparedImageAssetAuthority: preparedImageAssetAuthority
-        )
+        self.location = location; file = result.file; identity = result.metadata.identity
+        sha256Digest = result.sha256Digest; self.preparedImageAssetAuthority = preparedImageAssetAuthority
     }
 
     init(
@@ -112,9 +110,7 @@ func prepareExternalFileRead(
     guard !Task.isCancelled else { return fail(.cancelled) }
     let authority: PreparedEditorImageAssetDocumentAuthority
     do {
-        authority = try await cancellableDetachedExternalOp {
-            try prepareEditorImageAssetDocumentAuthority(at: location)
-        }
+        authority = try await cancellableDetachedOp { try prepareEditorImageAssetDocumentAuthority(at: location) }
     } catch {
         if Task.isCancelled || error is CancellationError { return fail(.cancelled) }
         let read = await reader.readCoherentFile(at: location)
@@ -127,7 +123,7 @@ func prepareExternalFileRead(
     guard !Task.isCancelled else { return fail(.cancelled, authority) }
     guard case let .loaded(snapshot) = read else { return fail(read, authority) }
     do {
-        try await cancellableDetachedExternalOp {
+        try await cancellableDetachedOp {
             try SecurityScopedAccess.withAccess(to: authority.location.securityScopedURL) {
                 try authority.validateLoadedIdentityAndNamespace(snapshot.metadata.identity)
             }
@@ -141,11 +137,12 @@ func prepareExternalFileRead(
         ? fail(.cancelled, authority) : .init(outcome: read, payload: payload, imageAssetAuthority: authority)
 }
 
-private func cancellableDetachedExternalOp<Value: Sendable>(
+func cancellableDetachedOp<Value: Sendable>(
+    priority: TaskPriority = .utility,
     _ operation: @escaping @Sendable () throws -> Value
 ) async throws -> Value {
     try Task.checkCancellation()
-    let task = Task.detached(priority: .utility) {
+    let task = Task.detached(priority: priority) {
         try Task.checkCancellation(); let value = try operation(); try Task.checkCancellation(); return value
     }
     return try await withTaskCancellationHandler {

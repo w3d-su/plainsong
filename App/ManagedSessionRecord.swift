@@ -56,6 +56,10 @@ struct ManagedURLRecord {
             && externalResolutionIntentCapture == nil && !isDetached
     }
 
+    var hasExternalConflict: Bool {
+        pendingExternalText != nil || pendingExternalFileVersion != nil
+    }
+
     mutating func clearExternalState() {
         pendingExternalText = nil; pendingExternalFileVersion = nil; deferredExternalResolution = nil
         externalResolutionIntentCapture = nil; lastKnownDiskHash = nil; lastKnownDiskModificationDate = nil
@@ -81,12 +85,6 @@ struct ManagedSessionTable {
     mutating func clearCleanDetachedRecords(forStateURL url: URL) {
         for (id, var record) in sessions where record.cleanDetachedRecord?.stateURL == url {
             record.cleanDetachedRecord = nil; self[session: id] = record
-        }
-    }
-
-    mutating func clearAllWarmSessions() {
-        for url in Array(urls.keys) {
-            self[url: url].warmSession = nil
         }
     }
 

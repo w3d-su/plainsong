@@ -2,30 +2,16 @@ import Foundation
 import MarkdownCore
 
 struct WorkspaceMutationTextRecoveryContext {
-    let recoveryID: UUID, reason: TextRecord.Reason
-    var originalURL: URL, fileKind: FileKind, persistedRevision: Int?
-    var requiresExplicitStopTracking = false, sessionRevisionBaseline = 0, logicalRevisionBaseline = 0
-
-    init(
-        recoveryID: UUID, originalURL: URL, fileKind: FileKind, reason: TextRecord.Reason,
-        persistedRevision: Int? = nil, requiresExplicitStopTracking: Bool = false,
-        sessionRevisionBaseline: Int = 0, logicalRevisionBaseline: Int = 0
-    ) {
-        self.recoveryID = recoveryID; self.originalURL = originalURL; self.fileKind = fileKind; self.reason = reason
-        self.persistedRevision = persistedRevision; self.requiresExplicitStopTracking = requiresExplicitStopTracking
-        self.sessionRevisionBaseline = sessionRevisionBaseline; self.logicalRevisionBaseline = logicalRevisionBaseline
-    }
+    let recoveryID: UUID; var originalURL: URL, fileKind: FileKind; let reason: TextRecord.Reason
+    var persistedRevision: Int?; var requiresExplicitStopTracking = false
+    var sessionRevisionBaseline = 0, logicalRevisionBaseline = 0
 }
 
 @MainActor
 extension AppState {
     func installWorkspaceMutationTextRecovery(for targets: [(DocumentSession, URL)], reason: TextRecord.Reason) {
         for (session, url) in targets {
-            installWorkspaceMutationTextRecovery(
-                for: session,
-                originalURL: url,
-                reason: reason
-            )
+            installWorkspaceMutationTextRecovery(for: session, originalURL: url, reason: reason)
         }
     }
 
@@ -98,10 +84,9 @@ extension AppState {
             registry.textRecoverySessions[ctx.recoveryID] = nil; return true
         } catch {
             ctx.requiresExplicitStopTracking = true; registry[id].textRecoveryContext = ctx
-            do { try persistWorkspaceMutationTextRecovery(for: session); registry.cancelTextRecoveryTask(for: id)
-            } catch {
-                scheduleWorkspaceMutationTextRecovery(for: session)
-            }
+            do {
+                try persistWorkspaceMutationTextRecovery(for: session); registry.cancelTextRecoveryTask(for: id)
+            } catch { scheduleWorkspaceMutationTextRecovery(for: session) }
             refreshWorkspaceMutationReconciliationPrompt(); present(error, title: "Recovery Cleanup Needs Attention")
             return false
         }
@@ -113,8 +98,8 @@ extension AppState {
             refreshWorkspaceMutationReconciliationPrompt(); return
         }
         do {
-            try persistWorkspaceMutationTextRecovery(for: session)
-            try registry.textRecoveryStore.quarantine(id: ctx.recoveryID)
+            try persistWorkspaceMutationTextRecovery(for: session); try registry.textRecoveryStore
+                .quarantine(id: ctx.recoveryID)
         } catch {
             present(error, title: "Could Not Stop Tracking Editor Recovery")
             refreshWorkspaceMutationReconciliationPrompt(); return
@@ -177,11 +162,7 @@ extension AppState {
         registry[session].unanchoredOwnershipProof = .unavailable(fileURL: record.originalURL)
         registry.setDetached(true, for: record.originalURL)
         setCurrentDocument(session, synchronizingWorkspaceTree: false)
-        handleSessionEvictions(registry.sessionPolicy.access(
-            record.originalURL, isDirty: true, protectedURLs: protectedSessionURLs(),
-            installedURLs: installedSessionURLs()
-        ))
-        restoreRecoveryPrompt(for: session)
+        handleSessionAccess(url: record.originalURL, isDirty: true); restoreRecoveryPrompt(for: session)
     }
 
     func prepareForTermination() -> Bool {
@@ -200,17 +181,17 @@ extension AppState {
             return false
         }
         guard imageAssetInsertionAllowsTermination(), persistTerminationTextRecoveries(for: sessions),
-              terminationNamespaceIsIdle()
-        else { return false }
+              terminationNamespaceIsIdle() else { return false }
         return verifyTerminationSessionsSaved(sessions, failedAutosaves: flushAutosaveIfNeeded())
     }
 
     private func persistTerminationTextRecoveries(for sessions: [DocumentSession]) -> Bool {
         do {
             for session in sessions where registry[session].textRecoveryContext != nil {
-                if session.isDirty { try persistWorkspaceMutationTextRecovery(for: session) } else if
-                    registry.workspaceMutationNamespaceDepth == 0, registry[session].mutationRecoveryID == nil,
-                    !clearWorkspaceMutationTextRecovery(for: session)
+                if session.isDirty {
+                    try persistWorkspaceMutationTextRecovery(for: session)
+                } else if registry.workspaceMutationNamespaceDepth == 0, registry[session].mutationRecoveryID == nil,
+                          !clearWorkspaceMutationTextRecovery(for: session)
                 { return false }
             }
             return true
@@ -229,9 +210,9 @@ extension AppState {
         return true
     }
 
-    private func verifyTerminationSessionsSaved(_ sessions: [DocumentSession],
-                                                failedAutosaves: Set<ObjectIdentifier>) -> Bool
-    {
+    private func verifyTerminationSessionsSaved(
+        _ sessions: [DocumentSession], failedAutosaves: Set<ObjectIdentifier>
+    ) -> Bool {
         for session in sessions {
             if session.isDirty {
                 guard let ctx = registry[session].textRecoveryContext,

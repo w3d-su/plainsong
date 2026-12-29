@@ -30,17 +30,13 @@ extension AppState {
             try validateWorkspaceMutationRecoveryStoresLoaded(at: prompt.fileURL)
         }) else { return }
         let key = prompt.fileURL
-        guard let currentStateURL = sessionStateURL(for: shownSession), currentStateURL.matchesPath(key) else {
+        guard sessionStateURL(for: shownSession)?.matchesPath(key) == true else {
             windowState.missingFilePrompt = nil; return
         }
         let closing = shownSession
-        if let indeterminate = registry[closing].indeterminateWrite {
+        if let ind = registry[closing].indeterminateWrite {
             let url = registry[closing].indeterminateWriteContext?.location.fileURL ?? prompt.fileURL
-            present(
-                MarkdownFileStoreError.writeRequiresReconciliation(url, indeterminate),
-                title: "Could Not Close File"
-            )
-            return
+            present(MarkdownFileStoreError.writeRequiresReconciliation(url, ind), title: "Could Not Close File"); return
         }
         guard clearWorkspaceMutationTextRecovery(for: closing) else { return }
         discardRetiredEditorDocumentSession(closing, canonicalURL: key)
@@ -60,9 +56,8 @@ extension AppState {
                 win.clearAllFilePrompts(); win.indeterminateFileWriteReconciliationPrompt = nil
             }
         }
-        let rec = registry[session]
-        if rec.mutationRecoveryID != nil { clearAll(); refreshWorkspaceMutationReconciliationPrompt(); return }
-        refreshWorkspaceMutationReconciliationPrompt()
+        let rec = registry[session]; refreshWorkspaceMutationReconciliationPrompt()
+        if rec.mutationRecoveryID != nil { clearAll(); return }
         guard let stateURL = sessionStateURL(for: session) else { clearAll(); return }
         let urlRec = registry[stateURL]
         if rec.indeterminateWrite != nil {
@@ -71,7 +66,7 @@ extension AppState {
             clearAll(); for win in windows {
                 win.missingFilePrompt = .init(fileURL: stateURL)
             }
-        } else if urlRec.pendingExternalText != nil || urlRec.pendingExternalFileVersion != nil {
+        } else if urlRec.hasExternalConflict {
             clearAll(); for win in windows {
                 win.externalChangePrompt = .init(fileURL: stateURL)
             }
@@ -92,8 +87,7 @@ extension AppState {
 
     func saveDetachedCurrentDocument(to destinationURL: URL) throws {
         guard let oldURL = windowState.missingFilePrompt?.fileURL,
-              let curURL = sessionStateURL(for: shownSession), curURL.matchesPath(oldURL)
-        else { return }
+              sessionStateURL(for: shownSession)?.matchesPath(oldURL) == true else { return }
         try saveShownSessionCopy(from: oldURL, to: destinationURL)
     }
 
@@ -105,8 +99,7 @@ extension AppState {
         }
         guard !hasPendingEditorSource(for: session) else { throw AppStateError.pendingEditorSource(oldURL) }
         let retirement = try validatedRetirementForSaveCopy(session: session, oldURL: oldURL)
-        let text = session.text
-        let loc = try workspaceSaveCopyLocation(for: destinationURL, session: session)
+        let text = session.text, loc = try workspaceSaveCopyLocation(for: destinationURL, session: session)
         let dest = loc.fileURL
         if let existing = registry.warmSession(at: dest), existing !== session {
             throw AppStateError.invalidSessionIdentity(dest)
@@ -131,7 +124,8 @@ extension AppState {
         switch outcome {
         case let .committedAndDurable(result):
             let imgAuth: PreparedEditorImageAssetDocumentAuthority
-            do { imgAuth = try destinationAuthority.bindWrittenDocument(expectedIdentity: result.metadata.identity)
+            do {
+                imgAuth = try destinationAuthority.bindWrittenDocument(expectedIdentity: result.metadata.identity)
             } catch {
                 let ind = WorkspaceIndeterminateFileWrite(
                     reason: (error as? WorkspaceAnchoredFileSystemError) ?? .namespaceChanged,
@@ -141,13 +135,14 @@ extension AppState {
                 quarantineIndeterminateSaveCopy(request, result: ind)
                 throw MarkdownFileStoreError.writeRequiresReconciliation(dest, ind)
             }
-            let digest = result.sha256Digest ?? WorkspaceSearchContentFingerprint(text: request.text).sha256Digest
-            let binding = AnchoredWorkspaceSessionFileBinding(
-                location: request.location, identity: result.metadata.identity, sha256Digest: digest
-            )
+            let digest = result.sha256Digest ?? Self.contentHash(request.text)
             completeDetachedSaveCopy(
-                request, binding: binding, imageAuthority: imgAuth,
-                cleanupResult: result.cleanupState == .none ? nil : result
+                request, binding: .init(
+                    location: request.location,
+                    identity: result.metadata.identity,
+                    sha256Digest: digest
+                ),
+                imageAuthority: imgAuth, cleanupResult: result.cleanupState == .none ? nil : result
             )
         case let .notCommitted(result): throw notCommittedFileWriteError(result, destinationURL: dest)
         case let .committedButIndeterminate(result):
@@ -165,23 +160,47 @@ extension AppState {
         imageAuthority: PreparedEditorImageAssetDocumentAuthority, cleanupResult: WorkspaceDurableFileWrite?
     ) {
         let dest = binding.location.fileURL
-        clearSessionState(for: req.session, fallbackURL: req.oldURL, removesEditorBindingRegistration: false)
-        rehomeRetirement(req.retirement, session: req.session, from: req.oldURL, to: dest)
-        _ = advanceSessionLifecycle(for: req.session)
+        rehomeSessionAfterSaveCopy(req, to: dest)
         req.session.markSaved(text: req.text, url: dest); _ = clearWorkspaceMutationTextRecovery(for: req.session)
-        registry.setWarmSession(req.session, at: dest)
         adoptAnchoredFileBinding(
             binding, for: req.session, preparedImageAssetAuthority: imageAuthority,
             allowsImageAssetAuthorityBootstrap: true
         )
         registry[dest].lastKnownDiskHash = Self.contentHash(req.text); registry[dest]
             .lastKnownDiskModificationDate = nil
-        handleSessionAccess(url: dest,
-                            isDirty: false); notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing: req.session)
+        handleSessionAccess(url: dest, isDirty: false)
+        notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing: req.session)
         rememberRecentItem(dest); restoreRecoveryPrompt(for: req.session)
         finishRetiredEditorDocumentSessionIfPossible(for: req.session)
         if let cleanupResult { presentCommittedFileWriteCleanup(cleanupResult, destinationURL: dest) }
         promoteNextWorkspaceMutationRecoverySessionIfNeeded()
+    }
+
+    private func quarantineIndeterminateSaveCopy(_ req: SaveCopyRequest, result: WorkspaceIndeterminateFileWrite) {
+        let ctx = IndeterminateSessionWriteContext(
+            location: req.location,
+            preparedSHA256Digest: Self.contentHash(req.text)
+        )
+        let id = ObjectIdentifier(req.session), dest = ctx.location.fileURL
+        rehomeSessionAfterSaveCopy(req, to: dest)
+        registry.setIndeterminateWrite(result, for: id); registry[id].indeterminateWriteContext = ctx
+        req.session.reset(text: req.text, url: dest, fileKind: req.session.fileKind, isDirty: true)
+        handleSessionAccess(url: dest, isDirty: true)
+        notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing: req.session)
+        cancelAutosave(for: req.session); refreshIndeterminateFileWriteReconciliation(for: req.session)
+    }
+
+    private func rehomeSessionAfterSaveCopy(_ req: SaveCopyRequest, to dest: URL) {
+        clearSessionState(for: req.session, fallbackURL: req.oldURL, removesEditorBindingRegistration: false)
+        if let ret = req.retirement {
+            registry[req.oldURL].retiredSession = nil
+            registry[dest].retiredSession = .init(
+                canonicalURL: dest, session: req.session, bindingIDs: ret.bindingIDs,
+                awaitingInstallations: ret.awaitingInstallations,
+                securityScopedAuthorityOwners: ret.securityScopedAuthorityOwners
+            )
+        }
+        _ = advanceSessionLifecycle(for: req.session); registry.setWarmSession(req.session, at: dest)
     }
 
     private func validatedRetirementForSaveCopy(
@@ -206,18 +225,6 @@ extension AppState {
         return ret
     }
 
-    private func rehomeRetirement(
-        _ ret: RetiredEditorDocumentSession?, session: DocumentSession, from oldURL: URL, to dest: URL
-    ) {
-        guard let ret else { return }
-        registry[oldURL].retiredSession = nil
-        registry[dest].retiredSession = .init(
-            canonicalURL: dest, session: session, bindingIDs: ret.bindingIDs,
-            awaitingInstallations: ret.awaitingInstallations,
-            securityScopedAuthorityOwners: ret.securityScopedAuthorityOwners
-        )
-    }
-
     private func workspaceSaveCopyExpectation(
         for session: DocumentSession, at location: FSLocation,
         initialInspection: WorkspaceNoFollowFileTargetInspection?
@@ -234,22 +241,6 @@ extension AppState {
         case let .regular(id): return .existing(id)
         case .missing: return .missing
         }
-    }
-
-    private func quarantineIndeterminateSaveCopy(_ req: SaveCopyRequest, result: WorkspaceIndeterminateFileWrite) {
-        let ctx = IndeterminateSessionWriteContext(
-            location: req.location, preparedSHA256Digest: WorkspaceSearchContentFingerprint(text: req.text).sha256Digest
-        )
-        let id = ObjectIdentifier(req.session); let dest = ctx.location.fileURL
-        clearSessionState(for: req.session, fallbackURL: req.oldURL, removesEditorBindingRegistration: false)
-        rehomeRetirement(req.retirement, session: req.session, from: req.oldURL, to: dest)
-        _ = advanceSessionLifecycle(for: req.session)
-        registry.setIndeterminateWrite(result, for: id); registry[id].indeterminateWriteContext = ctx
-        registry.setWarmSession(req.session, at: dest)
-        req.session.reset(text: req.text, url: dest, fileKind: req.session.fileKind, isDirty: true)
-        handleSessionAccess(url: dest,
-                            isDirty: true); notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing: req.session)
-        cancelAutosave(for: req.session); refreshIndeterminateFileWriteReconciliation(for: req.session)
     }
 
     private func workspaceSaveCopyLocation(for destinationURL: URL, session: DocumentSession) throws -> FSLocation {
