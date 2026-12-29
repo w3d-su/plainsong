@@ -18,6 +18,14 @@ def target_body(name):
 
 
 class CICoverageTests(unittest.TestCase):
+    def test_codeql_is_part_of_the_required_gate_and_runs_on_dispatch(self):
+        aggregate = re.search(r"(?ms)^  build-and-test:\n.*?^    needs: \[([^]]+)\]", CI)
+        self.assertIsNotNone(aggregate, "build-and-test must declare its complete needs list")
+        self.assertIn("codeql", {name.strip() for name in aggregate[1].split(",")})
+        codeql = re.search(r"(?ms)^  codeql:\n.*?^    if: \$\{\{ ([^\n]+) \}\}", CI)
+        self.assertIsNotNone(codeql, "codeql must have an explicit condition")
+        self.assertNotIn("github.event_name != 'workflow_dispatch'", codeql[1])
+
     def test_docs_classifier_keeps_shipped_files_and_test_inputs(self):
         step = re.search(
             r"^      - name: Classify changed paths\n(?:        [^\n]*\n|\n)*?"
