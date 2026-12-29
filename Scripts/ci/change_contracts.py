@@ -10,6 +10,7 @@ import subprocess
 SWIFT = "Packages/PreviewKit/Sources/PreviewKit/BridgeMessage.swift"
 SWIFT_SCHEMAS = {SWIFT, "Packages/PreviewKit/Sources/PreviewKit/ExportBridgeMessages.swift"}
 TYPESCRIPT = "preview-src/src/bridge.ts"
+PREVIEW_BUNDLE = "App/Resources/preview/bundle.js"
 VERSION_LINES = {
     SWIFT: re.compile(r"^\s*public static let protocolVersion\s*=\s*(\d+)\s*$", re.M),
     TYPESCRIPT: re.compile(r"^export const PROTOCOL_VERSION\s*=\s*(\d+);\s*$", re.M),
@@ -75,6 +76,9 @@ def violations(old, new, added, changed):
     if introduced and not any(re.fullmatch(r"docs/decisions/[^/]+\.md", path) for path in added):
         errors.append(f"add a decision record for the new dependencies: {', '.join(sorted(introduced))}")
     errors.extend(bridge_violations(old, new, changed))
+    if (SWIFT_SCHEMAS.intersection(changed) or TYPESCRIPT in changed) and (
+            PREVIEW_BUNDLE not in changed or not new(PREVIEW_BUNDLE)):
+        errors.append(f"bridge change: regenerate {PREVIEW_BUNDLE} with make preview-bundle")
     return errors
 
 

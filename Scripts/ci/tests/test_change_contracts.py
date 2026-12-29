@@ -15,9 +15,22 @@ def errors(before, after):
 
 
 class ChangeContractsTests(unittest.TestCase):
+    def test_bridge_change_requires_the_committed_preview_bundle(self):
+        bundle = policy.PREVIEW_BUNDLE
+        before = {policy.SWIFT: "public static let protocolVersion = 8\n",
+                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\n",
+                  bundle: "bundle-v8"}
+        after = {**before,
+                 policy.SWIFT: "public static let protocolVersion = 9\n",
+                 policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 9;\n"}
+        self.assertTrue(errors(before, after))
+        after[bundle] = "bundle-v9"
+        self.assertFalse(errors(before, after))
+
     def test_typescript_payload_change_requires_swift_mirror_and_version_bump(self):
         before = {policy.SWIFT: "public static let protocolVersion = 8\nlet topVisibleLine: Int",
-                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\ninterface Scroll {topVisibleLine: number}"}
+                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\ninterface Scroll {topVisibleLine: number}",
+                  policy.PREVIEW_BUNDLE: "bundle-v8"}
         after = {**before, policy.TYPESCRIPT: before[policy.TYPESCRIPT].replace("topVisibleLine", "firstVisibleLine")}
         self.assertTrue(errors(before, after))
         self.assertTrue(errors(before, {key: value.replace("8", "9") for key, value in after.items()}))
@@ -28,15 +41,19 @@ class ChangeContractsTests(unittest.TestCase):
     def test_typescript_transport_body_change_preserves_the_protocol(self):
         before = {policy.SWIFT: "public static let protocolVersion = 8\n",
                   policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\n"
-                  "export function postBridgeMessage(message: BridgeMessage): void {\n  send(message);\n}\n"}
+                  "export function postBridgeMessage(message: BridgeMessage): void {\n  send(message);\n}\n",
+                  policy.PREVIEW_BUNDLE: "bundle-v8"}
         after = {**before, policy.TYPESCRIPT: before[policy.TYPESCRIPT].replace("send(message)", "post(message)")}
+        self.assertTrue(errors(before, after))
+        after[policy.PREVIEW_BUNDLE] = "bundle-v8-transport"
         self.assertFalse(errors(before, after))
         after[policy.TYPESCRIPT] += "export interface NewPayload {line: number}\n"
         self.assertTrue(errors(before, after))
 
     def test_bridge_requires_both_endpoints_and_monotonic_version(self):
         before = {policy.SWIFT: "public static let protocolVersion = 8\n",
-                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\n"}
+                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\n",
+                  policy.PREVIEW_BUNDLE: "bundle-v8"}
         self.assertTrue(errors(before, {**before, policy.SWIFT: before[policy.SWIFT] + "enum Change {}"}))
         after = {key: text.replace("8", "9") for key, text in before.items()}
         self.assertFalse(errors(before, after))
@@ -56,7 +73,8 @@ class ChangeContractsTests(unittest.TestCase):
     def test_export_payload_requires_mirror_and_bump_even_with_unchanged_envelope(self):
         payload = "Packages/PreviewKit/Sources/PreviewKit/ExportBridgeMessages.swift"
         before = {policy.SWIFT: "public static let protocolVersion = 8\n",
-                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\n", payload: "let html: String"}
+                  policy.TYPESCRIPT: "export const PROTOCOL_VERSION = 8;\n", payload: "let html: String",
+                  policy.PREVIEW_BUNDLE: "bundle-v8"}
         modified = {**before, payload: "let body: String"}
         self.assertTrue(errors(before, modified))
         mirrored = {**modified, policy.TYPESCRIPT: before[policy.TYPESCRIPT] + "interface Export {body: string}\n"}
