@@ -17,7 +17,9 @@ final class AppDocumentRegistry: ObservableObject {
     /// Set by `AppState.init`. Receives the hooked property's own `#fileID`/`#line`, so the
     /// Replace authority trace still names the input that changed. Until then a call goes
     /// to `UnwiredContainerHook`.
-    var onEditorReplaceAuthorityInputChange: @MainActor (StaticString, UInt) -> Void = { fileID, line in
+    var onEditorReplaceAuthorityInputChange: @MainActor (
+        EditorReplaceAuthorityMention, StaticString, UInt
+    ) -> Void = { _, fileID, line in
         UnwiredContainerHook.report(
             "AppDocumentRegistry.onEditorReplaceAuthorityInputChange",
             fileID: fileID,
@@ -66,7 +68,7 @@ final class AppDocumentRegistry: ObservableObject {
     var editorBindingInstallations: [
         EditorDocumentBindingInstallation: DocumentSession
     ] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
+        didSet { noteInstallationsDidChange(from: oldValue, to: editorBindingInstallations) }
     }
 
     var retainedWorkspaceAuthorityOwners: [ObjectIdentifier: [RetiredWorkspaceAuthorityOwner]] = [:]
@@ -75,26 +77,26 @@ final class AppDocumentRegistry: ObservableObject {
     var pendingEditorSourceInstallations: [
         EditorDocumentBindingInstallation: DocumentSession
     ] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
+        didSet { noteFenceDidChange(from: oldValue.values, to: pendingEditorSourceInstallations.values) }
     }
 
     var deferredExternalChangeResolutions: [URL: DeferredExternalChangeResolution] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
+        didSet { noteFenceDidChange(from: oldValue.keys, to: deferredExternalChangeResolutions.keys) }
     }
 
     var externalResolutionIntentCaptures: [URL: ExternalResolutionIntentCapture] = [:]
     var externalReloadTasks: [ObjectIdentifier: ExternalReloadTask] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
+        didSet { noteFenceDidChange(from: oldValue.keys, to: externalReloadTasks.keys) }
     }
 
     var externalDiskInspectionTasks: [ObjectIdentifier: ExternalDiskInspectionTask] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
+        didSet { noteFenceDidChange(from: oldValue.keys, to: externalDiskInspectionTasks.keys) }
     }
 
     var pendingExternalReloadApplications: [
         ObjectIdentifier: PendingExternalReloadApplication
     ] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
+        didSet { noteFenceDidChange(from: oldValue.keys, to: pendingExternalReloadApplications.keys) }
     }
 
     var nextExternalReloadGeneration: UInt64 = 0
@@ -126,7 +128,7 @@ final class AppDocumentRegistry: ObservableObject {
     var lastKnownDiskHashes: [URL: String] = [:]
     var lastKnownDiskModificationDates: [URL: Date] = [:]
     var pendingExternalTexts: [URL: String] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
+        didSet { noteFenceDidChange(from: oldValue.keys, to: pendingExternalTexts.keys) }
     }
 
     /// Coherent descriptor-bound observations that back pending external-change text. The
@@ -134,12 +136,12 @@ final class AppDocumentRegistry: ObservableObject {
     /// prevents Reload or Keep Mine from pairing one observed text version with a later,
     /// unrelated identity/SHA proof.
     var pendingExternalFileVersions: [URL: ObservedRetainedFileVersion] = [:] {
-        didSet { noteEditorReplaceAuthorityInputDidChange() }
+        didSet { noteFenceDidChange(from: oldValue.keys, to: pendingExternalFileVersions.keys) }
     }
 
     var detachedSessionURLs: Set<URL> = [] {
         didSet {
-            noteEditorReplaceAuthorityInputDidChange()
+            noteFenceDidChange(from: oldValue, to: detachedSessionURLs)
             // A record lives only while its URL is detached: every path that reattaches a
             // file (Reload, Keep Mine, Save Copy, relocation, reactivation) drops it here, so
             // a later detach can never reuse a revision recorded for an earlier one.
@@ -174,7 +176,7 @@ final class AppDocumentRegistry: ObservableObject {
     /// A typed indeterminate commit must be reconciled before this session can write again.
     var indeterminateSessionWrites: [ObjectIdentifier: WorkspaceIndeterminateFileWrite] = [:] {
         didSet {
-            noteEditorReplaceAuthorityInputDidChange()
+            noteFenceDidChange(from: oldValue.keys, to: indeterminateSessionWrites.keys)
             noteMenuEnablementDidChange()
         }
     }
@@ -185,7 +187,7 @@ final class AppDocumentRegistry: ObservableObject {
     /// their authority is between the old and new lexical locations.
     var workspaceMutationWriteFences: Set<ObjectIdentifier> = [] {
         didSet {
-            noteEditorReplaceAuthorityInputDidChange()
+            noteFenceDidChange(from: oldValue, to: workspaceMutationWriteFences)
             noteMenuEnablementDidChange()
         }
     }
@@ -203,7 +205,7 @@ final class AppDocumentRegistry: ObservableObject {
     /// or the user explicitly promotes the editor source to detached recovery.
     var indeterminateWorkspaceMutationSessions: Set<ObjectIdentifier> = [] {
         didSet {
-            noteEditorReplaceAuthorityInputDidChange()
+            noteFenceDidChange(from: oldValue, to: indeterminateWorkspaceMutationSessions)
             noteMenuEnablementDidChange()
         }
     }
@@ -306,14 +308,6 @@ final class AppDocumentRegistry: ObservableObject {
                 owner.stop()
             }
         }
-    }
-
-    /// Every registry Replace-authority input that `canSave` also reads (pending external
-    /// text and versions, detached URLs, reload tasks, pending editor sources) lands here, so
-    /// Save enablement re-reads them too. `MenuBarState` drops an unchanged snapshot.
-    func noteEditorReplaceAuthorityInputDidChange(fileID: StaticString = #fileID, line: UInt = #line) {
-        onEditorReplaceAuthorityInputChange(fileID, line)
-        menuEnablementDidChange.send()
     }
 
     func noteMenuEnablementDidChange() {

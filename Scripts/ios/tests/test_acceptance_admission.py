@@ -323,6 +323,29 @@ class ResourceAndComponentFixtures(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(good.read_text())["missing"], [])
 
+    def testParityRejectsAnExtraBundledFile(self):
+        temporary = tempfile.TemporaryDirectory(prefix="plainsong-ios-parity-extra-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        source = root / "preview"
+        source.mkdir()
+        (source / "index.html").write_text("preview")
+        bundle = root / "App.app"
+        bundled = bundle / "preview"
+        bundled.mkdir(parents=True)
+        (bundled / "index.html").write_text("preview")
+        (bundled / "stale.js").write_text("stale")
+        report = root / "extra.json"
+        result = subprocess.run([
+            sys.executable, str(SCRIPTS / "ios-resource-preflight.py"),
+            "--root", str(bundle), "--parity", str(source) + ":preview",
+            "--report", str(report),
+        ], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        body = json.loads(report.read_text())
+        self.assertEqual(body["parity"][0]["mismatched"][0]["path"], "preview/stale.js")
+        self.assertEqual(body["parity"][0]["mismatched"][0]["reason"], "extra file in bundle")
+
     def testComponentLogRequiresNamedPasses(self):
         temporary = tempfile.TemporaryDirectory(prefix="plainsong-ios-components-")
         self.addCleanup(temporary.cleanup)

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 extension MarkdownSTTextView {
     @objc override func paste(_ sender: Any?) {
+        guard canPerformDirectEdit else { return }
         if pasteHandler?(self, .general) == true {
             return
         }
@@ -13,6 +14,7 @@ extension MarkdownSTTextView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard canPerformDirectEdit else { return [] }
         if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
             return imageFileDropHandler == nil ? [] : .copy
         }
@@ -21,6 +23,7 @@ extension MarkdownSTTextView {
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard canPerformDirectEdit else { return [] }
         if !Self.imageFileURLs(from: sender.draggingPasteboard).isEmpty {
             guard imageFileDropHandler != nil else { return [] }
             _ = super.draggingUpdated(sender)
@@ -31,6 +34,7 @@ extension MarkdownSTTextView {
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard canPerformDirectEdit else { return false }
         let imageURLs = Self.imageFileURLs(from: sender.draggingPasteboard)
         guard !imageURLs.isEmpty else {
             return super.performDragOperation(sender)

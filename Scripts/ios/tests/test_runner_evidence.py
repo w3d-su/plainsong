@@ -40,6 +40,9 @@ class RunnerEvidenceTests(unittest.TestCase):
         (self.repository / "project.yml").write_text("name: Fixture\n")
         (self.repository / "AppIOS").mkdir()
         (self.repository / "AppIOS/App.swift").write_text("// synthetic build input\n")
+        (self.repository / "Package.resolved").write_text('{"pins": []}\n')
+        (self.repository / "Scripts").mkdir()
+        (self.repository / "Scripts/generate-project.sh").write_text("#!/bin/sh\necho generate\n")
         self.git("init", "-q")
         self.git("config", "user.name", "Tooling Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -100,6 +103,18 @@ class RunnerEvidenceTests(unittest.TestCase):
     def testUntrackedBuildInputDriftRejectsArchiveReuse(self):
         self.record()
         (self.repository / "AppIOS/New.swift").write_text("// new compiled input\n")
+        with self.assertRaisesRegex(ValueError, "fingerprint changed"):
+            self.verify()
+
+    def testPackageResolutionDriftRejectsArchiveReuse(self):
+        self.record()
+        (self.repository / "Package.resolved").write_text('{"pins": ["changed"]}\n')
+        with self.assertRaisesRegex(ValueError, "fingerprint changed"):
+            self.verify()
+
+    def testProjectGenerationScriptDriftRejectsArchiveReuse(self):
+        self.record()
+        (self.repository / "Scripts/generate-project.sh").write_text("#!/bin/sh\necho changed\n")
         with self.assertRaisesRegex(ValueError, "fingerprint changed"):
             self.verify()
 

@@ -83,7 +83,7 @@ jobs:
 
   codeql:
     needs: changes
-    if: ${{ github.event_name != 'workflow_dispatch' && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     uses: ./.github/workflows/codeql.yml
     permissions:
       contents: read
@@ -477,7 +477,7 @@ jobs:
   # succeeded and reported a docs-only diff.
   build-and-test:
     if: ${{ always() }}
-    needs: [changes, lint, preview, packages, appcast, hosted-build, hosted]
+    needs: [changes, codeql, lint, preview, packages, appcast, hosted-build, hosted]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
