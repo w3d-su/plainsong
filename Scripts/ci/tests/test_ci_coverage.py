@@ -35,6 +35,13 @@ class CICoverageTests(unittest.TestCase):
         self.assertIn("if: ${{ needs.changes.outputs.docs_only != 'true' }}", codeql[1])
         self.assertNotIn("github.event_name != 'workflow_dispatch'", codeql[1])
         self.assertIn("needs: [changes, codeql,", CI)
+    def test_codeql_is_part_of_the_required_gate_and_runs_on_dispatch(self):
+        aggregate = re.search(r"(?ms)^  build-and-test:\n.*?^    needs: \[([^]]+)\]", CI)
+        self.assertIsNotNone(aggregate, "build-and-test must declare its complete needs list")
+        self.assertIn("codeql", {name.strip() for name in aggregate[1].split(",")})
+        codeql = re.search(r"(?ms)^  codeql:\n.*?^    if: \$\{\{ ([^\n]+) \}\}", CI)
+        self.assertIsNotNone(codeql, "codeql must have an explicit condition")
+        self.assertNotIn("github.event_name != 'workflow_dispatch'", codeql[1])
 
     def test_docs_classifier_keeps_shipped_files_and_test_inputs(self):
         step = re.search(
@@ -97,16 +104,36 @@ class CICoverageTests(unittest.TestCase):
                         "python3 Scripts/ci/change_contracts.py HEAD^1 HEAD"):
             self.assertIn(command, CI)
 
+    def test_unknown_test_package_lane_fails_closed(self):
+        result = subprocess.run(
+            ["make", "--no-print-directory", "test-packages-lane-does-not-exist"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown test package lane", result.stderr)
+
     def test_hosted_runs_start_the_export_request_recorder(self):
         script = (ROOT / "Scripts/run-hosted-tests.sh").read_text()
         self.assertIn("export_html_network_proxy.py", script)
         self.assertIn("export TEST_RUNNER_PLAINSONG_EXPORT_TEST_PROXY_PORT", script)
 
-    def test_preview_bundle_check_rebuilds_and_fails_on_a_difference(self):
-        self.assertRegex(MAKEFILE, r"(?m)^check-preview-bundle: preview-bundle$")
+    def test_preview_bundle_check_uses_a_temporary_output_and_fails_on_difference(self):
+        self.assertRegex(MAKEFILE, r"(?m)^check-preview-bundle:\s*$")
         body = target_body("check-preview-bundle")
-        self.assertIn("git status --porcelain -- App/Resources/preview", body)
-        self.assertIn("exit 1", body)
+        build_script = (ROOT / "preview-src/build.mjs").read_text()
+        self.assertIn("mktemp -d", body)
+        self.assertIn("PREVIEW_BUNDLE_OUTPUT_DIR=", body)
+        self.assertIn("diff -ru App/Resources/preview", body)
+        self.assertIn("trap 'rm -rf", body)
+        self.assertIn("status=$$?", body)
+        self.assertIn('exit "$$status"', body)
+        self.assertNotIn("git status", body)
+        self.assertIn("process.env.PREVIEW_BUNDLE_OUTPUT_DIR", build_script)
+        self.assertIn('|| "../App/Resources/preview"', build_script)
+        self.assertIn("cd preview-src && npm run build", target_body("preview-bundle"))
+        self.assertNotIn("PREVIEW_BUNDLE_OUTPUT_DIR", target_body("preview-bundle"))
 
     def test_every_phony_target_has_a_rule(self):
         phony = {name for line in re.findall(r"(?m)^\.PHONY:(.*)$", MAKEFILE) for name in line.split()}

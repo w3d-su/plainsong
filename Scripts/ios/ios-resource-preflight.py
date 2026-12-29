@@ -61,10 +61,12 @@ def check_manifest(manifest, roots):
 
 def check_parity(source, bundle_relative, roots):
     mismatched, compared = [], 0
+    source_files = set()
     for dirpath, _dirs, files in os.walk(source):
         for name in files:
             src = os.path.join(dirpath, name)
             rel = os.path.relpath(src, source)
+            source_files.add(rel)
             bundle_rel = os.path.join(bundle_relative, rel)
             expected = sha256_file(src)
             hit = None
@@ -80,6 +82,23 @@ def check_parity(source, bundle_relative, roots):
             if hit is None:
                 mismatched.append({"path": bundle_rel, "reason": "missing from bundle"})
             compared += 1
+
+    # A byte-parity check must also reject files that only exist in the built
+    # bundle. Checking only source paths would let stale or injected resources
+    # survive while every committed file still matched its expected digest.
+    for root in roots:
+        bundled_root = os.path.join(root, bundle_relative)
+        if not os.path.isdir(bundled_root) or os.path.islink(bundled_root):
+            continue
+        for dirpath, _dirs, files in os.walk(bundled_root):
+            for name in files:
+                rel = os.path.relpath(os.path.join(dirpath, name), bundled_root)
+                if rel not in source_files:
+                    mismatched.append({
+                        "path": os.path.join(bundle_relative, rel),
+                        "reason": "extra file in bundle",
+                        "root": root,
+                    })
     return compared, mismatched
 
 

@@ -1380,6 +1380,8 @@ make format           # swiftformat . && swiftlint --fix
    (`docs/decisions/2026-11-21-pinned-build-inputs.md`).
 5. **Bridge changes:** any change to `BridgeMessage.swift` requires the mirrored change in
    `bridge.ts`, a `PROTOCOL_VERSION` bump, and `make preview-bundle` in the same commit.
+   The pull-request change contract rejects a Swift bridge change when the committed
+   `App/Resources/preview/bundle.js` was not regenerated.
 6. **Tests accompany logic.** New MarkdownCore/pipeline logic without tests is incomplete.
    Run `make test` and `make format` before declaring done.
 7. **No new dependencies** (Swift or npm) without a Decision Log entry with rationale and

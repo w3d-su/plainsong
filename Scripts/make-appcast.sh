@@ -174,7 +174,8 @@ make_appcast() {
     done
     [[ -n "$dmg" && -n "$tag" && -n "$feed_dir" ]] || fail "--dmg, --tag and --feed-dir are required"
     [[ -f "$dmg" ]] || fail "no disk image at $dmg"
-    [[ "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]] || fail "tag must look like v1.2.3: $tag"
+    [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] \
+        || fail "tag must look like vX.Y.Z or vX.Y.Z-<prerelease>: $tag"
     [[ -z "$channel" || "$channel" =~ ^[A-Za-z0-9._-]+$ ]] || fail "invalid channel: $channel"
     [[ -n "${SPARKLE_ED_PRIVATE_KEY:-}" ]] || fail "SPARKLE_ED_PRIVATE_KEY is not set"
     local generate_appcast="$sparkle_bin/generate_appcast" sign_update="$sparkle_bin/sign_update"

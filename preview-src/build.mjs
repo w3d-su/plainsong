@@ -4,7 +4,7 @@ import { build, transform } from "esbuild";
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const outDir = "../App/Resources/preview";
+const outDir = process.env.PREVIEW_BUNDLE_OUTPUT_DIR || "../App/Resources/preview";
 mkdirSync(outDir, { recursive: true });
 
 const rawBaseCSS = readFileSync("src/styles/base.css", "utf8");
