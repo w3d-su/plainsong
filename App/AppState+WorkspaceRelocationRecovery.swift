@@ -31,11 +31,7 @@ extension AppState {
                 at: plan.destination.fileURL,
                 expecting: plan.expectation
             ))
-        installWorkspaceMutationTextRecovery(
-            for: plan.records.map { ($0.session, $0.oldURL) },
-            reason: .indeterminateMutation
-        )
-        let ctx = makeRelocationContext(
+        let ctx = buildRelocationContext(
             plan: plan, src: (sourceParentExpectation, srcAuth), dst: (destinationParentExpectation, dstAuth),
             item: itemAuth
         )
@@ -57,11 +53,7 @@ extension AppState {
             for: plan.destination,
             expecting: destinationParentExpectation
         )
-        installWorkspaceMutationTextRecovery(
-            for: plan.records.map { ($0.session, $0.oldURL) },
-            reason: .indeterminateMutation
-        )
-        let ctx = makeRelocationContext(
+        let ctx = buildRelocationContext(
             plan: plan, src: (sourceParentExpectation, srcAuth), dst: (destinationParentExpectation, dstAuth),
             item: itemAuth
         )
@@ -115,11 +107,10 @@ extension AppState {
         updated.data.mergeDurableLocators(from: durable)
         if restored.didUpdate {
             try persistWorkspaceMutationRecoveryUpdate(.relocation(updated))
-        } else {
-            registry.mutationRecoveries[updated.id] = .relocation(updated)
-        }
+        } else { registry.mutationRecoveries[updated.id] = .relocation(updated) }
         return .init(
-            context: updated, srcFromBookmark: auth[.relocSrcParent] != nil,
+            context: updated,
+            srcFromBookmark: auth[.relocSrcParent] != nil,
             dstFromBookmark: auth[.relocDstParent] != nil
         )
     }
@@ -161,14 +152,17 @@ extension AppState {
             guard let target = relocationTarget(ctx),
                   mutationExpectationState(at: target.location, expecting: exp, parent: target.parentExp) == .expected
             else { return false }
-            let entries = relocationEntries(empty)
-            let opposite = ctx.sessionCommitState == .pending ? ctx.destination : ctx.source
+            let entries = relocationEntries(empty),
+                opposite = ctx.sessionCommitState == .pending ? ctx.destination : ctx.source
             let matchesTarget: (RelocationEntry) -> Bool = { self.relocationEntry($0, matches: target) }
             return entries.count == 2
                 && entries.contains { entry in
                     entry.location.map {
-                        matchesTarget(entry)
-                            && mutationExpectationState(at: $0, expecting: exp, parent: entry.parentExp) == .expected
+                        matchesTarget(entry) && mutationExpectationState(
+                            at: $0,
+                            expecting: exp,
+                            parent: entry.parentExp
+                        ) == .expected
                     } ?? false
                 }
                 && entries.allSatisfy { entry in
@@ -186,11 +180,15 @@ extension AppState {
         }
     }
 
-    private func makeRelocationContext(
+    private func buildRelocationContext(
         plan: WorkspaceRelocationPlan,
         src: (ItemExp, WorkspaceMutationBookmarkAuthority?), dst: (ItemExp, WorkspaceMutationBookmarkAuthority?),
         item: WorkspaceMutationBookmarkAuthority?
     ) -> WorkspaceRelocationRecoveryContext {
+        installWorkspaceMutationTextRecovery(
+            for: plan.records.map { ($0.session, $0.oldURL) },
+            reason: .indeterminateMutation
+        )
         var locs: [RecoveryLocatorSlot: FSLocation] = [:]
         locs[.relocSrcParent] = src.1?.location; locs[.relocDstParent] = dst.1?.location; locs[.relocItem] = item?
             .location
@@ -302,7 +300,7 @@ extension AppState {
         _ resolved: ResolvedRelocationAuthorities, expecting exp: ItemExp? = nil, requiringBookmark: Bool = false
     ) -> [RelocationEntry] {
         let ctx = resolved.context
-        let entries = [
+        return [
             RelocationEntry(
                 slot: .source, location: ctx.locations[.relocSrcParent],
                 parentExp: ctx.data.sourceLocatorParentExpectation.runtimeValue, fromBookmark: resolved.srcFromBookmark
@@ -312,8 +310,7 @@ extension AppState {
                 parentExp: ctx.data.destinationLocatorParentExpectation.runtimeValue,
                 fromBookmark: resolved.dstFromBookmark
             ),
-        ]
-        return entries.filter { entry in
+        ].filter { entry in
             guard let loc = entry.location, !requiringBookmark || entry.fromBookmark else { return false }
             return exp
                 .map { mutationExpectationState(at: loc, expecting: $0, parent: entry.parentExp) == .expected } ?? true

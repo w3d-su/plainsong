@@ -92,14 +92,13 @@ extension AppState {
         root: URL, scanner: any WorkspaceDirectoryScanning,
         initialCapture: WorkspaceDirectorySnapshotCapture, generation: UInt64, selectFirstIfNeeded: Bool
     ) async throws {
-        var (shouldSelectFirst, capture) = (selectFirstIfNeeded, initialCapture)
+        var shouldSelectFirst = selectFirstIfNeeded, capture = initialCapture
         while true {
             guard isCurrentWorkspaceReload(root: root, generation: generation) else { throw CancellationError() }
             do {
                 try await applyWorkspaceReload(
                     root: root, capture: capture, generation: generation, selectFirstIfNeeded: shouldSelectFirst
-                )
-                return
+                ); return
             } catch WorkspaceReloadRetry.documentStateChanged {
                 shouldSelectFirst = false
                 guard isCurrentWorkspaceReload(root: root, generation: generation) else { throw CancellationError() }
@@ -116,7 +115,7 @@ extension AppState {
         try await proveSelectedRootStillNamesCapture(selectedRoot: root, rootAuthority: capture.rootAuthority)
         try Task.checkCancellation()
         guard isCurrentWorkspaceReload(root: root, generation: generation) else { throw CancellationError() }
-        let (docAtPrep, stateAtPrep) = (shownSession, workspaceReloadCurrentSessionState())
+        let docAtPrep = shownSession, stateAtPrep = workspaceReloadCurrentSessionState()
         var tree = WorkspaceFileTree.reconcile(
             previous: workspaceTree, snapshot: capture.snapshot, options: .init(showAllFiles: windowState.showAllFiles)
         )
@@ -193,8 +192,7 @@ extension AppState {
         windowState.workspaceSearchRefreshIntent = nil
         guard intent.rootURL.matchesPath(installedRootAuthority.originalRootURL),
               intent.rootExpectation == installedRootAuthority.directoryMutationExpectation,
-              workspaceSearchAuthorityMatchesCurrentRoot(installedRootAuthority)
-        else { return }
+              workspaceSearchAuthorityMatchesCurrentRoot(installedRootAuthority) else { return }
         startWorkspaceSearch(intent.query, cancellingPendingEditorNavigation: false)
     }
 
@@ -224,18 +222,37 @@ extension AppState {
             return .present(nodeID: exact.id)
         }
         if let matchingNodeID = await findReloadMatchingNodeID(
-            editableNodes: editableWorkspaceNodes(in: tree.root), rootAuthority: rootAuthority,
-            fileURL: target.fileURL, canonicalRel: target.canonicalRel, lexicalRel: target.lexicalRel
+            editableNodes: editableWorkspaceNodes(in: tree.root), rootAuthority: rootAuthority, target: target
         ) { return .present(nodeID: matchingNodeID) }
         guard let curLoc = target.curLoc else { return .unrelated }
-        let status = await Task.detached(priority: .utility) { WorkspaceNoFollowFileInspector.status(at: curLoc) }.value
-        switch status {
+        switch await Task.detached(priority: .utility) { WorkspaceNoFollowFileInspector.status(at: curLoc) }.value {
         case .missing: return .missing(session: session, key: target.key)
         case .regular: return .unrelated
         case .symbolicLink: throw WorkspaceAnchoredFileSystemError.symbolicLink
         case .notRegularFile: throw WorkspaceAnchoredFileSystemError.notRegularFile
         case .unreadable: throw WorkspaceAnchoredFileSystemError.unreadable
         }
+    }
+
+    private func findReloadMatchingNodeID(
+        editableNodes: [WorkspaceFileNode], rootAuthority: FSRootAuthority, target: ReloadDispositionTarget
+    ) async -> WorkspaceFileNode.ID? {
+        await Task.detached(priority: .utility) {
+            let rel = target.canonicalRel
+                ?? (try? rootAuthority.canonicalizedLocation(forFileURL: target.fileURL).relativePath) ?? target
+                .lexicalRel
+            if let exact = editableNodes
+                .first(where: { ExactSourceText.matches($0.relativePath, rel) }) { return exact.id }
+            let folded = rel.precomposedStringWithCanonicalMapping.lowercased()
+            for node in editableNodes
+                where node.relativePath.precomposedStringWithCanonicalMapping.lowercased() == folded
+            {
+                guard let url = try? rootAuthority.location(relativePath: node.relativePath).fileURL,
+                      let loc = try? rootAuthority.canonicalizedLocation(forFileURL: url) else { continue }
+                if ExactSourceText.matches(loc.relativePath, rel) { return node.id }
+            }
+            return nil
+        }.value
     }
 
     private func resolveReloadDispositionTarget(
@@ -263,31 +280,10 @@ extension AppState {
         )
     }
 
-    private func findReloadMatchingNodeID(
-        editableNodes: [WorkspaceFileNode], rootAuthority: FSRootAuthority,
-        fileURL: URL, canonicalRel: String?, lexicalRel: String
-    ) async -> WorkspaceFileNode.ID? {
-        await Task.detached(priority: .utility) {
-            let target = canonicalRel ?? (try? rootAuthority.canonicalizedLocation(forFileURL: fileURL).relativePath) ??
-                lexicalRel
-            if let exact = editableNodes
-                .first(where: { ExactSourceText.matches($0.relativePath, target) }) { return exact.id }
-            let folded = target.precomposedStringWithCanonicalMapping.lowercased()
-            for node in editableNodes
-                where node.relativePath.precomposedStringWithCanonicalMapping.lowercased() == folded
-            {
-                guard let url = try? rootAuthority.location(relativePath: node.relativePath).fileURL,
-                      let loc = try? rootAuthority.canonicalizedLocation(forFileURL: url)
-                else { continue }
-                if ExactSourceText.matches(loc.relativePath, target) { return node.id }
-            }
-            return nil
-        }.value
-    }
-
     func workspaceScanPruning(root: URL) -> WorkspaceScanPruning {
         guard !sharedWorkspaceFacades.contains(where: \.windowState.showAllFiles) else { return .none }
-        let knownAuth = matchingKnownRootAuthority(for: root)
+        let knownAuth = [workspaceRootContext.workspaceSearchRootAuthority, workspaceRootContext.registrationAuthority]
+            .compactMap(\.self).first { $0.originalRootURL.matchesPath(root) }
         let rawSpellings = knownAuth.map {
             Set([root, $0.originalRootURL, $0.canonicalRootURL]
                 .map { $0.standardizedFileURL.path(percentEncoded: false) })
@@ -309,11 +305,6 @@ extension AppState {
         return .ignoredDirectories(retaining: retained)
     }
 
-    private func matchingKnownRootAuthority(for root: URL) -> FSRootAuthority? {
-        [workspaceRootContext.workspaceSearchRootAuthority, workspaceRootContext.registrationAuthority]
-            .compactMap(\.self).first { $0.originalRootURL.matchesPath(root) }
-    }
-
     private func collectRetainedPaths(
         for session: DocumentSession, namesRoot: (FSRootAuthority) -> Bool,
         installedAuth: FSRootAuthority?, prefixes: Set<String>, into retained: inout Set<String>
@@ -329,11 +320,11 @@ extension AppState {
         let spellings: Set<String> =
             if case let .proven(proof)? = registry[session].unanchoredOwnershipProof {
                 Set([fileURL, proof.location.fileURL].map { $0.standardizedFileURL.path(percentEncoded: false) })
-            } else {
-                Self.pathSpellings(of: fileURL)
-            }
+            } else { Self.pathSpellings(of: fileURL) }
         for path in spellings {
-            for prefix in prefixes where path.hasPrefix(prefix) {
+            for prefix in prefixes
+                where path.hasPrefix(prefix)
+            {
                 retained.insert(String(path.dropFirst(prefix.count)))
             }
         }
@@ -341,8 +332,7 @@ extension AppState {
 
     func workspaceReloadCurrentSessionState() -> WorkspaceReloadCurrentSessionState {
         let session = shownSession, stateURL = sessionStateURL(for: session)
-        let (rec, urlRec) = (registry[session], stateURL.map { registry[$0] })
-        let isDetached = urlRec?.isDetached ?? false
+        let rec = registry[session], urlRec = stateURL.map { registry[$0] }, isDetached = urlRec?.isDetached ?? false
         return .init(
             version: session.version, fileURL: session.fileURL, fileKind: session.fileKind, isDirty: session.isDirty,
             isUneditedCleanDetach: isDetached && stateURL.map { isUneditedSinceCleanDetach(session, at: $0) } == true,

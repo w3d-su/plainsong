@@ -34,11 +34,9 @@ extension AppState {
             let peers = ctx.facades
             if peers.isEmpty {
                 self?.noteExportHTMLContextChange(reason)
-            } else {
-                for peer in peers {
-                    peer.noteExportHTMLContextChange(reason)
-                }
-            }
+            } else { for peer in peers {
+                peer.noteExportHTMLContextChange(reason)
+            } }
         }
     }
 
@@ -90,9 +88,8 @@ extension AppState {
                   let snapshot = context.workspaceSnapshot, let auth = context.workspaceSearchRootAuthority
             else { throw CancellationError() }
             try Task.checkCancellation()
-            let (session, state, filter, prevTree) = (
-                shownSession, workspaceReloadCurrentSessionState(), windowState.showAllFiles, workspaceTree
-            )
+            let session = shownSession, state = workspaceReloadCurrentSessionState()
+            let filter = windowState.showAllFiles, prevTree = workspaceTree
             var tree = WorkspaceFileTree.reconcile(
                 previous: prevTree,
                 snapshot: snapshot,
@@ -102,8 +99,7 @@ extension AppState {
             guard workspaceRootContext === context, workspaceRootURL != nil, context.workspaceGeneration == generation
             else { throw CancellationError() }
             guard shownSession === session, workspaceReloadCurrentSessionState() == state,
-                  windowState.showAllFiles == filter, workspaceTree == prevTree
-            else { continue }
+                  windowState.showAllFiles == filter, workspaceTree == prevTree else { continue }
             switch disp {
             case let .present(nodeID): tree.selectNode(id: nodeID)
             case let .missing(session, key): markSessionDetachedFromMissingFile(session, url: key); tree
@@ -117,7 +113,7 @@ extension AppState {
     }
 
     func startSharedWorkspaceWatcher(root: URL) {
-        let ctx = workspaceRootContext; let box = WorkspaceEventWatcherBox()
+        let ctx = workspaceRootContext, box = WorkspaceEventWatcherBox()
         let watcher = WorkspaceEventWatcher(rootURL: root) { [weak ctx, box, root] in
             Task { @MainActor [weak ctx] in
                 guard let ctx, let facade = ctx.facades.first else { return }
@@ -163,8 +159,7 @@ extension AppState {
             }
             for session in sessions {
                 guard let file = retainedManagedSessionLocation(for: session)?.fileURL ?? session.fileURL,
-                      Self.isDescendant(file, of: url)
-                else { continue }
+                      Self.isDescendant(file, of: url) else { continue }
                 if let sharedRoot = sharing?.registrationAuthority?.canonicalRootURL, Self.isDescendant(
                     file,
                     of: sharedRoot
@@ -194,8 +189,7 @@ extension AppState {
         guard let auth = workspaceRootContext.workspaceSearchRootAuthority else { return false }
         if retainedManagedSessionLocation(for: session)?.rootAuthority == auth { return true }
         if case let .proven(proof)? = registry[session].unanchoredOwnershipProof,
-           proof.installedWorkspaceLocation?.rootAuthority == auth
-        { return true }
+           proof.installedWorkspaceLocation?.rootAuthority == auth { return true }
         return false
     }
 

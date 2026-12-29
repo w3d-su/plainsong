@@ -29,10 +29,20 @@ extension AppState {
         let sessionsToClose = rootSessions.filter { !isPreservedForAnotherWindow($0) }
         let preservedRoot = rootSessions.filter { isPreservedForAnotherWindow($0) && sessionBelongsToClosingRoot($0) }
         let retirementPlans = try validateWorkspaceClosurePreflight(
-            rootSessions: rootSessions, sessionsToClose: sessionsToClose
+            rootSessions: rootSessions,
+            sessionsToClose: sessionsToClose
         )
         if detachesSharedRoot {
-            releaseSessionsLeavingSharedRoot(sessionsToClose, retirementPlans: retirementPlans)
+            if !sessionsToClose.isEmpty {
+                for plan in retirementPlans {
+                    assert(!plan.requiresWorkspaceAuthority, "A detach never retires a document the root owns")
+                    beginEditorDocumentSessionRetirement(
+                        canonicalURL: plan.canonicalURL, session: plan.session,
+                        installations: plan.installations, securityScopedAuthorityOwner: nil
+                    )
+                }
+                releaseClosedWorkspaceSessions(sessionsToClose, retirementPlans: retirementPlans, closesRoot: false)
+            }
             detachSharedWorkspaceRoot(); return
         }
         commitWorkspaceClosure(sessions: sessionsToClose, retirementPlans: retirementPlans, preserving: preservedRoot)
@@ -42,8 +52,11 @@ extension AppState {
         if registry.connectedWindows
             .contains(where: { $0 !== windowState && $0.shownSession === session }) { return true }
         return registry.editorBindingInstallations.contains { inst, owner in
-            guard owner === session, let win = registry.editorInstallationWindows[inst]?.window, win !== windowState
-            else { return false }
+            guard owner === session, let win = registry.editorInstallationWindows[inst]?.window,
+                  win !== windowState
+            else {
+                return false
+            }
             return registry.connectedWindows.contains { $0 === win }
         }
     }
@@ -119,12 +132,9 @@ private extension AppState {
                     true
                 } else if case let .proven(proof)? = registry[id].unanchoredOwnershipProof {
                     proof.installedWorkspaceLocation?.rootAuthority == wsAuth
-                } else {
-                    false
-                }
+                } else { false }
             if let existing = registry[canonicalURL].retiredSession, existing.session === session,
-               installations.isSubset(of: existing.awaitingInstallations), !needsAuth
-            { return nil }
+               installations.isSubset(of: existing.awaitingInstallations), !needsAuth { return nil }
             return .init(
                 canonicalURL: canonicalURL, session: session,
                 installations: installations, requiresWorkspaceAuthority: needsAuth
@@ -140,24 +150,6 @@ private extension AppState {
         workspaceRootContext.workspaceReloadTask?.cancel(); workspaceRootContext.workspaceReloadTask = nil
         windowState.completionWorkspaceTask?.cancel(); windowState.completionWorkspaceTask = nil
         workspaceRootContext.workspaceWatcher?.stop(); workspaceRootContext.workspaceWatcher = nil
-        transferWorkspaceAuthority(to: retirementPlans, preserving: preservedSessions)
-        clearClosedWorkspaceState(sessions: sessions, retirementPlans: retirementPlans)
-        let ctx = workspaceRootContext; ctx.detach(self)
-        if let auth = ctx.registrationAuthority { registry.workspaceRoots[auth] = nil; ctx.registrationAuthority = nil }
-        if ctx.workspaceImageAssetInsertionCount > 0 {
-            let next = WorkspaceRootContext()
-            next.workspaceGeneration = ctx.workspaceGeneration
-            next.workspaceReloadPostProofHook = ctx.workspaceReloadPostProofHook
-            next.workspaceReloadPostLoadHook = ctx.workspaceReloadPostLoadHook
-            next.workspaceReloadPostPrepareHook = ctx.workspaceReloadPostPrepareHook
-            next.editorImageAssetDiscardEventHandler = ctx.editorImageAssetDiscardEventHandler
-            workspaceRootContext = next; connectWorkspaceRootContext()
-        }
-    }
-
-    func transferWorkspaceAuthority(
-        to retirementPlans: [EditorDocumentRetirementPlan], preserving preservedSessions: [DocumentSession]
-    ) {
         let active = workspaceRootContext.workspaceAccess; workspaceRootContext.workspaceAccess = nil
         let owner = active.map(RetiredWorkspaceAuthorityOwner.init(authority:))
         if let owner { for session in preservedSessions {
@@ -170,30 +162,23 @@ private extension AppState {
             )
         }
         if !retirementPlans.contains(where: \.requiresWorkspaceAuthority) { owner?.stopIfUnused() }
-    }
-
-    func clearClosedWorkspaceState(sessions: [DocumentSession], retirementPlans: [EditorDocumentRetirementPlan]) {
         workspaceRootURL = nil; workspaceTree = nil
         workspaceRootContext.workspaceSnapshot = nil; workspaceRootContext.workspaceSearchRootAuthority = nil
         workspaceRootContext.workspaceInstalledCaptureGeneration = nil; windowState.workspaceSearchRefreshIntent = nil
         windowState.completionWorkspace = .empty; windowState.completionWorkspaceBaseCache = nil
         resetWorkspaceSearchUIState(); notifyEditorFindWorkspaceDidClose()
         releaseClosedWorkspaceSessions(sessions, retirementPlans: retirementPlans, closesRoot: true)
-    }
-
-    func releaseSessionsLeavingSharedRoot(
-        _ sessions: [DocumentSession],
-        retirementPlans: [EditorDocumentRetirementPlan]
-    ) {
-        guard !sessions.isEmpty else { return }
-        for plan in retirementPlans {
-            assert(!plan.requiresWorkspaceAuthority, "A detach never retires a document the root owns")
-            beginEditorDocumentSessionRetirement(
-                canonicalURL: plan.canonicalURL, session: plan.session,
-                installations: plan.installations, securityScopedAuthorityOwner: nil
-            )
+        let ctx = workspaceRootContext; ctx.detach(self)
+        if let auth = ctx.registrationAuthority { registry.workspaceRoots[auth] = nil; ctx.registrationAuthority = nil }
+        if ctx.workspaceImageAssetInsertionCount > 0 {
+            let next = WorkspaceRootContext()
+            next.workspaceGeneration = ctx.workspaceGeneration
+            next.workspaceReloadPostProofHook = ctx.workspaceReloadPostProofHook
+            next.workspaceReloadPostLoadHook = ctx.workspaceReloadPostLoadHook
+            next.workspaceReloadPostPrepareHook = ctx.workspaceReloadPostPrepareHook
+            next.editorImageAssetDiscardEventHandler = ctx.editorImageAssetDiscardEventHandler
+            workspaceRootContext = next; connectWorkspaceRootContext()
         }
-        releaseClosedWorkspaceSessions(sessions, retirementPlans: retirementPlans, closesRoot: false)
     }
 
     func releaseClosedWorkspaceSessions(

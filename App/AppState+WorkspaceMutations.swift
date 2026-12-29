@@ -3,6 +3,16 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
+private struct RelocationCommitSpec {
+    let fallback: () -> Void, plan: AppState.WorkspaceRelocationPlan
+    let prepared: AppState.PreparedWorkspaceRelocationCommit
+}
+
+private struct TrashPhaseSpec {
+    let source: FSLocation, exp: ItemExp, url: URL, reason: WorkspaceItemMutationFailure
+    let cleanupState: WorkspaceTrashStagingCleanupState, trashedURL: URL?
+}
+
 @MainActor
 extension AppState {
     func renameWorkspaceItem(
@@ -74,76 +84,75 @@ extension AppState {
         plan: WorkspaceRelocationPlan, recoveryIntent: WorkspaceRelocationRecoveryContext
     ) throws {
         switch outcome {
-        case let .notMoved(failure): try finishNotMovedRelocation(failure, plan: plan, intent: recoveryIntent)
+        case let .notMoved(failure):
+            try finishRelocationPhase(
+                intent: recoveryIntent, url: plan.source.fileURL, failure: failure, commit: nil
+            )
+            clearResolvedWorkspaceMutationTextRecovery(for: plan.records.map(\.session))
+            throw MutErr.operationFailed(failure, plan.source.fileURL)
         case let .movedAndDurable(reloc, prepared):
-            try finishMovedRelocation(reloc, prepared: prepared, plan: plan, intent: recoveryIntent)
+            let fallback: () -> Void = {
+                self.installWorkspaceRelocationRecovery(
+                    recoveryIntent,
+                    reason: .namespaceChanged,
+                    actualMovedExpectation: nil
+                )
+            }
+            guard reloc.source == plan.source, reloc.destination == plan.destination,
+                  reloc.expectation == plan.expectation
+            else {
+                fallback(); throw MutErr.unexpectedDestination(reloc.destination.fileURL)
+            }
+            try finishRelocationPhase(
+                intent: recoveryIntent, url: reloc.destination.fileURL, failure: .namespaceChanged,
+                commit: .init(fallback: fallback, plan: plan, prepared: prepared)
+            )
         case let .movedButIndeterminate(ind):
             installWorkspaceRelocationRecovery(
-                recoveryIntent, reason: ind.reason, actualMovedExpectation: ind.actualMovedExpectation
+                recoveryIntent,
+                reason: ind.reason,
+                actualMovedExpectation: ind.actualMovedExpectation
             )
             throw MutErr.indeterminateOperation(ind.relocation.destination.fileURL, ind.reason)
         }
     }
 
-    private func finishNotMovedRelocation(
-        _ failure: WorkspaceItemMutationFailure, plan: WorkspaceRelocationPlan,
-        intent: WorkspaceRelocationRecoveryContext
+    private func finishRelocationPhase(
+        intent: WorkspaceRelocationRecoveryContext, url: URL, failure: WorkspaceItemMutationFailure,
+        commit: RelocationCommitSpec?
     ) throws {
-        let url = plan.source.fileURL
         let cleanup: (WorkspaceRelocationRecoveryContext) -> Void = {
             var copy = $0; copy.data.reason = failure; self.installWorkspaceRelocationCleanupRecovery(copy)
         }
         try ensureMutationRecoveryTextDurableOrFallback(
-            .relocation(intent), onFallback: { cleanup(intent) }, indeterminateURL: url, indeterminateFailure: failure
+            .relocation(intent), onFallback: commit?.fallback ?? { cleanup(intent) },
+            indeterminateURL: url, indeterminateFailure: failure
         )
+        var target = intent
+        if let commit {
+            target.data.sessionCommitPhase = .committedCleanup
+            do {
+                try persistWorkspaceMutationRecoveryIntent(.relocation(target))
+            } catch { commit.fallback(); throw MutErr.indeterminateOperation(url, failure) }
+            commitWorkspaceSessionRelocations(
+                commit.plan.records, relocatedSessionPolicy: commit.plan.relocatedSessionPolicy,
+                preparedCommit: commit.prepared
+            )
+        }
         let verified: WorkspaceRelocationRecoveryContext
-        do { verified = try proveRelocationPhase(intent) } catch {
-            cleanup(intent); throw MutErr.indeterminateOperation(url, failure)
+        do {
+            verified = try resolveRelocationContext(target)
+            guard isRelocationPhaseProven(verified) else { throw MutErr.indeterminateOperation(url, failure) }
+        } catch { cleanup(target); throw MutErr.indeterminateOperation(url, failure) }
+        if commit != nil {
+            try ensureMutationRecoveryTextDurableOrFallback(
+                .relocation(verified), onFallback: { cleanup(verified) },
+                indeterminateURL: url, indeterminateFailure: failure
+            )
         }
         try finalizeAndRemoveMutationRecovery(
             id: intent.id, verifiedRecovery: .relocation(verified), onCleanupFailure: { cleanup(verified) },
             indeterminateURL: url, indeterminateFailure: failure
-        )
-        clearResolvedWorkspaceMutationTextRecovery(for: plan.records.map(\.session))
-        throw MutErr.operationFailed(failure, url)
-    }
-
-    private func finishMovedRelocation(
-        _ reloc: WorkspaceItemRelocation, prepared: PreparedWorkspaceRelocationCommit,
-        plan: WorkspaceRelocationPlan, intent: WorkspaceRelocationRecoveryContext
-    ) throws {
-        let fallback: () -> Void = {
-            self.installWorkspaceRelocationRecovery(intent, reason: .namespaceChanged, actualMovedExpectation: nil)
-        }
-        guard reloc.source == plan.source, reloc.destination == plan.destination, reloc.expectation == plan.expectation
-        else { fallback(); throw MutErr.unexpectedDestination(reloc.destination.fileURL) }
-        let url = reloc.destination.fileURL
-        let cleanup: (WorkspaceRelocationRecoveryContext) -> Void = {
-            var copy = $0; copy.data.reason = .namespaceChanged; self.installWorkspaceRelocationCleanupRecovery(copy)
-        }
-        try ensureMutationRecoveryTextDurableOrFallback(
-            .relocation(intent), onFallback: fallback, indeterminateURL: url, indeterminateFailure: .namespaceChanged
-        )
-        var committed = intent; committed.data.sessionCommitPhase = .committedCleanup
-        do { try persistWorkspaceMutationRecoveryIntent(.relocation(committed)) } catch {
-            fallback(); throw MutErr.indeterminateOperation(url, .namespaceChanged)
-        }
-        commitWorkspaceSessionRelocations(
-            plan.records,
-            relocatedSessionPolicy: plan.relocatedSessionPolicy,
-            preparedCommit: prepared
-        )
-        let verified: WorkspaceRelocationRecoveryContext
-        do { verified = try proveRelocationPhase(committed) } catch {
-            cleanup(committed); throw MutErr.indeterminateOperation(url, .namespaceChanged)
-        }
-        try ensureMutationRecoveryTextDurableOrFallback(
-            .relocation(verified), onFallback: { cleanup(verified) }, indeterminateURL: url,
-            indeterminateFailure: .namespaceChanged
-        )
-        try finalizeAndRemoveMutationRecovery(
-            id: intent.id, verifiedRecovery: .relocation(verified), onCleanupFailure: { cleanup(verified) },
-            indeterminateURL: url, indeterminateFailure: .namespaceChanged
         )
     }
 
@@ -169,94 +178,83 @@ extension AppState {
             sourceParentExpectation: srcP,
             stagingPlan: stagingPlan
         ) {
-        case let .notTrashed(item): try finishNotTrashed(item, records: records, intent: intent)
-        case let .trashed(item): try finishTrashed(item, records: records, intent: intent)
+        case let .notTrashed(item):
+            try finishTrashPhase(
+                .init(
+                    source: item.source, exp: item.expectation, url: intent.source.fileURL,
+                    reason: item.reason, cleanupState: item.stagingCleanupState, trashedURL: nil
+                ),
+                records: records, intent: intent
+            )
+            throw MutErr.operationFailed(item.reason, intent.source.fileURL)
+        case let .trashed(item):
+            try finishTrashPhase(
+                .init(
+                    source: item.source, exp: item.expectation, url: item.trashURL,
+                    reason: .namespaceChanged, cleanupState: item.stagingCleanupState, trashedURL: item.trashURL
+                ),
+                records: records, intent: intent
+            )
         case let .trashStateIndeterminate(ind):
-            recordWorkspaceTrashCleanupState(ind.stagingCleanupState)
-            installWorkspaceTrashRecovery(intent, outcome: ind)
+            recordWorkspaceTrashCleanupState(ind.stagingCleanupState); installWorkspaceTrashRecovery(
+                intent,
+                outcome: ind
+            )
             throw MutErr.indeterminateOperation(ind.recoveryLocation?.fileURL ?? source.fileURL, ind.reason)
         }
     }
 
-    private func finishNotTrashed(
-        _ item: WorkspaceNotTrashedItem, records: [WorkspaceTrashSessionRecord], intent: WorkspaceTrashRecoveryContext
-    ) throws {
-        recordWorkspaceTrashCleanupState(item.stagingCleanupState)
-        guard item.source == intent.source, item.expectation == intent.data.expectation.runtimeValue else {
-            installWorkspaceTrashRecovery(intent, reason: .namespaceChanged, cleanupState: item.stagingCleanupState)
-            throw MutErr.indeterminateOperation(intent.source.fileURL, .namespaceChanged)
-        }
-        let cleanup = trashCleanupBuilder(reason: item.reason, state: item.stagingCleanupState)
-        try ensureMutationRecoveryTextDurableOrFallback(
-            .trash(intent), onFallback: { self.installWorkspaceTrashCleanupRecovery(cleanup(intent)) },
-            indeterminateURL: intent.source.fileURL, indeterminateFailure: item.reason
-        )
-        let verified: WorkspaceTrashRecoveryContext
-        do {
-            verified = try resolveWorkspaceTrashAuthorities(intent)
-            guard isTrashSourceSoleLocation(verified) else {
-                throw MutErr.indeterminateOperation(intent.source.fileURL, item.reason)
-            }
-        } catch {
-            installWorkspaceTrashRecovery(cleanup(intent), reason: item.reason, cleanupState: item.stagingCleanupState)
-            throw error
-        }
-        finishWorkspaceMutationTextRecoveryAfterNotTrashed(records)
-        try finalizeAndRemoveMutationRecovery(
-            id: intent.id, verifiedRecovery: .trash(verified),
-            onCleanupFailure: { self.installWorkspaceTrashCleanupRecovery(cleanup(verified)) },
-            indeterminateURL: intent.source.fileURL, indeterminateFailure: item.reason
-        )
-        throw MutErr.operationFailed(item.reason, intent.source.fileURL)
-    }
-
-    private func finishTrashed(
-        _ item: WorkspaceTrashedItem, records: [WorkspaceTrashSessionRecord], intent: WorkspaceTrashRecoveryContext
+    private func finishTrashPhase(
+        _ spec: TrashPhaseSpec, records: [WorkspaceTrashSessionRecord], intent: WorkspaceTrashRecoveryContext
     ) throws {
         let fallback: () -> Void = {
             self.installWorkspaceTrashRecovery(
-                intent, reason: .namespaceChanged, reportedTrashURL: item.trashURL,
-                cleanupState: item.stagingCleanupState
+                intent, reason: .namespaceChanged, reportedTrashURL: spec.trashedURL, cleanupState: spec.cleanupState
             )
         }
-        guard item.source == intent.source, item.expectation == intent.data.expectation.runtimeValue else {
+        if spec.trashedURL == nil { recordWorkspaceTrashCleanupState(spec.cleanupState) }
+        guard spec.source == intent.source, spec.exp == intent.data.expectation.runtimeValue else {
             fallback(); throw MutErr.indeterminateOperation(intent.source.fileURL, .namespaceChanged)
         }
-        recordWorkspaceTrashCleanupState(item.stagingCleanupState)
-        let cleanup = trashCleanupBuilder(reason: .namespaceChanged, state: item.stagingCleanupState)
+        if spec.trashedURL != nil { recordWorkspaceTrashCleanupState(spec.cleanupState) }
+        let recordState = trashRecordCleanupState(spec.cleanupState)
+        let cleanup: (WorkspaceTrashRecoveryContext) -> WorkspaceTrashRecoveryContext = {
+            var copy = $0; copy.data.reason = spec.reason; copy.data.recoveryRelativePath = nil
+            copy.data.cleanupState = recordState; return copy
+        }
         try ensureMutationRecoveryTextDurableOrFallback(
-            .trash(intent), onFallback: fallback, indeterminateURL: item.trashURL,
-            indeterminateFailure: .namespaceChanged
+            .trash(intent),
+            onFallback: spec
+                .trashedURL != nil ? fallback : { self.installWorkspaceTrashCleanupRecovery(cleanup(intent)) },
+            indeterminateURL: spec.url, indeterminateFailure: spec.reason
         )
-        let committed: WorkspaceTrashRecoveryContext
-        do {
-            var terminal = intent; terminal.data.recoveryRelativePath = nil
-            terminal.data.cleanupState = trashRecordCleanupState(item.stagingCleanupState)
-            committed = try prepareWorkspaceTrashCommittedRecovery(terminal, reportedTrashURL: item.trashURL)
-        } catch { fallback(); throw MutErr.indeterminateOperation(item.trashURL, .namespaceChanged) }
-        finishWorkspaceTrash(records)
+        let target: WorkspaceTrashRecoveryContext
+        if let trashedURL = spec.trashedURL {
+            do {
+                var terminal = intent; terminal.data.recoveryRelativePath = nil; terminal.data
+                    .cleanupState = recordState
+                target = try prepareWorkspaceTrashCommittedRecovery(terminal, reportedTrashURL: trashedURL)
+            } catch { fallback(); throw MutErr.indeterminateOperation(spec.url, spec.reason) }
+            finishWorkspaceTrash(records)
+        } else { target = intent }
         let verified: WorkspaceTrashRecoveryContext
         do {
-            verified = try resolveWorkspaceTrashAuthorities(committed)
-            guard provenReportedTrashLocation(verified) != nil else {
-                throw MutErr.indeterminateOperation(item.trashURL, .namespaceChanged)
+            verified = try resolveWorkspaceTrashAuthorities(target)
+            guard spec.trashedURL != nil ? provenReportedTrashLocation(verified) != nil
+                : isTrashSourceSoleLocation(verified)
+            else { throw MutErr.indeterminateOperation(spec.url, spec.reason) }
+        } catch {
+            if spec.trashedURL != nil { installWorkspaceTrashCleanupRecovery(cleanup(target)) } else {
+                installWorkspaceTrashRecovery(cleanup(intent), reason: spec.reason, cleanupState: spec.cleanupState)
             }
-        } catch { installWorkspaceTrashCleanupRecovery(cleanup(committed)); throw error }
+            throw error
+        }
+        if spec.trashedURL == nil { finishWorkspaceMutationTextRecoveryAfterNotTrashed(records) }
         try finalizeAndRemoveMutationRecovery(
             id: intent.id, verifiedRecovery: .trash(verified),
             onCleanupFailure: { self.installWorkspaceTrashCleanupRecovery(cleanup(verified)) },
-            indeterminateURL: item.trashURL, indeterminateFailure: .namespaceChanged
+            indeterminateURL: spec.url, indeterminateFailure: spec.reason
         )
-    }
-
-    private func trashCleanupBuilder(
-        reason: WorkspaceItemMutationFailure, state: WorkspaceTrashStagingCleanupState
-    ) -> (WorkspaceTrashRecoveryContext) -> WorkspaceTrashRecoveryContext {
-        let recordState = trashRecordCleanupState(state)
-        return {
-            var copy = $0; copy.data.reason = reason; copy.data.recoveryRelativePath = nil
-            copy.data.cleanupState = recordState; return copy
-        }
     }
 
     private func prepareTrashMutationIntent(
@@ -279,16 +277,6 @@ extension AppState {
                 records: records, remainingSessionIDs: Set(records.map { ObjectIdentifier($0.session) })
             ))
         } catch { finishWorkspaceMutationTextRecoveryAfterNotTrashed(records); throw error }
-    }
-
-    private func proveRelocationPhase(_ ctx: WorkspaceRelocationRecoveryContext) throws
-        -> WorkspaceRelocationRecoveryContext
-    {
-        let resolved = try resolveRelocationContext(ctx)
-        guard isRelocationPhaseProven(resolved) else {
-            throw MutErr.indeterminateOperation(ctx.destination.fileURL, ctx.data.reason)
-        }
-        return resolved
     }
 
     func withWorkspaceNamespaceMutation<T>(
@@ -344,9 +332,7 @@ extension AppState {
             context.workspaceMutationRefreshRootAuthority = nil
             if let auth {
                 facade.refreshWorkspaceAfterNamespaceMutation(using: auth, inspectManagedSessions: inspect)
-            } else {
-                facade.refreshWorkspaceAfterFileSystemChange()
-            }
+            } else { facade.refreshWorkspaceAfterFileSystemChange() }
         }
     }
 }
