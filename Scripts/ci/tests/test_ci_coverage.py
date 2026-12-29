@@ -87,6 +87,16 @@ class CICoverageTests(unittest.TestCase):
                         "python3 Scripts/ci/change_contracts.py HEAD^1 HEAD"):
             self.assertIn(command, CI)
 
+    def test_unknown_test_package_lane_fails_closed(self):
+        result = subprocess.run(
+            ["make", "--no-print-directory", "test-packages-lane-does-not-exist"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown test package lane", result.stderr)
+
     def test_hosted_runs_start_the_export_request_recorder(self):
         script = (ROOT / "Scripts/run-hosted-tests.sh").read_text()
         self.assertIn("export_html_network_proxy.py", script)
