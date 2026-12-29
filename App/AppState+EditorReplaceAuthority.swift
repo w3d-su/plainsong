@@ -4,25 +4,18 @@ import Foundation
 import MarkdownCore
 
 struct EditorReplaceAuthorityStamp: Equatable {
-    let generation: UInt64
-    let session: ObjectIdentifier
-    let sourceRevision: Int
+    let generation: UInt64; let session: ObjectIdentifier; let sourceRevision: Int
 }
 
 @MainActor
 final class EditorReplaceAuthorityState {
     private(set) var generation: UInt64 = 0
-    var lastAuthorizationRecord: EditorReplaceAuthorizationRecord?
-    var willCheckCommitForTesting: (() -> Void)?
-    var onAdvance: ((_ fileID: StaticString, _ line: UInt) -> Void)?
-
+    var lastAuthorizationRecord: EditorReplaceAuthorizationRecord?, willCheckCommitForTesting: (() -> Void)?
     private struct AdvanceObserver { weak var owner: AnyObject?; let body: (StaticString, UInt) -> Void }
-    private var advanceObservers: [ObjectIdentifier: AdvanceObserver] = [:]
+    private var advanceObservers: [ObjectIdentifier: AdvanceObserver] = [:], keyWindowObservation: WindowKeyObserver?
     var advanceObserverCount: Int {
         advanceObservers.count
     }
-
-    private var keyWindowObservation: EditorReplaceKeyWindowObservation?
 
     func observeAdvances(from owner: AnyObject, body: @escaping (StaticString, UInt) -> Void) {
         advanceObservers = advanceObservers.filter { $0.value.owner != nil }
@@ -30,54 +23,28 @@ final class EditorReplaceAuthorityState {
     }
 
     func advance(fileID: StaticString = #fileID, line: UInt = #line) {
-        precondition(generation < .max, "Replace authority generation exhausted")
-        generation += 1
-        for observer in advanceObservers.values where observer.owner != nil {
-            observer.body(fileID, line)
+        precondition(generation < .max, "Replace authority generation exhausted"); generation += 1
+        for obs in advanceObservers.values where obs.owner != nil {
+            obs.body(fileID, line)
         }
-        onAdvance?(fileID, line)
     }
 
     func observeKeyWindowChangesIfNeeded() {
-        guard keyWindowObservation == nil else { return }
-        keyWindowObservation = EditorReplaceKeyWindowObservation { [weak self] in self?.advance() }
-    }
-}
-
-private final class EditorReplaceKeyWindowObservation: @unchecked Sendable {
-    private let observers: [NSObjectProtocol]
-
-    @MainActor
-    init(onChange: @escaping @MainActor @Sendable () -> Void) {
-        observers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
-                if Thread.isMainThread {
-                    MainActor.assumeIsolated { onChange() }
-                } else {
-                    Task { @MainActor in onChange() }
-                }
-            }
+        if keyWindowObservation == nil {
+            keyWindowObservation = WindowKeyObserver(synchronousMainThread: true) { [weak self] in self?.advance() }
         }
     }
-
-    deinit { for observer in observers {
-        NotificationCenter.default.removeObserver(observer)
-    } }
 }
 
 enum EditorReplaceAuthorizationRefusal: Equatable, Sendable {
-    case notCurrentSession, authoritySuperseded
-    case externalObservationPending, externalChangeAwaitingChoice
+    case notCurrentSession, authoritySuperseded, externalObservationPending, externalChangeAwaitingChoice
     case externalResolutionSuspended, externalResolutionInFlight, liveEditorConvergencePending
     case indeterminateWriteQuarantine, workspaceMutationWriteFence, indeterminateWorkspaceMutation
     case detachedRecoveryAuthority, pendingEditorSource
 }
 
-enum EditorReplaceAuthorizationDecision: Equatable, Sendable {
-    case allowed
-    case refused(EditorReplaceAuthorizationRefusal)
-}
-
+enum EditorReplaceAuthorizationDecision: Equatable,
+    Sendable { case allowed, refused(EditorReplaceAuthorizationRefusal) }
 enum EditorReplaceAuthorizationCheckpoint: Equatable, Sendable { case validation, commit }
 
 @MainActor
@@ -86,31 +53,25 @@ final class EditorReplaceAuthorizationRecord {
     private(set) var refusal: EditorReplaceAuthorizationRefusal?
 
     func note(_ checkpoint: EditorReplaceAuthorizationCheckpoint, _ decision: EditorReplaceAuthorizationDecision) {
-        checkpoints.append(checkpoint)
-        if case let .refused(reason) = decision { refusal = reason }
+        checkpoints.append(checkpoint); if case let .refused(reason) = decision { refusal = reason }
     }
 }
 
 struct EditorReplacePlan {
-    let stamp: EditorReplaceAuthorityStamp
-    let editorStamp: EditorReplaceEditorStamp
-    let request: EditorReplaceRequest
-    weak var session: DocumentSession?
+    let stamp: EditorReplaceAuthorityStamp; let editorStamp: EditorReplaceEditorStamp
+    let request: EditorReplaceRequest; weak var session: DocumentSession?
 }
 
 enum EditorReplaceIneligibility: Equatable, Sendable { case findBarHidden, replaceRowCollapsed, noFindSession }
 enum EditorReplacePlanFailure: Error, Equatable {
-    case ineligible(EditorReplaceIneligibility)
-    case noKeyWindowEditor(EditorReplaceDeliveryRefusal)
+    case ineligible(EditorReplaceIneligibility), noKeyWindowEditor(EditorReplaceDeliveryRefusal)
 }
 
 enum EditorReplaceInvocation: Equatable { case menu, barControl }
 
 enum EditorReplaceCommandResult: Equatable {
-    case ineligible(EditorReplaceIneligibility)
-    case markedText
-    case refused(EditorReplaceAuthorizationRefusal)
-    case notDelivered(EditorReplaceDeliveryRefusal)
+    case ineligible(EditorReplaceIneligibility), markedText
+    case refused(EditorReplaceAuthorizationRefusal), notDelivered(EditorReplaceDeliveryRefusal)
     case delivered(EditorReplaceOutcome)
 }
 
@@ -120,9 +81,15 @@ extension AppState {
         editorFindHost.replaceAuthority.generation
     }
 
+    var editorReplaceActivity: EditorReplaceActivity {
+        editorFindHost.replaceBatch.activity
+    }
+
     func noteEditorReplaceAuthorityInputDidChange(fileID: StaticString = #fileID, line: UInt = #line) {
-        advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
-        scheduleStaleEditorReplaceBlockedStatusCheck()
+        advanceEditorReplaceAuthorityGeneration(
+            fileID: fileID,
+            line: line
+        ); scheduleStaleEditorReplaceBlockedStatusCheck()
     }
 
     func advanceEditorReplaceAuthorityGeneration(fileID: StaticString = #fileID, line: UInt = #line) {
@@ -130,26 +97,11 @@ extension AppState {
     }
 
     func currentEditorReplaceAuthorityStamp(for session: DocumentSession) -> EditorReplaceAuthorityStamp {
-        EditorReplaceAuthorityStamp(
+        .init(
             generation: editorReplaceAuthorityGeneration,
             session: ObjectIdentifier(session),
             sourceRevision: session.version
         )
-    }
-
-    func noteEditorReplaceFindChromeTransition(
-        from old: EditorFindUIState, to new: EditorFindUIState,
-        fileID: StaticString = #fileID, line: UInt = #line
-    ) {
-        if old.queryText != new.queryText || old.matchCase != new.matchCase || old.wholeWord != new.wholeWord {
-            editorFindHost.replaceBatch.supersedeIfPreparing()
-        }
-        if old.isReplaceRowActive, !new.isReplaceRowActive { clearEditorReplaceStatus(fileID: fileID, line: line) }
-        guard old.isBarVisible != new.isBarVisible || old.isReplaceExpanded != new.isReplaceExpanded
-            || old.focusRequestID != new.focusRequestID || old.focusAppliedID != new.focusAppliedID
-            || old.focusSupersededID != new.focusSupersededID
-        else { return }
-        advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
     }
 
     func editorReplaceExternalResolutionDidComplete(
@@ -157,50 +109,39 @@ extension AppState {
     ) {
         advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
         guard session === shownSession else { return }
-        clearEditorReplaceStatus(fileID: fileID, line: line)
-        refreshEditorFindCounterFromAppSource()
+        clearEditorReplaceStatus(fileID: fileID, line: line); refreshEditorFindCounterFromAppSource()
     }
 
     @discardableResult
     func refreshEditorFindCounterFromAppSource() -> Bool {
-        let controller = editorFindHost.controller
-        let revision = UInt64(max(0, shownSession.version))
-        guard controller.query != nil,
-              controller.documentBinding.identity == activeEditorDocumentIdentity,
-              controller.documentBinding.revision != revision
-              || !ExactSourceText.matches(controller.documentBinding.text, shownSession.text)
+        let ctrl = editorFindHost.controller, rev = UInt64(max(0, shownSession.version))
+        guard ctrl.query != nil, ctrl.documentBinding.identity == activeEditorDocumentIdentity,
+              ctrl.documentBinding.revision != rev || !ExactSourceText.matches(
+                  ctrl.documentBinding.text,
+                  shownSession.text
+              )
         else { return false }
         ensureEditorFindSessionObserverInstalled()
-        controller.documentTextDidChange(text: shownSession.text, revision: revision)
-        return true
+        ctrl.documentTextDidChange(text: shownSession.text, revision: rev); return true
     }
 
-    // swiftlint:disable:next cyclomatic_complexity
     func editorReplaceAuthorizationDecision(for session: DocumentSession) -> EditorReplaceAuthorizationDecision {
         guard session === shownSession else { return .refused(.notCurrentSession) }
-        let id = ObjectIdentifier(session)
-        let stateURL = sessionStateURL(for: session)
-        if registry.table[session: id].indeterminateWrite != nil { return .refused(.indeterminateWriteQuarantine) }
-        if registry.table[session: id].hasIndeterminateMutation { return .refused(.indeterminateWorkspaceMutation) }
-        if registry.table[session: id].hasMutationWriteFence { return .refused(.workspaceMutationWriteFence) }
-        if let stateURL, registry.table[url: stateURL].isDetached
-            || windowState.missingFilePrompt.map({ exactFileURLSpellingMatches($0.fileURL, stateURL) }) == true
+        let rec = registry[session], stateURL = sessionStateURL(for: session), urlRec = stateURL.map { registry[$0] }
+        if rec.indeterminateWrite != nil { return .refused(.indeterminateWriteQuarantine) }
+        if rec.hasIndeterminateMutation { return .refused(.indeterminateWorkspaceMutation) }
+        if rec.hasMutationWriteFence { return .refused(.workspaceMutationWriteFence) }
+        if let stateURL, urlRec?.isDetached == true
+            || windowState.missingFilePrompt?.fileURL.matchesPath(stateURL) == true
         { return .refused(.detachedRecoveryAuthority) }
-        if registry.table[session: id]
-            .pendingExternalReloadApplication != nil { return .refused(.liveEditorConvergencePending) }
-        if registry.table[session: id].externalReloadTask != nil { return .refused(.externalResolutionInFlight) }
-        if let stateURL,
-           registry.table[url: stateURL]
-               .deferredExternalResolution != nil { return .refused(.externalResolutionSuspended) }
+        if rec.pendingExternalReloadApplication != nil { return .refused(.liveEditorConvergencePending) }
+        if rec.externalReloadTask != nil { return .refused(.externalResolutionInFlight) }
+        if urlRec?.deferredExternalResolution != nil { return .refused(.externalResolutionSuspended) }
         if hasPendingEditorSource(for: session) { return .refused(.pendingEditorSource) }
-        if let stateURL,
-           registry.table[url: stateURL].pendingExternalText != nil || registry.table[url: stateURL]
-               .pendingExternalFileVersion != nil
-               || windowState.externalChangePrompt.map({ exactFileURLSpellingMatches($0.fileURL, stateURL) }) == true
+        if let stateURL, urlRec?.pendingExternalText != nil || urlRec?.pendingExternalFileVersion != nil
+            || windowState.externalChangePrompt?.fileURL.matchesPath(stateURL) == true
         { return .refused(.externalChangeAwaitingChoice) }
-        if registry.table[session: id]
-            .externalDiskInspectionTask != nil { return .refused(.externalObservationPending) }
-        return .allowed
+        return rec.externalDiskInspectionTask != nil ? .refused(.externalObservationPending) : .allowed
     }
 
     func editorReplaceAuthorizationDecision(
@@ -218,17 +159,16 @@ extension AppState {
             MainActor.assumeIsolated {
                 guard let self else { record.note(.commit, .refused(.notCurrentSession)); return false }
                 self.editorFindHost.replaceAuthority.willCheckCommitForTesting?()
-                let decision = self.editorReplaceAuthorizationDecision(for: stamp, session: session)
-                record.note(.commit, decision)
-                return decision == .allowed
+                let dec = self.editorReplaceAuthorizationDecision(for: stamp, session: session)
+                record.note(.commit, dec); return dec == .allowed
             }
         }
     }
 
     @discardableResult
-    func performEditorReplace(
-        replacement: String, invocation: EditorReplaceInvocation = .menu
-    ) -> EditorReplaceCommandResult {
+    func performEditorReplace(replacement: String,
+                              invocation: EditorReplaceInvocation = .menu) -> EditorReplaceCommandResult
+    {
         switch makeEditorReplacePlan(replacement: replacement) {
         case let .failure(.ineligible(reason)): .ineligible(reason)
         case let .failure(.noKeyWindowEditor(reason)): .notDelivered(reason)
@@ -243,21 +183,20 @@ extension AppState {
     }
 
     func makeEditorReplacePlan(replacement: String) -> Result<EditorReplacePlan, EditorReplacePlanFailure> {
-        guard editorFindHost.ui.isBarVisible else { return .failure(.ineligible(.findBarHidden)) }
-        guard editorFindHost.ui.isReplaceExpanded else { return .failure(.ineligible(.replaceRowCollapsed)) }
-        let controller = editorFindHost.controller
-        guard let findSession = controller.session else { return .failure(.ineligible(.noFindSession)) }
-        editorFindHost.replaceAuthority.observeKeyWindowChangesIfNeeded()
+        let host = editorFindHost, ctrl = host.controller
+        guard host.ui.isBarVisible else { return .failure(.ineligible(.findBarHidden)) }
+        guard host.ui.isReplaceExpanded else { return .failure(.ineligible(.replaceRowCollapsed)) }
+        guard let findSession = ctrl.session else { return .failure(.ineligible(.noFindSession)) }
+        host.replaceAuthority.observeKeyWindowChangesIfNeeded()
         switch EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() {
         case let .failure(reason): return .failure(.noKeyWindowEditor(reason))
         case let .success(editorStamp):
             let session = shownSession
-            return .success(EditorReplacePlan(
+            return .success(.init(
                 stamp: currentEditorReplaceAuthorityStamp(for: session), editorStamp: editorStamp,
-                request: EditorReplaceRequest(
-                    documentIdentity: controller.documentBinding.identity,
-                    sourceRevision: controller.documentBinding.revision,
-                    queryGeneration: controller.queryGeneration, session: findSession, replacement: replacement
+                request: .init(
+                    documentIdentity: ctrl.documentBinding.identity, sourceRevision: ctrl.documentBinding.revision,
+                    queryGeneration: ctrl.queryGeneration, session: findSession, replacement: replacement
                 ),
                 session: session
             ))
@@ -283,9 +222,7 @@ extension AppState {
         var delivery = EditorReplaceCommandDispatcher.send(command)
         if delivery == .notDelivered(.noEditorOnResponderChain),
            invocation == .barControl || isEditorFindCommandContextActive()
-        {
-            delivery = EditorReplaceCommandDispatcher.sendToKeyWindowEditor(command)
-        }
+        { delivery = EditorReplaceCommandDispatcher.sendToKeyWindowEditor(command) }
         switch delivery {
         case let .notDelivered(reason): return .notDelivered(reason)
         case .delivered(.refused(.unauthorized)): return .refused(record.refusal ?? .authoritySuperseded)
@@ -298,5 +235,115 @@ extension AppState {
             }
             return .delivered(outcome)
         }
+    }
+
+    func installEditorReplacePresentationIfNeeded() {
+        let host = editorFindHost; guard !host.didInstallReplacePresentation else { return }
+        host.didInstallReplacePresentation = true
+        host.replaceBatch.onPresentationChange = { [weak self] in
+            guard let self, !host.isReplacePresentationPublishPending else { return }
+            host.isReplacePresentationPublishPending = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                host.isReplacePresentationPublishPending = false; objectWillChange.send()
+                guard case .preparing = editorReplaceActivity
+                else { host.didAnnounceReplacePreparation = false; return }
+                if !host.didAnnounceReplacePreparation,
+                   let text = EditorReplaceStatusText.progress(editorReplaceActivity)
+                {
+                    host.didAnnounceReplacePreparation = true; announceEditorReplaceStatus(text)
+                }
+            }
+        }
+    }
+
+    func setEditorReplaceExpanded(_ expanded: Bool) {
+        guard editorFindHost.ui.isReplaceExpanded != expanded else { return }
+        installEditorReplacePresentationIfNeeded(); mutateEditorFindUI { $0.isReplaceExpanded = expanded }
+    }
+
+    func handleEditorReplaceTextChange(_ text: String) {
+        guard !ExactSourceText.matches(editorFindHost.ui.replacementText, text) else { return }
+        let prev = editorFindHost.ui.replacementValidity, validity = EditorReplacePlanning.validateReplacement(text)
+        mutateEditorFindUI { $0.replacementText = text; $0.replacementValidity = validity }
+        setEditorReplaceReplacement(text); clearEditorReplaceStatus()
+        if validity != prev,
+           let error = EditorReplaceStatusText.fieldError(validity) { announceEditorReplaceStatus(error) }
+    }
+
+    @discardableResult
+    func clearEditorReplaceStatus(fileID: StaticString = #fileID, line: UInt = #line) -> UInt64 {
+        let host = editorFindHost, next = host.replaceStatusSerial &+ 1
+        host.traceReplaceBarAction("clearReplaceStatus serial->\(next)", fileID: fileID, line: line)
+        host.replaceStatusSerial = next
+        if host.replaceStatus != nil { host.replaceStatus = nil; objectWillChange.send() }
+        return next
+    }
+
+    func showOrRefocusEditorFindAndReplace() {
+        guard hasOpenDocument, isEditorFindCommandContextActive() else { return }
+        setEditorReplaceExpanded(true); showOrRefocusEditorFind()
+    }
+
+    func isEditorReplaceMenuCommandEligible() -> Bool {
+        hasOpenDocument && editorFindHost.ui.isReplaceRowActive
+            && editorFindHost.ui.replacementValidity == .valid && isEditorFindCommandContextActive()
+    }
+
+    @discardableResult func performEditorReplaceMenuCommand() -> EditorReplaceCommandResult? {
+        isEditorReplaceMenuCommandEligible() ? runEditorReplace(invocation: .menu) : nil
+    }
+
+    @discardableResult func performEditorReplaceAllMenuCommand() -> Bool {
+        isEditorReplaceMenuCommandEligible() ? startEditorReplaceAll(invocation: .menu) : false
+    }
+
+    @discardableResult func replaceFromEditorReplaceBar(in window: NSWindow?) -> EditorReplaceCommandResult? {
+        isEditorReplaceBarActionAllowed(from: window) ? runEditorReplace(invocation: .barControl) : nil
+    }
+
+    @discardableResult func replaceAllFromEditorReplaceBar(in window: NSWindow?) -> Bool {
+        isEditorReplaceBarActionAllowed(from: window) ? startEditorReplaceAll(invocation: .barControl) : false
+    }
+
+    private func isEditorReplaceBarActionAllowed(from window: NSWindow?) -> Bool {
+        let ok = hasOpenDocument && editorFindHost.ui.isReplaceRowActive && editorFindHost.ui
+            .replacementValidity == .valid
+            && window != nil && window === editorFindKeyWindow()
+        editorFindHost.traceReplaceBarAction("barAction ok=\(ok) window=\(window?.windowNumber ?? -1)"); return ok
+    }
+
+    private func runEditorReplace(invocation: EditorReplaceInvocation) -> EditorReplaceCommandResult {
+        installEditorReplacePresentationIfNeeded()
+        let serial = clearEditorReplaceStatus()
+        let result = performEditorReplace(replacement: editorFindHost.ui.replacementText, invocation: invocation)
+        publishEditorReplaceStatus(EditorReplaceStatusText.status(for: result), serial: serial); return result
+    }
+
+    private func startEditorReplaceAll(invocation: EditorReplaceInvocation) -> Bool {
+        let host = editorFindHost; installEditorReplacePresentationIfNeeded()
+        let serial = clearEditorReplaceStatus(), replacement = host.ui.replacementText
+        host.traceReplaceBarAction("startReplaceAll invocation=\(invocation) serial=\(serial)")
+        host.replaceAllTask?.cancel()
+        host.replaceAllTask = Task { @MainActor [weak self] in
+            guard let self, host.replaceStatusSerial == serial, host.ui.isReplaceRowActive else { return }
+            let result = await performEditorReplaceAll(replacement: replacement, invocation: invocation)
+            publishEditorReplaceStatus(EditorReplaceStatusText.status(for: result), serial: serial)
+        }
+        return true
+    }
+
+    private func publishEditorReplaceStatus(_ status: EditorReplaceStatus?, serial: UInt64) {
+        let host = editorFindHost; guard serial == host.replaceStatusSerial, host.ui.isReplaceRowActive else { return }
+        host.replaceStatus = status; objectWillChange.send()
+        if let status { announceEditorReplaceStatus(status.text) }
+    }
+
+    func announceEditorReplaceStatus(_ text: String) {
+        editorFindHost.lastReplaceAnnouncement = text
+        NSAccessibility.post(
+            element: NSApp.keyWindow.map { $0 as Any } ?? NSApp as Any, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+        )
     }
 }
