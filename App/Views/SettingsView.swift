@@ -4,359 +4,193 @@ import PreviewKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private typealias Prefs = PlainsongPreferences
+
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     var updateSettings: UpdateSettingsModel?
-
     var body: some View {
-        TabView {
-            GeneralSettingsPane(preferences: appState.preferences, updateSettings: updateSettings)
-                .tabItem { Label("General", systemImage: "gearshape") }
-            EditorSettingsPane(preferences: appState.preferences)
-                .tabItem { Label("Editor", systemImage: "character.cursor.ibeam") }
-            PreviewSettingsPane(preferences: appState.preferences)
-                .tabItem { Label("Preview", systemImage: "eye") }
-            FilesSettingsPane(preferences: appState.preferences)
-                .tabItem { Label("Files", systemImage: "folder") }
-        }
-        .frame(width: 500)
+        SettingsTabs(preferences: appState.preferences, updateSettings: updateSettings).frame(width: 500)
     }
 }
 
-private struct GeneralSettingsPane: View {
-    @ObservedObject var preferences: PlainsongPreferences
+private struct SettingsTabs: View {
+    @ObservedObject var preferences: Prefs
     var updateSettings: UpdateSettingsModel?
-    @State private var defaultFolderIcon: NSImage?
+    @State private var folderIcon: NSImage?
+    private static let fonts = [
+        MarkdownSyntaxHighlighter.systemMonospacedFontName, "SF Mono", "Menlo", "Monaco", "Courier New",
+    ]
+    private static let wysiwygNote = "Off by default and incomplete. Folds inline Markdown (headings, emphasis, "
+        + "inline code) as you type. Once enabled, cycle into it from the View menu (⌘⇧P); it falls back to "
+        + "source-only if the editor mechanism is unavailable. "
+        + "Source-only and source + preview remain the default modes."
+    private static let lineBreakNote = "How the preview, exported HTML and PDF, and printing show a single line "
+        + "break inside a paragraph. Standard Markdown shows it as a space. Your files are not changed."
 
     var body: some View {
-        Form {
-            Section {
-                Picker("Appearance", selection: Binding(
-                    get: { preferences.appAppearance },
-                    set: { preferences.setAppAppearance($0) }
-                )) {
-                    ForEach(AppAppearance.allCases) { Text($0.displayName).tag($0) }
-                }
-            } footer: { SettingsFooter("Light and Dark override macOS in every Plainsong window.") }
-
-            Section {
-                LabeledContent("Default folder") {
-                    HStack(spacing: 8) {
-                        if let folderURL = preferences.defaultFolderURL {
-                            Label {
-                                Text(folderURL.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                            } icon: {
-                                if let icon = defaultFolderIcon {
-                                    Image(nsImage: icon).resizable().frame(width: 16, height: 16)
-                                } else {
-                                    Image(systemName: "folder")
-                                }
-                            }
-                            .help(folderURL.path(percentEncoded: false))
-                        } else {
-                            Text("None").foregroundStyle(.secondary)
-                        }
-
-                        Menu {
-                            Button("Choose…") { chooseDefaultFolder() }
-                            Button("Clear") { try? preferences.setDefaultFolderURL(nil) }
-                                .disabled(preferences.defaultFolderURL == nil)
-                        } label: {
-                            Text(preferences.defaultFolderURL == nil ? "Choose…" : "Change")
-                        } primaryAction: { chooseDefaultFolder() }
-                            .fixedSize()
-                    }
-                }
-            } footer: { SettingsFooter("Open and Save panels start in this folder.") }
-
-            Section {
-                LabeledContent("Autosave after") {
-                    HStack(spacing: 4) {
-                        Text("\(preferences.autosaveIntervalSeconds, specifier: "%.1f") seconds").monospacedDigit()
-                        Stepper(
-                            "Autosave after",
-                            value: Binding(
-                                get: { preferences.autosaveIntervalSeconds },
-                                set: { preferences.setAutosaveIntervalSeconds($0) }
-                            ),
-                            in: PlainsongPreferences.minimumAutosaveIntervalSeconds ...
-                                PlainsongPreferences.maximumAutosaveIntervalSeconds,
-                            step: 0.5
-                        )
-                        .labelsHidden()
-                    }
-                }
-            } footer: { SettingsFooter("Plainsong saves automatically once you pause typing for this long.") }
-
-            if let updateSettings { UpdateSettingsSection(model: updateSettings) }
+        let pref = preferences, hasUpd = updateSettings != nil, choices = pref.editorThemePickerSections
+        let autoRange = Prefs.minimumAutosaveIntervalSeconds ... Prefs.maximumAutosaveIntervalSeconds
+        let sizeRange = Prefs.minimumEditorFontSize ... Prefs.maximumEditorFontSize
+        let choose = {
+            if let url = pickPanel(dirs: true, dir: pref.defaultFolderURL, prompt: "Choose") {
+                try? pref.setDefaultFolderURL(url)
+            }
         }
-        .formStyle(.grouped)
-        .modifier(GeneralSettingsHeight(fitsContent: updateSettings != nil))
-        .onAppear { refreshDefaultFolderIcon(for: preferences.defaultFolderURL) }
-        .onChange(of: preferences.defaultFolderURL) { _, newURL in refreshDefaultFolderIcon(for: newURL) }
+        let runTheme: (String, () throws -> Void) -> Void = { msg, work in
+            do { try work() } catch { EditorThemeFailureAlert.make(messageText: msg, error: error).runModal() }
+        }
+        TabView {
+            Form {
+                sec("Light and Dark override macOS in every Plainsong window.") {
+                    menuPicker("Appearance",
+                               AppAppearance.allCases, pref.bind(\.appAppearance, pref.setAppAppearance), \.displayName)
+                }
+                sec("Open and Save panels start in this folder.") {
+                    LabeledContent("Default folder") {
+                        HStack(spacing: 8) {
+                            if let url = pref.defaultFolderURL {
+                                Label { Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle) } icon: {
+                                    if let ic = folderIcon {
+                                        Image(nsImage: ic).resizable().frame(width: 16, height: 16)
+                                    } else { Image(systemName: "folder") }
+                                }.help(url.path(percentEncoded: false))
+                            } else { Text("None").foregroundStyle(.secondary) }
+                            Menu {
+                                Button("Choose…", action: choose)
+                                Button("Clear") { try? pref.setDefaultFolderURL(nil) }
+                                    .disabled(pref.defaultFolderURL == nil)
+                            } label: { Text(pref.defaultFolderURL == nil ? "Choose…" : "Change") }
+                                primaryAction: { choose() }.fixedSize()
+                        }
+                    }
+                }
+                sec("Plainsong saves automatically once you pause typing for this long.") {
+                    LabeledContent("Autosave after") {
+                        let autoB = pref.bind(\.autosaveIntervalSeconds, pref.setAutosaveIntervalSeconds)
+                        HStack(spacing: 4) {
+                            Text("\(pref.autosaveIntervalSeconds, specifier: "%.1f") seconds").monospacedDigit()
+                            Stepper("Autosave after", value: autoB, in: autoRange, step: 0.5).labelsHidden()
+                        }
+                    }
+                }
+                if let updateSettings { UpdateSettingsSection(model: updateSettings) }
+            }.formStyle(.grouped).frame(minHeight: hasUpd ? 420 : nil, alignment: .top)
+                .frame(height: hasUpd ? nil : 304).fixedSize(horizontal: false, vertical: hasUpd)
+                .onChange(of: pref.defaultFolderURL, initial: true) { _, url in
+                    folderIcon = url.map { NSWorkspace.shared.icon(forFile: $0.path(percentEncoded: false)) }
+                }.tabItem { Label("General", systemImage: "gearshape") }
+            Form {
+                Section {
+                    menuPicker("Font", Self.fonts, pref.bind(\.editorFontName, pref.setEditorFontName), \.self)
+                    LabeledContent("Size") {
+                        let szB = pref.bind(\.editorFontSize, pref.setEditorFontSize)
+                        HStack(spacing: 4) {
+                            Text("\(Int(pref.editorFontSize)) pt").monospacedDigit()
+                            Stepper("Size", value: szB, in: sizeRange, step: 1).labelsHidden()
+                        }
+                    }
+                    let thmB = pref.bind(\.editorThemeIdentifier) { pref.selectEditorTheme(identifier: $0) }
+                    Picker("Theme", selection: thmB) {
+                        Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }
+                        if !choices.imported
+                            .isEmpty { Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } } }
+                    }
+                    HStack {
+                        Button("Import Theme…") {
+                            guard let url = pickPanel(dirs: false, types: [.json], prompt: "Import") else { return }
+                            runTheme("Could not import theme") { _ = try pref.importEditorTheme(from: url) }
+                        }
+                        Button("Reveal in Finder") { pref.revealSelectedEditorTheme() }
+                            .disabled(!pref.canManageSelectedEditorThemeFile)
+                        Button("Remove") {
+                            runTheme("Could not remove theme") { _ = try pref.removeSelectedEditorTheme() }
+                        }.disabled(!pref.canManageSelectedEditorThemeFile)
+                    }
+                    Toggle("Show line numbers", isOn: pref.bind(\.showsLineNumbers, pref.setShowsLineNumbers))
+                }
+                Section {
+                    Toggle(isOn: pref.bind(\.typewriterSyncEnabled, pref.setTypewriterSyncEnabled)) {
+                        Text("Typewriter sync"); Text("Keep the editor and preview scrolled to the same place.")
+                    }
+                }
+                sec(Self.wysiwygNote) {
+                    Toggle(isOn: pref.bind(\.experimentalWYSIWYGEnabled, pref.setExperimentalWYSIWYGEnabled)) {
+                        Text("WYSIWYG mode"); Text("Experimental")
+                    }
+                }
+            }.formStyle(.grouped).frame(height: 468).tabItem { Label("Editor", systemImage: "character.cursor.ibeam") }
+            Form {
+                sec("Automatic follows the appearance chosen in General.") {
+                    menuPicker("Appearance",
+                               Prefs.PreviewTheme.allCases, pref.bind(\.previewTheme, pref.setPreviewTheme),
+                               \.displayName)
+                }
+                sec("Loads images from HTTPS addresses. Scripts and other remote content stay blocked.") {
+                    Toggle("Allow remote images", isOn: pref.bind(\.allowsRemoteImages, pref.setAllowsRemoteImages))
+                }
+                sec(Self.lineBreakNote) {
+                    menuPicker("Line breaks",
+                               PreviewLineBreaks.allCases, pref.bind(\.previewLineBreaks, pref.setPreviewLineBreaks),
+                               \.displayName)
+                }
+            }.formStyle(.grouped).frame(height: 330).tabItem { Label("Preview", systemImage: "eye") }
+            Form {
+                sec("Pasted and dropped images are copied into this folder, relative to the document.") {
+                    TextField("Image folder",
+                              text: pref.bind(\.assetFolderRelativePath, pref.setAssetFolderRelativePath))
+                        .multilineTextAlignment(
+                            .trailing
+                        )
+                }
+                Section {
+                    let extB = pref.bind(\.defaultFileExtension, pref.setDefaultFileExtension)
+                    menuPicker("Default extension", Prefs.DefaultFileExtension.allCases, extB, \.displayName)
+                }
+            }.formStyle(.grouped).frame(height: 220).tabItem { Label("Files", systemImage: "folder") }
+        }
     }
 
-    private func refreshDefaultFolderIcon(for url: URL?) {
-        defaultFolderIcon = url.map { NSWorkspace.shared.icon(forFile: $0.path(percentEncoded: false)) }
+    private func menuPicker<T: Hashable>(_ title: String, _ items: [T], _ sel: Binding<T>,
+                                         _ kp: KeyPath<T, String>) -> some View
+    {
+        Picker(title, selection: sel) { ForEach(items, id: \.self) { Text($0[keyPath: kp]).tag($0) } }
     }
 
-    private func chooseDefaultFolder() {
+    private func sec(_ note: String, @ViewBuilder _ body: () -> some View) -> some View {
+        Section(content: body, footer: {
+            Text(note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        })
+    }
+
+    private func pickPanel(dirs: Bool, types: [UTType] = [], dir: URL? = nil, prompt: String) -> URL? {
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = preferences.defaultFolderURL
-        panel.prompt = "Choose"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? preferences.setDefaultFolderURL(url)
+        panel.canChooseDirectories = dirs; panel.canChooseFiles = !dirs; panel.allowsMultipleSelection = false
+        if !types.isEmpty { panel.allowedContentTypes = types }; panel.directoryURL = dir; panel.prompt = prompt
+        return panel.runModal() == .OK ? panel.url : nil
     }
 }
 
 private struct UpdateSettingsSection: View {
     @ObservedObject var model: UpdateSettingsModel
-
     var body: some View {
+        let chk = model.bind(\.automaticallyChecksForUpdates, model.setAutomaticallyChecksForUpdates)
+        let dl = model.bind(\.automaticallyDownloadsUpdates, model.setAutomaticallyDownloadsUpdates)
         Section {
-            Toggle("Automatically check for updates", isOn: Binding(
-                get: { model.automaticallyChecksForUpdates },
-                set: { model.setAutomaticallyChecksForUpdates($0) }
-            ))
-            Toggle("Automatically download and install updates", isOn: Binding(
-                get: { model.automaticallyDownloadsUpdates },
-                set: { model.setAutomaticallyDownloadsUpdates($0) }
-            ))
-            .disabled(!model.automaticallyChecksForUpdates)
-            Toggle("Receive beta updates", isOn: Binding(
-                get: { model.receivesBetaUpdates },
-                set: { model.setReceivesBetaUpdates($0) }
-            ))
+            Toggle("Automatically check for updates", isOn: chk)
+            Toggle("Automatically download and install updates", isOn: dl)
+                .disabled(!model.automaticallyChecksForUpdates)
+            Toggle("Receive beta updates", isOn: model.bind(\.receivesBetaUpdates, model.setReceivesBetaUpdates))
         } footer: {
-            SettingsFooter("Beta updates include prereleases. Automatic download stays off until you turn it on.")
+            Text("Beta updates include prereleases. Automatic download stays off until you turn it on.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-private struct GeneralSettingsHeight: ViewModifier {
-    var fitsContent: Bool
-
-    func body(content: Content) -> some View {
-        if fitsContent {
-            content.frame(minHeight: 420, alignment: .top).fixedSize(horizontal: false, vertical: true)
-        } else {
-            content.frame(height: 304)
-        }
-    }
-}
-
-private struct EditorSettingsPane: View {
-    @ObservedObject var preferences: PlainsongPreferences
-
-    private let fontChoices = [
-        MarkdownSyntaxHighlighter.systemMonospacedFontName,
-        "SF Mono", "Menlo", "Monaco", "Courier New",
-    ]
-
-    var body: some View {
-        Form {
-            Section {
-                Picker("Font", selection: Binding(
-                    get: { preferences.editorFontName },
-                    set: { preferences.setEditorFontName($0) }
-                )) {
-                    ForEach(fontChoices, id: \.self) { Text($0).tag($0) }
-                }
-
-                LabeledContent("Size") {
-                    HStack(spacing: 4) {
-                        Text("\(Int(preferences.editorFontSize)) pt").monospacedDigit()
-                        Stepper(
-                            "Size",
-                            value: Binding(
-                                get: { preferences.editorFontSize },
-                                set: { preferences.setEditorFontSize($0) }
-                            ),
-                            in: PlainsongPreferences.minimumEditorFontSize ...
-                                PlainsongPreferences.maximumEditorFontSize,
-                            step: 1
-                        )
-                        .labelsHidden()
-                    }
-                }
-
-                EditorThemeSettings(preferences: preferences)
-
-                Toggle("Show line numbers", isOn: Binding(
-                    get: { preferences.showsLineNumbers },
-                    set: { preferences.setShowsLineNumbers($0) }
-                ))
-            }
-
-            Section {
-                Toggle(isOn: Binding(
-                    get: { preferences.typewriterSyncEnabled },
-                    set: { preferences.setTypewriterSyncEnabled($0) }
-                )) {
-                    Text("Typewriter sync")
-                    Text("Keep the editor and preview scrolled to the same place.")
-                }
-            }
-
-            Section {
-                Toggle(isOn: Binding(
-                    get: { preferences.experimentalWYSIWYGEnabled },
-                    set: { preferences.setExperimentalWYSIWYGEnabled($0) }
-                )) {
-                    Text("WYSIWYG mode")
-                    Text("Experimental")
-                }
-            } footer: {
-                SettingsFooter(
-                    "Off by default and incomplete. Folds inline Markdown (headings, emphasis, " +
-                        "inline code) as you type. Once enabled, cycle into it from the View menu " +
-                        "(⌘⇧P); it falls back to source-only if the editor mechanism is unavailable. " +
-                        "Source-only and source + preview remain the default modes."
-                )
-            }
-        }
-        .formStyle(.grouped)
-        .frame(height: 468)
-    }
-}
-
-struct EditorThemeSettings: View {
-    @ObservedObject var preferences: PlainsongPreferences
-
-    var body: some View {
-        let choices = preferences.editorThemePickerSections
-        Picker("Theme", selection: Binding(
-            get: { preferences.editorThemeIdentifier },
-            set: { preferences.selectEditorTheme(identifier: $0) }
-        )) {
-            Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }
-            if !choices.imported.isEmpty {
-                Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } }
-            }
-        }
-
-        HStack {
-            Button("Import Theme…") { importTheme() }
-            Button("Reveal in Finder") { preferences.revealSelectedEditorTheme() }
-                .disabled(!preferences.canManageSelectedEditorThemeFile)
-            Button("Remove") { removeSelectedTheme() }
-                .disabled(!preferences.canManageSelectedEditorThemeFile)
-        }
-    }
-
-    private func importTheme() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.json]
-        panel.prompt = "Import"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { _ = try preferences.importEditorTheme(from: url) } catch { EditorThemeFailureAlert.make(
-            messageText: "Could not import theme",
-            error: error
-        ).runModal() }
-    }
-
-    private func removeSelectedTheme() {
-        do { _ = try preferences.removeSelectedEditorTheme() } catch { EditorThemeFailureAlert.make(
-            messageText: "Could not remove theme",
-            error: error
-        ).runModal() }
-    }
-}
-
-@MainActor
-enum EditorThemeFailureAlert {
+@MainActor enum EditorThemeFailureAlert {
     static func make(messageText: String, error: Error) -> NSAlert {
-        let alert = NSAlert()
-        alert.messageText = messageText
-        alert.informativeText = error.localizedDescription
-        return alert
-    }
-}
-
-private struct PreviewSettingsPane: View {
-    @ObservedObject var preferences: PlainsongPreferences
-
-    var body: some View {
-        Form {
-            Section {
-                Picker("Appearance", selection: Binding(
-                    get: { preferences.previewTheme },
-                    set: { preferences.setPreviewTheme($0) }
-                )) {
-                    ForEach(PlainsongPreferences.PreviewTheme.allCases) { Text($0.displayName).tag($0) }
-                }
-            } footer: { SettingsFooter("Automatic follows the appearance chosen in General.") }
-
-            Section {
-                Toggle("Allow remote images", isOn: Binding(
-                    get: { preferences.allowsRemoteImages },
-                    set: { preferences.setAllowsRemoteImages($0) }
-                ))
-            } footer: {
-                SettingsFooter("Loads images from HTTPS addresses. Scripts and other remote content stay blocked.")
-            }
-
-            Section {
-                Picker("Line breaks", selection: Binding(
-                    get: { preferences.previewLineBreaks },
-                    set: { preferences.setPreviewLineBreaks($0) }
-                )) {
-                    ForEach(PreviewLineBreaks.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
-            } footer: {
-                SettingsFooter(
-                    "How the preview, exported HTML and PDF, and printing show a single line break " +
-                        "inside a paragraph. Standard Markdown shows it as a space. Your files are not changed."
-                )
-            }
-        }
-        .formStyle(.grouped)
-        .frame(height: 330)
-    }
-}
-
-private struct FilesSettingsPane: View {
-    @ObservedObject var preferences: PlainsongPreferences
-
-    var body: some View {
-        Form {
-            Section {
-                TextField("Image folder", text: Binding(
-                    get: { preferences.assetFolderRelativePath },
-                    set: { preferences.setAssetFolderRelativePath($0) }
-                ))
-                .multilineTextAlignment(.trailing)
-            } footer: {
-                SettingsFooter("Pasted and dropped images are copied into this folder, relative to the document.")
-            }
-
-            Section {
-                Picker("Default extension", selection: Binding(
-                    get: { preferences.defaultFileExtension },
-                    set: { preferences.setDefaultFileExtension($0) }
-                )) {
-                    ForEach(PlainsongPreferences.DefaultFileExtension.allCases) { Text($0.displayName).tag($0) }
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .frame(height: 220)
-    }
-}
-
-private struct SettingsFooter: View {
-    let text: String
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(text).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        let alert = NSAlert(); alert.messageText = messageText; alert.informativeText = error
+            .localizedDescription; return alert
     }
 }

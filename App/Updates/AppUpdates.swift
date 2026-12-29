@@ -11,24 +11,24 @@ enum UpdateChannelPolicy {
 
 enum PlainsongUpdateConfiguration {
     static let enabledKey = "PLAINSONG_UPDATES_ENABLED"
-
-    static func isEnabled(in bundle: Bundle) -> Bool {
+    static func isEnabled(in bundle: Bundle)
+        -> Bool
+    {
         isEnabled(infoValue: bundle.object(forInfoDictionaryKey: enabledKey))
     }
 
     static func isEnabled(infoValue: Any?) -> Bool {
         switch infoValue {
-        case let value as Bool: value
-        case let value as String:
-            ["yes", "true", "1"].contains(value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-        case let value as NSNumber: value.boolValue
+        case let val as Bool: val
+        case let val as String: ["yes", "true", "1"]
+            .contains(val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        case let val as NSNumber: val.boolValue
         default: false
         }
     }
 }
 
-@MainActor
-protocol UpdateClient: AnyObject {
+@MainActor protocol UpdateClient: AnyObject {
     var automaticallyChecksForUpdates: Bool { get set }
     var automaticallyDownloadsUpdates: Bool { get set }
     var receivesBetaUpdates: Bool { get set }
@@ -42,36 +42,30 @@ protocol UpdateClient: AnyObject {
     func allowedChannels() -> Set<String>
 }
 
-@MainActor
-final class UpdateSettingsModel: ObservableObject {
+@MainActor final class UpdateSettingsModel: ObservableObject {
     @Published private(set) var automaticallyChecksForUpdates: Bool
     @Published private(set) var automaticallyDownloadsUpdates: Bool
     @Published private(set) var receivesBetaUpdates: Bool
-
     private let client: any UpdateClient
-    private var cancellables: Set<AnyCancellable> = []
+    private var subs: Set<AnyCancellable> = []
 
     init(client: any UpdateClient) {
-        self.client = client
-        automaticallyChecksForUpdates = client.automaticallyChecksForUpdates
+        self.client = client; automaticallyChecksForUpdates = client.automaticallyChecksForUpdates
         automaticallyDownloadsUpdates = client.automaticallyDownloadsUpdates
         receivesBetaUpdates = client.receivesBetaUpdates
-        client.automaticallyChecksForUpdatesPublisher
-            .sink { [weak self] in self?.automaticallyChecksForUpdates = $0 }.store(in: &cancellables)
-        client.automaticallyDownloadsUpdatesPublisher
-            .sink { [weak self] in self?.automaticallyDownloadsUpdates = $0 }.store(in: &cancellables)
-        client.receivesBetaUpdatesPublisher
-            .sink { [weak self] in self?.receivesBetaUpdates = $0 }.store(in: &cancellables)
+        client.automaticallyChecksForUpdatesPublisher.sink { [weak self] in self?.automaticallyChecksForUpdates = $0 }
+            .store(in: &subs)
+        client.automaticallyDownloadsUpdatesPublisher.sink { [weak self] in self?.automaticallyDownloadsUpdates = $0 }
+            .store(in: &subs)
+        client.receivesBetaUpdatesPublisher.sink { [weak self] in self?.receivesBetaUpdates = $0 }.store(in: &subs)
     }
 
     func setAutomaticallyChecksForUpdates(_ isOn: Bool) {
-        client.automaticallyChecksForUpdates = isOn
-        if !isOn { client.automaticallyDownloadsUpdates = false }
+        client.automaticallyChecksForUpdates = isOn; if !isOn { client.automaticallyDownloadsUpdates = false }
     }
 
     func setAutomaticallyDownloadsUpdates(_ isOn: Bool) {
-        guard client.automaticallyChecksForUpdates else { return }
-        client.automaticallyDownloadsUpdates = isOn
+        if client.automaticallyChecksForUpdates { client.automaticallyDownloadsUpdates = isOn }
     }
 
     func setReceivesBetaUpdates(_ isOn: Bool) {
@@ -83,16 +77,14 @@ final class UpdateSettingsModel: ObservableObject {
     }
 }
 
-@MainActor
-final class CheckForUpdatesModel: ObservableObject {
+@MainActor final class CheckForUpdatesModel: ObservableObject {
     @Published private(set) var canCheckForUpdates: Bool
     private let client: any UpdateClient
-    private var cancellable: AnyCancellable?
+    private var sub: AnyCancellable?
 
     init(client: any UpdateClient) {
-        self.client = client
-        canCheckForUpdates = client.canCheckForUpdates
-        cancellable = client.canCheckForUpdatesPublisher.sink { [weak self] in self?.canCheckForUpdates = $0 }
+        self.client = client; canCheckForUpdates = client.canCheckForUpdates
+        sub = client.canCheckForUpdatesPublisher.sink { [weak self] in self?.canCheckForUpdates = $0 }
     }
 
     func checkForUpdates() {
@@ -102,63 +94,41 @@ final class CheckForUpdatesModel: ObservableObject {
 
 struct CheckForUpdatesButton: View {
     @ObservedObject var model: CheckForUpdatesModel
-
     var body: some View {
-        Button("Check for Updates…", action: model.checkForUpdates)
-            .disabled(!model.canCheckForUpdates)
+        Button("Check for Updates…", action: model.checkForUpdates).disabled(!model.canCheckForUpdates)
     }
 }
 
-@MainActor
-final class AppUpdateCenter: ObservableObject {
-    let isEnabled: Bool
-    let settingsModel: UpdateSettingsModel?
-    let checkForUpdatesModel: CheckForUpdatesModel?
+@MainActor final class AppUpdateCenter: ObservableObject {
+    let isEnabled: Bool, settingsModel: UpdateSettingsModel?, checkForUpdatesModel: CheckForUpdatesModel?
     private let client: (any UpdateClient)?
-    private var hasScheduledStart = false
+    private var scheduled = false
 
     private init(client: (any UpdateClient)?) {
-        self.client = client
-        if let client {
-            isEnabled = true
-            settingsModel = UpdateSettingsModel(client: client)
-            checkForUpdatesModel = CheckForUpdatesModel(client: client)
-        } else {
-            isEnabled = false
-            settingsModel = nil
-            checkForUpdatesModel = nil
-        }
+        self.client = client; isEnabled = client != nil; settingsModel = client.map(UpdateSettingsModel.init)
+        checkForUpdatesModel = client.map(CheckForUpdatesModel.init)
     }
 
     func startUpdaterAfterFirstWorkspaceWindow() {
-        guard let client, !hasScheduledStart else { return }
-        hasScheduledStart = true
-        WorkspaceSceneReopener.shared.afterFirstWorkspaceWindow { [weak client] in
-            client?.startUpdater()
-        }
+        guard let client, !scheduled else { return }; scheduled = true
+        WorkspaceSceneReopener.shared.afterFirstWorkspaceWindow { [weak client] in client?.startUpdater() }
     }
 
-    static func make(
-        updatesEnabled: Bool, makeClient: () -> any UpdateClient = { SparkleUpdateClient() }
-    ) -> AppUpdateCenter {
-        AppUpdateCenter(client: updatesEnabled ? makeClient() : nil)
+    static func make(updatesEnabled: Bool, makeClient: () -> any UpdateClient = { SparkleUpdateClient() }) -> Self {
+        Self(client: updatesEnabled ? makeClient() : nil)
     }
 
-    static func make(
-        bundle: Bundle = .main, makeClient: () -> any UpdateClient = { SparkleUpdateClient() }
-    ) -> AppUpdateCenter {
+    static func make(bundle: Bundle = .main, makeClient: () -> any UpdateClient = { SparkleUpdateClient() }) -> Self {
         make(updatesEnabled: PlainsongUpdateConfiguration.isEnabled(in: bundle), makeClient: makeClient)
     }
 }
 
 final class PlainsongUpdateChannelDelegate: NSObject, SPUUpdaterDelegate {
     static let defaultsKey = "PlainsongReceivesBetaUpdates"
-    private let defaults: UserDefaults
-    private let betaUpdates: CurrentValueSubject<Bool, Never>
+    private let defaults: UserDefaults, betaUpdates: CurrentValueSubject<Bool, Never>
 
     init(defaults: UserDefaults) {
-        self.defaults = defaults
-        betaUpdates = CurrentValueSubject(defaults.bool(forKey: Self.defaultsKey))
+        self.defaults = defaults; betaUpdates = CurrentValueSubject(defaults.bool(forKey: Self.defaultsKey))
         super.init()
     }
 
@@ -172,8 +142,7 @@ final class PlainsongUpdateChannelDelegate: NSObject, SPUUpdaterDelegate {
     }
 
     func allowedChannels() -> Set<String> {
-        UpdateChannelPolicy
-            .allowedChannels(receivesBetaUpdates: receivesBetaUpdates)
+        UpdateChannelPolicy.allowedChannels(receivesBetaUpdates: receivesBetaUpdates)
     }
 
     func allowedChannels(for _: SPUUpdater) -> Set<String> {
@@ -189,37 +158,26 @@ final class PlainsongUpdateChannelDelegate: NSObject, SPUUpdaterDelegate {
     }
 }
 
-@MainActor
-final class SparkleUpdateClient: UpdateClient {
+@MainActor final class SparkleUpdateClient: UpdateClient {
     private(set) static var constructedCount = 0
-    private let controller: SPUStandardUpdaterController
-    private let channels: PlainsongUpdateChannelDelegate
-    private let updater: SPUUpdater
+    private let controller: SPUStandardUpdaterController, channels: PlainsongUpdateChannelDelegate, updater: SPUUpdater
 
     init(defaults: UserDefaults = .standard) {
-        let channels = PlainsongUpdateChannelDelegate(defaults: defaults)
-        self.channels = channels
-        controller = SPUStandardUpdaterController(
-            startingUpdater: false, updaterDelegate: channels, userDriverDelegate: nil
-        )
-        updater = controller.updater
-        _ = updater.clearFeedURLFromUserDefaults()
-        Self.constructedCount += 1
+        let ch = PlainsongUpdateChannelDelegate(defaults: defaults); channels = ch
+        controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: ch, userDriverDelegate: nil)
+        updater = controller.updater; _ = updater.clearFeedURLFromUserDefaults(); Self.constructedCount += 1
     }
 
     var automaticallyChecksForUpdates: Bool {
-        get { updater.automaticallyChecksForUpdates }
-        set { updater.automaticallyChecksForUpdates = newValue }
+        get { updater.automaticallyChecksForUpdates } set { updater.automaticallyChecksForUpdates = newValue }
     }
 
     var automaticallyDownloadsUpdates: Bool {
-        get { updater.automaticallyDownloadsUpdates }
-        set { updater.automaticallyDownloadsUpdates = newValue }
+        get { updater.automaticallyDownloadsUpdates } set { updater.automaticallyDownloadsUpdates = newValue }
     }
 
     var receivesBetaUpdates: Bool {
-        get { channels.receivesBetaUpdates }
-        set { channels.receivesBetaUpdates = newValue }
+        get { channels.receivesBetaUpdates } set { channels.receivesBetaUpdates = newValue }
     }
 
     var canCheckForUpdates: Bool {

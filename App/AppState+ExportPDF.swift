@@ -6,173 +6,132 @@ import PreviewKit
 import UniformTypeIdentifiers
 import WorkspaceKit
 
-/// PDF export, Print…, destination ownership, and app-private staging root.
-@MainActor
-extension AppState {
-    @discardableResult
-    func exportCurrentDocumentAsPDF() -> Task<Void, Never>? {
+@MainActor extension AppState {
+    @discardableResult func exportCurrentDocumentAsPDF() -> Task<Void, Never>? {
         beginExport(.pdf)
     }
 
-    @discardableResult
-    func printCurrentDocument() -> Task<Void, Never>? {
+    @discardableResult func printCurrentDocument() -> Task<Void, Never>? {
         beginExport(.print)
     }
 
     var isExportPrintSheetActive: Bool {
-        windowState.exportHTMLOperations.printHostWindow != nil
-            || windowState.exportHTMLOperations.printCompletions.values.contains { !$0.isResolved }
+        exportOps.printHostWindow != nil || exportOps.printCompletions.values.contains { !$0.isResolved }
     }
 
     func dismissExportPrintSheet() {
-        if let window = windowState.exportHTMLOperations.printHostWindow, let sheet = window.attachedSheet {
-            window.endSheet(sheet, returnCode: .cancel)
+        if let win = exportOps.printHostWindow, let sheet = win.attachedSheet {
+            win.endSheet(sheet, returnCode: .cancel)
         }
-        setExportPrintHostWindow(nil)
-        for completion in windowState.exportHTMLOperations.printCompletions.values where !completion.isResolved {
-            completion.resolve(false)
-        }
+        setPrintHost(nil); exportOps.printCompletions.values.filter { !$0.isResolved }.forEach { $0.resolve(false) }
     }
 
-    private func setExportPrintHostWindow(_ window: NSWindow?) {
-        guard windowState.exportHTMLOperations.printHostWindow !== window else { return }
-        windowState.exportHTMLOperations.printHostWindow = window
+    private func setPrintHost(_ window: NSWindow?) {
+        guard exportOps.printHostWindow !== window else { return }; exportOps.printHostWindow = window
         NotificationCenter.default.post(name: AppState.exportHTMLWindowRegistered, object: window)
     }
 
-    // swiftlint:disable:next cyclomatic_complexity
-    func runExportPrint(
-        _ snapshot: ExportHTMLOperationSnapshot, controller: PreviewController
-    ) async -> ExportHTMLOperationResult {
-        let rendered: PreviewHTMLExportResult
-        switch await renderStaticExportHTML(snapshot, controller: controller) {
-        case let .success(export): rendered = export
-        case let .failure(stop): return .stopped(stop)
-        }
-        guard case .ready = rendered else { return .stopped(.renderFailed(reason: "missing-export-result")) }
-        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
-        guard let printInfo = exportPrintInfo() else { return .stopped(.renderFailed(reason: "print-info")) }
-        let document: ExportPDFDocument
-        do { document = try await controller.captureExportPDF(pageAspect: exportPrintPageAspect(printInfo)) } catch {
-            return exportPDFCaptureFailure(
-                error,
-                for: snapshot
-            )
-        }
-        if let pause = windowState.exportHTMLOperations.didPrepareArtifact { await pause() }
-        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
-        guard let pdfDocument = PDFDocument(data: document.data) else {
-            return .stopped(.renderFailed(reason: "print-document"))
-        }
-        guard let window = snapshot.window else { return .stopped(.documentChanged) }
-        windowState.exportHTMLOperations.printDocumentObserver?(pdfDocument)
-        guard let operation = pdfDocument.printOperation(
-            for: printInfo, scalingMode: .pageScaleToFit, autoRotate: false
-        ) else { return .stopped(.renderFailed(reason: "print-operation")) }
-        let suppress = windowState.exportHTMLOperations.printPanelSuppressedForTesting
-        operation.showsPrintPanel = !suppress
-        operation.showsProgressPanel = !suppress
-        windowState.exportHTMLOperations.panelOperationID = snapshot.operationID
-        defer {
-            if windowState.exportHTMLOperations.panelOperationID == snapshot.operationID {
-                windowState.exportHTMLOperations.panelOperationID = nil
-            }
-        }
-        if await runExportPrintPanel(operation, window: window) {
-            let persisted = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
-            let chosen = operation.printInfo
-            persisted.printer = chosen.printer
-            persisted.paperName = chosen.paperName
-            persisted.paperSize = chosen.paperSize
-            persisted.orientation = chosen.orientation
-            windowState.exportHTMLOperations.lastPrintInfo = persisted
-            return .printed
-        }
-        return .stopped(exportHTMLStopReason(for: snapshot) ?? .cancelled)
+    func awaitPreparedExport(_ snap: ExportSnap) async throws {
+        if let pause = exportOps.didPrepareArtifact { await pause() }; try checkExportStop(snap)
     }
 
-    private func exportPrintInfo() -> NSPrintInfo? {
-        if let provider = windowState.exportHTMLOperations.printInfoProvider { return provider() }
-        if let last = windowState.exportHTMLOperations.lastPrintInfo { return last.copy() as? NSPrintInfo }
-        return NSPrintInfo.shared.copy() as? NSPrintInfo
+    func withExportPanel<T>(_ operationID: UInt64, body: () async -> T) async -> T {
+        exportOps.panelOperationID = operationID
+        defer { if exportOps.panelOperationID == operationID { exportOps.panelOperationID = nil } }
+        return await body()
     }
 
-    private func exportPrintPageAspect(_ printInfo: NSPrintInfo) -> CGFloat {
-        let bounds = printInfo.imageablePageBounds
-        return (bounds.width > 0 && bounds.height > 0) ? (bounds.height / bounds.width) : 1
-    }
-
-    func exportPDFCaptureFailure(
-        _ error: Error, for snapshot: ExportHTMLOperationSnapshot
-    ) -> ExportHTMLOperationResult {
-        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
-        if error is CancellationError { return .stopped(.cancelled) }
-        if let captureError = error as? ExportPDFCaptureError { return .stopped(.captureFailed(captureError)) }
-        return .stopped(.renderFailed(reason: "pdf-capture: \(error.localizedDescription)"))
-    }
-
-    func writeExportPDF(
-        _ snapshot: ExportHTMLOperationSnapshot, controller: PreviewController,
-        destinationURL: URL, disposition: ExportArtifactDisposition, export: PreviewHTMLExportResult
-    ) async -> ExportHTMLOperationResult {
-        let document: ExportPDFDocument
-        do { document = try await controller.captureExportPDF() } catch { return exportPDFCaptureFailure(
-            error,
-            for: snapshot
-        ) }
-        if let pause = windowState.exportHTMLOperations.didPrepareArtifact { await pause() }
-        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
-        guard !document.data.isEmpty else { return .stopped(.captureFailed(.emptyDocument)) }
-        let request = ExportArtifactWriteRequest(
-            destinationURL: destinationURL, kind: .pdf, disposition: disposition, bytes: document.data
-        )
-        let outcome: ExportArtifactWriteOutcome = if let injected = windowState.exportHTMLOperations
-            .injectedWriteOutcome
-        {
-            injected
-        } else {
-            writeExportArtifact(request, exportSource: snapshot.session)
+    func commitExportArtifact(
+        _ snap: ExportSnap, request: consuming ExportArtifactWriteRequest, omitted: Int,
+        shrunk: [ExportPDFShrunkPage] = []
+    ) -> ExportRes {
+        let outcome: ExportArtifactWriteOutcome = if let injected = exportOps.injectedWriteOutcome { injected } else {
+            writeExportArtifact(request, exportSource: snap.session)
         }
-        if case let .committed(commit) = outcome {
-            return .exported(commit, omittedImageCount: export.omittedImageCount, shrunkPages: document.shrunkPages)
-        }
+        if case let .committed(cm) = outcome { return .exported(cm, omittedImageCount: omitted, shrunkPages: shrunk) }
         return .written(outcome)
     }
 
-    func presentExportHTMLSavePanel(
-        _ request: ExportHTMLDestinationRequest, window: NSWindow?
-    ) async -> URL? {
-        let panel = NSSavePanel()
-        panel.title = request.allowedExtension == "pdf" ? "Export as PDF" : "Export as HTML"
-        panel.prompt = "Export"
-        panel.allowedContentTypes = UTType(filenameExtension: request.allowedExtension).map { [$0] } ?? []
-        panel.nameFieldStringValue = request.defaultFileName
-        panel.directoryURL = request.directoryURL
-        panel.canCreateDirectories = true
-        panel.isExtensionHidden = false
-        panel.setAccessibilityLabel(request.accessibilityLabel)
-        windowState.exportHTMLOperations.presentedPanel = panel
-        defer {
-            if windowState.exportHTMLOperations
-                .presentedPanel === panel { windowState.exportHTMLOperations.presentedPanel = nil }
+    func runExportPrint(_ snap: ExportSnap, controller: PreviewController) async throws -> ExportRes {
+        guard case .ready = try await renderStaticExportHTML(snap, controller: controller) else {
+            throw ExportStop.renderFailed(reason: "missing-export-result")
         }
-        guard let window else { return nil }
-        if let presenter = windowState.exportHTMLOperations.savePanelPresenter { return await presenter(panel, window) }
-        return await withCheckedContinuation { continuation in
-            panel.beginSheetModal(for: window) { response in
-                continuation.resume(returning: response == .OK ? panel.url : nil)
+        let baseInfo = exportOps.lastPrintInfo ?? NSPrintInfo.shared
+        guard let info = exportOps.printInfoProvider?() ?? baseInfo.copy() as? NSPrintInfo else {
+            throw ExportStop.renderFailed(reason: "print-info")
+        }
+        let rect = info.imageablePageBounds
+        let aspect = (rect.width > 0 && rect.height > 0) ? (rect.height / rect.width) : 1
+        let doc = try await capturePDF(snap, controller: controller, pageAspect: aspect)
+        try await awaitPreparedExport(snap)
+        guard let pdfDoc = PDFDocument(data: doc.data) else { throw ExportStop.renderFailed(reason: "print-document") }
+        guard let win = snap.window else { throw ExportStop.documentChanged }; exportOps.printDocumentObserver?(pdfDoc)
+        guard let op = pdfDoc.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: false) else {
+            throw ExportStop.renderFailed(reason: "print-operation")
+        }
+        op.showsPrintPanel = !exportOps.printPanelSuppressedForTesting; op.showsProgressPanel = op.showsPrintPanel
+        let printed = await withExportPanel(snap.operationID) {
+            if let runner = exportOps.printOperationRunner { return await runner(op, win) }
+            setPrintHost(win); defer { setPrintHost(nil) }
+            return await withCheckedContinuation { cont in
+                let comp = ExportPrintCompletion { cont.resume(returning: $0) }, key = ObjectIdentifier(comp)
+                comp.onDidRun = { [weak self] in self?.exportOps.printCompletions.removeValue(forKey: key) }
+                exportOps.printCompletions[key] = comp
+                let sel = #selector(ExportPrintCompletion.printOperationDidRun(_:success:contextInfo:))
+                op.runModal(for: win, delegate: comp, didRun: sel, contextInfo: nil)
             }
+        }
+        guard printed else { try checkExportStop(snap); throw ExportStop.cancelled }
+        let saved = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo(), chosen = op.printInfo
+        saved.printer = chosen.printer; saved.paperName = chosen.paperName
+        saved.paperSize = chosen.paperSize; saved.orientation = chosen.orientation
+        exportOps.lastPrintInfo = saved; return .printed
+    }
+
+    private func capturePDF(
+        _ snap: ExportSnap, controller: PreviewController, pageAspect: CGFloat? = nil
+    ) async throws -> ExportPDFDocument {
+        do {
+            if let pageAspect { return try await controller.captureExportPDF(pageAspect: pageAspect) }
+            return try await controller.captureExportPDF()
+        } catch {
+            try checkExportStop(snap); if error is CancellationError { throw ExportStop.cancelled }
+            if let err = error as? ExportPDFCaptureError { throw ExportStop.captureFailed(err) }
+            throw ExportStop.renderFailed(reason: "pdf-capture: \(error.localizedDescription)")
         }
     }
 
-    func exportHTMLOwnershipStopReason() -> ExportHTMLStopReason? {
+    func writeExportPDF(
+        _ snap: ExportSnap, controller: PreviewController, url: URL, disp: ExportArtifactDisposition,
+        export: PreviewHTMLExportResult
+    ) async throws -> ExportRes {
+        let doc = try await capturePDF(snap, controller: controller); try await awaitPreparedExport(snap)
+        guard !doc.data.isEmpty else { throw ExportStop.captureFailed(.emptyDocument) }
+        let req = ExportArtifactWriteRequest(destinationURL: url, kind: .pdf, disposition: disp, bytes: doc.data)
+        return commitExportArtifact(snap, request: req, omitted: export.omittedImageCount, shrunk: doc.shrunkPages)
+    }
+
+    func presentExportHTMLSavePanel(_ req: ExportHTMLDestinationRequest, window: NSWindow?) async -> URL? {
+        let panel = NSSavePanel()
+        panel.title = req.allowedExtension == "pdf" ? "Export as PDF" : "Export as HTML"; panel.prompt = "Export"
+        panel.allowedContentTypes = UTType(filenameExtension: req.allowedExtension).map { [$0] } ?? []
+        panel.nameFieldStringValue = req.defaultFileName; panel.directoryURL = req.directoryURL
+        panel.canCreateDirectories = true; panel.isExtensionHidden = false
+        panel.setAccessibilityLabel(req.accessibilityLabel); exportOps.presentedPanel = panel
+        defer { if exportOps.presentedPanel === panel { exportOps.presentedPanel = nil } }
+        guard let window else { return nil }
+        if let presenter = exportOps.savePanelPresenter { return await presenter(panel, window) }
+        return await withCheckedContinuation { cont in
+            panel.beginSheetModal(for: window) { cont.resume(returning: $0 == .OK ? panel.url : nil) }
+        }
+    }
+
+    func exportHTMLOwnershipStopReason() -> ExportStop? {
         if hasWorkspaceMutationRecoveryLoadFailure { return .recoveryStoresUnavailable }
-        for session in workspaceSaveCopyOwnershipCandidates() {
-            let id = ObjectIdentifier(session)
-            if anchoredSessionFileBinding(for: session) == nil,
-               registry.table[session: id].indeterminateWriteContext == nil
-            {
-                switch registry.table[session: id].unanchoredOwnershipProof {
+        for ses in workspaceSaveCopyOwnershipCandidates() {
+            let rec = registry[ses]
+            if anchoredSessionFileBinding(for: ses) == nil, rec.indeterminateWriteContext == nil {
+                switch rec.unanchoredOwnershipProof {
                 case .proven, .untitled: break
                 case .unavailable, .none: return .unprovenDocumentOwnership
                 }
@@ -181,61 +140,47 @@ extension AppState {
         return nil
     }
 
-    func exportHTMLURLsMatch(_ lhs: URL?, _ rhs: URL?) -> Bool {
-        switch (lhs, rhs) {
-        case (nil, nil): true
-        case let (left?, right?): exactFileURLSpellingMatches(left, right)
-        default: false
-        }
-    }
-
     func exportArtifactDestinationOwnership(
-        for inspection: ExportArtifactLeafInspection, exportSource: DocumentSession?
+        for insp: ExportArtifactLeafInspection, exportSource: DocumentSession?
     ) -> ExportArtifactOwnershipDecision {
-        do { try validateExportArtifactDestinationOwnership(inspection, exportSource: exportSource); return .permitted
+        do {
+            let leaf = insp.canonicalLeafURL; try validateWorkspaceMutationRecoveryStoresLoaded(at: leaf)
+            guard case let .success(appInsp) = ExportArtifactWriter.inspectLeaf(at: leaf), appInsp == insp,
+                  !isWorkspaceMutationRecoveryCandidate(fileURL: leaf)
+            else { throw AppStateError.invalidSessionIdentity(leaf) }
+            try validateExportArtifactSaveCopyInventory(insp, exportSource: exportSource)
+            try validateExportArtifactMutationInventory(insp); return .permitted
         } catch { return .refused }
     }
 
-    func validateExportArtifactDestinationOwnership(
-        _ inspection: ExportArtifactLeafInspection, exportSource: DocumentSession?
-    ) throws {
-        let leafURL = inspection.canonicalLeafURL
-        try validateWorkspaceMutationRecoveryStoresLoaded(at: leafURL)
-        guard case let .success(appInspection) = ExportArtifactWriter.inspectLeaf(at: leafURL),
-              appInspection == inspection,
-              !isWorkspaceMutationRecoveryCandidate(fileURL: leafURL)
-        else { throw AppStateError.invalidSessionIdentity(leafURL) }
-        try validateExportArtifactSaveCopyInventory(inspection, exportSource: exportSource)
-        try validateExportArtifactMutationInventory(inspection)
-    }
-
     func validateExportArtifactSaveCopyInventory(
-        _ inspection: ExportArtifactLeafInspection, exportSource: DocumentSession?
+        _ insp: ExportArtifactLeafInspection, exportSource: DocumentSession?
     ) throws {
-        let leafPath = inspection.canonicalLeafURL.path(percentEncoded: false)
-        let destID: WorkspaceFileSystemIdentity? = if case let .regular(id) = inspection.state { id } else { nil }
+        let leafPath = insp.canonicalLeafURL.path(percentEncoded: false), cs = insp.volumeIsCaseSensitive
+        let destID: WSFileID? = if case let .regular(id) = insp.state { id } else { nil }
+        let excluded: DocumentSession? = exportSource.flatMap { ses in
+            let rec = registry[ses]
+            guard ses.fileURL == nil, sessionStateURL(for: ses) == nil, anchoredSessionFileBinding(for: ses) == nil,
+                  rec.indeterminateWriteContext == nil, rec.indeterminateWrite == nil else { return nil }
+            return ses
+        }
         try validateWorkspaceSaveCopyInventoryOwnership(
-            destinationIdentity: destID,
-            refusalURL: inspection.canonicalLeafURL,
-            excluding: exportSource.flatMap(exportSourceOwningNoFile),
-            isExactDestination: { _ in false },
-            overlapsDestination: {
-                workspaceSaveCopyPathsOverlap(
-                    $0.fileURL.path(percentEncoded: false), leafPath,
-                    parentIsCaseSensitive: inspection.volumeIsCaseSensitive
-                )
+            destinationIdentity: destID, refusalURL: insp.canonicalLeafURL, excluding: excluded,
+            isExactDestination: { _ in false }, overlapsDestination: {
+                workspaceSaveCopyPathsOverlap($0.fileURL.path(percentEncoded: false),
+                                              leafPath, parentIsCaseSensitive: cs)
             }
         )
     }
 
-    func validateExportArtifactMutationInventory(_ inspection: ExportArtifactLeafInspection) throws {
-        let leafPath = inspection.canonicalLeafURL.path(percentEncoded: false)
+    func validateExportArtifactMutationInventory(_ insp: ExportArtifactLeafInspection) throws {
+        let leafPath = insp.canonicalLeafURL.path(percentEncoded: false), cs = insp.volumeIsCaseSensitive
         let owned = workspaceMutationManagedSessions().compactMap { sessionStateURL(for: $0) }
             + workspaceMutationOwnedStateURLs()
         for url in owned where workspaceSaveCopyPathsOverlap(
-            url.path(percentEncoded: false), leafPath, parentIsCaseSensitive: inspection.volumeIsCaseSensitive
+            url.path(percentEncoded: false), leafPath, parentIsCaseSensitive: cs
         ) {
-            throw WorkspaceMutationError.sessionDestinationConflict(inspection.canonicalLeafURL)
+            throw WorkspaceMutationError.sessionDestinationConflict(insp.canonicalLeafURL)
         }
     }
 
@@ -248,15 +193,13 @@ extension AppState {
     }
 
     nonisolated static func exportAppPrivateRoot(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: String = NSHomeDirectory()
+        environment: [String: String] = ProcessInfo.processInfo.environment, homeDirectory: String = NSHomeDirectory()
     ) -> URL? {
-        guard let containerID = environment["APP_SANDBOX_CONTAINER_ID"], !containerID.isEmpty else { return nil }
-        let components = homeDirectory.split(separator: "/", omittingEmptySubsequences: true)
-        let suffix = ["Library", "Containers", containerID, "Data"]
-        guard homeDirectory.hasPrefix("/"), components.count > suffix.count,
-              zip(components.suffix(suffix.count), suffix).allSatisfy({ $0.utf8.elementsEqual($1.utf8) })
-        else { return nil }
+        guard let cid = environment["APP_SANDBOX_CONTAINER_ID"], !cid.isEmpty else { return nil }
+        let comps = homeDirectory.split(separator: "/", omittingEmptySubsequences: true)
+        let suffix = ["Library", "Containers", cid, "Data"]
+        guard homeDirectory.hasPrefix("/"), comps.count > suffix.count,
+              zip(comps.suffix(suffix.count), suffix).allSatisfy({ $0.utf8.elementsEqual($1.utf8) }) else { return nil }
         return URL(fileURLWithPath: homeDirectory, isDirectory: true)
     }
 
@@ -265,76 +208,41 @@ extension AppState {
             environment: [String: String] = ProcessInfo.processInfo.environment
         ) {
             guard let mode = environment["PLAINSONG_EXPORT_FEEDBACK_SMOKE"],
-                  mode == "displaced-original" || mode == "unknown"
-            else { return }
+                  mode == "displaced-original" || mode == "unknown" else { return }
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("export-feedback-preview")
-            let dir = root.appendingPathComponent(".TemporaryItems/replacement")
-            let orig = dir.appendingPathComponent("original.html")
-            let result = ExportHTMLOperationResult.written(.indeterminate(ExportArtifactIndeterminateWrite(
+            let dir = root.appendingPathComponent(".TemporaryItems/replacement"), disp = mode == "displaced-original"
+            let write = ExportArtifactIndeterminateWrite(
                 reason: .cleanupFailed, selectedURL: root.appendingPathComponent("output.html"),
-                destinationState: mode == "displaced-original" ? .holdsWriterBytes : .unknown,
-                residue: .retained(orig, holding: mode == "displaced-original" ? .displacedOriginal : .unknown),
-                stagingURL: dir.appendingPathComponent("stage.html"),
-                itemReplacementDirectoryURL: dir,
+                destinationState: disp ? .holdsWriterBytes : .unknown, residue: .retained(
+                    dir.appendingPathComponent("original.html"), holding: disp ? .displacedOriginal : .unknown
+                ), stagingURL: dir.appendingPathComponent("stage.html"), itemReplacementDirectoryURL: dir,
                 unprovenDirectoryURLs: [root.appendingPathComponent(".TemporaryItems")],
                 residueIsInPurgeableTemporaryFolder: true
-            )))
-            guard let notice = ExportHTMLNoticeMapper.notice(for: result, operationID: 0) else { return }
+            )
+            guard let nt = ExportHTMLNoticeMapper.notice(for: .written(.indeterminate(write)), operationID: 0)
+            else { return }
             windowState.exportHTMLStatus = .notice(ExportHTMLNotice(
-                operationID: notice.operationID, group: notice.group, severity: notice.severity,
-                title: "Preview Only — \(notice.title)",
-                message: "Test preview: no files were written or moved. " + notice.message, revealURL: nil
+                operationID: nt.operationID, group: nt.group, severity: nt.severity,
+                title: "Preview Only — \(nt.title)",
+                message: "Test preview: no files were written or moved. " + nt.message, revealURL: nil
             ))
         }
     #endif
-
-    private func exportSourceOwningNoFile(_ session: DocumentSession) -> DocumentSession? {
-        let id = ObjectIdentifier(session)
-        guard session.fileURL == nil, sessionStateURL(for: session) == nil,
-              anchoredSessionFileBinding(for: session) == nil,
-              registry.table[session: id].indeterminateWriteContext == nil,
-              registry.table[session: id].indeterminateWrite == nil
-        else { return nil }
-        return session
-    }
-
-    private func runExportPrintPanel(_ operation: NSPrintOperation, window: NSWindow) async -> Bool {
-        if let runner = windowState.exportHTMLOperations.printOperationRunner { return await runner(operation, window) }
-        setExportPrintHostWindow(window)
-        defer { setExportPrintHostWindow(nil) }
-        return await withCheckedContinuation { continuation in
-            let completion = ExportPrintCompletion { continuation.resume(returning: $0) }
-            let key = ObjectIdentifier(completion)
-            completion.onDidRun = { [weak self] in
-                self?.windowState.exportHTMLOperations.printCompletions.removeValue(forKey: key)
-            }
-            windowState.exportHTMLOperations.printCompletions[key] = completion
-            operation.runModal(
-                for: window, delegate: completion,
-                didRun: #selector(ExportPrintCompletion.printOperationDidRun(_:success:contextInfo:)),
-                contextInfo: nil
-            )
-        }
-    }
 }
 
 final class ExportPrintCompletion: NSObject {
     private let finish: (Bool) -> Void
     private(set) var isResolved = false
     var onDidRun: (() -> Void)?
-
     init(_ finish: @escaping (Bool) -> Void) {
         self.finish = finish
     }
 
     func resolve(_ success: Bool) {
-        guard !isResolved else { return }
-        isResolved = true
-        finish(success)
+        guard !isResolved else { return }; isResolved = true; finish(success)
     }
 
     @objc func printOperationDidRun(_: NSPrintOperation, success: Bool, contextInfo _: UnsafeMutableRawPointer?) {
-        onDidRun?()
-        resolve(success)
+        onDidRun?(); resolve(success)
     }
 }

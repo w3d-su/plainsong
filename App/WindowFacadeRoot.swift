@@ -2,89 +2,56 @@ import AppKit
 import os
 import SwiftUI
 
-@MainActor
-final class WindowFacadeHolder: ObservableObject {
-    let facade: AppState
-    let ownerClaimToken: UUID?
+@MainActor final class WindowFacadeHolder: ObservableObject {
+    let facade: AppState, ownerClaimToken: UUID?
 
     init(owner: AppState) {
-        if let token = KeyWindowRouter.shared.claimOwner(owner) {
-            facade = owner
-            ownerClaimToken = token
-        } else {
-            facade = owner.makeSiblingFacade(admitsFileOperations: WindowOpenAdmission.admitsLaterScenes)
-            ownerClaimToken = nil
+        if let token = KeyWindowRouter.shared.claimOwner(owner) { facade = owner; ownerClaimToken = token } else {
+            var admits = false
+            #if DEBUG
+                admits = WindowOpenAdmission.testingBypass
+            #endif
+            facade = owner.makeSiblingFacade(admitsFileOperations: admits); ownerClaimToken = nil
         }
-    }
-}
-
-private struct WorkspaceOwnerClaimTokenKey: EnvironmentKey {
-    static let defaultValue: UUID? = nil
-}
-
-extension EnvironmentValues {
-    var workspaceOwnerClaimToken: UUID? {
-        get { self[WorkspaceOwnerClaimTokenKey.self] }
-        set { self[WorkspaceOwnerClaimTokenKey.self] = newValue }
     }
 }
 
 struct WindowFacadeRoot: View {
     @Environment(\.openWindow) private var openWindow
     @StateObject private var holder: WindowFacadeHolder
-
     init(owner: AppState) {
         _holder = StateObject(wrappedValue: WindowFacadeHolder(owner: owner))
     }
 
     var body: some View {
-        WorkspaceWindow()
-            .environmentObject(holder.facade)
-            .environment(\.workspaceOwnerClaimToken, holder.ownerClaimToken)
+        let reopener = WorkspaceSceneReopener.shared
+        WorkspaceWindow(ownerClaimToken: holder.ownerClaimToken).environmentObject(holder.facade)
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .onOpenURL { url in
+                let open = { openWindow(id: WorkspaceSceneReopener.sceneID) }
                 if WindowOpenAdmission.admits(holder.facade.windowState)
                     || KeyWindowRouter.shared.home(for: holder.facade.registry) != nil
-                {
-                    holder.facade.openExternalFile(url)
-                } else {
-                    WorkspaceSceneReopener.shared.performFileCommand(
-                        openScene: { openWindow(id: WorkspaceSceneReopener.sceneID) },
-                        action: { $0.openExternalFile(url) }
-                    )
+                { holder.facade.openExternalFile(url) } else {
+                    reopener.performFileCommand(openScene: open) { $0.openExternalFile(url) }
                 }
             }
-            .onAppear {
-                WorkspaceSceneReopener.shared.installOpenScene { openWindow(id: WorkspaceSceneReopener.sceneID) }
-            }
+            .onAppear { reopener.installOpenScene { openWindow(id: WorkspaceSceneReopener.sceneID) } }
     }
 }
 
-@MainActor
-final class WorkspaceSceneReopener {
-    static let shared = WorkspaceSceneReopener()
-    static let sceneID = "workspace"
+@MainActor final class WorkspaceSceneReopener {
+    static let shared = WorkspaceSceneReopener(), sceneID = "workspace"
     private static let openTimeout: Duration = .seconds(3)
 
-    private weak var retainedOwner: AppState?
-    private var openScene: (() -> Void)?
-    private var pendingFileCommand: ((AppState) -> Void)?
-    private var pendingPresentations: [(AppState) -> Void] = []
-    private var opening = false
-    private var openGeneration: UInt = 0
-    private var lastOpenExpired = false
-    private var awaitingFirstScene = true
-    private var firstWorkspaceWindowActions: [() -> Void] = []
-    private var hasAttachedWorkspaceWindow = false
+    private(set) weak var knownOwner: AppState?
+    private var openScene: (() -> Void)?, pendingFileCommand: ((AppState) -> Void)?
+    private var pendingPresentations: [(AppState) -> Void] = [], firstWorkspaceWindowActions: [() -> Void] = []
+    private var opening = false, openGeneration: UInt = 0, lastOpenExpired = false
+    private var awaitingFirstScene = true, hasAttachedWorkspaceWindow = false
 
     private init() {}
-
-    var knownOwner: AppState? {
-        retainedOwner
-    }
-
     func remember(_ owner: AppState) {
-        retainedOwner = owner
+        knownOwner = owner
     }
 
     func installOpenScene(_ action: @escaping () -> Void) {
@@ -92,40 +59,28 @@ final class WorkspaceSceneReopener {
     }
 
     func performFileCommand(openScene: @escaping () -> Void, action: @escaping (AppState) -> Void) {
-        installOpenScene(openScene)
-        guard let owner = retainedOwner else {
-            if let target = KeyWindowRouter.shared.menuTarget(defaultFacade: nil),
-               WindowOpenAdmission.admits(target.windowState),
-               KeyWindowRouter.shared.hasAttachedWindow(target)
-            { action(target) }
+        installOpenScene(openScene); let router = KeyWindowRouter.shared
+        guard let owner = knownOwner else {
+            if let tgt = router.menuTarget(defaultFacade: nil), WindowOpenAdmission.admits(tgt.windowState),
+               router.hasAttachedWindow(tgt) { action(tgt) }
             return
         }
-        let attached = admittingFacades(of: owner).filter { KeyWindowRouter.shared.hasAttachedWindow($0) }
-        if let target = KeyWindowRouter.shared.menuTarget(defaultFacade: nil),
-           attached.contains(where: { $0 === target })
-        { action(target); return }
-        if attached.count == 1 {
-            KeyWindowRouter.shared.focus(attached[0].windowState)
-            action(attached[0])
-            return
+        let attached = router.facades(in: owner.registry).filter {
+            WindowOpenAdmission.admits($0.windowState) && router.hasAttachedWindow($0)
         }
-        if attached.count > 1 { return }
-        enqueue(fileCommand: action, owner: owner)
+        if let tgt = router.menuTarget(defaultFacade: nil), attached.contains(where: { $0 === tgt }) {
+            action(tgt); return
+        }
+        if attached.count == 1 { router.focus(attached[0].windowState); action(attached[0]); return }
+        if attached.count > 1 { return }; enqueue(fileCommand: action, owner: owner)
     }
 
     func reopenShowing(_ error: AppStateUserVisibleError) -> Bool {
-        guard openScene != nil, let owner = retainedOwner else { return false }
-        if let home = KeyWindowRouter.shared.home(for: owner.registry),
-           KeyWindowRouter.shared.hasAttachedWindow(home)
-        {
-            home.windowState.presentedError = error
-            KeyWindowRouter.shared.focus(home.windowState)
-            return true
+        guard openScene != nil, let owner = knownOwner else { return false }; let router = KeyWindowRouter.shared
+        if let home = router.home(for: owner.registry), router.hasAttachedWindow(home) {
+            home.windowState.presentedError = error; router.focus(home.windowState); return true
         }
-        enqueue(presentation: { facade in
-            facade.windowState.presentedError = error
-            KeyWindowRouter.shared.focus(facade.windowState)
-        }, owner: owner)
+        enqueue(presentation: { $0.windowState.presentedError = error; router.focus($0.windowState) }, owner: owner)
         return true
     }
 
@@ -137,42 +92,24 @@ final class WorkspaceSceneReopener {
         awaitingFirstScene = false
         if !hasAttachedWorkspaceWindow, WindowOpenAdmission.admits(facade.windowState) {
             hasAttachedWorkspaceWindow = true
-            let actions = firstWorkspaceWindowActions
-            firstWorkspaceWindowActions.removeAll()
-            actions.forEach { $0() }
+            let acts = firstWorkspaceWindowActions; firstWorkspaceWindowActions.removeAll(); acts.forEach { $0() }
         }
-        guard facade === retainedOwner, WindowOpenAdmission.admits(facade.windowState) else { return }
-        lastOpenExpired = false
-        guard opening else { return }
-        openGeneration &+= 1
-        opening = false
-        let command = pendingFileCommand
-        let presentations = pendingPresentations
-        pendingFileCommand = nil
-        pendingPresentations.removeAll()
-        presentations.forEach { $0(facade) }
-        command?(facade)
+        guard facade === knownOwner, WindowOpenAdmission.admits(facade.windowState) else { return }
+        lastOpenExpired = false; guard opening else { return }; openGeneration &+= 1; opening = false
+        let cmd = pendingFileCommand, pres = pendingPresentations
+        pendingFileCommand = nil; pendingPresentations.removeAll(); pres.forEach { $0(facade) }; cmd?(facade)
     }
 
     func noteLaunchSettled() {
-        guard awaitingFirstScene else { return }
-        awaitingFirstScene = false
-        guard opening, let owner = retainedOwner, canRequestScene(for: owner) else { return }
-        openScene?()
+        guard awaitingFirstScene else { return }; awaitingFirstScene = false
+        if opening, let owner = knownOwner, canRequestScene(for: owner) { openScene?() }
     }
 
     #if DEBUG
         func resetForTesting() {
-            retainedOwner = nil
-            openScene = nil
-            pendingFileCommand = nil
-            pendingPresentations.removeAll()
-            opening = false
-            openGeneration &+= 1
-            lastOpenExpired = false
-            awaitingFirstScene = true
-            firstWorkspaceWindowActions.removeAll()
-            hasAttachedWorkspaceWindow = false
+            knownOwner = nil; openScene = nil; pendingFileCommand = nil; pendingPresentations.removeAll()
+            opening = false; openGeneration &+= 1; lastOpenExpired = false; awaitingFirstScene = true
+            firstWorkspaceWindowActions.removeAll(); hasAttachedWorkspaceWindow = false
         }
 
         func expireOpeningForTesting() {
@@ -181,79 +118,54 @@ final class WorkspaceSceneReopener {
     #endif
 
     private func enqueue(
-        fileCommand: ((AppState) -> Void)? = nil,
-        presentation: ((AppState) -> Void)? = nil,
-        owner: AppState
+        fileCommand: ((AppState) -> Void)? = nil, presentation: ((AppState) -> Void)? = nil, owner: AppState
     ) {
         if let fileCommand { pendingFileCommand = fileCommand }
         if let presentation { pendingPresentations.append(presentation) }
         let shouldOpen = !opening && !awaitingFirstScene && canRequestScene(for: owner)
         if !opening {
-            opening = true
-            openGeneration &+= 1
-            let generation = openGeneration
-            Task { @MainActor in
-                try? await Task.sleep(for: Self.openTimeout)
-                self.expireOpening(generation: generation)
-            }
+            opening = true; openGeneration &+= 1; let gen = openGeneration
+            Task { @MainActor in try? await Task.sleep(for: Self.openTimeout); self.expireOpening(generation: gen) }
         }
         if shouldOpen { openScene?() }
     }
 
     private func expireOpening(generation: UInt) {
         guard opening, openGeneration == generation else { return }
-        opening = false
-        pendingFileCommand = nil
-        pendingPresentations.removeAll()
-        lastOpenExpired = true
-        awaitingFirstScene = false
-        if let owner = retainedOwner { KeyWindowRouter.shared.releaseUnattachedClaim(owner) }
-    }
-
-    private func admittingFacades(of owner: AppState) -> [AppState] {
-        KeyWindowRouter.shared.facades(in: owner.registry).filter { WindowOpenAdmission.admits($0.windowState) }
+        opening = false; pendingFileCommand = nil; pendingPresentations.removeAll()
+        lastOpenExpired = true; awaitingFirstScene = false
+        if let owner = knownOwner { KeyWindowRouter.shared.releaseUnattachedClaim(owner) }
     }
 
     private func canRequestScene(for owner: AppState) -> Bool {
-        !admittingFacades(of: owner).contains { KeyWindowRouter.shared.hasAttachedWindow($0) }
-            && (!KeyWindowRouter.shared.isOwnerClaimed(owner) || lastOpenExpired)
+        let router = KeyWindowRouter.shared
+        let anyOpen = router.facades(in: owner.registry).contains {
+            WindowOpenAdmission.admits($0.windowState) && router.hasAttachedWindow($0)
+        }
+        return !anyOpen && (!router.isOwnerClaimed(owner) || lastOpenExpired)
     }
 }
 
-@MainActor
-final class WindowCloseInterceptor: NSObject, NSWindowDelegate {
+@MainActor final class WindowCloseInterceptor: NSObject, NSWindowDelegate {
     private let delegateStorage = OSAllocatedUnfairLock<NSWindowDelegate?>(uncheckedState: nil)
     private(set) nonisolated var forwarded: NSWindowDelegate? {
         get { delegateStorage.withLockUnchecked { $0 } }
-        set {
-            var previous = newValue
-            delegateStorage.withLockUnchecked { swap(&$0, &previous) }
-        }
+        set { var prev = newValue; delegateStorage.withLockUnchecked { swap(&$0, &prev) } }
     }
 
-    var vetoesClose = false
-    var defersClose = false
-
+    var vetoesClose = false, defersClose = false
     deinit { forwarded = nil }
 
     static func install(on window: NSWindow) -> WindowCloseInterceptor {
         if let existing = window.delegate as? WindowCloseInterceptor { return existing }
-        let interceptor = WindowCloseInterceptor()
-        interceptor.forwarded = window.delegate
-        window.delegate = interceptor
-        objc_setAssociatedObject(window, &closeInterceptorKey, interceptor, .OBJC_ASSOCIATION_RETAIN)
-        return interceptor
+        let ic = WindowCloseInterceptor(); ic.forwarded = window.delegate; window.delegate = ic
+        objc_setAssociatedObject(window, &closeInterceptorKey, ic, .OBJC_ASSOCIATION_RETAIN); return ic
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if vetoesClose { return false }
-        if defersClose {
-            defersClose = false
-            return false
-        }
-        guard let forwarded, forwarded.responds(to: #selector(NSWindowDelegate.windowShouldClose(_:))) else {
-            return true
-        }
+        if vetoesClose { return false }; if defersClose { defersClose = false; return false }
+        guard let forwarded,
+              forwarded.responds(to: #selector(NSWindowDelegate.windowShouldClose(_:))) else { return true }
         return forwarded.windowShouldClose?(sender) ?? true
     }
 
@@ -271,13 +183,13 @@ final class WindowCloseInterceptor: NSObject, NSWindowDelegate {
         }
     }
 
-    override func responds(to selector: Selector!) -> Bool {
-        if selector == #selector(NSWindowDelegate.windowShouldClose(_:)) { return true }
-        return super.responds(to: selector) || (forwarded?.responds(to: selector) ?? false)
+    override func responds(to sel: Selector!) -> Bool {
+        sel == #selector(NSWindowDelegate.windowShouldClose(_:))
+            || super.responds(to: sel) || (forwarded?.responds(to: sel) ?? false)
     }
 
-    override func forwardingTarget(for selector: Selector!) -> Any? {
-        selector == #selector(NSWindowDelegate.windowShouldClose(_:)) ? nil : forwarded
+    override func forwardingTarget(for sel: Selector!) -> Any? {
+        sel == #selector(NSWindowDelegate.windowShouldClose(_:)) ? nil : forwarded
     }
 }
 
