@@ -67,34 +67,42 @@ endif
 # reported version, like the CI install step. Extraction goes through a
 # temporary directory so a partial download never leaves a runnable binary.
 swiftformat-pin:
-	@if [ "$(SWIFTFORMAT)" != swiftformat ] && [ ! -x "$(SWIFTFORMAT)" ]; then \
-		set -e; \
-		if [ "$$(uname)" != Darwin ] && [ "$$(uname -m)" != x86_64 ]; then \
-			echo "error: no pinned SwiftFormat asset for $$(uname)/$$(uname -m); install swiftformat $(SWIFTFORMAT_VERSION) onto PATH" >&2; \
-			exit 1; \
+	@if [ "$(SWIFTFORMAT)" = swiftformat ]; then \
+		exit 0; \
+	fi; \
+	set -e; \
+	if [ -x "$(SWIFTFORMAT)" ]; then \
+		actual="$$($(SWIFTFORMAT) --version 2>/dev/null || true)"; \
+		if [ "$$actual" = "$(SWIFTFORMAT_VERSION)" ]; then \
+			exit 0; \
 		fi; \
-		mkdir -p .tools; \
-		tmp=$$(mktemp -d ".tools/swiftformat-$(SWIFTFORMAT_VERSION).XXXXXX"); \
-		trap 'rm -rf "$$tmp"' EXIT; \
-		zip="$$tmp/$(SWIFTFORMAT_ASSET)"; \
-		echo "downloading SwiftFormat $(SWIFTFORMAT_VERSION) release binary ($(SWIFTFORMAT_ASSET))"; \
-		curl -fsSL --retry 3 -o "$$zip" "https://github.com/nicklockwood/SwiftFormat/releases/download/$(SWIFTFORMAT_VERSION)/$(SWIFTFORMAT_ASSET)"; \
-		if command -v shasum >/dev/null 2>&1; then \
-			echo "$(SWIFTFORMAT_ZIP_SHA256)  $$zip" | shasum -a 256 -c -; \
-		else \
-			echo "$(SWIFTFORMAT_ZIP_SHA256)  $$zip" | sha256sum -c -; \
-		fi; \
-		unzip -oq "$$zip" "$(SWIFTFORMAT_BINARY_IN_ZIP)" -d "$$tmp"; \
-		binary="$$tmp/$(SWIFTFORMAT_BINARY_IN_ZIP)"; \
-		chmod +x "$$binary"; \
-		actual="$$("$$binary" --version)"; \
-		if [ "$$actual" != "$(SWIFTFORMAT_VERSION)" ]; then \
-			echo "error: downloaded swiftformat reports $$actual, expected $(SWIFTFORMAT_VERSION)" >&2; \
-			exit 1; \
-		fi; \
-		mv -f "$$binary" "$(SWIFTFORMAT)"; \
-		echo "swiftformat $(SWIFTFORMAT_VERSION) ready at $(SWIFTFORMAT)"; \
-	fi
+		echo "cached swiftformat reports $$actual, expected $(SWIFTFORMAT_VERSION); replacing it" >&2; \
+	fi; \
+	if [ "$$(uname)" != Darwin ] && [ "$$(uname -m)" != x86_64 ]; then \
+		echo "error: no pinned SwiftFormat asset for $$(uname)/$$(uname -m); install swiftformat $(SWIFTFORMAT_VERSION) onto PATH" >&2; \
+		exit 1; \
+	fi; \
+	mkdir -p .tools; \
+	tmp=$$(mktemp -d ".tools/swiftformat-$(SWIFTFORMAT_VERSION).XXXXXX"); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	zip="$$tmp/$(SWIFTFORMAT_ASSET)"; \
+	echo "downloading SwiftFormat $(SWIFTFORMAT_VERSION) release binary ($(SWIFTFORMAT_ASSET))"; \
+	curl -fsSL --retry 3 -o "$$zip" "https://github.com/nicklockwood/SwiftFormat/releases/download/$(SWIFTFORMAT_VERSION)/$(SWIFTFORMAT_ASSET)"; \
+	if command -v shasum >/dev/null 2>&1; then \
+		echo "$(SWIFTFORMAT_ZIP_SHA256)  $$zip" | shasum -a 256 -c -; \
+	else \
+		echo "$(SWIFTFORMAT_ZIP_SHA256)  $$zip" | sha256sum -c -; \
+	fi; \
+	unzip -oq "$$zip" "$(SWIFTFORMAT_BINARY_IN_ZIP)" -d "$$tmp"; \
+	binary="$$tmp/$(SWIFTFORMAT_BINARY_IN_ZIP)"; \
+	chmod +x "$$binary"; \
+	actual="$$("$$binary" --version)"; \
+	if [ "$$actual" != "$(SWIFTFORMAT_VERSION)" ]; then \
+		echo "error: downloaded swiftformat reports $$actual, expected $(SWIFTFORMAT_VERSION)" >&2; \
+		exit 1; \
+	fi; \
+	mv -f "$$binary" "$(SWIFTFORMAT)"; \
+	echo "swiftformat $(SWIFTFORMAT_VERSION) ready at $(SWIFTFORMAT)"
 
 # SwiftLint stays on Homebrew locally (CI runs the pinned Linux binary), so drift
 # is still possible there; it changes lint results far less often than SwiftFormat.
@@ -185,6 +193,7 @@ define newline
 
 endef
 test-packages-lane-%:
+	@test -n "$(TEST_LANE_$*)" || { echo "error: unknown test package lane '$*'" >&2; exit 2; }
 	$(foreach step,$(TEST_LANE_$*),$(MAKE) $(step)$(newline))
 
 # A package that no lane tests would be built and never run.
@@ -252,17 +261,21 @@ test-f2-tooling:
 preview-bundle:
 	cd preview-src && npm run build
 
-# The app ships the committed App/Resources/preview/, not preview-src/. Fails when a
-# rebuild from preview-src/ (after `npm ci`) differs from what is committed.
+# The app ships the committed App/Resources/preview/, not preview-src/. Build into a
+# temporary directory so this check never rewrites the tracked bundle.
 .PHONY: check-preview-bundle
-check-preview-bundle: preview-bundle
-	@changed="$$(git status --porcelain -- App/Resources/preview)"; \
-	if [ -n "$$changed" ]; then \
-		echo "error: App/Resources/preview is not the build of preview-src; run 'make preview-bundle' and commit the result:" >&2; \
-		echo "$$changed" >&2; \
-		exit 1; \
-	fi; \
-	echo "preview bundle is current"
+check-preview-bundle:
+	@set -eu; \
+	temporary_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/plainsong-preview-bundle.XXXXXX")"; \
+	trap 'rm -rf "$$temporary_dir"' EXIT; \
+	(cd preview-src && PREVIEW_BUNDLE_OUTPUT_DIR="$$temporary_dir" npm run build); \
+	if diff -ru App/Resources/preview "$$temporary_dir"; then \
+		echo "preview bundle is current"; \
+	else \
+		status=$$?; \
+		echo "error: App/Resources/preview differs from the build of preview-src; run 'make preview-bundle' and commit the result" >&2; \
+		exit "$$status"; \
+	fi
 
 # Signed/notarized DMG (docs/release-engineering-plan.md P1-P3).
 # Requires PLAINSONG_SIGNING_IDENTITY and notary credentials; see Scripts/release.sh.

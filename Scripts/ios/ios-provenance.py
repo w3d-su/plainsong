@@ -18,6 +18,8 @@ INPUT_ROOTS = (
 )
 INPUT_FILES = {
     "LICENSE",
+    "Package.resolved",
+    "Scripts/generate-project.sh",
     "project.yml",
     "Makefile",
     "docs/ios/evidence/validation/required-hosted-smoke.txt",
