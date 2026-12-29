@@ -252,17 +252,21 @@ test-f2-tooling:
 preview-bundle:
 	cd preview-src && npm run build
 
-# The app ships the committed App/Resources/preview/, not preview-src/. Fails when a
-# rebuild from preview-src/ (after `npm ci`) differs from what is committed.
+# The app ships the committed App/Resources/preview/, not preview-src/. Build into a
+# temporary directory so this check never rewrites the tracked bundle.
 .PHONY: check-preview-bundle
-check-preview-bundle: preview-bundle
-	@changed="$$(git status --porcelain -- App/Resources/preview)"; \
-	if [ -n "$$changed" ]; then \
-		echo "error: App/Resources/preview is not the build of preview-src; run 'make preview-bundle' and commit the result:" >&2; \
-		echo "$$changed" >&2; \
-		exit 1; \
-	fi; \
-	echo "preview bundle is current"
+check-preview-bundle:
+	@set -eu; \
+	temporary_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/plainsong-preview-bundle.XXXXXX")"; \
+	trap 'rm -rf "$$temporary_dir"' EXIT; \
+	(cd preview-src && PREVIEW_BUNDLE_OUTPUT_DIR="$$temporary_dir" npm run build); \
+	if diff -ru App/Resources/preview "$$temporary_dir"; then \
+		echo "preview bundle is current"; \
+	else \
+		status=$$?; \
+		echo "error: App/Resources/preview differs from the build of preview-src; run 'make preview-bundle' and commit the result" >&2; \
+		exit "$$status"; \
+	fi
 
 # Signed/notarized DMG (docs/release-engineering-plan.md P1-P3).
 # Requires PLAINSONG_SIGNING_IDENTITY and notary credentials; see Scripts/release.sh.
