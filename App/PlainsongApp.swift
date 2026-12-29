@@ -1,100 +1,72 @@
 import AppKit
 import Carbon
+import Darwin
 import EditorKit
+import Foundation
 import MarkdownCore
 import SwiftUI
 
-@MainActor
-func makePlainsongAppState(environment: [String: String] = ProcessInfo.processInfo.environment) -> AppState {
+@MainActor func makePlainsongAppState(environment: [String: String] = ProcessInfo.processInfo.environment) -> AppState {
     #if DEBUG
         if environment[DebugWorkspaceSearchFixture.environmentKey]?.isEmpty == false
             || environment[DebugEditorFindFixture.environmentKey]?.isEmpty == false
-        {
-            return DebugWorkspaceSearchFixture.makeIsolatedAppState()
-        }
+        { return DebugWorkspaceSearchFixture.makeIsolatedAppState() }
     #endif
     return AppState()
 }
 
-@main
-struct PlainsongApp: App {
+@main struct PlainsongApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @NSApplicationDelegateAdaptor(PlainsongApplicationDelegate.self) private var appDelegate
     @StateObject private var appState: AppState
-    @StateObject private var menuBarState: MenuBarState
+    @StateObject private var menuBarState = MenuBarState()
     @StateObject private var inspectorMenuState = InspectorMenuState.shared
     @StateObject private var updateCenter: AppUpdateCenter
 
     init() {
-        let state = makePlainsongAppState()
-        _appState = StateObject(wrappedValue: state)
+        let state = makePlainsongAppState(); _appState = StateObject(wrappedValue: state)
         WorkspaceSceneReopener.shared.remember(state)
-        _menuBarState = StateObject(wrappedValue: MenuBarState())
-        let center = AppUpdateCenter.make()
-        center.startUpdaterAfterFirstWorkspaceWindow()
-        _updateCenter = StateObject(wrappedValue: center)
-        EditorFindCommandDelivery.installHooks()
-        if !AppState.isRunningUnderXCTest {
-            AppAppearanceController.shared.bind(to: state.preferences)
-        }
+        let center = AppUpdateCenter.make(); center.startUpdaterAfterFirstWorkspaceWindow()
+        _updateCenter = StateObject(wrappedValue: center); EditorFindCommandDelivery.installHooks()
+        if !AppState.isRunningUnderXCTest { AppAppearanceController.shared.bind(to: state.preferences) }
     }
 
     var body: some Scene {
         WindowGroup(id: WorkspaceSceneReopener.sceneID) {
-            WindowFacadeRoot(owner: appState)
-                .tint(.accentColor)
-                .onAppear { appDelegate.appState = appState }
-        }
-        .defaultSize(width: 1280, height: 800)
-        .handlesExternalEvents(matching: ["*"])
-        .commands {
-            if #available(macOS 27.0, *) { SidebarCommands() }
-            InspectorToggleCommands(menuState: inspectorMenuState)
+            WindowFacadeRoot(owner: appState).tint(.accentColor).onAppear { appDelegate.appState = appState }
+        }.defaultSize(width: 1280, height: 800).handlesExternalEvents(matching: ["*"]).commands {
+            if #available(macOS 27.0, *) { SidebarCommands() }; InspectorToggleCommands(menuState: inspectorMenuState)
             PlainsongCommands(menuBarState: menuBarState, preferences: appState.preferences)
-            if let checkForUpdates = updateCenter.checkForUpdatesModel {
-                CommandGroup(after: .appInfo) { CheckForUpdatesButton(model: checkForUpdates) }
+            if let check = updateCenter.checkForUpdatesModel {
+                CommandGroup(after: .appInfo) { CheckForUpdatesButton(model: check) }
             }
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase != .active { appState.flushAutosaveIfNeeded() }
-        }
-
+        }.onChange(of: scenePhase) { _, phase in if phase != .active { appState.flushAutosaveIfNeeded() } }
         Settings {
-            SettingsView(updateSettings: updateCenter.settingsModel)
-                .environmentObject(appState)
-                .tint(.accentColor)
+            SettingsView(updateSettings: updateCenter.settingsModel).environmentObject(appState).tint(.accentColor)
         }
     }
 }
 
-@MainActor
-final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
-        private var didHandleDebugFixtureRequest = false
-        private var debugEditorFindFixture: DebugEditorFindFixture.CreatedFixture?
-        private var debugEditorFindCleanupToken: String?
-        private var debugEditorFindCleanupTask: Task<Void, Never>?
-        private var debugFixtureURL: URL?
+        private var didHandleDebugFixture = false, debugEditorFindFixture: DebugEditorFindFixture.CreatedFixture?
+        private var debugEditorFindCleanupToken: String?, debugFixtureURL: URL?, debugCleanupTask: Task<Void, Never>?
     #endif
 
     weak var appState: AppState? {
         didSet {
             #if DEBUG
-                handleDebugFixtureRequestIfNeeded()
+                handleDebugFixtureIfNeeded()
             #endif
         }
     }
 
     func applicationWillFinishLaunching(_: Notification) {
-        KeyWindowRouter.disableAutomaticWindowTabbing()
-        AppAppearanceController.shared.applyCurrentAppearance()
+        NSWindow.allowsAutomaticWindowTabbing = false; AppAppearanceController.shared.applyCurrentAppearance()
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-        Task { @MainActor in
-            await Task.yield()
-            WorkspaceSceneReopener.shared.noteLaunchSettled()
-        }
+        Task { @MainActor in await Task.yield(); WorkspaceSceneReopener.shared.noteLaunchSettled() }
     }
 
     func applicationDidBecomeActive(_: Notification) {
@@ -106,12 +78,9 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
-        appState?.flushAutosaveIfNeeded()
-        PlainsongWorkspaceSearchHotKey.tearDown()
+        appState?.flushAutosaveIfNeeded(); PlainsongWorkspaceSearchHotKey.tearDown()
         #if DEBUG
-            _ = cleanUpDebugEditorFindFixtureIfNeeded()
-            debugEditorFindCleanupTask?.cancel()
-            debugEditorFindCleanupTask = nil
+            _ = cleanUpDebugEditorFindFixture(); debugCleanupTask?.cancel(); debugCleanupTask = nil
             if let debugFixtureURL { try? FileManager.default.removeItem(at: debugFixtureURL) }
             DebugWorkspaceSearchFixture.clearIsolatedDefaults()
         #endif
@@ -120,115 +89,78 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
         if let appState, !appState.prepareForTermination() { return .terminateCancel }
         #if DEBUG
-            guard cleanUpDebugEditorFindFixtureIfNeeded() else { return .terminateCancel }
+            guard cleanUpDebugEditorFindFixture() else { return .terminateCancel }
         #endif
         return .terminateNow
     }
 
     #if DEBUG
-        private func handleDebugFixtureRequestIfNeeded() {
-            guard !didHandleDebugFixtureRequest, let appState else { return }
-            let env = ProcessInfo.processInfo.environment
+        private func handleDebugFixtureIfNeeded() {
+            guard !didHandleDebugFixture, let appState else { return }; let env = ProcessInfo.processInfo.environment
+            let deferOpen: (@escaping @MainActor () -> Void) -> Void = { action in
+                self.didHandleDebugFixture = true; Task { @MainActor in await Task.yield(); action() }
+            }
             if let id = env[DebugEditorFindFixture.environmentKey], !id.isEmpty {
-                didHandleDebugFixtureRequest = true
                 do {
-                    let fixture = try DebugEditorFindFixture.create(identifier: id)
-                    debugEditorFindFixture = fixture
-                    debugEditorFindCleanupToken = env[DebugEditorFindFixture.cleanupTokenEnvironmentKey]
-                    startCleanupPolling()
-                    Task { @MainActor in
-                        await Task.yield()
-                        appState.openDebugUITestWorkspaceFixture(fixture.workspaceURL)
-                    }
-                } catch { assertionFailure("Could not create Debug editor-find fixture: \(error)") }
+                    let fix = try DebugEditorFindFixture.create(identifier: id); debugEditorFindFixture = fix
+                    let tok = env[DebugEditorFindFixture.cleanupTokenEnvironmentKey]; debugEditorFindCleanupToken = tok
+                    if let tok, !tok.isEmpty, debugCleanupTask == nil { startCleanupPoller(token: tok) }
+                    deferOpen { appState.openDebugUITestWorkspaceFixture(fix.workspaceURL) }
+                } catch { didHandleDebugFixture = true; assertionFailure("Debug editor-find fixture: \(error)") }
             } else if let id = env[DebugWorkspaceSearchFixture.environmentKey], !id.isEmpty {
-                didHandleDebugFixtureRequest = true
                 do {
-                    let url = try DebugWorkspaceSearchFixture.create(identifier: id)
-                    debugFixtureURL = url
-                    Task { @MainActor in
-                        await Task.yield()
-                        appState.openDebugUITestWorkspaceFixture(url)
-                    }
-                } catch { assertionFailure("Could not create Debug workspace-search fixture: \(error)") }
+                    let url = try DebugWorkspaceSearchFixture.create(identifier: id); debugFixtureURL = url
+                    deferOpen { appState.openDebugUITestWorkspaceFixture(url) }
+                } catch { didHandleDebugFixture = true; assertionFailure("Debug search fixture: \(error)") }
             } else if let path = env["PLAINSONG_DEBUG_OPEN_WORKSPACE"], !path.isEmpty {
-                didHandleDebugFixtureRequest = true
-                let url = URL(fileURLWithPath: path, isDirectory: true)
-                Task { @MainActor in
-                    await Task.yield()
-                    appState.openExternalFile(url)
-                }
+                deferOpen { appState.openExternalFile(URL(fileURLWithPath: path, isDirectory: true)) }
             }
         }
 
-        private func startCleanupPolling() {
-            guard debugEditorFindCleanupTask == nil, let token = debugEditorFindCleanupToken, !token.isEmpty else {
-                return
-            }
-            debugEditorFindCleanupTask = Task { @MainActor [weak self] in
+        private func startCleanupPoller(token tok: String) {
+            let reqType = NSPasteboard.PasteboardType(DebugEditorFindFixture.cleanupRequestPasteboardType)
+            let pbName = NSPasteboard.Name(DebugEditorFindFixture.cleanupPasteboardName(token: tok))
+            debugCleanupTask = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(50))
-                    guard !Task.isCancelled, let self, let fixture = debugEditorFindFixture else { return }
-                    let request = cleanupPasteboard(token: token)
-                        .string(forType: NSPasteboard
-                            .PasteboardType(DebugEditorFindFixture.cleanupRequestPasteboardType))
-                    if let request, DebugEditorFindFixture.cleanupRequestMatches(
-                        fixtureIdentifier: fixture.identifier, cleanupToken: token, request: request
-                    ) {
-                        NSApplication.shared.terminate(nil)
-                        return
-                    }
+                    guard !Task.isCancelled, let self, let cur = debugEditorFindFixture else { return }
+                    if let req = NSPasteboard(name: pbName).string(forType: reqType),
+                       DebugEditorFindFixture.cleanupRequestMatches(
+                           fixtureIdentifier: cur.identifier, cleanupToken: tok, request: req
+                       ) { NSApplication.shared.terminate(nil); return }
                 }
             }
         }
 
-        private func cleanUpDebugEditorFindFixtureIfNeeded() -> Bool {
-            guard let fixture = debugEditorFindFixture else { return true }
-            do { try fixture.remove() } catch { return false }
-            if let token = debugEditorFindCleanupToken, !token.isEmpty {
-                let pasteboard = cleanupPasteboard(token: token)
-                pasteboard.clearContents()
-                let receipt = DebugEditorFindFixture.cleanupReceipt(identifier: fixture.identifier, token: token)
+        private func cleanUpDebugEditorFindFixture() -> Bool {
+            guard let fix = debugEditorFindFixture else { return true }
+            do { try fix.remove() } catch { return false }
+            if let tok = debugEditorFindCleanupToken, !tok.isEmpty {
+                let pb = NSPasteboard(name: .init(DebugEditorFindFixture.cleanupPasteboardName(token: tok)))
+                let receipt = DebugEditorFindFixture.cleanupReceipt(identifier: fix.identifier, token: tok)
                 let type = NSPasteboard.PasteboardType(DebugEditorFindFixture.cleanupReceiptPasteboardType)
-                guard pasteboard.setString(receipt, forType: type), pasteboard.string(forType: type) == receipt else {
-                    return false
-                }
+                pb.clearContents(); guard pb.setString(receipt, forType: type), pb.string(forType: type) == receipt
+                else { return false }
             }
-            debugEditorFindFixture = nil
-            debugEditorFindCleanupToken = nil
-            debugEditorFindCleanupTask?.cancel()
-            debugEditorFindCleanupTask = nil
-            return true
-        }
-
-        private func cleanupPasteboard(token: String) -> NSPasteboard {
-            NSPasteboard(name: NSPasteboard.Name(DebugEditorFindFixture.cleanupPasteboardName(token: token)))
+            debugEditorFindFixture = nil; debugEditorFindCleanupToken = nil
+            debugCleanupTask?.cancel(); debugCleanupTask = nil; return true
         }
     #endif
 }
 
-@MainActor
-enum PlainsongWorkspaceSearchHotKey {
-    private static let signature: OSType = 0x504C_534E
-    private static let identifierValue: UInt32 = 1
-    private static var eventHandler: EventHandlerRef?
-    private static var hotKey: EventHotKeyRef?
+@MainActor enum PlainsongWorkspaceSearchHotKey {
+    private static let signature: OSType = 0x504C_534E, identifierValue: UInt32 = 1
+    private static var eventHandler: EventHandlerRef?, hotKey: EventHotKeyRef?
 
-    private static let eventHandlerCallback: EventHandlerUPP = { _, event, _ in
-        guard let event else { return OSStatus(eventNotHandledErr) }
-        var candidate = EventHotKeyID()
-        var actualSize = 0
+    private static let callback: EventHandlerUPP = { _, event, _ in
+        guard let event else { return OSStatus(eventNotHandledErr) }; var cand = EventHotKeyID(), actualSize = 0
         let status = GetEventParameter(
             event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-            nil, MemoryLayout<EventHotKeyID>.size, &actualSize, &candidate
+            nil, MemoryLayout<EventHotKeyID>.size, &actualSize, &cand
         )
         guard status == noErr, actualSize == MemoryLayout<EventHotKeyID>.size,
-              candidate.signature == signature, candidate.id == identifierValue
-        else { return OSStatus(eventNotHandledErr) }
-        guard Thread.isMainThread else {
-            Task { @MainActor in handlePress() }
-            return noErr
-        }
+              cand.signature == signature, cand.id == identifierValue else { return OSStatus(eventNotHandledErr) }
+        guard Thread.isMainThread else { Task { @MainActor in handlePress() }; return noErr }
         return MainActor.assumeIsolated { handlePress() }
     }
 
@@ -238,17 +170,13 @@ enum PlainsongWorkspaceSearchHotKey {
 
     static func activate() {
         if eventHandler == nil {
-            var eventType = EventTypeSpec(
-                eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)
-            )
+            var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             var ref: EventHandlerRef?
-            guard InstallEventHandler(GetApplicationEventTarget(), eventHandlerCallback, 1, &eventType, nil, &ref) ==
-                noErr,
-                let ref else { return }
+            guard InstallEventHandler(GetApplicationEventTarget(), callback, 1, &type, nil, &ref) == noErr,
+                  let ref else { return }
             eventHandler = ref
         }
-        guard hotKey == nil else { return }
-        var ref: EventHotKeyRef?
+        guard hotKey == nil else { return }; var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
             UInt32(PlainsongMenuKeyBinding.ansiFKeyCode), PlainsongMenuKeyBinding.carbonModifiers,
             EventHotKeyID(signature: signature, id: identifierValue),
@@ -258,45 +186,203 @@ enum PlainsongWorkspaceSearchHotKey {
     }
 
     static func deactivate() {
-        guard let current = hotKey else { return }
-        if UnregisterEventHotKey(current) == noErr { hotKey = nil }
+        if let cur = hotKey, UnregisterEventHotKey(cur) == noErr { hotKey = nil }
     }
 
     static func tearDown() {
-        deactivate()
-        guard let handler = eventHandler else { return }
-        if RemoveEventHandler(handler) == noErr { eventHandler = nil }
+        deactivate(); if let handler = eventHandler, RemoveEventHandler(handler) == noErr { eventHandler = nil }
     }
 
-    static func matches(_ candidate: EventHotKeyID) -> Bool {
-        candidate.signature == signature && candidate.id == identifierValue
+    static func matches(_ cand: EventHotKeyID) -> Bool {
+        cand.signature == signature && cand.id == identifierValue
     }
 
-    @discardableResult
-    static func handlePress() -> OSStatus {
+    @discardableResult static func handlePress() -> OSStatus {
         guard !modalPresentationOwnsKeyboard(modalWindow: NSApp.modalWindow, keyWindow: NSApp.keyWindow) else {
             return OSStatus(eventNotHandledErr)
         }
-        PlainsongWorkspaceSearchKeyAction.performIfAvailable()
-        return noErr
+        PlainsongWorkspaceSearchKeyAction.performIfAvailable(); return noErr
     }
 
     static func modalPresentationOwnsKeyboard(modalWindow: NSWindow?, keyWindow: NSWindow?) -> Bool {
-        if modalWindow != nil { return true }
-        guard let keyWindow else { return false }
-        return keyWindow.isSheet || keyWindow.sheetParent != nil
-            || keyWindow.attachedSheet != nil || !keyWindow.sheets.isEmpty
+        modalWindow != nil || keyWindow.map {
+            $0.isSheet || $0.sheetParent != nil || $0.attachedSheet != nil || !$0.sheets.isEmpty
+        } ?? false
     }
 }
 
 enum PlainsongWorkspaceSearchKeyAction {
-    @MainActor
-    @discardableResult
-    static func performIfAvailable() -> Bool {
-        guard let appState = KeyWindowRouter.shared.menuTarget(defaultFacade: nil),
-              appState.canUseWorkspaceSearch
-        else { return false }
-        appState.toggleWorkspaceSearch()
-        return true
+    @MainActor @discardableResult static func performIfAvailable() -> Bool {
+        guard let app = KeyWindowRouter.shared.menuTarget(defaultFacade: nil),
+              app.canUseWorkspaceSearch else { return false }
+        app.toggleWorkspaceSearch(); return true
     }
 }
+
+#if DEBUG
+    private let lstatMode: @Sendable (URL) -> mode_t? = { url in
+        var st = stat(); guard url.path.withCString({ Darwin.lstat($0, &st) == 0 }) else { return nil }
+        return st.st_mode & S_IFMT
+    }
+
+    private let filterFixtureID: @Sendable (String) -> String = { id in
+        String(String.UnicodeScalarView(id.unicodeScalars.filter {
+            CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_"
+        }.prefix(64)))
+    }
+
+    enum DebugEditorFindFixture {
+        static let environmentKey = "PLAINSONG_DEBUG_EDITOR_FIND_FIXTURE", identifierPrefix = "f9-"
+        static let cleanupTokenEnvironmentKey = "PLAINSONG_DEBUG_EDITOR_FIND_CLEANUP_TOKEN"
+        static let cleanupReceiptPasteboardType = "app.plainsong.editor.debug.editor-find-cleanup"
+        static let cleanupRequestPasteboardType = "app.plainsong.editor.debug.editor-find-cleanup-request"
+        static let staleFixtureAge: TimeInterval = 3600
+
+        enum FixtureError: Error, Equatable {
+            case invalidIdentifier, fixtureAlreadyExists, unsafeFixturesRoot
+            case unsafeCreatedFixture, fixtureRemovalDidNotComplete
+        }
+
+        final class CreatedFixture {
+            let identifier: String, workspaceURL: URL; private let fixturesRoot: URL
+            private var isVerifiedRemoved = false
+            init(identifier: String, workspaceURL: URL, fixturesRoot: URL) {
+                self.identifier = identifier; self.workspaceURL = workspaceURL; self.fixturesRoot = fixturesRoot
+            }
+
+            func remove(fileManager fm: FileManager = .default) throws {
+                if isVerifiedRemoved { return }
+                let root = fixturesRoot.standardizedFileURL, ws = workspaceURL.standardizedFileURL
+                guard identifier.hasPrefix(DebugEditorFindFixture.identifierPrefix),
+                      identifier == ws.lastPathComponent, ws.deletingLastPathComponent() == root,
+                      lstatMode(root) != mode_t(S_IFLNK), lstatMode(ws) != mode_t(S_IFLNK)
+                else { throw FixtureError.unsafeCreatedFixture }
+                if fm.fileExists(atPath: ws.path) { try fm.removeItem(at: ws) }
+                guard lstatMode(ws) == nil else { throw FixtureError.fixtureRemovalDidNotComplete }
+                isVerifiedRemoved = true
+            }
+        }
+
+        static func create(
+            identifier: String, fileManager fm: FileManager = .default, now: Date = Date(),
+            fixturesRootOverride: URL? = nil
+        ) throws -> CreatedFixture {
+            let validID = try validatedIdentifier(identifier)
+            let defRoot = fm.temporaryDirectory.appendingPathComponent("PlainsongEditorFindUITests", isDirectory: true)
+            let root = (fixturesRootOverride ?? defRoot).standardizedFileURL
+            if let mode = lstatMode(root) {
+                guard mode == mode_t(S_IFDIR) else { throw FixtureError.unsafeFixturesRoot }
+            } else { try fm.createDirectory(at: root,
+                                            withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+            removeStaleEntries(in: root, prefix: identifierPrefix, excluding: validID, fm: fm, now: now)
+            let wsURL = root.appendingPathComponent(validID, isDirectory: true)
+            if lstatMode(wsURL) != nil { throw FixtureError.fixtureAlreadyExists }
+            try fm.createDirectory(at: wsURL, withIntermediateDirectories: false)
+            do {
+                let src = "needle one\nneedle two\nneedle three\ncaseprobe\nCASEPROBE\n"
+                    + "wordprobe\nwordprobeTail\nheadwordprobe\n" + String(repeating: "x ", count: 10001)
+                try Data(src.utf8).write(to: wsURL.appendingPathComponent("editor-find.md"), options: .atomic)
+            } catch { try? fm.removeItem(at: wsURL); throw error }
+            return CreatedFixture(identifier: validID, workspaceURL: wsURL, fixturesRoot: root)
+        }
+
+        static func validatedIdentifier(_ id: String) throws -> String {
+            guard !id.isEmpty, id.unicodeScalars.count <= 64, filterFixtureID(id) == id,
+                  id.hasPrefix(identifierPrefix) else { throw FixtureError.invalidIdentifier }
+            return id
+        }
+
+        static func cleanupReceipt(identifier: String, token: String) -> String {
+            "removed:\(identifier):\(token)"
+        }
+
+        static func cleanupRequest(identifier: String, token: String) -> String {
+            "quit:\(identifier):\(token)"
+        }
+
+        static func cleanupPasteboardName(token: String)
+            -> String
+        {
+            "app.plainsong.editor.debug.editor-find-cleanup.\(token)"
+        }
+
+        static func cleanupRequestMatches(fixtureIdentifier: String, cleanupToken: String, request: String) -> Bool {
+            !cleanupToken.isEmpty && request == cleanupRequest(identifier: fixtureIdentifier, token: cleanupToken)
+        }
+    }
+
+    enum DebugWorkspaceSearchFixture {
+        static let environmentKey = "PLAINSONG_DEBUG_WORKSPACE_SEARCH_FIXTURE", identifierPrefix = "ws4a-"
+        static let staleFixtureAge: TimeInterval = 3600
+        static let userDefaultsSuiteName = "app.plainsong.editor.DebugWorkspaceSearchFixture"
+        enum FixtureError: Error { case invalidIdentifier }
+
+        @MainActor static func makeIsolatedAppState() -> AppState {
+            let ud = UserDefaults(suiteName: userDefaultsSuiteName)!; clearIsolatedDefaults(ud)
+            return AppState(lastOpenedFileStore: DebugLastOpenedFileStore(), recentItemStore: DebugRecentItemStore(),
+                            workspaceMutationOperationRecoveryStore: TransientMutationOperationStore(),
+                            workspaceMutationTextRecoveryStore: TransientMutationTextStore(),
+                            shouldRestoreLastOpenedFile: false, userDefaults: ud)
+        }
+
+        static func clearIsolatedDefaults(_ ud: UserDefaults? = UserDefaults(suiteName: userDefaultsSuiteName)) {
+            ud?.removePersistentDomain(forName: userDefaultsSuiteName)
+        }
+
+        static func create(identifier: String, fileManager fm: FileManager = .default,
+                           now: Date = Date()) throws -> URL
+        {
+            let safeID = filterFixtureID(identifier); guard !safeID.isEmpty
+            else { throw FixtureError.invalidIdentifier }
+            let root = fm.temporaryDirectory.appendingPathComponent("PlainsongUITests", isDirectory: true)
+            try removeStaleFixtures(in: root, excluding: safeID, fileManager: fm, now: now)
+            let wsURL = root.appendingPathComponent(safeID, isDirectory: true)
+            let postsURL = wsURL.appendingPathComponent("posts", isDirectory: true)
+            if fm.fileExists(atPath: wsURL.path) { try fm.removeItem(at: wsURL) }
+            try fm.createDirectory(at: postsURL, withIntermediateDirectories: true)
+            for (url, txt) in [
+                (wsURL.appendingPathComponent("a-overview.md"), "前言\n搜尋 alpha\n"),
+                (postsURL.appendingPathComponent("b-target.mdx"), "# 😀前言\n測試 搜尋 目標\n"),
+                (wsURL.appendingPathComponent("z-last.md"), "最後一篇：搜尋\n"),
+            ] {
+                try Data(txt.utf8).write(to: url, options: .atomic)
+            }
+            return wsURL
+        }
+
+        static func removeStaleFixtures(
+            in fixturesRoot: URL, excluding curID: String, fileManager fm: FileManager = .default, now: Date = Date()
+        ) throws {
+            if fm.fileExists(atPath: fixturesRoot.path) {
+                removeStaleEntries(in: fixturesRoot, prefix: identifierPrefix, excluding: curID, fm: fm, now: now)
+            }
+        }
+    }
+
+    private func removeStaleEntries(in root: URL, prefix: String, excluding curID: String, fm: FileManager, now: Date) {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey, .isSymbolicLinkKey]
+        guard let entries = try? fm.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
+        ) else { return }
+        for entry in entries where entry.lastPathComponent != curID && entry.lastPathComponent.hasPrefix(prefix) {
+            guard let vals = try? entry.resourceValues(forKeys: Set(keys)), vals.isDirectory == true,
+                  vals.isSymbolicLink != true, let mod = vals.contentModificationDate,
+                  now.timeIntervalSince(mod) >= 3600 else { continue }
+            try? fm.removeItem(at: entry)
+        }
+    }
+
+    final class DebugLastOpenedFileStore: LastOpenedFilePersisting {
+        func save(_: URL) {}
+        func restore() -> URL? {
+            nil
+        }
+    }
+
+    final class DebugRecentItemStore: RecentItemPersisting {
+        func save(_: URL) {}
+        func restore() -> [URL] {
+            []
+        }
+    }
+#endif

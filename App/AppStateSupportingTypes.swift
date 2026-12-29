@@ -1,20 +1,24 @@
 import EditorKit
 import Foundation
 import MarkdownCore
+import PreviewKit
 import WorkspaceKit
 
-protocol LastOpenedFilePersisting: AnyObject {
-    func save(_ url: URL) throws
-    func restore() throws -> URL?
-}
+typealias WSFileID = WorkspaceFileSystemIdentity
+typealias WSFSError = WorkspaceAnchoredFileSystemError
+typealias PrepImgAuth = PreparedEditorImageAssetDocumentAuthority
+typealias ExportProduct = ExportCommandProduct
+typealias ExportSnap = ExportHTMLOperationSnapshot
+typealias ExportRes = ExportHTMLOperationResult
+typealias ExportStop = ExportHTMLStopReason
+typealias EditorBindID = EditorDocumentBindingID
+typealias EditorBindInst = EditorDocumentBindingInstallation
+typealias EditorSrcSnap = EditorDocumentSourceSnapshot
+typealias EditorDocID = EditorDocumentIdentity
 
+protocol LastOpenedFilePersisting: AnyObject { func save(_ url: URL) throws; func restore() throws -> URL? }
 extension LastOpenedFileStore: LastOpenedFilePersisting {}
-
-protocol RecentItemPersisting: AnyObject {
-    func save(_ url: URL) throws
-    func restore() throws -> [URL]
-}
-
+protocol RecentItemPersisting: AnyObject { func save(_ url: URL) throws; func restore() throws -> [URL] }
 extension RecentItemStore: RecentItemPersisting {}
 
 protocol WorkspaceDirectoryScanning: Sendable {
@@ -29,269 +33,153 @@ extension WorkspaceDirectoryScanning {
 }
 
 extension WorkspaceDirectoryScanner: WorkspaceDirectoryScanning {}
+enum WorkspaceSelectionFocus { @TaskLocal static var requestsEditorFocus = true }
 
-enum WorkspaceSelectionFocus {
-    @TaskLocal static var requestsEditorFocus = true
-}
-
-@MainActor
-enum UnwiredContainerHook {
-    static var reportOverrideForTesting: (@MainActor (_ hook: StaticString, _ fileID: StaticString, _ line: UInt)
-        -> Void)?
-
+@MainActor enum UnwiredContainerHook {
+    static var reportOverrideForTesting: (@MainActor (StaticString, StaticString, UInt) -> Void)?
     static func report(_ hook: StaticString, fileID: StaticString, line: UInt) {
-        if let reportOverrideForTesting { reportOverrideForTesting(hook, fileID, line); return }
+        if let ov = reportOverrideForTesting { ov(hook, fileID, line); return }
         assertionFailure("\(hook) was called before AppState connected it, from \(fileID):\(line)")
     }
 }
 
 protocol ExternalReloadApplicationPreparing: Sendable {
     func prepare(
-        snapshot: WorkspaceCoherentFileSnapshot,
-        sourceSnapshot: EditorDocumentSourceSnapshot
+        snapshot: WorkspaceCoherentFileSnapshot, sourceSnapshot: EditorSrcSnap
     ) async -> ExternalReloadApplicationPayload?
 }
 
 // swiftlint:disable:next type_name
 struct ProductionExternalReloadApplicationPreparer: ExternalReloadApplicationPreparing {
-    private let willPrepare: (@Sendable () -> Void)?
-    private let didPrepare: (@Sendable () -> Void)?
-
-    init(
-        willPrepare: (@Sendable () -> Void)? = nil,
-        didPrepare: (@Sendable () -> Void)? = nil
-    ) {
-        self.willPrepare = willPrepare
-        self.didPrepare = didPrepare
-    }
+    var willPrepare: (@Sendable () -> Void)?, didPrepare: (@Sendable () -> Void)?
 
     func prepare(
-        snapshot: WorkspaceCoherentFileSnapshot,
-        sourceSnapshot: EditorDocumentSourceSnapshot
+        snapshot: WorkspaceCoherentFileSnapshot, sourceSnapshot: EditorSrcSnap
     ) async -> ExternalReloadApplicationPayload? {
-        let preparationTask = Task<ExternalReloadApplicationPayload?, Never>.detached(
-            priority: .utility
-        ) {
-            guard !Task.isCancelled else { return nil }
-            willPrepare?()
-            guard !Task.isCancelled else { return nil }
-            guard let payload = ExternalReloadApplicationPayload.preparingIfNotCancelled(
-                snapshot: snapshot,
-                sourceSnapshot: sourceSnapshot
-            ) else {
-                return nil
-            }
-            guard !Task.isCancelled else { return nil }
-            didPrepare?()
-            return payload
+        let task = Task<ExternalReloadApplicationPayload?, Never>.detached(priority: .utility) {
+            guard !Task.isCancelled else { return nil }; willPrepare?()
+            guard !Task.isCancelled, let payload = ExternalReloadApplicationPayload.preparingIfNotCancelled(
+                snapshot: snapshot, sourceSnapshot: sourceSnapshot
+            ), !Task.isCancelled else { return nil }
+            didPrepare?(); return payload
         }
-        return await withTaskCancellationHandler {
-            await preparationTask.value
-        } onCancel: {
-            preparationTask.cancel()
-        }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 }
 
 struct FileWriteArtifactNotice: Identifiable, Equatable {
-    let id: UUID
-    let destinationURL: URL
-    let destinationWasCommitted: Bool
-    let artifactState: WorkspaceFileWriteArtifactState
-
-    init(
-        id: UUID = UUID(),
-        destinationURL: URL,
-        destinationWasCommitted: Bool,
-        artifactState: WorkspaceFileWriteArtifactState
-    ) {
-        self.id = id
-        self.destinationURL = destinationURL
-        self.destinationWasCommitted = destinationWasCommitted
-        self.artifactState = artifactState
-    }
+    var id = UUID()
+    let destinationURL: URL, destinationWasCommitted: Bool, artifactState: WorkspaceFileWriteArtifactState
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.destinationURL == rhs.destinationURL
-            && lhs.destinationWasCommitted == rhs.destinationWasCommitted
+        lhs.destinationURL == rhs.destinationURL && lhs.destinationWasCommitted == rhs.destinationWasCommitted
             && lhs.artifactState == rhs.artifactState
     }
 }
 
 // swiftlint:disable:next type_name
-enum IndeterminateFileWriteReconciliationState: Equatable {
-    case symbolicLink
-    case notRegularFile
-    case unreadable
-}
-
+enum IndeterminateFileWriteReconciliationState: Equatable { case symbolicLink, notRegularFile, unreadable }
 // swiftlint:disable:next type_name
 struct IndeterminateFileWriteReconciliationPrompt: Equatable {
-    let fileURL: URL
-    let state: IndeterminateFileWriteReconciliationState
+    let fileURL: URL, state: IndeterminateFileWriteReconciliationState
 }
 
 struct AppStateUserVisibleError: Identifiable {
     let id = UUID()
-    let title: String
-    let message: String
+    let title: String, message: String
     var showWindow: (@MainActor () -> Void)?
 }
 
 struct WorkspaceTrashCleanupNotice: Identifiable, Equatable {
     let id = UUID()
-    let stagingLocation: WorkspaceFileSystemLocation
-
+    let stagingLocation: FSLocation
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.stagingLocation == rhs.stagingLocation
     }
 }
 
-enum WorkspaceMutationRecoveryBannerPlacement: Equatable {
-    case global
-    case editor
-    case hidden
-}
+enum WorkspaceMutationRecoveryBannerPlacement: Equatable { case global, editor, hidden }
+enum DeferredExternalChangeResolution: Equatable { case reload, keepMine }
 
 struct RetiredEditorDocumentSession {
-    let canonicalURL: URL
-    let session: DocumentSession
-    var bindingIDs: Set<EditorDocumentBindingID>
-    var awaitingInstallations: Set<EditorDocumentBindingInstallation>
+    let canonicalURL: URL, session: DocumentSession
+    var bindingIDs: Set<EditorBindID>, awaitingInstallations: Set<EditorBindInst>
     var securityScopedAuthorityOwners: [RetiredWorkspaceAuthorityOwner]
 }
 
-enum DeferredExternalChangeResolution: Equatable {
-    case reload
-    case keepMine
-}
-
 struct ExternalResolutionIntentCapture: Equatable {
-    let intent: DeferredExternalChangeResolution
-    let sourceSnapshot: EditorDocumentSourceSnapshot
+    let intent: DeferredExternalChangeResolution, sourceSnapshot: EditorSrcSnap
     var diskEventGeneration: UInt64
 }
 
 final class RetiredWorkspaceAuthorityOwner: @unchecked Sendable {
     let authority: SecurityScopedResourceAccess
-
     private let lock = NSLock()
-    private var dependentSessions: Set<ObjectIdentifier> = []
-    private var isStopped = false
-
+    private var dependentSessions: Set<ObjectIdentifier> = [], isStopped = false
     init(authority: SecurityScopedResourceAccess) {
         self.authority = authority
     }
 
+    deinit { stop() }
     var hasStopped: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return isStopped
+        lock.withLock { isStopped }
     }
 
     var dependentSessionCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return dependentSessions.count
+        lock.withLock { dependentSessions.count }
     }
 
-    deinit {
-        stop()
+    func retain(_ ses: DocumentSession) {
+        lock.withLock { if !isStopped { dependentSessions.insert(ObjectIdentifier(ses)) } }
     }
 
-    func retain(_ session: DocumentSession) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !isStopped else { return }
-        dependentSessions.insert(ObjectIdentifier(session))
-    }
-
-    func release(_ session: DocumentSession) {
-        let shouldStop: Bool
-        lock.lock()
-        dependentSessions.remove(ObjectIdentifier(session))
-        shouldStop = dependentSessions.isEmpty && !isStopped
-        if shouldStop {
-            isStopped = true
-        }
-        lock.unlock()
-
-        if shouldStop {
-            authority.stop()
-        }
+    func release(_ ses: DocumentSession) {
+        stopIf { dependentSessions.remove(ObjectIdentifier(ses)); return dependentSessions.isEmpty }
     }
 
     func stopIfUnused() {
-        let shouldStop: Bool
-        lock.lock()
-        shouldStop = dependentSessions.isEmpty && !isStopped
-        if shouldStop {
-            isStopped = true
-        }
-        lock.unlock()
-
-        if shouldStop {
-            authority.stop()
-        }
+        stopIf { dependentSessions.isEmpty }
     }
 
     func stop() {
-        let shouldStop: Bool
-        lock.lock()
-        shouldStop = !isStopped
-        isStopped = true
-        dependentSessions.removeAll()
-        lock.unlock()
+        stopIf { dependentSessions.removeAll(); return true }
+    }
 
-        if shouldStop {
-            authority.stop()
-        }
+    private func stopIf(_ check: () -> Bool) {
+        let now = lock.withLock { guard check(), !isStopped else { return false }; isStopped = true; return true }
+        if now { authority.stop() }
     }
 }
 
 enum AppStateError: LocalizedError {
-    case unsupportedFile(URL)
-    case missingFile(URL)
-    case unresolvedExternalChange(URL)
-    case invalidSessionIdentity(URL)
-    case duplicateSessionOwnership(URL)
-    case pendingEditorSource(URL)
-    case unsafeWriteTarget(URL)
-    case workspaceMutationInProgress(URL)
-    case workspaceMutationRecoveryUnavailable(URL)
-    case unsavedChangesPreventTermination(URL)
-    case recoveryDestinationConflictsOriginal(URL)
-    /// A production extra scene refuses every file and root open until PR D2.
-    case windowFileOpenRefused
+    case unsupportedFile(URL), missingFile(URL), unresolvedExternalChange(URL), invalidSessionIdentity(URL)
+    case duplicateSessionOwnership(URL), pendingEditorSource(URL), unsafeWriteTarget(URL)
+    case workspaceMutationInProgress(URL), workspaceMutationRecoveryUnavailable(URL)
+    case unsavedChangesPreventTermination(URL), recoveryDestinationConflictsOriginal(URL), windowFileOpenRefused
 
     var errorDescription: String? {
         switch self {
-        case let .unsupportedFile(url):
-            "\(url.lastPathComponent) is not a supported Markdown file."
-        case let .missingFile(url):
-            "\(url.lastPathComponent) is no longer on disk. Save a copy or close it."
+        case let .unsupportedFile(url): "\(url.lastPathComponent) is not a supported Markdown file."
+        case let .missingFile(url): "\(url.lastPathComponent) is no longer on disk. Save a copy or close it."
         case let .unresolvedExternalChange(url):
             "\(url.lastPathComponent) changed on disk. Choose Reload or Keep mine before saving."
         case let .invalidSessionIdentity(url):
             "The cached editor session for \(url.lastPathComponent) no longer matches that file."
-        case let .duplicateSessionOwnership(url):
-            "More than one editor session owns \(url.lastPathComponent)."
-        case let .pendingEditorSource(url):
-            "\(url.lastPathComponent) still has editor input waiting to synchronize."
+        case let .duplicateSessionOwnership(url): "More than one editor session owns \(url.lastPathComponent)."
+        case let .pendingEditorSource(url): "\(url.lastPathComponent) still has editor input waiting to synchronize."
         case let .unsafeWriteTarget(url):
             "\(url.lastPathComponent) no longer refers to the file owned by this editor session."
         case let .workspaceMutationInProgress(url):
             "\(url.lastPathComponent) is being moved. Wait for the workspace operation to finish."
         case let .workspaceMutationRecoveryUnavailable(url):
-            "Saved recovery information for \(url.lastPathComponent) could not be loaded. " +
-                "Stop tracking the unreadable recovery before reading or writing files."
+            "Saved recovery information for \(url.lastPathComponent) could not be loaded. "
+                + "Stop tracking the unreadable recovery before reading or writing files."
         case let .unsavedChangesPreventTermination(url):
             "\(url.lastPathComponent) still has changes that are not safely saved or recovered."
         case let .recoveryDestinationConflictsOriginal(url):
-            "Choose a different name or folder for the recovery copy; " +
-                "\(url.lastPathComponent) may belong to another file."
-        case .windowFileOpenRefused:
-            "This window cannot open files. Use the existing window."
+            "Choose a different name or folder for the recovery copy; "
+                + "\(url.lastPathComponent) may belong to another file."
+        case .windowFileOpenRefused: "This window cannot open files. Use the existing window."
         }
     }
 }
