@@ -1,255 +1,77 @@
 import AppKit
 import Combine
+import EditorKit
 import SwiftUI
 
 @MainActor
-final class WindowKeyStateTracker: ObservableObject {
-    @Published private(set) var keyEpoch: UInt64 = 0
-    @Published private(set) var searchFieldMountEpoch: UInt64 = 0
-    private(set) weak var window: NSWindow?
-    private(set) weak var boundSearchField: NSTextField?
-    private var keyObservation: WindowKeyStateObservation?
-
-    var isKeyWindow: Bool {
-        window?.isKeyWindow == true
-    }
-
-    func attach(to window: NSWindow?) {
-        guard self.window !== window else {
-            refreshBoundSearchFieldIfNeeded()
-            return
-        }
-        keyObservation = nil
-        self.window = window
-        boundSearchField = nil
-        if let window {
-            keyObservation = WindowKeyStateObservation(window: window) { [weak self] in
-                self?.keyEpoch &+= 1
-            }
-            publishKeyEpochChange()
-            refreshBoundSearchFieldIfNeeded()
-        } else {
-            publishKeyEpochChange()
-        }
-    }
-
-    private func publishKeyEpochChange() {
-        Task { @MainActor [weak self] in self?.keyEpoch &+= 1 }
-    }
-
-    func bindSearchField(_ field: NSTextField) {
-        WorkspaceSearchFieldFocus.stampSearchFieldIdentity(on: field)
-        noteIdentifierMatchedField(field)
-    }
-
-    func noteIdentifierMatchedField(_ field: NSTextField) {
-        guard WorkspaceSearchFieldFocus.matchesSearchField(field), boundSearchField !== field else { return }
-        boundSearchField = field
-        Task { @MainActor [weak self] in self?.searchFieldMountEpoch &+= 1 }
-    }
-
-    func resolvedSearchField() -> NSTextField? {
-        if let boundSearchField, boundSearchField.window != nil,
-           WorkspaceSearchFieldFocus.matchesSearchField(boundSearchField)
-        { return boundSearchField }
-        return WorkspaceSearchFieldFocus.findSearchTextField(in: window?.contentView)
-    }
-
-    func refreshBoundSearchFieldIfNeeded() {
-        if let boundSearchField, boundSearchField.window != nil,
-           WorkspaceSearchFieldFocus.matchesSearchField(boundSearchField)
-        { return }
-        boundSearchField = nil
-        if let found = WorkspaceSearchFieldFocus.findSearchTextField(in: window?.contentView) {
-            noteIdentifierMatchedField(found)
-        }
-    }
-}
-
-private final class WindowKeyStateObservation {
-    private let tokens: [NSObjectProtocol]
-
-    @MainActor
-    init(window: NSWindow, onChange: @escaping @MainActor @Sendable () -> Void) {
-        tokens = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { _ in
-                Task { @MainActor in onChange() }
-            }
-        }
-    }
-
-    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
-}
-
-struct WindowKeyStateReader: NSViewRepresentable {
-    @ObservedObject var tracker: WindowKeyStateTracker
-
-    func makeNSView(context _: Context) -> WindowKeyStateProbeView {
-        let view = WindowKeyStateProbeView()
-        view.tracker = tracker
-        return view
-    }
-
-    func updateNSView(_ nsView: WindowKeyStateProbeView, context _: Context) {
-        nsView.tracker = tracker
-        if let window = nsView.window { tracker.attach(to: window) }
-    }
-}
-
-final class WindowKeyStateProbeView: NSView {
-    weak var tracker: WindowKeyStateTracker?
-    override var intrinsicContentSize: NSSize {
-        .zero
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        publishHostState()
-    }
-
-    override func viewDidMoveToSuperview() {
-        super.viewDidMoveToSuperview()
-        publishHostState()
-    }
-
-    override func layout() {
-        super.layout()
-        publishHostState()
-    }
-
-    private func publishHostState() {
-        let window = window
-        let tracker = tracker
-        Task { @MainActor in
-            tracker?.attach(to: window)
-            tracker?.refreshBoundSearchFieldIfNeeded()
-        }
-    }
-}
-
-@MainActor
 enum WorkspaceSearchFieldFocus {
-    static let accessibilityLabel = "Search in workspace"
-    static let placeholder = "Search in workspace"
+    static let accessibilityLabel = "Search in workspace", placeholder = "Search in workspace"
     nonisolated static let accessibilityIdentifier = "plainsong.workspaceSearch.queryField"
 
     static func matchesSearchField(_ textField: NSTextField) -> Bool {
         textField.accessibilityIdentifier() == accessibilityIdentifier
     }
 
-    static func stampSearchFieldIdentity(on textField: NSTextField) {
-        if textField.accessibilityIdentifier() != accessibilityIdentifier {
-            textField.setAccessibilityIdentifier(accessibilityIdentifier)
-        }
-    }
-
     static func findSearchTextField(in root: NSView?) -> NSTextField? {
-        guard let root else { return nil }
-        if let field = root as? NSTextField, matchesSearchField(field) { return field }
-        for subview in root.subviews {
-            if let found = findSearchTextField(in: subview) { return found }
-        }
-        return nil
+        root?.firstSubview { ($0 as? NSTextField).map(matchesSearchField) == true } as? NSTextField
     }
 
     static func isSearchFieldFirstResponder(in window: NSWindow, expectedField: NSTextField? = nil) -> Bool {
         guard let field = expectedField ?? findSearchTextField(in: window.contentView),
-              matchesSearchField(field),
-              let first = window.firstResponder
-        else { return false }
-        if let textField = first as? NSTextField { return textField === field }
-        if let textView = first as? NSTextView, textView.isFieldEditor { return field.currentEditor() === textView }
-        return false
-    }
-
-    @discardableResult
-    static func makeSearchFieldFirstResponder(in window: NSWindow, preferredField: NSTextField? = nil) -> Bool {
-        guard let field = preferredField ?? findSearchTextField(in: window.contentView),
-              matchesSearchField(field)
-        else { return false }
-        window.makeFirstResponder(nil)
-        return window.makeFirstResponder(field)
+              matchesSearchField(field), let first = window.firstResponder else { return false }
+        if let tf = first as? NSTextField { return tf === field }
+        return (first as? NSTextView).map { $0.isFieldEditor && field.currentEditor() === $0 } ?? false
     }
 }
 
 struct WorkspaceSearchQueryField: NSViewRepresentable {
-    @Binding var text: String
-    @ObservedObject var windowKeyState: WindowKeyStateTracker
-    var isEnabled: Bool
-    var onMoveDownToResults: (() -> Void)?
-    var onEscapeToEditor: (() -> Void)?
+    @Binding var text: String; @ObservedObject var windowKeyState: WindowKeyStateTracker
+    var isEnabled: Bool; var onMoveDownToResults: (() -> Void)?; var onEscapeToEditor: (() -> Void)?
     var onFocusTraversal: (() -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
-            text: $text,
-            onMoveDownToResults: onMoveDownToResults,
-            onEscapeToEditor: onEscapeToEditor,
-            onFocusTraversal: onFocusTraversal
+            text: $text, onMoveDownToResults: onMoveDownToResults,
+            onEscapeToEditor: onEscapeToEditor, onFocusTraversal: onFocusTraversal
         )
     }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(string: text)
-        field.isBordered = false
-        field.isBezeled = false
-        field.drawsBackground = false
-        field.focusRingType = .default
-        field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        field.placeholderString = WorkspaceSearchFieldFocus.placeholder
-        field.setAccessibilityLabel(WorkspaceSearchFieldFocus.accessibilityLabel)
-        WorkspaceSearchFieldFocus.stampSearchFieldIdentity(on: field)
-        field.delegate = context.coordinator
-        field.isEditable = isEnabled
-        field.isSelectable = true
-        return field
+        let field = NSTextField(string: text), focus = WorkspaceSearchFieldFocus.self
+        field.isBordered = false; field.isBezeled = false; field.drawsBackground = false; field.focusRingType = .default
+        field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize); field.placeholderString = focus.placeholder
+        field.setAccessibilityLabel(focus.accessibilityLabel); field
+            .setAccessibilityIdentifier(focus.accessibilityIdentifier)
+        field.delegate = context.coordinator; field.isEditable = isEnabled; field.isSelectable = true; return field
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.text = $text
-        coordinator.onMoveDownToResults = onMoveDownToResults
-        coordinator.onEscapeToEditor = onEscapeToEditor
-        coordinator.onFocusTraversal = onFocusTraversal
-        coordinator.applyExternalText(text, to: field)
-        field.isEditable = isEnabled
-        field.placeholderString = WorkspaceSearchFieldFocus.placeholder
-        WorkspaceSearchFieldFocus.stampSearchFieldIdentity(on: field)
-        if let window = field.window { windowKeyState.attach(to: window) }
+        let coord = context.coordinator
+        coord.text = $text; coord.onMoveDownToResults = onMoveDownToResults
+        coord.onEscapeToEditor = onEscapeToEditor; coord.onFocusTraversal = onFocusTraversal
+        coord.applyExternalText(text, to: field)
+        field.isEditable = isEnabled; field.placeholderString = WorkspaceSearchFieldFocus.placeholder
+        if let win = field.window { windowKeyState.attach(to: win) }
         windowKeyState.bindSearchField(field)
     }
 
     @MainActor
     final class Coordinator: SourceTextFieldCoordinator {
-        var onMoveDownToResults: (() -> Void)?
-        var onEscapeToEditor: (() -> Void)?
-        var onFocusTraversal: (() -> Void)?
+        var onMoveDownToResults, onEscapeToEditor, onFocusTraversal: (() -> Void)?
 
         init(
-            text: Binding<String>,
-            onMoveDownToResults: (() -> Void)?,
-            onEscapeToEditor: (() -> Void)?,
-            onFocusTraversal: (() -> Void)?
+            text: Binding<String>, onMoveDownToResults: (() -> Void)?,
+            onEscapeToEditor: (() -> Void)?, onFocusTraversal: (() -> Void)?
         ) {
-            self.onMoveDownToResults = onMoveDownToResults
-            self.onEscapeToEditor = onEscapeToEditor
-            self.onFocusTraversal = onFocusTraversal
-            super.init(text: text)
+            self.onMoveDownToResults = onMoveDownToResults; self.onEscapeToEditor = onEscapeToEditor
+            self.onFocusTraversal = onFocusTraversal; super.init(text: text)
         }
 
-        func control(_: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        func control(_: NSControl, textView: NSTextView, doCommandBy cmd: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
-            if commandSelector == #selector(NSResponder.moveDown(_:)), let onMoveDownToResults {
-                onMoveDownToResults()
-                return true
-            }
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)), let onEscapeToEditor {
-                onEscapeToEditor()
-                return true
-            }
-            if commandSelector == #selector(NSResponder.insertTab(_:))
-                || commandSelector == #selector(NSResponder.insertBacktab(_:))
-            {
+            if cmd == #selector(NSResponder.moveDown(_:)), let cb = onMoveDownToResults { cb(); return true }
+            if cmd == #selector(NSResponder.cancelOperation(_:)), let cb = onEscapeToEditor { cb(); return true }
+            if cmd == #selector(NSResponder.insertTab(_:)) || cmd == #selector(NSResponder.insertBacktab(_:)) {
                 onFocusTraversal?()
             }
             return false
@@ -260,46 +82,34 @@ struct WorkspaceSearchQueryField: NSViewRepresentable {
 @MainActor
 final class WorkspaceSearchKeyRouterController: ObservableObject {
     fileprivate weak var view: WorkspaceSearchKeyRouterView?
-
     var isFirstResponder: Bool {
-        guard let view else { return false }
-        return view.window?.firstResponder === view
+        view.map { $0.window?.firstResponder === $0 } ?? false
     }
 
     func requestFocus() -> Bool {
-        guard let view, let window = view.window else { return false }
-        return window.makeFirstResponder(view) && window.firstResponder === view
+        guard let view, let win = view.window else { return false }
+        return win.makeFirstResponder(view) && win.firstResponder === view
     }
 }
 
-enum WorkspaceSearchResultsKeyCommand {
-    case moveUp, moveDown, activate, escape
-}
+enum WorkspaceSearchResultsKeyCommand { case moveUp, moveDown, activate, escape }
 
 struct WorkspaceSearchResultsKeyRouterReader: NSViewRepresentable {
     @ObservedObject var controller: WorkspaceSearchKeyRouterController
-    let onCommand: (WorkspaceSearchResultsKeyCommand) -> Void
-    let onFocusTraversal: () -> Void
+    let onCommand: (WorkspaceSearchResultsKeyCommand) -> Void; let onFocusTraversal: () -> Void
 
     func makeNSView(context _: Context) -> WorkspaceSearchKeyRouterView {
         let view = WorkspaceSearchKeyRouterView()
-        view.onCommand = onCommand
-        view.onFocusTraversal = onFocusTraversal
-        controller.view = view
-        return view
+        view.onCommand = onCommand; view.onFocusTraversal = onFocusTraversal; controller.view = view; return view
     }
 
     func updateNSView(_ view: WorkspaceSearchKeyRouterView, context _: Context) {
-        view.onCommand = onCommand
-        view.onFocusTraversal = onFocusTraversal
-        controller.view = view
+        view.onCommand = onCommand; view.onFocusTraversal = onFocusTraversal; controller.view = view
     }
 }
 
 final class WorkspaceSearchKeyRouterView: NSView {
-    var onCommand: ((WorkspaceSearchResultsKeyCommand) -> Void)?
-    var onFocusTraversal: (() -> Void)?
-
+    var onCommand: ((WorkspaceSearchResultsKeyCommand) -> Void)?; var onFocusTraversal: (() -> Void)?
     override var acceptsFirstResponder: Bool {
         true
     }
@@ -329,12 +139,93 @@ final class WorkspaceSearchKeyRouterView: NSView {
     }
 
     override func insertTab(_: Any?) {
-        onFocusTraversal?()
-        window?.selectNextKeyView(self)
+        onFocusTraversal?(); window?.selectNextKeyView(self)
     }
 
     override func insertBacktab(_: Any?) {
-        onFocusTraversal?()
-        window?.selectPreviousKeyView(self)
+        onFocusTraversal?(); window?.selectPreviousKeyView(self)
     }
+}
+
+@MainActor
+enum WorkspaceSearchFocusAttemptLoop {
+    static func run(appState: AppState, tracker: WindowKeyStateTracker, attemptID: UInt64, force: Bool) async {
+        let isPending: () -> Bool = {
+            let ui = appState.windowState.workspaceSearchUI
+            return ui.focusRequestID == attemptID && WorkspaceSearchFocusArbitration.shouldApplyFocus(
+                requestID: attemptID, appliedID: ui.focusAppliedID, supersededID: ui.focusSupersededID,
+                isKeyWindow: true
+            )
+        }
+        var streak = 0
+        await AppKitFocusCoordinator.settle(observeWindow: tracker.window) {
+            guard appState.isWorkspaceSearchFocusKeyWindow(tracker.window) else { streak = 0; return .retry }
+            if !force, !isPending() { return .done }
+            tracker.refreshBoundSearchFieldIfNeeded()
+            guard let win = tracker.window else { streak = 0; return .retry }
+            let field = tracker.resolvedSearchField()
+            if !WorkspaceSearchFieldFocus.isSearchFieldFirstResponder(in: win, expectedField: field),
+               let target = field ?? WorkspaceSearchFieldFocus.findSearchTextField(in: win.contentView),
+               WorkspaceSearchFieldFocus.matchesSearchField(target),
+               appState.isWorkspaceSearchFocusKeyWindow(tracker.window)
+            { win.makeFirstResponder(nil); _ = win.makeFirstResponder(target) }
+            guard WorkspaceSearchFieldFocus.isSearchFieldFirstResponder(
+                in: win, expectedField: tracker.resolvedSearchField()
+            ), appState.isWorkspaceSearchFocusKeyWindow(tracker.window) else { streak = 0; return .retry }
+            if force { streak += 1; return streak >= 3 ? .done : .retry }
+            if isPending() { appState.markWorkspaceSearchFocusApplied(attemptID) }
+            return .done
+        }
+    }
+
+    static func restoreResultsAfterActivation(
+        tracker: WindowKeyStateTracker, keyRouter: WorkspaceSearchKeyRouterController,
+        isCurrent: @escaping @MainActor () -> Bool, onClaimResultsFocus: @escaping @MainActor () -> Void
+    ) async -> Bool {
+        guard isCurrent() else { return false }
+        if tracker.window?.containsMarkdownEditor != true {
+            await Task.yield(); guard isCurrent() else { return false }
+            onClaimResultsFocus(); return keyRouter.requestFocus()
+        }
+        let wait: (Int, @escaping @MainActor () -> Bool) async -> Bool = { req, check in
+            var streak = 0, ok = false
+            await AppKitFocusCoordinator.settle(observeWindow: tracker.window) {
+                guard isCurrent() else { return .done }
+                streak = check() ? streak + 1 : 0; if streak >= req { ok = true; return .done }
+                return .retry
+            }
+            return ok
+        }
+        guard await wait(1, { tracker.window?.isMarkdownEditorFirstResponder == true }) else { return false }
+        await Task.yield()
+        guard isCurrent(), tracker.window?.isMarkdownEditorFirstResponder == true else { return false }
+        onClaimResultsFocus(); guard keyRouter.requestFocus() else { return false }
+        return await wait(2) { keyRouter.isFirstResponder }
+    }
+}
+
+@MainActor
+final class WorkspaceSearchFocusAttemptController {
+    enum AttemptKind: Equatable { case requestedFocus, forcedHandoff }
+    private var task: Task<Void, Never>?, kind: AttemptKind?, token: UInt64?, activeInst: UInt64?, seq: UInt64 = 0
+
+    @discardableResult
+    func replace(
+        kind: AttemptKind? = nil, token: UInt64? = nil, operation: @escaping @MainActor () async -> Void
+    ) -> Bool {
+        if kind != nil, self.kind == kind, self.token == token, task != nil { return false }
+        task?.cancel(); self.kind = kind; self.token = token; seq &+= 1; let inst = seq; activeInst = inst
+        task = Task { @MainActor in
+            await operation()
+            if activeInst == inst { task = nil; self.kind = nil; self.token = nil; activeInst = nil }
+        }
+        return true
+    }
+
+    func cancel(kind expected: AttemptKind? = nil) {
+        if let expected, kind != expected { return }
+        task?.cancel(); task = nil; kind = nil; token = nil; activeInst = nil
+    }
+
+    deinit { task?.cancel() }
 }
