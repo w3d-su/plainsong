@@ -17,6 +17,18 @@ def target_body(name):
     return match.group(1) if match else ""
 
 
+def condition_blocks_pull_request(condition):
+    if not condition:
+        return False
+    condition = condition.strip()
+    if condition.startswith("${{") and condition.endswith("}}"):
+        condition = condition[3:-2].strip()
+    condition = " ".join(condition.lower().split())
+    return condition in {"false", "always() && false"} or bool(
+        re.fullmatch(r"github\.event_name\s*(?:==\s*['\"]push['\"]|!=\s*['\"]pull_request['\"])", condition)
+    )
+
+
 def run_scripts(workflow):
     """Return shell bodies attached to YAML `run` keys.
 
@@ -27,9 +39,25 @@ def run_scripts(workflow):
     """
     lines = workflow.splitlines()
     scripts = []
+    job_condition = ""
+    step_condition = ""
     for index, line in enumerate(lines):
+        job = re.match(r"^  [A-Za-z0-9_-]+:\s*$", line)
+        if job:
+            job_condition = ""
+            step_condition = ""
+        job_if = re.match(r"^    if:\s*(.*)$", line)
+        if job_if:
+            job_condition = job_if.group(1)
+        if re.match(r"^      -\s", line):
+            step_condition = ""
+        step_if = re.match(r"^        if:\s*(.*)$", line)
+        if step_if:
+            step_condition = step_if.group(1)
         match = re.match(r"^(?P<indent>\s*)run:\s*(?P<body>.*)$", line)
         if not match:
+            continue
+        if condition_blocks_pull_request(job_condition) or condition_blocks_pull_request(step_condition):
             continue
         indent = len(match.group("indent"))
         body = match.group("body")
@@ -120,6 +148,29 @@ class CICoverageTests(unittest.TestCase):
         scripts = run_scripts(dedent(workflow))
         self.assertNotIn("make test-ci-tooling", "\n".join(scripts))
         self.assertIn("make test-ios-tooling", "\n".join(scripts))
+
+    def test_ci_coverage_ignores_jobs_that_do_not_run_on_pull_requests(self):
+        workflow = """
+        jobs:
+          disabled:
+            if: ${{ false }}
+            steps:
+              - name: Disabled command
+                run: make test-ci-tooling
+          push:
+            if: ${{ github.event_name == 'push' }}
+            steps:
+              - name: Push-only command
+                run: make test-ios-tooling
+          live:
+            steps:
+              - if: ${{ github.event_name == 'pull_request' }}
+                run: make check-preview-bundle
+        """
+        scripts = "\n".join(run_scripts(dedent(workflow)))
+        self.assertNotIn("make test-ci-tooling", scripts)
+        self.assertNotIn("make test-ios-tooling", scripts)
+        self.assertIn("make check-preview-bundle", scripts)
 
     def test_hosted_runs_start_the_export_request_recorder(self):
         script = (ROOT / "Scripts/run-hosted-tests.sh").read_text()
