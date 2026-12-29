@@ -17,6 +17,7 @@ INPUT_ROOTS = (
     "Packages/", "Scripts/ios/",
 )
 INPUT_FILES = {
+    "LICENSE",
     "Package.resolved",
     "Scripts/generate-project.sh",
     "project.yml",

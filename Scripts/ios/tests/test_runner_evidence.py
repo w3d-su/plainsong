@@ -40,6 +40,7 @@ class RunnerEvidenceTests(unittest.TestCase):
         (self.repository / "project.yml").write_text("name: Fixture\n")
         (self.repository / "AppIOS").mkdir()
         (self.repository / "AppIOS/App.swift").write_text("// synthetic build input\n")
+        (self.repository / "LICENSE").write_text("GPL-3.0-or-later fixture license\n")
         (self.repository / "Package.resolved").write_text('{"pins": []}\n')
         (self.repository / "Scripts").mkdir()
         (self.repository / "Scripts/generate-project.sh").write_text("#!/bin/sh\necho generate\n")
@@ -106,6 +107,9 @@ class RunnerEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fingerprint changed"):
             self.verify()
 
+    def testLicenseDriftRejectsArchiveReuse(self):
+        self.record()
+        (self.repository / "LICENSE").write_text("changed license bytes\n")
     def testPackageResolutionDriftRejectsArchiveReuse(self):
         self.record()
         (self.repository / "Package.resolved").write_text('{"pins": ["changed"]}\n')
