@@ -257,6 +257,4 @@ extension EditorFindHostedGateTests {
             }
         #endif
     }
-
-
 }

@@ -60,11 +60,11 @@ extension EditorFindHostedGateTests {
     /// Menu and Find fallbacks read the router pin; point it at the fixture.
     func routeMenuCommands(to appState: AppState) {
         #if DEBUG
-        let previous = KeyWindowRouter.shared.testingPin
-        KeyWindowRouter.shared.testingPin = appState
-        addTeardownBlock { @MainActor in
-            KeyWindowRouter.shared.testingPin = previous
-        }
+            let previous = KeyWindowRouter.shared.testingPin
+            KeyWindowRouter.shared.testingPin = appState
+            addTeardownBlock { @MainActor in
+                KeyWindowRouter.shared.testingPin = previous
+            }
         #else
             XCTFail("Menu routing requires a Debug test host")
         #endif
