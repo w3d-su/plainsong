@@ -65,6 +65,16 @@ from that descriptor before and after reading. Before returning bytes, the reade
 `namespaceChanged` is fail-closed and the reader does not retry it. Content instability may be
 retried within the bounded coherent reader. Cancellation is returned as `cancelled`. No
 successful outcome may contain bytes from a descriptor detached from the captured namespace.
+
+Workspace search reads and overlay checks do not hold a descriptor per folder. The file is opened
+by its whole root-relative path from the retained root with `O_NOFOLLOW_ANY`, so no component may
+be a symlink. After the last byte, `fstatat(..., AT_SYMLINK_NOFOLLOW_ANY)` must find that same
+regular file under the same path, and the captured root spelling, again without a symlink, must
+still name the captured root; otherwise the outcome is `namespaceChanged`. A read is also
+`unstable` unless the metadata from before its first byte is unchanged. An overlay check returns no
+bytes, so new content does not matter to it. Every other read, and every write, keeps the
+descriptor chain (`docs/decisions/2026-12-30-search-proves-a-whole-path-once.md`).
+
 App's watcher-driven inspection of an open document may start new reads of the same retained
 location after `namespaceChanged`, `unstable` or `unreadable` (0.2 s, 0.5 s and 1 s later) before
 it detaches the session. Each attempt is a separate fail-closed read, and autosave stays fenced

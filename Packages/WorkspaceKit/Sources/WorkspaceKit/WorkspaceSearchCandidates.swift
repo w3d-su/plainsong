@@ -126,9 +126,10 @@ enum WorkspaceSearchCandidatePlanner {
 
         let canonicalLocation: WorkspaceFileSystemLocation
         do {
-            canonicalLocation = try request.rootAuthority.canonicalizedLocation(
-                relativePath: relativePath
-            )
+            let root = request.rootAuthority
+            canonicalLocation = root.isCanonicalRegularFile(relativePath: relativePath)
+                ? try root.location(relativePath: relativePath)
+                : try root.canonicalizedLocation(relativePath: relativePath)
         } catch WorkspaceAnchoredFileSystemError.missing {
             // A stale snapshot entry remains a candidate so the production anchored read
             // owns the typed `disappeared` decision. A dangling alias is still rejected by
