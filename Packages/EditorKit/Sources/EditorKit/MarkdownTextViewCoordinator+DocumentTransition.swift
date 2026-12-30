@@ -22,18 +22,15 @@ struct EditorDocumentTransitionCandidate {
     func refreshingSourceSnapshotForRetry() -> EditorDocumentTransitionCandidate {
         let currentSnapshot = documentBinding?.sourceContract?.snapshot()
         let refreshedSource = currentSnapshot?.source ?? text.wrappedValue
-        let refreshedSelection: NSRange? = if case .navigate? = navigationCommand {
-            // A distinct monotonic navigation request owns its exact range. Do not let
-            // an unrelated Binding update replace that request while input is pending.
-            requestedSelection
-        } else {
-            selection.wrappedValue
-        }
         return EditorDocumentTransitionCandidate(
             generation: generation,
             sourceText: refreshedSource,
             sourceSnapshot: currentSnapshot,
-            requestedSelection: refreshedSelection,
+            // The live binding includes the caret after a marked-text commit. A navigation
+            // that is still pending is reapplied by applyPendingNavigationIfPossible after
+            // installation, while a navigation already handled before composition must not
+            // move the committed caret back to its old target.
+            requestedSelection: selection.wrappedValue,
             navigationCommand: navigationCommand,
             text: text,
             selection: selection,
