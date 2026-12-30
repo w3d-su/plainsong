@@ -1,6 +1,29 @@
 import AppKit
 import SwiftUI
 
+struct WindowFacadeRoot: View {
+    @Environment(\.openWindow) private var openWindow
+    @StateObject private var holder: WindowFacadeHolder
+    init(owner: AppState) {
+        _holder = StateObject(wrappedValue: WindowFacadeHolder(owner: owner))
+    }
+
+    var body: some View {
+        let reopener = WorkspaceSceneReopener.shared
+        WorkspaceWindow(ownerClaimToken: holder.ownerClaimToken).environmentObject(holder.facade)
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+            .onOpenURL { url in
+                let open = { openWindow(id: WorkspaceSceneReopener.sceneID) }
+                if WindowOpenAdmission.admits(holder.facade.windowState)
+                    || KeyWindowRouter.shared.home(for: holder.facade.registry) != nil
+                { holder.facade.openExternalFile(url) } else {
+                    reopener.performFileCommand(openScene: open) { $0.openExternalFile(url) }
+                }
+            }
+            .onAppear { reopener.installOpenScene { openWindow(id: WorkspaceSceneReopener.sceneID) } }
+    }
+}
+
 struct WorkspaceWindow: View {
     @SceneStorage("plainsong.inspectorPresented") private var storedInspectorPresented = true
     @SceneStorage("plainsong.inspectorWidth") private var storedInspectorWidth = InspectorLayout.defaultWidth
@@ -12,8 +35,8 @@ struct WorkspaceWindow: View {
     var body: some View {
         WorkspaceWindowContent(intent: inspectorIntentOverride ?? $storedInspectorPresented,
                                width: inspectorWidthOverride ?? $storedInspectorWidth, shell: shellOverride,
-                               idealW: sidebarIdealWidth, minW: sidebarMinimumWidth, vis: inspectorVisibilityOverride,
-                               token: ownerClaimToken)
+                               idealW: sidebarIdealWidth, minW: sidebarMinimumWidth,
+                               vis: inspectorVisibilityOverride, token: ownerClaimToken)
     }
 }
 
@@ -47,8 +70,10 @@ private struct WorkspaceWindowContent: View {
             ?? (appState.hasOpenDocument ? "Untitled" : appState.workspaceRootURL?.lastPathComponent ?? "Plainsong")
         let subtitle = !appState.hasOpenDocument ? "" : appState.workspaceRootURL?.lastPathComponent
             ?? ses.fileURL?.deletingLastPathComponent().lastPathComponent ?? ""
-        let errOn = Binding(get: { appState.windowState.presentedError != nil },
-                            set: { if !$0 { appState.dismissError() } })
+        let errOn = Binding(
+            get: { appState.windowState.presentedError != nil },
+            set: { if !$0 { appState.dismissError() } }
+        )
         let meta = NSViewBox(make: WindowMetadataView.init, update: { vw in
             vw.update(url: ses.fileURL, edited: ses.isDirty) { win in
                 vis.attach(to: win); hostWindow.window = win; appState.setWorkspaceSidebarHidden(hidden, in: win)
@@ -63,8 +88,12 @@ private struct WorkspaceWindowContent: View {
                                      hasDocument: appState.hasOpenDocument)
             let res = CGFloat(InspectorLayout.clamped(inspectorWidth) + InspectorLayout.handleWidth)
             let shown = vis.isPresented && appState.hasOpenDocument && wd >= minW + res
-            let key = LayoutKey(wd: wd, iw: inspectorWidth, pv: appState.isPreviewVisible,
-                                doc: appState.hasOpenDocument)
+            let key = LayoutKey(
+                wd: wd,
+                iw: inspectorWidth,
+                pv: appState.isPreviewVisible,
+                doc: appState.hasOpenDocument
+            )
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     ExportHTMLStatusBanner().columnRow()
@@ -78,7 +107,15 @@ private struct WorkspaceWindowContent: View {
                 }.frame(width: max(0, wd - (shown ? res : 0)), height: ht, alignment: .top).clipped()
                 if shown { InspectorColumn(width: $inspectorWidth, availableWidth: wd, contentMinimum: minW) }
             }.frame(width: wd, height: ht).workspaceFrameProbe("document")
-                .onChange(of: key, initial: true) { _, next in publishInspectorLayout(width: next.wd) }
+                .onChange(of: key, initial: true) { _, next in
+                    let mn = WorkspaceLayout.contentMinimum(preview: appState.isPreviewVisible)
+                    vis.recordLayout(availableWidth: next.wd, inspectorWidth: inspectorWidth, contentMinimum: mn,
+                                     hasDocument: appState.hasOpenDocument)
+                    inspectorLayoutGeneration += 1; let gen = inspectorLayoutGeneration
+                    Task { @MainActor in
+                        await Task.yield(); if gen == inspectorLayoutGeneration { vis.applyRecordedLayout() }
+                    }
+                }
         }.background { ThemeBackdropBackground(backdrop: appState.preferences.themeBackdrop).ignoresSafeArea() }
         Group {
             if #available(macOS 27.0, *), shellOverride != .fixed {
@@ -87,15 +124,14 @@ private struct WorkspaceWindowContent: View {
                         .navigationSplitViewColumnWidth(min: sidebarMinimumWidth, ideal: sidebarIdealWidth, max: 320)
                         .workspaceFrameProbe("sidebar")
                 } detail: { docColumn }.onChange(of: appState.windowState.workspaceSearchUI.focusRequestID) { _, _ in
-                    if columnVisibility == .detailOnly,
-                       appState.isWorkspaceSearchFocusKeyWindow(hostWindow.window)
-                    { columnVisibility = .all }
+                    if columnVisibility == .detailOnly, appState.isWorkspaceSearchFocusKeyWindow(hostWindow.window) {
+                        columnVisibility = .all
+                    }
                 }
             } else {
                 let sidebarBG = NSViewBox(make: {
-                    let vw = NSVisualEffectView()
-                    vw.material = .sidebar; vw.blendingMode = .behindWindow; vw.state = .followsWindowActiveState
-                    return vw
+                    let vw = NSVisualEffectView(); vw.material = .sidebar; vw.blendingMode = .behindWindow
+                    vw.state = .followsWindowActiveState; return vw
                 }, update: { _ in })
                 HStack(spacing: 0) {
                     WorkspaceSidebar().frame(width: 256).workspaceFrameProbe("sidebar")
@@ -123,13 +159,9 @@ private struct WorkspaceWindowContent: View {
             }
         }.onChange(of: vis.userIntent) { _, intent in inspectorIntent = intent }
             .onChange(of: inspectorIntent) { _, intent in vis.setUserIntent(intent) }
-            .onChange(of: hidden) { _, now in if let win = hostWindow.window { appState.setWorkspaceSidebarHidden(
-                now,
-                in: win
-            ) } }.alert(
-                err?.title ?? "Error",
-                isPresented: errOn
-            ) {
+            .onChange(of: hidden) { _, now in
+                if let win = hostWindow.window { appState.setWorkspaceSidebarHidden(now, in: win) }
+            }.alert(err?.title ?? "Error", isPresented: errOn) {
                 if let show = err?.showWindow { Button("Show") { show(); appState.dismissError() } }
                 Button("OK") { appState.dismissError() }
             } message: { Text(err?.message ?? "") }.background(meta).task {
@@ -158,16 +190,6 @@ private struct WorkspaceWindowContent: View {
                     }
                 }
             }
-        }
-    }
-
-    private func publishInspectorLayout(width: CGFloat) {
-        let minW = WorkspaceLayout.contentMinimum(preview: appState.isPreviewVisible)
-        inspectorVisibility.recordLayout(availableWidth: width, inspectorWidth: inspectorWidth, contentMinimum: minW,
-                                         hasDocument: appState.hasOpenDocument)
-        inspectorLayoutGeneration += 1; let gen = inspectorLayoutGeneration
-        Task { @MainActor in
-            await Task.yield(); if gen == inspectorLayoutGeneration { inspectorVisibility.applyRecordedLayout() }
         }
     }
 }

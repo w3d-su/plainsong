@@ -18,7 +18,6 @@ func withScopedImageLoc<T>(_ loc: FSLocation, _ body: () throws -> T) rethrows -
 
 struct EditorImageDirectoryLineage: Equatable, Sendable {
     let root: FSRootAuthority, comps: [String], ids: [WSFileID]
-
     static func capture(root: FSRootAuthority, comps: [String]) throws -> Self {
         try Self(root: root, comps: comps, ids: walk(root: root, comps: comps).ids)
     }
@@ -61,12 +60,10 @@ struct EditorImageDirectoryLineage: Equatable, Sendable {
         for comp in comps {
             let next = comp.withCString { Darwin.openat(fd, $0, O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
             guard next >= 0 else {
-                let code = errno
-                throw (code == ELOOP || code == ENOTDIR) ? WSFSError.symbolicLink
+                let code = errno; throw (code == ELOOP || code == ENOTDIR) ? WSFSError.symbolicLink
                     : (code == ENOENT ? .missing : .namespaceChanged)
             }
-            do { try record(dirID(next)) } catch { Darwin.close(next); throw error }
-            Darwin.close(fd); fd = next
+            do { try record(dirID(next)) } catch { Darwin.close(next); throw error }; Darwin.close(fd); fd = next
         }
         if let exp = expectedIDs, ids.count != exp.count { throw WSFSError.namespaceChanged }
         return try (ids, body(fd))
@@ -90,8 +87,8 @@ struct PreparedEditorImageAssetDocumentAuthority: @unchecked Sendable {
     let location: FSLocation, identity: WSFileID, lineage: EditorImageDirectoryLineage, leaf: String, token: UUID
 
     init(location: FSLocation, expected: WSFileID? = nil) throws {
-        let comps = editorImagePathComps(location.relativePath)
-        guard let leaf = comps.last else { throw WSFSError.missing }
+        let comps = editorImagePathComps(location.relativePath); guard let leaf = comps.last
+        else { throw WSFSError.missing }
         let parents = Array(comps.dropLast()), root = location.rootAuthority
         let (ids, leafID) = try EditorImageDirectoryLineage.walk(root: root, comps: parents) {
             try EditorImageDirectoryLineage.regID(parent: $0, leaf: leaf)
@@ -99,10 +96,6 @@ struct PreparedEditorImageAssetDocumentAuthority: @unchecked Sendable {
         if let expected, leafID != expected { throw WSFSError.namespaceChanged }
         let lin = EditorImageDirectoryLineage(root: root, comps: parents, ids: ids); try lin.validate()
         self.location = location; identity = leafID; lineage = lin; self.leaf = leaf; token = UUID()
-    }
-
-    init(_ prepared: Self) {
-        self = prepared
     }
 
     func matches(location cand: FSLocation, identity candID: WSFileID) -> Bool {
@@ -126,30 +119,6 @@ struct PreparedEditorImageAssetDocumentAuthority: @unchecked Sendable {
 
 struct PreparedEditorImageAssetDocumentRead: @unchecked Sendable {
     let result: MarkdownFileReadResult, preparedAuthority: PrepImgAuth
-}
-
-struct PreparedImageAssetDestinationAuthority: @unchecked Sendable {
-    let location: FSLocation, lineage: EditorImageDirectoryLineage
-    func validateParentNamespaceBinding() throws {
-        try withScopedImageLoc(location) { try lineage.validate() }
-    }
-
-    func bindWrittenDocument(expectedIdentity: WSFileID) throws -> PrepImgAuth {
-        try withScopedImageLoc(location) {
-            try lineage.validate(); let auth = try PrepImgAuth(location: location, expected: expectedIdentity)
-            guard lineage.sameAs(auth.lineage) else { throw WSFSError.namespaceChanged }; return auth
-        }
-    }
-}
-
-func prepareEditorImageAssetDocumentDestinationAuthority(
-    at loc: FSLocation
-) throws -> PreparedImageAssetDestinationAuthority {
-    try withScopedImageLoc(loc) {
-        let comps = editorImagePathComps(loc.relativePath); guard !comps.isEmpty else { throw WSFSError.missing }
-        let lin = try EditorImageDirectoryLineage.capture(root: loc.rootAuthority, comps: Array(comps.dropLast()))
-        return PreparedImageAssetDestinationAuthority(location: loc, lineage: lin)
-    }
 }
 
 func prepareEditorImageAssetDocumentAuthority(at loc: FSLocation, expecting id: WSFileID? = nil) throws -> PrepImgAuth {
@@ -181,11 +150,9 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
             source: source, maxPixelSize: maxPixelSize
         ) {
         case let .ready(th):
-            .ready(EditorImageThumbnail(
-                pngData: th.pngData, pixelWidth: th.pixelWidth, pixelHeight: th.pixelHeight,
-                resolvedWorkspaceRelativePath: th.resolvedWorkspaceRelativePath,
-                contentModificationDate: th.contentModificationDate
-            ))
+            .ready(EditorImageThumbnail(pngData: th.pngData, pixelWidth: th.pixelWidth, pixelHeight: th.pixelHeight,
+                                        resolvedWorkspaceRelativePath: th.resolvedWorkspaceRelativePath,
+                                        contentModificationDate: th.contentModificationDate))
         case let .stayRaw(reason): .stayRaw(reason)
         case let .failed(err):
             .failed(err == .missingFile ? .missingFile : err == .unreadableFile ? .unreadableFile
@@ -195,9 +162,7 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
 }
 
 @MainActor final class WorkspaceImageAssetInsertionLease {
-    private let id = UUID()
-    private weak var registry: AppDocumentRegistry?
-    private var context: WorkspaceRootContext?
+    private let id = UUID(); private weak var registry: AppDocumentRegistry?; private var context: WorkspaceRootContext?
 
     init(appState: AppState, rootURL: URL) {
         let ctx = appState.workspaceRootContext; context = ctx; registry = appState.registry
@@ -206,8 +171,8 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
     }
 
     deinit {
-        guard let ctx = context else { return }
-        let (reg, id) = (registry, id); Task { @MainActor in Self.release(ctx, reg, id) }
+        guard let ctx = context else { return }; let (reg, id) = (registry, id)
+        Task { @MainActor in Self.release(ctx, reg, id) }
     }
 
     func release() {
@@ -234,9 +199,9 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
         )
     }
 
-    func refreshEditorImageThumbnails(previousSnapshot: WorkspaceFileSnapshot?,
-                                      currentSnapshot: WorkspaceFileSnapshot)
-    {
+    func refreshEditorImageThumbnails(
+        previousSnapshot: WorkspaceFileSnapshot?, currentSnapshot: WorkspaceFileSnapshot
+    ) {
         guard let prevSnap = previousSnapshot else { return }
         let prev = Dictionary(uniqueKeysWithValues: prevSnap.entries.map { ($0.relativePath, $0) })
         let curr = Dictionary(uniqueKeysWithValues: currentSnapshot.entries.map { ($0.relativePath, $0) })
@@ -263,7 +228,7 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
             proof = (loc, un.identity)
         }
         guard workspaceRootURL != nil, !hasWorkspaceMutationRecoveryLoadFailure,
-              registry.workspaceMutationNamespaceDepth == 0, registry.mutationRecoveries.isEmpty,
+              registry.workspaceMutationNamespaceDepth == 0, registry.workspaceMutationRecoveries.isEmpty,
               rec.indeterminateWrite == nil, rec.indeterminateWriteContext == nil, !rec.hasIndeterminateMutation,
               let root = workspaceRootContext.workspaceSearchRootAuthority, let proof, proof.0.rootAuthority == root,
               let ret = rec.imageAssetAuthority, ret.matches(location: proof.0, identity: proof.1) else { return nil }
@@ -287,14 +252,6 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
         registry[ses].imageAssetAuthority = nil
     }
 
-    func rebindEditorImageAssetDocumentAuthorityAfterSave(
-        for ses: DocumentSession, location: FSLocation, replacing prevID: WSFileID, with id: WSFileID
-    ) -> PrepImgAuth? {
-        guard id != prevID, let ret = registry[ses].imageAssetAuthority,
-              ret.matches(location: location, identity: prevID) else { return nil }
-        return try? withScopedImageLoc(location) { try ret.rebind(expected: id) }
-    }
-
     private func insertImagesIfAllowed(
         _ assets: [EditorImageAsset], ses: DocumentSession, auth: PrepImgAuth
     ) async -> EditorImageAssetInsertion {
@@ -309,10 +266,8 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
         do {
             let placement = try await Task.detached(priority: .userInitiated) {
                 try withScopedImageLoc(auth.location) {
-                    try placeEditorImageAssets(
-                        assets: assets, assetFolderRelativePath: folder, documentAuthority: auth,
-                        managesSecurityScope: false
-                    )
+                    try placeEditorImageAssets(assets: assets, assetFolderRelativePath: folder,
+                                               documentAuthority: auth, managesSecurityScope: false)
                 }
             }.value
             refreshWorkspaceAfterFileSystemChange()
@@ -345,8 +300,19 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
                 let ok = await Task.detached(priority: .userInitiated) {
                     do {
                         try withScopedImageLoc(placement.documentAuthority.location) {
-                            try validateEditorImageAssetPlacementForCommit(placement)
-                        }; return true
+                            try placement.documentAuthority.validate()
+                            for item in placement.createdAssets {
+                                try item.lineage.validate()
+                                guard try WorkspaceAnchoredImageWriter.readProof(at: item.published.location)
+                                    == item.published.proof else { throw WSFSError.namespaceChanged }
+                            }
+                            for ref in placement.retainedReferences {
+                                try ref.authority.validate()
+                                guard try WorkspaceAnchoredImageWriter.readProof(at: ref.authority.location)
+                                    == ref.proof else { throw WSFSError.namespaceChanged }
+                            }
+                        }
+                        return true
                     } catch { return false }
                 }.value
                 if !ok { self?.present(WSFSError.namespaceChanged, title: "Image Location Changed") }; return ok

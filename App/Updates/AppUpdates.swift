@@ -11,17 +11,15 @@ enum UpdateChannelPolicy {
 
 enum PlainsongUpdateConfiguration {
     static let enabledKey = "PLAINSONG_UPDATES_ENABLED"
-    static func isEnabled(in bundle: Bundle)
-        -> Bool
-    {
+    static func isEnabled(in bundle: Bundle) -> Bool {
         isEnabled(infoValue: bundle.object(forInfoDictionaryKey: enabledKey))
     }
 
     static func isEnabled(infoValue: Any?) -> Bool {
         switch infoValue {
         case let val as Bool: val
-        case let val as String: ["yes", "true", "1"]
-            .contains(val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        case let val as String:
+            ["yes", "true", "1"].contains(val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         case let val as NSNumber: val.boolValue
         default: false
         }
@@ -53,11 +51,11 @@ enum PlainsongUpdateConfiguration {
         self.client = client; automaticallyChecksForUpdates = client.automaticallyChecksForUpdates
         automaticallyDownloadsUpdates = client.automaticallyDownloadsUpdates
         receivesBetaUpdates = client.receivesBetaUpdates
-        client.automaticallyChecksForUpdatesPublisher.sink { [weak self] in self?.automaticallyChecksForUpdates = $0 }
+        client.automaticallyChecksForUpdatesPublisher.assign(to: \.automaticallyChecksForUpdates, on: self)
             .store(in: &subs)
-        client.automaticallyDownloadsUpdatesPublisher.sink { [weak self] in self?.automaticallyDownloadsUpdates = $0 }
+        client.automaticallyDownloadsUpdatesPublisher.assign(to: \.automaticallyDownloadsUpdates, on: self)
             .store(in: &subs)
-        client.receivesBetaUpdatesPublisher.sink { [weak self] in self?.receivesBetaUpdates = $0 }.store(in: &subs)
+        client.receivesBetaUpdatesPublisher.assign(to: \.receivesBetaUpdates, on: self).store(in: &subs)
     }
 
     func setAutomaticallyChecksForUpdates(_ isOn: Bool) {

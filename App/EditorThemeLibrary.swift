@@ -68,9 +68,8 @@ final class EditorThemeContrastObservation: @unchecked Sendable {
                 .noteAccessibilityIncreaseContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
         }
         sync()
-        observer = nc.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { _ in Task { @MainActor in sync(); onChange() } }
+        observer = nc.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                  object: nil, queue: .main) { _ in Task { @MainActor in sync(); onChange() } }
     }
 
     deinit { nc.removeObserver(observer) }
@@ -135,23 +134,11 @@ struct EditorThemeLibrary {
         return (themes, invalid)
     }
 
-    func importTheme(data: Data, replacingExisting: (CustomThemeDocument) -> Bool) throws -> EditorThemeImportResult {
-        let doc = try CustomThemeValidation.validate(data).mapError(EditorThemeStoreError.invalid).get()
-        guard let dest = themeURL(doc.id) else { throw EditorThemeStoreError.invalid(.identifier) }
-        if fileManager.fileExists(atPath: dest.path),
-           !replacingExisting(doc) { return .replacementDeclined(id: doc.id) }
-        do {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: dest, options: .atomic)
-        } catch { throw EditorThemeStoreError.failedToStore }
-        return .imported(doc)
-    }
-
     func readThemeFile(at url: URL) throws -> Data {
         let maxB = Int64(CustomThemeDocument.maximumByteCount)
         do {
-            return try readRegularFileNoFollow(at: url,
-                                               flags: O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, maxBytes: maxB)
+            return try readRegularFileNoFollow(at: url, flags: O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC,
+                                               maxBytes: maxB)
         } catch let NoFollowReadError.tooLarge(sz) {
             throw EditorThemeStoreError.invalid(.exceedsMaximumSize(byteCount: Int(clamping: sz)))
         } catch { throw EditorThemeStoreError.unreadable }
@@ -161,21 +148,11 @@ struct EditorThemeLibrary {
         guard let url = themeURL(identifier), fileManager.fileExists(atPath: url.path) else { return nil }; return url
     }
 
-    @discardableResult func moveToTrash(identifier: String) throws -> URL {
-        guard let url = existingFileURL(identifier: identifier)
-        else { throw EditorThemeStoreError.notFound(identifier) }
-        var trashed: NSURL?
-        do { try fileManager.trashItem(at: url, resultingItemURL: &trashed) } catch {
-            throw EditorThemeStoreError.failedToStore
-        }
-        guard let trashed else { throw EditorThemeStoreError.failedToStore }; return trashed as URL
-    }
-
-    private func themeURL(_ id: String) -> URL? {
+    func themeURL(_ id: String) -> URL? {
         guard CustomThemeValidation.isIdentifier(id), !id.contains("/") else { return nil }
         let url = directory.appendingPathComponent("\(id).json", isDirectory: false)
-        return url.standardizedFileURL.deletingLastPathComponent().path == directory.standardizedFileURL
-            .path ? url : nil
+        return url.standardizedFileURL.deletingLastPathComponent().path == directory.standardizedFileURL.path
+            ? url : nil
     }
 }
 
@@ -195,24 +172,39 @@ struct EditorThemeLibrary {
     @discardableResult func importEditorTheme(from url: URL) throws -> EditorThemeImportResult {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        let data = try editorThemeLibrary.readThemeFile(at: url)
-        let res = try editorThemeLibrary.importTheme(data: data) { confirmEditorThemeReplacement($0.id, $0.name) }
-        if case let .imported(doc) = res {
-            importedEditorThemes = Self.sortedThemes(editorThemeLibrary.loadCatalog().themes)
-            applyEditorThemeSelection(identifier: doc.id, theme: .standard, syntaxTheme: .resolving(doc), notice: nil)
+        let lib = editorThemeLibrary, data = try lib.readThemeFile(at: url)
+        let doc = try CustomThemeValidation.validate(data).mapError(EditorThemeStoreError.invalid).get()
+        guard let dest = lib.themeURL(doc.id) else { throw EditorThemeStoreError.invalid(.identifier) }
+        if lib.fileManager.fileExists(atPath: dest.path), !confirmEditorThemeReplacement(doc.id, doc.name) {
+            return .replacementDeclined(id: doc.id)
         }
-        return res
+        do {
+            try lib.fileManager.createDirectory(at: lib.directory, withIntermediateDirectories: true)
+            try data.write(to: dest, options: .atomic)
+        } catch { throw EditorThemeStoreError.failedToStore }
+        importedEditorThemes = Self.sortedThemes(lib.loadCatalog().themes)
+        applyEditorThemeSelection(identifier: doc.id, theme: .standard, syntaxTheme: .resolving(doc), notice: nil)
+        return .imported(doc)
     }
 
     func revealSelectedEditorTheme() {
-        if let url = editorThemeLibrary
-            .existingFileURL(identifier: editorThemeIdentifier) { revealEditorThemeFile(url) }
+        if let url = editorThemeLibrary.existingFileURL(identifier: editorThemeIdentifier) {
+            revealEditorThemeFile(url)
+        }
     }
 
     @discardableResult func removeSelectedEditorTheme() throws -> URL {
-        let trashed = try editorThemeLibrary.moveToTrash(identifier: editorThemeIdentifier)
-        importedEditorThemes = Self.sortedThemes(editorThemeLibrary.loadCatalog().themes)
-        setEditorTheme(.standard); return trashed
+        let lib = editorThemeLibrary
+        guard let url = lib.existingFileURL(identifier: editorThemeIdentifier) else {
+            throw EditorThemeStoreError.notFound(editorThemeIdentifier)
+        }
+        var trashed: NSURL?
+        do { try lib.fileManager.trashItem(at: url, resultingItemURL: &trashed) } catch {
+            throw EditorThemeStoreError.failedToStore
+        }
+        guard let trashed else { throw EditorThemeStoreError.failedToStore }
+        importedEditorThemes = Self.sortedThemes(lib.loadCatalog().themes); setEditorTheme(.standard)
+        return trashed as URL
     }
 
     func dismissEditorThemeFallbackNotice() {

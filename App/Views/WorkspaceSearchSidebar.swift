@@ -4,8 +4,7 @@ import MarkdownCore
 import SwiftUI
 import WorkspaceKit
 
-@MainActor
-final class SearchSidebarRuntime: ObservableObject {
+@MainActor final class SearchSidebarRuntime: ObservableObject {
     let focusAttempt = WorkspaceSearchFocusAttemptController(), restoration = WorkspaceSearchFocusAttemptController()
     let sectionsCache = WorkspaceSearchResultSectionsCache()
     var memoInputs: WorkspaceSearchResultsPresentationInputs?
@@ -41,16 +40,28 @@ struct WorkspaceSearchSidebar: View {
 
     var body: some View {
         let app = appState, ui = app.windowState.workspaceSearchUI, acc = WorkspaceSearchAccessibility.self
+        let queryB = Binding(get: { app.windowState.workspaceSearchUI.queryText },
+                             set: { app.updateWorkspaceSearchQueryText($0) })
+        let caseB = Binding(get: { app.windowState.workspaceSearchUI.matchCase },
+                            set: { app.setWorkspaceSearchMatchCase($0) })
+        let wordB = Binding(get: { app.windowState.workspaceSearchUI.wholeWord },
+                            set: { app.setWorkspaceSearchWholeWord($0) })
+        let keyState = windowKeyState
+        let probeBox = NSViewBox(make: WindowAttachmentProbeView.init, update: { [weak keyState] vw in
+            vw.notifiesOnLayout = true
+            vw.onWindowChange = { [weak keyState] win in
+                Task { @MainActor in
+                    keyState?.attach(to: win); keyState?.refreshBoundSearchFieldIfNeeded()
+                }
+            }
+            if let win = vw.window { keyState?.attach(to: win) }
+        })
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                     WorkspaceSearchQueryField(
-                        text: .init(
-                            get: { app.windowState.workspaceSearchUI.queryText },
-                            set: { app.updateWorkspaceSearchQueryText($0) }
-                        ),
-                        windowKeyState: windowKeyState, isEnabled: app.canUseWorkspaceSearch,
+                        text: queryB, windowKeyState: windowKeyState, isEnabled: app.canUseWorkspaceSearch,
                         onMoveDownToResults: moveDownFromQueryField, onEscapeToEditor: escapeToEditor,
                         onFocusTraversal: cancelHandoffForTraversal
                     ).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
@@ -61,72 +72,56 @@ struct WorkspaceSearchSidebar: View {
                     }
                 }.padding(.horizontal, 10).padding(.vertical, 5).background(Capsule().fill(.quaternary))
                 HStack(spacing: 6) {
-                    Toggle(isOn: .init(
-                        get: { app.windowState.workspaceSearchUI.matchCase },
-                        set: { app.setWorkspaceSearchMatchCase($0) }
-                    )) { Text("Aa").font(.system(.callout, design: .rounded).weight(.semibold)) }
+                    Toggle(isOn: caseB) { Text("Aa").font(.system(.callout, design: .rounded).weight(.semibold)) }
                         .toggleStyle(.button).help("Match Case (off = smart case)").accessibilityLabel("Match Case")
                         .accessibilityIdentifier(acc.matchCase).disabled(!app.canUseWorkspaceSearch)
-                    Toggle(isOn: .init(
-                        get: { app.windowState.workspaceSearchUI.wholeWord },
-                        set: { app.setWorkspaceSearchWholeWord($0) }
-                    )) { Text("Whole Word").font(.callout) }.toggleStyle(.button).help("Match whole words only")
-                        .accessibilityLabel("Whole Word").accessibilityIdentifier(acc.wholeWord)
-                        .disabled(!app.canUseWorkspaceSearch)
+                    Toggle(isOn: wordB) { Text("Whole Word").font(.callout) }.toggleStyle(.button)
+                        .help("Match whole words only").accessibilityLabel("Whole Word")
+                        .accessibilityIdentifier(acc.wholeWord).disabled(!app.canUseWorkspaceSearch)
                 }
             }.padding(.horizontal, 10).padding(.vertical, 8)
             resultsList.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(WindowAttachmentProbe(
-            notifiesOnLayout: true,
-            onUpdate: { [weak windowKeyState] win in if let win { windowKeyState?.attach(to: win) } },
-            onWindowChange: { [weak windowKeyState] win in
-                Task { @MainActor in
-                    windowKeyState?.attach(to: win); windowKeyState?.refreshBoundSearchFieldIfNeeded()
-                }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(probeBox)
+            .onAppear { refreshPresentation(); scheduleFocusAttempt(); publishProbe() }
+            .task(id: ui.focusRequestID) { await Task.yield(); scheduleFocusAttempt() }
+            .onDisappear {
+                rt.lifecycleEpoch &+= 1; rt.intentToken &+= 1; setHandoffPending(false)
+                rt.isResultsRoutingReady = false; rt.focusAttempt.cancel(); rt.restoration.cancel()
             }
-        ))
-        .onAppear { refreshPresentation(); scheduleFocusAttempt(); publishProbe() }
-        .task(id: ui.focusRequestID) { await Task.yield(); scheduleFocusAttempt() }
-        .onDisappear {
-            rt.lifecycleEpoch &+= 1; rt.intentToken &+= 1; setHandoffPending(false)
-            rt.isResultsRoutingReady = false; rt.focusAttempt.cancel(); rt.restoration.cancel()
-        }
-        .onChange(of: ui.focusRequestID) { _, _ in
-            setHandoffPending(false); lowerResultsFocus(); scheduleFocusAttempt()
-        }
-        .onChange(of: [
-            windowKeyState.keyEpoch, windowKeyState.searchFieldMountEpoch, app.windowState.workspaceSearchFocusKeyEpoch,
-        ]) { _, _ in scheduleFocusAttempt() }
-        .onChange(of: app.windowState.workspaceSearchState.queryGeneration) { _, _ in resetSelectionForNewQuery() }
-        .onChange(of: isResultsFocused) { _, _ in publishProbe(); Task { @MainActor in emitDebug(.focusSurface) } }
-        .onChange(of: selectedResultRowID) { _, _ in publishProbe() }
-        .onChange(of: app.windowState.workspaceSearchState) { _, _ in
-            refreshPresentation()
-            let resolved = WorkspaceSearchSelectionNavigation.resolvedSelection(
-                selectedResultRowID, orderedIDs: WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentation),
-                queryGeneration: app.windowState.workspaceSearchState.queryGeneration
-            )
-            if resolved != selectedResultRowID { selectedResultRowID = resolved; publishProbe() }
-        }
-        .onChange(of: ui.queryText) { _, val in
-            if val.isEmpty { resetSelectionForNewQuery() } else { refreshPresentation() }
-        }
-        .onChange(of: [app.canUseWorkspaceSearch, app.isWorkspaceSearchReady]) { _, _ in refreshPresentation() }
+            .onChange(of: ui.focusRequestID) { _, _ in
+                setHandoffPending(false); lowerResultsFocus(); scheduleFocusAttempt()
+            }
+            .onChange(of: [
+                windowKeyState.keyEpoch, windowKeyState.searchFieldMountEpoch,
+                app.windowState.workspaceSearchFocusKeyEpoch,
+            ]) { _, _ in scheduleFocusAttempt() }
+            .onChange(of: app.windowState.workspaceSearchState.queryGeneration) { _, _ in resetSelectionForNewQuery() }
+            .onChange(of: isResultsFocused) { _, _ in publishProbe(); Task { @MainActor in emitDebug(.focusSurface) } }
+            .onChange(of: selectedResultRowID) { _, _ in publishProbe() }
+            .onChange(of: app.windowState.workspaceSearchState) { _, _ in
+                refreshPresentation()
+                let resolved = WorkspaceSearchSelectionNavigation.resolvedSelection(
+                    selectedResultRowID, orderedIDs: WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentation),
+                    queryGeneration: app.windowState.workspaceSearchState.queryGeneration
+                )
+                if resolved != selectedResultRowID { selectedResultRowID = resolved; publishProbe() }
+            }
+            .onChange(of: ui.queryText) { _, val in
+                if val.isEmpty { resetSelectionForNewQuery() } else { refreshPresentation() }
+            }
+            .onChange(of: [app.canUseWorkspaceSearch, app.isWorkspaceSearchReady]) { _, _ in refreshPresentation() }
         #if DEBUG
             .overlay(alignment: .topLeading) {
                 let pfx = "plainsong.debug.workspaceSearch."
+                let items = [
+                    ("\(pfx)focusSurface", "Workspace search focus \(dbg.focusSurface)"),
+                    ("\(pfx)reducerEvent", "Workspace search reducer \(dbg.reducerSequence) \(dbg.reducerEvent)"),
+                    ("\(pfx)activation",
+                     "Workspace search activation \(dbg.activationSequence) \(dbg.activationState)"),
+                    ("\(pfx)escape", "Workspace search escape \(dbg.escapeState)"),
+                ]
                 ZStack {
-                    ForEach([
-                        ("\(pfx)focusSurface", "Workspace search focus \(dbg.focusSurface)"),
-                        ("\(pfx)reducerEvent", "Workspace search reducer \(dbg.reducerSequence) \(dbg.reducerEvent)"),
-                        (
-                            "\(pfx)activation",
-                            "Workspace search activation \(dbg.activationSequence) \(dbg.activationState)"
-                        ),
-                        ("\(pfx)escape", "Workspace search escape \(dbg.escapeState)"),
-                    ], id: \.0) { id, text in
+                    ForEach(items, id: \.0) { id, text in
                         Text(text).accessibilityElement(children: .ignore).accessibilityIdentifier(id)
                             .accessibilityLabel(text)
                     }
@@ -196,8 +191,7 @@ extension WorkspaceSearchSidebar {
     }
 
     func moveDownFromQueryField() {
-        refreshPresentation()
-        let ordered = WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentation)
+        refreshPresentation(); let ordered = WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentation)
         guard !ordered.isEmpty else { return }
         rt.focusAttempt.cancel(); setHandoffPending(false); windowKeyState.window?.makeFirstResponder(nil)
         selectedResultRowID = WorkspaceSearchSelectionNavigation.reduce(
@@ -207,8 +201,7 @@ extension WorkspaceSearchSidebar {
         emitDebug(.reducer(.selectFirst)); rt.intentToken &+= 1; let token = rt.intentToken
         rt.isResultsRoutingReady = false; isResultsFocused = true; publishProbe()
         Task { @MainActor in
-            guard rt.intentToken == token else { return }
-            await Task.yield()
+            guard rt.intentToken == token else { return }; await Task.yield()
             guard rt.intentToken == token, resultsKeyRouter.requestFocus() else { return }
             rt.isResultsRoutingReady = true; publishProbe(); emitDebug(.focusSurface)
         }
@@ -234,12 +227,39 @@ extension WorkspaceSearchSidebar {
         let handoffToken = rt.intentToken
         let kind: WorkspaceSearchFocusAttemptController.AttemptKind = forceQueryField ? .forcedHandoff : .requestedFocus
         let installed = rt.focusAttempt.replace(kind: kind, token: forceQueryField ? handoffToken : reqID) {
-            await WorkspaceSearchFocusAttemptLoop.run(
-                appState: app, tracker: tracker, attemptID: reqID, force: forceQueryField
-            )
-            if forceQueryField, rt.intentToken == handoffToken { setHandoffPending(false) }
-            emitDebug(.focusSurface)
+            await runFocusAttempt(appState: app, tracker: tracker, attemptID: reqID, force: forceQueryField)
+            if forceQueryField, rt.intentToken == handoffToken { setHandoffPending(false) }; emitDebug(.focusSurface)
         }
         if installed, kind == .requestedFocus { emitDebug(.requestedAttempt(reqID)) }
+    }
+
+    private func runFocusAttempt(
+        appState: AppState, tracker: WindowKeyStateTracker, attemptID: UInt64, force: Bool
+    ) async {
+        let isPending: () -> Bool = {
+            let ui = appState.windowState.workspaceSearchUI
+            return ui.focusRequestID == attemptID && WorkspaceSearchFocusArbitration.shouldApplyFocus(
+                requestID: attemptID, appliedID: ui.focusAppliedID, supersededID: ui.focusSupersededID,
+                isKeyWindow: true
+            )
+        }
+        var streak = 0
+        await AppKitFocusCoordinator.settle(observeWindow: tracker.window) {
+            guard appState.isWorkspaceSearchFocusKeyWindow(tracker.window) else { streak = 0; return .retry }
+            if !force, !isPending() { return .done }
+            tracker.refreshBoundSearchFieldIfNeeded()
+            guard let win = tracker.window else { streak = 0; return .retry }
+            let field = tracker.resolvedSearchField()
+            if !WorkspaceSearchFieldFocus.isSearchFieldFirstResponder(in: win, expectedField: field),
+               let target = field ?? WorkspaceSearchFieldFocus.findSearchTextField(in: win.contentView),
+               WorkspaceSearchFieldFocus.matchesSearchField(target),
+               appState.isWorkspaceSearchFocusKeyWindow(tracker.window)
+            { win.makeFirstResponder(nil); _ = win.makeFirstResponder(target) }
+            guard WorkspaceSearchFieldFocus.isSearchFieldFirstResponder(
+                in: win, expectedField: tracker.resolvedSearchField()
+            ), appState.isWorkspaceSearchFocusKeyWindow(tracker.window) else { streak = 0; return .retry }
+            if force { streak += 1; return streak >= 3 ? .done : .retry }
+            if isPending() { appState.markWorkspaceSearchFocusApplied(attemptID) }; return .done
+        }
     }
 }

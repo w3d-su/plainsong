@@ -97,8 +97,10 @@ private struct DirtyOverlayInput: Sendable { let fileURL: URL, fileKind: FileKin
                       && workspaceRootContext.workspaceSearchRootAuthority == rootAuth) else { return }
             if let base = computed, let capGen, let loc,
                workspaceRootContext.workspaceInstalledCaptureGeneration == capGen
-            { windowState.completionWorkspaceBaseCache = .init(captureGeneration: capGen,
-                                                               currentFileLocation: loc, base: base) }
+            {
+                windowState.completionWorkspaceBaseCache = .init(captureGeneration: capGen,
+                                                                 currentFileLocation: loc, base: base)
+            }
             if !windowState.completionWorkspace.isLiterallyIdentical(to: ws) { windowState.completionWorkspace = ws }
         }
     }
@@ -118,9 +120,8 @@ private struct DirtyOverlayInput: Sendable { let fileURL: URL, fileKind: FileKin
             }
             let comp: CompletionWorkspaceBase?? = cached != nil ? nil : .some(base)
             guard let base else {
-                let fb = CompletionWorkspace(currentFilePath: loc.fileURL.lastPathComponent,
-                                             currentFileHeadingAnchors: [])
-                return (fb, comp)
+                return (CompletionWorkspace(currentFilePath: loc.fileURL.lastPathComponent,
+                                            currentFileHeadingAnchors: []), comp)
             }
             return (prov.workspace(base: base, currentText: text), comp)
         }.value
@@ -131,14 +132,10 @@ private struct DirtyOverlayInput: Sendable { let fileURL: URL, fileKind: FileKin
             .sorted { Self.pathLT($0.url.absoluteString, $1.url.absoluteString) }.map(\.session)
         var seen: Set<ObjectIdentifier> = [], inputs: [DirtyOverlayInput] = []
         for ses in registry.sessions(from: [.windowDocuments]) + cached where ses.isDirty {
-            var unanchored: FSLocation?
-            if case let .proven(pr)? = registry[ses]
-                .unanchoredOwnershipProof { unanchored = pr.installedWorkspaceLocation }
-            let ret = anchoredSessionFileBinding(for: ses)?.location ?? unanchored
-            guard seen.insert(ObjectIdentifier(ses)).inserted, ret?.rootAuthority == rootAuthority,
-                  let fileURL = ret?.fileURL, !registry[fileURL].isDetached, FileKind(url: fileURL) == ses.fileKind
-            else { continue }
-            inputs.append(.init(fileURL: fileURL, fileKind: ses.fileKind, text: ses.text))
+            guard seen.insert(ObjectIdentifier(ses)).inserted,
+                  let ret = retainedWorkspaceFileLocation(for: ses), ret.rootAuthority == rootAuthority,
+                  !registry[ret.fileURL].isDetached, FileKind(url: ret.fileURL) == ses.fileKind else { continue }
+            inputs.append(.init(fileURL: ret.fileURL, fileKind: ses.fileKind, text: ses.text))
         }
         return try await withThrowingTaskGroup(of: WorkspaceSearchOverlayCollection.self) { group in
             group.addTask(priority: .utility) { [inputs] in
@@ -217,7 +214,7 @@ private struct DirtyOverlayInput: Sendable { let fileURL: URL, fileKind: FileKin
     }
 
     func requestEditorFocus() {
-        storeEditorFocusRequestID(editorFocusRequestID + 1)
+        editorFocusRequestID += 1
     }
 
     var isExperimentalWYSIWYGAvailable: Bool {
@@ -242,18 +239,20 @@ private struct DirtyOverlayInput: Sendable { let fileURL: URL, fileKind: FileKin
     }
 
     func dismissWYSIWYGFallbackMessage() {
-        if wysiwygFallbackMessage != nil { storeWYSIWYGFallbackMessage(nil) }
+        if wysiwygFallbackMessage != nil { wysiwygFallbackMessage = nil }
     }
 
     func setLayoutMode(_ requested: EditorLayoutMode) {
-        if requested == .wysiwyg, !isExperimentalWYSIWYGAvailable { fallbackWYSIWYGIfUnavailable() } else {
-            dismissWYSIWYGFallbackMessage(); applyLayoutMode(requested)
-        }
+        if requested == .wysiwyg, !isExperimentalWYSIWYGAvailable {
+            let reason = preferences.experimentalWYSIWYGEnabled
+                ? "WYSIWYG editor mechanism is unhealthy" : "Experimental WYSIWYG is disabled"
+            applyLayoutMode(.sourceOnly, fallbackReason: reason)
+        } else { dismissWYSIWYGFallbackMessage(); applyLayoutMode(requested) }
     }
 
     func handleWYSIWYGMechanismFailure(_ reason: String) {
         guard isWYSIWYGMechanismHealthy || layoutMode == .wysiwyg else { return }
-        storeWYSIWYGMechanismHealthy(false); applyLayoutMode(.sourceOnly, fallbackReason: reason)
+        isWYSIWYGMechanismHealthy = false; applyLayoutMode(.sourceOnly, fallbackReason: reason)
     }
 
     func observeCurrentDocument() {
@@ -281,22 +280,16 @@ private struct DirtyOverlayInput: Sendable { let fileURL: URL, fileKind: FileKin
     }
 
     func handlePreferencesChanged() {
-        if layoutMode == .wysiwyg, !isExperimentalWYSIWYGAvailable { fallbackWYSIWYGIfUnavailable() }
+        if layoutMode == .wysiwyg, !isExperimentalWYSIWYGAvailable { setLayoutMode(.wysiwyg) }
         objectWillChange.send(); scheduleAutosave()
-    }
-
-    private func fallbackWYSIWYGIfUnavailable() {
-        let reason = preferences.experimentalWYSIWYGEnabled
-            ? "WYSIWYG editor mechanism is unhealthy" : "Experimental WYSIWYG is disabled"
-        applyLayoutMode(.sourceOnly, fallbackReason: reason)
     }
 
     private func applyLayoutMode(_ mode: EditorLayoutMode, fallbackReason: String? = nil) {
         if let reason = fallbackReason {
             let msg = "\(reason); falling back to source-only layout without changing source text."
-            storeWYSIWYGFallbackMessage(msg); NSLog("[Plainsong] %@", msg)
+            wysiwygFallbackMessage = msg; NSLog("[Plainsong] %@", msg)
         }
-        if layoutMode != mode { storeLayoutMode(mode) }
+        if layoutMode != mode { layoutMode = mode }
         registry.userDefaults.set(mode.rawValue, forKey: Self.layoutModeDefaultsKey)
     }
 }

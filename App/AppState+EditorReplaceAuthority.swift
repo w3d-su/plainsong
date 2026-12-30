@@ -7,15 +7,17 @@ struct EditorReplaceAuthorityStamp: Equatable {
     let generation: UInt64; let session: ObjectIdentifier; let sourceRevision: Int
 }
 
-@MainActor
-final class EditorReplaceAuthorityState {
+@MainActor final class EditorReplaceAuthorityState {
     private(set) var generation: UInt64 = 0
     var lastAuthorizationRecord: EditorReplaceAuthorizationRecord?, willCheckCommitForTesting: (() -> Void)?
     private struct AdvanceObserver { weak var owner: AnyObject?; let body: (StaticString, UInt) -> Void }
-    private var advanceObservers: [ObjectIdentifier: AdvanceObserver] = [:], keyWindowObservation: WindowKeyObserver?
+    private var advanceObservers: [ObjectIdentifier: AdvanceObserver] = [:]
+    private nonisolated(unsafe) var keyTokens: [NSObjectProtocol] = []
     var advanceObserverCount: Int {
         advanceObservers.count
     }
+
+    deinit { keyTokens.forEach(NotificationCenter.default.removeObserver) }
 
     func observeAdvances(from owner: AnyObject, body: @escaping (StaticString, UInt) -> Void) {
         advanceObservers = advanceObservers.filter { $0.value.owner != nil }
@@ -24,14 +26,17 @@ final class EditorReplaceAuthorityState {
 
     func advance(fileID: StaticString = #fileID, line: UInt = #line) {
         precondition(generation < .max, "Replace authority generation exhausted"); generation += 1
-        for obs in advanceObservers.values where obs.owner != nil {
-            obs.body(fileID, line)
-        }
+        advanceObservers.values.filter { $0.owner != nil }.forEach { $0.body(fileID, line) }
     }
 
     func observeKeyWindowChangesIfNeeded() {
-        if keyWindowObservation == nil {
-            keyWindowObservation = WindowKeyObserver(synchronousMainThread: true) { [weak self] in self?.advance() }
+        guard keyTokens.isEmpty else { return }
+        keyTokens = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                if Thread.isMainThread { MainActor.assumeIsolated { self?.advance() } } else {
+                    Task { @MainActor in self?.advance() }
+                }
+            }
         }
     }
 }
@@ -43,15 +48,15 @@ enum EditorReplaceAuthorizationRefusal: Equatable, Sendable {
     case detachedRecoveryAuthority, pendingEditorSource
 }
 
-enum EditorReplaceAuthorizationDecision: Equatable,
-    Sendable { case allowed, refused(EditorReplaceAuthorizationRefusal) }
+enum EditorReplaceAuthorizationDecision: Equatable, Sendable {
+    case allowed, refused(EditorReplaceAuthorizationRefusal)
+}
+
 enum EditorReplaceAuthorizationCheckpoint: Equatable, Sendable { case validation, commit }
 
-@MainActor
-final class EditorReplaceAuthorizationRecord {
+@MainActor final class EditorReplaceAuthorizationRecord {
     private(set) var checkpoints: [EditorReplaceAuthorizationCheckpoint] = []
     private(set) var refusal: EditorReplaceAuthorizationRefusal?
-
     func note(_ checkpoint: EditorReplaceAuthorizationCheckpoint, _ decision: EditorReplaceAuthorizationDecision) {
         checkpoints.append(checkpoint); if case let .refused(reason) = decision { refusal = reason }
     }
@@ -75,8 +80,7 @@ enum EditorReplaceCommandResult: Equatable {
     case delivered(EditorReplaceOutcome)
 }
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     var editorReplaceAuthorityGeneration: UInt64 {
         editorFindHost.replaceAuthority.generation
     }
@@ -86,10 +90,8 @@ extension AppState {
     }
 
     func noteEditorReplaceAuthorityInputDidChange(fileID: StaticString = #fileID, line: UInt = #line) {
-        advanceEditorReplaceAuthorityGeneration(
-            fileID: fileID,
-            line: line
-        ); scheduleStaleEditorReplaceBlockedStatusCheck()
+        advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
+        scheduleStaleEditorReplaceBlockedStatusCheck()
     }
 
     func advanceEditorReplaceAuthorityGeneration(fileID: StaticString = #fileID, line: UInt = #line) {
@@ -97,11 +99,8 @@ extension AppState {
     }
 
     func currentEditorReplaceAuthorityStamp(for session: DocumentSession) -> EditorReplaceAuthorityStamp {
-        .init(
-            generation: editorReplaceAuthorityGeneration,
-            session: ObjectIdentifier(session),
-            sourceRevision: session.version
-        )
+        .init(generation: editorReplaceAuthorityGeneration, session: ObjectIdentifier(session),
+              sourceRevision: session.version)
     }
 
     func editorReplaceExternalResolutionDidComplete(
@@ -112,15 +111,11 @@ extension AppState {
         clearEditorReplaceStatus(fileID: fileID, line: line); refreshEditorFindCounterFromAppSource()
     }
 
-    @discardableResult
-    func refreshEditorFindCounterFromAppSource() -> Bool {
+    @discardableResult func refreshEditorFindCounterFromAppSource() -> Bool {
         let ctrl = editorFindHost.controller, rev = UInt64(max(0, shownSession.version))
         guard ctrl.query != nil, ctrl.documentBinding.identity == activeEditorDocumentIdentity,
-              ctrl.documentBinding.revision != rev || !ExactSourceText.matches(
-                  ctrl.documentBinding.text,
-                  shownSession.text
-              )
-        else { return false }
+              ctrl.documentBinding.revision != rev
+              || !ExactSourceText.matches(ctrl.documentBinding.text, shownSession.text) else { return false }
         ensureEditorFindSessionObserverInstalled()
         ctrl.documentTextDidChange(text: shownSession.text, revision: rev); return true
     }
@@ -138,7 +133,7 @@ extension AppState {
         if rec.externalReloadTask != nil { return .refused(.externalResolutionInFlight) }
         if urlRec?.deferredExternalResolution != nil { return .refused(.externalResolutionSuspended) }
         if hasPendingEditorSource(for: session) { return .refused(.pendingEditorSource) }
-        if let stateURL, urlRec?.pendingExternalText != nil || urlRec?.pendingExternalFileVersion != nil
+        if let stateURL, urlRec?.hasExternalConflict == true
             || windowState.externalChangePrompt?.fileURL.matchesPath(stateURL) == true
         { return .refused(.externalChangeAwaitingChoice) }
         return rec.externalDiskInspectionTask != nil ? .refused(.externalObservationPending) : .allowed
@@ -165,10 +160,9 @@ extension AppState {
         }
     }
 
-    @discardableResult
-    func performEditorReplace(replacement: String,
-                              invocation: EditorReplaceInvocation = .menu) -> EditorReplaceCommandResult
-    {
+    @discardableResult func performEditorReplace(
+        replacement: String, invocation: EditorReplaceInvocation = .menu
+    ) -> EditorReplaceCommandResult {
         switch makeEditorReplacePlan(replacement: replacement) {
         case let .failure(.ineligible(reason)): .ineligible(reason)
         case let .failure(.noKeyWindowEditor(reason)): .notDelivered(reason)
@@ -194,10 +188,9 @@ extension AppState {
             let session = shownSession
             return .success(.init(
                 stamp: currentEditorReplaceAuthorityStamp(for: session), editorStamp: editorStamp,
-                request: .init(
-                    documentIdentity: ctrl.documentBinding.identity, sourceRevision: ctrl.documentBinding.revision,
-                    queryGeneration: ctrl.queryGeneration, session: findSession, replacement: replacement
-                ),
+                request: .init(documentIdentity: ctrl.documentBinding.identity,
+                               sourceRevision: ctrl.documentBinding.revision, queryGeneration: ctrl.queryGeneration,
+                               session: findSession, replacement: replacement),
                 session: session
             ))
         }
@@ -250,9 +243,7 @@ extension AppState {
                 else { host.didAnnounceReplacePreparation = false; return }
                 if !host.didAnnounceReplacePreparation,
                    let text = EditorReplaceStatusText.progress(editorReplaceActivity)
-                {
-                    host.didAnnounceReplacePreparation = true; announceEditorReplaceStatus(text)
-                }
+                { host.didAnnounceReplacePreparation = true; announceEditorReplaceStatus(text) }
             }
         }
     }
@@ -267,12 +258,10 @@ extension AppState {
         let prev = editorFindHost.ui.replacementValidity, validity = EditorReplacePlanning.validateReplacement(text)
         mutateEditorFindUI { $0.replacementText = text; $0.replacementValidity = validity }
         setEditorReplaceReplacement(text); clearEditorReplaceStatus()
-        if validity != prev,
-           let error = EditorReplaceStatusText.fieldError(validity) { announceEditorReplaceStatus(error) }
+        if validity != prev, let err = EditorReplaceStatusText.fieldError(validity) { announceEditorReplaceStatus(err) }
     }
 
-    @discardableResult
-    func clearEditorReplaceStatus(fileID: StaticString = #fileID, line: UInt = #line) -> UInt64 {
+    @discardableResult func clearEditorReplaceStatus(fileID: StaticString = #fileID, line: UInt = #line) -> UInt64 {
         let host = editorFindHost, next = host.replaceStatusSerial &+ 1
         host.traceReplaceBarAction("clearReplaceStatus serial->\(next)", fileID: fileID, line: line)
         host.replaceStatusSerial = next
@@ -307,15 +296,14 @@ extension AppState {
     }
 
     private func isEditorReplaceBarActionAllowed(from window: NSWindow?) -> Bool {
-        let ok = hasOpenDocument && editorFindHost.ui.isReplaceRowActive && editorFindHost.ui
-            .replacementValidity == .valid
+        let ui = editorFindHost.ui
+        let ok = hasOpenDocument && ui.isReplaceRowActive && ui.replacementValidity == .valid
             && window != nil && window === editorFindKeyWindow()
         editorFindHost.traceReplaceBarAction("barAction ok=\(ok) window=\(window?.windowNumber ?? -1)"); return ok
     }
 
     private func runEditorReplace(invocation: EditorReplaceInvocation) -> EditorReplaceCommandResult {
-        installEditorReplacePresentationIfNeeded()
-        let serial = clearEditorReplaceStatus()
+        installEditorReplacePresentationIfNeeded(); let serial = clearEditorReplaceStatus()
         let result = performEditorReplace(replacement: editorFindHost.ui.replacementText, invocation: invocation)
         publishEditorReplaceStatus(EditorReplaceStatusText.status(for: result), serial: serial); return result
     }
@@ -335,8 +323,7 @@ extension AppState {
 
     private func publishEditorReplaceStatus(_ status: EditorReplaceStatus?, serial: UInt64) {
         let host = editorFindHost; guard serial == host.replaceStatusSerial, host.ui.isReplaceRowActive else { return }
-        host.replaceStatus = status; objectWillChange.send()
-        if let status { announceEditorReplaceStatus(status.text) }
+        host.replaceStatus = status; objectWillChange.send(); if let status { announceEditorReplaceStatus(status.text) }
     }
 
     func announceEditorReplaceStatus(_ text: String) {

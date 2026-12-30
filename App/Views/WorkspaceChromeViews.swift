@@ -1,7 +1,6 @@
 import AppKit
 import EditorKit
 import MarkdownCore
-import PreviewKit
 import SwiftUI
 import WorkspaceKit
 
@@ -96,14 +95,6 @@ struct WorkspaceStatusBar: View {
             }.fixedSize(); Spacer()
         }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
             .padding(.horizontal, 12).frame(height: 24).accessibilityElement(children: .combine)
-    }
-}
-
-@MainActor final class LazyPreviewController: ObservableObject {
-    private(set) var controller: PreviewController?
-    func controller(configure: (PreviewController) -> Void) -> PreviewController {
-        if let controller { return controller }
-        let created = PreviewController(); configure(created); controller = created; return created
     }
 }
 
@@ -204,8 +195,13 @@ struct WorkspaceMutationRecoveryBanner: View {
         case .showEditorCopy: pr?.operation == .textRecovery ? "Show Recovery Copy" : "Show Editor Copy"
         case .stopTracking, nil: "Stop Tracking"
         }
+        let reg = appState.registry
+        let failPfx = reg.workspaceMutationOperationRecoveryLoadFailed && reg.workspaceMutationTextRecoveryLoadFailed
+            ? "Workspace operation and editor-text recovery"
+            : reg.workspaceMutationOperationRecoveryLoadFailed ? "Workspace operation recovery" : "Editor-text recovery"
         let msg: String = if appState.hasWorkspaceMutationRecoveryLoadFailure {
-            appState.mutationRecoveryLoadFailureMessage
+            "\(failPfx) could not be loaded. "
+                + "File access is paused until the unreadable recovery is preserved separately."
         } else if let pr {
             switch pr.operation {
             case .creation: "The creation result for \(pr.sourceURL.lastPathComponent) is uncertain."
@@ -273,7 +269,11 @@ struct ExportHTMLStatusBanner: View {
                     if let url = nt.revealURL {
                         Button("Reveal in Finder") { revealInFinder(url) }.accessibilityIdentifier(ax.reveal)
                     }
-                    Button("Dismiss") { appState.dismissExportHTMLNotice() }.accessibilityIdentifier(ax.dismiss)
+                    Button("Dismiss") {
+                        if case .notice = appState.windowState.exportHTMLStatus {
+                            appState.windowState.exportHTMLStatus = nil
+                        }
+                    }.accessibilityIdentifier(ax.dismiss)
                 }
             }.padding(10).background(Color(nsColor: .controlBackgroundColor))
         }

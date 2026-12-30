@@ -58,40 +58,48 @@ struct EditorThemeChoice: Identifiable, Equatable { var id: String, name: String
         revealEditorThemeFile = { revealInFinder($0) }
         let defB: (String, Bool) -> Bool = { ud.object(forKey: $0) as? Bool ?? $1 }
         let defD: (String, Double) -> Double = { ud.object(forKey: $0) as? Double ?? $1 }
-        func raw<T: RawRepresentable>(_ key: String, _ fb: T) -> T where T.RawValue == String {
-            ud.string(forKey: key).flatMap(T.init) ?? fb
+        let key = Keys.self
+        func raw<T: RawRepresentable>(_ name: String, _ fb: T) -> T where T.RawValue == String {
+            ud.string(forKey: name).flatMap { T(rawValue: $0) } ?? fb
         }
-        defaultFolderURL = Self.resolveDefaultFolder(from: ud)
-        let sec = defD(Keys.autosaveIntervalSeconds, Self.defaultAutosaveIntervalSeconds)
+        defaultFolderURL = ud.data(forKey: key.defaultFolderBookmarkData).flatMap { data in
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope],
+                                     relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+            if stale, let fresh = try? SecurityScopedAccess.withAccess(to: url, {
+                try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil,
+                                     relativeTo: nil)
+            }) { ud.set(fresh, forKey: key.defaultFolderBookmarkData) }
+            return url
+        }
+        let sec = defD(key.autosaveIntervalSeconds, Self.defaultAutosaveIntervalSeconds)
         autosaveIntervalSeconds = min(max(sec, Self.minimumAutosaveIntervalSeconds),
                                       Self.maximumAutosaveIntervalSeconds)
-        appAppearance = raw(Keys.appAppearance, .system)
-        editorFontName = ud.string(forKey: Keys.editorFontName) ?? MarkdownSyntaxHighlighter.systemMonospacedFontName
-        let fsz = defD(Keys.editorFontSize, Double(MarkdownSyntaxHighlighter.defaultFont.pointSize))
+        appAppearance = raw(key.appAppearance, .system); previewTheme = raw(key.previewTheme, .system)
+        editorFontName = ud.string(forKey: key.editorFontName) ?? MarkdownSyntaxHighlighter.systemMonospacedFontName
+        let fsz = defD(key.editorFontSize, Double(MarkdownSyntaxHighlighter.defaultFont.pointSize))
         editorFontSize = min(max(fsz, Self.minimumEditorFontSize), Self.maximumEditorFontSize)
-        showsLineNumbers = defB(Keys.showsLineNumbers, true)
-        typewriterSyncEnabled = defB(Keys.typewriterSyncEnabled, true)
+        showsLineNumbers = defB(key.showsLineNumbers, true)
+        typewriterSyncEnabled = defB(key.typewriterSyncEnabled, true)
+        allowsRemoteImages = defB(key.allowsRemoteImages, false)
+        previewLineBreaks = raw(key.previewLineBreaks, .standard)
+        experimentalWYSIWYGEnabled = defB(key.experimentalWYSIWYGEnabled, false); themeAccessibility = .current
+        defaultFileExtension = raw(key.defaultFileExtension, .md)
         let cat = editorThemeLibrary.loadCatalog(); importedEditorThemes = Self.sortedThemes(cat.themes)
-        let id = ud.string(forKey: Keys.editorTheme) ?? MarkdownEditorTheme.standard.rawValue
-        editorThemeIdentifier = id
+        let id = ud.string(forKey: key.editorTheme) ?? MarkdownEditorTheme.standard.rawValue; editorThemeIdentifier = id
         if let builtIn = MarkdownEditorTheme(rawValue: id) {
             editorTheme = builtIn; resolvedEditorSyntaxTheme = .builtIn(builtIn)
-            editorThemeFallbackNotice = cat.invalidIdentifiers.contains(id) ? Self
-                .shadowedEditorThemeNotice(for: builtIn) : nil
+            editorThemeFallbackNotice = cat.invalidIdentifiers.contains(id)
+                ? Self.shadowedEditorThemeNotice(for: builtIn) : nil
         } else if let custom = cat.themes.first(where: { $0.id == id }) {
             editorTheme = .standard; resolvedEditorSyntaxTheme = .resolving(custom); editorThemeFallbackNotice = nil
         } else {
             editorTheme = .standard; resolvedEditorSyntaxTheme = .standard
             editorThemeFallbackNotice = Self.editorThemeFallbackNotice(for: id)
         }
-        themeAccessibility = .current; previewTheme = raw(Keys.previewTheme, .system)
-        allowsRemoteImages = defB(Keys.allowsRemoteImages, false)
-        previewLineBreaks = raw(Keys.previewLineBreaks, .standard)
-        experimentalWYSIWYGEnabled = defB(Keys.experimentalWYSIWYGEnabled, false)
-        let folder = (ud.string(forKey: Keys.assetFolderRelativePath) ?? Self.defaultAssetFolderRelativePath)
+        let folder = (ud.string(forKey: key.assetFolderRelativePath) ?? Self.defaultAssetFolderRelativePath)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         assetFolderRelativePath = folder.isEmpty ? Self.defaultAssetFolderRelativePath : folder
-        defaultFileExtension = raw(Keys.defaultFileExtension, .md)
         editorThemeContrastObservation = EditorThemeContrastObservation { [weak self] in
             self?.reapplyEditorThemeForAccessibilityChange()
         }
@@ -99,10 +107,6 @@ struct EditorThemeChoice: Identifiable, Equatable { var id: String, name: String
 
     var editorFont: NSFont {
         MarkdownSyntaxHighlighter.editorFont(named: editorFontName, size: CGFloat(editorFontSize))
-    }
-
-    var editorAppearanceID: String {
-        "\(editorThemeIdentifier)#\(editorThemeRevision):\(editorFontName):\(editorFontSize)"
     }
 
     var themeBackdrop: EditorThemeBackdrop {
@@ -151,8 +155,8 @@ struct EditorThemeChoice: Identifiable, Equatable { var id: String, name: String
 
     func setDefaultFolderURL(_ url: URL?) throws {
         guard let url else {
-            userDefaults
-                .removeObject(forKey: Keys.defaultFolderBookmarkData); defaultFolderURL = nil; onChange?(); return
+            userDefaults.removeObject(forKey: Keys.defaultFolderBookmarkData)
+            defaultFolderURL = nil; onChange?(); return
         }
         let std = url.standardizedFileURL
         let data = try SecurityScopedAccess.withAccess(to: std) {
@@ -162,8 +166,8 @@ struct EditorThemeChoice: Identifiable, Equatable { var id: String, name: String
     }
 
     func setAutosaveIntervalSeconds(_ sec: Double) {
-        let clamped = min(max(sec, Self.minimumAutosaveIntervalSeconds), Self.maximumAutosaveIntervalSeconds)
-        store(\.autosaveIntervalSeconds, clamped, Keys.autosaveIntervalSeconds)
+        let val = min(max(sec, Self.minimumAutosaveIntervalSeconds), Self.maximumAutosaveIntervalSeconds)
+        store(\.autosaveIntervalSeconds, val, Keys.autosaveIntervalSeconds)
     }
 
     func setAppAppearance(_ val: AppAppearance) {
@@ -172,13 +176,13 @@ struct EditorThemeChoice: Identifiable, Equatable { var id: String, name: String
 
     func setEditorFontName(_ fontName: String) {
         let tr = fontName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let val = tr.isEmpty ? MarkdownSyntaxHighlighter.systemMonospacedFontName : tr
-        store(\.editorFontName, val, Keys.editorFontName)
+        store(\.editorFontName, tr.isEmpty ? MarkdownSyntaxHighlighter.systemMonospacedFontName : tr,
+              Keys.editorFontName)
     }
 
     func setEditorFontSize(_ size: Double) {
-        let val = min(max(size, Self.minimumEditorFontSize), Self.maximumEditorFontSize)
-        store(\.editorFontSize, val, Keys.editorFontSize)
+        store(\.editorFontSize, min(max(size, Self.minimumEditorFontSize), Self.maximumEditorFontSize),
+              Keys.editorFontSize)
     }
 
     func setShowsLineNumbers(_ val: Bool) {
@@ -228,17 +232,6 @@ struct EditorThemeChoice: Identifiable, Equatable { var id: String, name: String
     ) {
         guard self[keyPath: kp] != value else { return }
         self[keyPath: kp] = value; userDefaults.set(stored ?? value, forKey: key); onChange?()
-    }
-
-    private static func resolveDefaultFolder(from ud: UserDefaults) -> URL? {
-        guard let data = ud.data(forKey: Keys.defaultFolderBookmarkData) else { return nil }; var isStale = false
-        guard let url = try? URL(
-            resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale
-        ) else { return nil }
-        if isStale, let refreshed = try? SecurityScopedAccess.withAccess(to: url, {
-            try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
-        }) { ud.set(refreshed, forKey: Keys.defaultFolderBookmarkData) }
-        return url
     }
 
     enum Keys {

@@ -25,24 +25,12 @@ enum EditorReplaceBatchCommandResult: Equatable {
     }
 }
 
-private extension Result where Success == EditorReplacePreparedBatch, Failure == EditorReplaceBatchPreparationFailure {
-    var replaceBatchTraceSummary: String {
-        switch self {
-        case let .success(batch):
-            "success(changed=\(batch.plan.changedCount) total=\(batch.plan.totalCount)"
-                + " postSelection=\(batch.postSelection))"
-        case let .failure(failure): "failure(\(failure))"
-        }
-    }
-}
-
 private struct EditorReplaceBatchCapture {
     let plan: EditorReplacePlan; let invocation: EditorReplaceInvocation
     let actionID, replacementGeneration, navigationGeneration: UInt64
 }
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     func setEditorReplaceReplacement(_ value: String) {
         if editorFindHost.replaceBatch.setReplacement(value) { advanceEditorReplaceAuthorityGeneration() }
     }
@@ -52,24 +40,22 @@ extension AppState {
         editorFindHost.replaceBatch.supersede(); advanceEditorReplaceAuthorityGeneration()
     }
 
-    // swiftlint:disable:next function_body_length
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
     func performEditorReplaceAll(
         replacement: String, invocation: EditorReplaceInvocation = .menu
     ) async -> EditorReplaceBatchCommandResult {
         let host = editorFindHost; host.traceReplaceBarAction("performReplaceAllEntered invocation=\(invocation)")
-        setEditorReplaceReplacement(replacement)
-        let plan: EditorReplacePlan
+        setEditorReplaceReplacement(replacement); let plan: EditorReplacePlan
         switch planEditorReplaceAll(replacement: replacement) {
-        case let .refused(res): host
-            .traceReplaceBarAction("replaceAllReturn \(res.replaceBatchTraceSummary)"); return res
+        case let .refused(res):
+            host.traceReplaceBarAction("replaceAllReturn \(res.replaceBatchTraceSummary)"); return res
         case let .ready(val): plan = val
         }
         let state = host.replaceBatch, previousTask = state.preparationTask
         let token = state.begin(total: plan.request.session.total)
-        let capture = EditorReplaceBatchCapture(
-            plan: plan, invocation: invocation, actionID: state.actionID,
-            replacementGeneration: state.replacementGeneration, navigationGeneration: editorNavigationGeneration
-        )
+        let capture = EditorReplaceBatchCapture(plan: plan, invocation: invocation, actionID: state.actionID,
+                                                replacementGeneration: state.replacementGeneration,
+                                                navigationGeneration: editorNavigationGeneration)
         let obs = EditorReplaceCommandDispatcher.observeBatchSelectionChanges { [weak self] in
             self?.advanceEditorReplaceAuthorityGeneration(); token.cancel()
         }
@@ -98,17 +84,24 @@ extension AppState {
                     }
                 }
             )
-            await MainActor
-                .run { if state.actionID == capture.actionID { state.lastPreparationRanOffMain = ranOffMain } }
+            await MainActor.run {
+                if state.actionID == capture.actionID { state.lastPreparationRanOffMain = ranOffMain }
+            }
             return result
         }
         state.preparationTask = worker; state.preparationActionID = capture.actionID
         let prepared = await withTaskCancellationHandler { await worker.value } onCancel: { token.cancel() }
-        host.traceReplaceBarAction(
-            "workerPrepared actionID=\(capture.actionID) cancelled=\(token.isCancelled)"
-                + " prepared=\(prepared.replaceBatchTraceSummary)"
-        )
-        if state.preparationActionID == capture.actionID { state.preparationMilliseconds = elapsedMs(since: began) }
+        let prepDesc = switch prepared {
+        case let .success(bt):
+            "success(changed=\(bt.plan.changedCount) total=\(bt.plan.totalCount) postSelection=\(bt.postSelection))"
+        case let .failure(fl): "failure(\(fl))"
+        }
+        host.traceReplaceBarAction("workerPrepared actionID=\(capture.actionID) cancelled=\(token.isCancelled) "
+            + "prepared=\(prepDesc)")
+        if state.preparationActionID == capture.actionID {
+            let dt = began.duration(to: .now).components
+            state.preparationMilliseconds = Double(dt.seconds) * 1000 + Double(dt.attoseconds) / 1e15
+        }
         if case let .success(batch) = prepared, !token.isCancelled, isCurrentEditorReplaceBatch(capture),
            batch.plan.totalCount >= 50 || state.didBeginApplyingForTesting != nil
            || state.applyingFrameDidElapseForTesting != nil || state.willCommitForTesting != nil
@@ -117,8 +110,7 @@ extension AppState {
             try? await Task.sleep(nanoseconds: 16_000_000)
             if let elapsedHook = state.applyingFrameDidElapseForTesting { await elapsedHook() }
         }
-        obs?.stop()
-        let result = finishBatchPreparation(prepared, capture: capture, token: token)
+        obs?.stop(); let result = finishBatchPreparation(prepared, capture: capture, token: token)
         host.traceReplaceBarAction("replaceAllFinished result=\(result.replaceBatchTraceSummary)")
         state.finish(action: capture.actionID, result: result); return result
     }
@@ -194,13 +186,13 @@ extension AppState {
                 return host.replaceMarkedTextOwners.hasMarkedText(in: plan.editorStamp.window) ? .markedText : nil
             }
         )
-        state.isPreparing = false
-        let began = ContinuousClock.now
+        state.isPreparing = false; let began = ContinuousClock.now
         var delivery = EditorReplaceCommandDispatcher.sendBatch(command)
         if delivery == .notDelivered(.noEditorOnResponderChain),
            capture.invocation == .barControl || isEditorFindCommandContextActive()
         { delivery = EditorReplaceCommandDispatcher.sendBatchToKeyWindowEditor(command) }
-        state.commitMilliseconds = elapsedMs(since: began)
+        let dt = began.duration(to: .now).components
+        state.commitMilliseconds = Double(dt.seconds) * 1000 + Double(dt.attoseconds) / 1e15
         switch delivery {
         case .notDelivered(.staleEditorStamp), .delivered(.refused(.superseded)): return .superseded
         case let .notDelivered(reason): return .notDelivered(reason)
@@ -219,11 +211,6 @@ extension AppState {
             return .delivered(outcome)
         }
     }
-
-    private func elapsedMs(since start: ContinuousClock.Instant) -> Double {
-        let dt = start.duration(to: .now).components
-        return Double(dt.seconds) * 1000 + Double(dt.attoseconds) / 1e15
-    }
 }
 
 struct EditorReplaceStatus: Equatable {
@@ -238,15 +225,12 @@ enum EditorReplaceStatusText {
     static let applying = "Applying…", overflow = "More than 10,000 matches; narrow the search."
     private static let marked = "Finish text input before replacing", updating = "The search is updating; try again"
     private static let notReady = "The editor was not ready; try again", notApplied = "The change was not applied"
-    private static let interrupted = res("Replace All stopped because the search or document changed")
-    private static let unverified = res("The document changed during Replace; check the result")
-    private static func ref(_ text: String) -> EditorReplaceStatus {
-        .init(kind: .refusal, text: text)
-    }
-
-    private static func res(_ text: String) -> EditorReplaceStatus {
-        .init(kind: .result, text: text)
-    }
+    private static let interrupted = EditorReplaceStatus(
+        kind: .result, text: "Replace All stopped because the search or document changed"
+    )
+    private static let unverified = EditorReplaceStatus(
+        kind: .result, text: "The document changed during Replace; check the result"
+    )
 
     static func progress(_ activity: EditorReplaceActivity) -> String? {
         switch activity {
@@ -264,6 +248,14 @@ enum EditorReplaceStatusText {
                 + "text units, and most emoji count as 2"
         case .containsNewline: "Replacement must be a single line"
         }
+    }
+
+    private static func ref(_ text: String) -> EditorReplaceStatus {
+        .init(kind: .refusal, text: text)
+    }
+
+    private static func res(_ text: String) -> EditorReplaceStatus {
+        .init(kind: .result, text: text)
     }
 
     // swiftlint:disable:next cyclomatic_complexity

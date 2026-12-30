@@ -74,8 +74,7 @@ struct WorkspaceSearchResultsPresentation: Equatable {
 }
 
 struct WorkspaceSearchResultsPresentationInputs: Equatable {
-    let searchState: WorkspaceSearchState; let queryText: String
-    let canUseWorkspaceSearch, isWorkspaceSearchReady: Bool
+    let searchState: WorkspaceSearchState, queryText: String, canUseWorkspaceSearch: Bool, isWorkspaceSearchReady: Bool
 }
 
 final class WorkspaceSearchResultSectionsCache {
@@ -94,14 +93,12 @@ final class WorkspaceSearchResultSectionsCache {
             }
             if reusable == fileResults.count, reusable == self.fileResults.count { return cachedSections }
         }
-        var secs = Array(cachedSections.prefix(reusable))
-        secs.reserveCapacity(fileResults.count)
+        var secs = Array(cachedSections.prefix(reusable)); secs.reserveCapacity(fileResults.count)
         for item in fileResults[reusable...] {
             secs.append(WorkspaceSearchResultsPresenter.makeSection(for: item, queryGeneration: queryGeneration))
         }
         builtSectionCount += fileResults.count - reusable
-        self.fileResults = fileResults; self.queryGeneration = queryGeneration; cachedSections = secs
-        return secs
+        self.fileResults = fileResults; self.queryGeneration = queryGeneration; cachedSections = secs; return secs
     }
 }
 
@@ -111,10 +108,9 @@ enum WorkspaceSearchSnippetHighlight {
         guard matchRange.location != NSNotFound, matchRange.location >= 0, matchRange.length > 0,
               NSMaxRange(matchRange) <= len else { return AttributedString(snippet) }
         var out = AttributedString()
-        if matchRange.location > 0 { out += AttributedString(ns.substring(with: .init(
-            location: 0,
-            length: matchRange.location
-        ))) }
+        if matchRange.location > 0 {
+            out += AttributedString(ns.substring(with: .init(location: 0, length: matchRange.location)))
+        }
         var hit = AttributedString(ns.substring(with: matchRange))
         hit.backgroundColor = .yellow.opacity(0.35); hit.font = .callout.weight(.semibold); out += hit
         let end = NSMaxRange(matchRange)
@@ -140,12 +136,11 @@ enum WorkspaceSearchSelectionNavigation {
         case .selectFirst: return orderedIDs.first
         case .selectLast: return orderedIDs.last
         case .moveDown, .moveUp:
-            guard !orderedIDs.isEmpty else { return nil }
-            let down = action == .moveDown
-            guard let cur = valid,
-                  let idx = orderedIDs.firstIndex(of: cur) else { return down ? orderedIDs.first : orderedIDs.last }
-            let target = down ? idx + 1 : idx - 1
-            return orderedIDs.indices.contains(target) ? orderedIDs[target] : cur
+            guard !orderedIDs.isEmpty else { return nil }; let down = action == .moveDown
+            guard let cur = valid, let idx = orderedIDs.firstIndex(of: cur) else {
+                return down ? orderedIDs.first : orderedIDs.last
+            }
+            let target = down ? idx + 1 : idx - 1; return orderedIDs.indices.contains(target) ? orderedIDs[target] : cur
         }
     }
 
@@ -157,9 +152,7 @@ enum WorkspaceSearchSelectionNavigation {
 }
 
 enum WorkspaceSearchAccessibility {
-    static var queryField: String {
-        WorkspaceSearchFieldFocus.accessibilityIdentifier
-    }
+    static let queryField = WorkspaceSearchFieldFocus.accessibilityIdentifier
 
     static let modePicker = "plainsong.workspaceSearch.mode", matchCase = "plainsong.workspaceSearch.matchCase"
     static let wholeWord = "plainsong.workspaceSearch.wholeWord", resultsList = "plainsong.workspaceSearch.results"
@@ -213,11 +206,9 @@ enum WorkspaceSearchResultsPresenter {
     static func make(
         _ inputs: WorkspaceSearchResultsPresentationInputs, sections: WorkspaceSearchResultSectionsCache? = nil
     ) -> WorkspaceSearchResultsPresentation {
-        make(
-            searchState: inputs.searchState, queryText: inputs.queryText,
-            canUseWorkspaceSearch: inputs.canUseWorkspaceSearch,
-            isWorkspaceSearchReady: inputs.isWorkspaceSearchReady, sectionsCache: sections
-        )
+        make(searchState: inputs.searchState, queryText: inputs.queryText,
+             canUseWorkspaceSearch: inputs.canUseWorkspaceSearch,
+             isWorkspaceSearchReady: inputs.isWorkspaceSearchReady, sectionsCache: sections)
     }
 
     static func make(
@@ -243,13 +234,8 @@ enum WorkspaceSearchResultsPresenter {
         case .debouncing: return out(.waiting, true, false, false)
         case .searching:
             let pr = searchState.progress
-            return out(
-                .searching(
-                    completedFileCount: pr?.completedFileCount ?? 0,
-                    candidateFileCount: pr?.candidateFileCount ?? 0
-                ),
-                true, true, false
-            )
+            return out(.searching(completedFileCount: pr?.completedFileCount ?? 0,
+                                  candidateFileCount: pr?.candidateFileCount ?? 0), true, true, false)
         case .completed: return out(secs.isEmpty ? .noResults : .hidden, true, true, false)
         case let .validationFailure(err):
             let msg = switch err {
@@ -280,11 +266,9 @@ enum WorkspaceSearchResultsPresenter {
                 previewMatchRange: match.previewMatchRange, canActivate: canActivate
             )
         }
-        return .init(
-            id: .init(pathUTF8: pathUTF8, queryGeneration: queryGeneration), relativePath: fileResult.relativePath,
-            matchCount: fileResult.matches.count, isTruncated: fileResult.isTruncated, canActivate: canActivate,
-            rows: rows
-        )
+        return .init(id: .init(pathUTF8: pathUTF8, queryGeneration: queryGeneration),
+                     relativePath: fileResult.relativePath, matchCount: fileResult.matches.count,
+                     isTruncated: fileResult.isTruncated, canActivate: canActivate, rows: rows)
     }
 
     static func activationLookup(
@@ -299,13 +283,27 @@ enum WorkspaceSearchResultsPresenter {
         return ActivationTarget(context: ctx, fileResult: file, match: match)
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private static func makeBanners(searchState: WorkspaceSearchState) -> [WorkspaceSearchBanner] {
         var banners: [WorkspaceSearchBanner] = []
         let count = searchState.summary?.skippedFileCount ?? searchState.skippedFiles.count
         let details = searchState.summary?.skippedFiles ?? searchState.skippedFiles
         if count > 0 {
+            let reasonStr: (WorkspaceSearchSkipReason) -> String = {
+                switch $0 {
+                case .disappeared: "file disappeared"
+                case .unreadable: "unreadable"
+                case .invalidUTF8: "invalid UTF-8"
+                case let .oversized(bytes): "oversized (\(bytes) bytes)"
+                case .emptyPath: "empty path"
+                case .absolutePath: "absolute path"
+                case .pathTraversal: "path traversal"
+                case .symlinkEscape: "symlink escape"
+                case .unsupportedPhysicalFileKind: "unsupported file kind"
+                }
+            }
             banners.append(.skipped(
-                count: count, detailLines: details.map { "\($0.relativePath) — \(skipReason($0.reason))" },
+                count: count, detailLines: details.map { "\($0.relativePath) — \(reasonStr($0.reason))" },
                 omittedDetailCount: searchState.summary?.omittedSkippedFileCount ?? 0
             ))
         }
@@ -316,28 +314,12 @@ enum WorkspaceSearchResultsPresenter {
         }
         return banners
     }
-
-    private static func skipReason(_ reason: WorkspaceSearchSkipReason) -> String {
-        switch reason {
-        case .disappeared: "file disappeared"
-        case .unreadable: "unreadable"
-        case .invalidUTF8: "invalid UTF-8"
-        case let .oversized(bytes): "oversized (\(bytes) bytes)"
-        case .emptyPath: "empty path"
-        case .absolutePath: "absolute path"
-        case .pathTraversal: "path traversal"
-        case .symlinkEscape: "symlink escape"
-        case .unsupportedPhysicalFileKind: "unsupported file kind"
-        }
-    }
 }
 
 #if DEBUG
-    @MainActor
-    enum WorkspaceSearchKeyboardSmokeProbe {
-        static var selectedRowID: WorkspaceSearchResultRowID?
-        static var lastReducerAction: WorkspaceSearchSelectionAction?
-        static var requestedFocusAttemptRequestID: UInt64?; static var isResultsFocused = false
+    @MainActor enum WorkspaceSearchKeyboardSmokeProbe {
+        static var selectedRowID: WorkspaceSearchResultRowID?, lastReducerAction: WorkspaceSearchSelectionAction?
+        static var requestedFocusAttemptRequestID: UInt64?, isResultsFocused = false
         static var isResultsToQueryHandoffPending = false, reducerSequence: UInt64 = 0
         static var handoffCancellationCheckSequence: UInt64 = 0, handoffCancellationSequence: UInt64 = 0
         static var requestedFocusAttemptSequence: UInt64 = 0, epoch: UInt64 = 0

@@ -31,25 +31,10 @@ import WorkspaceKit
         NotificationCenter.default.post(name: AppState.exportHTMLWindowRegistered, object: window)
     }
 
-    func awaitPreparedExport(_ snap: ExportSnap) async throws {
-        if let pause = exportOps.didPrepareArtifact { await pause() }; try checkExportStop(snap)
-    }
-
     func withExportPanel<T>(_ operationID: UInt64, body: () async -> T) async -> T {
         exportOps.panelOperationID = operationID
         defer { if exportOps.panelOperationID == operationID { exportOps.panelOperationID = nil } }
         return await body()
-    }
-
-    func commitExportArtifact(
-        _ snap: ExportSnap, request: consuming ExportArtifactWriteRequest, omitted: Int,
-        shrunk: [ExportPDFShrunkPage] = []
-    ) -> ExportRes {
-        let outcome: ExportArtifactWriteOutcome = if let injected = exportOps.injectedWriteOutcome { injected } else {
-            writeExportArtifact(request, exportSource: snap.session)
-        }
-        if case let .committed(cm) = outcome { return .exported(cm, omittedImageCount: omitted, shrunkPages: shrunk) }
-        return .written(outcome)
     }
 
     func runExportPrint(_ snap: ExportSnap, controller: PreviewController) async throws -> ExportRes {
@@ -63,7 +48,7 @@ import WorkspaceKit
         let rect = info.imageablePageBounds
         let aspect = (rect.width > 0 && rect.height > 0) ? (rect.height / rect.width) : 1
         let doc = try await capturePDF(snap, controller: controller, pageAspect: aspect)
-        try await awaitPreparedExport(snap)
+        if let pause = exportOps.didPrepareArtifact { await pause() }; try checkExportStop(snap)
         guard let pdfDoc = PDFDocument(data: doc.data) else { throw ExportStop.renderFailed(reason: "print-document") }
         guard let win = snap.window else { throw ExportStop.documentChanged }; exportOps.printDocumentObserver?(pdfDoc)
         guard let op = pdfDoc.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: false) else {
@@ -88,7 +73,7 @@ import WorkspaceKit
         exportOps.lastPrintInfo = saved; return .printed
     }
 
-    private func capturePDF(
+    func capturePDF(
         _ snap: ExportSnap, controller: PreviewController, pageAspect: CGFloat? = nil
     ) async throws -> ExportPDFDocument {
         do {
@@ -101,14 +86,32 @@ import WorkspaceKit
         }
     }
 
-    func writeExportPDF(
+    func finalizeFileExport(
         _ snap: ExportSnap, controller: PreviewController, url: URL, disp: ExportArtifactDisposition,
         export: PreviewHTMLExportResult
     ) async throws -> ExportRes {
-        let doc = try await capturePDF(snap, controller: controller); try await awaitPreparedExport(snap)
-        guard !doc.data.isEmpty else { throw ExportStop.captureFailed(.emptyDocument) }
-        let req = ExportArtifactWriteRequest(destinationURL: url, kind: .pdf, disposition: disp, bytes: doc.data)
-        return commitExportArtifact(snap, request: req, omitted: export.omittedImageCount, shrunk: doc.shrunkPages)
+        let bytes: Data, shrunk: [ExportPDFShrunkPage]
+        if snap.product == .pdf {
+            let doc = try await capturePDF(snap, controller: controller)
+            if let pause = exportOps.didPrepareArtifact { await pause() }; try checkExportStop(snap)
+            guard !doc.data.isEmpty else { throw ExportStop.captureFailed(.emptyDocument) }
+            bytes = doc.data; shrunk = doc.shrunkPages
+        } else {
+            if let pause = exportOps.didPrepareArtifact { await pause() }; try checkExportStop(snap)
+            guard case let .ready(html, _, _) = export else {
+                throw ExportStop.renderFailed(reason: "missing-export-result")
+            }
+            bytes = Data(html.utf8); shrunk = []
+        }
+        let outcome: ExportArtifactWriteOutcome = if let injected = exportOps.injectedWriteOutcome { injected } else {
+            writeExportArtifact(ExportArtifactWriteRequest(
+                destinationURL: url, kind: snap.product == .pdf ? .pdf : .html, disposition: disp, bytes: bytes
+            ), exportSource: snap.session)
+        }
+        if case let .committed(cm) = outcome {
+            return .exported(cm, omittedImageCount: export.omittedImageCount, shrunkPages: shrunk)
+        }
+        return .written(outcome)
     }
 
     func presentExportHTMLSavePanel(_ req: ExportHTMLDestinationRequest, window: NSWindow?) async -> URL? {
@@ -211,29 +214,29 @@ import WorkspaceKit
                   mode == "displaced-original" || mode == "unknown" else { return }
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("export-feedback-preview")
             let dir = root.appendingPathComponent(".TemporaryItems/replacement"), disp = mode == "displaced-original"
+            let rep = dir.appendingPathComponent("original.html")
             let write = ExportArtifactIndeterminateWrite(
                 reason: .cleanupFailed, selectedURL: root.appendingPathComponent("output.html"),
-                destinationState: disp ? .holdsWriterBytes : .unknown, residue: .retained(
-                    dir.appendingPathComponent("original.html"), holding: disp ? .displacedOriginal : .unknown
-                ), stagingURL: dir.appendingPathComponent("stage.html"), itemReplacementDirectoryURL: dir,
+                destinationState: disp ? .holdsWriterBytes : .unknown,
+                residue: .retained(rep, holding: disp ? .displacedOriginal : .unknown),
+                stagingURL: dir.appendingPathComponent("stage.html"), itemReplacementDirectoryURL: dir,
                 unprovenDirectoryURLs: [root.appendingPathComponent(".TemporaryItems")],
                 residueIsInPurgeableTemporaryFolder: true
             )
             guard let nt = ExportHTMLNoticeMapper.notice(for: .written(.indeterminate(write)), operationID: 0)
             else { return }
-            windowState.exportHTMLStatus = .notice(ExportHTMLNotice(
+            let preview = ExportHTMLNotice(
                 operationID: nt.operationID, group: nt.group, severity: nt.severity,
                 title: "Preview Only — \(nt.title)",
                 message: "Test preview: no files were written or moved. " + nt.message, revealURL: nil
-            ))
+            )
+            windowState.exportHTMLStatus = .notice(preview)
         }
     #endif
 }
 
 final class ExportPrintCompletion: NSObject {
-    private let finish: (Bool) -> Void
-    private(set) var isResolved = false
-    var onDidRun: (() -> Void)?
+    private let finish: (Bool) -> Void; private(set) var isResolved = false; var onDidRun: (() -> Void)?
     init(_ finish: @escaping (Bool) -> Void) {
         self.finish = finish
     }

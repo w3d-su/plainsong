@@ -76,12 +76,8 @@ struct AppEditorDocumentBinding {
         let rec: Bool
         if pub.base.revision == ses.version { rec = false; applyAuthorizedEditorText(pub.source, to: ses) } else {
             reg.editorDocumentSourceFullComparisonCounts[.applicationSource, default: 0] += 1
-            guard let merged = ExactSourceText.reconciling(
-                base: pub.base.source,
-                current: ses.text,
-                proposed: pub.source
-            )
-            else { return .rejected(cur) }
+            guard let merged = ExactSourceText.reconciling(base: pub.base.source, current: ses.text,
+                                                           proposed: pub.source) else { return .rejected(cur) }
             rec = true; if !ExactSourceText.matches(merged, ses.text) { applyDocumentText(merged, to: ses) }
         }
         return .accepted(EditorSrcSnap(source: ses.text, revision: ses.version), sourceWasReconciled: rec)
@@ -124,15 +120,18 @@ struct AppEditorDocumentBinding {
             reg.pendingEditorSourceInstallations[inst] = ses; cancelAutosave(for: ses)
         case let .synchronized(inst), let .abandoned(inst):
             guard inst.bindingID == bid, reg.pendingEditorSourceInstallations[inst] === ses else { return }
-            reg.pendingEditorSourceInstallations[inst] = nil; resolveDeferredExternalChangeIfPossible(for: ses)
+            reg.pendingEditorSourceInstallations[inst] = nil; restartExternalResolutionIfNeeded(for: ses)
             if ses.isDirty, canAutosave(session: ses) { scheduleAutosave(for: ses) }
         }
     }
 
     private func installBinding(_ inst: EditorBindInst, ses: DocumentSession, bid: EditorBindID) {
         let reg = registry
+        let retOwns = reg.table.urls.values.contains {
+            $0.retiredSession?.session === ses && $0.retiredSession?.bindingIDs.contains(bid) == true
+        }
         guard inst.bindingID == bid, registeredEditorDocumentBindingID(for: ses) == bid,
-              isManagedEditorSession(ses) || retirementOwns(bid, ses: ses) else { return }
+              isManagedEditorSession(ses) || retOwns else { return }
         if let cur = reg.editorBindingInstallations[inst] {
             if cur !== ses { assertionFailure("One exact editor installation cannot own two sessions") }; return
         }
@@ -182,7 +181,7 @@ struct AppEditorDocumentBinding {
         finishRetiredEditorDocumentSessionIfPossible(for: ses)
         releaseRetainedWorkspaceAuthorityIfUnreferenced(for: ses)
         if ended {
-            resolveDeferredExternalChangeIfPossible(for: ses)
+            restartExternalResolutionIfNeeded(for: ses)
             if ses.isDirty, canAutosave(session: ses) { scheduleAutosave(for: ses) }
         }
     }
@@ -234,18 +233,14 @@ struct AppEditorDocumentBinding {
             if !isManagedEditorSession(ses) { cancelAutosave(for: ses) }
             removeEditorDocumentBindingRegistration(for: ses)
         }
-        let id = ObjectIdentifier(ses), upd = reg[ses]
+        let upd = reg[ses]
         guard upd.indeterminateWrite == nil, !upd.hasIndeterminateMutation, !upd.hasMutationWriteFence,
               !reg.isShownByAnyWindow(ses), !reg.isWarmSession(ses, at: url),
               !isRetiredEditorSession(ses) else { return }
         reg[url].lastKnownDiskHash = nil; reg[url].lastKnownDiskModificationDate = nil
-        clearExternalChangeConflict(at: url); reg.setDeferredExternalResolution(nil, for: url)
+        clearExternalChangeConflict(at: url); reg.set(\.deferredExternalResolution, nil, for: url)
         reg[url].externalResolutionIntentCapture = nil; reg.setDetached(false, for: url)
-        reg.cancelExternalReloadTask(for: id); reg.cancelExternalDiskInspectionTask(for: id)
-        reg.setPendingExternalReloadApplication(nil, for: id); reg[ses].anchoredFileBinding = nil
-        reg[ses].unanchoredOwnershipProof = nil; discardEditorImageAssetDocumentAuthority(for: ses)
-        reg.setIndeterminateWrite(nil, for: id); reg[ses].indeterminateWriteContext = nil
-        reg.setIndeterminateMutation(false, for: id)
+        clearSessionTracking(for: ses, removesBinding: false, clearMutation: true)
     }
 
     func liveEditorDocumentBindingInstallations(for ses: DocumentSession) -> Set<EditorBindInst> {
@@ -283,14 +278,10 @@ struct AppEditorDocumentBinding {
 
     private func isAuth(_ inst: EditorBindInst, ses: DocumentSession) -> Bool {
         let sameID = registeredEditorDocumentBindingID(for: ses) == inst.bindingID
-        return registry.editorBindingInstallations[inst] === ses && sameID
-            && (isManagedEditorSession(ses) || retirementOwns(inst.bindingID, ses: ses))
-    }
-
-    private func retirementOwns(_ bid: EditorBindID, ses: DocumentSession) -> Bool {
-        registry.table.urls.values.contains {
-            $0.retiredSession?.session === ses && $0.retiredSession?.bindingIDs.contains(bid) == true
+        let retOwns = registry.table.urls.values.contains {
+            $0.retiredSession?.session === ses && $0.retiredSession?.bindingIDs.contains(inst.bindingID) == true
         }
+        return registry.editorBindingInstallations[inst] === ses && sameID && (isManagedEditorSession(ses) || retOwns)
     }
 
     private func retiredURL(for ses: DocumentSession) -> URL? {

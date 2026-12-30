@@ -17,18 +17,6 @@ extension PreviewLineBreaks {
     }
 }
 
-struct InspectorToggleCommands: Commands {
-    @ObservedObject var menuState: InspectorMenuState
-    var body: some Commands {
-        CommandGroup(after: .sidebar) {
-            Button(menuState.isKeyWindowInspectorPresented == true ? "Hide Inspector" : "Show Inspector") {
-                menuState.toggleKeyWindowInspector()
-            }.keyboardShortcut("i", modifiers: [.control, .command])
-                .disabled(menuState.isKeyWindowInspectorPresented == nil)
-        }
-    }
-}
-
 struct MenuBarSnapshot: Equatable {
     var hasOpenDocument = false, canReplace = false, canSave = false, canSaveAs = false
     var canExportHTML = false, canUseWorkspaceSearch = false, hasActiveWorkspaceWindow = false
@@ -55,7 +43,8 @@ struct MenuBarSnapshot: Equatable {
 
     init(appState: AppState? = nil) {
         overriddenFacade = appState; let target = appState ?? KeyWindowRouter.shared.menuTarget(defaultFacade: nil)
-        let reg = appState ?? Self.regFacade(for: target)
+        let reg = appState ?? target ?? KeyWindowRouter.shared.firstLiveFacade ?? WorkspaceSceneReopener.shared
+            .knownOwner
         snapshot = MenuBarSnapshot(appState: target, recentItemURLs: reg?.registry.recentItemURLs ?? [])
         bind(target: target, reg: reg)
     }
@@ -77,13 +66,9 @@ struct MenuBarSnapshot: Equatable {
         }
     }
 
-    private static func regFacade(for target: AppState?) -> AppState? {
-        target ?? KeyWindowRouter.shared.firstLiveFacade ?? WorkspaceSceneReopener.shared.knownOwner
-    }
-
     private func refresh() {
         let target = overriddenFacade ?? KeyWindowRouter.shared.menuTarget(defaultFacade: nil)
-        let reg = Self.regFacade(for: target)
+        let reg = target ?? KeyWindowRouter.shared.firstLiveFacade ?? WorkspaceSceneReopener.shared.knownOwner
         if target.map(ObjectIdentifier.init) != facadeID || reg.map({ ObjectIdentifier($0.registry) }) != registryID {
             bind(target: target, reg: reg)
         }
@@ -103,8 +88,10 @@ private struct PreferencesMenus: View {
             Picker("Appearance", selection: appB) { ForEach(AppAppearance.allCases) { Text($0.displayName).tag($0) } }
                 .pickerStyle(.menu)
             Picker("Editor Theme", selection: thmB) {
-                Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }; if !choices.imported
-                    .isEmpty { Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } } }
+                Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }
+                if !choices.imported.isEmpty {
+                    Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } }
+                }
             }.pickerStyle(.menu)
         } else {
             let lbB = pref.bind(\.previewLineBreaks, pref.setPreviewLineBreaks)
@@ -119,16 +106,9 @@ private struct PreferencesMenus: View {
 
 struct PlainsongCommands: Commands {
     @ObservedObject var menuBarState: MenuBarState
+    @ObservedObject var inspectorMenuState: InspectorMenuState
     let preferences: PlainsongPreferences
     @Environment(\.openWindow) private var openWindow
-
-    private var target: AppState? {
-        KeyWindowRouter.shared.menuTarget(defaultFacade: nil)
-    }
-
-    private var snap: MenuBarSnapshot {
-        menuBarState.snapshot
-    }
 
     private func fileCmd(_ action: @escaping (AppState) -> Void) {
         WorkspaceSceneReopener.shared.performFileCommand(
@@ -137,6 +117,7 @@ struct PlainsongCommands: Commands {
     }
 
     var body: some Commands {
+        let target = KeyWindowRouter.shared.menuTarget(defaultFacade: nil), snap = menuBarState.snapshot
         CommandGroup(replacing: .newItem) {
             Button("New File") { fileCmd { $0.newFile() } }.keyboardShortcut("n", modifiers: .command); Divider()
             Button("Open...") { fileCmd { $0.openFile() } }.keyboardShortcut("o", modifiers: .command)
@@ -175,6 +156,10 @@ struct PlainsongCommands: Commands {
             Button("Replace All") { EditorFindCommandDelivery.performReplaceAll() }.disabled(!snap.canReplace)
         }
         CommandGroup(after: .sidebar) {
+            Button(inspectorMenuState.isKeyWindowInspectorPresented == true ? "Hide Inspector" : "Show Inspector") {
+                inspectorMenuState.toggleKeyWindowInspector()
+            }.keyboardShortcut("i", modifiers: [.control, .command])
+                .disabled(inspectorMenuState.isKeyWindowInspectorPresented == nil)
             Divider(); docBtn(snap.layoutModeCommandTitle, "p", [.command, .shift]) { target?.cycleLayoutMode() }
             Button("Toggle Workspace Search") { PlainsongWorkspaceSearchKeyAction.performIfAvailable() }
                 .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(!snap.canUseWorkspaceSearch)
@@ -185,8 +170,9 @@ struct PlainsongCommands: Commands {
             fmt("Strikethrough", .format(.strikethrough), "x", [.control, .command])
             fmt("Inline Code", .format(.inlineCode)); fmt("Insert Inline Math", .format(.insertInlineMath))
             fmt("Insert Display Math", .format(.insertDisplayMath)); Divider()
-            ForEach(1 ... 6, id: \.self) { fmt("Heading \($0)",
-                                               .format(.heading(level: $0)), KeyEquivalent(Character("\($0)"))) }
+            ForEach(1 ... 6, id: \.self) {
+                fmt("Heading \($0)", .format(.heading(level: $0)), KeyEquivalent(Character("\($0)")))
+            }
             fmt("Paragraph", .format(.paragraph), "0"); Divider()
             fmt("Quote", .format(.quote), "q", [.command, .shift])
             fmt("Code Fence", .format(.codeFence), "k", [.command, .shift])
@@ -198,7 +184,8 @@ struct PlainsongCommands: Commands {
     private func docBtn(
         _ title: String, _ key: KeyEquivalent, _ mods: SwiftUI.EventModifiers = .command, _ action: @escaping () -> Void
     ) -> some View {
-        Button(title, action: action).keyboardShortcut(key, modifiers: mods).disabled(!snap.hasOpenDocument)
+        Button(title, action: action).keyboardShortcut(key, modifiers: mods)
+            .disabled(!menuBarState.snapshot.hasOpenDocument)
     }
 
     @ViewBuilder private func fmt(
@@ -207,6 +194,8 @@ struct PlainsongCommands: Commands {
     ) -> some View {
         if let key {
             docBtn(title, key, mods) { EditorCommandDispatcher.perform(cmd) }
-        } else { Button(title) { EditorCommandDispatcher.perform(cmd) }.disabled(!snap.hasOpenDocument) }
+        } else {
+            Button(title) { EditorCommandDispatcher.perform(cmd) }.disabled(!menuBarState.snapshot.hasOpenDocument)
+        }
     }
 }

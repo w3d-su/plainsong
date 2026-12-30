@@ -29,12 +29,11 @@ import WorkspaceKit
             registry.sessionPolicy.updateDirtyState(for: url, isDirty: ses.isDirty)
         }
         scheduleWorkspaceMutationTextRecovery(for: ses); ses.scheduleStatisticsRefreshAfterEdit()
-        var facades = KeyWindowRouter.shared.facades(in: registry)
-        if !facades.contains(where: { $0 === self }) { facades.insert(self, at: 0) }
+        let facades = allRegistryFacades
         if ses === shownSession { scheduleAutosave() } else { scheduleAutosave(for: ses) }
         for fac in facades where fac.shownSession === ses {
-            fac.scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000); fac
-                .notifyEditorFindDocumentDidChange()
+            fac.scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
+            fac.notifyEditorFindDocumentDidChange()
         }
         guard refreshSearch else { return }
         for fac in facades {
@@ -93,12 +92,6 @@ import WorkspaceKit
         EditorDocID(rawValue: url.absoluteString)
     }
 
-    static func editorDocumentIdentity(forCanonicalURL url: URL)
-        -> EditorDocID
-    {
-        EditorDocID(rawValue: url.absoluteString)
-    }
-
     var editorNavigationGeneration: UInt64 {
         get { windowState.editorNavigationChannel.generation }
         set { windowState.editorNavigationChannel.generation = newValue }
@@ -111,9 +104,7 @@ import WorkspaceKit
     }
 
     func publishEditorNavigationCommand(
-        _ cmd: EditorNavigationCommand?,
-        file: StaticString = #fileID,
-        line: UInt = #line
+        _ cmd: EditorNavigationCommand?, file: StaticString = #fileID, line: UInt = #line
     ) {
         #if DEBUG
             let ch = windowState.editorNavigationChannel, prev = String(describing: windowState.editorNavigationCommand)
@@ -141,9 +132,8 @@ import WorkspaceKit
     ) {
         let id = advanceEditorNavigationGeneration()
         windowState.editorNavigationChannel.lastWorkspaceSearchNavigationID = id
-        let req = EditorNavigationRequest(
-            id: id, documentIdentity: documentIdentity, selection: selection, shouldFocusEditor: shouldFocusEditor
-        )
+        let req = EditorNavigationRequest(id: id, documentIdentity: documentIdentity, selection: selection,
+                                          shouldFocusEditor: shouldFocusEditor)
         publishEditorNavigationCommand(.navigate(req))
     }
 
@@ -167,20 +157,20 @@ import WorkspaceKit
               let auth = fileResult.fileAuthority, auth.location.rootAuthority == rootAuth,
               ExactSourceText.matches(auth.location.relativePath, fileResult.relativePath) else { return false }
         do {
-            guard let act = try prepareSearchActivation(
-                loc: auth.location, id: auth.identity, nodeID: node.id, fileResult: fileResult, match: match
-            ) else { return false }
+            guard let act = try prepareSearchActivation(loc: auth.location, id: auth.identity, nodeID: node.id,
+                                                        fileResult: fileResult, match: match) else { return false }
             try windowState.workspaceSearchPostActivationHook?(); cancelPendingEditorNavigationIfNeeded(force: true)
-            guard commitSearchActivation(act) else { return false }
+            guard commitSearchActivation(nodeID: act.0, prep: act.1) else { return false }
             notifyEditorFindWorkspaceSearchWillNavigate(to: match.range)
-            issueWorkspaceSearchEditorNavigation(documentIdentity: act.docID, selection: match.range); return true
+            let docID = EditorDocID(rawValue: act.1.canonicalURL.absoluteString)
+            issueWorkspaceSearchEditorNavigation(documentIdentity: docID, selection: match.range); return true
         } catch { present(error, title: "Could Not Open Search Result"); return false }
     }
 
     private func prepareSearchActivation(
         loc: FSLocation, id: WSFileID, nodeID: WorkspaceFileNode.ID,
         fileResult: WorkspaceSearchFileResult, match: TextSearchMatch
-    ) throws -> PrepSearch? {
+    ) throws -> (WorkspaceFileNode.ID, PreparedAnchoredFileSessionActivation)? {
         let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: loc, expecting: id)
         let anc = try prepareAnchoredFileSessionActivation(
             file: read.result.file, at: loc, metadata: read.result.metadata,
@@ -192,16 +182,14 @@ import WorkspaceKit
         let useLoaded: Bool
         if case .loaded = anc.source { useLoaded = true } else {
             let ses = anc.session, ur = registry[anc.canonicalURL], sr = registry[ses]
-            useLoaded = !ses.isDirty && !hasPendingEditorSource(for: ses) && ur.pendingExternalText == nil
-                && ur.pendingExternalFileVersion == nil && !ur.isDetached
-                && sr.indeterminateWrite == nil && !sr.hasIndeterminateMutation
+            useLoaded = !ses.isDirty && !hasPendingEditorSource(for: ses) && !ur.hasExternalConflict
+                && !ur.isDetached && sr.indeterminateWrite == nil && !sr.hasIndeterminateMutation
         }
         let text = useLoaded ? anc.file.text : anc.session.text, fp = WorkspaceSearchContentFingerprint(text: text)
         guard fp.sha256Digest == fileResult.contentFingerprint.sha256Digest,
               fp.utf8ByteCount == fileResult.contentFingerprint.utf8ByteCount,
               match.range.fits(inUTF16Length: text.utf16.count) else { return nil }
-        retire = false
-        return PrepSearch(nodeID: nodeID, anc: anc, docID: EditorDocID(rawValue: loc.fileURL.absoluteString))
+        retire = false; return (nodeID, anc)
     }
 
     private func reconcileSearchOwnership(_ anc: PreparedAnchoredFileSessionActivation, expected: WSFileID) -> Bool {
@@ -215,18 +203,18 @@ import WorkspaceKit
         }
         if case .loaded = anc.source { return true }
         supersedeExternalWorkAfterWorkspaceSearchObservation(for: ses, canonicalURL: url)
-        let obs = ObservedRetainedFileVersion(
-            location: anc.binding.location, file: anc.file,
-            identity: anc.binding.identity, sha256Digest: anc.binding.sha256Digest
-        )
+        let obs = ObservedRetainedFileVersion(location: anc.binding.location, file: anc.file,
+                                              identity: anc.binding.identity,
+                                              sha256Digest: anc.binding.sha256Digest)
         guard reconcileObservedRetainedFileVersion(obs, for: ses, canonicalURL: url) else { return false }
         adoptAnchoredFileBinding(anc.binding, for: ses, preparedImageAssetAuthority: anc.preparedImageAssetAuthority)
         return true
     }
 
-    private func commitSearchActivation(_ act: PrepSearch) -> Bool {
-        let prep = act.anc, ses = prep.session, url = prep.canonicalURL
-        var reactivated = false, restart = false
+    private func commitSearchActivation(
+        nodeID: WorkspaceFileNode.ID, prep: PreparedAnchoredFileSessionActivation
+    ) -> Bool {
+        let ses = prep.session, url = prep.canonicalURL; var reactivated = false, restart = false
         if case let .retired(retURL) = prep.source {
             guard registry[retURL].retiredSession?.session === ses else {
                 assertionFailure("Prepared retired search activation changed before commit"); return false
@@ -239,11 +227,8 @@ import WorkspaceKit
         if case .loaded = prep.source {
             ses.reset(text: prep.file.text, url: url, fileKind: prep.file.fileKind, isDirty: false)
             clearExternalChangeConflict(at: url); registry.setDetached(false, for: url)
-            adoptAnchoredFileBinding(
-                prep.binding,
-                for: ses,
-                preparedImageAssetAuthority: prep.preparedImageAssetAuthority
-            )
+            adoptAnchoredFileBinding(prep.binding, for: ses,
+                                     preparedImageAssetAuthority: prep.preparedImageAssetAuthority)
             recordKnownSessionDiskText(prep.file.text, for: ses, canonicalURL: url)
         }
         if ses !== shownSession { setCurrentDocument(ses, synchronizingWorkspaceTree: false) }
@@ -253,7 +238,7 @@ import WorkspaceKit
         }
         if reactivated { finishRetiredEditorDocumentSessionIfPossible(for: ses) }
         if var tree = workspaceTree {
-            tree.selectNode(id: act.nodeID); workspaceTree = tree
+            tree.selectNode(id: nodeID); workspaceTree = tree
         }; return true
     }
 
@@ -264,8 +249,4 @@ import WorkspaceKit
            node.id == id || (exp != nil && node.mutationExpectation == exp) { return true }
         return node.children.contains { hasConflictID(in: $0, id: id, rel: rel, exp: exp) }
     }
-}
-
-@MainActor private struct PrepSearch {
-    let nodeID: WorkspaceFileNode.ID, anc: PreparedAnchoredFileSessionActivation, docID: EditorDocID
 }

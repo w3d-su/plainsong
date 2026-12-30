@@ -44,20 +44,17 @@ class SourceTextFieldCoordinator: NSObject, NSTextFieldDelegate {
 }
 
 @MainActor
-// swiftlint:disable:next function_parameter_count
 private func configureRoundedFindField(
-    _ field: NSTextField, placeholder: String, label: String,
-    identifier: String, delegate: any NSTextFieldDelegate, isEditable: Bool
+    _ field: NSTextField, placeholder: String, label: String, identifier: String, delegate: any NSTextFieldDelegate
 ) {
-    field.isBordered = true; field.isBezeled = true; field.bezelStyle = .roundedBezel
-    field.drawsBackground = true; field.focusRingType = .default
-    field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    field.placeholderString = placeholder; field.setAccessibilityLabel(label)
-    field.setAccessibilityIdentifier(identifier); field.delegate = delegate
-    field.isEditable = isEditable; field.isSelectable = true
+    field.isBordered = true; field.isBezeled = true; field.bezelStyle = .roundedBezel; field.drawsBackground = true
+    field.focusRingType = .default; field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    field.placeholderString = placeholder; field.setAccessibilityLabel(label); field
+        .setAccessibilityIdentifier(identifier)
+    field.delegate = delegate; field.isSelectable = true
 }
 
-final class EditorFindOwnedButton: NSButton {
+private final class EditorFindOwnedButton: NSButton {
     var onRemovalWhileFocused: ((NSWindow) -> Void)?; var onEscape: (() -> Void)?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -74,7 +71,7 @@ final class EditorFindOwnedButton: NSButton {
     }
 }
 
-final class EditorFindOwnedTextField: NSTextField {
+private final class EditorFindOwnedTextField: NSTextField {
     var onRemovalWhileFocused: ((NSWindow) -> Void)?; var fieldEditorIsActive = false
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -105,24 +102,22 @@ struct EditorFindBarButton: NSViewRepresentable {
         if case .disclosure = style {
             btn.title = ""; btn.bezelStyle = .disclosure; btn.setButtonType(.pushOnPushOff)
         } else { btn.bezelStyle = .push; btn.controlSize = .regular }
-        btn.setAccessibilityIdentifier(identifier)
-        btn.setContentHuggingPriority(.required, for: .horizontal)
+        btn.setAccessibilityIdentifier(identifier); btn.setContentHuggingPriority(.required, for: .horizontal)
         btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         configure(btn); traceFindBarView("barButton.make id=\(identifier) title=\(title)"); return btn
     }
 
     func updateNSView(_ btn: NSButton, context: Context) {
-        if btn
-            .isEnabled != isEnabled { traceFindBarView("barButton.update id=\(identifier) title=enabled=\(isEnabled)") }
+        if btn.isEnabled != isEnabled {
+            traceFindBarView("barButton.update id=\(identifier) title=enabled=\(isEnabled)")
+        }
         context.coordinator.action = action; configure(btn)
     }
 
     private func configure(_ btn: NSButton) {
         if case let .disclosure(expanded) = style {
             btn.state = expanded ? .on : .off
-        } else if btn.title != title {
-            btn.title = title
-        }
+        } else if btn.title != title { btn.title = title }
         if !isEnabled, let win = btn.window, win.firstResponder === btn {
             (btn as? EditorFindOwnedButton)?.onRemovalWhileFocused?(win)
         }
@@ -164,9 +159,9 @@ struct EditorFindBarLabel: NSViewRepresentable {
     }
 
     func updateNSView(_ lbl: NSTextField, context _: Context) {
-        if lbl
-            .stringValue !=
-            text { traceFindBarView("barLabel.update id=\(identifier) text=\(text)"); lbl.stringValue = text }
+        if lbl.stringValue != text {
+            traceFindBarView("barLabel.update id=\(identifier) text=\(text)"); lbl.stringValue = text
+        }
         lbl.textColor = isSecondary ? .secondaryLabelColor : .labelColor
     }
 
@@ -184,20 +179,16 @@ struct EditorFindQueryField: NSViewRepresentable {
     var onReplaceOwnerMount: (NSTextField) -> Void = { _ in }, onReplaceOwnerUnmount: (NSTextField) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(
-            text: $text, readFocusSnapshot: readFocusSnapshot, markFocusApplied: markFocusApplied,
-            markSelectAllApplied: markSelectAllApplied, onSubmit: onSubmit, onEscape: onEscape
-        )
+        Coordinator(text: $text, readFocusSnapshot: readFocusSnapshot, markFocusApplied: markFocusApplied,
+                    markSelectAllApplied: markSelectAllApplied, onSubmit: onSubmit, onEscape: onEscape)
     }
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(string: text), acc = EditorFindAccessibility.self
-        configureRoundedFindField(
-            field, placeholder: acc.queryFieldPlaceholder, label: acc.queryFieldLabel,
-            identifier: acc.queryField, delegate: context.coordinator, isEditable: isEnabled
-        )
-        context.coordinator.field = field; context.coordinator.onReplaceOwnerUnmount = onReplaceOwnerUnmount
-        onReplaceOwnerMount(field); return field
+        configureRoundedFindField(field, placeholder: acc.queryFieldPlaceholder, label: acc.queryFieldLabel,
+                                  identifier: acc.queryField, delegate: context.coordinator)
+        field.isEditable = isEnabled; context.coordinator.field = field
+        context.coordinator.onReplaceOwnerUnmount = onReplaceOwnerUnmount; onReplaceOwnerMount(field); return field
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
@@ -259,17 +250,15 @@ struct EditorFindQueryField: NSViewRepresentable {
         @discardableResult
         func applyFocusIfEligible(requestID: UInt64, snapshot: EditorFindUIState.FocusSnapshot) -> Bool {
             guard let field, let win = field.window,
-                  EditorFindFocusArbitration.shouldApplyFocus(
-                      requestID: requestID, appliedID: snapshot.appliedID,
-                      supersededID: snapshot.supersededID, isKeyWindow: win.isKeyWindow
-                  ),
+                  EditorFindFocusArbitration.shouldApplyFocus(requestID: requestID, appliedID: snapshot.appliedID,
+                                                              supersededID: snapshot.supersededID,
+                                                              isKeyWindow: win.isKeyWindow),
                   win.makeFirstResponder(field),
                   win.firstResponder.map({ $0 === field || $0 === field.currentEditor() }) == true else { return false }
             let settled = readFocusSnapshot()
-            guard EditorFindFocusArbitration.shouldApplyFocus(
-                requestID: requestID, appliedID: settled.appliedID,
-                supersededID: settled.supersededID, isKeyWindow: win.isKeyWindow
-            ) else { return false }
+            guard EditorFindFocusArbitration.shouldApplyFocus(requestID: requestID, appliedID: settled.appliedID,
+                                                              supersededID: settled.supersededID,
+                                                              isKeyWindow: win.isKeyWindow) else { return false }
             markFocusApplied(requestID); selectAllIfPending(settled, field: field); return true
         }
 
@@ -288,12 +277,8 @@ struct EditorFindQueryField: NSViewRepresentable {
         }
 
         func control(_: NSControl, textView: NSTextView, doCommandBy cmd: Selector) -> Bool {
-            handleNewlineOrEscape(
-                textView: textView,
-                commandSelector: cmd,
-                onNewline: { _ in onSubmit() },
-                onEscape: onEscape
-            )
+            handleNewlineOrEscape(textView: textView, commandSelector: cmd, onNewline: { _ in onSubmit() },
+                                  onEscape: onEscape)
         }
     }
 }
@@ -309,18 +294,17 @@ struct EditorReplaceField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSTextField {
         let field = EditorFindOwnedTextField(string: text), acc = EditorFindAccessibility.self
-        configureRoundedFindField(
-            field, placeholder: acc.replacementFieldPlaceholder, label: acc.replacementFieldLabel,
-            identifier: acc.replacementField, delegate: context.coordinator, isEditable: true
-        )
-        field.lineBreakMode = .byClipping; field.cell?.wraps = false; field.cell?.isScrollable = true
-        context.coordinator.onOwnerUnmount = onOwnerUnmount; field.onRemovalWhileFocused = onRemovalWhileFocused
-        field.setAccessibilityHelp(errorText); onOwnerMount(field); return field
+        configureRoundedFindField(field, placeholder: acc.replacementFieldPlaceholder,
+                                  label: acc.replacementFieldLabel, identifier: acc.replacementField,
+                                  delegate: context.coordinator)
+        field.isEditable = true; field.lineBreakMode = .byClipping; field.cell?.wraps = false
+        field.cell?.isScrollable = true; context.coordinator.onOwnerUnmount = onOwnerUnmount
+        field.onRemovalWhileFocused = onRemovalWhileFocused; field.setAccessibilityHelp(errorText)
+        onOwnerMount(field); return field
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
-        let coord = context.coordinator
-        coord.text = $text; coord.onSubmit = onSubmit; coord.onEscape = onEscape
+        let coord = context.coordinator; coord.text = $text; coord.onSubmit = onSubmit; coord.onEscape = onEscape
         (field as? EditorFindOwnedTextField)?.onRemovalWhileFocused = onRemovalWhileFocused
         if field.accessibilityHelp() != errorText { field.setAccessibilityHelp(errorText) }
         coord.applyExternalText(text, to: field)
@@ -360,10 +344,10 @@ struct EditorReplaceField: NSViewRepresentable {
 
         static func record(_ entry: String) {
             let line = "+\(Int(ProcessInfo.processInfo.systemUptime * 1000))ms \(entry)"
-            if entries.count >= 128 { entries.removeFirst(entries.count - 127) }
-            entries.append(line)
-            if ProcessInfo.processInfo
-                .environment["PLAINSONG_HOSTED_TRACE_STDOUT"] == "1" { print("REPLTRACE \(line)") }
+            if entries.count >= 128 { entries.removeFirst(entries.count - 127) }; entries.append(line)
+            if ProcessInfo.processInfo.environment["PLAINSONG_HOSTED_TRACE_STDOUT"] == "1" {
+                print("REPLTRACE \(line)")
+            }
         }
     }
 #endif

@@ -2,8 +2,7 @@ import EditorKit
 import Foundation
 import WorkspaceKit
 
-/// Workspace-root state (`docs/window-state-gates.md` §3.2): scan snapshot, root authority,
-/// generation, security scope, watcher, deferred refresh, image-placement fence, and thumbnails.
+/// Workspace-root state (`docs/window-state-gates.md` §3.2).
 @MainActor
 final class WorkspaceRootContext {
     var onExportHTMLContextChange: @MainActor (ExportHTMLStopReason, StaticString, UInt) -> Void = { _, fileID, line in
@@ -32,7 +31,7 @@ final class WorkspaceRootContext {
     var workspaceReloadPostLoadHook: (@MainActor () throws -> Void)?
     var workspaceReloadPostPrepareHook: (@MainActor () throws -> Void)?
     var workspaceAccess: SecurityScopedResourceAccess? {
-        didSet { if oldValue !== workspaceAccess { noteExportHTMLContextChange(.workspaceChanged) } }
+        didSet { if oldValue !== workspaceAccess { onExportHTMLContextChange(.workspaceChanged, #fileID, #line) } }
     }
 
     var workspaceWatcher: WorkspaceEventWatcher?
@@ -43,48 +42,4 @@ final class WorkspaceRootContext {
     let editorImageThumbnailRefreshProxy = EditorImageThumbnailRefreshProxy()
 
     deinit { workspaceReloadTask?.cancel(); workspaceWatcher?.stop() }
-
-    func noteExportHTMLContextChange(
-        _ reason: ExportHTMLStopReason,
-        fileID: StaticString = #fileID,
-        line: UInt = #line
-    ) {
-        onExportHTMLContextChange(reason, fileID, line)
-    }
-}
-
-@MainActor
-extension AppState {
-    func refreshWorkspaceWatcherEventFilter() {
-        guard let root = workspaceRootURL, let watcher = workspaceRootContext.workspaceWatcher else { return }
-        watcher.setEventPathFilter(.init(rootURL: root, pruning: workspaceScanPruning(root: root)))
-    }
-
-    static func pathSpellings(of url: URL) -> Set<String> {
-        Set([url.standardizedFileURL, url.resolvingSymlinksInPath()].map { $0.path(percentEncoded: false) })
-    }
-
-    func advanceWorkspaceGeneration() -> UInt64 {
-        let facades = sharedWorkspaceFacades
-        for facade in facades {
-            facade.retainActiveWorkspaceSearchRefreshIntent()
-            facade.invalidateWorkspaceSearchForWorkspaceGenerationAdvance()
-        }
-        precondition(workspaceRootContext.workspaceGeneration < .max, "Workspace generation exhausted")
-        workspaceRootContext.workspaceGeneration += 1
-        for facade in facades {
-            facade.rebindPendingWorkspaceSearchUIResumeAfterGenerationAdvance()
-        }
-        return workspaceRootContext.workspaceGeneration
-    }
-
-    func retainActiveWorkspaceSearchRefreshIntent() {
-        guard let query = windowState.workspaceSearchState.activeQuery,
-              let rootAuth = workspaceRootContext.workspaceSearchRootAuthority,
-              workspaceSearchAuthorityMatchesCurrentRoot(rootAuth), let rootURL = workspaceRootURL
-        else { return }
-        windowState.workspaceSearchRefreshIntent = .init(
-            query: query, rootURL: rootURL, rootExpectation: rootAuth.directoryMutationExpectation
-        )
-    }
 }

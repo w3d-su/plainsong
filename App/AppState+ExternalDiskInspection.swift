@@ -8,15 +8,13 @@ private struct ExternalResolutionReadContext {
     let generation: UInt64, lifecycleGeneration: UInt64, intent: DeferredExternalChangeResolution
 }
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     func startExternalResolutionRead(
         for session: DocumentSession, canonicalURL: URL, intent: DeferredExternalChangeResolution
     ) {
         guard sessionStateURL(for: session)?.matchesPath(canonicalURL) == true,
               let location = retainedManagedSessionLocation(for: session), location.fileURL.matchesPath(canonicalURL),
-              registry[canonicalURL].deferredExternalResolution == intent
-        else { return }
+              registry[canonicalURL].deferredExternalResolution == intent else { return }
         guard let capture = registry[canonicalURL].externalResolutionIntentCapture,
               capture.intent == intent, capture.sourceSnapshot.revision == session.version,
               capture.diskEventGeneration == currentExternalDiskEventGeneration(for: session)
@@ -26,15 +24,12 @@ extension AppState {
            existing.canonicalURL.matchesPath(canonicalURL), existing.location == location,
            existing.lifecycleGeneration == lifecycle,
            existing.sourceSnapshot.revision == capture.sourceSnapshot.revision,
-           existing.diskEventGeneration == capture.diskEventGeneration, existing.intent == intent
-        { return }
+           existing.diskEventGeneration == capture.diskEventGeneration, existing.intent == intent { return }
         supersedeExternalResolutionRead(for: session); registry.nextExternalReloadGeneration += 1
         let gen = registry.nextExternalReloadGeneration, token = UUID()
         let reader = registry.coherentFileReader, preparer = registry.externalReloadApplicationPreparer
-        let ctx = ExternalResolutionReadContext(
-            canonicalURL: canonicalURL, location: location, token: token,
-            generation: gen, lifecycleGeneration: lifecycle, intent: intent
-        )
+        let ctx = ExternalResolutionReadContext(canonicalURL: canonicalURL, location: location, token: token,
+                                                generation: gen, lifecycleGeneration: lifecycle, intent: intent)
         let task = Task { @MainActor [weak self, weak session] in
             let prepared = await prepareExternalFileRead(
                 at: location, reader: reader, applicationPreparer: preparer, sourceSnapshot: capture.sourceSnapshot
@@ -42,7 +37,7 @@ extension AppState {
             guard !Task.isCancelled, let self, let session else { return }
             handleExternalResolutionRead(prepared, session: session, context: ctx)
         }
-        registry.setExternalReloadTask(.init(
+        registry.set(\.externalReloadTask, .init(
             token: token, generation: gen, session: session, canonicalURL: canonicalURL, location: location,
             lifecycleGeneration: lifecycle, sourceSnapshot: capture.sourceSnapshot,
             diskEventGeneration: capture.diskEventGeneration, intent: intent, task: task
@@ -50,26 +45,35 @@ extension AppState {
     }
 
     func finalizeExternalResolution(_ app: PendingExternalReloadApplication) {
-        let session = app.session, id = ObjectIdentifier(session)
+        let ses = app.session, id = ObjectIdentifier(ses), url = app.canonicalURL
         guard let op = registry[id].externalReloadTask, op.token == app.token, op.generation == app.generation,
-              registry[app.canonicalURL].deferredExternalResolution == app.intent,
-              app.intent == .reload || session.version == app.acceptedSourceSnapshot.revision,
+              registry[url].deferredExternalResolution == app.intent,
+              app.intent == .reload || ses.version == app.acceptedSourceSnapshot.revision,
               let obs = externalObservation(
-                  from: app.payload, location: op.location, canonicalURL: app.canonicalURL,
+                  from: app.payload, location: op.location, canonicalURL: url,
                   preparedImageAssetAuthority: app.preparedImageAssetAuthority
-              ), adoptObservedRetainedFileVersion(obs, for: session)
-        else { markSessionDetachedFromMissingFile(session, url: app.canonicalURL); return }
-        if app.intent == .keepMine { session.rebaseSavedText(to: obs.file.text) }
-        clearAcceptedExternalResolution(app, observation: obs, session: session)
-        if app.intent == .reload {
-            registry.sessionPolicy.updateDirtyState(for: app.canonicalURL, isDirty: false)
-            cancelAutosave(for: session); notifyWindowsAfterExternalContentReplacement(for: session)
-        } else {
-            registry.sessionPolicy.updateDirtyState(for: app.canonicalURL, isDirty: session.isDirty)
-            scheduleAutosave(for: session)
+              ), adoptObservedRetainedFileVersion(obs, for: ses)
+        else { markSessionDetachedFromMissingFile(ses, url: url); return }
+        if app.intent == .keepMine { ses.rebaseSavedText(to: obs.file.text) }
+        recordKnownSessionDiskText(obs.file.text, for: ses, canonicalURL: url)
+        clearExternalChangeConflict(at: url); registry.set(\.deferredExternalResolution, nil, for: url)
+        registry[url].externalResolutionIntentCapture = nil; registry.setDetached(false, for: url)
+        registry.set(\.indeterminateWrite, nil, for: id); registry[id].indeterminateWriteContext = nil
+        registry.set(\.pendingExternalReloadApplication, nil, for: id); registry.set(\.externalReloadTask, nil, for: id)
+        for win in allPromptWindows() where win.shownSession === ses {
+            if win.missingFilePrompt?.fileURL.matchesPath(url) == true { win.missingFilePrompt = nil }
+            if win.indeterminateFileWriteReconciliationPrompt?.fileURL.matchesPath(url) == true {
+                win.indeterminateFileWriteReconciliationPrompt = nil
+            }
         }
-        finishRetiredEditorDocumentSessionIfPossible(for: session)
-        editorReplaceExternalResolutionDidComplete(for: session)
+        clearExternalChangePromptIfOwned(by: ses, canonicalURL: url)
+        if app.intent == .reload {
+            registry.sessionPolicy.updateDirtyState(for: url, isDirty: false)
+            cancelAutosave(for: ses); notifyWindowsAfterExternalContentReplacement(for: ses)
+        } else {
+            registry.sessionPolicy.updateDirtyState(for: url, isDirty: ses.isDirty); scheduleAutosave(for: ses)
+        }
+        finishRetiredEditorDocumentSessionIfPossible(for: ses); editorReplaceExternalResolutionDidComplete(for: ses)
     }
 
     func completeExternalDiskInspection(
@@ -80,9 +84,8 @@ extension AppState {
         guard let insp = registry[id].externalDiskInspectionTask, insp.token == context.token, insp.session === session,
               insp.canonicalURL.matchesPath(context.canonicalURL), insp.location == context.location,
               insp.lifecycleGeneration == context.lifecycleGeneration,
-              insp.diskEventGeneration == context.diskEventGeneration
-        else { return }
-        registry.setExternalDiskInspectionTask(nil, for: id)
+              insp.diskEventGeneration == context.diskEventGeneration else { return }
+        registry.set(\.externalDiskInspectionTask, nil, for: id)
         guard isSessionReadContextStillCurrent(
             session, canonicalURL: context.canonicalURL, location: context.location,
             lifecycle: context.lifecycleGeneration, diskGen: context.diskEventGeneration
@@ -91,34 +94,25 @@ extension AppState {
             finishRetiredEditorDocumentSessionIfPossible(for: session)
             if session.isDirty, canAutosave(session: session) { scheduleAutosave(for: session) }
         }
+        let retryOrDetach: (Bool) -> Void = { allowRetry in
+            if allowRetry, context.transientRetry < Self.externalInspectionTransientRetryDelays.count {
+                self.startExternalDiskInspection(
+                    for: session, canonicalURL: context.canonicalURL, location: context.location,
+                    diskEventGeneration: context.diskEventGeneration, transientRetry: context.transientRetry + 1
+                )
+            } else { self.markSessionDetachedFromMissingFile(session, url: context.canonicalURL) }
+        }
         switch prepared.outcome {
         case let .loaded(snapshot):
             guard let payload = prepared.payload, payloadMatchesSnapshot(payload, snapshot) else {
-                retryOrDetachDiskInspection(session: session, context: context, allowRetry: true); return
+                retryOrDetach(true); return
             }
-            applyExternalDiskInspection(
-                payload, preparedImageAuthority: prepared.imageAssetAuthority,
-                sourceSnapshot: insp.sourceSnapshot, session: session, context: context
-            )
-        case .namespaceChanged, .unstable, .unreadable:
-            retryOrDetachDiskInspection(
-                session: session, context: context, allowRetry: !registry[context.canonicalURL].isDetached
-            )
-        case .missing, .symbolicLink, .notRegularFile, .invalidUTF8:
-            retryOrDetachDiskInspection(session: session, context: context, allowRetry: false)
+            applyExternalDiskInspection(payload, preparedImageAuthority: prepared.imageAssetAuthority,
+                                        sourceSnapshot: insp.sourceSnapshot, session: session, context: context)
+        case .namespaceChanged, .unstable, .unreadable: retryOrDetach(!registry[context.canonicalURL].isDetached)
+        case .missing, .symbolicLink, .notRegularFile, .invalidUTF8: retryOrDetach(false)
         case .cancelled: break
         }
-    }
-
-    private func retryOrDetachDiskInspection(
-        session: DocumentSession, context: ExternalDiskInspectionReadContext, allowRetry: Bool
-    ) {
-        if allowRetry, context.transientRetry < Self.externalInspectionTransientRetryDelays.count {
-            startExternalDiskInspection(
-                for: session, canonicalURL: context.canonicalURL, location: context.location,
-                diskEventGeneration: context.diskEventGeneration, transientRetry: context.transientRetry + 1
-            )
-        } else { markSessionDetachedFromMissingFile(session, url: context.canonicalURL) }
     }
 
     private func handleExternalResolutionRead(
@@ -136,36 +130,35 @@ extension AppState {
               capture.intent == context.intent, capture.sourceSnapshot.revision == op.sourceSnapshot.revision,
               capture.diskEventGeneration == op.diskEventGeneration,
               registry[context.canonicalURL].deferredExternalResolution == context.intent
-        else { registry.setExternalReloadTask(nil, for: id); restartExternalResolutionIfNeeded(for: session); return }
-        guard !hasPendingEditorSource(for: session) else { registry.setExternalReloadTask(nil, for: id); return }
+        else {
+            registry.set(\.externalReloadTask, nil, for: id); restartExternalResolutionIfNeeded(for: session); return
+        }
+        guard !hasPendingEditorSource(for: session) else { registry.set(\.externalReloadTask, nil, for: id); return }
         switch prepared.outcome {
         case let .loaded(snapshot):
             applyLoadedExternalResolution(prepared, snapshot: snapshot, op: op, session: session, context: context)
         case .cancelled:
-            registry.setExternalReloadTask(nil, for: id); restartExternalResolutionIfNeeded(for: session)
+            registry.set(\.externalReloadTask, nil, for: id); restartExternalResolutionIfNeeded(for: session)
         default:
-            detachFailedExternalResolution(session: session, url: context.canonicalURL)
+            registry.set(\.externalReloadTask, nil, for: id)
+            markSessionDetachedFromMissingFile(session, url: context.canonicalURL)
         }
-    }
-
-    private func detachFailedExternalResolution(session: DocumentSession, url: URL) {
-        registry.setExternalReloadTask(nil, for: ObjectIdentifier(session))
-        markSessionDetachedFromMissingFile(session, url: url)
     }
 
     private func applyLoadedExternalResolution(
         _ prepared: PreparedExternalFileRead, snapshot: WorkspaceCoherentFileSnapshot,
         op: ExternalReloadTask, session: DocumentSession, context: ExternalResolutionReadContext
     ) {
-        let id = ObjectIdentifier(session)
+        let id = ObjectIdentifier(session), fail = {
+            self.registry.set(\.externalReloadTask, nil, for: id)
+            self.markSessionDetachedFromMissingFile(session, url: context.canonicalURL)
+        }
         guard let payload = prepared.payload, payloadMatchesSnapshot(payload, snapshot),
               !hasConflictingPhysicalSessionOwnership(snapshot.metadata.identity, excluding: session)
-        else { detachFailedExternalResolution(session: session, url: context.canonicalURL); return }
-        let acceptedSnapshot: EditorDocumentSourceSnapshot
+        else { fail(); return }
+        let acceptedSnapshot: EditorSrcSnap
         if context.intent == .reload {
-            guard let fileKind = FileKind(url: context.canonicalURL) else {
-                detachFailedExternalResolution(session: session, url: context.canonicalURL); return
-            }
+            guard let fileKind = FileKind(url: context.canonicalURL) else { fail(); return }
             registry[id].writerInstallation = nil
             guard session.reset(
                 precomputedTextTransition: payload.textTransition, url: context.canonicalURL,
@@ -174,7 +167,7 @@ extension AppState {
             notifyEditorFindExternalContentDidReplace(inWindowsShowing: session)
             acceptedSnapshot = .init(source: payload.snapshot.text, revision: session.version)
         } else { acceptedSnapshot = op.sourceSnapshot }
-        registry.setPendingExternalReloadApplication(.init(
+        registry.set(\.pendingExternalReloadApplication, .init(
             token: context.token, generation: context.generation, session: session,
             canonicalURL: context.canonicalURL, payload: payload,
             preparedImageAssetAuthority: prepared.imageAssetAuthority,
@@ -184,58 +177,34 @@ extension AppState {
     }
 
     private func applyExternalDiskInspection(
-        _ payload: ExternalReloadApplicationPayload,
-        preparedImageAuthority: PreparedEditorImageAssetDocumentAuthority?,
-        sourceSnapshot: EditorDocumentSourceSnapshot, session: DocumentSession,
-        context: ExternalDiskInspectionReadContext
+        _ payload: ExternalReloadApplicationPayload, preparedImageAuthority: PrepImgAuth?,
+        sourceSnapshot: EditorSrcSnap, session: DocumentSession, context: ExternalDiskInspectionReadContext
     ) {
-        let canonicalURL = context.canonicalURL
+        let url = context.canonicalURL
         guard let obs = externalObservation(
-            from: payload, location: context.location, canonicalURL: canonicalURL,
+            from: payload, location: context.location, canonicalURL: url,
             preparedImageAssetAuthority: preparedImageAuthority
         ), !hasConflictingPhysicalSessionOwnership(obs.identity, excluding: session)
-        else { markSessionDetachedFromMissingFile(session, url: canonicalURL); return }
+        else { markSessionDetachedFromMissingFile(session, url: url); return }
         let changed = observedRetainedFileVersionDiffers(obs, for: session)
-        let urlRec = registry[canonicalURL], isDetached = urlRec.isDetached
+        let urlRec = registry[url], isDetached = urlRec.isDetached
         if !changed, !urlRec.hasExternalConflict, !isDetached {
-            recordKnownSessionDiskText(obs.file.text, for: session, canonicalURL: canonicalURL); return
+            recordKnownSessionDiskText(obs.file.text, for: session, canonicalURL: url); return
         }
-        let isClean = isDetached ? isUneditedSinceCleanDetach(session, at: canonicalURL) : !session.isDirty
+        let isClean = isDetached ? isUneditedSinceCleanDetach(session, at: url) : !session.isDirty
         guard isClean, !hasPendingEditorSource(for: session), session.version == sourceSnapshot.revision,
               adoptObservedRetainedFileVersion(obs, for: session),
-              session.reset(
-                  precomputedTextTransition: payload.textTransition, url: canonicalURL,
-                  fileKind: obs.file.fileKind, isDirty: false
-              )
-        else { recordExternalChangeConflict(obs, for: session, canonicalURL: canonicalURL); return }
+              session.reset(precomputedTextTransition: payload.textTransition, url: url,
+                            fileKind: obs.file.fileKind, isDirty: false)
+        else { recordExternalChangeConflict(obs, for: session, canonicalURL: url); return }
         notifyEditorFindExternalContentDidReplace(inWindowsShowing: session)
-        clearExternalChangeConflict(at: canonicalURL); registry.setDetached(false, for: canonicalURL)
+        clearExternalChangeConflict(at: url); registry.setDetached(false, for: url)
         registry[session].cleanDetachedRecord = nil
-        recordKnownSessionDiskText(obs.file.text, for: session, canonicalURL: canonicalURL)
-        registry.sessionPolicy.updateDirtyState(for: canonicalURL, isDirty: false)
-        for window in registry.connectedWindows where window.shownSession === session {
-            window.clearAllFilePrompts()
-        }
+        recordKnownSessionDiskText(obs.file.text, for: session, canonicalURL: url)
+        registry.sessionPolicy.updateDirtyState(for: url, isDirty: false)
+        registry.connectedWindows.filter { $0.shownSession === session }.forEach { $0.clearAllFilePrompts() }
         notifyWindowsAfterExternalContentReplacement(for: session)
         if isDetached { restoreRecoveryPrompt(for: session) }
-    }
-
-    private func clearAcceptedExternalResolution(
-        _ app: PendingExternalReloadApplication, observation: ObservedRetainedFileVersion, session: DocumentSession
-    ) {
-        let id = ObjectIdentifier(session), url = app.canonicalURL
-        recordKnownSessionDiskText(observation.file.text, for: session, canonicalURL: url)
-        clearExternalChangeConflict(at: url); registry.setDeferredExternalResolution(nil, for: url)
-        registry[url].externalResolutionIntentCapture = nil; registry.setDetached(false, for: url)
-        registry.setIndeterminateWrite(nil, for: id); registry[id].indeterminateWriteContext = nil
-        registry.setPendingExternalReloadApplication(nil, for: id); registry.setExternalReloadTask(nil, for: id)
-        for window in allPromptWindows() where window.shownSession === session {
-            if window.missingFilePrompt?.fileURL.matchesPath(url) == true { window.missingFilePrompt = nil }
-            if window.indeterminateFileWriteReconciliationPrompt?.fileURL.matchesPath(url) == true {
-                window.indeterminateFileWriteReconciliationPrompt = nil
-            }
-        }
-        clearExternalChangePromptIfOwned(by: session, canonicalURL: url)
     }
 
     private func isSessionReadContextStillCurrent(
@@ -249,40 +218,31 @@ extension AppState {
     }
 
     private func payloadMatchesSnapshot(
-        _ payload: ExternalReloadApplicationPayload, _ snapshot: WorkspaceCoherentFileSnapshot
+        _ payload: ExternalReloadApplicationPayload, _ snap: WorkspaceCoherentFileSnapshot
     ) -> Bool {
-        payload.snapshot.metadata == snapshot.metadata && payload.snapshot.sha256Digest == snapshot.sha256Digest
-            && payload.snapshot.exactBytes.count == snapshot.exactBytes.count
+        payload.snapshot.metadata == snap.metadata && payload.snapshot.sha256Digest == snap.sha256Digest
+            && payload.snapshot.exactBytes.count == snap.exactBytes.count
     }
 
     private func externalObservation(
         from payload: ExternalReloadApplicationPayload, location: FSLocation,
-        canonicalURL: URL, preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority?
+        canonicalURL: URL, preparedImageAssetAuthority: PrepImgAuth?
     ) -> ObservedRetainedFileVersion? {
         FileKind(url: canonicalURL).map {
-            .init(
-                location: location, file: .init(url: canonicalURL, text: payload.snapshot.text, fileKind: $0),
-                identity: payload.snapshot.metadata.identity, sha256Digest: payload.snapshot.sha256Digest,
-                preparedImageAssetAuthority: preparedImageAssetAuthority
-            )
+            .init(location: location, file: .init(url: canonicalURL, text: payload.snapshot.text, fileKind: $0),
+                  identity: payload.snapshot.metadata.identity, sha256Digest: payload.snapshot.sha256Digest,
+                  preparedImageAssetAuthority: preparedImageAssetAuthority)
         }
     }
 
     private func notifyWindowsAfterExternalContentReplacement(for session: DocumentSession) {
-        var facades = KeyWindowRouter.shared.facades(in: registry)
-        if !facades.contains(where: { $0 === self }) { facades.insert(self, at: 0) }
-        for facade in facades where facade.shownSession === session {
-            facade.scheduleCompletionWorkspaceRefresh()
-        }
-        var searchTargets = sharedWorkspaceFacades
-        for facade in facades where !searchTargets.contains(where: { $0 === facade })
-            && (facade.shownSession === session || facade.workspaceRootContext === workspaceRootContext)
-        {
-            searchTargets.append(facade)
-        }
-        for facade in searchTargets {
-            facade.restartActiveWorkspaceSearchWithFreshOverlays()
-        }
+        let facades = allRegistryFacades
+        facades.filter { $0.shownSession === session }.forEach { $0.scheduleCompletionWorkspaceRefresh() }
+        var seen: Set<ObjectIdentifier> = []
+        let targets = (sharedWorkspaceFacades + facades.filter {
+            $0.shownSession === session || $0.workspaceRootContext === workspaceRootContext
+        }).filter { seen.insert(ObjectIdentifier($0)).inserted }
+        targets.forEach { $0.restartActiveWorkspaceSearchWithFreshOverlays() }
     }
 
     func traceWorkspaceWatcherDelivery(
@@ -294,8 +254,7 @@ extension AppState {
             let instID = workspaceRootContext.workspaceWatcher.map { "\(ObjectIdentifier($0))" } ?? "nil"
             let stopped = watcher.map { "\($0.isStopped)" } ?? "nil"
             editorFindHost.traceReplaceBarAction(
-                "watcherHop \(status) hop=\(hopID) installed=\(instID) isStopped=\(stopped)",
-                fileID: fileID, line: line
+                "watcherHop \(status) hop=\(hopID) installed=\(instID) isStopped=\(stopped)", fileID: fileID, line: line
             )
         #endif
     }

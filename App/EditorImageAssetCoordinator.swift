@@ -14,8 +14,7 @@ enum NoFollowReadError: Error { case openFailed(Int32), notRegular, readFailed(I
 func readRegularFileNoFollow(at url: URL, flags: Int32, maxBytes: Int64) throws -> Data {
     let fd = url.withUnsafeFileSystemRepresentation { $0.map { Darwin.open($0, flags) } ?? -1 }
     guard fd >= 0 else { throw NoFollowReadError.openFailed(errno) }; defer { Darwin.close(fd) }
-    var st = stat()
-    guard Darwin.fstat(fd, &st) == 0 else { throw NoFollowReadError.readFailed(errno) }
+    var st = stat(); guard Darwin.fstat(fd, &st) == 0 else { throw NoFollowReadError.readFailed(errno) }
     guard (st.st_mode & S_IFMT) == S_IFREG, st.st_size >= 0 else { throw NoFollowReadError.notRegular }
     guard Int64(st.st_size) <= maxBytes else { throw NoFollowReadError.tooLarge(Int64(st.st_size)) }
     var data = Data(); data.reserveCapacity(Int(st.st_size)); var buf = [UInt8](repeating: 0, count: 64 * 1024)
@@ -42,8 +41,8 @@ typealias EditorImageAssetDiscardEventHandler = @Sendable (EditorImageAssetDisca
 struct EditorImageAssetDiscardIssue: LocalizedError {
     let details: [String]
     var errorDescription: String? {
-        "Plainsong preserved image data because it changed or could not be safely removed: " + details
-            .joined(separator: "; ")
+        "Plainsong preserved image data because it changed or could not be safely removed: "
+            + details.joined(separator: "; ")
     }
 }
 
@@ -54,18 +53,9 @@ struct EditorImageAssetPlacement {
 
 final class CreatedEditorImageAsset: @unchecked Sendable {
     let published: WorkspacePublishedImageAsset, lineage: EditorImageDirectoryLineage
-    private let lock = NSLock()
-    private var claimed = false
+    private let lock = NSLock(); private var claimed = false
     init(published: WorkspacePublishedImageAsset, lineage: EditorImageDirectoryLineage) {
         self.published = published; self.lineage = lineage
-    }
-
-    var fileURL: URL {
-        published.location.fileURL
-    }
-
-    var leafName: String {
-        published.location.fileURL.lastPathComponent
     }
 
     func claimDiscard() -> Bool {
@@ -118,7 +108,8 @@ func placeEditorImageAssets(
         var retained: [(PrepImgAuth, WorkspaceAnchoredImageProof)] = []
         let append: (Data, String) throws -> Void = { data, name in
             let item = try publishImage(data, name: name, comps: targetComps, rel: targetRel, root: root)
-            created.append(item); paths.append(relPath(curDir, targetComps + [item.leafName]))
+            let leaf = item.published.location.fileURL.lastPathComponent
+            created.append(item); paths.append(relPath(curDir, targetComps + [leaf]))
         }
         do {
             for asset in assets {
@@ -150,25 +141,10 @@ func placeEditorImageAssets(
             )
             throw (rb.didChangeWorkspace || !rb.cleanupDescriptions.isEmpty) ? rb : error
         }
-        return EditorImageAssetPlacement(
-            relativePaths: paths, createdAssets: created, documentAuthority: docAuth, retainedReferences: retained
-        )
+        return EditorImageAssetPlacement(relativePaths: paths, createdAssets: created, documentAuthority: docAuth,
+                                         retainedReferences: retained)
     }
     return managesSecurityScope ? try withScopedImageLoc(docAuth.location, run) : try run()
-}
-
-func validateEditorImageAssetPlacementForCommit(_ placement: EditorImageAssetPlacement) throws {
-    try placement.documentAuthority.validate()
-    for item in placement.createdAssets {
-        try item.lineage.validate()
-        guard try ImageWriter.readProof(at: item.published.location) == item.published.proof else {
-            throw WSFSError.namespaceChanged
-        }
-    }
-    for ref in placement.retainedReferences {
-        try ref.authority.validate(); guard try ImageWriter.readProof(at: ref.authority.location) == ref.proof
-        else { throw WSFSError.namespaceChanged }
-    }
 }
 
 func discardEditorImageAssets(
@@ -177,9 +153,9 @@ func discardEditorImageAssets(
     SecurityScopedAccess.withAccess(to: rootURL) {
         var changed = false, issues: [String] = []
         for asset in assets where asset.claimDiscard() {
-            let path = asset.fileURL.path(percentEncoded: false)
+            let url = asset.published.location.fileURL, path = url.path(percentEncoded: false)
             if let eventHandler {
-                do { try eventHandler(.willRename(originalLeafName: asset.leafName)) } catch {
+                do { try eventHandler(.willRename(originalLeafName: url.lastPathComponent)) } catch {
                     issues.append("asset preserved at \(path) (\(error.localizedDescription))"); continue
                 }
             }
@@ -199,13 +175,11 @@ private func publishImage(
 ) throws -> CreatedEditorImageAsset {
     try checkFilename(name); let maxB = MarkdownImageAssetPolicy.maximumFileSizeBytes
     guard Int64(data.count) <= maxB else { throw StoreError.importedImageTooLarge(name, maximumBytes: maxB) }
-    let pub = try ImageWriter.publish(
-        data: data, preferredFilename: name, inDirectory: rel, under: root, allowUniqueSuffix: true, maximumBytes: maxB
-    )
+    let pub = try ImageWriter.publish(data: data, preferredFilename: name, inDirectory: rel, under: root,
+                                      allowUniqueSuffix: true, maximumBytes: maxB)
     do {
-        return try CreatedEditorImageAsset(
-            published: pub, lineage: EditorImageDirectoryLineage.capture(root: root, comps: comps)
-        )
+        return try CreatedEditorImageAsset(published: pub,
+                                           lineage: EditorImageDirectoryLineage.capture(root: root, comps: comps))
     } catch { _ = ImageWriter.rollback(pub); throw error }
 }
 
@@ -229,12 +203,12 @@ private func readExternalImage(at url: URL) throws -> Data {
     if let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType,
        !allowed.contains(where: { type.conforms(to: $0) }) { throw StoreError.unsupportedImageType(name) }
     let maxB = MarkdownImageAssetPolicy.maximumFileSizeBytes
+    let flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK
     do {
-        return try readRegularFileNoFollow(at: url,
-                                           flags: O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK, maxBytes: maxB)
+        return try readRegularFileNoFollow(at: url, flags: flags, maxBytes: maxB)
     } catch let NoFollowReadError.openFailed(code), let NoFollowReadError.readFailed(code) {
         throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
-    } catch NoFollowReadError.notRegular { throw WSFSError.notRegularFile } catch NoFollowReadError.tooLarge {
-        throw StoreError.importedImageTooLarge(name, maximumBytes: maxB)
-    }
+    } catch NoFollowReadError.notRegular {
+        throw WSFSError.notRegularFile
+    } catch NoFollowReadError.tooLarge { throw StoreError.importedImageTooLarge(name, maximumBytes: maxB) }
 }

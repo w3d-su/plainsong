@@ -43,8 +43,8 @@ private struct SettingsTabs: View {
         TabView {
             Form {
                 sec("Light and Dark override macOS in every Plainsong window.") {
-                    menuPicker("Appearance",
-                               AppAppearance.allCases, pref.bind(\.appAppearance, pref.setAppAppearance), \.displayName)
+                    menuPicker("Appearance", AppAppearance.allCases,
+                               pref.bind(\.appAppearance, pref.setAppAppearance), \.displayName)
                 }
                 sec("Open and Save panels start in this folder.") {
                     LabeledContent("Default folder") {
@@ -93,8 +93,9 @@ private struct SettingsTabs: View {
                     let thmB = pref.bind(\.editorThemeIdentifier) { pref.selectEditorTheme(identifier: $0) }
                     Picker("Theme", selection: thmB) {
                         Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }
-                        if !choices.imported
-                            .isEmpty { Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } } }
+                        if !choices.imported.isEmpty {
+                            Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } }
+                        }
                     }
                     HStack {
                         Button("Import Theme…") {
@@ -122,26 +123,21 @@ private struct SettingsTabs: View {
             }.formStyle(.grouped).frame(height: 468).tabItem { Label("Editor", systemImage: "character.cursor.ibeam") }
             Form {
                 sec("Automatic follows the appearance chosen in General.") {
-                    menuPicker("Appearance",
-                               Prefs.PreviewTheme.allCases, pref.bind(\.previewTheme, pref.setPreviewTheme),
-                               \.displayName)
+                    menuPicker("Appearance", Prefs.PreviewTheme.allCases,
+                               pref.bind(\.previewTheme, pref.setPreviewTheme), \.displayName)
                 }
                 sec("Loads images from HTTPS addresses. Scripts and other remote content stay blocked.") {
                     Toggle("Allow remote images", isOn: pref.bind(\.allowsRemoteImages, pref.setAllowsRemoteImages))
                 }
                 sec(Self.lineBreakNote) {
-                    menuPicker("Line breaks",
-                               PreviewLineBreaks.allCases, pref.bind(\.previewLineBreaks, pref.setPreviewLineBreaks),
-                               \.displayName)
+                    menuPicker("Line breaks", PreviewLineBreaks.allCases,
+                               pref.bind(\.previewLineBreaks, pref.setPreviewLineBreaks), \.displayName)
                 }
             }.formStyle(.grouped).frame(height: 330).tabItem { Label("Preview", systemImage: "eye") }
             Form {
                 sec("Pasted and dropped images are copied into this folder, relative to the document.") {
-                    TextField("Image folder",
-                              text: pref.bind(\.assetFolderRelativePath, pref.setAssetFolderRelativePath))
-                        .multilineTextAlignment(
-                            .trailing
-                        )
+                    let assetB = pref.bind(\.assetFolderRelativePath, pref.setAssetFolderRelativePath)
+                    TextField("Image folder", text: assetB).multilineTextAlignment(.trailing)
                 }
                 Section {
                     let extB = pref.bind(\.defaultFileExtension, pref.setDefaultFileExtension)
@@ -151,9 +147,9 @@ private struct SettingsTabs: View {
         }
     }
 
-    private func menuPicker<T: Hashable>(_ title: String, _ items: [T], _ sel: Binding<T>,
-                                         _ kp: KeyPath<T, String>) -> some View
-    {
+    private func menuPicker<T: Hashable>(
+        _ title: String, _ items: [T], _ sel: Binding<T>, _ kp: KeyPath<T, String>
+    ) -> some View {
         Picker(title, selection: sel) { ForEach(items, id: \.self) { Text($0[keyPath: kp]).tag($0) } }
     }
 
@@ -190,7 +186,7 @@ private struct UpdateSettingsSection: View {
 
 @MainActor enum EditorThemeFailureAlert {
     static func make(messageText: String, error: Error) -> NSAlert {
-        let alert = NSAlert(); alert.messageText = messageText; alert.informativeText = error
-            .localizedDescription; return alert
+        let alert = NSAlert(); alert.messageText = messageText; alert.informativeText = error.localizedDescription
+        return alert
     }
 }

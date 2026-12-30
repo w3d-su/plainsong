@@ -38,9 +38,11 @@ import WorkspaceKit
         let reg = registry; guard WindowOpenAdmission.admits(windowState), !reg.didAttemptRestore else { return }
         reg.didAttemptRestore = true
         restoreWorkspaceMutationOperationRecoveryIfNeeded(); restoreWorkspaceMutationTextRecoveryIfNeeded()
-        if let err = reg.recoveryLoadErrors.first { present(err, title: "Could Not Load Workspace Recovery"); return }
-        guard reg.mutationRecoveries.isEmpty, reg.pendingOpRecoveryRecords.isEmpty,
-              reg.pendingTextRecoveryRecords.isEmpty,
+        if let err = reg.workspaceMutationRecoveryLoadErrors.first {
+            present(err, title: "Could Not Load Workspace Recovery"); return
+        }
+        guard reg.workspaceMutationRecoveries.isEmpty, reg.pendingWorkspaceMutationOperationRecoveryRecords.isEmpty,
+              reg.pendingWorkspaceMutationTextRecoveryRecords.isEmpty,
               !reg.table.sessions.values.contains(where: { $0.textRecoveryContext != nil }),
               reg.shouldRestoreLastOpenedFile, shownSession.fileURL == nil else { return }
         presentError(title: "Could Not Reopen Last File") {
@@ -95,9 +97,8 @@ import WorkspaceKit
         switch try performAnchoredFileSave(text: "", at: loc, expecting: exp) {
         case .committedAndDurable: break
         case let .notCommitted(res): throw notCommittedFileWriteError(res, destinationURL: loc.fileURL)
-        case let .committedButIndeterminate(res): throw MarkdownFileStoreError.writeRequiresReconciliation(
-                loc.fileURL, res
-            )
+        case let .committedButIndeterminate(res):
+            throw MarkdownFileStoreError.writeRequiresReconciliation(loc.fileURL, res)
         }
         try open(url: loc.fileURL, rememberAsLastOpened: true, preserveWorkspace: false)
     }
@@ -115,7 +116,12 @@ import WorkspaceKit
     }
 
     func openExternalFile(_ url: URL) {
-        let target = KeyWindowRouter.shared.facadeForExternalOpen(fallback: self)
+        let router = KeyWindowRouter.shared
+        let admitting = router.facades(in: registry).filter { WindowOpenAdmission.admits($0.windowState) }
+        let ordered = NSApp.orderedWindows.compactMap { router.facade(for: $0) }
+            .first { fac in admitting.contains { $0 === fac } }
+        let home = router.home(for: registry).flatMap { hm in admitting.contains { $0 === hm } ? hm : nil }
+        let target = ordered ?? home ?? admitting.first ?? self
         guard target === self else { target.openExternalFile(url); return }
         presentError(title: "Could Not Open File") {
             try open(url: url, rememberAsLastOpened: true, preserveWorkspace: false)
@@ -230,11 +236,10 @@ import WorkspaceKit
             do {
                 let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: ctx.location)
                 cancelAutosave(for: ses); registry.setDetached(false, for: dest)
-                registry.setPendingExternalText(read.result.file.text, for: dest)
-                let obs = ObservedRetainedFileVersion(
-                    location: ctx.location, result: read.result, preparedImageAssetAuthority: read.preparedAuthority
-                )
-                registry.setPendingExternalFileVersion(obs, for: dest)
+                registry.set(\.pendingExternalText, read.result.file.text, for: dest)
+                let obs = ObservedRetainedFileVersion(location: ctx.location, result: read.result,
+                                                      preparedImageAssetAuthority: read.preparedAuthority)
+                registry.set(\.pendingExternalFileVersion, obs, for: dest)
                 registry[dest].lastKnownDiskHash = Self.contentHash(read.result.file.text)
                 registry[dest].lastKnownDiskModificationDate = nil; setP(ExternalChangePrompt(fileURL: dest), nil, nil)
             } catch { expose(.unreadable) }

@@ -45,10 +45,8 @@ struct WorkspaceFilesSidebar: View {
                 List(selection: sel) {
                     DisclosureGroup(isExpanded: $isRootExpanded) {
                         ForEach(tree.root.children) {
-                            WorkspaceTreeNodeRow.row(
-                                node: $0, rootURL: appState.workspaceRootURL, expandedNodeIDs: tree.expandedNodeIDs,
-                                actions: acts
-                            )
+                            WorkspaceTreeNodeRow.row(node: $0, rootURL: appState.workspaceRootURL,
+                                                     expandedNodeIDs: tree.expandedNodeIDs, actions: acts)
                         }
                     } label: {
                         Label {
@@ -98,8 +96,8 @@ struct WorkspaceFilesSidebar: View {
             .alert("Rename “\(renameTarget?.name ?? "")”", isPresented: renameOpen) {
                 TextField("Name", text: $renameName)
                 Button("Rename") {
-                    if let tgt = renameTarget { appState.renameWorkspaceItem(id: tgt.id, to: renameName)
-                    }; renameTarget = nil
+                    if let tgt = renameTarget { appState.renameWorkspaceItem(id: tgt.id, to: renameName) }
+                    renameTarget = nil
                 }
                 Button("Cancel", role: .cancel) { renameTarget = nil }
             }.onDisappear { selectionDeferral.cancelPendingOpen() }
@@ -122,9 +120,8 @@ struct WorkspaceFilesSidebar: View {
             if requestingEditorFocus { selectionDeferral.reaffirmPendingMousePick(id: nodeID, window: win, event: ev) }
             return
         }
-        selectionDeferral.open(
-            id: nodeID, requestingEditorFocus: requestingEditorFocus, pickWindow: win, pickEvent: ev, appState: appState
-        ) { selectionRevertTick += 1 }
+        selectionDeferral.open(id: nodeID, requestingEditorFocus: requestingEditorFocus, pickWindow: win,
+                               pickEvent: ev, appState: appState) { selectionRevertTick += 1 }
     }
 }
 
@@ -243,9 +240,8 @@ struct WorkspaceTreeNodeRow: View, Equatable {
             let gen = ctx.app.workspaceRootContext.workspaceGeneration, out = await attemptSelection(ctx, gen: gen)
             landed = out.landed; if landed || !out.retry { break }
             let pickable = ctx.app.workspaceTree?.node(id: ctx.id)?.isEditableMarkdown == true
-            let rctx = ctx.app.workspaceRootContext
-            let changed = gen != rctx.workspaceGeneration || rctx.workspaceInstalledCaptureGeneration != rctx
-                .workspaceGeneration
+            let rctx = ctx.app.workspaceRootContext; let changed = gen != rctx.workspaceGeneration
+                || rctx.workspaceInstalledCaptureGeneration != rctx.workspaceGeneration
             guard pickable, changed || out.fresh else { break }
             do { try await Task.sleep(nanoseconds: 25_000_000) } catch { break }
         }
@@ -263,8 +259,9 @@ struct WorkspaceTreeNodeRow: View, Equatable {
             var landed = false, fresh = false
             if let prep {
                 let focusOK = pickWindow.map { $0.firstResponder === pickResponder } ?? true
-                landed = try ctx.app.commitWorkspaceNodeSelection(prep,
-                                                                  requestingEditorFocus: requestsEditorFocus && focusOK)
+                landed = try ctx.app.commitWorkspaceNodeSelection(
+                    prep, requestingEditorFocus: requestsEditorFocus && focusOK
+                )
                 fresh = !landed
             }
             #if DEBUG
@@ -283,8 +280,8 @@ struct WorkspaceTreeNodeRow: View, Equatable {
     }
 
     private func isCurrent(_ ctx: PickCtx) -> Bool {
-        !Task.isCancelled && ctx.seq == issued && ctx.app.shownSession === ctx.doc && ctx.app.workspaceRootURL == ctx
-            .root
+        !Task.isCancelled && ctx.seq == issued
+            && ctx.app.shownSession === ctx.doc && ctx.app.workspaceRootURL == ctx.root
     }
 
     func reaffirmPendingMousePick(id: WorkspaceFileNode.ID, window: NSWindow?, event: NSEvent?) {
@@ -298,7 +295,7 @@ struct WorkspaceTreeNodeRow: View, Equatable {
     }
 
     private func clear() {
-        openTask = nil; pendingID = nil; pickWindow = nil; pickResponder = nil; pickEvent = nil; requestsEditorFocus =
-            false
+        openTask = nil; pendingID = nil; pickWindow = nil; pickResponder = nil
+        pickEvent = nil; requestsEditorFocus = false
     }
 }

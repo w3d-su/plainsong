@@ -11,8 +11,8 @@ import WorkspaceKit
     }
 
     var canExportCurrentDocumentAsHTML: Bool {
-        let supported = shownSession.fileURL.flatMap(FileKind.init(url:)) != nil
-        return supported && !isExportPrintSheetActive && exportHTMLDocumentWindow != nil
+        shownSession.fileURL.flatMap(FileKind.init(url:)) != nil
+            && !isExportPrintSheetActive && exportHTMLDocumentWindow != nil
     }
 
     static let exportHTMLWindowRegistered = Notification.Name("plainsong-export-document-window-registered")
@@ -74,11 +74,10 @@ import WorkspaceKit
         guard !hasPendingEditorSource(for: ses) else { return .failure(.pendingEditorSource) }
         exportOps.lastOperationID += 1; let theme: ExportHTMLTheme = product == .print ? .light
             : .resolve(preferences.previewTheme, appearance: NSApplication.shared.effectiveAppearance)
-        return .success(ExportSnap(
-            operationID: exportOps.lastOperationID, session: ses, stateURL: sessionStateURL(for: ses),
-            workspaceRootURL: workspaceRootURL, workspaceAccess: workspaceRootContext.workspaceAccess,
-            theme: theme, lineBreaks: preferences.previewLineBreaks, product: product, window: win
-        ))
+        return .success(ExportSnap(operationID: exportOps.lastOperationID, session: ses,
+                                   stateURL: sessionStateURL(for: ses), workspaceRootURL: workspaceRootURL,
+                                   workspaceAccess: workspaceRootContext.workspaceAccess, theme: theme,
+                                   lineBreaks: preferences.previewLineBreaks, product: product, window: win))
     }
 
     func exportHTMLStopReason(for snap: ExportSnap) -> ExportStop? {
@@ -109,35 +108,24 @@ import WorkspaceKit
     }
 
     private func runExport(_ snap: ExportSnap) async throws -> ExportRes {
-        let store = exportOps.websiteDataStoreProvider?()
-        let ctrl = try await PreviewController.makeHTMLExportController(websiteDataStore: store)
+        let ctrl = try await PreviewController.makeHTMLExportController(
+            websiteDataStore: exportOps.websiteDataStoreProvider?()
+        )
         defer { ctrl.invalidate() }; try checkExportStop(snap)
         ctrl.webView.frame = CGRect(x: 0, y: 0, width: 800, height: 600); ctrl.setAllowsRemoteImages(false)
         ctrl.setTheme(snap.theme.rawValue); ctrl.setLineBreaks(snap.lineBreaks)
         ctrl.setWorkspaceAssetRoot(snap.workspaceRootURL); exportOps.offscreenController = ctrl
         if snap.product == .print { return try await runExportPrint(snap, controller: ctrl) }
-        let (destURL, disp) = try await pickExportDestination(for: snap)
-        let export = try await renderStaticExportHTML(snap, controller: ctrl)
-        if snap.product == .pdf {
-            return try await writeExportPDF(snap, controller: ctrl, url: destURL, disp: disp, export: export)
-        }
-        try await awaitPreparedExport(snap); guard case let .ready(html, _, _) = export
-        else { throw ExportStop.renderFailed(reason: "missing-export-result") }
-        let req = ExportArtifactWriteRequest(destinationURL: destURL, kind: .html, disposition: disp,
-                                             bytes: Data(html.utf8))
-        return commitExportArtifact(snap, request: req, omitted: export.omittedImageCount)
-    }
-
-    private func pickExportDestination(for snap: ExportSnap) async throws -> (URL, ExportArtifactDisposition) {
         let ext = snap.product == .html ? "html" : "pdf", src = snap.textChange.text, url = snap.textChange.fileURL
-        let task = Task.detached(priority: .userInitiated) { ExportFileName.make(for: url,
-                                                                                 source: src, pathExtension: ext) }
+        let task = Task.detached(priority: .userInitiated) {
+            ExportFileName.make(for: url, source: src, pathExtension: ext)
+        }
         let name = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         try checkExportStop(snap)
         windowState.exportHTMLStatus = .exporting(operationID: snap.operationID, fileName: name, product: snap.product)
         let destURL = await withExportPanel(snap.operationID) {
-            let req = ExportHTMLDestinationRequest(defaultFileName: name,
-                                                   directoryURL: snap.defaultDirectoryURL, allowedExtension: ext)
+            let req = ExportHTMLDestinationRequest(defaultFileName: name, directoryURL: snap.defaultDirectoryURL,
+                                                   allowedExtension: ext)
             if let chooser = exportOps.destinationChooser { return await chooser(req) }
             return await presentExportHTMLSavePanel(req, window: snap.window)
         }
@@ -148,13 +136,14 @@ import WorkspaceKit
         case let .existingRegularFile(id): disp = .replaceConfirmed(id)
         case let .refused(failure): throw ExportStop.destinationRefused(failure)
         }
-        if let pause = exportOps.didInspectDestination { await pause() }
-        try checkExportStop(snap); return (destURL, disp)
+        if let pause = exportOps.didInspectDestination { await pause() }; try checkExportStop(snap)
+        let export = try await renderStaticExportHTML(snap, controller: ctrl)
+        return try await finalizeFileExport(snap, controller: ctrl, url: destURL, disp: disp, export: export)
     }
 
-    func renderStaticExportHTML(_ snap: ExportSnap,
-                                controller: PreviewController) async throws -> PreviewHTMLExportResult
-    {
+    func renderStaticExportHTML(
+        _ snap: ExportSnap, controller: PreviewController
+    ) async throws -> PreviewHTMLExportResult {
         let render = await controller.renderForExport(snap.textChange); try checkExportStop(snap)
         guard case let .completed(renderID) = render else {
             if case let .failed(reason, _) = render { throw ExportStop.renderFailed(reason: reason) }
@@ -176,9 +165,5 @@ import WorkspaceKit
 
     func flushAutosaveAfterWindowResignedKey() {
         if exportOps.panelOperationID == nil { flushAutosaveIfNeeded() }
-    }
-
-    func dismissExportHTMLNotice() {
-        if case .notice = windowState.exportHTMLStatus { windowState.exportHTMLStatus = nil }
     }
 }

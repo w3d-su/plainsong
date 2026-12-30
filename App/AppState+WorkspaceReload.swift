@@ -5,9 +5,7 @@ import WorkspaceKit
 enum WorkspaceReloadRetry: Error { case documentStateChanged }
 
 enum WorkspaceReloadDocumentDisposition {
-    case present(nodeID: WorkspaceFileNode.ID)
-    case missing(session: DocumentSession, key: URL)
-    case unrelated
+    case present(nodeID: WorkspaceFileNode.ID), missing(session: DocumentSession, key: URL), unrelated
 }
 
 private struct ReloadDispositionTarget {
@@ -22,70 +20,59 @@ struct WorkspaceReloadCurrentSessionState: Equatable {
     let lastKnownDiskModificationDate: Date?, externalChangeURL: URL?, missingFileURL: URL?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        sameURL(lhs.fileURL, rhs.fileURL) && lhs.fileKind == rhs.fileKind && lhs.isDirty == rhs.isDirty
+        let sameURL: (URL?, URL?) -> Bool = { left, right in
+            left.map { url in right.map { url.matchesPath($0) } ?? false } ?? (right == nil)
+        }
+        let sameTxt: (String?, String?) -> Bool = { left, right in
+            left.map { txt in right.map { ExactSourceText.matches(txt, $0) } ?? false } ?? (right == nil)
+        }
+        return sameURL(lhs.fileURL, rhs.fileURL) && lhs.fileKind == rhs.fileKind && lhs.isDirty == rhs.isDirty
             && lhs.isUneditedCleanDetach == rhs.isUneditedCleanDetach && sameURL(lhs.stateURL, rhs.stateURL)
             && lhs.binding == rhs.binding && lhs.indeterminateWrite == rhs.indeterminateWrite
             && lhs.indeterminateContext == rhs.indeterminateContext && lhs.isDetached == rhs.isDetached
-            && sameText(lhs.pendingExternalText, rhs.pendingExternalText)
+            && sameTxt(lhs.pendingExternalText, rhs.pendingExternalText)
             && lhs.pendingExternalVersion == rhs.pendingExternalVersion
             && lhs.lastKnownDiskHash == rhs.lastKnownDiskHash
             && lhs.lastKnownDiskModificationDate == rhs.lastKnownDiskModificationDate
             && sameURL(lhs.externalChangeURL, rhs.externalChangeURL) && sameURL(lhs.missingFileURL, rhs.missingFileURL)
     }
-
-    private static func sameURL(_ lhs: URL?, _ rhs: URL?) -> Bool {
-        lhs.map { left in rhs.map { left.matchesPath($0) } ?? false } ?? (rhs == nil)
-    }
-
-    private static func sameText(_ lhs: String?, _ rhs: String?) -> Bool {
-        lhs.map { left in rhs.map { ExactSourceText.matches(left, $0) } ?? false } ?? (rhs == nil)
-    }
 }
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     func scheduleWorkspaceReload(root: URL, selectFirstIfNeeded: Bool, errorTitle: String) {
         let gen = advanceWorkspaceGeneration(), scanner = registry.directoryScanner
-        let pruning = workspaceScanPruning(root: root)
-        workspaceRootContext.workspaceWatcher?.setEventPathFilter(.init(rootURL: root, pruning: pruning))
-        workspaceRootContext.workspaceReloadTask?.cancel()
-        let context = workspaceRootContext
-        workspaceRootContext.workspaceReloadTask = Task { @MainActor [weak self, weak context, scanner] in
+        let pruning = workspaceScanPruning(root: root), context = workspaceRootContext
+        context.workspaceWatcher?.setEventPathFilter(.init(rootURL: root, pruning: pruning))
+        context.workspaceReloadTask?.cancel()
+        context.workspaceReloadTask = Task { @MainActor [weak self, weak context, scanner] in
             do {
                 let capture = try await scanner.snapshotCapture(root: root, pruning: pruning)
                 while let context, !Task.isCancelled, context.workspaceGeneration == gen {
-                    guard let facade = context.facades.first ?? self,
-                          facade.workspaceRootContext === context else { return }
+                    guard let fac = context.facades.first ?? self, fac.workspaceRootContext === context else { return }
                     do {
-                        try await facade.reloadWorkspaceCapture(
+                        try await fac.reloadWorkspaceCapture(
                             root: root, scanner: scanner, initialCapture: capture,
-                            generation: gen, selectFirstIfNeeded: selectFirstIfNeeded && facade === self
+                            generation: gen, selectFirstIfNeeded: selectFirstIfNeeded && fac === self
                         ); return
                     } catch is CancellationError {
-                        guard facade.workspaceRootContext !== context || facade.workspaceRootURL == nil else { return }
+                        guard fac.workspaceRootContext !== context || fac.workspaceRootURL == nil else { return }
                     }
                 }
             } catch is CancellationError { return } catch {
-                guard let context, let facade = context.facades.first ?? self, facade.workspaceRootContext === context,
-                      facade.isCurrentWorkspaceReload(root: root, generation: gen) else { return }
+                guard let context, let fac = context.facades.first ?? self, fac.workspaceRootContext === context,
+                      fac.isCurrentWorkspaceReload(root: root, generation: gen) else { return }
                 if context.workspaceSnapshot == nil, let auth = context.registrationAuthority,
-                   facade.registry.workspaceRoots[auth]?
-                       .context === context { facade.registry.workspaceRoots[auth] = nil }
-                facade.present(error, title: errorTitle)
+                   fac.registry.workspaceRoots[auth]?.context === context { fac.registry.workspaceRoots[auth] = nil }
+                fac.present(error, title: errorTitle)
             }
         }
     }
 
     func reloadWorkspaceTree(root: URL, selectFirstIfNeeded: Bool) async throws {
-        let gen = advanceWorkspaceGeneration()
-        let capture = try await registry.directoryScanner.snapshotCapture(
-            root: root,
-            pruning: workspaceScanPruning(root: root)
-        )
-        try await reloadWorkspaceCapture(
-            root: root, scanner: registry.directoryScanner, initialCapture: capture,
-            generation: gen, selectFirstIfNeeded: selectFirstIfNeeded
-        )
+        let gen = advanceWorkspaceGeneration(), scanner = registry.directoryScanner
+        let capture = try await scanner.snapshotCapture(root: root, pruning: workspaceScanPruning(root: root))
+        try await reloadWorkspaceCapture(root: root, scanner: scanner, initialCapture: capture, generation: gen,
+                                         selectFirstIfNeeded: selectFirstIfNeeded)
     }
 
     func reloadWorkspaceCapture(
@@ -96,9 +83,8 @@ extension AppState {
         while true {
             guard isCurrentWorkspaceReload(root: root, generation: generation) else { throw CancellationError() }
             do {
-                try await applyWorkspaceReload(
-                    root: root, capture: capture, generation: generation, selectFirstIfNeeded: shouldSelectFirst
-                ); return
+                try await applyWorkspaceReload(root: root, capture: capture, generation: generation,
+                                               selectFirstIfNeeded: shouldSelectFirst); return
             } catch WorkspaceReloadRetry.documentStateChanged {
                 shouldSelectFirst = false
                 guard isCurrentWorkspaceReload(root: root, generation: generation) else { throw CancellationError() }
@@ -107,6 +93,7 @@ extension AppState {
         }
     }
 
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
     func applyWorkspaceReload(
         root: URL, capture: WorkspaceDirectorySnapshotCapture, generation: UInt64, selectFirstIfNeeded: Bool
     ) async throws {
@@ -116,18 +103,23 @@ extension AppState {
         try Task.checkCancellation()
         guard isCurrentWorkspaceReload(root: root, generation: generation) else { throw CancellationError() }
         let docAtPrep = shownSession, stateAtPrep = workspaceReloadCurrentSessionState()
-        var tree = WorkspaceFileTree.reconcile(
-            previous: workspaceTree, snapshot: capture.snapshot, options: .init(showAllFiles: windowState.showAllFiles)
-        )
-        let disposition = try await prepareWorkspaceReloadCurrentDocumentDisposition(
-            tree: tree, rootAuthority: capture.rootAuthority
-        )
-        applyReloadSelection(to: &tree, disposition: disposition, selectFirstIfNeeded: selectFirstIfNeeded)
+        var tree = WorkspaceFileTree.reconcile(previous: workspaceTree, snapshot: capture.snapshot,
+                                               options: .init(showAllFiles: windowState.showAllFiles))
+        let disp = try await prepareWorkspaceReloadCurrentDocumentDisposition(tree: tree,
+                                                                              rootAuthority: capture.rootAuthority)
+        if selectFirstIfNeeded { tree.selectNode(id: firstEditableNode(in: tree.root)?.id) } else {
+            switch disp {
+            case let .present(nodeID): tree.selectNode(id: nodeID)
+            case .missing: tree.selectNode(id: nil)
+            case .unrelated where tree.selectedNode == nil && sharedWorkspaceFacades.count == 1:
+                tree.selectNode(id: firstEditableNode(in: tree.root)?.id)
+            case .unrelated: break
+            }
+        }
         guard isCurrentWorkspaceReload(root: root, generation: generation) else { throw CancellationError() }
-        let preparedFile = try await prepareWorkspaceReloadFile(
-            selectedNode: tree.selectedNode, rootAuthority: capture.rootAuthority, selectedRoot: root,
-            generation: generation
-        )
+        let preparedFile = try await prepareWorkspaceReloadFile(selectedNode: tree.selectedNode,
+                                                                rootAuthority: capture.rootAuthority,
+                                                                selectedRoot: root, generation: generation)
         try workspaceRootContext.workspaceReloadPostPrepareHook?()
         try await proveSelectedRootStillNamesCapture(selectedRoot: root, rootAuthority: capture.rootAuthority)
         guard isCurrentWorkspaceReload(root: root, generation: generation) else { throw CancellationError() }
@@ -135,56 +127,87 @@ extension AppState {
             throw WorkspaceReloadRetry.documentStateChanged
         }
         let activation = try preparedFile.map {
-            try prepareAnchoredFileSessionActivation(
-                file: $0.file, at: $0.location, metadata: $0.metadata,
-                sha256Digest: $0.sha256Digest, preparedImageAssetAuthority: $0.preparedImageAssetAuthority
-            )
+            try prepareAnchoredFileSessionActivation(file: $0.file, at: $0.location, metadata: $0.metadata,
+                                                     sha256Digest: $0.sha256Digest,
+                                                     preparedImageAssetAuthority: $0.preparedImageAssetAuthority)
         }
-        if case let .missing(session, key) = disposition { markSessionDetachedFromMissingFile(session, url: key) }
+        if case let .missing(session, key) = disp { markSessionDetachedFromMissingFile(session, url: key) }
         if let activation { commitAnchoredFileSessionActivation(activation) }
-        let previousSnapshot = workspaceRootContext.workspaceSnapshot
-        workspaceRootContext.workspaceSnapshot = capture.snapshot
-        workspaceRootContext.workspaceSearchRootAuthority = capture.rootAuthority
-        workspaceRootContext.workspaceInstalledCaptureGeneration = generation
-        refreshEditorImageThumbnails(previousSnapshot: previousSnapshot, currentSnapshot: capture.snapshot)
+        let rctx = workspaceRootContext, prevSnap = rctx.workspaceSnapshot
+        rctx.workspaceSnapshot = capture.snapshot; rctx.workspaceSearchRootAuthority = capture.rootAuthority
+        rctx.workspaceInstalledCaptureGeneration = generation
+        refreshEditorImageThumbnails(previousSnapshot: prevSnap, currentSnapshot: capture.snapshot)
         workspaceTree = tree; scheduleCompletionWorkspaceRefresh(workspaceGeneration: generation)
         resumePendingWorkspaceSearchFromUIIfNeeded()
         resumeWorkspaceSearchRefreshIntentIfNeeded(installedRootAuthority: capture.rootAuthority)
-        await reconcilePeerWindowsAfterReload(generation: generation)
-    }
-
-    private func applyReloadSelection(
-        to tree: inout WorkspaceFileTree, disposition: WorkspaceReloadDocumentDisposition, selectFirstIfNeeded: Bool
-    ) {
-        if selectFirstIfNeeded { tree.selectNode(id: firstEditableNode(in: tree.root)?.id); return }
-        switch disposition {
-        case let .present(nodeID): tree.selectNode(id: nodeID)
-        case .missing: tree.selectNode(id: nil)
-        case .unrelated where tree.selectedNode == nil && sharedWorkspaceFacades.count == 1:
-            tree.selectNode(id: firstEditableNode(in: tree.root)?.id)
-        case .unrelated: break
-        }
-    }
-
-    private func reconcilePeerWindowsAfterReload(generation: UInt64) async {
-        let context = workspaceRootContext, peers = context.facades.filter { $0 !== self }
+        let peers = rctx.facades.filter { $0 !== self }
         guard !peers.isEmpty else { return }
         let tasks = peers.map { peer in
-            Task { @MainActor [weak peer, weak context] in
-                guard let peer, let context else { return }
+            Task { @MainActor [weak peer, weak rctx] in
+                guard let peer, let rctx else { return }
                 do {
-                    try await peer.reconcileSharedWorkspaceWindow(context: context, generation: generation)
+                    try await peer.reconcileSharedWorkspaceWindow(context: rctx, generation: generation)
                 } catch is CancellationError { return } catch {
                     peer.present(error, title: "Could Not Refresh Workspace")
                 }
             }
         }
-        await withTaskCancellationHandler { for task in tasks {
-            await task.value
-        } }
-        onCancel: { for task in tasks {
-            task.cancel()
-        } }
+        await withTaskCancellationHandler {
+            for task in tasks {
+                await task.value
+            }
+        } onCancel: { tasks.forEach { $0.cancel() } }
+    }
+
+    func installSharedWorkspaceTreeIfReady() {
+        let ctx = workspaceRootContext
+        guard let snapshot = ctx.workspaceSnapshot,
+              ctx.workspaceInstalledCaptureGeneration == ctx.workspaceGeneration
+        else {
+            if ctx.workspaceSnapshot == nil, ctx.workspaceReloadTask == nil, let root = workspaceRootURL {
+                scheduleWorkspaceReload(root: root, selectFirstIfNeeded: true, errorTitle: "Could Not Open Workspace")
+            }
+            return
+        }
+        workspaceTree = WorkspaceFileTree.reconcile(previous: workspaceTree, snapshot: snapshot,
+                                                    options: .init(showAllFiles: windowState.showAllFiles))
+        let gen = ctx.workspaceGeneration
+        Task { @MainActor [weak self, weak ctx] in
+            guard let self, let ctx else { return }
+            do { try await reconcileSharedWorkspaceWindow(context: ctx, generation: gen) } catch is CancellationError {
+            } catch {
+                if workspaceRootContext === ctx, workspaceRootURL != nil {
+                    present(error, title: "Could Not Open Workspace")
+                }
+            }
+        }
+    }
+
+    func reconcileSharedWorkspaceWindow(context: WorkspaceRootContext, generation: UInt64) async throws {
+        while true {
+            guard workspaceRootContext === context, workspaceRootURL != nil,
+                  context.workspaceGeneration == generation, context.workspaceInstalledCaptureGeneration == generation,
+                  let snapshot = context.workspaceSnapshot, let auth = context.workspaceSearchRootAuthority
+            else { throw CancellationError() }
+            try Task.checkCancellation(); let ses = shownSession, state = workspaceReloadCurrentSessionState()
+            let filter = windowState.showAllFiles, prevTree = workspaceTree
+            var tree = WorkspaceFileTree.reconcile(previous: prevTree, snapshot: snapshot,
+                                                   options: .init(showAllFiles: filter))
+            let disp = try await prepareWorkspaceReloadCurrentDocumentDisposition(tree: tree, rootAuthority: auth)
+            guard workspaceRootContext === context, workspaceRootURL != nil, context.workspaceGeneration == generation
+            else { throw CancellationError() }
+            guard shownSession === ses, workspaceReloadCurrentSessionState() == state,
+                  windowState.showAllFiles == filter, workspaceTree == prevTree else { continue }
+            switch disp {
+            case let .present(nodeID): tree.selectNode(id: nodeID)
+            case let .missing(session, key):
+                markSessionDetachedFromMissingFile(session, url: key); tree.selectNode(id: nil)
+            case .unrelated: break
+            }
+            workspaceTree = tree; scheduleCompletionWorkspaceRefresh(workspaceGeneration: generation)
+            resumePendingWorkspaceSearchFromUIIfNeeded()
+            resumeWorkspaceSearchRefreshIntentIfNeeded(installedRootAuthority: auth); return
+        }
     }
 
     func resumeWorkspaceSearchRefreshIntentIfNeeded(installedRootAuthority: FSRootAuthority) {
@@ -202,15 +225,21 @@ extension AppState {
         guard let selectedNode, selectedNode.isEditableMarkdown else { return nil }
         try workspaceRootContext.workspaceReloadPostProofHook?(); try Task.checkCancellation()
         guard isCurrentWorkspaceReload(root: selectedRoot, generation: generation) else { throw CancellationError() }
-        let prepared = try await prepareAnchoredWorkspaceReloadFile(
-            rootAuthority: rootAuthority,
-            candidateURL: rootAuthority.location(relativePath: selectedNode.relativePath).fileURL
-        )
+        let fileStore = registry.fileStore
+        let candidateURL = try rootAuthority.location(relativePath: selectedNode.relativePath).fileURL
+        let prepared: PreparedWorkspaceReloadFile = try await cancellableDetachedOp {
+            let loc = try rootAuthority.canonicalizedLocation(forFileURL: candidateURL)
+            let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: loc)
+            return .init(location: loc, file: read.result.file, metadata: read.result.metadata,
+                         sha256Digest: read.result.sha256Digest,
+                         preparedImageAssetAuthority: read.preparedAuthority)
+        }
         try workspaceRootContext.workspaceReloadPostLoadHook?(); try Task.checkCancellation()
         guard isCurrentWorkspaceReload(root: selectedRoot, generation: generation) else { throw CancellationError() }
         return prepared
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     func prepareWorkspaceReloadCurrentDocumentDisposition(
         tree: WorkspaceFileTree, rootAuthority: FSRootAuthority
     ) async throws -> WorkspaceReloadDocumentDisposition {
@@ -221,68 +250,54 @@ extension AppState {
         if let exact = firstNode(in: tree.root, relativePath: target.lexicalRel), exact.isEditableMarkdown {
             return .present(nodeID: exact.id)
         }
-        if let matchingNodeID = await findReloadMatchingNodeID(
-            editableNodes: editableWorkspaceNodes(in: tree.root), rootAuthority: rootAuthority, target: target
-        ) { return .present(nodeID: matchingNodeID) }
-        guard let curLoc = target.curLoc else { return .unrelated }
-        switch await Task.detached(priority: .utility) { WorkspaceNoFollowFileInspector.status(at: curLoc) }.value {
-        case .missing: return .missing(session: session, key: target.key)
-        case .regular: return .unrelated
-        case .symbolicLink: throw WorkspaceAnchoredFileSystemError.symbolicLink
-        case .notRegularFile: throw WorkspaceAnchoredFileSystemError.notRegularFile
-        case .unreadable: throw WorkspaceAnchoredFileSystemError.unreadable
-        }
-    }
-
-    private func findReloadMatchingNodeID(
-        editableNodes: [WorkspaceFileNode], rootAuthority: FSRootAuthority, target: ReloadDispositionTarget
-    ) async -> WorkspaceFileNode.ID? {
-        await Task.detached(priority: .utility) {
+        let editable = editableWorkspaceNodes(in: tree.root)
+        let matchID: WorkspaceFileNode.ID? = await Task.detached(priority: .utility) {
             let rel = target.canonicalRel
-                ?? (try? rootAuthority.canonicalizedLocation(forFileURL: target.fileURL).relativePath) ?? target
-                .lexicalRel
-            if let exact = editableNodes
-                .first(where: { ExactSourceText.matches($0.relativePath, rel) }) { return exact.id }
+                ?? (try? rootAuthority.canonicalizedLocation(forFileURL: target.fileURL).relativePath)
+                ?? target.lexicalRel
+            if let exact = editable.first(where: { ExactSourceText.matches($0.relativePath, rel) }) { return exact.id }
             let folded = rel.precomposedStringWithCanonicalMapping.lowercased()
-            for node in editableNodes
-                where node.relativePath.precomposedStringWithCanonicalMapping.lowercased() == folded
-            {
+            for node in editable where node.relativePath.precomposedStringWithCanonicalMapping.lowercased() == folded {
                 guard let url = try? rootAuthority.location(relativePath: node.relativePath).fileURL,
                       let loc = try? rootAuthority.canonicalizedLocation(forFileURL: url) else { continue }
                 if ExactSourceText.matches(loc.relativePath, rel) { return node.id }
             }
             return nil
         }.value
+        if let matchID { return .present(nodeID: matchID) }
+        guard let curLoc = target.curLoc else { return .unrelated }
+        let status = await Task.detached(priority: .utility) { WorkspaceNoFollowFileInspector.status(at: curLoc) }.value
+        switch status {
+        case .missing: return .missing(session: session, key: target.key)
+        case .regular: return .unrelated
+        case .symbolicLink: throw WSFSError.symbolicLink
+        case .notRegularFile: throw WSFSError.notRegularFile
+        case .unreadable: throw WSFSError.unreadable
+        }
     }
 
     private func resolveReloadDispositionTarget(
         session: DocumentSession, rootAuthority: FSRootAuthority
     ) throws -> ReloadDispositionTarget? {
         guard let fileURL = sessionStateURL(for: session) else { return nil }
-        let unanchoredLoc: FSLocation? =
-            if case let .proven(proof)? = registry[session].unanchoredOwnershipProof {
-                proof.installedWorkspaceLocation
-            } else { nil }
-        let retainedLoc = retainedAnchoredSessionLocation(for: session) ?? unanchoredLoc
+        let retainedLoc = retainedAnchoredSessionLocation(for: session) ?? retainedWorkspaceFileLocation(for: session)
         if let retainedLoc, retainedLoc.rootAuthority != rootAuthority {
             guard (try? rootAuthority.relativePath(forFileURL: retainedLoc.fileURL)) != nil else { return nil }
             throw AppStateError.invalidSessionIdentity(fileURL)
         }
         guard let lexicalRel = retainedLoc?.relativePath ?? (try? rootAuthority.relativePath(forFileURL: fileURL))
-        else {
-            return nil
-        }
+        else { return nil }
         let isSameRoot = retainedLoc?.rootAuthority == rootAuthority
         let curLoc = isSameRoot ? retainedLoc : try rootAuthority.location(relativePath: lexicalRel)
-        return .init(
-            fileURL: fileURL, lexicalRel: lexicalRel, canonicalRel: isSameRoot ? retainedLoc?.relativePath : nil,
-            key: retainedLoc?.fileURL ?? fileURL, curLoc: curLoc
-        )
+        return .init(fileURL: fileURL, lexicalRel: lexicalRel,
+                     canonicalRel: isSameRoot ? retainedLoc?.relativePath : nil,
+                     key: retainedLoc?.fileURL ?? fileURL, curLoc: curLoc)
     }
 
     func workspaceScanPruning(root: URL) -> WorkspaceScanPruning {
         guard !sharedWorkspaceFacades.contains(where: \.windowState.showAllFiles) else { return .none }
-        let knownAuth = [workspaceRootContext.workspaceSearchRootAuthority, workspaceRootContext.registrationAuthority]
+        let rctx = workspaceRootContext
+        let knownAuth = [rctx.workspaceSearchRootAuthority, rctx.registrationAuthority]
             .compactMap(\.self).first { $0.originalRootURL.matchesPath(root) }
         let rawSpellings = knownAuth.map {
             Set([root, $0.originalRootURL, $0.canonicalRootURL]
@@ -295,47 +310,35 @@ extension AppState {
                 return prefixes.contains(path.hasSuffix("/") ? path : path + "/")
             }
         }
-        let installedAuth = workspaceRootContext.workspaceSearchRootAuthority.flatMap { namesRoot($0) ? $0 : nil }
+        let installedAuth = rctx.workspaceSearchRootAuthority.flatMap { namesRoot($0) ? $0 : nil }
         var retained: Set<String> = []
-        for session in registry.sessions(from: [.windowDocuments, .warmCache]) {
-            collectRetainedPaths(
-                for: session, namesRoot: namesRoot, installedAuth: installedAuth, prefixes: prefixes, into: &retained
-            )
+        for ses in registry.sessions(from: [.windowDocuments, .warmCache]) {
+            if let loc = retainedAnchoredSessionLocation(for: ses) {
+                if namesRoot(loc.rootAuthority) { retained.insert(loc.relativePath) }; continue
+            }
+            guard let fileURL = sessionStateURL(for: ses) else { continue }
+            if let installedAuth, let rel = try? installedAuth.relativePath(forFileURL: fileURL) {
+                retained.insert(rel); continue
+            }
+            let spellings: Set<String> =
+                if case let .proven(proof)? = registry[ses].unanchoredOwnershipProof {
+                    Set([fileURL, proof.location.fileURL].map { $0.standardizedFileURL.path(percentEncoded: false) })
+                } else { Self.pathSpellings(of: fileURL) }
+            for path in spellings {
+                for pfx in prefixes where path.hasPrefix(pfx) {
+                    retained.insert(String(path.dropFirst(pfx.count)))
+                }
+            }
         }
         return .ignoredDirectories(retaining: retained)
     }
 
-    private func collectRetainedPaths(
-        for session: DocumentSession, namesRoot: (FSRootAuthority) -> Bool,
-        installedAuth: FSRootAuthority?, prefixes: Set<String>, into retained: inout Set<String>
-    ) {
-        if let loc = retainedAnchoredSessionLocation(for: session) {
-            if namesRoot(loc.rootAuthority) { retained.insert(loc.relativePath) }
-            return
-        }
-        guard let fileURL = sessionStateURL(for: session) else { return }
-        if let installedAuth, let rel = try? installedAuth.relativePath(forFileURL: fileURL) {
-            retained.insert(rel); return
-        }
-        let spellings: Set<String> =
-            if case let .proven(proof)? = registry[session].unanchoredOwnershipProof {
-                Set([fileURL, proof.location.fileURL].map { $0.standardizedFileURL.path(percentEncoded: false) })
-            } else { Self.pathSpellings(of: fileURL) }
-        for path in spellings {
-            for prefix in prefixes
-                where path.hasPrefix(prefix)
-            {
-                retained.insert(String(path.dropFirst(prefix.count)))
-            }
-        }
-    }
-
     func workspaceReloadCurrentSessionState() -> WorkspaceReloadCurrentSessionState {
-        let session = shownSession, stateURL = sessionStateURL(for: session)
-        let rec = registry[session], urlRec = stateURL.map { registry[$0] }, isDetached = urlRec?.isDetached ?? false
+        let ses = shownSession, stateURL = sessionStateURL(for: ses)
+        let rec = registry[ses], urlRec = stateURL.map { registry[$0] }, isDetached = urlRec?.isDetached ?? false
         return .init(
-            version: session.version, fileURL: session.fileURL, fileKind: session.fileKind, isDirty: session.isDirty,
-            isUneditedCleanDetach: isDetached && stateURL.map { isUneditedSinceCleanDetach(session, at: $0) } == true,
+            version: ses.version, fileURL: ses.fileURL, fileKind: ses.fileKind, isDirty: ses.isDirty,
+            isUneditedCleanDetach: isDetached && stateURL.map { isUneditedSinceCleanDetach(ses, at: $0) } == true,
             stateURL: stateURL, binding: rec.anchoredFileBinding, indeterminateWrite: rec.indeterminateWrite,
             indeterminateContext: rec.indeterminateWriteContext, isDetached: isDetached,
             pendingExternalText: urlRec?.pendingExternalText,

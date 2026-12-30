@@ -88,16 +88,14 @@ struct JumpBarMenuTarget: NSViewRepresentable {
     var hasPrimaryMenu = true
     let primaryMenu: () -> NSMenu?, contextMenu: () -> NSMenu
 
-    func makeNSView(context: Context)
-        -> TargetView
-    {
+    func makeNSView(context: Context) -> TargetView {
         let vw = TargetView(); updateNSView(vw, context: context); return vw
     }
 
     func updateNSView(_ vw: TargetView, context _: Context) {
         vw.primaryMenu = primaryMenu; vw.contextMenuProvider = contextMenu; vw.setAccessibilityElement(true)
-        vw.setAccessibilityRole(hasPrimaryMenu ? .popUpButton : .staticText); vw
-            .setAccessibilityLabel(accessibilityLabel)
+        vw.setAccessibilityRole(hasPrimaryMenu ? .popUpButton : .staticText)
+        vw.setAccessibilityLabel(accessibilityLabel)
     }
 
     final class TargetView: NSView {
@@ -121,8 +119,10 @@ struct JumpBarMenuTarget: NSViewRepresentable {
         }
 
         override func draw(_: NSRect) {
-            if isHovered { NSColor.quaternaryLabelColor.setFill(); NSBezierPath(roundedRect: bounds,
-                                                                                xRadius: 5, yRadius: 5).fill() }
+            if isHovered {
+                NSColor.quaternaryLabelColor.setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            }
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -134,8 +134,8 @@ struct JumpBarMenuTarget: NSViewRepresentable {
         }
 
         private func popUp(_ menu: NSMenu) {
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : -4),
-                       in: self); isHovered = false
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : -4), in: self)
+            isHovered = false
         }
 
         override func accessibilityPerformPress() -> Bool {

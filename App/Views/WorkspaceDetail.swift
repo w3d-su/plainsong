@@ -4,9 +4,17 @@ import MarkdownCore
 import PreviewKit
 import SwiftUI
 
+@MainActor private final class LazyPreviewBox: ObservableObject {
+    private var stored: PreviewController?
+    func controller(configure: (PreviewController) -> Void) -> PreviewController {
+        if let stored { return stored }
+        let made = PreviewController(); configure(made); stored = made; return made
+    }
+}
+
 struct EditorWorkspace: View {
     @EnvironmentObject private var appState: AppState
-    @StateObject private var preview = LazyPreviewController()
+    @StateObject private var preview = LazyPreviewBox()
     @StateObject private var scrollCoordinator = EditorPreviewScrollCoordinator()
     @State private var confirmCloseMissing = false
 
@@ -17,10 +25,8 @@ struct EditorWorkspace: View {
                             relativePathInWorkspace: appState.currentDocumentRelativePathInWorkspace,
                             fileKind: ses.fileKind, isSaving: appState.registry.isSaving,
                             workspaceTree: { [appState] in appState.workspaceTree },
-                            openNode: { [appState] in appState.selectWorkspaceNode(id: $0) }).equatable()
-                .workspaceFrameProbe(
-                    "jumpBar"
-                ).columnRow()
+                            openNode: { [appState] in appState.selectWorkspaceNode(id: $0) })
+                .equatable().workspaceFrameProbe("jumpBar").columnRow()
             if appState.workspaceMutationRecoveryBannerPlacement == .editor {
                 WorkspaceMutationRecoveryBanner().columnRow()
             } else if let pr = ws.indeterminateFileWriteReconciliationPrompt {
@@ -72,11 +78,11 @@ struct EditorWorkspace: View {
                     PreviewPane(session: ses, controller: preview.controller { [appState, scrollCoordinator] ctrl in
                         scrollCoordinator.connect(previewController: ctrl)
                         ctrl.onPreviewScrolled = {
-                            if appState.preferences
-                                .typewriterSyncEnabled { scrollCoordinator.previewScrolled(to: $0) }
+                            if appState.preferences.typewriterSyncEnabled { scrollCoordinator.previewScrolled(to: $0) }
                         }
-                        ctrl.onCheckboxToggled = { appState.setTaskCheckbox(line: $0, checked: $1, version: $2,
-                                                                            in: $3) }
+                        ctrl.onCheckboxToggled = {
+                            appState.setTaskCheckbox(line: $0, checked: $1, version: $2, in: $3)
+                        }
                         ctrl.onLinkClicked = { appState.openPreviewLink($0) }
                     }).fillFrame().workspaceFrameProbe("preview").clipped().zIndex(1)
                 }
@@ -92,31 +98,26 @@ private struct DocumentEditor: View {
     let scrollCoordinator: EditorPreviewScrollCoordinator
 
     var body: some View {
-        let binding = appState.editorDocumentBinding(for: session), prefs = appState.preferences
+        let bnd = appState.editorDocumentBinding(for: session), prefs = appState.preferences
         let pres = EditorPresentationPolicy.resolve(usesWYSIWYGPresentation: appState.shouldUseWYSIWYGPresentation)
-        MarkdownEditorView(text: binding.text, fileKind: session.fileKind, fontName: prefs.editorFontName,
-                           fontSize: CGFloat(prefs.editorFontSize), editorTheme: prefs.editorTheme,
-                           syntaxTheme: prefs.resolvedEditorSyntaxTheme, customTheme: prefs.selectedCustomEditorTheme,
-                           appearanceID: prefs.editorAppearanceID, showsLineNumbers: prefs.showsLineNumbers,
-                           focusRequestID: appState.editorFocusRequestID,
-                           documentIdentity: appState.activeEditorDocumentIdentity,
-                           documentBindingID: binding.id, onDocumentBindingLifecycle: binding.onLifecycle,
-                           documentSourceContract: binding.sourceContract,
-                           navigationCommand: appState.windowState.editorNavigationCommand,
-                           findMatchHighlight: appState.editorFindMatchHighlight,
-                           scrollProxy: scrollCoordinator.editorProxy,
-                           completionWorkspace: appState.windowState.completionWorkspace,
-                           imageAssetInserter: appState.editorImageAssetInserter,
-                           imageAssetContextID: appState.sessionStateURL(for: session)?.path(percentEncoded: false),
-                           _developmentPresentation: pres,
-                           _developmentImageThumbnails: appState.editorImageThumbnailConfiguration(
-                               for: session,
-                               presentation: pres
-                           ),
-                           onWYSIWYGMechanismFailure: { appState.handleWYSIWYGMechanismFailure($0) }).onChange(
-            of: appState.isPreviewVisible && prefs.typewriterSyncEnabled,
-            initial: true
-        ) { _, on in
+        let imgCtx = appState.sessionStateURL(for: session)?.path(percentEncoded: false)
+        let thumbs = appState.editorImageThumbnailConfiguration(for: session, presentation: pres)
+        let appID = "\(prefs.editorThemeIdentifier)#\(prefs.editorThemeRevision):"
+            + "\(prefs.editorFontName):\(prefs.editorFontSize)"
+        MarkdownEditorView(
+            text: bnd.text, fileKind: session.fileKind, fontName: prefs.editorFontName,
+            fontSize: CGFloat(prefs.editorFontSize), editorTheme: prefs.editorTheme,
+            syntaxTheme: prefs.resolvedEditorSyntaxTheme, customTheme: prefs.selectedCustomEditorTheme,
+            appearanceID: appID, showsLineNumbers: prefs.showsLineNumbers,
+            focusRequestID: appState.editorFocusRequestID, documentIdentity: appState.activeEditorDocumentIdentity,
+            documentBindingID: bnd.id, onDocumentBindingLifecycle: bnd.onLifecycle,
+            documentSourceContract: bnd.sourceContract, navigationCommand: appState.windowState.editorNavigationCommand,
+            findMatchHighlight: appState.editorFindMatchHighlight, scrollProxy: scrollCoordinator.editorProxy,
+            completionWorkspace: appState.windowState.completionWorkspace,
+            imageAssetInserter: appState.editorImageAssetInserter, imageAssetContextID: imgCtx,
+            _developmentPresentation: pres, _developmentImageThumbnails: thumbs,
+            onWYSIWYGMechanismFailure: { appState.handleWYSIWYGMechanismFailure($0) }
+        ).onChange(of: appState.isPreviewVisible && prefs.typewriterSyncEnabled, initial: true) { _, on in
             scrollCoordinator.setEditorScrollForwardingEnabled(on)
         }.fillFrame()
     }

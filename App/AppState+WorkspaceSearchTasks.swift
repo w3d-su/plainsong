@@ -14,8 +14,7 @@ struct WorkspaceSearchEditRefresh {
     }
 }
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     var canUseWorkspaceSearch: Bool {
         workspaceRootURL != nil
     }
@@ -29,23 +28,17 @@ extension AppState {
         windowState.workspaceSidebarHiddenWindows.allObjects.contains(where: isWorkspaceSearchFocusKeyWindow)
     }
 
-    private func resetSearchState() {
-        windowState.workspaceSearchState = .init(queryGeneration: windowState.workspaceSearchQueryGeneration)
-    }
-
     func setWorkspaceSearchQuery(_ query: TextSearchQuery) {
         guard !query.pattern.isEmpty else { clearWorkspaceSearch(); return }
         if let intent = windowState.workspaceSearchRefreshIntent, !isWorkspaceSearchReady {
             cancelWorkspaceSearchTask(); cancelPendingWorkspaceSearchNavigationIfNeeded()
-            windowState.workspaceSearchRefreshIntent = .init(
-                query: query, rootURL: intent.rootURL, rootExpectation: intent.rootExpectation
-            )
-            resetSearchState(); return
+            windowState.workspaceSearchRefreshIntent = .init(query: query, rootURL: intent.rootURL,
+                                                             rootExpectation: intent.rootExpectation)
+            windowState.workspaceSearchState = .init(queryGeneration: windowState.workspaceSearchQueryGeneration)
+            return
         }
-        windowState.workspaceSearchRefreshIntent = nil; startWorkspaceSearch(
-            query,
-            cancellingPendingEditorNavigation: true
-        )
+        windowState.workspaceSearchRefreshIntent = nil
+        startWorkspaceSearch(query, cancellingPendingEditorNavigation: true)
     }
 
     func clearWorkspaceSearch() {
@@ -62,19 +55,22 @@ extension AppState {
         }
     }
 
+    func retainedWorkspaceFileLocation(for session: DocumentSession) -> FSLocation? {
+        if let loc = anchoredSessionFileBinding(for: session)?.location { return loc }
+        if case let .proven(proof)? = registry[session].unanchoredOwnershipProof {
+            return proof.installedWorkspaceLocation
+        }
+        return nil
+    }
+
     func restartActiveWorkspaceSearchAfterRelevantEdit(in session: DocumentSession) {
         let ws = windowState
         guard ws.workspaceSearchState.activeQuery != nil,
               let root = workspaceRootContext.workspaceSearchRootAuthority,
               workspaceSearchAuthorityMatchesCurrentRoot(root),
-              registry.isShownByAnyWindow(session) || registry.isWarmSession(session) else { return }
-        let unanchored: WorkspaceFileSystemLocation? =
-            if case let .proven(proof)? = registry[session].unanchoredOwnershipProof {
-                proof.installedWorkspaceLocation
-            } else { nil }
-        let retained = anchoredSessionFileBinding(for: session)?.location ?? unanchored
-        guard retained?.rootAuthority == root, let fileURL = retained?.fileURL,
-              !registry[fileURL].isDetached, FileKind(url: fileURL) == session.fileKind else { return }
+              registry.isShownByAnyWindow(session) || registry.isWarmSession(session),
+              let ret = retainedWorkspaceFileLocation(for: session), ret.rootAuthority == root,
+              !registry[ret.fileURL].isDetached, FileKind(url: ret.fileURL) == session.fileKind else { return }
         ws.workspaceSearchEditRefresh.task?.cancel(); ws.workspaceSearchEditRefresh.task = nil
         guard ws.workspaceSearchUI.mode == .search else {
             ws.workspaceSearchEditRefresh.isPendingUntilSearchShows = true; return
@@ -88,7 +84,8 @@ extension AppState {
     }
 
     func invalidateWorkspaceSearchForWorkspaceGenerationAdvance() {
-        cancelWorkspaceSearchTask(); cancelPendingWorkspaceSearchNavigationIfNeeded(); resetSearchState()
+        cancelWorkspaceSearchTask(); cancelPendingWorkspaceSearchNavigationIfNeeded()
+        windowState.workspaceSearchState = .init(queryGeneration: windowState.workspaceSearchQueryGeneration)
     }
 
     // swiftlint:disable:next function_body_length cyclomatic_complexity
@@ -97,22 +94,17 @@ extension AppState {
         if cancellingPendingEditorNavigation { cancelPendingWorkspaceSearchNavigationIfNeeded() }
         guard workspaceRootContext.workspaceSnapshot != nil,
               let root = workspaceRootContext.workspaceSearchRootAuthority,
-              workspaceSearchAuthorityMatchesCurrentRoot(root) else { resetSearchState(); return }
+              workspaceSearchAuthorityMatchesCurrentRoot(root)
+        else { ws.workspaceSearchState = .init(queryGeneration: ws.workspaceSearchQueryGeneration); return }
         precondition(ws.workspaceSearchQueryGeneration < .max, "Workspace search query generation exhausted")
         ws.workspaceSearchQueryGeneration += 1; let gen = ws.workspaceSearchQueryGeneration
-        let context = WorkspaceSearchContext(
-            rootIdentity: root.canonicalRootURL.path(percentEncoded: false),
-            workspaceGeneration: workspaceRootContext.workspaceGeneration, queryGeneration: gen
-        )
-        ws.workspaceSearchState = .init(
-            activeQuery: query,
-            queryGeneration: gen,
-            activeContext: context,
-            phase: .debouncing
-        )
+        let context = WorkspaceSearchContext(rootIdentity: root.canonicalRootURL.path(percentEncoded: false),
+                                             workspaceGeneration: workspaceRootContext.workspaceGeneration,
+                                             queryGeneration: gen)
+        ws.workspaceSearchState = .init(activeQuery: query, queryGeneration: gen,
+                                        activeContext: context, phase: .debouncing)
         let taskToken = UUID(), debounce = registry.workspaceSearchDebounceNanoseconds
-        let provider = registry.workspaceSearchStreamProvider
-        ws.workspaceSearchTaskToken = taskToken
+        let provider = registry.workspaceSearchStreamProvider; ws.workspaceSearchTaskToken = taskToken
         ws.workspaceSearchTask = Task { @MainActor [weak self] in
             let finish: (Bool) -> Void = { [weak self] cancelled in
                 guard let self, windowState.workspaceSearchTaskToken == taskToken,
@@ -149,11 +141,9 @@ extension AppState {
             }
             defer { batcher.cancel() }
             for await event in provider.events(for: request) {
-                guard !Task.isCancelled else { break }
-                batcher.enqueue(event)
+                guard !Task.isCancelled else { break }; batcher.enqueue(event)
             }
-            if !Task.isCancelled { batcher.flushNow() }
-            finish(Task.isCancelled)
+            if !Task.isCancelled { batcher.flushNow() }; finish(Task.isCancelled)
         }
     }
 
@@ -190,8 +180,7 @@ extension AppState {
     }
 
     func focusWorkspaceSearch() {
-        guard canUseWorkspaceSearch else { return }
-        advanceEditorReplaceAuthorityGeneration()
+        guard canUseWorkspaceSearch else { return }; advanceEditorReplaceAuthorityGeneration()
         var ui = windowState.workspaceSearchUI; ui.mode = .search; ui.focusRequestID &+= 1
         windowState.workspaceSearchUI = ui; resumeEditDrivenWorkspaceSearchRefreshIfNeeded()
         supersedePendingEditorFindFocus()
@@ -251,14 +240,12 @@ extension AppState {
     func publishWorkspaceSearchQueryFromUI() {
         let ws = windowState
         guard !ws.workspaceSearchUI.queryText.isEmpty, canUseWorkspaceSearch else {
-            if ws.workspaceSearchUI
-                .pendingResumeGeneration != nil { ws.workspaceSearchUI.pendingResumeGeneration = nil }
-            clearWorkspaceSearch(); return
+            ws.workspaceSearchUI.pendingResumeGeneration = nil; clearWorkspaceSearch(); return
         }
         guard isWorkspaceSearchReady else {
             ws.workspaceSearchUI.pendingResumeGeneration = workspaceRootContext.workspaceGeneration; return
         }
-        if ws.workspaceSearchUI.pendingResumeGeneration != nil { ws.workspaceSearchUI.pendingResumeGeneration = nil }
+        ws.workspaceSearchUI.pendingResumeGeneration = nil
         setWorkspaceSearchQuery(ws.workspaceSearchUI.makeTextSearchQuery())
     }
 
@@ -269,12 +256,6 @@ extension AppState {
         if pending == workspaceRootContext.workspaceGeneration, !windowState.workspaceSearchUI.queryText.isEmpty {
             setWorkspaceSearchQuery(windowState.workspaceSearchUI.makeTextSearchQuery())
         }
-    }
-
-    func rebindPendingWorkspaceSearchUIResumeAfterGenerationAdvance() {
-        guard windowState.workspaceSearchUI.pendingResumeGeneration != nil else { return }
-        windowState.workspaceSearchUI.pendingResumeGeneration =
-            windowState.workspaceSearchUI.queryText.isEmpty ? nil : workspaceRootContext.workspaceGeneration
     }
 
     func resetWorkspaceSearchUIState() {
@@ -290,8 +271,7 @@ extension AppState {
     }
 }
 
-@MainActor
-private final class WorkspaceSearchEventBatcher {
+@MainActor private final class WorkspaceSearchEventBatcher {
     private var pending: [WorkspaceSearchEvent] = [], flushTask: Task<Void, Never>?, deliveredFirst = false
     private let onFlush: @MainActor ([WorkspaceSearchEvent]) -> Void
     init(onFlush: @escaping @MainActor ([WorkspaceSearchEvent]) -> Void) {

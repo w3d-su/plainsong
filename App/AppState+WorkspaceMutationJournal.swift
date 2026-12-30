@@ -2,81 +2,78 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     func restoreWorkspaceMutationOperationRecoveryIfNeeded() {
-        guard !registry.pendingOpRecoveryRecords.isEmpty else { return }
-        let records = registry.pendingOpRecoveryRecords; registry.pendingOpRecoveryRecords.removeAll()
+        let reg = registry; guard !reg.pendingWorkspaceMutationOperationRecoveryRecords.isEmpty else { return }
+        let records = reg.pendingWorkspaceMutationOperationRecoveryRecords
+        reg.pendingWorkspaceMutationOperationRecoveryRecords.removeAll()
         mergeAndPromoteBundledWorkspaceMutationTextRecoveryRecords(from: records)
         for record in records {
-            registry.opRecoveryRecords[record.id] = record
+            reg.workspaceMutationOperationRecoveryRecords[record.id] = record
             do {
-                registry.mutationRecoveries[record.id] = try restoreWorkspaceMutationOperationRecovery(record)
+                reg.workspaceMutationRecoveries[record.id] = try restoreWorkspaceMutationOperationRecovery(record)
             } catch let error as WorkspaceMutationOperationRecoveryError {
-                registry.mutationRecoveries[record.id] = .unavailable(.init(record: record, failure: error))
+                reg.workspaceMutationRecoveries[record.id] = .unavailable(record: record, failure: error)
             } catch {
-                registry.mutationRecoveries[record.id] = .unavailable(
-                    .init(record: record, failure: .rootBookmarkUnavailable(record.sourceURL))
+                reg.workspaceMutationRecoveries[record.id] = .unavailable(
+                    record: record, failure: .rootBookmarkUnavailable(record.sourceURL)
                 )
             }
         }
         refreshWorkspaceMutationReconciliationPrompt()
     }
 
-    func restoreWorkspaceMutationOperationRecovery(_ installedRecord: OpRecord) throws
-        -> WorkspaceMutationRecoveryContext
-    {
-        var isStale = false; let rootURL: URL, authority: FSRootAuthority
+    func restoreWorkspaceMutationOperationRecovery(
+        _ installedRecord: OpRecord
+    ) throws -> WorkspaceMutationRecoveryContext {
+        let access = ProductionMutationBookmarkAccess(), resolved: WorkspaceMutationBookmarkResolution
+        let authority: FSRootAuthority
         do {
-            rootURL = try URL(
-                resolvingBookmarkData: installedRecord.rootBookmarkData,
-                options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale
-            )
-            authority = try FSRootAuthority(rootURL: rootURL, securityScopedURL: rootURL)
+            resolved = try access.resolveBookmark(installedRecord.rootBookmarkData)
+            authority = try FSRootAuthority(rootURL: resolved.fileURL, securityScopedURL: resolved.fileURL)
         } catch { throw WorkspaceMutationOperationRecoveryError.rootBookmarkUnavailable(installedRecord.sourceURL) }
         guard authority.directoryMutationExpectation == installedRecord.rootExpectation.runtimeValue else {
             throw WorkspaceMutationOperationRecoveryError.rootAuthorityChanged(installedRecord.sourceURL)
         }
         var record = installedRecord
-        if isStale {
-            let refreshed = try ProductionMutationBookmarkAccess().makeBookmark(for: rootURL)
-            record = record.replacingRootBookmark(refreshed, rootDisplayURL: authority.canonicalRootURL)
+        if resolved.isStale {
+            let refreshed = try access.makeBookmark(for: resolved.fileURL)
+            record = OpRecord(id: record.id, updatedAt: Date(), rootBookmarkData: refreshed,
+                              rootDisplayURL: authority.canonicalRootURL, rootExpectation: record.rootExpectation,
+                              payload: record.payload, textRecoveryRecords: record.textRecoveryRecords)
         }
         let restored = restoreRecordBookmarkLocators(record); record = restored.record
-        if isStale || restored.didUpdate { try registry.opRecoveryStore.upsert(record) }
-        registry.opRecoveryRecords[record.id] = record
-        return try workspaceMutationRecoveryContext(
-            from: record,
-            rootAuthority: authority,
-            restoredAuthorities: restored.authorities
-        )
+        if resolved.isStale || restored
+            .didUpdate { try registry.workspaceMutationOperationRecoveryStore.upsert(record) }
+        registry.workspaceMutationOperationRecoveryRecords[record.id] = record
+        return try workspaceMutationRecoveryContext(from: record, rootAuthority: authority,
+                                                    restoredAuthorities: restored.authorities)
     }
 
     func workspaceMutationOperationRecoveryRecord(for recovery: WorkspaceMutationRecoveryContext) throws -> OpRecord {
-        if case let .unavailable(context) = recovery { return context.record }
-        let payload = recovery.recordPayload
+        if case let .unavailable(rec, _) = recovery { return rec }
+        let payload = recovery.recordPayload, reg = registry
         var textRecords = recovery.remainingSessions.compactMap { workspaceMutationTextRecoveryRecord(for: $0) }
-        if let existing = registry.opRecoveryRecords[recovery.id] {
+        if let existing = reg.workspaceMutationOperationRecoveryRecords[recovery.id] {
             if textRecords.isEmpty, !existing.textRecoveryRecords.isEmpty { textRecords = existing.textRecoveryRecords }
-            return existing.replacingPayload(
-                payload,
-                textRecoveryRecords: adjustedTextRecoveryRecords(textRecords, for: recovery)
-            )
+            return existing.replacingPayload(payload,
+                                             textRecoveryRecords: adjustedTextRecoveryRecords(
+                                                 textRecords,
+                                                 for: recovery
+                                             ))
         }
         let rootAuthority: FSRootAuthority = switch recovery {
         case let .creation(ctx): ctx.destination.rootAuthority
         case let .relocation(ctx): ctx.source.rootAuthority
         case let .trash(ctx): ctx.source.rootAuthority
-        case let .unavailable(ctx): throw WorkspaceMutationOperationRecoveryError
-            .rootBookmarkUnavailable(ctx.record.sourceURL)
+        case let .unavailable(rec, _): throw WorkspaceMutationOperationRecoveryError
+            .rootBookmarkUnavailable(rec.sourceURL)
         }
         let bookmarkData = try ProductionMutationBookmarkAccess().makeBookmark(for: rootAuthority.securityScopedURL)
-        return .init(
-            id: recovery.id, updatedAt: Date(), rootBookmarkData: bookmarkData,
-            rootDisplayURL: rootAuthority.canonicalRootURL,
-            rootExpectation: rootAuthority.directoryMutationExpectation.recordExpectation,
-            payload: payload, textRecoveryRecords: adjustedTextRecoveryRecords(textRecords, for: recovery)
-        )
+        return .init(id: recovery.id, updatedAt: Date(), rootBookmarkData: bookmarkData,
+                     rootDisplayURL: rootAuthority.canonicalRootURL,
+                     rootExpectation: rootAuthority.directoryMutationExpectation.recordExpectation,
+                     payload: payload, textRecoveryRecords: adjustedTextRecoveryRecords(textRecords, for: recovery))
     }
 
     func workspaceMutationRecoveryContext(
@@ -104,40 +101,43 @@ extension AppState {
         case var .trash(data):
             data.sourceParentAuthorityExpectation = data.sourceLocatorParentExpectation
             if let displayURL = auth.reportedTrashDisplayURL { data.reportedTrashURL = displayURL }
-            return try .trash(.init(
-                id: record.id, source: rootAuthority.location(relativePath: data.sourceRelativePath),
-                data: data, locations: auth.locations, records: [], remainingSessionIDs: []
-            ))
+            return try .trash(.init(id: record.id,
+                                    source: rootAuthority.location(relativePath: data.sourceRelativePath),
+                                    data: data, locations: auth.locations, records: [], remainingSessionIDs: []))
         }
-    }
-
-    func persistAndInstallWorkspaceMutationRecovery(_ recovery: WorkspaceMutationRecoveryContext) throws {
-        try persistWorkspaceMutationRecoveryIntent(recovery); registry.mutationRecoveries[recovery.id] = recovery
     }
 
     func persistWorkspaceMutationRecoveryIntent(_ recovery: WorkspaceMutationRecoveryContext) throws {
-        try validateOperationRecoveryStoreLoaded(at: recovery.sourceURL)
+        let reg = registry; try validateOperationRecoveryStoreLoaded(at: recovery.sourceURL)
         let record = try workspaceMutationOperationRecoveryRecord(for: recovery)
-        registry.opRecoveryRecords[recovery.id] = record; try registry.opRecoveryStore.upsert(record)
+        reg.workspaceMutationOperationRecoveryRecords[recovery.id] = record
+        try reg.workspaceMutationOperationRecoveryStore.upsert(record)
     }
 
     func persistWorkspaceMutationRecoveryUpdate(_ recovery: WorkspaceMutationRecoveryContext) throws {
-        try persistAndInstallWorkspaceMutationRecovery(recovery)
+        try persistWorkspaceMutationRecoveryIntent(recovery)
+        registry.workspaceMutationRecoveries[recovery.id] = recovery
     }
 
     func removePersistedWorkspaceMutationRecovery(id: UUID) throws {
-        try validateOperationRecoveryStoreLoaded(at: registry.opRecoveryRecords[id]?.sourceURL)
-        if registry.textRecoveryLoadFailed, let rec = registry.opRecoveryRecords[id], !rec.textRecoveryRecords.isEmpty {
-            throw WorkspaceMutationOperationRecoveryError.textRecoveryUnavailable(rec.sourceURL)
+        let reg = registry
+        try validateOperationRecoveryStoreLoaded(at: reg.workspaceMutationOperationRecoveryRecords[id]?.sourceURL)
+        if reg.workspaceMutationTextRecoveryLoadFailed,
+           let rec = reg.workspaceMutationOperationRecoveryRecords[id], !rec.textRecoveryRecords.isEmpty
+        { throw WorkspaceMutationOperationRecoveryError.textRecoveryUnavailable(rec.sourceURL) }
+        if reg.workspaceMutationOperationRecoveryIDsWithUnpromotedText.contains(id),
+           let record = reg.workspaceMutationOperationRecoveryRecords[id]
+        {
+            try promoteBundledWorkspaceMutationTextRecoveryRecords(record)
+            reg.workspaceMutationOperationRecoveryIDsWithUnpromotedText.remove(id)
         }
-        if registry.unpromotedTextOpIDs.contains(id), let record = registry.opRecoveryRecords[id] {
-            try promoteBundledWorkspaceMutationTextRecoveryRecords(record); registry.unpromotedTextOpIDs.remove(id)
-        }
-        do { try registry.opRecoveryStore.remove(id: id) } catch {
-            if let record = registry.opRecoveryRecords[id] { try? registry.opRecoveryStore.upsert(record) }
+        do { try reg.workspaceMutationOperationRecoveryStore.remove(id: id) } catch {
+            if let record = reg.workspaceMutationOperationRecoveryRecords[id] {
+                try? reg.workspaceMutationOperationRecoveryStore.upsert(record)
+            }
             throw error
         }
-        registry.opRecoveryRecords[id] = nil
+        reg.workspaceMutationOperationRecoveryRecords[id] = nil
     }
 
     func ensureWorkspaceMutationRecoveryTextIsDurable(_ recovery: WorkspaceMutationRecoveryContext) throws {
@@ -157,7 +157,7 @@ extension AppState {
             presentError(title: "Could Not Preserve Workspace Recovery") {
                 try persistWorkspaceMutationRecoveryIntent(recovery)
             }
-            registry.unpromotedTextOpIDs.insert(recovery.id); onFallback()
+            registry.workspaceMutationOperationRecoveryIDsWithUnpromotedText.insert(recovery.id); onFallback()
             throw MutErr.indeterminateOperation(indeterminateURL, indeterminateFailure)
         }
     }
@@ -166,21 +166,22 @@ extension AppState {
         id: UUID, verifiedRecovery: WorkspaceMutationRecoveryContext, onCleanupFailure: () -> Void,
         indeterminateURL: URL, indeterminateFailure: WorkspaceItemMutationFailure
     ) throws {
-        registry.unpromotedTextOpIDs.remove(id)
+        registry.workspaceMutationOperationRecoveryIDsWithUnpromotedText.remove(id)
         do {
             try removePersistedWorkspaceMutationRecovery(id: id)
             clearInstalledWorkspaceMutationRecovery(id: id, knownRecovery: verifiedRecovery)
         } catch { onCleanupFailure(); throw MutErr.indeterminateOperation(indeterminateURL, indeterminateFailure) }
     }
 
-    @discardableResult
-    func persistWorkspaceMutationTextRecoveryInOperationBundle(
+    @discardableResult func persistWorkspaceMutationTextRecoveryInOperationBundle(
         for session: DocumentSession, latestRecord: TextRecord? = nil
     ) throws -> Bool {
+        let reg = registry
         try validateOperationRecoveryStoreLoaded(at: sessionStateURL(for: session) ?? session.fileURL)
-        guard let ctx = registry[session].textRecoveryContext,
+        guard let ctx = reg[session].textRecoveryContext,
               let latest = latestRecord ?? workspaceMutationTextRecoveryRecord(for: session),
-              let entry = registry.opRecoveryRecords.sorted(by: { $0.key.uuidString < $1.key.uuidString })
+              let entry = reg.workspaceMutationOperationRecoveryRecords
+                  .sorted(by: { $0.key.uuidString < $1.key.uuidString })
                   .first(where: { $0.value.textRecoveryRecords.contains { $0.id == ctx.recoveryID } })
         else { return false }
         var bundled = entry.value.textRecoveryRecords
@@ -189,87 +190,82 @@ extension AppState {
         {
             bundled[idx] = latest
             let updated = entry.value.replacingPayload(entry.value.payload, textRecoveryRecords: bundled)
-            try registry.opRecoveryStore.upsert(updated); registry.opRecoveryRecords[entry.key] = updated
+            try reg.workspaceMutationOperationRecoveryStore.upsert(updated)
+            reg.workspaceMutationOperationRecoveryRecords[entry.key] = updated
         }
-        registry.unpromotedTextOpIDs.insert(entry.key); return true
+        reg.workspaceMutationOperationRecoveryIDsWithUnpromotedText.insert(entry.key); return true
     }
 
     func workspaceMutationTextRecoveryRecord(for session: DocumentSession) -> TextRecord? {
         registry[session].textRecoveryContext.map { ctx in
-            .init(
-                id: ctx.recoveryID, originalURL: ctx.originalURL, fileKind: ctx.fileKind, source: session.text,
-                revision: workspaceMutationTextRecoveryLogicalRevision(for: session, context: ctx), reason: ctx.reason
-            )
+            .init(id: ctx.recoveryID, originalURL: ctx.originalURL, fileKind: ctx.fileKind, source: session.text,
+                  revision: workspaceMutationTextRecoveryLogicalRevision(for: session, context: ctx),
+                  reason: ctx.reason)
         }
     }
 
     func mergeAndPromoteBundledWorkspaceMutationTextRecoveryRecords(from operationRecords: [OpRecord]) {
-        if registry.textRecoveryLoadFailed {
-            registry.unpromotedTextOpIDs.formUnion(operationRecords.map(\.id)); return
+        let reg = registry
+        if reg.workspaceMutationTextRecoveryLoadFailed {
+            reg.workspaceMutationOperationRecoveryIDsWithUnpromotedText.formUnion(operationRecords.map(\.id)); return
         }
-        var byID = Dictionary(uniqueKeysWithValues: registry.pendingTextRecoveryRecords.map { ($0.id, $0) })
+        var byID = Dictionary(uniqueKeysWithValues: reg.pendingWorkspaceMutationTextRecoveryRecords.map { ($0.id, $0) })
         for bundled in operationRecords.flatMap(\.textRecoveryRecords) {
-            if let existing = byID[bundled.id],
-               !workspaceMutationTextRecoveryRecord(bundled, isNewerThan: existing) { continue }
+            if let existing = byID[bundled.id], !workspaceMutationTextRecoveryRecord(bundled, isNewerThan: existing) {
+                continue
+            }
             byID[bundled.id] = bundled
         }
-        registry.pendingTextRecoveryRecords = sortRecoveryRecords(Array(byID.values))
+        reg.pendingWorkspaceMutationTextRecoveryRecords = sortRecoveryRecords(Array(byID.values))
         for opRecord in operationRecords {
             do {
                 try promoteBundledWorkspaceMutationTextRecoveryRecords(opRecord)
-                registry.unpromotedTextOpIDs.remove(opRecord.id)
+                reg.workspaceMutationOperationRecoveryIDsWithUnpromotedText.remove(opRecord.id)
             } catch {
-                registry.unpromotedTextOpIDs.insert(opRecord.id); present(
-                    error,
-                    title: "Could Not Preserve Recovery Copy"
-                )
+                reg.workspaceMutationOperationRecoveryIDsWithUnpromotedText.insert(opRecord.id)
+                present(error, title: "Could Not Preserve Recovery Copy")
             }
         }
     }
 
     func promoteBundledWorkspaceMutationTextRecoveryRecords(_ operationRecord: OpRecord) throws {
-        guard !registry.textRecoveryLoadFailed else {
+        let reg = registry
+        guard !reg.workspaceMutationTextRecoveryLoadFailed else {
             throw WorkspaceMutationOperationRecoveryError.textRecoveryUnavailable(operationRecord.sourceURL)
         }
         for recoveryID in Set(operationRecord.textRecoveryRecords.map(\.id))
             .sorted(by: { $0.uuidString < $1.uuidString })
         {
-            if let newest = newestTextRecoveryRecord(recoveryID: recoveryID, operationRecord: operationRecord) {
-                try registry.textRecoveryStore.upsert(newest)
+            var candidates = operationRecord.textRecoveryRecords.filter { $0.id == recoveryID }
+                + reg.pendingWorkspaceMutationTextRecoveryRecords.filter { $0.id == recoveryID }
+            for session in reg.sessions(from: RegistrySessionSource.allManaged + [.textRecovery])
+                where reg[session].textRecoveryContext?.recoveryID == recoveryID
+            {
+                if let live = workspaceMutationTextRecoveryRecord(for: session) { candidates.append(live) }
             }
+            let newest = candidates.reduce(nil as TextRecord?) { best, cand in
+                guard let best else { return cand }
+                return workspaceMutationTextRecoveryRecord(best, isNewerThan: cand) ? best : cand
+            }
+            if let newest { try reg.workspaceMutationTextRecoveryStore.upsert(newest) }
         }
     }
 
-    private func newestTextRecoveryRecord(recoveryID: UUID, operationRecord: OpRecord) -> TextRecord? {
-        var candidates = operationRecord.textRecoveryRecords.filter { $0.id == recoveryID }
-            + registry.pendingTextRecoveryRecords.filter { $0.id == recoveryID }
-        for session in registry.sessions(from: RegistrySessionSource.allManaged + [.textRecovery])
-            where registry[session].textRecoveryContext?.recoveryID == recoveryID
-        {
-            if let live = workspaceMutationTextRecoveryRecord(for: session) { candidates.append(live) }
-        }
-        return candidates.reduce(nil) { newest, candidate in
-            guard let newest else { return candidate }
-            return workspaceMutationTextRecoveryRecord(newest, isNewerThan: candidate) ? newest : candidate
-        }
-    }
-
-    private func adjustedTextRecoveryRecords(_ records: [TextRecord],
-                                             for recovery: WorkspaceMutationRecoveryContext) -> [TextRecord]
-    {
+    private func adjustedTextRecoveryRecords(
+        _ records: [TextRecord], for recovery: WorkspaceMutationRecoveryContext
+    ) -> [TextRecord] {
         guard case let .relocation(ctx) = recovery, ctx.sessionCommitState == .committed else { return records }
         let now = Date()
         return records.map { rec in
-            ctx.records.first { $0.oldURL.matchesPath(rec.originalURL) }.map { rec.replacingOriginalURL(
-                $0.newURL,
-                updatedAt: now
-            ) } ?? rec
+            guard let hit = ctx.records.first(where: { $0.oldURL.matchesPath(rec.originalURL) }) else { return rec }
+            return .init(id: rec.id, originalURL: hit.newURL, fileKind: FileKind(url: hit.newURL) ?? rec.fileKind,
+                         source: rec.source, revision: rec.revision, updatedAt: now, reason: rec.reason)
         }
     }
 
     func workspaceMutationTextRecoveryRecord(_ candidate: TextRecord, isNewerThan existing: TextRecord) -> Bool {
-        candidate.revision > existing
-            .revision || (candidate.revision == existing.revision && candidate.updatedAt > existing.updatedAt)
+        candidate.revision > existing.revision
+            || (candidate.revision == existing.revision && candidate.updatedAt > existing.updatedAt)
     }
 
     func verifyUnexpectedMutationEntryRestored(
@@ -283,8 +279,8 @@ extension AppState {
 
     func prepareRecoveredSessionImageAuthorities(
         for targets: [RecoveryAuthorityTarget]
-    ) throws -> [ObjectIdentifier: PreparedEditorImageAssetDocumentAuthority] {
-        var prepared: [ObjectIdentifier: PreparedEditorImageAssetDocumentAuthority] = [:]
+    ) throws -> [ObjectIdentifier: PrepImgAuth] {
+        var prepared: [ObjectIdentifier: PrepImgAuth] = [:]
         for target in targets {
             prepared[ObjectIdentifier(target.session)] = try prepareEditorImageAssetDocumentAuthority(
                 at: target.location, expecting: target.identity
@@ -294,28 +290,25 @@ extension AppState {
     }
 
     func finalizeRecoveredSessionAuthorities(
-        _ prepared: [ObjectIdentifier: PreparedEditorImageAssetDocumentAuthority],
-        recoveryID: UUID, sessions: [DocumentSession]
+        _ prepared: [ObjectIdentifier: PrepImgAuth], recoveryID: UUID, sessions: [DocumentSession]
     ) throws {
         for session in sessions {
-            if let auth = prepared[ObjectIdentifier(session)] { registry[session].imageAssetAuthority = .init(auth) }
+            if let auth = prepared[ObjectIdentifier(session)] { registry[session].imageAssetAuthority = auth }
         }
-        try releaseWorkspaceMutationRecovery(id: recoveryID)
-        clearResolvedWorkspaceMutationTextRecovery(for: sessions)
+        try releaseWorkspaceMutationRecovery(id: recoveryID); clearResolvedWorkspaceMutationTextRecovery(for: sessions)
     }
 
     func persistAndInstallOrRetainRecovery(_ recovery: WorkspaceMutationRecoveryContext, failureTitle: String) {
-        do { try persistAndInstallWorkspaceMutationRecovery(recovery) } catch {
-            registry.mutationRecoveries[recovery.id] = recovery; present(error, title: failureTitle)
+        do { try persistWorkspaceMutationRecoveryUpdate(recovery) } catch {
+            registry.workspaceMutationRecoveries[recovery.id] = recovery; present(error, title: failureTitle)
         }
     }
 
     private func validateOperationRecoveryStoreLoaded(at url: URL?) throws {
-        guard !registry.opRecoveryLoadFailed else {
-            throw AppStateError.workspaceMutationRecoveryUnavailable(
-                url ?? workspaceRootURL ?? sessionStateURL(for: shownSession) ?? shownSession
-                    .fileURL ?? URL(fileURLWithPath: "/")
-            )
+        guard !registry.workspaceMutationOperationRecoveryLoadFailed else {
+            let fallback = url ?? workspaceRootURL ?? sessionStateURL(for: shownSession)
+                ?? shownSession.fileURL ?? URL(fileURLWithPath: "/")
+            throw AppStateError.workspaceMutationRecoveryUnavailable(fallback)
         }
     }
 }

@@ -13,13 +13,13 @@ struct InspectorColumn: View {
         let minW = InspectorLayout.widthRange.lowerBound
         let maxW = InspectorLayout.upperBound(availableWidth: availableWidth, contentMinimum: contentMinimum)
         let clamped = Int(min(max(width, minW), maxW)), maxI = Int(maxW)
-        let axView = NSViewBox(make: InspectorAXView.init, update: { vw in
+        let axView = NSViewBox(make: InspectorAXView.init) { vw in
             vw.onStep = { width = min(max(width + $0, minW), maxW) }
             vw.setAccessibilityElement(true); vw.setAccessibilityRole(.slider)
             vw.setAccessibilityLabel("Inspector width"); vw.setAccessibilityValue(NSNumber(value: clamped))
             vw.setAccessibilityValueDescription("\(clamped) points")
             vw.setAccessibilityMaxValue(NSNumber(value: maxI)); vw.setAccessibilityMinValue(NSNumber(value: Int(minW)))
-        })
+        }
         HStack(spacing: 0) {
             Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1).padding(.horizontal, 2)
                 .contentShape(Rectangle()).onHover { inside in
@@ -99,7 +99,8 @@ enum InspectorLayout {
 
     func updateLayout(availableWidth: CGFloat, inspectorWidth: Double, contentMinimum: CGFloat, hasDocument: Bool) {
         recordLayout(availableWidth: availableWidth, inspectorWidth: inspectorWidth,
-                     contentMinimum: contentMinimum, hasDocument: hasDocument); applyRecordedLayout()
+                     contentMinimum: contentMinimum, hasDocument: hasDocument)
+        applyRecordedLayout()
     }
 
     func setUserIntent(_ intent: Bool) {
@@ -110,9 +111,8 @@ enum InspectorLayout {
         guard recordedHasDocument else { return }; let show = !isPresented; setUserIntent(show)
         guard show, requiredWidth > availableWidth, let window, !window.styleMask.contains(.fullScreen),
               let screen = window.screen else { return }
-        let grown = InspectorLayout.grownWindowFrame(
-            window.frame, deficit: requiredWidth - availableWidth, visible: screen.visibleFrame
-        )
+        let grown = InspectorLayout.grownWindowFrame(window.frame, deficit: requiredWidth - availableWidth,
+                                                     visible: screen.visibleFrame)
         if grown.width > window.frame.width { window.setFrame(grown, display: true) }
     }
 
@@ -124,11 +124,8 @@ enum InspectorLayout {
     func attach(to window: NSWindow) {
         guard self.window !== window else { return }; self.window = window
         keyTokens.forEach(NotificationCenter.default.removeObserver)
-        let pairs: [(Notification.Name, Bool)] = [
-            (NSWindow.didBecomeKeyNotification, true), (NSWindow.willCloseNotification, false),
-            (NSWindow.didResignKeyNotification, false),
-        ]
-        keyTokens = pairs.map { name, isKey in
+        keyTokens = [(NSWindow.didBecomeKeyNotification, true), (NSWindow.willCloseNotification, false),
+                     (NSWindow.didResignKeyNotification, false)].map { name, isKey in
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }; let menu = InspectorMenuState.shared
@@ -274,28 +271,25 @@ private struct DocumentInspectorForm: View {
             inspectorRow(field.key) {
                 Toggle(field.key, isOn: on).labelsHidden().toggleStyle(.switch).controlSize(.mini)
             }
-        case let .date(val):
-            if Frontmatter.isPlainCalendarDate(val) {
-                let sel = Binding(get: { FrontmatterDateFormatting.date(from: val) ?? Date() },
-                                  set: { updateField(field.key, .date(FrontmatterDateFormatting.string(from: $0))) })
-                inspectorRow(field.key) {
-                    DatePicker(field.key, selection: sel, displayedComponents: .date)
-                        .labelsHidden().datePickerStyle(.stepperField)
-                }
-            } else { stringRow(field.key, val) { updateField(field.key, .date($0)) } }
+        case let .date(val) where Frontmatter.isPlainCalendarDate(val):
+            let sel = Binding(get: { FrontmatterDateFormatting.date(from: val) ?? Date() },
+                              set: { updateField(field.key, .date(FrontmatterDateFormatting.string(from: $0))) })
+            inspectorRow(field.key) {
+                DatePicker(field.key, selection: sel, displayedComponents: .date)
+                    .labelsHidden().datePickerStyle(.stepperField)
+            }
+        case let .string(val), let .date(val):
+            let isDate = if case .date = field.value { true } else { false }
+            let bind = Binding(get: { val }, set: { updateField(field.key, isDate ? .date($0) : .string($0)) })
+            inspectorRow(field.key) {
+                TextField(field.key, text: bind, axis: .vertical).labelsHidden()
+                    .lineLimit(1 ... 4).textFieldStyle(.roundedBorder)
+            }
         case let .stringList(vals): TagsRow(key: field.key, values: vals) { updateField(field.key, .stringList($0)) }
-        case let .string(val): stringRow(field.key, val) { updateField(field.key, .string($0)) }
         case let .raw(val):
             inspectorRow(field.key) {
                 monoCodeBox(val, lineLimit: 6).help("This value can only be edited in the source.")
             }
-        }
-    }
-
-    private func stringRow(_ key: String, _ val: String, onUpdate: @escaping (String) -> Void) -> some View {
-        let bind = Binding(get: { val }, set: onUpdate)
-        return inspectorRow(key) {
-            TextField(key, text: bind, axis: .vertical).labelsHidden().lineLimit(1 ... 4).textFieldStyle(.roundedBorder)
         }
     }
 
@@ -346,8 +340,8 @@ enum FrontmatterDateFormatting {
         lock.withLock {
             let key = "\(fmt)\0\(tz.identifier)"
             let df = map[key] ?? {
-                let fm = DateFormatter(); fm.calendar = Calendar(identifier: .gregorian); fm.isLenient = false
-                fm.locale = Locale(identifier: "en_US_POSIX"); fm.timeZone = tz; fm.dateFormat = fmt
+                let fm = DateFormatter(); fm.calendar = .init(identifier: .gregorian); fm.isLenient = false
+                fm.locale = .init(identifier: "en_US_POSIX"); fm.timeZone = tz; fm.dateFormat = fmt
                 map[key] = fm; return fm
             }()
             return body(df)

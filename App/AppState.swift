@@ -1,15 +1,195 @@
 import AppKit
 import Combine
 import EditorKit
+import Foundation
 import MachO
 import MarkdownCore
+import PreviewKit
 import SwiftUI
 import UniformTypeIdentifiers
 import WorkspaceKit
 
+typealias WSFileID = WorkspaceFileSystemIdentity
+typealias WSFSError = WorkspaceAnchoredFileSystemError
+typealias PrepImgAuth = PreparedEditorImageAssetDocumentAuthority
+typealias ExportProduct = ExportCommandProduct
+typealias ExportSnap = ExportHTMLOperationSnapshot
+typealias ExportRes = ExportHTMLOperationResult
+typealias ExportStop = ExportHTMLStopReason
+typealias EditorBindID = EditorDocumentBindingID
+typealias EditorBindInst = EditorDocumentBindingInstallation
+typealias EditorSrcSnap = EditorDocumentSourceSnapshot
+typealias EditorDocID = EditorDocumentIdentity
+
+protocol LastOpenedFilePersisting: AnyObject { func save(_ url: URL) throws; func restore() throws -> URL? }
+extension LastOpenedFileStore: LastOpenedFilePersisting {}
+protocol RecentItemPersisting: AnyObject { func save(_ url: URL) throws; func restore() throws -> [URL] }
+extension RecentItemStore: RecentItemPersisting {}
+
+protocol WorkspaceDirectoryScanning: Sendable {
+    func snapshotCapture(root: URL) async throws -> WorkspaceDirectorySnapshotCapture
+    func snapshotCapture(root: URL, pruning: WorkspaceScanPruning) async throws -> WorkspaceDirectorySnapshotCapture
+}
+
+extension WorkspaceDirectoryScanning {
+    func snapshotCapture(root: URL, pruning _: WorkspaceScanPruning) async throws -> WorkspaceDirectorySnapshotCapture {
+        try await snapshotCapture(root: root)
+    }
+}
+
+extension WorkspaceDirectoryScanner: WorkspaceDirectoryScanning {}
+enum WorkspaceSelectionFocus { @TaskLocal static var requestsEditorFocus = true }
+
+@MainActor enum UnwiredContainerHook {
+    static var reportOverrideForTesting: (@MainActor (StaticString, StaticString, UInt) -> Void)?
+    static func report(_ hook: StaticString, fileID: StaticString, line: UInt) {
+        if let ov = reportOverrideForTesting { ov(hook, fileID, line); return }
+        assertionFailure("\(hook) was called before AppState connected it, from \(fileID):\(line)")
+    }
+}
+
+protocol ExternalReloadApplicationPreparing: Sendable {
+    func prepare(
+        snapshot: WorkspaceCoherentFileSnapshot, sourceSnapshot: EditorSrcSnap
+    ) async -> ExternalReloadApplicationPayload?
+}
+
+// swiftlint:disable:next type_name
+struct ProductionExternalReloadApplicationPreparer: ExternalReloadApplicationPreparing {
+    var willPrepare: (@Sendable () -> Void)?, didPrepare: (@Sendable () -> Void)?
+
+    func prepare(
+        snapshot: WorkspaceCoherentFileSnapshot, sourceSnapshot: EditorSrcSnap
+    ) async -> ExternalReloadApplicationPayload? {
+        let task = Task<ExternalReloadApplicationPayload?, Never>.detached(priority: .utility) {
+            guard !Task.isCancelled else { return nil }; willPrepare?()
+            guard !Task.isCancelled else { return nil }
+            let trans = DocumentSessionTextTransition(sourceText: sourceSnapshot.source,
+                                                      sourceRevision: sourceSnapshot.revision,
+                                                      destinationText: snapshot.text)
+            guard !Task.isCancelled else { return nil }
+            didPrepare?()
+            return ExternalReloadApplicationPayload(snapshot: snapshot, contentHash: snapshot.sha256Digest,
+                                                    textTransition: trans)
+        }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+}
+
+struct FileWriteArtifactNotice: Identifiable, Equatable {
+    var id = UUID()
+    let destinationURL: URL, destinationWasCommitted: Bool, artifactState: WorkspaceFileWriteArtifactState
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.destinationURL == rhs.destinationURL && lhs.destinationWasCommitted == rhs.destinationWasCommitted
+            && lhs.artifactState == rhs.artifactState
+    }
+}
+
+// swiftlint:disable:next type_name
+enum IndeterminateFileWriteReconciliationState: Equatable { case symbolicLink, notRegularFile, unreadable }
+// swiftlint:disable:next type_name
+struct IndeterminateFileWriteReconciliationPrompt: Equatable {
+    let fileURL: URL, state: IndeterminateFileWriteReconciliationState
+}
+
+struct AppStateUserVisibleError: Identifiable {
+    let id = UUID(); let title: String, message: String; var showWindow: (@MainActor () -> Void)?
+}
+
+struct WorkspaceTrashCleanupNotice: Identifiable, Equatable {
+    let id = UUID(); let stagingLocation: FSLocation
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.stagingLocation == rhs.stagingLocation
+    }
+}
+
+enum WorkspaceMutationRecoveryBannerPlacement: Equatable { case global, editor, hidden }
+enum DeferredExternalChangeResolution: Equatable { case reload, keepMine }
+
+struct RetiredEditorDocumentSession {
+    let canonicalURL: URL, session: DocumentSession
+    var bindingIDs: Set<EditorBindID>, awaitingInstallations: Set<EditorBindInst>
+    var securityScopedAuthorityOwners: [RetiredWorkspaceAuthorityOwner]
+}
+
+struct ExternalResolutionIntentCapture: Equatable {
+    let intent: DeferredExternalChangeResolution, sourceSnapshot: EditorSrcSnap; var diskEventGeneration: UInt64
+}
+
+final class RetiredWorkspaceAuthorityOwner: @unchecked Sendable {
+    let authority: SecurityScopedResourceAccess
+    private let lock = NSLock()
+    private var dependentSessions: Set<ObjectIdentifier> = [], isStopped = false
+    init(authority: SecurityScopedResourceAccess) {
+        self.authority = authority
+    }
+
+    deinit { stop() }
+    var hasStopped: Bool {
+        lock.withLock { isStopped }
+    }
+
+    var dependentSessionCount: Int {
+        lock.withLock { dependentSessions.count }
+    }
+
+    func retain(_ ses: DocumentSession) {
+        lock.withLock { if !isStopped { dependentSessions.insert(ObjectIdentifier(ses)) } }
+    }
+
+    func release(_ ses: DocumentSession) {
+        stopIf { dependentSessions.remove(ObjectIdentifier(ses)); return dependentSessions.isEmpty }
+    }
+
+    func stopIfUnused() {
+        stopIf { dependentSessions.isEmpty }
+    }
+
+    func stop() {
+        stopIf { dependentSessions.removeAll(); return true }
+    }
+
+    private func stopIf(_ check: () -> Bool) {
+        let now = lock.withLock { guard check(), !isStopped else { return false }; isStopped = true; return true }
+        if now { authority.stop() }
+    }
+}
+
+enum AppStateError: LocalizedError {
+    case unsupportedFile(URL), missingFile(URL), unresolvedExternalChange(URL), invalidSessionIdentity(URL)
+    case duplicateSessionOwnership(URL), pendingEditorSource(URL), unsafeWriteTarget(URL)
+    case workspaceMutationInProgress(URL), workspaceMutationRecoveryUnavailable(URL)
+    case unsavedChangesPreventTermination(URL), recoveryDestinationConflictsOriginal(URL), windowFileOpenRefused
+
+    var errorDescription: String? {
+        switch self {
+        case let .unsupportedFile(url): "\(url.lastPathComponent) is not a supported Markdown file."
+        case let .missingFile(url): "\(url.lastPathComponent) is no longer on disk. Save a copy or close it."
+        case let .unresolvedExternalChange(url):
+            "\(url.lastPathComponent) changed on disk. Choose Reload or Keep mine before saving."
+        case let .invalidSessionIdentity(url):
+            "The cached editor session for \(url.lastPathComponent) no longer matches that file."
+        case let .duplicateSessionOwnership(url): "More than one editor session owns \(url.lastPathComponent)."
+        case let .pendingEditorSource(url): "\(url.lastPathComponent) still has editor input waiting to synchronize."
+        case let .unsafeWriteTarget(url):
+            "\(url.lastPathComponent) no longer refers to the file owned by this editor session."
+        case let .workspaceMutationInProgress(url):
+            "\(url.lastPathComponent) is being moved. Wait for the workspace operation to finish."
+        case let .workspaceMutationRecoveryUnavailable(url):
+            "Saved recovery information for \(url.lastPathComponent) could not be loaded. "
+                + "Stop tracking the unreadable recovery before reading or writing files."
+        case let .unsavedChangesPreventTermination(url):
+            "\(url.lastPathComponent) still has changes that are not safely saved or recovered."
+        case let .recoveryDestinationConflictsOriginal(url):
+            "Choose a different name or folder for the recovery copy; "
+                + "\(url.lastPathComponent) may belong to another file."
+        case .windowFileOpenRefused: "This window cannot open files. Use the existing window."
+        }
+    }
+}
+
 /// Per-window façade over `WindowState` and `WorkspaceRootContext` sharing one `AppDocumentRegistry`.
-@MainActor
-final class AppState: ObservableObject {
+@MainActor final class AppState: ObservableObject {
     typealias UserVisibleError = AppStateUserVisibleError
     struct ExternalChangePrompt: Identifiable, Equatable { let id = UUID(); let fileURL: URL }
     struct MissingFilePrompt: Identifiable, Equatable { let id = UUID(); let fileURL: URL }
@@ -38,43 +218,27 @@ final class AppState: ObservableObject {
         registry.preferences
     }
 
-    private(set) var layoutMode: EditorLayoutMode {
+    var layoutMode: EditorLayoutMode {
         get { windowState.layoutMode } set { windowState.layoutMode = newValue }
-    }
-
-    private(set) var wysiwygFallbackMessage: String? {
-        get { windowState.wysiwygFallbackMessage }
-        set { windowState.wysiwygFallbackMessage = newValue }
-    }
-
-    private(set) var editorFocusRequestID: Int {
-        get { windowState.editorFocusRequestID }
-        set { windowState.editorFocusRequestID = newValue }
-    }
-
-    private(set) var isWYSIWYGMechanismHealthy: Bool {
-        get { registry.isWYSIWYGMechanismHealthy }
-        set { registry.isWYSIWYGMechanismHealthy = newValue }
     }
 
     func storeLayoutMode(_ mode: EditorLayoutMode) {
         layoutMode = mode
     }
 
-    func storeWYSIWYGFallbackMessage(_ message: String?) {
-        wysiwygFallbackMessage = message
+    var wysiwygFallbackMessage: String? {
+        get { windowState.wysiwygFallbackMessage } set { windowState.wysiwygFallbackMessage = newValue }
     }
 
-    func storeEditorFocusRequestID(_ identifier: Int) {
-        editorFocusRequestID = identifier
+    var editorFocusRequestID: Int {
+        get { windowState.editorFocusRequestID } set { windowState.editorFocusRequestID = newValue }
     }
 
-    func storeWYSIWYGMechanismHealthy(_ isHealthy: Bool) {
-        isWYSIWYGMechanismHealthy = isHealthy
+    var isWYSIWYGMechanismHealthy: Bool {
+        get { registry.isWYSIWYGMechanismHealthy } set { registry.isWYSIWYGMechanismHealthy = newValue }
     }
 
-    @discardableResult
-    func presentError(title: String, _ body: () throws -> Void) -> Bool {
+    @discardableResult func presentError(title: String, _ body: () throws -> Void) -> Bool {
         do { try body(); return true } catch { present(error, title: title); return false }
     }
 
@@ -99,17 +263,14 @@ final class AppState: ObservableObject {
         userDefaults: UserDefaults = .standard
     ) {
         let thumbAdapter = WorkspaceEditorImageThumbnailAdapter(provider: workspaceImageThumbnailProvider)
-        workspaceRootContext = WorkspaceRootContext()
+        workspaceRootContext = WorkspaceRootContext(); let isTest = Self.isRunningUnderXCTest
         let opStore = workspaceMutationOperationRecoveryStore
-            ??
-            (Self
-                .isRunningUnderXCTest ? TransientMutationOperationStore() : WorkspaceMutationOperationRecoveryStore())
+            ?? (isTest ? TransientMutationOperationStore() : WorkspaceMutationOperationRecoveryStore())
         let textStore = workspaceMutationTextRecoveryStore
-            ?? (Self.isRunningUnderXCTest ? TransientMutationTextStore() : WorkspaceMutationTextRecoveryStore())
+            ?? (isTest ? TransientMutationTextStore() : WorkspaceMutationTextRecoveryStore())
         let preferences = PlainsongPreferences(userDefaults: userDefaults)
-        let restoredLayout = Self.restoreLayoutMode(
-            from: userDefaults, isExperimentalWYSIWYGEnabled: preferences.experimentalWYSIWYGEnabled
-        )
+        let restored = Self.restoreLayoutMode(from: userDefaults,
+                                              isExperimentalWYSIWYGEnabled: preferences.experimentalWYSIWYGEnabled)
         registry = AppDocumentRegistry(
             fileStore: fileStore, coherentFileReader: coherentFileReader,
             externalReloadApplicationPreparer: externalReloadApplicationPreparer,
@@ -123,10 +284,9 @@ final class AppState: ObservableObject {
             shouldRestoreLastOpenedFile: shouldRestoreLastOpenedFile, userDefaults: userDefaults,
             preferences: preferences
         )
-        windowState = WindowState(
-            shownSession: shownSession, layoutMode: restoredLayout.mode,
-            wysiwygFallbackMessage: restoredLayout.fallbackMessage, replaceAuthority: registry.replaceAuthority
-        )
+        windowState = WindowState(shownSession: shownSession, layoutMode: restored.mode,
+                                  wysiwygFallbackMessage: restored.fallbackMessage,
+                                  replaceAuthority: registry.replaceAuthority)
         finishConnecting(registerWindow: true, admitsFileOperations: true)
     }
 
@@ -135,10 +295,9 @@ final class AppState: ObservableObject {
         let restored = Self.restoreLayoutMode(
             from: registry.userDefaults, isExperimentalWYSIWYGEnabled: registry.preferences.experimentalWYSIWYGEnabled
         )
-        windowState = WindowState(
-            shownSession: DocumentSession(), layoutMode: restored.mode,
-            wysiwygFallbackMessage: restored.fallbackMessage, replaceAuthority: registry.replaceAuthority
-        )
+        windowState = WindowState(shownSession: DocumentSession(), layoutMode: restored.mode,
+                                  wysiwygFallbackMessage: restored.fallbackMessage,
+                                  replaceAuthority: registry.replaceAuthority)
         finishConnecting(registerWindow: admitsFileOperations, admitsFileOperations: admitsFileOperations)
     }
 
@@ -153,39 +312,28 @@ final class AppState: ObservableObject {
             windowState.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() },
             registry.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() },
         ]
-        WindowOpenAdmission.set(windowState, admits: admitsFileOperations)
-        KeyWindowRouter.shared.track(self)
-        installSharedRegistryHook(); installPreferencesFanoutIfNeeded(); observeCurrentDocument()
-        if admitsFileOperations { retainUnanchoredManagedSessionOwnership(for: shownSession) }
-    }
-
-    private func installSharedRegistryHook() {
+        WindowOpenAdmission.set(windowState, admits: admitsFileOperations); KeyWindowRouter.shared.track(self)
         registry.onEditorReplaceAuthorityInputChange = { [weak registry] fileID, line in
             guard let registry else { return }
             let peers = KeyWindowRouter.shared.facades(in: registry)
             guard let first = peers.first else { registry.replaceAuthority.advance(fileID: fileID, line: line); return }
             first.noteEditorReplaceAuthorityInputDidChange(fileID: fileID, line: line)
-            for peer in peers.dropFirst() {
-                peer.scheduleStaleEditorReplaceBlockedStatusCheck()
+            peers.dropFirst().forEach { $0.scheduleStaleEditorReplaceBlockedStatusCheck() }
+        }
+        if registry.preferences.onChange == nil {
+            registry.preferences.onChange = { [weak registry] in
+                guard let registry else { return }
+                KeyWindowRouter.shared.facades(in: registry).forEach { $0.handlePreferencesChanged() }
             }
         }
-    }
-
-    private func installPreferencesFanoutIfNeeded() {
-        guard registry.preferences.onChange == nil else { return }
-        registry.preferences.onChange = { [weak registry] in
-            guard let registry else { return }
-            for facade in KeyWindowRouter.shared.facades(in: registry) {
-                facade.handlePreferencesChanged()
-            }
-        }
+        observeCurrentDocument()
+        if admitsFileOperations { retainUnanchoredManagedSessionOwnership(for: shownSession) }
     }
 
     private func wire(_ window: WindowState) {
-        window.onEditorReplaceAuthorityInputChange = { [weak self] in self?.noteEditorReplaceAuthorityInputDidChange(
-            fileID: $0,
-            line: $1
-        ) }
+        window.onEditorReplaceAuthorityInputChange = { [weak self] fid, line in
+            self?.noteEditorReplaceAuthorityInputDidChange(fileID: fid, line: line)
+        }
         window.onExportHTMLContextChange = { [weak self] reason, _, _ in self?.noteExportHTMLContextChange(reason) }
     }
 
@@ -222,7 +370,6 @@ extension AppState {
         let migrated: EditorLayoutMode = (userDefaults.object(forKey: legacyPreviewVisibleDefaultsKey) as? Bool)
             .map { $0 ? .sourcePreview : .sourceOnly } ?? .sourceOnly
         userDefaults.set(migrated.rawValue, forKey: layoutModeDefaultsKey)
-        userDefaults.removeObject(forKey: legacyPreviewVisibleDefaultsKey)
-        return (migrated, nil)
+        userDefaults.removeObject(forKey: legacyPreviewVisibleDefaultsKey); return (migrated, nil)
     }
 }

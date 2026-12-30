@@ -5,9 +5,13 @@ import WorkspaceKit
 @MainActor
 extension AppState {
     func releaseUnreferencedSessionOwnership(for session: DocumentSession) {
-        removeRetainedRootScopeRegistrationIfUnreferenced(for: session)
-        releaseRetainedWorkspaceAuthorityIfUnreferenced(for: session)
-        let rec = registry[session]
+        let rec0 = registry[session]
+        if !rec0.retainedAuthorityOwners.isEmpty, rec0.bindingID != nil,
+           !registry.isShownByAnyWindow(session), !registry.isWarmSession(session), !isRetiredEditorSession(session),
+           !registry.editorBindingInstallations.values.contains(where: { $0 === session }),
+           !registry.pendingEditorSourceInstallations.values.contains(where: { $0 === session })
+        { removeEditorDocumentBindingRegistration(for: session) }
+        releaseRetainedWorkspaceAuthorityIfUnreferenced(for: session); let rec = registry[session]
         let releasable = switch rec.unanchoredOwnershipProof {
         case .untitled?, .unavailable?: true
         default: false
@@ -19,8 +23,7 @@ extension AppState {
               rec.pendingExternalReloadApplication == nil, rec.indeterminateWrite == nil,
               rec.indeterminateWriteContext == nil, !rec.hasIndeterminateMutation, !rec.hasMutationWriteFence
         else { return }
-        registry[session].unanchoredOwnershipProof = nil
-        discardEditorImageAssetDocumentAuthority(for: session)
+        registry[session].unanchoredOwnershipProof = nil; discardEditorImageAssetDocumentAuthority(for: session)
     }
 
     func retainUnanchoredManagedSessionOwnership(for session: DocumentSession) {
@@ -57,10 +60,9 @@ extension AppState {
                 location: proof.location, identity: proof.identity,
                 sha256Digest: proof.sha256Digest, installedWorkspaceLocation: installed
             ))
-            installEditorImageAssetDocumentAuthority(
-                for: session, location: installed, identity: proof.identity,
-                preparedAuthority: nil, allowsBootstrapWithoutRetainedLineage: false
-            )
+            installEditorImageAssetDocumentAuthority(for: session, location: installed, identity: proof.identity,
+                                                     preparedAuthority: nil,
+                                                     allowsBootstrapWithoutRetainedLineage: false)
             return
         }
         guard registry[session].unanchoredOwnershipProof == nil else { return }
@@ -69,10 +71,9 @@ extension AppState {
             location: location, identity: identity, sha256Digest: sha256Digest, installedWorkspaceLocation: installed
         ))
         if let installed {
-            installEditorImageAssetDocumentAuthority(
-                for: session, location: installed, identity: identity,
-                preparedAuthority: preparedImageAssetAuthority, allowsBootstrapWithoutRetainedLineage: true
-            )
+            installEditorImageAssetDocumentAuthority(for: session, location: installed, identity: identity,
+                                                     preparedAuthority: preparedImageAssetAuthority,
+                                                     allowsBootstrapWithoutRetainedLineage: true)
         } else { discardEditorImageAssetDocumentAuthority(for: session) }
     }
 
@@ -92,12 +93,11 @@ extension AppState {
     }
 
     func observeRetainedFileVersion(for session: DocumentSession) throws -> ObservedRetainedFileVersion {
-        let rec = registry[session]
-        let unanchored: FSLocation? =
+        let rec = registry[session]; let unanchored: FSLocation? =
             if case let .proven(proof)? = rec.unanchoredOwnershipProof { proof.location } else { nil }
         let location = (rec.indeterminateWrite != nil ? rec.indeterminateWriteContext?.location : nil)
-            ?? anchoredSessionFileBinding(for: session)?.location ?? unanchored ?? rec.indeterminateWriteContext?
-            .location
+            ?? anchoredSessionFileBinding(for: session)?.location
+            ?? unanchored ?? rec.indeterminateWriteContext?.location
         guard let location else {
             throw AppStateError.invalidSessionIdentity(sessionStateURL(for: session) ?? URL(fileURLWithPath: "/"))
         }
@@ -122,8 +122,7 @@ extension AppState {
     func reconcileObservedRetainedFileVersion(
         _ obs: ObservedRetainedFileVersion, for session: DocumentSession, canonicalURL: URL
     ) -> Bool {
-        let (rec, urlRec) = (registry[session], registry[canonicalURL])
-        let isDetached = urlRec.isDetached
+        let (rec, urlRec) = (registry[session], registry[canonicalURL]); let isDetached = urlRec.isDetached
         let reattachesClean = isDetached && isUneditedSinceCleanDetach(session, at: canonicalURL)
         let changed = observedRetainedFileVersionDiffers(obs, for: session)
         guard !urlRec.hasExternalConflict, !isDetached || reattachesClean,
@@ -133,9 +132,7 @@ extension AppState {
         if changed || reattachesClean {
             session.reset(text: obs.file.text, url: canonicalURL, fileKind: obs.file.fileKind, isDirty: false)
             registry.setDetached(false, for: canonicalURL); registry[session].cleanDetachedRecord = nil
-            for win in registry.connectedWindows where win.shownSession === session {
-                win.missingFilePrompt = nil
-            }
+            registry.connectedWindows.filter { $0.shownSession === session }.forEach { $0.missingFilePrompt = nil }
             if changed { notifyEditorFindExternalContentDidReplace(inWindowsShowing: session) }
         }
         recordKnownSessionDiskText(obs.file.text, for: session, canonicalURL: canonicalURL); return true
@@ -144,16 +141,16 @@ extension AppState {
     func recordExternalChangeConflict(
         _ obs: ObservedRetainedFileVersion, for session: DocumentSession, canonicalURL: URL
     ) {
-        registry.setPendingExternalText(obs.file.text, for: canonicalURL)
-        registry.setPendingExternalFileVersion(obs, for: canonicalURL); cancelAutosave(for: session)
+        registry.set(\.pendingExternalText, obs.file.text, for: canonicalURL)
+        registry.set(\.pendingExternalFileVersion, obs, for: canonicalURL); cancelAutosave(for: session)
         for win in registry.connectedWindows where win.shownSession === session {
             win.missingFilePrompt = nil; win.externalChangePrompt = .init(fileURL: canonicalURL)
         }
     }
 
     func clearExternalChangeConflict(at canonicalURL: URL) {
-        registry.setPendingExternalText(nil, for: canonicalURL)
-        registry.setPendingExternalFileVersion(nil, for: canonicalURL)
+        registry.set(\.pendingExternalText, nil, for: canonicalURL)
+        registry.set(\.pendingExternalFileVersion, nil, for: canonicalURL)
     }
 
     @discardableResult
@@ -161,10 +158,8 @@ extension AppState {
         let rec = registry[session]; guard !rec.hasIndeterminateMutation else { return false }
         if let loc = rec.indeterminateWriteContext?.location ?? rec.anchoredFileBinding?.location {
             guard loc == obs.location else { return false }
-            adoptAnchoredFileBinding(
-                .init(location: loc, identity: obs.identity, sha256Digest: obs.sha256Digest),
-                for: session, preparedImageAssetAuthority: obs.preparedImageAssetAuthority
-            )
+            adoptAnchoredFileBinding(.init(location: loc, identity: obs.identity, sha256Digest: obs.sha256Digest),
+                                     for: session, preparedImageAssetAuthority: obs.preparedImageAssetAuthority)
             return true
         }
         if case let .proven(proof)? = rec.unanchoredOwnershipProof, proof.location == obs.location {
@@ -174,10 +169,9 @@ extension AppState {
                 sha256Digest: obs.sha256Digest, installedWorkspaceLocation: installed
             ))
             if let installed {
-                installEditorImageAssetDocumentAuthority(
-                    for: session, location: installed, identity: obs.identity,
-                    preparedAuthority: obs.preparedImageAssetAuthority, allowsBootstrapWithoutRetainedLineage: false
-                )
+                installEditorImageAssetDocumentAuthority(for: session, location: installed, identity: obs.identity,
+                                                         preparedAuthority: obs.preparedImageAssetAuthority,
+                                                         allowsBootstrapWithoutRetainedLineage: false)
             } else { discardEditorImageAssetDocumentAuthority(for: session) }
             return true
         }
@@ -225,13 +219,21 @@ extension AppState {
         isExactDestination: (FSLocation) -> Bool, overlapsDestination: (FSLocation) -> Bool
     ) throws {
         for cand in workspaceSaveCopyOwnershipCandidates() {
-            let rec = registry[cand], binding = anchoredSessionFileBinding(for: cand)
-            let ctx = rec.indeterminateWriteContext
-            let proof = try unanchoredProofForSaveCopy(
-                rec: rec, hasBindingOrCtx: binding != nil || ctx != nil,
-                isSource: cand === sourceSession, refusalURL: refusalURL
-            )
-            let retained = [binding?.location, ctx?.location].compactMap(\.self) + (proof?.retainedLocations ?? [])
+            let rec = registry[cand], binding = anchoredSessionFileBinding(for: cand),
+                ctx = rec.indeterminateWriteContext
+            let proof: UnanchoredManagedSessionFileProof?
+            if binding != nil || ctx != nil { proof = nil } else {
+                switch rec.unanchoredOwnershipProof {
+                case let .proven(val): proof = val
+                case .untitled: proof = nil
+                case .unavailable where cand === sourceSession: proof = nil
+                case .unavailable, .none: throw AppStateError.invalidSessionIdentity(refusalURL)
+                }
+            }
+            let proofLocs = proof.map { pr in
+                pr.installedWorkspaceLocation.flatMap { $0 != pr.location ? [pr.location, $0] : nil } ?? [pr.location]
+            } ?? []
+            let retained = [binding?.location, ctx?.location].compactMap(\.self) + proofLocs
             if cand === sourceSession, destinationIdentity == nil,
                retained.contains(where: isExactDestination) { continue }
             let ownsByID = destinationIdentity.map { dest in
@@ -241,18 +243,6 @@ extension AppState {
             if retained.contains(where: overlapsDestination) || ownsByID {
                 throw AppStateError.invalidSessionIdentity(refusalURL)
             }
-        }
-    }
-
-    private func unanchoredProofForSaveCopy(
-        rec: ManagedSessionRecord, hasBindingOrCtx: Bool, isSource: Bool, refusalURL: URL
-    ) throws -> UnanchoredManagedSessionFileProof? {
-        guard !hasBindingOrCtx else { return nil }
-        switch rec.unanchoredOwnershipProof {
-        case let .proven(val): return val
-        case .untitled: return nil
-        case .unavailable where isSource: return nil
-        case .unavailable, .none: throw AppStateError.invalidSessionIdentity(refusalURL)
         }
     }
 
@@ -275,21 +265,16 @@ extension AppState {
     }
 
     func workspaceSaveCopyAliasKey(_ relativePath: String, parentIsCaseSensitive: Bool) -> String {
-        let nfc = relativePath.precomposedStringWithCanonicalMapping
-        return parentIsCaseSensitive ? nfc
+        let nfc = relativePath.precomposedStringWithCanonicalMapping; return parentIsCaseSensitive ? nfc
             : nfc.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .precomposedStringWithCanonicalMapping
     }
 
     func workspaceSaveCopyFileURLsMayAlias(_ lhs: URL, _ rhs: URL, parentIsCaseSensitive: Bool) -> Bool {
-        let left = workspaceSaveCopyAliasKey(
-            lhs.path(percentEncoded: false),
-            parentIsCaseSensitive: parentIsCaseSensitive
-        )
-        let right = workspaceSaveCopyAliasKey(
-            rhs.path(percentEncoded: false),
-            parentIsCaseSensitive: parentIsCaseSensitive
-        )
+        let left = workspaceSaveCopyAliasKey(lhs.path(percentEncoded: false),
+                                             parentIsCaseSensitive: parentIsCaseSensitive)
+        let right = workspaceSaveCopyAliasKey(rhs.path(percentEncoded: false),
+                                              parentIsCaseSensitive: parentIsCaseSensitive)
         return left.utf8.elementsEqual(right.utf8)
     }
 

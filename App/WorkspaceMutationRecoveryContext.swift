@@ -1,3 +1,4 @@
+import EditorKit
 import Foundation
 import MarkdownCore
 import WorkspaceKit
@@ -16,6 +17,26 @@ enum WorkspaceMutationRecoverySecondaryAction: Equatable { case keepEditorCopy, 
 struct WorkspaceMutationReconciliationPrompt: Equatable {
     let recoveryID: UUID, operation: WorkspaceMutationRecoveryOperation
     let sourceURL: URL, secondaryAction: WorkspaceMutationRecoverySecondaryAction
+}
+
+enum WorkspaceMutationSessionCommitState: Equatable {
+    case unknown, pending, committed
+
+    init(_ phase: OpRecord.SessionCommitPhase?) {
+        self = switch phase {
+        case nil: .unknown
+        case .pendingSessionCommit?: .pending
+        case .committedCleanup?: .committed
+        }
+    }
+
+    var recordPhase: OpRecord.SessionCommitPhase? {
+        switch self {
+        case .unknown: nil
+        case .pending: .pendingSessionCommit
+        case .committed: .committedCleanup
+        }
+    }
 }
 
 enum WorkspaceCreationPublicationState: Equatable {
@@ -39,29 +60,6 @@ enum WorkspaceCreationPublicationState: Equatable {
         }
     }
 }
-
-enum WorkspaceMutationSessionCommitState: Equatable {
-    case unknown, pending, committed
-
-    init(_ phase: OpRecord.SessionCommitPhase?) {
-        self = switch phase {
-        case nil: .unknown
-        case .pendingSessionCommit?: .pending
-        case .committedCleanup?: .committed
-        }
-    }
-
-    var recordPhase: OpRecord.SessionCommitPhase? {
-        switch self {
-        case .unknown: nil
-        case .pending: .pendingSessionCommit
-        case .committed: .committedCleanup
-        }
-    }
-}
-
-typealias WorkspaceRelocationSessionCommitState = WorkspaceMutationSessionCommitState
-typealias WorkspaceTrashSessionCommitState = WorkspaceMutationSessionCommitState
 
 struct WorkspaceCreationRecoveryContext {
     let id: UUID, destination: FSLocation
@@ -87,8 +85,7 @@ struct WorkspaceCreationRecoveryContext {
 struct WorkspaceRelocationRecoveryContext {
     let id: UUID, source: FSLocation, destination: FSLocation
     var data: OpRecord.Relocation, locations: [AppState.RecoveryLocatorSlot: FSLocation] = [:]
-    let records: [AppState.WorkspaceSessionRelocationRecord]
-    var remainingSessionIDs: Set<ObjectIdentifier>
+    let records: [AppState.WorkspaceSessionRelocationRecord]; var remainingSessionIDs: Set<ObjectIdentifier>
 
     var sessionCommitState: WorkspaceMutationSessionCommitState {
         get { .init(data.sessionCommitPhase) } set { data.sessionCommitPhase = newValue.recordPhase }
@@ -118,18 +115,17 @@ struct WorkspaceTrashRecoveryContext {
     }
 }
 
-struct UnavailableMutationRecovery { let record: OpRecord, failure: WorkspaceMutationOperationRecoveryError }
-
 enum WorkspaceMutationRecoveryContext {
     case creation(WorkspaceCreationRecoveryContext), relocation(WorkspaceRelocationRecoveryContext)
-    case trash(WorkspaceTrashRecoveryContext), unavailable(UnavailableMutationRecovery)
+    case trash(WorkspaceTrashRecoveryContext)
+    case unavailable(record: OpRecord, failure: WorkspaceMutationOperationRecoveryError)
 
     var id: UUID {
         switch self {
         case let .creation(ctx): ctx.id
         case let .relocation(ctx): ctx.id
         case let .trash(ctx): ctx.id
-        case let .unavailable(ctx): ctx.record.id
+        case let .unavailable(rec, _): rec.id
         }
     }
 
@@ -138,7 +134,7 @@ enum WorkspaceMutationRecoveryContext {
         case .creation: .creation
         case .relocation: .relocation
         case .trash: .trash
-        case let .unavailable(ctx): ctx.record.operation
+        case let .unavailable(rec, _): rec.operation
         }
     }
 
@@ -147,7 +143,7 @@ enum WorkspaceMutationRecoveryContext {
         case let .creation(ctx): ctx.destination.fileURL
         case let .relocation(ctx): ctx.source.fileURL
         case let .trash(ctx): ctx.source.fileURL
-        case let .unavailable(ctx): ctx.record.sourceURL
+        case let .unavailable(rec, _): rec.sourceURL
         }
     }
 
@@ -190,7 +186,7 @@ enum WorkspaceMutationRecoveryContext {
         case let .creation(ctx): .creation(ctx.data)
         case let .relocation(ctx): .relocation(ctx.data)
         case let .trash(ctx): .trash(ctx.data)
-        case let .unavailable(ctx): ctx.record.payload
+        case let .unavailable(rec, _): rec.payload
         }
     }
 }
@@ -231,5 +227,142 @@ enum WorkspaceMutationError: LocalizedError {
         case let .indeterminateOperation(url, failure):
             "The final location of \(url.lastPathComponent) could not be proven (\(failure))."
         }
+    }
+}
+
+@MainActor extension AppState {
+    func commitWorkspaceSessionRelocations(
+        _ records: [WorkspaceSessionRelocationRecord],
+        relocatedSessionPolicy: WorkspaceSessionLRUPolicy,
+        preparedCommit: PreparedWorkspaceRelocationCommit
+    ) {
+        let reg = registry
+        for rec in records {
+            for url in Array(reg.table.urls.keys) where url.matchesPath(rec.oldURL) {
+                let wasDetached = reg[url].isDetached; var uRec = reg[url]
+                uRec.warmSession = nil; uRec.retiredSession = nil; uRec.clearExternalState(); reg[url] = uRec
+                if wasDetached { reg.table.clearCleanDetachedRecords(forStateURL: url) }
+            }
+        }
+        reg.noteEditorReplaceAuthorityInputDidChange(); reg.sessionPolicy = relocatedSessionPolicy
+        for rec in records {
+            let ses = rec.session, imgAuth = preparedCommit.imageAuthorities[ObjectIdentifier(ses)]
+            precondition(imgAuth != nil); relocateURLRecord(rec, preparedAuthority: imgAuth)
+            for win in allPromptWindows() {
+                if win.externalChangePrompt?.fileURL.matchesPath(rec.oldURL) == true {
+                    win.externalChangePrompt = .init(fileURL: rec.newURL)
+                }
+                if win.missingFilePrompt?.fileURL.matchesPath(rec.oldURL) == true {
+                    win.missingFilePrompt = .init(fileURL: rec.newURL)
+                }
+            }
+            reg[ses].writerInstallation = nil
+            reg[ses].anchoredFileBinding = .init(location: rec.newLocation, identity: rec.identity,
+                                                 sha256Digest: rec.sha256Digest)
+            reg[ses].unanchoredOwnershipProof = nil; reg[ses].imageAssetAuthority = imgAuth
+            ses.relocate(to: rec.newURL); notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing: ses)
+            if var ctx = reg[ses].textRecoveryContext {
+                ctx.originalURL = rec.newURL; ctx.fileKind = FileKind(url: rec.newURL) ?? ses.fileKind
+                ctx.persistedRevision = nil; reg[ses].textRecoveryContext = ctx
+                presentError(title: "Could Not Preserve Recovery Copy") {
+                    try persistWorkspaceMutationTextRecovery(for: ses)
+                }
+            }
+            if let res = rec.urlRecord?.deferredExternalResolution {
+                reg.set(\.deferredExternalResolution, res, for: rec.newURL)
+                reg[rec.newURL].externalResolutionIntentCapture = .init(
+                    intent: res, sourceSnapshot: .init(source: ses.text, revision: ses.version),
+                    diskEventGeneration: currentExternalDiskEventGeneration(for: ses)
+                )
+            }
+        }
+        clearPromptsNotMatchingCurrentDocument(); restoreRecoveryPrompt(for: shownSession)
+    }
+
+    private func relocateURLRecord(_ rec: WorkspaceSessionRelocationRecord, preparedAuthority: PrepImgAuth?) {
+        let reg = registry, dst = rec.newURL
+        if rec.wasCached { reg.setWarmSession(rec.session, at: dst) }
+        if let ret = rec.retirement {
+            reg[dst].retiredSession = .init(canonicalURL: dst, session: rec.session, bindingIDs: ret.bindingIDs,
+                                            awaitingInstallations: ret.awaitingInstallations,
+                                            securityScopedAuthorityOwners: ret.securityScopedAuthorityOwners)
+        }
+        guard let ur = rec.urlRecord else { return }
+        if let hash = ur.lastKnownDiskHash { reg[dst].lastKnownDiskHash = hash }
+        if let date = ur.lastKnownDiskModificationDate { reg[dst].lastKnownDiskModificationDate = date }
+        if let text = ur.pendingExternalText { reg.set(\.pendingExternalText, text, for: dst) }
+        if let obs = ur.pendingExternalFileVersion {
+            let file = MarkdownFile(url: dst, text: obs.file.text, fileKind: FileKind(url: dst) ?? obs.file.fileKind)
+            reg.set(\.pendingExternalFileVersion, .init(location: rec.newLocation, file: file,
+                                                        identity: obs.identity, sha256Digest: obs.sha256Digest,
+                                                        preparedImageAssetAuthority: preparedAuthority), for: dst)
+        }
+        if ur.isDetached { reg.setDetached(true, for: dst) }
+    }
+
+    func finishWorkspaceTrash(_ records: [WorkspaceTrashSessionRecord]) {
+        var detached: [WorkspaceTrashSessionRecord] = [], removedCurrent = false
+        for rec in records {
+            let ses = rec.session; discardEditorImageAssetDocumentAuthority(for: ses)
+            if ses.version != rec.initialVersion || ses.isDirty || hasPendingEditorSource(for: ses) {
+                presentError(title: "Could Not Preserve Recovery Copy") {
+                    try persistWorkspaceMutationTextRecovery(for: ses)
+                }
+                markSessionDetachedFromMissingFile(ses, url: rec.oldURL); detached.append(rec); continue
+            }
+            _ = clearWorkspaceMutationTextRecovery(for: ses); removedCurrent = removedCurrent || ses === shownSession
+            discardRetiredEditorDocumentSession(ses, canonicalURL: rec.oldURL)
+            clearSessionState(for: ses, fallbackURL: rec.oldURL)
+        }
+        if let cur = detached.first(where: { $0.session === shownSession }) {
+            markSessionDetachedFromMissingFile(cur.session, url: cur.oldURL)
+        } else if let rec = detached.first {
+            setCurrentDocument(rec.session); markSessionDetachedFromMissingFile(rec.session, url: rec.oldURL)
+        } else if removedCurrent { setCurrentDocument(DocumentSession()) }
+    }
+
+    func resumeWorkspaceRelocationWork(_ records: [WorkspaceSessionRelocationRecord]) {
+        for rec in records {
+            resumeSessionMutationWork(rec.session, deferred: rec.urlRecord?.deferredExternalResolution,
+                                      hadInspection: rec.hadExternalDiskInspection, skipDetached: false)
+        }
+        restoreRecoveryPrompt(for: shownSession)
+    }
+
+    func resumeWorkspaceTrashWork(_ records: [WorkspaceTrashSessionRecord]) {
+        for rec in records where resumeSessionMutationWork(
+            rec.session, deferred: rec.deferredExternalResolution,
+            hadInspection: rec.hadExternalDiskInspection, skipDetached: true
+        ) {
+            finishRetiredEditorDocumentSessionIfPossible(for: rec.session)
+        }
+        restoreRecoveryPrompt(for: shownSession)
+    }
+
+    @discardableResult private func resumeSessionMutationWork(
+        _ ses: DocumentSession, deferred: DeferredExternalChangeResolution?, hadInspection: Bool, skipDetached: Bool
+    ) -> Bool {
+        guard !registry[ses].hasIndeterminateMutation, let url = sessionStateURL(for: ses),
+              !skipDetached || !(registry.exactURLRecord(matching: url)?.isDetached ?? false) else { return false }
+        if let res = registry.exactURLRecord(matching: url)?.deferredExternalResolution ?? deferred {
+            registry[url].externalResolutionIntentCapture = .init(
+                intent: res, sourceSnapshot: .init(source: ses.text, revision: ses.version),
+                diskEventGeneration: currentExternalDiskEventGeneration(for: ses)
+            )
+            restartExternalResolutionIfNeeded(for: ses)
+        } else if hadInspection { handleExternalChange(for: ses, advancingDiskEvent: false) }
+        if ses.isDirty { scheduleAutosave(for: ses) }; return true
+    }
+
+    func recordWorkspaceTrashCleanupState(_ cleanupState: WorkspaceTrashStagingCleanupState) {
+        guard case let .removalIndeterminate(loc) = cleanupState else { return }
+        if !registry.workspaceTrashCleanupNotices.contains(where: { $0.stagingLocation == loc }) {
+            let notice = WorkspaceTrashCleanupNotice(stagingLocation: loc)
+            registry.workspaceTrashCleanupNotices.append(notice)
+            KeyWindowRouter.shared.routeNotice(notice.id, owner: self)
+        }
+        let dir = WorkspaceAnchoredItemTrasher.stagingDirectory(containing: loc) ?? loc
+        present(MutErr.trashStagingCleanupRequired(dir.fileURL),
+                title: "Trash Cleanup Needs Attention", for: shownSession)
     }
 }

@@ -12,20 +12,15 @@ protocol WorkspaceMutationBookmarkAccessing {
 struct ProductionMutationBookmarkAccess: WorkspaceMutationBookmarkAccessing {
     func makeBookmark(for fileURL: URL) throws -> Data {
         try SecurityScopedAccess.withAccess(to: fileURL) {
-            try fileURL.bookmarkData(
-                options: [.withSecurityScope],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
+            try fileURL.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil,
+                                     relativeTo: nil)
         }
     }
 
     func resolveBookmark(_ bookmarkData: Data) throws -> WorkspaceMutationBookmarkResolution {
         var isStale = false
-        let url = try URL(
-            resolvingBookmarkData: bookmarkData, options: [.withSecurityScope],
-            relativeTo: nil, bookmarkDataIsStale: &isStale
-        )
+        let url = try URL(resolvingBookmarkData: bookmarkData, options: [.withSecurityScope],
+                          relativeTo: nil, bookmarkDataIsStale: &isStale)
         return .init(fileURL: url, isStale: isStale)
     }
 }
@@ -50,8 +45,7 @@ enum WorkspaceMutationOperationRecoveryError: LocalizedError {
     }
 }
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     var workspaceMutationBookmarkAccess: any WorkspaceMutationBookmarkAccessing {
         registry.reportedTrashBookmarkAccess
     }
@@ -83,10 +77,9 @@ extension AppState {
     ) throws -> WorkspaceMutationBookmarkAuthority {
         try SecurityScopedAccess.withAccess(to: location.securityScopedURL) {
             let standalone = try FSLocation(fileURL: location.fileURL)
-            return try captureWorkspaceMutationBookmarkAuthority(
-                at: standalone.rootAuthority.canonicalRootURL,
-                destinationLeafName: standalone.relativePath, expectingParent: parentExp
-            )
+            return try captureWorkspaceMutationBookmarkAuthority(at: standalone.rootAuthority.canonicalRootURL,
+                                                                 destinationLeafName: standalone.relativePath,
+                                                                 expectingParent: parentExp)
         }
     }
 
@@ -124,11 +117,11 @@ extension AppState {
     func restorePersistedOperationRecord(
         id: UUID, persistIfUpdated: Bool = true
     ) throws -> RestoredRecordBookmarkLocators? {
-        guard let record = registry.opRecoveryRecords[id] else { return nil }
+        let reg = registry; guard let record = reg.workspaceMutationOperationRecoveryRecords[id] else { return nil }
         let restored = restoreRecordBookmarkLocators(record)
         if persistIfUpdated, restored.didUpdate {
-            try registry.opRecoveryStore.upsert(restored.record); registry
-                .opRecoveryRecords[restored.record.id] = restored.record
+            try reg.workspaceMutationOperationRecoveryStore.upsert(restored.record)
+            reg.workspaceMutationOperationRecoveryRecords[restored.record.id] = restored.record
         }
         return restored
     }
@@ -145,10 +138,8 @@ extension AppState {
                 )
             }
             if let exp = ctx.expectedCreatedItem ?? ctx.recoveryExpectation {
-                auth[.creationItem] = restoreItemLocator(
-                    &ctx.createdItemBookmarkData, &ctx.createdItemDisplayURL, exp: exp.runtimeValue,
-                    didUpdate: &didUpdate
-                ).location
+                auth[.creationItem] = restoreItemLocator(&ctx.createdItemBookmarkData, &ctx.createdItemDisplayURL,
+                                                         exp: exp.runtimeValue, didUpdate: &didUpdate).location
             }
             payload = .creation(ctx)
         case var .relocation(ctx):
@@ -161,36 +152,23 @@ extension AppState {
                 &ctx.destinationParentAuthorityExpectation,
                 spec: (ctx.destinationLeafName, ctx.destinationLocatorParentExpectation), didUpdate: &didUpdate
             )
-            auth[.relocItem] = restoreItemLocator(
-                &ctx.relocatedItemBookmarkData, &ctx.relocatedItemDisplayURL,
-                exp: ctx.expectation.runtimeValue, didUpdate: &didUpdate
-            ).location
+            auth[.relocItem] = restoreItemLocator(&ctx.relocatedItemBookmarkData, &ctx.relocatedItemDisplayURL,
+                                                  exp: ctx.expectation.runtimeValue, didUpdate: &didUpdate).location
             payload = .relocation(ctx)
         case var .trash(ctx):
-            restoreTrashLocators(&ctx, auth: &auth, didUpdate: &didUpdate)
-            payload = .trash(ctx)
+            auth[.trashSrcParent] = restoreParentLocator(
+                &ctx.sourceParentBookmarkData, &ctx.sourceParentDisplayURL, &ctx.sourceParentAuthorityExpectation,
+                spec: (ctx.sourceLeafName, ctx.sourceLocatorParentExpectation), didUpdate: &didUpdate
+            )
+            auth[.trashItem] = restoreItemLocator(&ctx.expectedItemBookmarkData, &ctx.expectedItemDisplayURL,
+                                                  exp: ctx.expectation.runtimeValue, didUpdate: &didUpdate).location
+            let rep = restoreItemLocator(&ctx.reportedTrashBookmarkData, &ctx.reportedTrashURL,
+                                         exp: ctx.expectation.runtimeValue, didUpdate: &didUpdate)
+            auth[.reportedTrash] = rep.location; auth.reportedTrashDisplayURL = rep.displayURL; payload = .trash(ctx)
         }
-        let updated = didUpdate ? record
-            .replacingPayload(payload, textRecoveryRecords: record.textRecoveryRecords) : record
+        let updated = didUpdate ? record.replacingPayload(payload, textRecoveryRecords: record.textRecoveryRecords)
+            : record
         return .init(record: updated, authorities: auth, didUpdate: didUpdate)
-    }
-
-    private func restoreTrashLocators(
-        _ ctx: inout OpRecord.Trash, auth: inout RestoredRecoveryAuthorities, didUpdate: inout Bool
-    ) {
-        auth[.trashSrcParent] = restoreParentLocator(
-            &ctx.sourceParentBookmarkData, &ctx.sourceParentDisplayURL, &ctx.sourceParentAuthorityExpectation,
-            spec: (ctx.sourceLeafName, ctx.sourceLocatorParentExpectation), didUpdate: &didUpdate
-        )
-        auth[.trashItem] = restoreItemLocator(
-            &ctx.expectedItemBookmarkData, &ctx.expectedItemDisplayURL,
-            exp: ctx.expectation.runtimeValue, didUpdate: &didUpdate
-        ).location
-        let rep = restoreItemLocator(
-            &ctx.reportedTrashBookmarkData, &ctx.reportedTrashURL,
-            exp: ctx.expectation.runtimeValue, didUpdate: &didUpdate
-        )
-        auth[.reportedTrash] = rep.location; auth.reportedTrashDisplayURL = rep.displayURL
     }
 
     private func restoreParentLocator(
@@ -209,11 +187,8 @@ extension AppState {
     private func restoreItemLocator(
         _ bookmark: inout Data?, _ url: inout URL?, exp: ItemExp, didUpdate: inout Bool
     ) -> RestoredMutationBookmarkAuthority {
-        let res = restoredWorkspaceMutationBookmarkAuthority(
-            bookmarkData: bookmark,
-            recordedDisplayURL: url,
-            expecting: exp
-        )
+        let res = restoredWorkspaceMutationBookmarkAuthority(bookmarkData: bookmark, recordedDisplayURL: url,
+                                                             expecting: exp)
         if let refreshed = res.refreshedBookmarkData, let newURL = res.displayURL {
             bookmark = refreshed; url = newURL; didUpdate = true
         }
@@ -230,9 +205,9 @@ extension AppState {
         }
     }
 
-    private func standaloneChildLocation(parentURL: URL, leafName: String,
-                                         expectingParent parentExp: ItemExp) -> FSLocation?
-    {
+    private func standaloneChildLocation(
+        parentURL: URL, leafName: String, expectingParent parentExp: ItemExp
+    ) -> FSLocation? {
         guard !leafName.isEmpty, leafName != ".", leafName != "..", !leafName.contains("/"), !leafName.utf8.contains(0)
         else { return nil }
         return try? SecurityScopedAccess.withAccess(to: parentURL) {
@@ -244,9 +219,9 @@ extension AppState {
         }
     }
 
-    private func captureBookmark(at url: URL,
-                                 validating loc: (URL) -> FSLocation?) throws -> WorkspaceMutationBookmarkAuthority
-    {
+    private func captureBookmark(
+        at url: URL, validating loc: (URL) -> FSLocation?
+    ) throws -> WorkspaceMutationBookmarkAuthority {
         let data = try workspaceMutationBookmarkAccess.makeBookmark(for: url)
         guard let resolved = try resolveBookmark(data, validating: loc) else {
             throw WorkspaceMutationOperationRecoveryError.invalidRecord(url)
@@ -258,26 +233,20 @@ extension AppState {
         _ data: Data?, recordedDisplayURL: URL?, validating loc: (URL) -> FSLocation?
     ) -> RestoredMutationBookmarkAuthority {
         guard let data, let resolved = try? resolveBookmark(data, validating: loc) else { return .unavailable }
-        let auth = resolved.authority
-        let needsWrite = resolved.didRefresh || recordedDisplayURL != auth.displayURL
-        return .init(
-            location: auth.location,
-            refreshedBookmarkData: needsWrite ? auth.bookmarkData : nil,
-            displayURL: auth.displayURL
-        )
+        let auth = resolved.authority, needsWrite = resolved.didRefresh || recordedDisplayURL != auth.displayURL
+        return .init(location: auth.location, refreshedBookmarkData: needsWrite ? auth.bookmarkData : nil,
+                     displayURL: auth.displayURL)
     }
 
     private func resolveBookmark(
         _ data: Data, validating locForURL: (URL) -> FSLocation?
     ) throws -> (authority: WorkspaceMutationBookmarkAuthority, didRefresh: Bool)? {
         var bookmark = data, res = try workspaceMutationBookmarkAccess.resolveBookmark(bookmark)
-        guard var location = locForURL(res.fileURL) else { return nil }
-        let refreshed = res.isStale
+        guard var location = locForURL(res.fileURL) else { return nil }; let refreshed = res.isStale
         if refreshed {
             bookmark = try workspaceMutationBookmarkAccess.makeBookmark(for: res.fileURL)
             res = try workspaceMutationBookmarkAccess.resolveBookmark(bookmark)
-            guard !res.isStale, let nextLoc = locForURL(res.fileURL) else { return nil }
-            location = nextLoc
+            guard !res.isStale, let nextLoc = locForURL(res.fileURL) else { return nil }; location = nextLoc
         }
         return (.init(location: location, bookmarkData: bookmark, displayURL: res.fileURL), refreshed)
     }
@@ -302,12 +271,11 @@ extension AppState {
     }
 
     func mutationEntryAddressMatches(_ lhs: FSLocation, _ rhs: FSLocation) -> Bool {
-        guard let lhsLeaf = exactRelativePathComponents(lhs.relativePath).last,
-              let rhsLeaf = exactRelativePathComponents(rhs.relativePath).last,
+        guard let lhsLeaf = editorImagePathComps(lhs.relativePath).last,
+              let rhsLeaf = editorImagePathComps(rhs.relativePath).last,
               lhsLeaf.utf8.elementsEqual(rhsLeaf.utf8),
               let lhsParent = try? WorkspaceNoFollowItemInspector.inspectParent(of: lhs),
-              let rhsParent = try? WorkspaceNoFollowItemInspector.inspectParent(of: rhs)
-        else { return false }
+              let rhsParent = try? WorkspaceNoFollowItemInspector.inspectParent(of: rhs) else { return false }
         return lhsParent == rhsParent
     }
 }

@@ -3,60 +3,168 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
+struct UnanchoredManagedSessionFileProof: Equatable {
+    let location: FSLocation, identity: WSFileID, sha256Digest: String, installedWorkspaceLocation: FSLocation?
+}
+
+enum UnanchoredManagedSessionOwnershipProof: Equatable {
+    case untitled, proven(UnanchoredManagedSessionFileProof), unavailable(fileURL: URL?)
+}
+
+struct ObservedRetainedFileVersion: Equatable {
+    let location: FSLocation, file: MarkdownFile, identity: WSFileID, sha256Digest: String
+    let preparedImageAssetAuthority: PrepImgAuth?
+
+    init(location: FSLocation, result: MarkdownFileReadResult, preparedImageAssetAuthority: PrepImgAuth? = nil) {
+        self.location = location; file = result.file; identity = result.metadata.identity
+        sha256Digest = result.sha256Digest; self.preparedImageAssetAuthority = preparedImageAssetAuthority
+    }
+
+    init(
+        location: FSLocation, file: MarkdownFile, identity: WSFileID,
+        sha256Digest: String, preparedImageAssetAuthority: PrepImgAuth? = nil
+    ) {
+        self.location = location; self.file = file; self.identity = identity
+        self.sha256Digest = sha256Digest; self.preparedImageAssetAuthority = preparedImageAssetAuthority
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.location == rhs.location && ExactSourceText.matches(lhs.file.text, rhs.file.text)
+            && lhs.file.fileKind == rhs.file.fileKind && lhs.identity == rhs.identity
+            && lhs.sha256Digest == rhs.sha256Digest
+            && lhs.preparedImageAssetAuthority?.location == rhs.preparedImageAssetAuthority?.location
+            && lhs.preparedImageAssetAuthority?.identity == rhs.preparedImageAssetAuthority?.identity
+    }
+}
+
+struct ExternalReloadTask {
+    let token: UUID, generation: UInt64, session: DocumentSession, canonicalURL: URL, location: FSLocation
+    let lifecycleGeneration: UInt64, sourceSnapshot: EditorSrcSnap, diskEventGeneration: UInt64
+    let intent: DeferredExternalChangeResolution, task: Task<Void, Never>
+}
+
+struct ExternalDiskInspectionTask {
+    let token: UUID, session: DocumentSession, canonicalURL: URL, location: FSLocation
+    let lifecycleGeneration: UInt64, diskEventGeneration: UInt64, sourceSnapshot: EditorSrcSnap
+    let task: Task<Void, Never>; var transientRetry = 0
+}
+
+struct CleanDetachedSessionRecord: Equatable { let stateURL: URL, revision: Int }
+
+struct PendingExternalReloadApplication {
+    let token: UUID, generation: UInt64, session: DocumentSession, canonicalURL: URL
+    let payload: ExternalReloadApplicationPayload, preparedImageAssetAuthority: PrepImgAuth?
+    let acceptedSourceSnapshot: EditorSrcSnap, intent: DeferredExternalChangeResolution
+    var synchronizedInstallations: Set<EditorBindInst>
+}
+
+struct ExternalReloadApplicationPayload {
+    let snapshot: WorkspaceCoherentFileSnapshot, contentHash: String, textTransition: DocumentSessionTextTransition
+}
+
+struct PreparedExternalFileRead: @unchecked Sendable {
+    let outcome: WorkspaceCoherentFileReadOutcome, payload: ExternalReloadApplicationPayload?
+    let imageAssetAuthority: PrepImgAuth?
+}
+
+struct ExternalDiskInspectionReadContext {
+    let canonicalURL: URL, location: FSLocation, token: UUID
+    let lifecycleGeneration: UInt64, diskEventGeneration: UInt64; var transientRetry = 0
+}
+
+func prepareExternalFileRead(
+    at location: FSLocation, reader: any WorkspaceCoherentFileReading,
+    applicationPreparer: any ExternalReloadApplicationPreparing, sourceSnapshot: EditorSrcSnap
+) async -> PreparedExternalFileRead {
+    let fail: (WorkspaceCoherentFileReadOutcome, PrepImgAuth?) -> PreparedExternalFileRead = {
+        .init(outcome: $0, payload: nil, imageAssetAuthority: $1)
+    }
+    guard !Task.isCancelled else { return fail(.cancelled, nil) }
+    let authority: PrepImgAuth
+    do {
+        authority = try await cancellableDetachedOp { try prepareEditorImageAssetDocumentAuthority(at: location) }
+    } catch {
+        if Task.isCancelled || error is CancellationError { return fail(.cancelled, nil) }
+        let read = await reader.readCoherentFile(at: location)
+        guard !Task.isCancelled else { return fail(.cancelled, nil) }
+        return fail({ if case .loaded = read { return .namespaceChanged }; return read }(), nil)
+    }
+    guard !Task.isCancelled else { return fail(.cancelled, authority) }
+    let read = await reader.readCoherentFile(at: location)
+    guard !Task.isCancelled else { return fail(.cancelled, authority) }
+    guard case let .loaded(snapshot) = read else { return fail(read, authority) }
+    do {
+        try await cancellableDetachedOp {
+            try SecurityScopedAccess.withAccess(to: authority.location.securityScopedURL) {
+                try authority.validateLoadedIdentityAndNamespace(snapshot.metadata.identity)
+            }
+        }
+    } catch {
+        return fail(Task.isCancelled || error is CancellationError ? .cancelled : .namespaceChanged, authority)
+    }
+    guard !Task.isCancelled else { return fail(.cancelled, authority) }
+    let payload = await applicationPreparer.prepare(snapshot: snapshot, sourceSnapshot: sourceSnapshot)
+    return Task.isCancelled
+        ? fail(.cancelled, authority) : .init(outcome: read, payload: payload, imageAssetAuthority: authority)
+}
+
+func cancellableDetachedOp<Value: Sendable>(
+    priority: TaskPriority = .utility, _ operation: @escaping @Sendable () throws -> Value
+) async throws -> Value {
+    try Task.checkCancellation()
+    let task = Task.detached(priority: priority) {
+        try Task.checkCancellation(); let value = try operation(); try Task.checkCancellation(); return value
+    }
+    return try await withTaskCancellationHandler {
+        let value = try await task.value; try Task.checkCancellation(); return value
+    } onCancel: { task.cancel() }
+}
+
 struct PreparedAnchoredFileSessionActivation {
     enum Source { case cached, retired(canonicalURL: URL), loaded }
     let canonicalURL: URL, file: MarkdownFile, binding: AnchoredWorkspaceSessionFileBinding
-    let session: DocumentSession, source: Source
-    let preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority?
+    let session: DocumentSession, source: Source, preparedImageAssetAuthority: PrepImgAuth?
 }
 
 struct PreparedWorkspaceReloadFile {
     let location: FSLocation, file: MarkdownFile, metadata: WorkspaceCoherentFileMetadata, sha256Digest: String
-    let preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority?
+    let preparedImageAssetAuthority: PrepImgAuth?
 }
 
 struct AnchoredWorkspaceSessionFileBinding: Equatable {
-    let location: FSLocation, identity: WorkspaceFileSystemIdentity, sha256Digest: String
+    let location: FSLocation, identity: WSFileID, sha256Digest: String
 }
 
 struct IndeterminateSessionWriteContext: Equatable { let location: FSLocation, preparedSHA256Digest: String }
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     func prepareAnchoredFileSessionActivation(
         file: MarkdownFile, at location: FSLocation, metadata: WorkspaceCoherentFileMetadata, sha256Digest: String,
-        preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority? = nil, excludingRecoveryID: UUID? = nil
+        preparedImageAssetAuthority: PrepImgAuth? = nil, excludingRecoveryID: UUID? = nil
     ) throws -> PreparedAnchoredFileSessionActivation {
         let key = location.fileURL
         guard file.url == key, !hasStatefulRetainedAuthorityCollision(
             at: key, candidateLocation: location, excludingRecoveryID: excludingRecoveryID
         ) else { throw AppStateError.invalidSessionIdentity(key) }
-        let binding = AnchoredWorkspaceSessionFileBinding(
-            location: location, identity: metadata.identity, sha256Digest: sha256Digest
-        )
+        let binding = AnchoredWorkspaceSessionFileBinding(location: location, identity: metadata.identity,
+                                                          sha256Digest: sha256Digest)
         let (session, source): (DocumentSession, PreparedAnchoredFileSessionActivation.Source)
         if let cached = registry.warmSession(at: key) {
             guard sessionStateURL(for: cached)?.matchesPath(key) == true else {
                 throw AppStateError.invalidSessionIdentity(key)
             }
             try validateReusableAnchoredSession(cached, at: location); (session, source) = (cached, .cached)
-        } else if let match = singleRetiredMatch(matchingStateURL: key) {
-            try validateReusableAnchoredSession(match.1.session, at: location)
-            (session, source) = (match.1.session, .retired(canonicalURL: match.0))
+        } else if let matches = Optional(registry.table.urls.compactMap { url, rec
+                -> (URL, RetiredEditorDocumentSession)? in
+            rec.retiredSession.flatMap { sessionStateURL(for: $0.session)?.matchesPath(key) == true ? (url, $0) : nil }
+        }), matches.count == 1 {
+            try validateReusableAnchoredSession(matches[0].1.session, at: location)
+            (session, source) = (matches[0].1.session, .retired(canonicalURL: matches[0].0))
         } else {
             session = DocumentSession(opening: file.text, url: file.url, fileKind: file.fileKind); source = .loaded
         }
-        return .init(
-            canonicalURL: key, file: file, binding: binding, session: session,
-            source: source, preparedImageAssetAuthority: preparedImageAssetAuthority
-        )
-    }
-
-    private func singleRetiredMatch(matchingStateURL key: URL) -> (URL, RetiredEditorDocumentSession)? {
-        let matches = registry.table.urls.compactMap { url, rec -> (URL, RetiredEditorDocumentSession)? in
-            rec.retiredSession.flatMap { sessionStateURL(for: $0.session)?.matchesPath(key) == true ? (url, $0) : nil }
-        }
-        return matches.count == 1 ? matches[0] : nil
+        return .init(canonicalURL: key, file: file, binding: binding, session: session, source: source,
+                     preparedImageAssetAuthority: preparedImageAssetAuthority)
     }
 
     private func validateReusableAnchoredSession(_ session: DocumentSession, at location: FSLocation) throws {
@@ -70,8 +178,7 @@ extension AppState {
     func commitAnchoredFileSessionActivation(_ activation: PreparedAnchoredFileSessionActivation) {
         let (key, session) = (activation.canonicalURL, activation.session)
         switch activation.source {
-        case .cached:
-            _ = installAnchoredFileSession(session, activation: activation, mode: .cached)
+        case .cached: _ = installAnchoredFileSession(session, activation: activation, mode: .cached)
         case let .retired(canonicalURL):
             guard let ret = registry[canonicalURL].retiredSession, ret.session === session else {
                 assertionFailure("Prepared retired reload activation changed before commit"); return
@@ -79,24 +186,19 @@ extension AppState {
             let id = ObjectIdentifier(session), shouldRestart = registry[id].externalDiskInspectionTask != nil
             _ = advanceSessionLifecycle(for: session)
             guard installAnchoredFileSession(session, activation: activation, mode: .retired) else {
-                if shouldRestart { registry.cancelExternalDiskInspectionTask(for: id) }
-                return
+                if shouldRestart { registry.cancelExternalDiskInspectionTask(for: id) }; return
             }
             if shouldRestart || registry[key].deferredExternalResolution != nil {
                 handleExternalChange(for: session, advancingDiskEvent: false)
             }
             finishRetiredEditorDocumentSessionIfPossible(for: session)
-        case .loaded:
-            _ = installAnchoredFileSession(session, activation: activation, mode: .loaded)
+        case .loaded: _ = installAnchoredFileSession(session, activation: activation, mode: .loaded)
         }
     }
 
-    func activateAnchoredFileSession(
-        at location: FSLocation, expecting expectedIdentity: WorkspaceFileSystemIdentity? = nil
-    ) throws {
-        let read = try prepareEditorImageAssetDocumentRead(
-            fileStore: registry.fileStore, at: location, expecting: expectedIdentity
-        )
+    func activateAnchoredFileSession(at location: FSLocation, expecting expectedIdentity: WSFileID? = nil) throws {
+        let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: location,
+                                                           expecting: expectedIdentity)
         let res = read.result
         try commitAnchoredFileSessionActivation(prepareAnchoredFileSessionActivation(
             file: res.file, at: location, metadata: res.metadata,
@@ -110,24 +212,9 @@ extension AppState {
         }
     }
 
-    func prepareAnchoredWorkspaceReloadFile(
-        rootAuthority: FSRootAuthority, candidateURL: URL
-    ) async throws -> PreparedWorkspaceReloadFile {
-        let fileStore = registry.fileStore
-        return try await cancellableDetachedOp {
-            let location = try rootAuthority.canonicalizedLocation(forFileURL: candidateURL)
-            let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: location)
-            return .init(
-                location: location, file: read.result.file, metadata: read.result.metadata,
-                sha256Digest: read.result.sha256Digest, preparedImageAssetAuthority: read.preparedAuthority
-            )
-        }
-    }
-
     private enum AnchoredInstallMode { case cached, retired, loaded }
 
-    @discardableResult
-    private func installAnchoredFileSession(
+    @discardableResult private func installAnchoredFileSession(
         _ session: DocumentSession, activation: PreparedAnchoredFileSessionActivation, mode: AnchoredInstallMode
     ) -> Bool {
         let key = activation.canonicalURL
@@ -135,7 +222,9 @@ extension AppState {
             if shownSession !== session { moveCurrentAutosaveToBackground(for: shownSession) }
             registry.setWarmSession(session, at: key)
             if mode == .loaded {
-                clearMissingFileActivationFence(at: key)
+                registry.setDetached(false, for: key)
+                if windowState.missingFilePrompt?.fileURL
+                    .matchesPath(key) == true { windowState.missingFilePrompt = nil }
                 registry[key].lastKnownDiskHash = Self.contentHash(activation.file.text)
                 registry[key].lastKnownDiskModificationDate = nil
             }
@@ -150,17 +239,15 @@ extension AppState {
             guard reconcileObservedRetainedFileVersion(obs, for: session, canonicalURL: key) else {
                 handleSessionAccess(url: key, isDirty: session.isDirty); return false
             }
-            if mode == .retired { clearMissingFileActivationFence(at: key) }
+            if mode == .retired {
+                registry.setDetached(false, for: key)
+                if windowState.missingFilePrompt?.fileURL
+                    .matchesPath(key) == true { windowState.missingFilePrompt = nil }
+            }
         }
-        adoptAnchoredFileBinding(
-            activation.binding, for: session, preparedImageAssetAuthority: activation.preparedImageAssetAuthority
-        )
+        adoptAnchoredFileBinding(activation.binding, for: session,
+                                 preparedImageAssetAuthority: activation.preparedImageAssetAuthority)
         handleSessionAccess(url: key, isDirty: session.isDirty); return true
-    }
-
-    private func clearMissingFileActivationFence(at key: URL) {
-        registry.setDetached(false, for: key)
-        if windowState.missingFilePrompt?.fileURL.matchesPath(key) == true { windowState.missingFilePrompt = nil }
     }
 
     func anchoredSessionFileBinding(for session: DocumentSession) -> AnchoredWorkspaceSessionFileBinding? {

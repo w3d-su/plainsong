@@ -39,10 +39,13 @@ struct EditorFindUIState: Equatable {
     }
 
     var focusSnapshot: FocusSnapshot {
-        .init(
-            requestID: focusRequestID, appliedID: focusAppliedID, supersededID: focusSupersededID,
-            selectAllRequestID: selectAllRequestID, selectAllAppliedID: selectAllAppliedID, isBarVisible: isBarVisible
-        )
+        .init(requestID: focusRequestID, appliedID: focusAppliedID, supersededID: focusSupersededID,
+              selectAllRequestID: selectAllRequestID, selectAllAppliedID: selectAllAppliedID,
+              isBarVisible: isBarVisible)
+    }
+
+    func makeQuery() -> TextSearchQuery {
+        .init(pattern: queryText, caseSensitivity: matchCase ? .sensitive : .smart, wholeWord: wholeWord)
     }
 
     func isLiterallyIdentical(to other: EditorFindUIState) -> Bool {
@@ -68,9 +71,9 @@ struct EditorFindUIState: Equatable {
 }
 
 enum EditorFindFocusArbitration {
-    static func shouldApplyFocus(requestID: UInt64, appliedID: UInt64, supersededID: UInt64,
-                                 isKeyWindow: Bool) -> Bool
-    {
+    static func shouldApplyFocus(
+        requestID: UInt64, appliedID: UInt64, supersededID: UInt64, isKeyWindow: Bool
+    ) -> Bool {
         isKeyWindow && requestID > 0 && requestID > appliedID && requestID > supersededID
     }
 
@@ -82,17 +85,12 @@ enum EditorFindFocusArbitration {
 
 typealias WorkspaceSearchFocusArbitration = EditorFindFocusArbitration
 
-@MainActor
-final class EditorReplaceMarkedTextOwners {
+@MainActor final class EditorReplaceMarkedTextOwners {
     private struct Owner { weak var field: NSTextField? }
     private var owners: [ObjectIdentifier: Owner] = [:]
     var hasMarkedTextForTesting: (() -> Bool)?
-    func register(_ field: NSTextField) {
-        owners[ObjectIdentifier(field)] = Owner(field: field)
-    }
-
-    func unregister(_ field: NSTextField) {
-        owners.removeValue(forKey: ObjectIdentifier(field))
+    func set(_ field: NSTextField, mounted: Bool) {
+        owners[ObjectIdentifier(field)] = mounted ? Owner(field: field) : nil
     }
 
     func hasMarkedText(in window: ObjectIdentifier) -> Bool {
@@ -107,8 +105,7 @@ struct EditorFindCachedSelection: Equatable {
     let documentIdentity: EditorDocumentIdentity?; let sourceRevision: Int; let range: NSRange
 }
 
-@MainActor
-final class EditorFindHost {
+@MainActor final class EditorFindHost {
     let controller = EditorFindController(), replaceBatch = EditorReplaceBatchRuntime()
     let replaceMarkedTextOwners = EditorReplaceMarkedTextOwners(), replaceAuthority: EditorReplaceAuthorityState
     var ui = EditorFindUIState(), chromeFocusByWindow: [Int: EditorFindChromeFocus] = [:]
@@ -119,15 +116,14 @@ final class EditorFindHost {
     var didInstallSessionObserver = false, didInstallReplacePresentation = false, didAnnounceReplacePreparation = false
     var isBlockedStatusCheckPending = false, isReplacePresentationPublishPending = false
     #if DEBUG
-        private(set) var replaceBarTrace: [String] = []
-        var lastTracedRowModelSignature: String?
+        private(set) var replaceBarTrace: [String] = []; var lastTracedRowModelSignature: String?
     #endif
 
     func traceReplaceBarAction(_ msg: @autoclosure () -> String, fileID: StaticString = #fileID, line: UInt = #line) {
         #if DEBUG
             if replaceBarTrace.count >= 64 { replaceBarTrace.removeFirst(replaceBarTrace.count - 63) }
-            let ms = Int(ProcessInfo.processInfo.systemUptime * 1000)
-            replaceBarTrace.append("+\(ms)ms \(msg()) (\(fileID):\(line))")
+            replaceBarTrace
+                .append("+\(Int(ProcessInfo.processInfo.systemUptime * 1000))ms \(msg()) (\(fileID):\(line))")
         #endif
     }
 
@@ -164,8 +160,7 @@ final class EditorReplaceBatchCancellation: @unchecked Sendable {
 
 enum EditorReplaceActivity: Equatable { case idle, applying, preparing(completed: Int, total: Int) }
 
-@MainActor
-final class EditorReplaceBatchRuntime {
+@MainActor final class EditorReplaceBatchRuntime {
     private(set) var actionID: UInt64 = 0, replacementGeneration: UInt64 = 0, replacement = "", preparationTotal = 0
     private(set) var cancellation: EditorReplaceBatchCancellation?
     var preparationTask: Task<Result<EditorReplacePreparedBatch, EditorReplaceBatchPreparationFailure>, Never>?
@@ -189,12 +184,9 @@ final class EditorReplaceBatchRuntime {
     var lastPreparationRanOffMain = false, preparationMilliseconds = 0.0, commitMilliseconds = 0.0
 
     var activity: EditorReplaceActivity {
-        if isApplying { return .applying }
-        guard isPreparing else { return .idle }
-        return .preparing(
-            completed: progress.last?.completedMatchCount ?? 0,
-            total: progress.last?.totalMatchCount ?? preparationTotal
-        )
+        if isApplying { return .applying }; guard isPreparing else { return .idle }
+        return .preparing(completed: progress.last?.completedMatchCount ?? 0,
+                          total: progress.last?.totalMatchCount ?? preparationTotal)
     }
 
     func setReplacement(_ value: String) -> Bool {
@@ -213,14 +205,13 @@ final class EditorReplaceBatchRuntime {
     }
 
     func supersede() {
-        precondition(actionID < .max)
-        actionID += 1; cancellation?.cancel(); isPreparing = false; isApplying = false
+        precondition(actionID < .max); actionID += 1; cancellation?.cancel(); isPreparing = false; isApplying = false
     }
 
     func finish(action: UInt64, result: EditorReplaceBatchCommandResult) {
         if preparationActionID == action {
-            preparationTask = nil; preparationActionID = nil; isPreparing = false; cancellation = nil
-            lastResult = result
+            preparationTask = nil; preparationActionID = nil
+            isPreparing = false; cancellation = nil; lastResult = result
         }
         guard actionID == action else { return }
         isApplying = false; isPreparing = false; cancellation = nil; lastResult = result
@@ -264,8 +255,7 @@ enum EditorFindResponderSupport {
     }
 }
 
-@MainActor
-enum EditorFindCommandDelivery {
+@MainActor enum EditorFindCommandDelivery {
     private static var menu: AppState? {
         KeyWindowRouter.shared.menuTarget(defaultFacade: nil)
     }

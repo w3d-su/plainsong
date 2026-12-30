@@ -10,7 +10,15 @@ import SwiftUI
     #if DEBUG
         if environment[DebugWorkspaceSearchFixture.environmentKey]?.isEmpty == false
             || environment[DebugEditorFindFixture.environmentKey]?.isEmpty == false
-        { return DebugWorkspaceSearchFixture.makeIsolatedAppState() }
+        {
+            let ud = UserDefaults(suiteName: DebugWorkspaceSearchFixture.userDefaultsSuiteName)!
+            DebugWorkspaceSearchFixture.clearIsolatedDefaults(ud)
+            return AppState(lastOpenedFileStore: DebugLastOpenedFileStore(),
+                            recentItemStore: DebugRecentItemStore(),
+                            workspaceMutationOperationRecoveryStore: TransientMutationOperationStore(),
+                            workspaceMutationTextRecoveryStore: TransientMutationTextStore(),
+                            shouldRestoreLastOpenedFile: false, userDefaults: ud)
+        }
     #endif
     return AppState()
 }
@@ -35,8 +43,9 @@ import SwiftUI
         WindowGroup(id: WorkspaceSceneReopener.sceneID) {
             WindowFacadeRoot(owner: appState).tint(.accentColor).onAppear { appDelegate.appState = appState }
         }.defaultSize(width: 1280, height: 800).handlesExternalEvents(matching: ["*"]).commands {
-            if #available(macOS 27.0, *) { SidebarCommands() }; InspectorToggleCommands(menuState: inspectorMenuState)
-            PlainsongCommands(menuBarState: menuBarState, preferences: appState.preferences)
+            if #available(macOS 27.0, *) { SidebarCommands() }
+            PlainsongCommands(menuBarState: menuBarState, inspectorMenuState: inspectorMenuState,
+                              preferences: appState.preferences)
             if let check = updateCenter.checkForUpdatesModel {
                 CommandGroup(after: .appInfo) { CheckForUpdatesButton(model: check) }
             }
@@ -125,9 +134,9 @@ import SwiftUI
                     try? await Task.sleep(for: .milliseconds(50))
                     guard !Task.isCancelled, let self, let cur = debugEditorFindFixture else { return }
                     if let req = NSPasteboard(name: pbName).string(forType: reqType),
-                       DebugEditorFindFixture.cleanupRequestMatches(
-                           fixtureIdentifier: cur.identifier, cleanupToken: tok, request: req
-                       ) { NSApplication.shared.terminate(nil); return }
+                       DebugEditorFindFixture.cleanupRequestMatches(fixtureIdentifier: cur.identifier,
+                                                                    cleanupToken: tok, request: req)
+                    { NSApplication.shared.terminate(nil); return }
                 }
             }
         }
@@ -154,10 +163,9 @@ import SwiftUI
 
     private static let callback: EventHandlerUPP = { _, event, _ in
         guard let event else { return OSStatus(eventNotHandledErr) }; var cand = EventHotKeyID(), actualSize = 0
-        let status = GetEventParameter(
-            event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-            nil, MemoryLayout<EventHotKeyID>.size, &actualSize, &cand
-        )
+        let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                       EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size,
+                                       &actualSize, &cand)
         guard status == noErr, actualSize == MemoryLayout<EventHotKeyID>.size,
               cand.signature == signature, cand.id == identifierValue else { return OSStatus(eventNotHandledErr) }
         guard Thread.isMainThread else { Task { @MainActor in handlePress() }; return noErr }
@@ -177,11 +185,10 @@ import SwiftUI
             eventHandler = ref
         }
         guard hotKey == nil else { return }; var ref: EventHotKeyRef?
-        let status = RegisterEventHotKey(
-            UInt32(PlainsongMenuKeyBinding.ansiFKeyCode), PlainsongMenuKeyBinding.carbonModifiers,
-            EventHotKeyID(signature: signature, id: identifierValue),
-            GetApplicationEventTarget(), OptionBits(kEventHotKeyNoOptions), &ref
-        )
+        let status = RegisterEventHotKey(UInt32(PlainsongMenuKeyBinding.ansiFKeyCode),
+                                         PlainsongMenuKeyBinding.carbonModifiers,
+                                         EventHotKeyID(signature: signature, id: identifierValue),
+                                         GetApplicationEventTarget(), OptionBits(kEventHotKeyNoOptions), &ref)
         if status == noErr, let ref { hotKey = ref }
     }
 
@@ -220,12 +227,11 @@ enum PlainsongWorkspaceSearchKeyAction {
 }
 
 #if DEBUG
-    private let lstatMode: @Sendable (URL) -> mode_t? = { url in
-        var st = stat(); guard url.path.withCString({ Darwin.lstat($0, &st) == 0 }) else { return nil }
-        return st.st_mode & S_IFMT
+    private func lstatMode(_ url: URL) -> mode_t? {
+        var st = stat(); return url.path.withCString { Darwin.lstat($0, &st) == 0 } ? st.st_mode & S_IFMT : nil
     }
 
-    private let filterFixtureID: @Sendable (String) -> String = { id in
+    private func filterFixtureID(_ id: String) -> String {
         String(String.UnicodeScalarView(id.unicodeScalars.filter {
             CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_"
         }.prefix(64)))
@@ -272,8 +278,10 @@ enum PlainsongWorkspaceSearchKeyAction {
             let root = (fixturesRootOverride ?? defRoot).standardizedFileURL
             if let mode = lstatMode(root) {
                 guard mode == mode_t(S_IFDIR) else { throw FixtureError.unsafeFixturesRoot }
-            } else { try fm.createDirectory(at: root,
-                                            withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+            } else {
+                try fm.createDirectory(at: root, withIntermediateDirectories: true,
+                                       attributes: [.posixPermissions: 0o700])
+            }
             removeStaleEntries(in: root, prefix: identifierPrefix, excluding: validID, fm: fm, now: now)
             let wsURL = root.appendingPathComponent(validID, isDirectory: true)
             if lstatMode(wsURL) != nil { throw FixtureError.fixtureAlreadyExists }
@@ -296,18 +304,12 @@ enum PlainsongWorkspaceSearchKeyAction {
             "removed:\(identifier):\(token)"
         }
 
-        static func cleanupRequest(identifier: String, token: String) -> String {
-            "quit:\(identifier):\(token)"
-        }
-
-        static func cleanupPasteboardName(token: String)
-            -> String
-        {
+        static func cleanupPasteboardName(token: String) -> String {
             "app.plainsong.editor.debug.editor-find-cleanup.\(token)"
         }
 
         static func cleanupRequestMatches(fixtureIdentifier: String, cleanupToken: String, request: String) -> Bool {
-            !cleanupToken.isEmpty && request == cleanupRequest(identifier: fixtureIdentifier, token: cleanupToken)
+            !cleanupToken.isEmpty && request == "quit:\(fixtureIdentifier):\(cleanupToken)"
         }
     }
 
@@ -317,21 +319,13 @@ enum PlainsongWorkspaceSearchKeyAction {
         static let userDefaultsSuiteName = "app.plainsong.editor.DebugWorkspaceSearchFixture"
         enum FixtureError: Error { case invalidIdentifier }
 
-        @MainActor static func makeIsolatedAppState() -> AppState {
-            let ud = UserDefaults(suiteName: userDefaultsSuiteName)!; clearIsolatedDefaults(ud)
-            return AppState(lastOpenedFileStore: DebugLastOpenedFileStore(), recentItemStore: DebugRecentItemStore(),
-                            workspaceMutationOperationRecoveryStore: TransientMutationOperationStore(),
-                            workspaceMutationTextRecoveryStore: TransientMutationTextStore(),
-                            shouldRestoreLastOpenedFile: false, userDefaults: ud)
-        }
-
         static func clearIsolatedDefaults(_ ud: UserDefaults? = UserDefaults(suiteName: userDefaultsSuiteName)) {
             ud?.removePersistentDomain(forName: userDefaultsSuiteName)
         }
 
-        static func create(identifier: String, fileManager fm: FileManager = .default,
-                           now: Date = Date()) throws -> URL
-        {
+        static func create(
+            identifier: String, fileManager fm: FileManager = .default, now: Date = Date()
+        ) throws -> URL {
             let safeID = filterFixtureID(identifier); guard !safeID.isEmpty
             else { throw FixtureError.invalidIdentifier }
             let root = fm.temporaryDirectory.appendingPathComponent("PlainsongUITests", isDirectory: true)
@@ -340,11 +334,10 @@ enum PlainsongWorkspaceSearchKeyAction {
             let postsURL = wsURL.appendingPathComponent("posts", isDirectory: true)
             if fm.fileExists(atPath: wsURL.path) { try fm.removeItem(at: wsURL) }
             try fm.createDirectory(at: postsURL, withIntermediateDirectories: true)
-            for (url, txt) in [
-                (wsURL.appendingPathComponent("a-overview.md"), "前言\n搜尋 alpha\n"),
-                (postsURL.appendingPathComponent("b-target.mdx"), "# 😀前言\n測試 搜尋 目標\n"),
-                (wsURL.appendingPathComponent("z-last.md"), "最後一篇：搜尋\n"),
-            ] {
+            for (url, txt) in [(wsURL.appendingPathComponent("a-overview.md"), "前言\n搜尋 alpha\n"),
+                               (postsURL.appendingPathComponent("b-target.mdx"), "# 😀前言\n測試 搜尋 目標\n"),
+                               (wsURL.appendingPathComponent("z-last.md"), "最後一篇：搜尋\n")]
+            {
                 try Data(txt.utf8).write(to: url, options: .atomic)
             }
             return wsURL
@@ -361,9 +354,8 @@ enum PlainsongWorkspaceSearchKeyAction {
 
     private func removeStaleEntries(in root: URL, prefix: String, excluding curID: String, fm: FileManager, now: Date) {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey, .isSymbolicLinkKey]
-        guard let entries = try? fm.contentsOfDirectory(
-            at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
-        ) else { return }
+        guard let entries = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys,
+                                                        options: [.skipsHiddenFiles]) else { return }
         for entry in entries where entry.lastPathComponent != curID && entry.lastPathComponent.hasPrefix(prefix) {
             guard let vals = try? entry.resourceValues(forKeys: Set(keys)), vals.isDirectory == true,
                   vals.isSymbolicLink != true, let mod = vals.contentModificationDate,
