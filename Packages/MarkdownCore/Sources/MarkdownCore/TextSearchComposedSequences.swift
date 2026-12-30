@@ -46,11 +46,13 @@ struct TextSearchComposedSequenceCache {
     /// one the previous step just loaded. Retained separately so that hit costs a single
     /// bounds check rather than a scan of both rings.
     private var mostRecentRange: NSRange?
+    private var units: TextSearchUnitReader
     private var wordSegmentation: TextSearchWordSegmentation?
 
     init(storage: NSString, instrumentation: TextSearchInstrumentation?) {
         self.storage = storage
         self.instrumentation = instrumentation
+        units = TextSearchUnitReader(storage)
     }
 
     /// Whether word segmentation places a boundary at composed boundary `location`. The
@@ -78,7 +80,9 @@ struct TextSearchComposedSequenceCache {
             return cached
         }
 
-        let loaded = storage.rangeOfComposedCharacterSequence(at: location)
+        let loaded = isAmongPrintableASCII(location)
+            ? NSRange(location: location, length: 1)
+            : storage.rangeOfComposedCharacterSequence(at: location)
         instrumentation?.recordComposedSequenceLoad(length: loaded.length)
         mostRecentRange = loaded
         if loaded.length > TextSearchEngine.maximumPreviewContextUTF16PerSide {
@@ -87,6 +91,19 @@ struct TextSearchComposedSequenceCache {
             recentRanges.insert(loaded)
         }
         return loaded
+    }
+
+    /// Whether the unit at `location`, the four before it and the one after it are printable ASCII.
+    /// Such a unit is a composed sequence of its own, which saves asking Foundation for nearly
+    /// every character of a preview in Latin text. Line breaks are excluded because CR LF composes.
+    /// Looking back four units covers the one kind of character that takes in more than the unit
+    /// after it: U+F860 ... U+F86B, which Apple reserves for grouping up to four units.
+    private mutating func isAmongPrintableASCII(_ location: Int) -> Bool {
+        for index in max(0, location - 4) ... min(units.length - 1, location + 1) {
+            let unit = units.unit(at: index)
+            guard unit >= 0x20, unit <= 0x7E else { return false }
+        }
+        return true
     }
 }
 
