@@ -6,88 +6,62 @@ import WorkspaceCore
 /// rebase its baseline and never overwrite live source.
 @MainActor
 public final class IOSUIDocumentStore: IOSDocumentStore, IOSDocumentReloadAdmitting {
-    static let closedHistoryLimit = 128
-    static let maximumOpeningReadbacks = 3
+    static let closedHistoryLimit = 128, maximumOpeningReadbacks = 3
     nonisolated static let offMainDecodeThreshold = 65536
 
-    let coordinatedAccess: any IOSCoordinatedFileAccess
-    let recovery: any IOSRecoveryPersisting
+    let coordinatedAccess: any IOSCoordinatedFileAccess, recovery: any IOSRecoveryPersisting
     public var timing: IOSDocumentTiming
     let filePortFactory: @MainActor (URL) -> any IOSDocumentFilePort
-    var byResource: [IOSDocumentResourceKey: IOSDocumentEntry] = [:]
-    var byIdentity: [IOSDocumentIdentity: IOSDocumentEntry] = [:]
-    var recentlyClosed: [(identity: IOSDocumentIdentity, generation: UInt64)] = []
-    var observations: [(UUID, IOSObservationHandle<IOSDocumentEvent>)] = []
-    var grantWatches: [WeakGrantWatch] = []
-    let cloudVersionsAtURL: @Sendable (URL) throws -> [IOSCloudFileVersion]
-    let maximumExternalBytes = 16 * 1024 * 1024
+    var byResource: [IOSDocumentResourceKey: DocEntry] = [:], byIdentity: [DocID: DocEntry] = [:]
+    var recentlyClosed: [(identity: DocID, generation: UInt64)] = [], grantWatches: [WeakGrantWatch] = []
+    let observations = IOSObservationBag<IOSDocumentEvent>()
+    let cloudVersionsAtURL: @Sendable (URL) throws -> [CloudVer], maximumExternalBytes = 16 * 1024 * 1024
 
     public convenience init(
-        coordinatedAccess: any IOSCoordinatedFileAccess,
-        recoveryDirectory: URL,
-        timing: IOSDocumentTiming = .production
+        coordinatedAccess: any IOSCoordinatedFileAccess, recoveryDirectory: URL, timing: IOSDocumentTiming = .production
     ) {
-        self.init(
-            coordinatedAccess: coordinatedAccess,
-            recovery: IOSDocumentRecoveryStore(directory: recoveryDirectory),
-            timing: timing,
-            filePortFactory: { UIDocumentFileAdapter(fileURL: $0) }
-        )
+        let store = IOSDocumentRecoveryStore(directory: recoveryDirectory)
+        self.init(coordinatedAccess: coordinatedAccess, recovery: store, timing: timing,
+                  filePortFactory: { UIDocumentFileAdapter(fileURL: $0) })
     }
 
     init(
-        coordinatedAccess: any IOSCoordinatedFileAccess,
-        recovery: any IOSRecoveryPersisting,
-        timing: IOSDocumentTiming,
-        cloudVersionsAtURL: @escaping @Sendable (URL) throws -> [IOSCloudFileVersion] = {
-            try IOSCloudFileVersion.versions(at: $0)
-        },
+        coordinatedAccess: any IOSCoordinatedFileAccess, recovery: any IOSRecoveryPersisting, timing: IOSDocumentTiming,
+        cloudVersionsAtURL: @escaping @Sendable (URL) throws -> [CloudVer] = { try CloudVer.versions(at: $0) },
         filePortFactory: @escaping @MainActor (URL) -> any IOSDocumentFilePort
     ) {
-        self.coordinatedAccess = coordinatedAccess
-        self.recovery = recovery
-        self.cloudVersionsAtURL = cloudVersionsAtURL
-        self.timing = timing
-        self.filePortFactory = filePortFactory
+        self.coordinatedAccess = coordinatedAccess; self.recovery = recovery
+        self.cloudVersionsAtURL = cloudVersionsAtURL; self.timing = timing; self.filePortFactory = filePortFactory
     }
 
-    isolated deinit {
-        for watch in grantWatches {
-            watch.observation.cancel()
-        }
-    }
+    isolated deinit { grantWatches.forEach { $0.observation.cancel() } }
 
-    public func open(
-        _ location: IOSFileLocation, lease: any IOSWorkspaceAccessLease
-    ) async throws -> IOSDocumentHandle {
-        try Task.checkCancellation()
-        try validate(location, lease: lease)
-        return try await load(location, lease: lease, creating: nil)
+    public func open(_ loc: IOSFileLocation, lease: any IOSWorkspaceAccessLease) async throws -> IOSDocumentHandle {
+        try await load(loc, lease: lease, creating: nil)
     }
 
     public func create(
-        at location: IOSFileLocation, initialText: String, lease: any IOSWorkspaceAccessLease
+        at loc: IOSFileLocation, initialText: String, lease: any IOSWorkspaceAccessLease
     ) async throws -> IOSDocumentHandle {
-        try Task.checkCancellation()
-        try validate(location, lease: lease)
-        return try await load(location, lease: lease, creating: initialText)
+        try await load(loc, lease: lease, creating: initialText)
     }
 
     public func state(for identity: IOSDocumentIdentity) -> IOSDocumentState? {
-        if let entry = byIdentity[identity] { return entry.state }
-        return recentlyClosed.last { $0.identity == identity }.map { .closed(accessGeneration: $0.generation) }
+        byIdentity[identity]?.state
+            ?? recentlyClosed.last { $0.identity == identity }.map { .closed(accessGeneration: $0.generation) }
     }
 
     public func snapshot(for identity: IOSDocumentIdentity) -> IOSStoredDocumentSnapshot? {
-        byIdentity[identity].flatMap(storedSnapshot)
+        byIdentity[identity].flatMap { entry in
+            entry.session.map {
+                .init(revision: .init(documentID: entry.identity, version: $0.version),
+                      document: $0.snapshot, location: entry.location, state: entry.state)
+            }
+        }
     }
 
     public func observe(_ handler: @escaping @MainActor (IOSDocumentEvent) -> Void) -> any IOSObservation {
-        let observation = IOSObservationHandle(handler: handler)
-        let token = observation.token
-        observations.append((token, observation))
-        observation.onCancel = { [weak self] in self?.observations.removeAll { $0.0 == token } }
-        return observation
+        observations.observe(handler)
     }
 
     public func recoveryList() async -> IOSRecoveryList {
@@ -95,296 +69,243 @@ public final class IOSUIDocumentStore: IOSDocumentStore, IOSDocumentReloadAdmitt
     }
 
     public func loadRecovery(recordID: UUID) async throws -> IOSRecoveryRecord {
-        let record = try await recovery.load(recordID)
-        guard record.recordID == recordID else { throw IOSRecoveryDiscardError.corrupt }
-        return record
+        let rec = try await recovery.load(recordID)
+        guard rec.recordID == recordID else { throw RecErr.corrupt }; return rec
     }
 
     public func discardRecovery(
         recordID: UUID, persistedText: String, liveText: String, liveVersion: Int
     ) async throws {
-        try await recovery.discard(
-            recordID: recordID, persistedText: persistedText, liveText: liveText, liveVersion: liveVersion
-        )
+        try await recovery.discard(recordID: recordID, persistedText: persistedText,
+                                   liveText: liveText, liveVersion: liveVersion)
     }
 
-    public func reloadAdmission(for proposal: IOSDocumentReloadProposal) -> IOSDocumentReloadAdmission {
-        guard let entry = byIdentity[proposal.capturedRevision.documentID], !entry.closed, !entry.superseded,
-              entry.pendingProposal?.operationID == proposal.operationID
-        else { return .refused(.documentChanged) }
-        guard guardCurrentAuthority(entry, generation: proposal.accessGeneration) else {
-            return .refused(.accessChanged)
+    public func reloadAdmission(for prop: IOSDocumentReloadProposal) -> IOSDocumentReloadAdmission {
+        guard let entry = byIdentity[prop.capturedRevision.documentID], !entry.closed, !entry.superseded,
+              entry.pendingProposal?.operationID == prop.operationID else { return .refused(.documentChanged) }
+        guard hasAuthority(entry, prop.accessGeneration) else { return .refused(.accessChanged) }
+        guard entry.session?.version == prop.capturedRevision.version else { return .refused(.sourceChanged) }
+        return (entry.isClosing || entry.portClosed) ? .held : .installable
+    }
+
+    public func resolveExternal(_ identity: IOSDocumentIdentity, choice: IOSExternalResolution) async throws {
+        if case let .saveCopy(dest, lease) = choice {
+            _ = try await saveCopy(identity, destination: dest, lease: lease); return
         }
-        guard entry.session?.version == proposal.capturedRevision.version else { return .refused(.sourceChanged) }
-        return (entry.isClosing || entry.isRetiring || entry.portClosed) ? .held : .installable
+        let entry = try requireEntry(identity)
+        guard let ses = entry.session else { throw DocErr.unavailable }
+        guard !entry.hasUnresolvedVersions else { throw DocErr.conflict }
+        let (ver, gen, availGen) = (ses.version, entry.accessGeneration, entry.providerAvailabilityGeneration)
+        let read = try await coordinatedAccess.read(entry.location, lease: entry.lease, operationID: UUID(),
+                                                    maximumByteCount: maximumExternalBytes)
+        guard let dec = await Self.offMainDecode(read.data, { ($0, TextStatistics(text: $0)) }) else {
+            throw DocErr.access(.unsupportedType)
+        }
+        guard hasAuthority(entry, gen), entry.providerAvailabilityGeneration == availGen else {
+            throw DocErr.documentChanged
+        }
+        guard ses.version == ver else { throw DocErr.sourceChanged }
+        publishReloadProposal(entry, dec.0, dec.1, read.location.fileURL, explicit: true)
+    }
+
+    public func saveCopy(
+        _ identity: IOSDocumentIdentity, destination: IOSFileLocation, lease: any IOSWorkspaceAccessLease
+    ) async throws -> IOSSaveAcknowledgement {
+        let entry = try requireEntry(identity); guard let ses = entry.session else { throw DocErr.unavailable }
+        try validate(destination, lease: lease); let (text, ver, opID) = (ses.text, ses.version, UUID())
+        let created: IOSCreatedLeaf
+        do {
+            created = try await coordinatedAccess.createNewLeaf(
+                at: destination, data: IOSDocumentTextCodec.encode(text), lease: lease, operationID: opID
+            )
+        } catch { throw (error is CancellationError) ? error : docFailure(error) }
+        let ack = SaveAck(operationID: opID, revision: .init(documentID: identity, version: ver),
+                          savedText: text, location: created.location)
+        emit(.saveCompleted(ack)); return ack
     }
 }
 
 extension IOSUIDocumentStore {
-    func validate(_ location: IOSFileLocation, lease: any IOSWorkspaceAccessLease) throws {
-        if lease.isReleased { throw IOSDocumentFailure.access(.grantChanged) }
-        guard WorkspaceRelativePath(spelling: location.relativePath) != nil,
-              FileKind(url: location.fileURL) != nil,
-              FileKind(url: URL(fileURLWithPath: location.relativePath)) != nil
-        else { throw IOSDocumentFailure.access(.unsupportedType) }
+    func validate(_ loc: FileLoc, lease: Lease) throws {
+        if lease.isReleased { throw DocErr.access(.grantChanged) }
+        guard WorkspaceRelativePath(spelling: loc.relativePath) != nil, FileKind(url: loc.fileURL) != nil,
+              FileKind(url: URL(fileURLWithPath: loc.relativePath)) != nil
+        else { throw DocErr.access(.unsupportedType) }
         let grant = lease.grant
-        guard location.workspaceID == grant.workspaceID,
-              location.accessGeneration == grant.accessGeneration,
-              location.fileURL.isFileURL, grant.rootURL.isFileURL
-        else { throw IOSDocumentFailure.access(.outsideGrant) }
-        let authorized = switch grant.scope {
-        case .singleFile:
-            location.fileURL.path(percentEncoded: false).utf8
-                .elementsEqual(grant.rootURL.path(percentEncoded: false).utf8)
-        case .directory:
-            IOSWorkspacePathAuthority.directoryContains(
-                root: grant.rootURL, file: location.fileURL, relativePath: location.relativePath
-            )
-        }
-        guard authorized else { throw IOSDocumentFailure.access(.outsideGrant) }
+        guard loc.workspaceID == grant.workspaceID, loc.accessGeneration == grant.accessGeneration,
+              loc.fileURL.isFileURL, grant.rootURL.isFileURL else { throw DocErr.access(.outsideGrant) }
+        let ok = grant.scope == .singleFile
+            ? loc.fileURL.path(percentEncoded: false).utf8.elementsEqual(grant.rootURL.path(percentEncoded: false).utf8)
+            : PathAuth.directoryContains(root: grant.rootURL, file: loc.fileURL, relativePath: loc.relativePath)
+        guard ok else { throw DocErr.access(.outsideGrant) }
     }
 
-    func load(
-        _ location: IOSFileLocation, lease: any IOSWorkspaceAccessLease, creating initialText: String?
-    ) async throws -> IOSDocumentHandle {
-        let key = IOSDocumentResourceKey(location: location)
-        if let coalesced = try await resolveExistingEntry(
-            key: key, location: location, lease: lease, creating: initialText
-        ) {
-            return coalesced
-        }
-        let port = filePortFactory(location.fileURL)
-        let entry = IOSDocumentEntry(
-            identity: IOSDocumentIdentity(rawValue: UUID()), resourceKey: key,
-            location: location, lease: lease, filePort: port, allowsProviderWrite: true
-        )
-        port.setHandler { [weak self, weak entry] event in
-            guard let self, let entry else { return }
-            handleFileEvent(event, entry: entry)
-        }
-        byResource[key] = entry
-        byIdentity[entry.identity] = entry
-        attachGrantWatch(lease)
-        emitState(entry)
-        return try await openOrCreate(entry, key: key, initialText: initialText)
-    }
-
-    private func resolveExistingEntry(
-        key: IOSDocumentResourceKey, location: IOSFileLocation,
-        lease: any IOSWorkspaceAccessLease, creating initialText: String?
-    ) async throws -> IOSDocumentHandle? {
-        while let existing = byResource[key] {
+    func load(_ loc: FileLoc, lease: Lease, creating text0: String?) async throws -> DocHandle {
+        try Task.checkCancellation(); try validate(loc, lease: lease)
+        let key = IOSDocumentResourceKey(location: loc)
+        while let cur = byResource[key] {
             try Task.checkCancellation()
-            guard location.accessGeneration >= existing.accessGeneration else {
-                throw IOSDocumentFailure.documentChanged
-            }
-            if let closing = existing.closeTask {
-                _ = try await closing.value
-                existing.closeTask = nil
-                continue
-            }
-            let sameAuthority = existing.accessGeneration == location.accessGeneration
-                && !existing.superseded && !existing.closed && !existing.isRetiring
-            if sameAuthority {
-                if initialText != nil { throw IOSDocumentFailure.access(.alreadyExists) }
+            guard loc.accessGeneration >= cur.accessGeneration else { throw DocErr.documentChanged }
+            if let closing = cur.closeTask { _ = try await closing.value; cur.closeTask = nil; continue }
+            if cur.accessGeneration == loc.accessGeneration, !cur.superseded, !cur.closed, !cur.isRetiring {
+                if text0 != nil { throw DocErr.access(.alreadyExists) }
                 do {
-                    let handle = try await existing.awaitReady()
-                    try Task.checkCancellation()
-                    if lease !== existing.lease, !existing.coalescedLeases.contains(where: { $0 === lease }) {
-                        if existing.closed { lease.release() } else { existing.coalescedLeases.append(lease) }
+                    let handle = try await cur.awaitReady(); try Task.checkCancellation()
+                    if lease !== cur.lease, !cur.coalescedLeases.contains(where: { $0 === lease }) {
+                        if cur.closed { lease.release() } else { cur.coalescedLeases.append(lease) }
                     }
                     return handle
                 } catch is IOSDocumentRetryOpenSignal { continue }
             }
-            try await retireForReplacement(existing)
+            try await retireForReplacement(cur)
         }
-        return nil
+        let port = filePortFactory(loc.fileURL), entry = DocEntry(.init(rawValue: UUID()), key, loc, lease, port)
+        port.setHandler { [weak self, weak entry] ev in if let self, let entry { handleFileEvent(ev, entry: entry) } }
+        byResource[key] = entry; byIdentity[entry.identity] = entry; attachGrantWatch(lease)
+        emit(.stateChanged(identity: entry.identity, location: entry.location, state: entry.state))
+        return try await openOrCreate(entry, key, text0)
     }
 
     private func openOrCreate(
-        _ entry: IOSDocumentEntry, key: IOSDocumentResourceKey, initialText: String?
-    ) async throws -> IOSDocumentHandle {
+        _ entry: DocEntry, _ key: IOSDocumentResourceKey, _ text0: String?
+    ) async throws -> DocHandle {
         do {
-            let text: String
-            let canWrite: Bool
-            if let initialText {
-                try await entry.filePort.create(snapshot: IOSDocumentTextCodec.encode(initialText))
-                (text, canWrite) = (initialText, entry.filePort.canWrite)
+            let (text, canWrite): (String, Bool)
+            if let text0 {
+                try await entry.filePort.create(snapshot: IOSDocumentTextCodec.encode(text0))
+                (text, canWrite) = (text0, entry.filePort.canWrite)
             } else {
                 let opened = try await entry.filePort.open()
-                guard let decoded = await Self.decodeText(opened.data) else {
-                    throw IOSDocumentFailure.access(.unsupportedType)
-                }
-                (text, canWrite) = (decoded, opened.canWrite)
+                guard let dec = await Self.offMainDecode(opened.data, { $0 })
+                else { throw DocErr.access(.unsupportedType) }
+                (text, canWrite) = (dec, opened.canWrite)
             }
-            if !entry.hasUnresolvedVersions {
-                entry.allowsProviderWrite = canWrite && !entry.receivedReadOnlyDuringOpen
-            }
-            return try await finishOpeningSession(entry, initialText: text)
+            if !entry
+                .hasUnresolvedVersions { entry.allowsProviderWrite = canWrite && !entry.receivedReadOnlyDuringOpen }
+            return try await finishOpeningSession(entry, text)
         } catch {
             if byResource[key] === entry { byResource[key] = nil }
-            entry.filePort.setHandler(nil)
-            try? await entry.filePort.close()
-            if error is CancellationError {
-                failOpen(entry, .unavailable, waiterError: IOSDocumentRetryOpenSignal())
-                throw error
-            }
-            let failure = (mapped(error) as? IOSDocumentFailure) ?? .unavailable
-            failOpen(entry, failure, waiterError: failure)
-            throw failure
+            entry.filePort.setHandler(nil); try? await entry.filePort.close(); entry.allowsProviderWrite = false
+            let failure = error is CancellationError ? DocErr.unavailable : docFailure(error)
+            failUnavailable(entry, failure); byIdentity[entry.identity] = nil
+            let waitErr: Error = error is CancellationError ? IOSDocumentRetryOpenSignal() : failure
+            entry.resolveOpenWaiters(with: .failure(waitErr)); throw error is CancellationError ? error : failure
         }
     }
 
-    func finishOpeningSession(_ entry: IOSDocumentEntry, initialText: String) async throws -> IOSDocumentHandle {
-        let text = try await runOpeningReadbacks(entry, initialText: initialText)
-        try Task.checkCancellation()
-        guard guardCurrentAuthority(entry, generation: entry.accessGeneration) else {
-            throw IOSDocumentFailure.documentChanged
-        }
-        installSession(entry, text: text, canWrite: entry.allowsProviderWrite && !entry.lease.isReleased)
+    func finishOpeningSession(_ entry: DocEntry, _ initialText: String) async throws -> DocHandle {
+        let text = try await runOpeningReadbacks(entry, initialText); try Task.checkCancellation()
+        guard hasAuthority(entry, entry.accessGeneration) else { throw DocErr.documentChanged }
+        installSession(entry, text, canWrite: entry.allowsProviderWrite && !entry.lease.isReleased)
         if entry.externalToken == nil {
-            let needsUntouchedCheck = entry.isUntouchedOpeningSnapshot
-                && (entry.hasDeferredExternalChange || entry.deferredOpeningWritableNotice)
-            if needsUntouchedCheck {
+            let untouched = entry.isUntouchedOpeningSnapshot
+            if untouched, entry.hasDeferredExternalChange || entry.deferredOpeningWritableNotice {
                 startExternalRead(entry)
-            } else if !entry.isUntouchedOpeningSnapshot, entry.hasDeferredExternalChange, !entry.fenced {
-                entry.awaitsOpeningVerification = true
-                startExternalRead(entry)
+            } else if !untouched, entry.hasDeferredExternalChange, !entry.fenced {
+                entry.awaitsOpeningVerification = true; startExternalRead(entry)
             }
         }
         entry.deferredOpeningWritableNotice = false
-        guard let handle = entry.handle() else { throw IOSDocumentFailure.unavailable }
-        entry.resolveOpenWaiters(with: .success(handle))
-        return handle
+        guard let handle = entry.handle() else { throw DocErr.unavailable }
+        entry.resolveOpenWaiters(with: .success(handle)); return handle
     }
 
-    private func runOpeningReadbacks(_ entry: IOSDocumentEntry, initialText: String) async throws -> String {
-        var text = initialText
-        var readbacks = 0
-        while entry.hasDeferredExternalChange, !entry.fenced, readbacks < Self.maximumOpeningReadbacks,
-              guardCurrentAuthority(entry, generation: entry.accessGeneration)
-        {
-            try Task.checkCancellation()
-            readbacks += 1
-            entry.hasDeferredExternalChange = false
+    private func runOpeningReadbacks(_ entry: DocEntry, _ initialText: String) async throws -> String {
+        var text = initialText, count = 0
+        while entry.hasDeferredExternalChange, !entry.fenced, count < Self.maximumOpeningReadbacks {
+            guard hasAuthority(entry, entry.accessGeneration) else { break }
+            try Task.checkCancellation(); count += 1; entry.hasDeferredExternalChange = false
             do {
-                let read = try await coordinatedAccess.read(
-                    entry.location, lease: entry.lease, operationID: UUID(), maximumByteCount: maximumExternalBytes
-                )
+                let read = try await coordinatedAccess.read(entry.location, lease: entry.lease, operationID: UUID(),
+                                                            maximumByteCount: maximumExternalBytes)
                 guard !entry.fenced else { break }
-                guard let latest = await Self.decodeText(read.data) else {
-                    throw IOSDocumentFailure.access(.unsupportedType)
-                }
+                guard let latest = await Self.offMainDecode(read.data, { $0 })
+                else { throw DocErr.access(.unsupportedType) }
                 text = latest
             } catch {
                 if !entry.fenced {
-                    let failure = (mapped(error) as? IOSDocumentFailure) ?? .unavailable
-                    fenceUnavailable(entry, failure, openingReadbackFailed: !failure.provesMissingFile)
+                    let fail = docFailure(error)
+                    fenceUnavailable(entry, fail, openingReadbackFailed: fail != .access(.notFound))
                 }
             }
         }
         return text
     }
 
-    func installSession(_ entry: IOSDocumentEntry, text: String, canWrite: Bool) {
-        let fileKind = FileKind(url: entry.location.fileURL) ?? .markdown
-        let onStats: @MainActor (DocumentSession) -> Void = { [weak self, weak entry] session in
+    func installSession(_ entry: DocEntry, _ text: String, canWrite: Bool) {
+        let kind = FileKind(url: entry.location.fileURL) ?? .markdown
+        let onStats: @MainActor (DocumentSession) -> Void = { [weak self, weak entry] ses in
             guard let self, let entry, byIdentity[entry.identity] === entry,
-                  entry.session === session, !entry.closed
-            else { return }
+                  entry.session === ses, !entry.closed else { return }
             emitSnapshot(entry)
         }
-        entry.session = DocumentSession(
-            opening: text, url: entry.location.fileURL, fileKind: fileKind, onStatisticsReady: onStats
-        )
+        entry.session = DocumentSession(opening: text, url: entry.location.fileURL,
+                                        fileKind: kind, onStatisticsReady: onStats)
         entry.lastPersistedText = text
         entry.allowsProviderWrite = canWrite && entry.allowsProviderWrite && !entry.hasUnresolvedVersions
-        watchEdits(entry)
-        refreshWritableState(entry)
-        emitSnapshot(entry)
+        watchEdits(entry); refreshWritableState(entry); emitSnapshot(entry)
     }
 
-    func failOpen(_ entry: IOSDocumentEntry, _ failure: IOSDocumentFailure, waiterError: Error) {
-        entry.allowsProviderWrite = false
+    func watchEdits(_ entry: DocEntry) {
+        guard let changes = entry.session?.textChanges(includeCurrent: false) else { return }
+        entry.textTask?.cancel()
+        entry.textTask = Task { @MainActor [weak self, weak entry] in
+            for await _ in changes {
+                guard let self, let entry else { return }; scheduleAutosave(entry)
+            }
+        }
+    }
+
+    func failUnavailable(_ entry: DocEntry, _ failure: DocErr, opID: UUID = UUID()) {
         entry.fenced = true
         setState(.unavailable(accessGeneration: entry.accessGeneration, reason: failure), entry: entry)
-        emit(.failed(entry.identity, operationID: UUID(), reason: failure))
-        if byResource[entry.resourceKey] === entry { byResource[entry.resourceKey] = nil }
-        byIdentity[entry.identity] = nil
-        entry.resolveOpenWaiters(with: .failure(waiterError))
+        emit(.failed(entry.identity, operationID: opID, reason: failure))
     }
 
-    func guardCurrentAuthority(_ entry: IOSDocumentEntry, generation: UInt64) -> Bool {
-        !entry.superseded && !entry.closed
-            && byResource[entry.resourceKey] === entry
-            && entry.accessGeneration == generation
-            && leaseStillAuthorizes(entry, generation: generation)
+    func hasAuthority(_ entry: DocEntry, _ gen: UInt64) -> Bool {
+        !entry.superseded && !entry.closed && byResource[entry.resourceKey] === entry
+            && entry.accessGeneration == gen && leaseStillAuthorizes(entry, gen)
     }
 
-    func leaseStillAuthorizes(_ entry: IOSDocumentEntry, generation: UInt64) -> Bool {
+    func leaseStillAuthorizes(_ entry: DocEntry, _ gen: UInt64) -> Bool {
         let lease = entry.lease
-        guard !lease.isReleased, lease.grant.accessGeneration == generation,
-              lease.grant.workspaceID == entry.location.workspaceID
-        else { return false }
+        guard !lease.isReleased, lease.grant.accessGeneration == gen,
+              lease.grant.workspaceID == entry.location.workspaceID else { return false }
         return (lease as? IOSRetainedAccessLease)?.authorizesCapturedGeneration() ?? true
     }
 
-    func attachGrantWatch(_ lease: any IOSWorkspaceAccessLease) {
-        guard let service = (lease as? IOSRetainedAccessLease)?.accessService else { return }
-        grantWatches.removeAll { watch in
-            guard watch.service != nil else {
-                watch.observation.cancel()
-                return true
-            }
-            return false
-        }
-        guard !grantWatches.contains(where: { $0.service === service }) else { return }
-        grantWatches.append(WeakGrantWatch(service: service, observation: service.observe { [weak self] event in
-            guard case let .invalidated(workspaceID, _) = event, let self else { return }
-            for entry in byIdentity.values
-                where entry.location.workspaceID == workspaceID && entry.openFinished && entry.session != nil
-            {
-                entry.cloudResolution?.cancel()
-                self.refreshWritableState(entry)
+    func attachGrantWatch(_ lease: Lease) {
+        guard let svc = (lease as? IOSRetainedAccessLease)?.accessService else { return }
+        grantWatches.removeAll { if $0.service == nil { $0.observation.cancel(); return true }; return false }
+        guard !grantWatches.contains(where: { $0.service === svc }) else { return }
+        grantWatches.append(WeakGrantWatch(service: svc, observation: svc.observe { [weak self] event in
+            guard case let .invalidated(wid, _) = event, let self else { return }
+            for entry in byIdentity.values where entry.location.workspaceID == wid {
+                guard entry.openFinished, entry.session != nil else { continue }
+                entry.cloudResolution?.cancel(); self.refreshWritableState(entry)
             }
         }))
     }
 
-    func setState(_ state: IOSDocumentState, entry: IOSDocumentEntry) {
-        entry.state = state
-        emitState(entry)
+    func docFailure(_ error: Error, fallback: DocErr = .unavailable) -> DocErr {
+        (error as? DocErr) ?? (error as? WSErr).map(DocErr.access) ?? fallback
     }
 
-    func emitState(_ entry: IOSDocumentEntry) {
-        emit(.stateChanged(identity: entry.identity, location: entry.location, state: entry.state))
+    func setState(_ state: IOSDocumentState, entry: DocEntry) {
+        entry.state = state; emit(.stateChanged(identity: entry.identity, location: entry.location, state: state))
     }
 
-    func emitSnapshot(_ entry: IOSDocumentEntry) {
-        if let snapshot = storedSnapshot(entry) { emit(.snapshotChanged(snapshot)) }
+    func emitSnapshot(_ entry: DocEntry) {
+        if let snap = snapshot(for: entry.identity) { emit(.snapshotChanged(snap)) }
     }
 
-    func storedSnapshot(_ entry: IOSDocumentEntry) -> IOSStoredDocumentSnapshot? {
-        entry.session.map {
-            IOSStoredDocumentSnapshot(
-                revision: IOSDocumentRevision(documentID: entry.identity, version: $0.version),
-                document: $0.snapshot, location: entry.location, state: entry.state
-            )
-        }
-    }
-
-    nonisolated static func decodeText(_ data: Data) async -> String? {
-        guard data.count >= offMainDecodeThreshold else { return IOSDocumentTextCodec.decode(data) }
-        return await Task.detached(priority: .userInitiated) { IOSDocumentTextCodec.decode(data) }.value
+    nonisolated static func offMainDecode<V: Sendable>(
+        _ data: Data, _ map: @escaping @Sendable (String) -> V
+    ) async -> V? {
+        let decode: @Sendable () -> V? = { IOSDocumentTextCodec.decode(data).map(map) }
+        guard data.count >= offMainDecodeThreshold else { return decode() }
+        return await Task.detached(priority: .userInitiated, operation: decode).value
     }
 }
 
-@MainActor struct WeakGrantWatch {
-    weak var service: IOSWorkspaceAccessService?
-    let observation: any IOSObservation
-}
-
-extension IOSDocumentFailure {
-    var provesMissingFile: Bool {
-        self == .access(.notFound)
-    }
-}
+@MainActor struct WeakGrantWatch { weak var service: IOSWorkspaceAccessService?; let observation: any IOSObservation }

@@ -3,104 +3,90 @@ import MarkdownCore
 import PreviewKitContracts
 import WorkspaceCore
 
+@MainActor
+public enum IOSWorkspaceAccessFactory {
+    public static func makeProduction(
+        recents: UserDefaults = .standard, recentKey: String = "Plainsong.IOSRecentWorkspaceGrants"
+    ) -> IOSWorkspaceAccessService {
+        .init(ports: .init(
+            scope: IOSSystemSecurityScopePort(), bookmarks: IOSSystemBookmarkPort(),
+            identity: IOSSystemProviderIdentityPort(), files: IOSSystemWorkspaceFilePort(),
+            recents: IOSUserDefaultsRecentStore(defaults: recents, key: recentKey),
+            watcher: IOSSystemWorkspaceWatcher(), clock: { Date() },
+            coordinationTimeoutNanoseconds: IOSWorkspaceAccessPorts.defaultTimeoutNanoseconds
+        ))
+    }
+}
+
 /// Files / iCloud access service owning grants, leases, bookmarks, snapshots, and staged image assets.
 @MainActor
 public final class IOSWorkspaceAccessService: IOSWorkspaceAccessProviding, PreviewAssetAccessChecking {
-    let ports: IOSWorkspaceAccessPorts
-    var records: [IOSWorkspaceIdentity: IOSWorkspaceScopeRecord] = [:]
-    var stoppedRecordOrder: [IOSWorkspaceIdentity] = []
-    var observations: [(UUID, IOSObservationHandle<IOSWorkspaceEvent>)] = []
-    var ownedAssets: [UUID: IOSOwnedAssetRecord] = [:]
-    var settledAssetOrder: [UUID] = []
-    var pendingNotices: [IOSQueuedWorkspaceNotice.CoalescingKey: IOSQueuedWorkspaceNotice] = [:]
-    var persistedLeaves: [UUID: IOSPersistedLeaf] = [:]
-    var noticeFlushScheduled = false
+    let ports: IOSWorkspaceAccessPorts, observations = IOSObservationBag<IOSWorkspaceEvent>()
+    var records: [WSID: ScopeRec] = [:], stoppedRecordOrder: [WSID] = []
+    var ownedAssets: [UUID: IOSOwnedAssetRecord] = [:], settledAssetOrder: [UUID] = []
+    var pendingNotices: [IOSQueuedWorkspaceNotice.Key: IOSQueuedWorkspaceNotice] = [:]
+    var persistedLeaves: [UUID: IOSPersistedLeaf] = [:], noticeFlushScheduled = false
     var recentRestoreRequests: [UUID: UUID] = [:]
     public var includesHiddenEntries = false
     public private(set) var assetDirectoryName = "assets"
     let maximumRecentItems = 10
-    static let maxStoppedRecords = 64
-    static let maxSettledOwnedAssets = 128
+    static let maxStoppedRecords = 64, maxSettledOwnedAssets = 128
 
     init(ports: IOSWorkspaceAccessPorts) {
         self.ports = ports
     }
 
     public func setAssetDirectoryName(_ name: String) {
-        assetDirectoryName = IOSWorkspacePathAuthority.normalizedAssetDirectory(name)
+        assetDirectoryName = PathAuth.normalizedAssetDirectory(name)
     }
 
     public func open(selectedURL: URL, scope: IOSWorkspaceScope) async throws -> IOSWorkspaceGrant {
-        try Task.checkCancellation()
-        return try await adopt(url: selectedURL, scope: scope, provenance: .userSelection, bookmark: nil)
+        try Task.checkCancellation(); return try await adopt(selectedURL, scope, .userSelection, nil)
     }
 
     public func openDestinationFolder(selectedURL: URL) async throws -> IOSWorkspaceGrant {
         try Task.checkCancellation()
-        return try await adopt(
-            url: selectedURL, scope: .directory, provenance: .userSelection, bookmark: nil, remembersRecent: false
-        )
+        return try await adopt(selectedURL, .directory, .userSelection, nil, recent: false)
     }
 
     public func restore(bookmark: Data, scope: IOSWorkspaceScope) async throws -> IOSWorkspaceGrant {
         try Task.checkCancellation()
-        let resolution: IOSBookmarkResolution
         do {
-            resolution = try ports.bookmarks.resolve(bookmark)
-        } catch {
-            markUnusableBookmark(bookmark, after: error)
-            try rethrowWorkspace(error)
-        }
-        if let failure = resolution.failure {
-            if failure == .offline { throw IOSWorkspaceFailure.offline }
-            markUnusableBookmark(bookmark, after: failure)
-            throw failure
-        }
-        guard let url = resolution.url else {
-            markBookmark(bookmark, status: .needsReselection)
-            throw IOSWorkspaceFailure.permissionDenied
-        }
-        do {
-            let grant = try await adopt(
-                url: url, scope: scope, provenance: .bookmarkRestore,
-                bookmark: resolution.isStale ? nil : bookmark
-            )
-            if resolution.isStale, let refreshed = records[grant.workspaceID]?.bookmark {
-                replaceBookmark(bookmark, with: refreshed)
+            let res = try ports.bookmarks.resolve(bookmark); if let fail = res.failure { throw fail }
+            guard let url = res.url else { throw WSErr.permissionDenied }
+            let grant = try await adopt(url, scope, .bookmarkRestore, res.isStale ? nil : bookmark)
+            if res.isStale, let fresh = records[grant.workspaceID]?.bookmark {
+                mutateRecents { items in
+                    var hit = false
+                    for idx in items.indices where items[idx].bookmark == bookmark {
+                        items[idx].bookmark = fresh; items[idx].status = .available; items[idx].openedAt = ports.clock()
+                        hit = true
+                    }
+                    return hit
+                }
             }
             return grant
         } catch {
-            markUnusableBookmark(bookmark, after: error)
-            try rethrowWorkspace(error)
+            if (error as? WSErr) != .offline { markUnusableBookmark(bookmark, after: error) }
+            try FailMap.rethrow(error)
         }
     }
 
     public func acquireLease(for grant: IOSWorkspaceGrant) throws -> any IOSWorkspaceAccessLease {
-        guard let record = records[grant.workspaceID],
-              record.generation == grant.accessGeneration, !record.revoked, !record.stopped
-        else { throw IOSWorkspaceFailure.grantChanged }
-        guard IOSWorkspacePathAuthority.sameFile(record.rootURL, grant.rootURL), record.scope == grant.scope else {
-            throw IOSWorkspaceFailure.outsideGrant
-        }
-        record.consumerCount += 1
-        return IOSRetainedAccessLease(grant: record.grant, service: self)
+        guard let rec = liveRecord(grant.workspaceID, grant.accessGeneration) else { throw WSErr.grantChanged }
+        guard PathAuth.sameFile(rec.rootURL, grant.rootURL), rec.scope == grant.scope else { throw WSErr.outsideGrant }
+        rec.consumerCount += 1; return IOSRetainedAccessLease(grant: rec.grant, service: self)
     }
 
     public func invalidate(_ identity: IOSWorkspaceIdentity) -> UInt64 {
-        guard let record = records[identity] else { return 0 }
-        record.generation &+= 1
-        record.latestRequestID = nil
-        record.revoked = true
-        record.cancelRefreshes()
-        let generation = record.generation
-        publish(.invalidated(workspaceID: identity, generation: generation))
-        stopIfIdle(record)
-        return generation
+        guard let rec = records[identity] else { return 0 }
+        rec.generation &+= 1; rec.latestRequestID = nil; rec.revoked = true; rec.cancelRefreshes()
+        let gen = rec.generation; observations.emit(.invalidated(workspaceID: identity, generation: gen))
+        stopIfIdle(rec); return gen
     }
 
     public func currentGrant(for identity: IOSWorkspaceIdentity) -> IOSWorkspaceGrant? {
-        guard let record = records[identity], !record.stopped else { return nil }
-        return record.grant
+        records[identity].flatMap { $0.stopped ? nil : $0.grant }
     }
 
     public func snapshot(for identity: IOSWorkspaceIdentity) -> IOSWorkspaceSnapshot? {
@@ -112,13 +98,7 @@ public final class IOSWorkspaceAccessService: IOSWorkspaceAccessProviding, Previ
     }
 
     public func observe(_ handler: @escaping @MainActor (IOSWorkspaceEvent) -> Void) -> any IOSObservation {
-        let observation = IOSObservationHandle(handler: handler)
-        let token = observation.token
-        observations.append((token, observation))
-        observation.onCancel = { [weak self] in
-            self?.observations.removeAll { $0.0 == token }
-        }
-        return observation
+        observations.observe(handler)
     }
 
     public func isCurrent(_ context: PreviewAssetAccessContext) -> Bool {
@@ -126,227 +106,234 @@ public final class IOSWorkspaceAccessService: IOSWorkspaceAccessProviding, Previ
     }
 
     public func expansionState(for workspaceID: IOSWorkspaceIdentity) -> WorkspaceExpansionState? {
-        guard let record = records[workspaceID], !record.stopped else { return nil }
-        if let expansion = record.expansion { return expansion }
-        guard let snapshot = record.latestSnapshot,
-              case let .applied(_, state) = WorkspaceSnapshotReconciler.reconcile(previous: nil, snapshot: snapshot)
+        guard let rec = records[workspaceID], !rec.stopped else { return nil }
+        if let exp = rec.expansion { return exp }
+        guard let snap = rec.latestSnapshot,
+              case let .applied(_, state) = WorkspaceSnapshotReconciler.reconcile(previous: nil, snapshot: snap)
         else { return nil }
-        record.expansion = state
-        return state
+        rec.expansion = state; return state
     }
 
     public func updateExpansion(_ state: WorkspaceExpansionState) throws {
-        guard let record = records[state.workspaceID],
-              !record.revoked, !record.stopped, record.generation == state.accessGeneration
-        else { throw IOSWorkspaceFailure.grantChanged }
-        record.expansion = state
+        guard let rec = liveRecord(state.workspaceID, state.accessGeneration) else { throw WSErr.grantChanged }
+        rec.expansion = state
     }
 
     public func previewContext(for grant: IOSWorkspaceGrant) -> PreviewAssetAccessContext? {
-        guard let record = records[grant.workspaceID],
-              !record.revoked, !record.stopped, record.generation == grant.accessGeneration
-        else { return nil }
-        return PreviewAssetAccessContext(
-            allowedRoot: record.rootURL, rootToken: record.rootToken,
-            grantIdentity: record.workspaceID.rawValue, accessGeneration: record.generation
-        )
+        guard let rec = liveRecord(grant.workspaceID, grant.accessGeneration) else { return nil }
+        return .init(allowedRoot: rec.rootURL, rootToken: rec.rootToken,
+                     grantIdentity: rec.workspaceID.rawValue, accessGeneration: rec.generation)
+    }
+
+    public func recentItems() -> [IOSRecentWorkspaceItem] {
+        ports.recents.load().map {
+            .init(recordID: $0.recordID, displayName: $0.displayName, scope: $0.scope, openedAt: $0.openedAt,
+                  providerIdentity: $0.providerIdentity, status: $0.status)
+        }
+    }
+
+    public func removeRecent(recordID: UUID) {
+        recentRestoreRequests[recordID] = nil
+        mutateRecents { items in
+            let prev = items.count; items.removeAll { $0.recordID == recordID }; return items.count != prev
+        }
+    }
+
+    public func restoreRecent(recordID: UUID) async throws -> IOSWorkspaceGrant {
+        try Task.checkCancellation()
+        guard let cap = ports.recents.load().first(where: { $0.recordID == recordID }) else { throw WSErr.notFound }
+        guard cap.status == .available else { throw WSErr.permissionDenied }
+        guard recentRestoreRequests[recordID] == nil else { throw WSErr.unavailable }
+        let reqID = UUID(); recentRestoreRequests[recordID] = reqID
+        defer { if recentRestoreRequests[recordID] == reqID { recentRestoreRequests[recordID] = nil } }
+        let grant: WSGrant
+        do { grant = try await restore(bookmark: cap.bookmark, scope: cap.scope) } catch {
+            if let fail = error as? WSErr, [.permissionDenied, .notFound, .invalidPath, .outsideGrant].contains(fail) {
+                markNeedsReselection { $0.recordID == recordID }
+            }
+            throw error
+        }
+        let wid = grant.workspaceID
+        guard let rec = records[wid],
+              let remID = rec.recentRecordID else { _ = invalidate(wid); throw WSErr.grantChanged }
+        let still = recentRestoreRequests[recordID] == reqID, cancelled = Task.isCancelled
+        mutateRecents(trim: true) { items in
+            let rem = items.first { $0.recordID == remID }
+            items.removeAll { $0.recordID == remID || $0.recordID == recordID }
+            if still {
+                var kept = cancelled ? cap : (rem ?? cap); kept.recordID = recordID; items.insert(kept, at: 0)
+            }
+            return true
+        }
+        rec.recentRecordID = still ? recordID : nil
+        guard still, !cancelled else { _ = invalidate(wid); throw cancelled ? CancellationError() : WSErr.notFound }
+        return grant
     }
 }
 
 extension IOSWorkspaceAccessService {
-    func authorizes(workspaceID: IOSWorkspaceIdentity, generation: UInt64) -> Bool {
-        guard let record = records[workspaceID] else { return false }
-        return record.generation == generation && !record.revoked && !record.stopped
+    func mutateRecents(trim: Bool = false, _ update: (inout [RecentRec]) -> Bool) {
+        var items = ports.recents.load(); guard update(&items) else { return }
+        if trim, items.count > maximumRecentItems { items.removeLast(items.count - maximumRecentItems) }
+        ports.recents.save(items)
     }
 
-    func refresh(_ grant: IOSWorkspaceGrant, requestID: UUID) async throws -> IOSWorkspaceSnapshot {
-        let lease = try acquireLease(for: grant)
-        defer { lease.release() }
+    func markNeedsReselection(_ match: (RecentRec) -> Bool) {
+        mutateRecents { items in
+            var changed = false
+            for idx in items.indices where match(items[idx]) && items[idx].status != .needsReselection {
+                items[idx].status = .needsReselection; changed = true
+            }
+            return changed
+        }
+    }
+
+    func markUnusableBookmark(_ bookmark: Data, after error: Error) {
+        let bad: [WSErr] = [.permissionDenied, .invalidPath, .outsideGrant, .requiresDirectoryGrant, .notFound]
+        if !(error is CancellationError),
+           bad.contains(FailMap.map(error)) { markNeedsReselection { $0.bookmark == bookmark } }
+    }
+
+    func remember(record: ScopeRec, bookmark: Data) {
+        let pathBytes = Data(PathAuth.pathBytes(record.rootURL))
+        mutateRecents(trim: true) { items in
+            let restoringID = items.first {
+                recentRestoreRequests[$0.recordID] != nil && $0.bookmark == bookmark && $0.scope == record.scope
+            }?.recordID
+            let matched = Set(items.filter { item in
+                guard item.scope == record.scope else { return false }
+                if let id = record.providerIdentity, item.providerIdentity == id { return true }
+                if let path = item.metadataPath { return path == pathBytes }
+                guard let res = try? ports.bookmarks.resolve(item.bookmark), res.failure == nil,
+                      let url = res.url, url.isFileURL else { return false }
+                return Data(PathAuth.pathBytes(url)) == pathBytes
+            }.map(\.recordID))
+            let recID = restoringID ?? items.first { matched.contains($0.recordID) }?.recordID ?? UUID()
+            items.removeAll { $0.recordID == recID || matched.contains($0.recordID) }; record.recentRecordID = recID
+            items.insert(.init(recordID: recID, displayName: record.displayName, scope: record.scope,
+                               openedAt: ports.clock(), providerIdentity: record.providerIdentity,
+                               status: .available, bookmark: bookmark, metadataPath: pathBytes), at: 0)
+            return true
+        }
+    }
+
+    func liveRecord(_ id: WSID, _ gen: UInt64) -> ScopeRec? {
+        guard let rec = records[id], !rec.revoked, !rec.stopped, rec.generation == gen else { return nil }; return rec
+    }
+
+    func refresh(_ grant: WSGrant, requestID: UUID) async throws -> IOSWorkspaceSnapshot {
+        let lease = try acquireLease(for: grant); defer { lease.release() }
         return try await directorySnapshot(for: grant, lease: lease, requestID: requestID)
     }
 
-    func releaseConsumer(_ lease: IOSRetainedAccessLease) {
-        guard let record = records[lease.grant.workspaceID] else { return }
-        if record.consumerCount > 0 { record.consumerCount -= 1 }
-        stopIfIdle(record)
-    }
-
     func adopt(
-        url: URL, scope: IOSWorkspaceScope, provenance: IOSAccessProvenance,
-        bookmark explicitBookmark: Data?, remembersRecent: Bool = true
-    ) async throws -> IOSWorkspaceGrant {
-        guard url.isFileURL else { throw IOSWorkspaceFailure.invalidPath }
-        let admission = ports.scope.begin(url: url, provenance: provenance)
-        guard admission != .denied else { throw IOSWorkspaceFailure.permissionDenied }
-        let displayName = url.lastPathComponent
-        let relative = displayName.isEmpty ? "file" : displayName
+        _ url: URL, _ scope: IOSWorkspaceScope, _ prov: IOSAccessProvenance, _ explicitBM: Data?, recent: Bool = true
+    ) async throws -> WSGrant {
+        guard url.isFileURL else { throw WSErr.invalidPath }
+        let adm = ports.scope.begin(url: url, provenance: prov)
+        guard adm != .denied else { throw WSErr.permissionDenied }
+        let name = url.lastPathComponent, rel = name.isEmpty ? "file" : name
         do {
-            let item = try await boundedMetadata(url: url, relativePath: relative, root: url) { _ in
-                await MainActor.run { if admission == .started { self.ports.scope.end(url: url) } }
+            let item = try await boundedMeta(url: url, rel: rel, root: url) { _ in
+                await MainActor.run { if adm == .started { self.ports.scope.end(url: url) } }
             }
-            try Task.checkCancellation()
-            if (scope == .directory) != item.isDirectory { throw IOSWorkspaceFailure.invalidPath }
-            if item.isSymlink { throw IOSWorkspaceFailure.outsideGrant }
-            let rawID = ports.identity.identity(for: url, relativePath: relative)
-            let providerIdentity = rawID.flatMap { $0.isEmpty ? nil : $0 }
-            let bookmark = try explicitBookmark ?? ports.bookmarks.bookmark(for: url)
-            try Task.checkCancellation()
-            let resolvedRoot = item.provedURL ?? IOSWorkspacePathAuthority.resolvedDirectory(url)
-            let record = IOSWorkspaceScopeRecord(
-                workspaceID: IOSWorkspaceIdentity(rawValue: UUID()),
-                rootURL: url, resolvedRootURL: resolvedRoot, scope: scope,
-                rootToken: UUID(), displayName: displayName, generation: 1
-            )
-            record.providerIdentity = providerIdentity
-            record.mustStop = admission == .started
-            record.bookmark = bookmark
-            records[record.workspaceID] = record
-            if remembersRecent { remember(record: record, bookmark: bookmark) }
-            startWatching(record)
-            return record.grant
-        } catch let draining as IOSDrainingCoordinationFailure {
-            try throwDraining(draining)
-        } catch {
-            if admission == .started { ports.scope.end(url: url) }
-            throw error
-        }
+            try Task.checkCancellation(); if (scope == .directory) != item.isDirectory { throw WSErr.invalidPath }
+            if item.isSymlink { throw WSErr.outsideGrant }
+            let rawID = ports.identity.identity(for: url, relativePath: rel)
+            let bm = try explicitBM ?? ports.bookmarks.bookmark(for: url); try Task.checkCancellation()
+            let rec = ScopeRec(.init(rawValue: UUID()), url, item.provedURL ?? PathAuth.resolvedDirectory(url),
+                               scope, UUID(), name, 1)
+            rec.providerIdentity = rawID.flatMap { $0.isEmpty ? nil : $0 }; rec.mustStop = adm == .started
+            rec.bookmark = bm; records[rec.workspaceID] = rec
+            if recent { remember(record: rec, bookmark: bm) }; startWatching(rec); return rec.grant
+        } catch let dr as IOSDrainingCoordinationFailure {
+            throw dr.isCancellation ? CancellationError() : WSErr.coordinationFailed
+        } catch { if adm == .started { ports.scope.end(url: url) }; throw error }
     }
 
-    func matchingRecord(_ context: PreviewAssetAccessContext) -> IOSWorkspaceScopeRecord? {
-        guard let record = records[IOSWorkspaceIdentity(rawValue: context.grantIdentity)],
-              record.rootToken == context.rootToken, record.generation == context.accessGeneration,
-              !record.revoked, !record.stopped,
-              IOSWorkspacePathAuthority.sameFile(record.rootURL, context.allowedRoot)
-        else { return nil }
-        return record
+    func matchingRecord(_ ctx: PreviewAssetAccessContext) -> ScopeRec? {
+        guard let rec = liveRecord(.init(rawValue: ctx.grantIdentity), ctx.accessGeneration),
+              rec.rootToken == ctx.rootToken, PathAuth.sameFile(rec.rootURL, ctx.allowedRoot) else { return nil }
+        return rec
     }
 
-    func record(for lease: any IOSWorkspaceAccessLease) throws -> IOSWorkspaceScopeRecord {
-        guard !lease.isReleased, let record = records[lease.grant.workspaceID],
-              record.generation == lease.grant.accessGeneration
-        else { throw IOSWorkspaceFailure.grantChanged }
-        guard !record.stopped else { throw IOSWorkspaceFailure.permissionDenied }
-        return record
+    func record(for lease: Lease) throws -> ScopeRec {
+        guard !lease.isReleased, let rec = records[lease.grant.workspaceID],
+              rec.generation == lease.grant.accessGeneration else { throw WSErr.grantChanged }
+        guard !rec.stopped else { throw WSErr.permissionDenied }; return rec
     }
 
-    func admit(
-        location: IOSFileLocation, lease: any IOSWorkspaceAccessLease,
-        operationID: UUID, requestID: UUID?
-    ) throws -> IOSOperationTicket {
-        let record = try record(for: lease)
-        guard location.workspaceID == record.workspaceID else { throw IOSWorkspaceFailure.outsideGrant }
-        guard location.accessGeneration == record.generation else { throw IOSWorkspaceFailure.grantChanged }
-        try authorize(location, record: record)
-        if let requestID { record.latestRequestID = requestID }
-        record.operationCount += 1
-        return IOSOperationTicket(
-            workspaceID: record.workspaceID, generation: record.generation,
-            rootToken: record.rootToken, operationID: operationID, requestID: requestID
-        )
+    func issueTicket(_ rec: ScopeRec, opID: UUID = UUID(), reqID: UUID? = nil) -> Ticket {
+        if let reqID { rec.latestRequestID = reqID }; rec.operationCount += 1
+        return .init(wid: rec.workspaceID, gen: rec.generation, tok: rec.rootToken, opID: opID, reqID: reqID)
     }
 
-    func authorize(_ location: IOSFileLocation, record: IOSWorkspaceScopeRecord) throws {
-        guard location.fileURL.isFileURL else { throw IOSWorkspaceFailure.invalidPath }
+    func admit(_ loc: FileLoc, lease: Lease, opID: UUID, reqID: UUID? = nil) throws -> Adm {
+        let rec = try record(for: lease)
+        if loc.workspaceID != rec.workspaceID { throw WSErr.outsideGrant }
+        if loc.accessGeneration != rec.generation { throw WSErr.grantChanged }
+        try authorize(loc, record: rec)
+        return admission(ticket: issueTicket(rec, opID: opID, reqID: reqID), grant: lease.grant)
+    }
+
+    func authorize(_ loc: FileLoc, record: ScopeRec) throws {
+        guard loc.fileURL.isFileURL else { throw WSErr.invalidPath }
         if record.scope == .singleFile {
-            guard IOSWorkspacePathAuthority.sameFile(record.rootURL, location.fileURL) else {
-                throw IOSWorkspaceFailure.outsideGrant
-            }
-            guard WorkspaceRelativePath(spelling: location.relativePath) != nil else {
-                throw IOSWorkspaceFailure.invalidPath
-            }
-            let expected = WorkspaceRelativePath(spelling: record.displayName) != nil ? record.displayName : "file"
-            guard location.relativePath.utf8.elementsEqual(expected.utf8) else {
-                throw IOSWorkspaceFailure.outsideGrant
-            }
-            return
+            guard PathAuth.sameFile(record.rootURL, loc.fileURL) else { throw WSErr.outsideGrant }
+            guard WorkspaceRelativePath(spelling: loc.relativePath) != nil else { throw WSErr.invalidPath }
+            let exp = WorkspaceRelativePath(spelling: record.displayName) != nil ? record.displayName : "file"
+            guard loc.relativePath.utf8.elementsEqual(exp.utf8) else { throw WSErr.outsideGrant }; return
         }
-        guard IOSWorkspacePathAuthority.directoryContains(
-            root: record.rootURL, file: location.fileURL, relativePath: location.relativePath
-        ) else { throw IOSWorkspaceFailure.outsideGrant }
-    }
-
-    func accept(_ ticket: IOSOperationTicket) throws -> IOSWorkspaceScopeRecord {
-        guard let record = records[ticket.workspaceID],
-              ticket.generation == record.generation, ticket.rootToken == record.rootToken
-        else { throw IOSWorkspaceFailure.grantChanged }
-        if let requestID = ticket.requestID, record.latestRequestID != requestID {
-            throw IOSWorkspaceFailure.grantChanged
+        if !PathAuth.directoryContains(root: record.rootURL, file: loc.fileURL, relativePath: loc.relativePath) {
+            throw WSErr.outsideGrant
         }
-        return record
     }
 
-    func finish(_ ticket: IOSOperationTicket) {
-        guard let record = records[ticket.workspaceID] else { return }
-        if record.operationCount > 0 { record.operationCount -= 1 }
-        stopIfIdle(record)
+    func accept(_ ticket: Ticket) throws -> ScopeRec {
+        guard let rec = records[ticket.wid], ticket.gen == rec.generation, ticket.tok == rec.rootToken,
+              ticket.reqID == nil || rec.latestRequestID == ticket.reqID else { throw WSErr.grantChanged }
+        return rec
     }
 
-    func retainOperation(workspaceID: IOSWorkspaceIdentity) -> IOSOperationTicket? {
-        guard let record = records[workspaceID], !record.stopped else { return nil }
-        record.operationCount += 1
-        return IOSOperationTicket(
-            workspaceID: record.workspaceID, generation: record.generation,
-            rootToken: record.rootToken, operationID: UUID(), requestID: nil
-        )
+    func finish(_ ticket: Ticket) {
+        guard let rec = records[ticket.wid] else { return }
+        if rec.operationCount > 0 { rec.operationCount -= 1 }; stopIfIdle(rec)
     }
 
-    func stopIfIdle(_ record: IOSWorkspaceScopeRecord) {
-        guard record.revoked, record.isIdle, !record.stopped else { return }
-        record.stopped = true
-        record.pruneStopped()
-        ports.watcher.stop(identity: record.workspaceID)
-        if record.mustStop { ports.scope.end(url: record.rootURL) }
-        stoppedRecordOrder.append(record.workspaceID)
+    func retainOperation(workspaceID: WSID) -> Ticket? {
+        guard let rec = records[workspaceID], !rec.stopped else { return nil }; return issueTicket(rec)
+    }
+
+    func stopIfIdle(_ rec: ScopeRec) {
+        guard rec.revoked, rec.consumerCount == 0, rec.operationCount == 0, !rec.stopped else { return }
+        rec.stopped = true; rec.cancelRefreshes()
+        rec.latestSnapshot = nil; rec.expansion = nil; rec.latestRequestID = nil; rec.bookmark = nil
+        ports.watcher.stop(identity: rec.workspaceID); if rec.mustStop { ports.scope.end(url: rec.rootURL) }
+        stoppedRecordOrder.append(rec.workspaceID)
         while stoppedRecordOrder.count > Self.maxStoppedRecords {
             let evicted = stoppedRecordOrder.removeFirst()
             if records[evicted]?.stopped == true { records[evicted] = nil }
         }
     }
-
-    func publish(_ event: IOSWorkspaceEvent) {
-        for handler in observations.compactMap(\.1.handler) {
-            handler(event)
-        }
-    }
-
-    func publishSnapshot(_ snapshot: IOSWorkspaceSnapshot, record: IOSWorkspaceScopeRecord) throws {
-        guard snapshot.workspaceID == record.workspaceID, snapshot.accessGeneration == record.generation else {
-            throw IOSWorkspaceFailure.grantChanged
-        }
-        if let existing = record.expansion {
-            guard case let .applied(_, state) = WorkspaceSnapshotReconciler.reconcile(
-                previous: existing, snapshot: snapshot
-            ) else { throw IOSWorkspaceFailure.grantChanged }
-            record.expansion = state
-        }
-        record.latestSnapshot = snapshot
-        publish(.snapshotChanged(snapshot))
-    }
 }
 
 @MainActor
 final class IOSRetainedAccessLease: IOSWorkspaceAccessLease {
-    let grant: IOSWorkspaceGrant
+    let grant: WSGrant
     private(set) var isReleased = false
-    private weak var service: IOSWorkspaceAccessService?
+    private(set) weak var accessService: IOSWorkspaceAccessService?
 
-    init(grant: IOSWorkspaceGrant, service: IOSWorkspaceAccessService) {
-        self.grant = grant
-        self.service = service
+    init(grant: WSGrant, service: IOSWorkspaceAccessService) {
+        self.grant = grant; accessService = service
     }
 
     func release() {
-        guard !isReleased else { return }
-        isReleased = true
-        service?.releaseConsumer(self)
+        guard !isReleased else { return }; isReleased = true
+        guard let svc = accessService, let rec = svc.records[grant.workspaceID] else { return }
+        if rec.consumerCount > 0 { rec.consumerCount -= 1 }; svc.stopIfIdle(rec)
     }
 
     func authorizesCapturedGeneration() -> Bool {
-        guard !isReleased, let service else { return false }
-        return service.authorizes(workspaceID: grant.workspaceID, generation: grant.accessGeneration)
-    }
-
-    var accessService: IOSWorkspaceAccessService? {
-        service
+        !isReleased && (accessService?.liveRecord(grant.workspaceID, grant.accessGeneration) != nil)
     }
 }

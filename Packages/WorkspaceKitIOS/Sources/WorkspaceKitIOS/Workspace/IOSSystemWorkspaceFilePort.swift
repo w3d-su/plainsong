@@ -4,21 +4,14 @@ import Foundation
 import Synchronization
 import WorkspaceCore
 
-/// Cancels an in-flight `NSFileCoordinator` and refuses to begin if already cancelled before dispatch.
 final class IOSCoordinatorHandle: @unchecked Sendable {
-    private struct State {
-        var coordinator: NSFileCoordinator?
-        var cancelled = false
-    }
-
+    private struct State { var coordinator: NSFileCoordinator?, cancelled = false }
     private let state = Mutex(State())
 
     func begin() -> NSFileCoordinator? {
         state.withLock { cur in
             guard !cur.cancelled else { return nil }
-            let coordinator = NSFileCoordinator()
-            cur.coordinator = coordinator
-            return coordinator
+            let coord = NSFileCoordinator(); cur.coordinator = coord; return coord
         }
     }
 
@@ -27,129 +20,74 @@ final class IOSCoordinatorHandle: @unchecked Sendable {
     }
 }
 
-private final class IOSDeadlineRace<Value: Sendable>: Sendable {
-    private struct State {
-        var continuation: CheckedContinuation<Value, Error>?
-        var claimed = false
-        var early: Result<Value, Error>?
-    }
-
+final class IOSDeadlineRace<Value: Sendable>: Sendable {
+    private struct State { var cont: CheckedContinuation<Value, Error>?, claimed = false, early: Result<Value, Error>? }
     private let state = Mutex(State())
 
-    func store(_ continuation: CheckedContinuation<Value, Error>) {
-        let early: Result<Value, Error>? = state.withLock { cur in
-            if cur.claimed, let result = cur.early { return result }
-            cur.continuation = continuation
-            return nil
-        }
-        if let early { continuation.resume(with: early) }
+    func store(_ cont: CheckedContinuation<Value, Error>) {
+        if let early = state.withLock({ cur -> Result<Value, Error>? in
+            if cur.claimed, let res = cur.early { return res }; cur.cont = cont; return nil
+        }) { cont.resume(with: early) }
     }
 
     @discardableResult
     func claim(_ result: Result<Value, Error>) -> Bool {
         let (won, cont) = state.withLock { cur -> (Bool, CheckedContinuation<Value, Error>?) in
             guard !cur.claimed else { return (false, nil) }
-            cur.claimed = true
-            let waiting = cur.continuation
-            cur.continuation = nil
-            if waiting == nil { cur.early = result }
-            return (true, waiting)
+            cur.claimed = true; let waiting = cur.cont; cur.cont = nil
+            if waiting == nil { cur.early = result }; return (true, waiting)
         }
-        cont?.resume(with: result)
-        return won
+        cont?.resume(with: result); return won
     }
 }
 
 enum IOSCoordinatedIOExecutor {
-    private static let coordinationQueue = DispatchQueue(
-        label: "app.plainsong.workspace-coordination", qos: .userInitiated, attributes: .concurrent
-    )
+    private static let queue = DispatchQueue(label: "app.plainsong.workspace-coordination",
+                                             qos: .userInitiated, attributes: .concurrent)
 
-    static func raceDrained<Value: Sendable>(
-        timeoutNanoseconds: UInt64,
-        onDrain: @escaping @Sendable (Result<Value, Error>) async -> Void,
-        body: @escaping @Sendable () async throws -> Value
-    ) async throws -> Value {
-        let race = IOSDeadlineRace<Value>()
-        let operation = Task { try await body() }
-        let timeoutTask = Task {
+    static func raceDrained<V: Sendable>(
+        timeoutNanoseconds: UInt64, onDrain: @escaping @Sendable (Result<V, Error>) async -> Void,
+        body: @escaping @Sendable () async throws -> V
+    ) async throws -> V {
+        let race = IOSDeadlineRace<V>(), op = Task { try await body() }
+        let timer = Task {
             do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
-            guard race.claim(.failure(IOSDrainingCoordinationFailure(
-                isCancellation: false, failure: .coordinationFailed
-            ))) else { return }
-            operation.cancel()
-            await onDrain(operation.result)
+            guard race.claim(.failure(IOSDrainingCoordinationFailure(isCancellation: false))) else { return }
+            op.cancel(); await onDrain(op.result)
         }
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                race.store(continuation)
-                Task {
-                    let result = await operation.result
-                    timeoutTask.cancel()
-                    _ = race.claim(result)
-                }
+            try await withCheckedThrowingContinuation { cont in
+                race.store(cont); Task { let res = await op.result; timer.cancel(); _ = race.claim(res) }
             }
         } onCancel: {
-            operation.cancel()
-            timeoutTask.cancel()
-            guard race.claim(.failure(IOSDrainingCoordinationFailure(
-                isCancellation: true, failure: .unavailable
-            ))) else { return }
-            Task { await onDrain(operation.result) }
+            op.cancel(); timer.cancel()
+            guard race.claim(.failure(IOSDrainingCoordinationFailure(isCancellation: true))) else { return }
+            Task { await onDrain(op.result) }
         }
     }
 
-    static func coordinateReading<Value: Sendable>(
-        url: URL, options: NSFileCoordinator.ReadingOptions, timeoutNanoseconds: UInt64,
-        body: @escaping @Sendable (URL) throws -> Value
-    ) async throws -> Value {
-        try await execute(timeoutNanoseconds: timeoutNanoseconds) { coordinator in
-            var err: NSError?
-            var result: Result<Value, Error>?
-            coordinator.coordinate(readingItemAt: url, options: options, error: &err) { readURL in
-                result = Result { try body(readURL) }
-            }
-            return try unwrap(err, result)
-        }
-    }
-
-    static func coordinateWriting(
-        url: URL, options: NSFileCoordinator.WritingOptions, timeoutNanoseconds: UInt64,
-        body: @escaping @Sendable (URL) throws -> Void
-    ) async throws {
-        try await execute(timeoutNanoseconds: timeoutNanoseconds) { coordinator in
-            var err: NSError?
-            var result: Result<Void, Error>?
-            coordinator.coordinate(writingItemAt: url, options: options, error: &err) { writeURL in
-                result = Result { try body(writeURL) }
-            }
-            try unwrap(err, result)
-        }
-    }
-
-    private static func unwrap<Value>(_ err: NSError?, _ result: Result<Value, Error>?) throws -> Value {
-        if let err { throw IOSWorkspaceFailureMapping.map(err) }
-        guard let result else { throw IOSWorkspaceFailure.coordinationFailed }
-        return try result.get()
-    }
-
-    private static func execute<Value: Sendable>(
-        timeoutNanoseconds: UInt64, _ body: @escaping @Sendable (NSFileCoordinator) throws -> Value
-    ) async throws -> Value {
-        try Task.checkCancellation()
-        let handle = IOSCoordinatorHandle()
-        let resumed = Mutex(false)
+    static func coordinate<V: Sendable>(
+        url: URL, read: NSFileCoordinator.ReadingOptions = [], write: NSFileCoordinator.WritingOptions? = nil,
+        timeout: UInt64, body: @escaping @Sendable (URL) throws -> V
+    ) async throws -> V {
+        try Task.checkCancellation(); let handle = IOSCoordinatorHandle(), resumed = Mutex(false)
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let timeout = Task {
-                    do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
-                    handle.cancel()
-                }
-                coordinationQueue.async {
-                    let result: Result<Value, Error> = handle.begin().map { coord in Result { try body(coord) } }
-                        ?? .failure(CancellationError())
-                    timeout.cancel()
-                    if resumed.withLock({ let ok = !$0; $0 = true; return ok }) { continuation.resume(with: result) }
+            try await withCheckedThrowingContinuation { cont in
+                let timer = Task { do { try await Task.sleep(nanoseconds: timeout) } catch { return }; handle.cancel() }
+                queue.async {
+                    let result: Result<V, Error> = handle.begin().map { coord in
+                        Result {
+                            var err: NSError?, inner: Result<V, Error>?
+                            let run: (URL) -> Void = { coordURL in inner = Result { try body(coordURL) } }
+                            if let write {
+                                coord.coordinate(writingItemAt: url, options: write, error: &err, byAccessor: run)
+                            } else { coord.coordinate(readingItemAt: url, options: read, error: &err, byAccessor: run) }
+                            if let err { throw FailMap.map(err) }
+                            guard let inner else { throw WSErr.coordinationFailed }; return try inner.get()
+                        }
+                    } ?? .failure(CancellationError())
+                    timer.cancel()
+                    if resumed.withLock({ let ok = !$0; $0 = true; return ok }) { cont.resume(with: result) }
                 }
             }
         } onCancel: { handle.cancel() }
@@ -159,48 +97,36 @@ enum IOSCoordinatedIOExecutor {
 struct IOSSystemWorkspaceFilePort: IOSWorkspaceFilePort {
     private static let ownershipMagic: [UInt8] = [0x50, 0x53, 0x4F, 0x31]
     private static let resourceKeys: [URLResourceKey] = [
-        .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .isWritableKey,
-        .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
-        .ubiquitousItemDownloadingErrorKey, .ubiquitousItemIsDownloadingKey,
+        .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .isWritableKey, .isUbiquitousItemKey,
+        .ubiquitousItemDownloadingStatusKey, .ubiquitousItemDownloadingErrorKey, .ubiquitousItemIsDownloadingKey,
     ]
     var timeoutNanoseconds: UInt64 = IOSWorkspaceAccessPorts.defaultTimeoutNanoseconds
 
-    func metadata(url: URL, relativePath: String, root: URL) async throws -> IOSWorkspaceFileItem {
-        try await IOSCoordinatedIOExecutor.coordinateReading(
-            url: url, options: [.withoutChanges, .immediatelyAvailableMetadataOnly],
-            timeoutNanoseconds: timeoutNanoseconds
-        ) { readURL in
-            let proven = try IOSWorkspaceRootAuthority.proveExisting(readURL, root: root)
-            let logical = logicalFileURL(requested: url, relativePath: relativePath, root: root)
-            var info = try item(logicalURL: logical, statURL: proven, relativePath: relativePath, provedURL: proven)
-            if !IOSWorkspacePathAuthority.sameFile(url, root), try isSymbolicLink(readURL) { info.isSymlink = true }
-            return info
+    func metadata(url: URL, relativePath: String, root: URL) async throws -> FileItem {
+        let opts: NSFileCoordinator.ReadingOptions = [.withoutChanges, .immediatelyAvailableMetadataOnly]
+        return try await CoordIO.coordinate(url: url, read: opts, timeout: timeoutNanoseconds) { readURL in
+            let proven = try RootAuth.proveExisting(readURL, root: root), sameRoot = PathAuth.sameFile(url, root)
+            let logical = (sameRoot || WorkspaceRelativePath(spelling: relativePath) == nil)
+                ? url : PathAuth.childURL(root: root, relative: relativePath)
+            var info = try item(logical: logical, statURL: proven, rel: relativePath, proved: proven)
+            if !sameRoot, try Self.isSym(readURL) { info.isSymlink = true }; return info
         }
     }
 
-    func list(url: URL, relativePath: String, root: URL) async throws -> [IOSWorkspaceFileItem] {
+    func list(url: URL, relativePath: String, root: URL) async throws -> [FileItem] {
         try await list(url: url, relativePath: relativePath, root: root, resolvedRootPath: nil)
     }
 
-    func list(
-        url: URL, relativePath: String, root: URL, resolvedRootPath: String?
-    ) async throws -> [IOSWorkspaceFileItem] {
-        try await IOSCoordinatedIOExecutor.coordinateReading(
-            url: url, options: [.withoutChanges, .immediatelyAvailableMetadataOnly],
-            timeoutNanoseconds: timeoutNanoseconds
-        ) { readURL in
-            let proven = try resolvedRootPath.map { try IOSWorkspaceRootAuthority.proveExisting(readURL, rootReal: $0) }
-                ?? IOSWorkspaceRootAuthority.proveExisting(readURL, root: root)
-            return try FileManager.default.contentsOfDirectory(
-                at: proven, includingPropertiesForKeys: Self.resourceKeys, options: []
-            ).map { child in
-                let spelling = IOSWorkspacePathAuthority.childSpelling(
-                    parent: relativePath, name: child.lastPathComponent
-                )
-                let logical = IOSWorkspacePathAuthority.fileURL(
-                    path: IOSWorkspacePathAuthority.joined(root: root, relativePath: spelling)
-                )
-                return try item(logicalURL: logical, statURL: child, relativePath: spelling, provedURL: child)
+    func list(url: URL, relativePath: String, root: URL, resolvedRootPath: String?) async throws -> [FileItem] {
+        let opts: NSFileCoordinator.ReadingOptions = [.withoutChanges, .immediatelyAvailableMetadataOnly]
+        return try await CoordIO.coordinate(url: url, read: opts, timeout: timeoutNanoseconds) { readURL in
+            let proven = try RootAuth.proveExisting(readURL, root: root, rootReal: resolvedRootPath)
+            let children = try FileManager.default.contentsOfDirectory(at: proven,
+                                                                       includingPropertiesForKeys: Self.resourceKeys)
+            return try children.map { child in
+                let name = child.lastPathComponent, rel = relativePath.isEmpty ? name : "\(relativePath)/\(name)"
+                return try item(logical: PathAuth.childURL(root: root, relative: rel),
+                                statURL: child, rel: rel, proved: child)
             }
         }
     }
@@ -208,188 +134,112 @@ struct IOSSystemWorkspaceFilePort: IOSWorkspaceFilePort {
     func readFile(
         url: URL, relativePath: String, maximumByteCount: Int, root: URL
     ) async throws -> IOSWorkspaceFilePayload {
-        try await IOSCoordinatedIOExecutor.coordinateReading(
-            url: url, options: [.withoutChanges], timeoutNanoseconds: timeoutNanoseconds
-        ) { readURL in
-            let proven = try IOSWorkspaceRootAuthority.proveExisting(readURL, root: root)
-            if try isSymbolicLink(readURL) { throw IOSWorkspaceFailure.outsideGrant }
-            let info = try item(logicalURL: url, statURL: proven, relativePath: relativePath, provedURL: proven)
-            if info.isSymlink { throw IOSWorkspaceFailure.outsideGrant }
-            if info.isDirectory { throw IOSWorkspaceFailure.invalidPath }
-            if info.availability == .downloading { throw IOSWorkspaceFailure.downloading }
-            if info.availability == .offline { throw IOSWorkspaceFailure.offline }
-            if let size = info.fileSize, size > maximumByteCount { throw IOSWorkspaceFailure.tooLarge }
-            let data = try Self.readBounded(proven, maximumByteCount: maximumByteCount)
-            if data.count > maximumByteCount { throw IOSWorkspaceFailure.tooLarge }
-            return IOSWorkspaceFilePayload(data: data, coordinatedURL: proven)
+        try await CoordIO.coordinate(url: url, read: [.withoutChanges], timeout: timeoutNanoseconds) { readURL in
+            let proven = try RootAuth.proveExisting(readURL, root: root)
+            if try Self.isSym(readURL) { throw WSErr.outsideGrant }
+            let info = try item(logical: url, statURL: proven, rel: relativePath, proved: proven)
+            if info.isSymlink { throw WSErr.outsideGrant }; if info.isDirectory { throw WSErr.invalidPath }
+            if info.availability == .downloading { throw WSErr.downloading }
+            if info.availability == .offline { throw WSErr.offline }
+            if let size = info.fileSize, size > maximumByteCount { throw WSErr.tooLarge }
+            let data = try IOSDurableFile.readBounded(proven, limit: maximumByteCount)
+            if data.count > maximumByteCount { throw WSErr.tooLarge }
+            return .init(data: data, coordinatedURL: proven)
         }
     }
 
-    func createFile(url: URL, relativePath: String, data: Data, root: URL) async throws -> IOSWorkspaceFileItem {
-        if IOSDurableFile.existsNoFollow(url) { throw IOSWorkspaceFailure.alreadyExists }
-        try await ensureParentDirectories(for: url, root: root)
-        let ownershipBox = Mutex<Data?>(nil)
-        try await IOSCoordinatedIOExecutor.coordinateWriting(
-            url: url, options: [], timeoutNanoseconds: timeoutNanoseconds
-        ) { coordinatedURL in
-            let proven = try IOSWorkspaceRootAuthority.proveNewLeaf(coordinatedURL, root: root)
+    func createFile(url: URL, relativePath: String, data: Data, root: URL) async throws -> FileItem {
+        if IOSDurableFile.existsNoFollow(url) { throw WSErr.alreadyExists }
+        try await ensureParentDirectories(for: url, root: root); let ownershipBox = Mutex<Data?>(nil)
+        try await CoordIO.coordinate(url: url, write: [], timeout: timeoutNanoseconds) { coordURL in
+            let proven = try RootAuth.proveNewLeaf(coordURL, root: root)
             do { try IOSDurableFile.writeExclusive(data, to: proven, mode: 0o644) } catch let err as POSIXError {
-                throw Self.mapPOSIX(err.code.rawValue)
+                throw FailMap.mapPOSIX(err.code.rawValue, eloopAsExists: true)
             }
-            let identity = Self.ownershipIdentity(url: proven, data: data)
-            ownershipBox.withLock { $0 = identity }
+            ownershipBox.withLock { $0 = Self.ownershipIdentity(url: proven, data: data) }
         }
         let ownership = ownershipBox.withLock { $0 }
         do {
             var created = try await metadata(url: url, relativePath: relativePath, root: root)
-            created.providerIdentity = ownership
-            return created
+            created.providerIdentity = ownership; return created
         } catch {
-            let leaf = IOSPersistedLeaf(
-                url: url, relativePath: relativePath, byteCount: data.count, providerIdentity: ownership, root: root
-            )
-            throw IOSFilePersistedButUnreadable(
-                leaf: leaf, reason: (error as? IOSWorkspaceFailure) ?? IOSWorkspaceFailureMapping.map(error)
-            )
+            let leaf = IOSPersistedLeaf(url: url, relativePath: relativePath, byteCount: data.count,
+                                        providerIdentity: ownership, root: root)
+            throw IOSFilePersistedButUnreadable(leaf: leaf, reason: FailMap.map(error))
         }
     }
 
-    func removeIfOwned(url: URL, relativePath _: String, root: URL, providerIdentity: Data) async throws {
-        guard let expected = Self.parseOwnershipIdentity(providerIdentity) else {
-            throw IOSWorkspaceFailure.indeterminate
+    func removeIfOwned(url: URL, relativePath _: String, root: URL, providerIdentity id: Data) async throws {
+        guard id.count > 48, id.prefix(4).elementsEqual(Self.ownershipMagic) else { throw WSErr.indeterminate }
+        let (byteCount, resLen) = id.withUnsafeBytes {
+            (UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt64.self)),
+             UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 44, as: UInt32.self)))
         }
-        try await IOSCoordinatedIOExecutor.coordinateWriting(
-            url: url, options: .forDeleting, timeoutNanoseconds: timeoutNanoseconds
-        ) { coordinatedURL in
-            if try isSymbolicLink(coordinatedURL) { throw IOSWorkspaceFailure.indeterminate }
-            let proven = try IOSWorkspaceRootAuthority.proveExisting(coordinatedURL, root: root)
-            let values = try proven.resourceValues(
-                forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .fileResourceIdentifierKey]
-            )
-            guard values.isSymbolicLink != true, values.isDirectory != true,
-                  Self.resourceIdentifierBytes(from: values) == expected.resourceID,
-                  expected.byteCount <= UInt64(Int.max),
-                  values.fileSize.map({ UInt64(max($0, 0)) == expected.byteCount }) ?? true
-            else { throw IOSWorkspaceFailure.indeterminate }
-            let bytes = try Self.readBounded(proven, maximumByteCount: Int(expected.byteCount))
-            guard UInt64(bytes.count) == expected.byteCount,
-                  Data(SHA256.hash(data: bytes)) == expected.sha256
-            else { throw IOSWorkspaceFailure.indeterminate }
+        guard id.count == 48 + Int(resLen), resLen > 0, byteCount <= UInt64(Int.max) else { throw WSErr.indeterminate }
+        let expectedSHA = Data(id[12 ..< 44]), expectedID = Data(id[48...])
+        try await CoordIO.coordinate(url: url, write: .forDeleting, timeout: timeoutNanoseconds) { coordURL in
+            if try Self.isSym(coordURL) { throw WSErr.indeterminate }
+            let proven = try RootAuth.proveExisting(coordURL, root: root)
+            let vals = try proven.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey,
+                                                           .fileSizeKey, .fileResourceIdentifierKey])
+            guard vals.isSymbolicLink != true, vals.isDirectory != true, Self.resourceIDBytes(vals) == expectedID,
+                  vals.fileSize.map({ UInt64(max($0, 0)) == byteCount }) ?? true else { throw WSErr.indeterminate }
+            let bytes = try IOSDurableFile.readBounded(proven, limit: Int(byteCount))
+            guard UInt64(bytes.count) == byteCount, Data(SHA256.hash(data: bytes)) == expectedSHA
+            else { throw WSErr.indeterminate }
             try FileManager.default.removeItem(at: proven)
         }
     }
 
     private func ensureParentDirectories(for fileURL: URL, root: URL) async throws {
-        let resolvedRoot = IOSWorkspacePathAuthority.resolvedDirectory(root)
-        var missing: [URL] = []
-        var cursor = IOSWorkspacePathAuthority.fileURL(
-            path: IOSWorkspacePathAuthority.pathWithoutTrailingSlash(fileURL.deletingLastPathComponent())
-        )
-        while !IOSWorkspacePathAuthority.sameFile(cursor, root), !IOSDurableFile.existsNoFollow(cursor) {
-            guard IOSWorkspacePathAuthority.relativeSpelling(
-                root: root, resolvedRoot: resolvedRoot, file: cursor
-            ) != nil else { throw IOSWorkspaceFailure.outsideGrant }
-            missing.append(cursor)
-            let next = IOSWorkspacePathAuthority.fileURL(
-                path: IOSWorkspacePathAuthority.pathWithoutTrailingSlash(cursor.deletingLastPathComponent())
-            )
-            if IOSWorkspacePathAuthority.sameFile(next, cursor) { throw IOSWorkspaceFailure.outsideGrant }
-            cursor = next
+        let resolvedRoot = PathAuth.resolvedDirectory(root); var missing: [URL] = []
+        var cur = PathAuth.fileURL(path: PathAuth.pathWithoutTrailingSlash(fileURL.deletingLastPathComponent()))
+        while !PathAuth.sameFile(cur, root), !IOSDurableFile.existsNoFollow(cur) {
+            guard PathAuth.relativeSpelling(root: root, resolvedRoot: resolvedRoot, file: cur) != nil
+            else { throw WSErr.outsideGrant }
+            missing.append(cur)
+            let next = PathAuth.fileURL(path: PathAuth.pathWithoutTrailingSlash(cur.deletingLastPathComponent()))
+            if PathAuth.sameFile(next, cur) { throw WSErr.outsideGrant }; cur = next
         }
-        for directory in missing.reversed() {
-            try await IOSCoordinatedIOExecutor.coordinateWriting(
-                url: directory, options: [], timeoutNanoseconds: timeoutNanoseconds
-            ) { coordinatedDir in
-                let provenDir = try IOSWorkspaceRootAuthority.proveNewLeaf(coordinatedDir, root: root)
-                let path = provenDir.path(percentEncoded: false)
-                let mk = IOSDurableFile.retryEINTR { mkdir(path, 0o755) }
+        for dir in missing.reversed() {
+            try await CoordIO.coordinate(url: dir, write: [], timeout: timeoutNanoseconds) { coordDir in
+                let proven = try RootAuth.proveNewLeaf(coordDir, root: root)
+                let path = proven.path(percentEncoded: false), mk = IOSDurableFile.retryEINTR { mkdir(path, 0o755) }
                 guard mk.code != 0 else { return }
-                guard mk.err == EEXIST else { throw Self.mapPOSIX(mk.err) }
+                guard mk.err == EEXIST else { throw FailMap.mapPOSIX(mk.err, eloopAsExists: true) }
                 var stBuf = stat()
-                guard lstat(path, &stBuf) == 0, (stBuf.st_mode & S_IFMT) == S_IFDIR else {
-                    throw IOSWorkspaceFailure.outsideGrant
-                }
-                _ = try IOSWorkspaceRootAuthority.proveExisting(provenDir, root: root)
+                guard lstat(path, &stBuf) == 0, (stBuf.st_mode & S_IFMT) == S_IFDIR else { throw WSErr.outsideGrant }
+                _ = try RootAuth.proveExisting(proven, root: root)
             }
         }
     }
 
-    private func isSymbolicLink(_ url: URL) throws -> Bool {
+    private func item(logical: URL, statURL: URL, rel: String, proved: URL) throws -> FileItem {
+        let vals = try statURL.resourceValues(forKeys: Set(Self.resourceKeys))
+        let dl = vals.ubiquitousItemDownloadingStatus == .notDownloaded || vals.ubiquitousItemIsDownloading == true
+        let avail: IOSFileAvailability = vals.ubiquitousItemDownloadingError != nil
+            ? .offline : (dl ? .downloading : .available(canWrite: vals.isWritable ?? false))
+        return .init(relativePath: rel, url: logical, isDirectory: vals.isDirectory ?? false,
+                     isSymlink: vals.isSymbolicLink ?? false, fileSize: vals.fileSize,
+                     availability: avail, providerIdentity: nil, provedURL: proved)
+    }
+
+    private static func isSym(_ url: URL) throws -> Bool {
         try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true
     }
 
-    private func logicalFileURL(requested: URL, relativePath: String, root: URL) -> URL {
-        IOSWorkspacePathAuthority.sameFile(requested, root) || WorkspaceRelativePath(spelling: relativePath) == nil
-            ? requested
-            : IOSWorkspacePathAuthority.fileURL(
-                path: IOSWorkspacePathAuthority.joined(root: root, relativePath: relativePath)
-            )
-    }
-
-    private func item(
-        logicalURL: URL, statURL: URL, relativePath: String, provedURL: URL
-    ) throws -> IOSWorkspaceFileItem {
-        let values = try statURL.resourceValues(forKeys: Set(Self.resourceKeys))
-        let downloading = values.ubiquitousItemDownloadingStatus == .notDownloaded
-            || values.ubiquitousItemIsDownloading == true
-        let avail: IOSFileAvailability = values.ubiquitousItemDownloadingError != nil
-            ? .offline : (downloading ? .downloading : .available(canWrite: values.isWritable ?? false))
-        return IOSWorkspaceFileItem(
-            relativePath: relativePath, url: logicalURL,
-            isDirectory: values.isDirectory ?? false, isSymlink: values.isSymbolicLink ?? false,
-            fileSize: values.fileSize, availability: avail, providerIdentity: nil, provedURL: provedURL
-        )
-    }
-
     private static func ownershipIdentity(url: URL, data: Data) -> Data? {
-        guard let values = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]),
-              let resourceID = resourceIdentifierBytes(from: values), !resourceID.isEmpty
-        else { return nil }
-        var out = Data(ownershipMagic)
-        var countLE = UInt64(data.count).littleEndian
-        withUnsafeBytes(of: &countLE) { out.append(contentsOf: $0) }
-        out.append(contentsOf: SHA256.hash(data: data))
-        var lenLE = UInt32(resourceID.count).littleEndian
-        withUnsafeBytes(of: &lenLE) { out.append(contentsOf: $0) }
-        out.append(resourceID)
-        return out
+        guard let vals = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]),
+              let resID = resourceIDBytes(vals), !resID.isEmpty else { return nil }
+        var out = Data(ownershipMagic), countLE = UInt64(data.count).littleEndian
+        var lenLE = UInt32(resID.count).littleEndian
+        withUnsafeBytes(of: &countLE) { out.append(contentsOf: $0) }; out.append(contentsOf: SHA256.hash(data: data))
+        withUnsafeBytes(of: &lenLE) { out.append(contentsOf: $0) }; out.append(resID); return out
     }
 
-    private struct ParsedOwnership {
-        let byteCount: UInt64
-        let sha256: Data
-        let resourceID: Data
-    }
-
-    private static func parseOwnershipIdentity(_ data: Data) -> ParsedOwnership? {
-        guard data.count > 48, data.prefix(4).elementsEqual(ownershipMagic) else { return nil }
-        let byteCount = data
-            .withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt64.self)) }
-        let resLen = data
-            .withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 44, as: UInt32.self)) }
-        guard data.count == 48 + Int(resLen), resLen > 0 else { return nil }
-        return ParsedOwnership(byteCount: byteCount, sha256: Data(data[12 ..< 44]), resourceID: Data(data[48...]))
-    }
-
-    private static func resourceIdentifierBytes(from values: URLResourceValues) -> Data? {
-        guard let raw = values.fileResourceIdentifier else { return nil }
-        return (raw as? Data) ?? (try? NSKeyedArchiver.archivedData(withRootObject: raw, requiringSecureCoding: true))
-    }
-
-    private static func readBounded(_ url: URL, maximumByteCount: Int) throws -> Data {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let limit = maximumByteCount == .max ? maximumByteCount : max(maximumByteCount, 0) + 1
-        return try handle.read(upToCount: limit) ?? Data()
-    }
-
-    private static func mapPOSIX(_ code: Int32) -> IOSWorkspaceFailure {
-        switch code {
-        case EEXIST, ELOOP: .alreadyExists
-        case EACCES, EPERM: .permissionDenied
-        case EROFS: .readOnly
-        case ENOENT, ENOTDIR: .notFound
-        default: .coordinationFailed
+    private static func resourceIDBytes(_ vals: URLResourceValues) -> Data? {
+        vals.fileResourceIdentifier.flatMap {
+            ($0 as? Data) ?? (try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true))
         }
     }
 }
