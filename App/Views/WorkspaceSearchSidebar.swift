@@ -27,7 +27,10 @@ struct WorkspaceSearchSidebar: View {
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
-        WorkspaceSearchSidebarContent(searchStore: appState.windowState.workspaceSearchStore)
+        WorkspaceSearchSidebarContent(
+            searchStore: appState.windowState.workspaceSearchStore,
+            treeStore: appState.windowState.workspaceTreeStore
+        )
     }
 }
 
@@ -35,6 +38,7 @@ struct WorkspaceSearchSidebar: View {
 private struct WorkspaceSearchSidebarContent: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject var searchStore: WorkspaceSearchStore
+    @ObservedObject var treeStore: WorkspaceTreeStore
     @StateObject private var windowKeyState = WindowKeyStateTracker()
     /// Cancelable attempt ownership is deliberately non-published: scheduling focus from a
     /// mount/update callback must not mutate SwiftUI view state during that update.
@@ -77,6 +81,10 @@ private struct WorkspaceSearchSidebarContent: View {
     #endif
 
     var body: some View {
+        // The tree is the completion signal for a folder read. Reading it here makes this view
+        // re-evaluate from the tree store's publisher, even though AppState deliberately does not
+        // re-publish root capture state.
+        let _ = treeStore.tree
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 queryField
@@ -165,7 +173,7 @@ private struct WorkspaceSearchSidebarContent: View {
             refreshResultsPresentationMemo()
         }
         // Search is ready again once a folder read installs, and only the tree announces that.
-        .onReceive(appState.windowState.workspaceTreeStore.$tree) { _ in
+        .onChange(of: treeStore.tree) { _, _ in
             refreshResultsPresentationMemo()
         }
         #if DEBUG
