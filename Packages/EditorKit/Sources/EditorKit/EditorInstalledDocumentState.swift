@@ -75,13 +75,13 @@ struct EditorInstalledDocumentState {
 
         let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
         let preparedSource = preparedSourceSnapshot?.source ?? text.wrappedValue
-        let latestSelection = isInstalledDocument(documentBinding) ? latestSelection : nil
+        let publishedSelection = isInstalledDocument(documentBinding) ? self.latestSelection : nil
 
         return EditorDocumentTransitionCandidate(
             generation: nextCandidateGeneration,
             sourceText: preparedSource,
             sourceSnapshot: preparedSourceSnapshot,
-            requestedSelection: latestSelection ?? selection.wrappedValue,
+            requestedSelection: publishedSelection ?? selection.wrappedValue,
             navigationCommand: navigationCommand,
             text: text,
             selection: selection,
