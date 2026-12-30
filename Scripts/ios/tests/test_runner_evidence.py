@@ -110,6 +110,9 @@ class RunnerEvidenceTests(unittest.TestCase):
     def testLicenseDriftRejectsArchiveReuse(self):
         self.record()
         (self.repository / "LICENSE").write_text("changed license bytes\n")
+        with self.assertRaisesRegex(ValueError, "fingerprint changed"):
+            self.verify()
+
     def testPackageResolutionDriftRejectsArchiveReuse(self):
         self.record()
         (self.repository / "Package.resolved").write_text('{"pins": ["changed"]}\n')
