@@ -255,9 +255,6 @@ extension MarkdownTextViewCoordinator {
         if bindingTransition.revoked != nil || sourceReplaced {
             discardSourceHistory(in: textView)
         }
-        // Any queued selection receipt addressed the binding that was installed before
-        // this exact transition. Invalidate it before the new binding can be observed.
-        invalidateDeferredSelectionPublication()
         isNativeSourceSynchronized = true
         bindingTransition.notify(installationID: documentBindingInstallationID)
         bindingTransition.updateSourceSynchronizers(
