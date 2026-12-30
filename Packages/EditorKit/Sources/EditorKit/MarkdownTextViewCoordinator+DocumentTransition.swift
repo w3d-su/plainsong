@@ -22,18 +22,13 @@ struct EditorDocumentTransitionCandidate {
     func refreshingSourceSnapshotForRetry() -> EditorDocumentTransitionCandidate {
         let currentSnapshot = documentBinding?.sourceContract?.snapshot()
         let refreshedSource = currentSnapshot?.source ?? text.wrappedValue
-        let refreshedSelection: NSRange? = if case .navigate? = navigationCommand {
-            // A distinct monotonic navigation request owns its exact range. Do not let
-            // an unrelated Binding update replace that request while input is pending.
-            requestedSelection
-        } else {
-            selection.wrappedValue
-        }
         return EditorDocumentTransitionCandidate(
             generation: generation,
             sourceText: refreshedSource,
             sourceSnapshot: currentSnapshot,
-            requestedSelection: refreshedSelection,
+            // Keep the caret committed by marked-text input. A still-pending navigation
+            // is reapplied by the navigation state after installation.
+            requestedSelection: selection.wrappedValue,
             navigationCommand: navigationCommand,
             text: text,
             selection: selection,
@@ -255,9 +250,6 @@ extension MarkdownTextViewCoordinator {
         if bindingTransition.revoked != nil || sourceReplaced {
             discardSourceHistory(in: textView)
         }
-        // Any queued selection receipt addressed the binding that was installed before
-        // this exact transition. Invalidate it before the new binding can be observed.
-        invalidateDeferredSelectionPublication()
         isNativeSourceSynchronized = true
         bindingTransition.notify(installationID: documentBindingInstallationID)
         bindingTransition.updateSourceSynchronizers(
