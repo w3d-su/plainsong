@@ -3,355 +3,329 @@ import EditorKit
 import Foundation
 import MarkdownCore
 
-@MainActor
-extension AppState {
-    /// Publishes find chrome so SwiftUI sees `@Published`-style updates for the host box.
-    /// An identical value publishes nothing: the find counter is refreshed after every edit
-    /// while a query is active, and each publish re-renders every AppState observer.
-    @discardableResult
-    func setEditorFindUI(_ ui: EditorFindUIState) -> Bool {
-        guard !ui.isLiterallyIdentical(to: editorFindHost.ui) else { return false }
-        noteEditorReplaceFindChromeTransition(from: editorFindHost.ui, to: ui)
-        editorFindHost.ui = ui
-        objectWillChange.send()
-        return true
+@MainActor extension AppState {
+    enum EditorFindStepDirection { case next, previous }
+    var editorFindMatchHighlight: EditorFindMatchHighlightRequest? {
+        editorFindHost.ui.isBarVisible ? editorFindHost.matchHighlightRequest : nil
     }
 
-    /// Wire controller → App presentation/navigation once. Match completion is async and
-    /// debounced; a fixed sleep after `setQuery` races and leaves hits unmarked.
-    ///
-    /// Also installs `navigationIDProvider` so find shares App's workspace-search
-    /// high-water mark (F3 shared ID domain contract from PR B).
+    private var findBinding: EditorFindDocumentBinding {
+        .init(identity: activeEditorDocumentIdentity, text: shownSession.text,
+              revision: UInt64(max(0, shownSession.version)))
+    }
+
+    @discardableResult func setEditorFindUI(_ ui: EditorFindUIState) -> Bool {
+        let host = editorFindHost, old = host.ui; guard !ui.isLiterallyIdentical(to: old) else { return false }
+        if old.queryText != ui.queryText || old.matchCase != ui.matchCase || old.wholeWord != ui.wholeWord,
+           host.replaceBatch.isPreparing { host.replaceBatch.supersede() }
+        if old.isReplaceRowActive, !ui.isReplaceRowActive { clearEditorReplaceStatus() }
+        if old.isBarVisible != ui.isBarVisible || old.isReplaceExpanded != ui.isReplaceExpanded
+            || old.focusRequestID != ui.focusRequestID || old.focusAppliedID != ui.focusAppliedID
+            || old.focusSupersededID != ui.focusSupersededID { advanceEditorReplaceAuthorityGeneration() }
+        host.ui = ui; objectWillChange.send(); return true
+    }
+
+    @discardableResult func mutateEditorFindUI(_ update: (inout EditorFindUIState) -> Void) -> Bool {
+        var ui = editorFindHost.ui; update(&ui); return setEditorFindUI(ui)
+    }
+
     func ensureEditorFindSessionObserverInstalled() {
-        guard !editorFindHost.didInstallSessionObserver else { return }
-        editorFindHost.didInstallSessionObserver = true
-        installEditorReplacePresentationIfNeeded()
-        editorFindHost.controller.navigationIDProvider = { [weak self] in
-            guard let self else { return 0 }
-            return advanceEditorNavigationGeneration()
-        }
-        editorFindHost.controller.onSessionDidChange = { [weak self] in
-            guard let self else { return }
-            publishEditorFindSessionPresentation()
-            // While a generation is in flight, session is nil — cancel any already-published
-            // App navigation so a superseded range cannot still apply.
-            if editorFindHost.controller.session == nil,
-               editorFindHost.controller.pendingNavigationCommand == nil
-            {
+        let host = editorFindHost, ctrl = host.controller; guard !host.didInstallSessionObserver else { return }
+        host.didInstallSessionObserver = true; installEditorReplacePresentationIfNeeded()
+        ctrl.navigationIDProvider = { [weak self] in self?.advanceEditorNavigationGeneration() ?? 0 }
+        ctrl.onSessionDidChange = { [weak self] in
+            guard let self else { return }; publishEditorFindSessionPresentation()
+            if ctrl.session == nil, ctrl.pendingNavigationCommand == nil {
                 cancelPublishedFindNavigationOnSharedChannel()
-            } else {
-                applyEditorFindNavigationIfNeeded()
+            } else if let cmd = ctrl.pendingNavigationCommand,
+                      host.lastPublishedFindNavigationID.map({ cmd.id > $0 }) ?? true
+            {
+                host.lastPublishedFindNavigationID = cmd.id
+                publishEditorNavigationCommand(nil); publishEditorNavigationCommand(cmd)
             }
         }
     }
 
     func isEditorFindCommandContextActive() -> Bool {
-        guard hasOpenDocument else { return false }
-        if let override = editorFindHost.commandContextOverride { return override }
-        if editorFindHost.ui.isBarVisible, hasKeyWindowFindChromeFocus() { return true }
-        return EditorFindResponderSupport.keyWindowHasEditorOrFindField(override: editorFindHost.keyWindowOverride)
+        guard hasOpenDocument else { return false }; let host = editorFindHost
+        if let override = host.commandContextOverride { return override }
+        let num = host.keyWindowOverride.map { $0()?.windowNumber } ?? host.keyWindowNumberOverride
+            ?? NSApp.keyWindow?.windowNumber
+        if host.ui.isBarVisible, num.flatMap({ host.chromeFocusByWindow[$0] }) != nil { return true }
+        return EditorFindResponderSupport.keyWindowHasEditorOrFindField(override: host.keyWindowOverride)
     }
 
     func showOrRefocusEditorFind() {
         guard hasOpenDocument, isEditorFindCommandContextActive() else { return }
         ensureEditorFindSessionObserverInstalled()
-        refreshEditorFindCaretFromResponderIfPossible()
+        if let rng = editorSelectionUTF16() { editorFindHost.controller.setCaretAnchor(rng.location) }
         let wasVisible = editorFindHost.ui.isBarVisible
-        var ui = editorFindHost.ui
-        ui.isBarVisible = true
-        ui.requestFocusAndSelectAll()
-        setEditorFindUI(ui)
+        mutateEditorFindUI { $0.isBarVisible = true; $0.requestFocusAndSelectAll() }
         syncEditorFindControllerDocument()
-        if !wasVisible, !editorFindHost.ui.queryText.isEmpty {
-            pushEditorFindQueryToController()
-        }
+        if !wasVisible, !editorFindHost.ui.queryText.isEmpty { pushEditorFindQueryToController() }
     }
 
     func closeEditorFindBar() {
         guard editorFindHost.ui.isBarVisible else { return }
-        var ui = editorFindHost.ui
-        ui.closeBar()
-        setEditorFindUI(ui)
-        clearEditorFindChromeFocus()
-        cancelPublishedFindNavigationOnSharedChannel()
-        editorFindHost.controller.suspendNavigation()
-        requestEditorFocus()
+        mutateEditorFindUI { $0.isBarVisible = false; $0.supersedePendingFocus() }
+        clearEditorFindChromeFocus(); cancelPublishedFindNavigationOnSharedChannel()
+        editorFindHost.controller.suspendNavigation(); requestEditorFocus()
     }
 
-    @discardableResult
-    func closeEditorFindBarFromEditorEscape() -> Bool {
-        guard editorFindHost.ui.isBarVisible else { return false }
-        closeEditorFindBar()
-        return true
+    @discardableResult func closeEditorFindBarFromEditorEscape() -> Bool {
+        guard editorFindHost.ui.isBarVisible else { return false }; closeEditorFindBar(); return true
     }
 
     func closeEditorFindBarFromExitCommand() {
-        guard editorFindHost.ui.isBarVisible, !keyWindowFindFieldIsComposing() else { return }
-        closeEditorFindBar()
+        let busy = editorFindKeyWindow().map {
+            editorFindHost.replaceMarkedTextOwners.hasMarkedText(in: ObjectIdentifier($0))
+        } ?? false
+        if editorFindHost.ui.isBarVisible, !busy { closeEditorFindBar() }
     }
 
-    /// Abandon any unapplied Find focus request (⇧⌘F, external focus owners).
-    /// Does not change `focusRequestID` — keeps F7 token independence.
     func supersedePendingEditorFindFocus() {
-        var ui = editorFindHost.ui
-        let before = ui.focusSupersededID
-        ui.supersedePendingFocus()
-        guard ui.focusSupersededID != before else { return }
-        setEditorFindUI(ui)
+        mutateEditorFindUI { $0.supersedePendingFocus() }
     }
 
-    /// Consumes a focus request after the **key** window's owned query field is the real
-    /// first responder. Shared across the `WindowGroup` so a background window or a
-    /// remounted bar cannot replay a spent token. Idempotent for older/applied tokens.
     func markEditorFindFocusApplied(_ requestID: UInt64) {
-        guard requestID == editorFindHost.ui.focusRequestID,
-              EditorFindFocusArbitration.shouldApplyFocus(
-                  requestID: requestID,
-                  appliedID: editorFindHost.ui.focusAppliedID,
-                  supersededID: editorFindHost.ui.focusSupersededID,
-                  isKeyWindow: true
-              )
-        else {
-            return
-        }
-        var ui = editorFindHost.ui
-        ui.focusAppliedID = requestID
-        setEditorFindUI(ui)
+        let ui = editorFindHost.ui
+        if requestID == ui.focusRequestID, EditorFindFocusArbitration.shouldApplyFocus(
+            requestID: requestID, appliedID: ui.focusAppliedID, supersededID: ui.focusSupersededID, isKeyWindow: true
+        ) { mutateEditorFindUI { $0.focusAppliedID = requestID } }
     }
 
-    /// Consumes a select-all request after the **key** window's owned query field performed
-    /// it. Shared for the same reason as the focus receipt: a fresh coordinator in a second
-    /// window starts at zero and would otherwise replay a spent select-all, so the user's
-    /// next keystroke would replace the whole query.
     func markEditorFindSelectAllApplied(_ requestID: UInt64) {
-        guard requestID == editorFindHost.ui.selectAllRequestID,
-              requestID > 0,
-              requestID > editorFindHost.ui.selectAllAppliedID
-        else {
-            return
+        let ui = editorFindHost.ui
+        if requestID == ui.selectAllRequestID, requestID > 0, requestID > ui.selectAllAppliedID {
+            mutateEditorFindUI { $0.selectAllAppliedID = requestID }
         }
-        var ui = editorFindHost.ui
-        ui.selectAllAppliedID = requestID
-        setEditorFindUI(ui)
-    }
-
-    enum EditorFindStepDirection {
-        case next
-        case previous
     }
 
     func editorFindNext() {
-        guard isEditorFindCommandContextActive() else { return }
-        stepEditorFind(.next)
+        if isEditorFindCommandContextActive() { stepEditorFindFromBarControl(.next) }
     }
 
     func editorFindPrevious() {
-        guard isEditorFindCommandContextActive() else { return }
-        stepEditorFind(.previous)
+        if isEditorFindCommandContextActive() { stepEditorFindFromBarControl(.previous) }
     }
 
-    /// Next/previous triggered by the find bar's own chrome (buttons, Return in the field).
-    ///
-    /// Deliberately skips `isEditorFindCommandContextActive()`. That guard keeps *menu*
-    /// commands from firing when window focus is somewhere unrelated; a click or Return on
-    /// the bar is already unambiguous, and with Full Keyboard Access the focused control
-    /// may be a bar toggle or button that the responder check does not recognize.
     func stepEditorFindFromBarControl(_ direction: EditorFindStepDirection) {
-        stepEditorFind(direction)
+        guard hasOpenDocument else { return }; ensureEditorFindSessionObserverInstalled()
+        if let rng = editorSelectionUTF16() { editorFindHost.controller.setCaretAnchor(rng.location) }
+        if !editorFindHost.ui.isBarVisible { syncEditorFindControllerDocument() }
+        if direction == .next { editorFindHost.controller.findNext() } else { editorFindHost.controller.findPrevious() }
     }
 
-    private func stepEditorFind(_ direction: EditorFindStepDirection) {
-        guard hasOpenDocument else { return }
-        ensureEditorFindSessionObserverInstalled()
-        refreshEditorFindCaretFromResponderIfPossible()
-        if !editorFindHost.ui.isBarVisible {
-            syncEditorFindControllerDocument()
-        }
-        // While session is nil (debounce), records a pending step intent bound to the
-        // in-flight query generation — does not re-push the query.
-        switch direction {
-        case .next: editorFindHost.controller.findNext()
-        case .previous: editorFindHost.controller.findPrevious()
-        }
-    }
-
-    /// ⌘E — macOS convention: set pattern from selection **without** showing/focusing the bar
-    /// and **without** auto-navigating (subsequent ⌘G jumps). Format ▸ Inline Code no longer
-    /// claims ⌘E (Decision Log).
     func useSelectionForEditorFind() {
-        guard hasOpenDocument else { return }
-        guard isEditorFindCommandContextActive() else { return }
-
+        guard hasOpenDocument, isEditorFindCommandContextActive() else { return }
         ensureEditorFindSessionObserverInstalled()
-        refreshEditorFindCaretFromResponderIfPossible()
-        let selection = currentEditorSelectionUTF16()
-        let text = shownSession.text as NSString
-        guard selection.location != NSNotFound,
-              selection.length > 0,
-              NSMaxRange(selection) <= text.length
-        else {
-            return
-        }
-        let selected = text.substring(with: selection)
-        guard !selected.isEmpty,
-              selected.utf16.count <= TextSearchEngine.maximumPatternUTF16Length,
-              !selected.contains(where: \.isNewline)
-        else {
-            return
-        }
-
-        var ui = editorFindHost.ui
-        ui.queryText = selected
-        setEditorFindUI(ui)
-        editorFindHost.controller.setCaretAnchor(selection.location)
-        syncEditorFindControllerDocument()
-        cancelPublishedFindNavigationOnSharedChannel()
-        // Pattern-only: recompute counter, no auto-jump (⌘G activates).
-        editorFindHost.controller.setQuery(
-            editorFindHost.ui.makeSearchQuery(),
-            emitsNavigation: false
-        )
+        let sel = editorSelectionUTF16() ?? NSRange(location: 0, length: 0), text = shownSession.text as NSString
+        editorFindHost.controller.setCaretAnchor(sel.location)
+        guard sel.location != NSNotFound, sel.length > 0, NSMaxRange(sel) <= text.length else { return }
+        let selected = text.substring(with: sel)
+        guard !selected.isEmpty, selected.utf16.count <= TextSearchEngine.maximumPatternUTF16Length,
+              !selected.contains(where: \.isNewline) else { return }
+        mutateEditorFindUI { $0.queryText = selected }
+        syncEditorFindControllerDocument(); cancelPublishedFindNavigationOnSharedChannel()
+        editorFindHost.controller.setQuery(editorFindHost.ui.makeQuery(), emitsNavigation: false)
     }
 
     func handleEditorFindQueryTextChange(_ text: String) {
-        ensureEditorFindSessionObserverInstalled()
-        var ui = editorFindHost.ui
-        ui.queryText = text
-        setEditorFindUI(ui)
+        ensureEditorFindSessionObserverInstalled(); mutateEditorFindUI { $0.queryText = text }
         syncEditorFindControllerDocument()
-        if let known = usableCachedEditorSelection() {
+        if let known = editorSelectionUTF16(probeLive: false) {
             editorFindHost.controller.setCaretAnchor(known.location)
         }
-        cancelPublishedFindNavigationOnSharedChannel()
-        pushEditorFindQueryToController()
-    }
-
-    func handleEditorFindOptionsChange() {
-        ensureEditorFindSessionObserverInstalled()
-        syncEditorFindControllerDocument()
-        cancelPublishedFindNavigationOnSharedChannel()
-        pushEditorFindQueryToController()
+        cancelPublishedFindNavigationOnSharedChannel(); pushEditorFindQueryToController()
     }
 
     func setEditorFindMatchCase(_ matchCase: Bool) {
         updateEditorFindOption(\.matchCase, to: matchCase)
     }
 
-    func setEditorFindWholeWord(_ wholeWord: Bool) {
-        updateEditorFindOption(\.wholeWord, to: wholeWord)
-    }
-
-    private func updateEditorFindOption(_ keyPath: WritableKeyPath<EditorFindUIState, Bool>, to value: Bool) {
+    func updateEditorFindOption(_ keyPath: WritableKeyPath<EditorFindUIState, Bool>, to value: Bool) {
         guard editorFindHost.ui[keyPath: keyPath] != value else { return }
-        var ui = editorFindHost.ui
-        ui[keyPath: keyPath] = value
-        setEditorFindUI(ui)
-        handleEditorFindOptionsChange()
+        mutateEditorFindUI { $0[keyPath: keyPath] = value }; ensureEditorFindSessionObserverInstalled()
+        syncEditorFindControllerDocument(); cancelPublishedFindNavigationOnSharedChannel()
+        pushEditorFindQueryToController()
     }
-
-    // MARK: - Internals
 
     func syncEditorFindControllerDocument() {
-        guard hasOpenDocument else {
-            editorFindHost.controller.clearForNoDocument()
-            return
-        }
-        let binding = EditorFindDocumentBinding(
-            identity: activeEditorDocumentIdentity,
-            text: shownSession.text,
-            revision: UInt64(max(0, shownSession.version))
-        )
-        if editorFindHost.controller.documentBinding.identity != binding.identity {
-            editorFindHost.controller.rebindDocument(binding)
-        } else if editorFindHost.controller.documentBinding.revision != binding.revision
-            || !ExactSourceText.matches(editorFindHost.controller.documentBinding.text, binding.text)
-        {
-            editorFindHost.controller.documentTextDidChange(
-                text: binding.text,
-                revision: binding.revision
-            )
-        } else if editorFindHost.controller.documentBinding.identity == nil {
-            editorFindHost.controller.rebindDocument(binding)
+        let ctrl = editorFindHost.controller; guard hasOpenDocument else { ctrl.clearForNoDocument(); return }
+        let binding = findBinding, cur = ctrl.documentBinding
+        if cur.identity != binding.identity || cur.identity == nil {
+            ctrl.rebindDocument(binding)
+        } else if cur.revision != binding.revision || !ExactSourceText.matches(cur.text, binding.text) {
+            ctrl.documentTextDidChange(text: binding.text, revision: binding.revision)
         }
     }
 
     func pushEditorFindQueryToController() {
         ensureEditorFindSessionObserverInstalled()
-        let query = editorFindHost.ui.makeSearchQuery()
-        if query.pattern.isEmpty {
-            editorFindHost.controller.setQuery(nil)
-            // onSessionDidChange refreshes chrome; still publish immediately for empty.
-            publishEditorFindSessionPresentation()
-            return
-        }
-        editorFindHost.controller.setQuery(query)
-        // Counter + selection apply via onSessionDidChange when the debounced match lands.
-    }
-
-    /// Find-match decoration for the focused editor (docs/editor-find-gates.md F8).
-    ///
-    /// Cached beside the controller rather than mirrored into `EditorFindUIState`: a query can
-    /// retain up to `EditorFindLimits.retainedMatchCeiling` matches. Materializing that array
-    /// from the controller on every `WorkspaceWindow.body` evaluation would put O(matches)
-    /// work on unrelated editor updates; putting it in the diffed UI state would make every
-    /// unrelated chrome update compare it.
-    ///
-    /// `nil` while the bar is closed, so closing find clears decoration instead of leaving the
-    /// last query lit behind a hidden bar.
-    var editorFindMatchHighlight: EditorFindMatchHighlightRequest? {
-        guard editorFindHost.ui.isBarVisible else { return nil }
-        return editorFindHost.matchHighlightRequest
+        if editorFindHost.ui.queryText.isEmpty {
+            editorFindHost.controller.setQuery(nil); publishEditorFindSessionPresentation()
+        } else { editorFindHost.controller.setQuery(editorFindHost.ui.makeQuery()) }
     }
 
     private func publishEditorFindSessionPresentation() {
-        let previousRequest = editorFindHost.matchHighlightRequest
-        if let session = editorFindHost.controller.session,
-           !session.query.pattern.isEmpty,
-           !session.matches.isEmpty
-        {
-            editorFindHost.matchHighlightRequest = EditorFindMatchHighlightRequest(
-                generation: editorFindHost.controller.queryGeneration,
-                matches: session.matches.map(\.range),
-                // `currentOrdinal` is the 1-based UI ordinal; the request wants a 0-based index.
-                currentIndex: session.currentOrdinal.map { $0 - 1 }
+        let host = editorFindHost, prev = host.matchHighlightRequest
+        host.matchHighlightRequest = host.controller.session.flatMap { sess in
+            guard !sess.query.pattern.isEmpty, !sess.matches.isEmpty else { return nil }
+            return .init(
+                generation: host.controller.queryGeneration, matches: sess.matches.map(\.range),
+                currentIndex: sess.currentOrdinal.map { $0 - 1 }
             )
-        } else {
-            editorFindHost.matchHighlightRequest = nil
         }
-        var ui = editorFindHost.ui
-        ui.applySessionPresentation(editorFindHost.controller.session)
-        // The highlight request is outside `ui`: publish it even when the chrome is unchanged.
-        if !setEditorFindUI(ui), editorFindHost.matchHighlightRequest != previousRequest {
-            objectWillChange.send()
-        }
+        if !mutateEditorFindUI({ $0.applySessionPresentation(host.controller.session) }),
+           host.matchHighlightRequest != prev { objectWillChange.send() }
     }
 
-    /// Publish the controller's pending navigation on the shared App channel.
-    /// IDs are already from `navigationIDProvider` → `advanceEditorNavigationGeneration`
-    /// (do **not** allocate a second ID here).
-    private func applyEditorFindNavigationIfNeeded() {
-        guard let command = editorFindHost.controller.pendingNavigationCommand else { return }
-        let id = command.id
-        if let last = editorFindHost.lastPublishedFindNavigationID, id <= last {
-            return
-        }
-        editorFindHost.lastPublishedFindNavigationID = id
-        // Deliberately no selection-cache write here. Publishing is not applying: EditorKit
-        // may leave the request pending (marked text, document not installed) or reject it
-        // outright, so ⌘E reads the editor's *applied* selection instead
-        // (`currentEditorSelectionUTF16`).
-        // Reassign so SwiftUI/EditorKit observes a new command value.
-        publishEditorNavigationCommand(nil)
-        publishEditorNavigationCommand(command)
-    }
-
-    /// Supersede any find (or other) navigation already on the shared channel with a newer cancel.
-    func cancelPublishedFindNavigationOnSharedChannel(
-        file: StaticString = #fileID,
-        line: UInt = #line
-    ) {
-        let id = advanceEditorNavigationGeneration()
-        editorFindHost.lastPublishedFindNavigationID = id
+    func cancelPublishedFindNavigationOnSharedChannel(file: StaticString = #fileID, line: UInt = #line) {
+        let id = advanceEditorNavigationGeneration(); editorFindHost.lastPublishedFindNavigationID = id
         publishEditorNavigationCommand(.cancel(id: id), file: file, line: line)
+    }
+
+    func notifyEditorFindDocumentDidChange() {
+        let host = editorFindHost, ctrl = host.controller
+        guard host.ui.isBarVisible || ctrl.query != nil else { return }
+        ensureEditorFindSessionObserverInstalled(); cancelPublishedFindNavigationOnSharedChannel()
+        let binding = findBinding
+        if ctrl.documentBinding.identity != binding.identity { ctrl.rebindDocument(binding) } else {
+            ctrl.documentTextDidChange(text: binding.text, revision: binding.revision)
+        }
+    }
+
+    func notifyEditorFindExternalContentDidReplace() {
+        advanceEditorReplaceAuthorityGeneration(); clearEditorReplaceStatus(); notifyEditorFindDocumentDidChange()
+    }
+
+    func notifyEditorFindExternalContentDidReplace(inWindowsShowing session: DocumentSession) {
+        allRegistryFacades.filter { $0.shownSession === session }.forEach {
+            $0.notifyEditorFindExternalContentDidReplace()
+        }
+    }
+
+    func notifyEditorFindDocumentIdentityDidRekey() {
+        let host = editorFindHost; advanceEditorReplaceAuthorityGeneration(); clearEditorReplaceStatus()
+        cancelPublishedFindNavigationOnSharedChannel(); host.latestKnownEditorSelection = nil
+        guard host.ui.isBarVisible || host.controller.query != nil else { return }
+        ensureEditorFindSessionObserverInstalled(); host.controller.rebindDocument(findBinding)
+    }
+
+    func notifyEditorFindDocumentIdentityDidRekey(inWindowsShowing session: DocumentSession) {
+        allRegistryFacades.filter { $0.shownSession === session }.forEach {
+            $0.notifyEditorFindDocumentIdentityDidRekey()
+        }
+    }
+
+    func notifyEditorFindWorkspaceSearchWillNavigate(to selection: NSRange) {
+        let host = editorFindHost, ctrl = host.controller
+        advanceEditorReplaceAuthorityGeneration(); clearEditorReplaceStatus(); host.latestKnownEditorSelection = nil
+        guard host.ui.isBarVisible || ctrl.query != nil else { return }
+        ensureEditorFindSessionObserverInstalled(); syncEditorFindControllerDocument()
+        guard let query = ctrl.query, !query.pattern.isEmpty else {
+            ctrl.cancelInFlightWork(); cancelPublishedFindNavigationOnSharedChannel(); return
+        }
+        ctrl.setCaretAnchor(selection.location); ctrl.setQuery(query, emitsNavigation: false)
+    }
+
+    func notifyEditorFindDocumentDidSwitch() {
+        let host = editorFindHost, ctrl = host.controller
+        advanceEditorReplaceAuthorityGeneration(); clearEditorReplaceStatus()
+        host.latestKnownEditorSelection = nil; cancelPublishedFindNavigationOnSharedChannel()
+        guard hasOpenDocument else {
+            ctrl.clearForNoDocument()
+            mutateEditorFindUI {
+                $0.isBarVisible = false; $0.supersedePendingFocus()
+                $0.isReplaceExpanded = false; $0.applySessionPresentation(nil)
+            }
+            clearEditorFindChromeFocus(); return
+        }
+        ensureEditorFindSessionObserverInstalled()
+        if host.ui.isBarVisible {
+            mutateEditorFindUI { $0.matchCounterText = ""; $0.isTruncated = false }; ctrl.rebindDocument(findBinding)
+        } else if ctrl.query != nil { ctrl.rebindDocument(findBinding) }
+    }
+
+    func notifyEditorFindWorkspaceDidClose() {
+        advanceEditorReplaceAuthorityGeneration(); cancelPublishedFindNavigationOnSharedChannel()
+        editorFindHost.controller.clearForNoDocument(); editorFindHost.latestKnownEditorSelection = nil
+        mutateEditorFindUI {
+            $0.isBarVisible = false; $0.supersedePendingFocus(); $0.queryText = ""; $0.isReplaceExpanded = false
+            $0.replacementText = ""; $0.replacementValidity = .valid; $0.applySessionPresentation(nil)
+        }
+        setEditorReplaceReplacement(""); clearEditorReplaceStatus(); clearEditorFindChromeFocus()
+    }
+
+    private func editorSelectionUTF16(probeLive: Bool = true) -> NSRange? {
+        let len = (shownSession.text as NSString).length
+        if probeLive, let applied = EditorSelectionProbe.keyWindowAppliedEditorSelection(),
+           EditorFindAppliedSelectionPolicy.accepts(applied, identity: activeEditorDocumentIdentity,
+                                                    revision: shownSession.version, textUTF16Length: len)
+        {
+            editorFindHost.latestKnownEditorSelection = .init(
+                documentIdentity: applied.documentIdentity, sourceRevision: shownSession.version, range: applied.range
+            )
+            return applied.range
+        }
+        guard let known = editorFindHost.latestKnownEditorSelection,
+              known.documentIdentity == activeEditorDocumentIdentity,
+              known.sourceRevision == shownSession.version, NSMaxRange(known.range) <= len else { return nil }
+        return known.range
+    }
+
+    func setEditorFindChromeFocus(_ focus: EditorFindChromeFocus?, inWindowNumber windowNumber: Int?) {
+        guard let windowNumber, editorFindHost.chromeFocusByWindow[windowNumber] != focus else { return }
+        editorFindHost.chromeFocusByWindow[windowNumber] = focus
+        advanceEditorReplaceAuthorityGeneration(); objectWillChange.send()
+    }
+
+    func clearEditorFindChromeFocus() {
+        guard !editorFindHost.chromeFocusByWindow.isEmpty else { return }
+        editorFindHost.chromeFocusByWindow.removeAll()
+        advanceEditorReplaceAuthorityGeneration(); objectWillChange.send()
+    }
+
+    func editorFindKeyWindow() -> NSWindow? {
+        editorFindHost.keyWindowOverride != nil ? editorFindHost.keyWindowOverride?() : NSApp.keyWindow
+    }
+
+    func trackReplaceMarkedTextOwner(_ field: NSTextField, mounted: Bool) {
+        editorFindHost.replaceMarkedTextOwners.set(field, mounted: mounted)
+        advanceEditorReplaceAuthorityGeneration()
+    }
+
+    func handOffEditorReplaceFocus(fromRemoved identifier: String, in window: NSWindow) {
+        let ui = editorFindHost.ui, acc = EditorFindAccessibility.self
+        guard ui.isBarVisible, let root = window.contentView else { return }
+        var targets: [String] = []
+        if ui.isReplaceExpanded, identifier == acc.replaceCancelButton {
+            if editorFindHost.controller.query.map({ !$0.pattern.isEmpty }) == true, ui.replacementValidity == .valid {
+                targets.append(acc.replaceAllButton)
+            }
+            targets.append(acc.replacementField)
+        }
+        targets.append(acc.queryField)
+        for target in targets where target != identifier {
+            if let view = root.firstSubview(matching: { $0.accessibilityIdentifier() == target }),
+               window.makeFirstResponder(view) { return }
+        }
+    }
+
+    func scheduleStaleEditorReplaceBlockedStatusCheck() {
+        guard editorFindHost.replaceStatus?.blockedReason != nil,
+              !editorFindHost.isBlockedStatusCheckPending else { return }
+        editorFindHost.isBlockedStatusCheckPending = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }; editorFindHost.isBlockedStatusCheckPending = false
+            if let reason = editorFindHost.replaceStatus?.blockedReason,
+               editorReplaceAuthorizationDecision(for: shownSession) != .refused(reason) { clearEditorReplaceStatus() }
+        }
+    }
+
+    var allRegistryFacades: [AppState] {
+        var facades = KeyWindowRouter.shared.facades(in: registry)
+        if !facades.contains(where: { $0 === self }) { facades.insert(self, at: 0) }
+        return facades
     }
 }

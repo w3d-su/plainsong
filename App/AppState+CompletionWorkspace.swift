@@ -1,9 +1,12 @@
+import AppKit
+import Combine
+import EditorKit
 import Foundation
 import MarkdownCore
+import SwiftUI
 import WorkspaceKit
 
-@MainActor
-protocol WorkspaceSearchStreamProviding {
+@MainActor protocol WorkspaceSearchStreamProviding {
     func events(for request: WorkspaceSearchRequest) -> AsyncStream<WorkspaceSearchEvent>
 }
 
@@ -12,31 +15,13 @@ extension WorkspaceSearchService: WorkspaceSearchStreamProviding {}
 struct WorkspaceSearchState: Equatable {
     enum Phase: Equatable {
         case idle, debouncing, searching, completed
-        case validationFailure(WorkspaceSearchValidationError)
-        case serviceFailure(WorkspaceSearchServiceFailure)
+        case validationFailure(WorkspaceSearchValidationError), serviceFailure(WorkspaceSearchServiceFailure)
     }
 
-    var activeQuery: TextSearchQuery?
-    var queryGeneration: UInt64
-    var activeContext: WorkspaceSearchContext?
-    var phase: Phase
-    var fileResults: [WorkspaceSearchFileResult]
-    var skippedFiles: [WorkspaceSearchSkippedFile]
-    var progress: WorkspaceSearchProgress?
+    var activeQuery: TextSearchQuery?, queryGeneration: UInt64 = 0, activeContext: WorkspaceSearchContext?
+    var phase: Phase = .idle, fileResults: [WorkspaceSearchFileResult] = []
+    var skippedFiles: [WorkspaceSearchSkippedFile] = [], progress: WorkspaceSearchProgress?
     var summary: WorkspaceSearchSummary?
-
-    init(
-        activeQuery: TextSearchQuery? = nil, queryGeneration: UInt64 = 0,
-        activeContext: WorkspaceSearchContext? = nil, phase: Phase = .idle,
-        fileResults: [WorkspaceSearchFileResult] = [], skippedFiles: [WorkspaceSearchSkippedFile] = [],
-        progress: WorkspaceSearchProgress? = nil, summary: WorkspaceSearchSummary? = nil
-    ) {
-        self.activeQuery = activeQuery; self.queryGeneration = queryGeneration
-        self.activeContext = activeContext; self.phase = phase
-        self.fileResults = fileResults; self.skippedFiles = skippedFiles
-        self.progress = progress; self.summary = summary
-    }
-
     var isTruncated: Bool {
         summary?.isTruncated == true || fileResults.contains(where: \.isTruncated)
     }
@@ -51,161 +36,110 @@ struct WorkspaceSearchState: Equatable {
 }
 
 struct CompletionWorkspaceBaseCache {
-    let captureGeneration: UInt64
-    let currentFileLocation: WorkspaceFileSystemLocation
-    let base: CompletionWorkspaceBase?
-}
-
-enum CompletionWorkspaceBaseLookup: Sendable { case cached(CompletionWorkspaceBase?), uncached }
-enum ComputedCompletionWorkspaceBase: Sendable { case computed(CompletionWorkspaceBase?), notComputed }
-
-enum CompletionWorkspaceRefresh {
-    static func workspace(
-        currentFileLocation: WorkspaceFileSystemLocation?, snapshot: WorkspaceFileSnapshot?,
-        fileURL: URL?, text: String, baseLookup: CompletionWorkspaceBaseLookup
-    ) -> (CompletionWorkspace, ComputedCompletionWorkspaceBase) {
-        let provider = CompletionWorkspaceProvider()
-        guard let currentFileLocation, let snapshot else {
-            let ws = (try? provider.workspace(rootURL: nil, currentFileURL: fileURL, currentText: text, tree: nil))
-                ?? CompletionWorkspace(currentFilePath: fileURL?.lastPathComponent, currentFileHeadingAnchors: [])
-            return (ws, .notComputed)
-        }
-        let (base, computed): (CompletionWorkspaceBase?, ComputedCompletionWorkspaceBase)
-        switch baseLookup {
-        case let .cached(cached): (base, computed) = (cached, .notComputed)
-        case .uncached:
-            let computedBase = try? provider.workspaceBase(
-                rootAuthority: currentFileLocation.rootAuthority, currentFileLocation: currentFileLocation,
-                snapshot: snapshot
-            )
-            (base, computed) = (computedBase, .computed(computedBase))
-        }
-        guard let base else {
-            return (
-                CompletionWorkspace(currentFilePath: currentFileLocation.fileURL.lastPathComponent,
-                                    currentFileHeadingAnchors: []),
-                computed
-            )
-        }
-        return (provider.workspace(base: base, currentText: text), computed)
-    }
+    let captureGeneration: UInt64, currentFileLocation: FSLocation, base: CompletionWorkspaceBase?
 }
 
 extension CompletionWorkspace {
     func isLiterallyIdentical(to other: CompletionWorkspace) -> Bool {
-        func same(_ lhs: [String], _ rhs: [String]) -> Bool {
-            lhs.elementsEqual(rhs) { ExactSourceText.matches($0, $1) }
-        }
-        let pathMatches = switch (currentFilePath, other.currentFilePath) {
-        case (nil, nil): true
-        case let (lhs?, rhs?): ExactSourceText.matches(lhs, rhs)
-        default: false
-        }
-        return pathMatches && same(markdownFilePaths, other.markdownFilePaths)
-            && same(imageFilePaths, other.imageFilePaths)
+        let same: ([String], [String]) -> Bool = { $0.elementsEqual($1) { ExactSourceText.matches($0, $1) } }
+        let pathOK = (currentFilePath == nil && other.currentFilePath == nil)
+            || (currentFilePath != nil && other.currentFilePath != nil
+                && ExactSourceText.matches(currentFilePath!, other.currentFilePath!))
+        return pathOK && same(markdownFilePaths, other.markdownFilePaths) && same(imageFilePaths, other.imageFilePaths)
             && same(currentFileHeadingAnchors, other.currentFileHeadingAnchors)
-            && same(frontmatterKeys, other.frontmatterKeys)
-            && same(componentNames, other.componentNames)
+            && same(frontmatterKeys, other.frontmatterKeys) && same(componentNames, other.componentNames)
             && same(recentlyUsedCompletionIDs, other.recentlyUsedCompletionIDs)
     }
 }
 
-private struct WorkspaceSearchDirtyOverlayInput: Sendable {
-    let fileURL: URL
-    let fileKind: FileKind
-    let text: String
+enum EditorLayoutMode: String, CaseIterable, Equatable {
+    case sourcePreview, sourceOnly, wysiwyg
+    var usesWYSIWYGPresentation: Bool {
+        self == .wysiwyg
+    }
+
+    func next(isWYSIWYGAvailable: Bool) -> EditorLayoutMode {
+        self == .sourcePreview ? .sourceOnly : self == .sourceOnly ? (isWYSIWYGAvailable ? .wysiwyg : .sourcePreview)
+            : .sourcePreview
+    }
 }
 
-@MainActor
-extension AppState {
+private struct DirtyOverlayInput: Sendable { let fileURL: URL, fileKind: FileKind, text: String }
+
+@MainActor extension AppState {
     func scheduleCompletionWorkspaceRefresh(
-        debounceNanoseconds: UInt64 = 0, workspaceGeneration expectedGeneration: UInt64? = nil
+        debounceNanoseconds: UInt64 = 0, workspaceGeneration expectedGen: UInt64? = nil
     ) {
         windowState.completionWorkspaceTask?.cancel()
-        let snapshot = workspaceRootContext.workspaceSnapshot
-        let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority
-        let captureGeneration = workspaceRootContext.workspaceInstalledCaptureGeneration
-        let generation = expectedGeneration ?? workspaceRootContext.workspaceGeneration
-        let fileURL = shownSession.fileURL
-        let text = shownSession.text
-        let currentLocation = completionCurrentFileLocation(rootAuthority: rootAuthority)
-        let baseLookup: CompletionWorkspaceBaseLookup =
-            if let cache = windowState.completionWorkspaceBaseCache, let captureGeneration, let currentLocation,
-            cache.captureGeneration == captureGeneration, cache.currentFileLocation == currentLocation
-            { .cached(cache.base) } else { .uncached }
-
+        let rctx = workspaceRootContext, snap = rctx.workspaceSnapshot, rootAuth = rctx.workspaceSearchRootAuthority
+        let capGen = rctx.workspaceInstalledCaptureGeneration, gen = expectedGen ?? rctx.workspaceGeneration
+        let (fileURL, text) = (shownSession.fileURL, shownSession.text)
+        let loc: FSLocation? = if let ret = retainedAnchoredSessionLocation(for: shownSession) {
+            ret.rootAuthority == rootAuth ? ret : nil
+        } else {
+            rootAuth.flatMap { auth in
+                fileURL.flatMap { try? auth.relativePath(forFileURL: $0) }
+                    .flatMap { try? auth.location(relativePath: $0) }
+            }
+        }
+        let cache = windowState.completionWorkspaceBaseCache
+        let useCache = cache.map { capGen == $0.captureGeneration && loc == $0.currentFileLocation } ?? false
+        let cached: CompletionWorkspaceBase?? = useCache ? .some(cache?.base) : nil
         windowState.completionWorkspaceTask = Task { @MainActor [weak self] in
             if debounceNanoseconds > 0 {
                 do { try await Task.sleep(nanoseconds: debounceNanoseconds) } catch { return }
             }
-            let (workspace, computedBase) = await Task.detached(priority: .utility) {
-                CompletionWorkspaceRefresh.workspace(
-                    currentFileLocation: currentLocation, snapshot: snapshot,
-                    fileURL: fileURL, text: text, baseLookup: baseLookup
-                )
-            }.value
-            guard let self, !Task.isCancelled, workspaceRootContext.workspaceGeneration == generation,
-                  rootAuthority == nil ||
-                  (workspaceRootContext.workspaceInstalledCaptureGeneration == generation && workspaceRootContext
-                      .workspaceSearchRootAuthority == rootAuthority)
-            else { return }
-            if case let .computed(base) = computedBase, let captureGeneration, let currentLocation,
-               workspaceRootContext.workspaceInstalledCaptureGeneration == captureGeneration
+            let (ws, computed) = await Self.computeCompletionWorkspace(
+                loc: loc, snap: snap, fileURL: fileURL, text: text, cached: cached
+            )
+            guard let self, !Task.isCancelled, workspaceRootContext.workspaceGeneration == gen,
+                  rootAuth == nil || (workspaceRootContext.workspaceInstalledCaptureGeneration == gen
+                      && workspaceRootContext.workspaceSearchRootAuthority == rootAuth) else { return }
+            if let base = computed, let capGen, let loc,
+               workspaceRootContext.workspaceInstalledCaptureGeneration == capGen
             {
-                windowState.completionWorkspaceBaseCache = CompletionWorkspaceBaseCache(
-                    captureGeneration: captureGeneration, currentFileLocation: currentLocation, base: base
-                )
+                windowState.completionWorkspaceBaseCache = .init(captureGeneration: capGen,
+                                                                 currentFileLocation: loc, base: base)
             }
-            guard !windowState.completionWorkspace.isLiterallyIdentical(to: workspace) else { return }
-            windowState.completionWorkspace = workspace
+            if !windowState.completionWorkspace.isLiterallyIdentical(to: ws) { windowState.completionWorkspace = ws }
         }
     }
 
-    private func completionCurrentFileLocation(rootAuthority: WorkspaceFileSystemRootAuthority?)
-        -> WorkspaceFileSystemLocation?
-    {
-        if let loc = retainedAnchoredSessionLocation(for: shownSession) {
-            return loc.rootAuthority == rootAuthority ? loc : nil
-        }
-        guard let rootAuthority, let fileURL = shownSession.fileURL,
-              let rel = try? rootAuthority.relativePath(forFileURL: fileURL)
-        else { return nil }
-        return try? rootAuthority.location(relativePath: rel)
+    private nonisolated static func computeCompletionWorkspace(
+        loc: FSLocation?, snap: WorkspaceFileSnapshot?, fileURL: URL?, text: String, cached: CompletionWorkspaceBase??
+    ) async -> (CompletionWorkspace, CompletionWorkspaceBase??) {
+        await Task.detached(priority: .utility) {
+            let prov = CompletionWorkspaceProvider()
+            guard let loc, let snap else {
+                let fb = CompletionWorkspace(currentFilePath: fileURL?.lastPathComponent, currentFileHeadingAnchors: [])
+                let res = try? prov.workspace(rootURL: nil, currentFileURL: fileURL, currentText: text, tree: nil)
+                return (res ?? fb, nil)
+            }
+            let base: CompletionWorkspaceBase? = if let hit = cached { hit } else {
+                try? prov.workspaceBase(rootAuthority: loc.rootAuthority, currentFileLocation: loc, snapshot: snap)
+            }
+            let comp: CompletionWorkspaceBase?? = cached != nil ? nil : .some(base)
+            guard let base else {
+                return (CompletionWorkspace(currentFilePath: loc.fileURL.lastPathComponent,
+                                            currentFileHeadingAnchors: []), comp)
+            }
+            return (prov.workspace(base: base, currentText: text), comp)
+        }.value
     }
 
-    func workspaceSearchDirtyOverlays(rootAuthority: WorkspaceFileSystemRootAuthority) async throws
-        -> WorkspaceSearchOverlayCollection
-    {
+    func workspaceSearchDirtyOverlays(rootAuthority: FSRootAuthority) async throws -> WorkspaceSearchOverlayCollection {
         let cached = registry.warmSessionEntries
-            .sorted { Self.workspaceSearchPathLessThan($0.url.absoluteString, $1.url.absoluteString) }
-            .map(\.session)
-        var seen: Set<ObjectIdentifier> = []
-        var inputs: [WorkspaceSearchDirtyOverlayInput] = []
-        for session in registry.sessions(from: [.windowDocuments]) + cached where session.isDirty {
-            let id = ObjectIdentifier(session)
-            let unanchored: WorkspaceFileSystemLocation? =
-                if case let .proven(proof)? = registry.table[session: id]
-                        .unanchoredOwnershipProof
-                {
-                    proof.installedWorkspaceLocation
-                } else {
-                    nil
-                }
-            let retained = anchoredSessionFileBinding(for: session)?.location ?? unanchored
-            guard seen.insert(id).inserted, retained?.rootAuthority == rootAuthority,
-                  let fileURL = retained?.fileURL, !registry.table[url: fileURL].isDetached,
-                  FileKind(url: fileURL) == session.fileKind
-            else { continue }
-            inputs.append(WorkspaceSearchDirtyOverlayInput(
-                fileURL: fileURL,
-                fileKind: session.fileKind,
-                text: session.text
-            ))
+            .sorted { Self.pathLT($0.url.absoluteString, $1.url.absoluteString) }.map(\.session)
+        var seen: Set<ObjectIdentifier> = [], inputs: [DirtyOverlayInput] = []
+        for ses in registry.sessions(from: [.windowDocuments]) + cached where ses.isDirty {
+            guard seen.insert(ObjectIdentifier(ses)).inserted,
+                  let ret = retainedWorkspaceFileLocation(for: ses), ret.rootAuthority == rootAuthority,
+                  !registry[ret.fileURL].isDetached, FileKind(url: ret.fileURL) == ses.fileKind else { continue }
+            inputs.append(.init(fileURL: ret.fileURL, fileKind: ses.fileKind, text: ses.text))
         }
         return try await withThrowingTaskGroup(of: WorkspaceSearchOverlayCollection.self) { group in
             group.addTask(priority: .utility) { [inputs] in
-                var seenPaths: [String] = []
-                var overlays: [WorkspaceSearchOverlay] = []
+                var seenPaths: [String] = [], overlays: [WorkspaceSearchOverlay] = []
                 for input in inputs {
                     try Task.checkCancellation()
                     guard let loc = try? rootAuthority.canonicalizedLocation(forFileURL: input.fileURL),
@@ -218,49 +152,34 @@ extension AppState {
                 return try WorkspaceSearchOverlayCollection(overlays)
             }
             defer { group.cancelAll() }
-            guard let overlays = try await group.next() else { throw CancellationError() }
-            return overlays
+            guard let overlays = try await group.next() else { throw CancellationError() }; return overlays
         }
     }
 
     func applyWorkspaceSearchEvent(
-        _ event: WorkspaceSearchEvent,
-        expectedContext: WorkspaceSearchContext,
-        taskToken: UUID
+        _ event: WorkspaceSearchEvent, expectedContext: WorkspaceSearchContext, taskToken: UUID
     ) {
         applyWorkspaceSearchEvents([event], expectedContext: expectedContext, taskToken: taskToken)
     }
 
     func applyWorkspaceSearchEvents(
-        _ events: [WorkspaceSearchEvent],
-        expectedContext: WorkspaceSearchContext,
-        taskToken: UUID
+        _ events: [WorkspaceSearchEvent], expectedContext: WorkspaceSearchContext, taskToken: UUID
     ) {
         guard !events.isEmpty, windowState.workspaceSearchTaskToken == taskToken,
               windowState.workspaceSearchState.phase == .searching else { return }
-        var state = windowState.workspaceSearchState
-        var mutated = false
+        var state = windowState.workspaceSearchState, mutated = false
         for event in events {
-            guard state.phase == .searching,
-                  workspaceSearchContextsMatch(event.context, expectedContext),
-                  isActiveWorkspaceSearchContext(event.context)
-            else { continue }
+            let ctx = event.searchContext
+            guard state.phase == .searching, workspaceSearchContextsMatch(ctx, expectedContext),
+                  isActiveWorkspaceSearchContext(ctx) else { continue }
             mutated = true
             switch event {
-            case let .fileResult(_, result): Self.upsertSorted(result, path: \.relativePath, into: &state.fileResults)
-            case let .skippedFile(_, skipped): Self.upsertSorted(
-                    skipped,
-                    path: \.relativePath,
-                    into: &state.skippedFiles
-                )
-            case let .progress(_, progress): state.progress = progress
-            case let .completed(_, summary):
-                state.summary = summary
-                state.skippedFiles = summary.skippedFiles.sorted { Self.workspaceSearchPathLessThan(
-                    $0.relativePath,
-                    $1.relativePath
-                ) }
-                state.phase = .completed
+            case let .fileResult(_, res): Self.upsertSorted(res, path: \.relativePath, into: &state.fileResults)
+            case let .skippedFile(_, skip): Self.upsertSorted(skip, path: \.relativePath, into: &state.skippedFiles)
+            case let .progress(_, prog): state.progress = prog
+            case let .completed(_, sum):
+                state.summary = sum; state.phase = .completed
+                state.skippedFiles = sum.skippedFiles.sorted { Self.pathLT($0.relativePath, $1.relativePath) }
             case let .failed(_, failure): state.phase = .serviceFailure(failure)
             case let .validationFailure(_, error): state.phase = .validationFailure(error)
             }
@@ -276,32 +195,107 @@ extension AppState {
         Self.upsertSorted(skipped, path: \.relativePath, into: &windowState.workspaceSearchState.skippedFiles)
     }
 
-    private static func upsertSorted<Element>(
-        _ item: Element,
-        path: KeyPath<Element, String>,
-        into list: inout [Element]
-    ) {
-        let target = item[keyPath: path]
-        var lo = 0; var hi = list.count
+    private static func upsertSorted<T>(_ item: T, path: KeyPath<T, String>, into list: inout [T]) {
+        let target = item[keyPath: path]; var lo = 0, hi = list.count
         while lo < hi {
             let mid = lo + (hi - lo) / 2
-            if workspaceSearchPathLessThan(list[mid][keyPath: path], target) { lo = mid + 1 } else { hi = mid }
+            if pathLT(list[mid][keyPath: path], target) { lo = mid + 1 } else { hi = mid }
         }
         var idx = lo
-        while idx < list.count, !workspaceSearchPathLessThan(target, list[idx][keyPath: path]) {
-            if ExactSourceText.matches(list[idx][keyPath: path], target) { list[idx] = item; return }
-            idx += 1
+        while idx < list.count, !pathLT(target, list[idx][keyPath: path]) {
+            if ExactSourceText.matches(list[idx][keyPath: path], target) { list[idx] = item; return }; idx += 1
         }
         list.insert(item, at: lo)
     }
 
-    static func workspaceSearchPathLessThan(_ first: String, _ second: String) -> Bool {
-        first.utf8.lexicographicallyPrecedes(second.utf8)
+    private static let pathLT: @Sendable (String, String) -> Bool = { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+    var isPreviewVisible: Bool {
+        layoutMode == .sourcePreview
+    }
+
+    func requestEditorFocus() {
+        editorFocusRequestID += 1
+    }
+
+    var isExperimentalWYSIWYGAvailable: Bool {
+        preferences.experimentalWYSIWYGEnabled && isWYSIWYGMechanismHealthy
+    }
+
+    var shouldUseWYSIWYGPresentation: Bool {
+        layoutMode == .wysiwyg && isExperimentalWYSIWYGAvailable
+    }
+
+    var layoutModeCommandTitle: String {
+        layoutMode == .sourcePreview ? "Show Source Only" : layoutMode == .wysiwyg ? "Show Source + Preview"
+            : (isExperimentalWYSIWYGAvailable ? "Show WYSIWYG (Experimental)" : "Show Preview")
+    }
+
+    func cycleLayoutMode() {
+        setLayoutMode(layoutMode.next(isWYSIWYGAvailable: isExperimentalWYSIWYGAvailable))
+    }
+
+    func togglePreview() {
+        cycleLayoutMode()
+    }
+
+    func dismissWYSIWYGFallbackMessage() {
+        if wysiwygFallbackMessage != nil { wysiwygFallbackMessage = nil }
+    }
+
+    func setLayoutMode(_ requested: EditorLayoutMode) {
+        if requested == .wysiwyg, !isExperimentalWYSIWYGAvailable {
+            let reason = preferences.experimentalWYSIWYGEnabled
+                ? "WYSIWYG editor mechanism is unhealthy" : "Experimental WYSIWYG is disabled"
+            applyLayoutMode(.sourceOnly, fallbackReason: reason)
+        } else { dismissWYSIWYGFallbackMessage(); applyLayoutMode(requested) }
+    }
+
+    func handleWYSIWYGMechanismFailure(_ reason: String) {
+        guard isWYSIWYGMechanismHealthy || layoutMode == .wysiwyg else { return }
+        isWYSIWYGMechanismHealthy = false; applyLayoutMode(.sourceOnly, fallbackReason: reason)
+    }
+
+    func observeCurrentDocument() {
+        windowState.documentChangeCancellable?.cancel()
+        windowState.documentChangeCancellable = Publishers.Merge3(
+            shownSession.$fileURL.dropFirst().map { _ in () }, shownSession.$fileKind.dropFirst().map { _ in () },
+            shownSession.$isDirty.dropFirst().map { _ in () }
+        ).sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    var currentDocumentRelativePathInWorkspace: String? {
+        guard let rootURL = workspaceRootURL else { return nil }; let rctx = workspaceRootContext
+        if let loc = retainedManagedSessionLocation(for: shownSession),
+           rctx.workspaceSearchRootAuthority.map({ loc.rootAuthority == $0 }) == true
+           || loc.rootAuthority.originalRootURL.matchesPath(rootURL) { return loc.relativePath }
+        guard let fileURL = shownSession.fileURL else { return nil }
+        let filePath = fileURL.standardizedFileURL.path(percentEncoded: false)
+        let canon = (rctx.workspaceSearchRootAuthority ?? rctx.registrationAuthority)?
+            .canonicalRootURL.standardizedFileURL.path(percentEncoded: false)
+        for rootPath in [rootURL.standardizedFileURL.path(percentEncoded: false)] + (canon.map { [$0] } ?? []) {
+            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            if filePath.hasPrefix(prefix) { return String(filePath.dropFirst(prefix.count)) }
+        }
+        return nil
+    }
+
+    func handlePreferencesChanged() {
+        if layoutMode == .wysiwyg, !isExperimentalWYSIWYGAvailable { setLayoutMode(.wysiwyg) }
+        objectWillChange.send(); scheduleAutosave()
+    }
+
+    private func applyLayoutMode(_ mode: EditorLayoutMode, fallbackReason: String? = nil) {
+        if let reason = fallbackReason {
+            let msg = "\(reason); falling back to source-only layout without changing source text."
+            wysiwygFallbackMessage = msg; NSLog("[Plainsong] %@", msg)
+        }
+        if layoutMode != mode { layoutMode = mode }
+        registry.userDefaults.set(mode.rawValue, forKey: Self.layoutModeDefaultsKey)
     }
 }
 
 private extension WorkspaceSearchEvent {
-    var context: WorkspaceSearchContext {
+    var searchContext: WorkspaceSearchContext {
         switch self {
         case let .fileResult(ctx, _), let .skippedFile(ctx, _), let .progress(ctx, _),
              let .completed(ctx, _), let .failed(ctx, _), let .validationFailure(ctx, _): ctx

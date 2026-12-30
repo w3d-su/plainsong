@@ -5,201 +5,109 @@ import WorkspaceKit
 
 struct DocumentJumpBar: View, Equatable {
     static let height: CGFloat = 30
-
-    let rootURL: URL?
-    let fileURL: URL?
+    let rootURL: URL?, fileURL: URL?
     var relativePathInWorkspace: String?
-    let fileKind: FileKind
-    let isSaving: Bool
-    let workspaceTree: () -> WorkspaceFileTree?
-    let openNode: (WorkspaceFileNode.ID) -> Void
+    let fileKind: FileKind, isSaving: Bool
+    let workspaceTree: () -> WorkspaceFileTree?, openNode: (WorkspaceFileNode.ID) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.rootURL == rhs.rootURL
-            && lhs.fileURL == rhs.fileURL
+        lhs.rootURL == rhs.rootURL && lhs.fileURL == rhs.fileURL
             && lhs.relativePathInWorkspace == rhs.relativePathInWorkspace
-            && lhs.fileKind == rhs.fileKind
-            && lhs.isSaving == rhs.isSaving
+            && lhs.fileKind == rhs.fileKind && lhs.isSaving == rhs.isSaving
     }
 
     var body: some View {
-        let segments = folderSegments
+        let segs: [FolderSegment] = {
+            guard let fileURL else { return [] }; let parent = fileURL.deletingLastPathComponent()
+            let names: [String]? = relativePathInWorkspace.map { $0.split(separator: "/").dropLast().map(String.init) }
+                ?? JumpBarMenus.relativePath(of: parent, under: rootURL)
+                .map { $0.split(separator: "/").map(String.init) }
+            guard let rootURL, let names else {
+                return [.init(id: parent.path(percentEncoded: false), name: parent.lastPathComponent,
+                              url: parent, path: nil, root: false)]
+            }
+            return [.init(id: rootURL.path(percentEncoded: false), name: rootURL.lastPathComponent,
+                          url: rootURL, path: [], root: true)] + names.indices.map { idx in
+                let path = Array(names[...idx])
+                let url = path.reduce(rootURL) { $0.appendingPathComponent($1, isDirectory: true) }
+                return .init(id: url.path(percentEncoded: false), name: names[idx], url: url, path: path, root: false)
+            }
+        }()
+        let fileName = fileURL?.lastPathComponent ?? "Untitled"
         HStack(spacing: 1) {
-            ForEach(segments) { segment in
-                Label {
-                    Text(segment.name).lineLimit(1).truncationMode(.middle)
-                } icon: {
-                    Image(systemName: segment.isRoot ? "folder.fill" : "folder")
-                        .foregroundStyle(segment.isRoot ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                }
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 2)
-                .overlay {
-                    JumpBarMenuTarget(
-                        accessibilityLabel: segment.name,
-                        hasPrimaryMenu: segment.treePath != nil,
-                        primaryMenu: { folderMenu(path: segment.treePath) },
-                        contextMenu: { JumpBarMenus.copyMenu(for: segment.url, rootURL: rootURL) }
-                    )
-                }
-                .layoutPriority(segment.isRoot ? 0.5 : 0)
-
-                Image(systemName: "chevron.compact.right")
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+            ForEach(segs) { seg in
+                HStack(spacing: 4) {
+                    Image(systemName: seg.root ? "folder.fill" : "folder").imageScale(.small)
+                        .foregroundStyle(seg.root ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    Text(seg.name).lineLimit(1).truncationMode(.middle)
+                }.foregroundStyle(.secondary).accessibilityHidden(true).padding(.horizontal, 4).padding(.vertical, 2)
+                    .overlay {
+                        JumpBarMenuTarget(accessibilityLabel: seg.name, hasPrimaryMenu: seg.path != nil,
+                                          primaryMenu: { folderMenu(path: seg.path) },
+                                          contextMenu: { JumpBarMenus.copyMenu(for: seg.url, rootURL: rootURL) })
+                    }.layoutPriority(seg.root ? 0.5 : 0)
+                Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary).accessibilityHidden(true)
             }
-
-            Label {
-                Text(fileName)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            HStack(spacing: 4) {
+                Image(systemName: "doc.text").imageScale(.small).foregroundStyle(.secondary)
+                Text(fileName).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                     .accessibilityIdentifier("plainsong.editor.fileName")
-                    .accessibilityLabel("Current editor file")
-                    .accessibilityValue(fileName)
-            } icon: {
-                Image(systemName: "doc.text").foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .overlay {
+                    .accessibilityLabel("Current editor file").accessibilityValue(fileName)
+            }.padding(.horizontal, 4).padding(.vertical, 2).overlay {
                 if let fileURL {
+                    let parent = fileURL.deletingLastPathComponent().lastPathComponent
                     JumpBarMenuTarget(
-                        accessibilityLabel: "Files in \(fileURL.deletingLastPathComponent().lastPathComponent)",
-                        hasPrimaryMenu: segments.last?.treePath != nil,
-                        primaryMenu: { folderMenu(path: segments.last?.treePath) },
+                        accessibilityLabel: "Files in \(parent)", hasPrimaryMenu: segs.last?.path != nil,
+                        primaryMenu: { folderMenu(path: segs.last?.path) },
                         contextMenu: { JumpBarMenus.copyMenu(for: fileURL, rootURL: rootURL) }
                     )
                 }
-            }
-            .layoutPriority(1)
-
-            Spacer(minLength: 8)
-            if isSaving { ProgressView().controlSize(.mini).accessibilityLabel("Saving") }
-            Text(fileKind.displayName)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .fixedSize()
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(.quaternary, in: Capsule())
-        }
-        .font(.callout)
-        .labelStyle(JumpBarLabelStyle())
-        .padding(.horizontal, 8)
-        .frame(height: Self.height)
-        .help(fileURL?.path(percentEncoded: false) ?? "Untitled")
-    }
-
-    private var fileName: String {
-        fileURL?.lastPathComponent ?? "Untitled"
+            }.layoutPriority(1)
+            Spacer(minLength: 8); if isSaving { ProgressView().controlSize(.mini).accessibilityLabel("Saving") }
+            Text(fileKind.displayName).font(.caption.weight(.medium)).foregroundStyle(.secondary).fixedSize()
+                .padding(.horizontal, 7).padding(.vertical, 2).background(.quaternary, in: Capsule())
+        }.font(.callout).padding(.horizontal, 8).frame(height: Self.height)
+            .help(fileURL?.path(percentEncoded: false) ?? "Untitled")
     }
 
     private func folderMenu(path: [String]?) -> NSMenu? {
-        guard let path else { return nil }
-        return JumpBarMenus.folderMenu(
-            path: path,
-            tree: workspaceTree(),
-            currentRelativePath: relativePathInWorkspace
-                ?? fileURL.flatMap { JumpBarMenus.relativePath(of: $0, under: rootURL) },
-            open: openNode
-        )
-    }
-
-    private var folderSegments: [FolderSegment] {
-        guard let fileURL else { return [] }
-        let parent = fileURL.deletingLastPathComponent()
-        let folderNames: [String]? = if let relativePathInWorkspace {
-            relativePathInWorkspace.split(separator: "/").dropLast().map(String.init)
-        } else if let relativeFolder = JumpBarMenus.relativePath(of: parent, under: rootURL) {
-            relativeFolder.split(separator: "/").map(String.init)
-        } else {
-            nil
-        }
-        guard let rootURL, let folderNames else {
-            return [FolderSegment(name: parent.lastPathComponent, url: parent, treePath: nil, isRoot: false)]
-        }
-        var segments = [FolderSegment(name: rootURL.lastPathComponent, url: rootURL, treePath: [], isRoot: true)]
-        for index in folderNames.indices {
-            let path = Array(folderNames[...index])
-            segments.append(FolderSegment(
-                name: folderNames[index],
-                url: path.reduce(rootURL) { $0.appendingPathComponent($1, isDirectory: true) },
-                treePath: path,
-                isRoot: false
-            ))
-        }
-        return segments
-    }
-}
-
-private struct FolderSegment: Identifiable {
-    let name: String
-    let url: URL
-    let treePath: [String]?
-    let isRoot: Bool
-    var id: String {
-        url.path(percentEncoded: false)
-    }
-}
-
-private struct JumpBarLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.icon.imageScale(.small)
-            configuration.title
+        path.flatMap {
+            let cur = relativePathInWorkspace ?? fileURL.flatMap { JumpBarMenus.relativePath(of: $0, under: rootURL) }
+            return JumpBarMenus.folderMenu(path: $0, tree: workspaceTree(), currentRelativePath: cur, open: openNode)
         }
     }
 }
 
-extension FileKind {
-    var displayName: String {
-        switch self {
-        case .markdown: "Markdown"
-        case .mdx: "MDX"
-        }
-    }
-}
+private struct FolderSegment: Identifiable { let id: String, name: String, url: URL, path: [String]?, root: Bool }
+extension FileKind { var displayName: String {
+    self == .markdown ? "Markdown" : "MDX"
+} }
 
 struct JumpBarMenuTarget: NSViewRepresentable {
     let accessibilityLabel: String
     var hasPrimaryMenu = true
-    let primaryMenu: () -> NSMenu?
-    let contextMenu: () -> NSMenu
+    let primaryMenu: () -> NSMenu?, contextMenu: () -> NSMenu
 
-    func makeNSView(context _: Context) -> TargetView {
-        let view = TargetView()
-        update(view)
-        return view
+    func makeNSView(context: Context) -> TargetView {
+        let vw = TargetView(); updateNSView(vw, context: context); return vw
     }
 
-    func updateNSView(_ view: TargetView, context _: Context) {
-        update(view)
-    }
-
-    private func update(_ view: TargetView) {
-        view.hasPrimaryMenu = hasPrimaryMenu
-        view.primaryMenu = primaryMenu
-        view.contextMenuProvider = contextMenu
-        view.setAccessibilityLabel(accessibilityLabel)
+    func updateNSView(_ vw: TargetView, context _: Context) {
+        vw.primaryMenu = primaryMenu; vw.contextMenuProvider = contextMenu; vw.setAccessibilityElement(true)
+        vw.setAccessibilityRole(hasPrimaryMenu ? .popUpButton : .staticText)
+        vw.setAccessibilityLabel(accessibilityLabel)
     }
 
     final class TargetView: NSView {
-        var hasPrimaryMenu = true
-        var primaryMenu: (() -> NSMenu?)?
-        var contextMenuProvider: (() -> NSMenu)?
+        var primaryMenu: (() -> NSMenu?)?, contextMenuProvider: (() -> NSMenu)?
         private var isHovered = false {
             didSet { needsDisplay = true }
         }
 
         override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(
-                rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self
-            ))
+            super.updateTrackingAreas(); trackingAreas.forEach(removeTrackingArea)
+            let opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect]
+            addTrackingArea(NSTrackingArea(rect: .zero, options: opts, owner: self))
         }
 
         override func mouseEntered(with _: NSEvent) {
@@ -211,14 +119,14 @@ struct JumpBarMenuTarget: NSViewRepresentable {
         }
 
         override func draw(_: NSRect) {
-            guard isHovered else { return }
-            NSColor.quaternaryLabelColor.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            if isHovered {
+                NSColor.quaternaryLabelColor.setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            }
         }
 
         override func mouseDown(with event: NSEvent) {
-            guard let menu = primaryMenu?() else { return super.mouseDown(with: event) }
-            popUp(menu)
+            if let menu = primaryMenu?() { popUp(menu) } else { super.mouseDown(with: event) }
         }
 
         override func menu(for _: NSEvent) -> NSMenu? {
@@ -230,34 +138,19 @@ struct JumpBarMenuTarget: NSViewRepresentable {
             isHovered = false
         }
 
-        override func isAccessibilityElement() -> Bool {
-            true
-        }
-
-        override func accessibilityRole() -> NSAccessibility.Role? {
-            hasPrimaryMenu ? .popUpButton : .staticText
-        }
-
         override func accessibilityPerformPress() -> Bool {
-            guard let menu = primaryMenu?() else { return false }
-            popUp(menu)
-            return true
+            guard let menu = primaryMenu?() else { return false }; popUp(menu); return true
         }
 
         override func accessibilityPerformShowMenu() -> Bool {
-            guard let menu = contextMenuProvider?() else { return false }
-            popUp(menu)
-            return true
+            guard let menu = contextMenuProvider?() else { return false }; popUp(menu); return true
         }
     }
 }
 
-@MainActor
-enum JumpBarMenus {
+@MainActor enum JumpBarMenus {
     static func folderMenu(
-        path: [String],
-        tree: WorkspaceFileTree?,
-        currentRelativePath: String?,
+        path: [String], tree: WorkspaceFileTree?, currentRelativePath: String?,
         open: @escaping (WorkspaceFileNode.ID) -> Void
     ) -> NSMenu? {
         guard var node = tree?.root else { return nil }
@@ -269,64 +162,44 @@ enum JumpBarMenus {
     }
 
     static func copyMenu(for url: URL, rootURL: URL?) -> NSMenu {
-        let menu = NSMenu()
-        let name = url.lastPathComponent
+        let menu = NSMenu(), name = url.lastPathComponent
+        let copy: (String) -> Void = {
+            NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0, forType: .string)
+        }
         menu.addItem(ClosureMenuItem(title: "Copy “\(name)”") { copy(name) })
         menu.addItem(ClosureMenuItem(title: "Copy Path") { copy(url.path(percentEncoded: false)) })
-        if let relativePath = relativePath(of: url, under: rootURL), !relativePath.isEmpty {
-            menu.addItem(ClosureMenuItem(title: "Copy Relative Path") { copy(relativePath) })
+        if let rel = relativePath(of: url, under: rootURL), !rel.isEmpty {
+            menu.addItem(ClosureMenuItem(title: "Copy Relative Path") { copy(rel) })
         }
-        menu.addItem(.separator())
-        menu.addItem(ClosureMenuItem(title: "Show in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        })
+        menu.addItem(.separator()); menu.addItem(ClosureMenuItem(title: "Show in Finder") { revealInFinder(url) })
         return menu
     }
 
     static func relativePath(of url: URL, under rootURL: URL?) -> String? {
-        guard let rootURL else { return nil }
-        let resolvedCandidate = WorkspaceRootContainment.normalizedDirectoryPath(
-            url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
-        )
-        let resolvedRoot = WorkspaceRootContainment.normalizedDirectoryPath(
-            WorkspaceRootContainment.resolvedRootURL(rootURL).path(percentEncoded: false)
-        )
-        if resolvedCandidate == resolvedRoot { return "" }
-        return try? WorkspaceRootContainment.relativePath(for: url, rootURL: rootURL)
-    }
-
-    private static func copy(_ string: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
+        guard let rootURL else { return nil }; let norm = WorkspaceRootContainment.normalizedDirectoryPath
+        let cand = norm(url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false))
+        let root = norm(WorkspaceRootContainment.resolvedRootURL(rootURL).path(percentEncoded: false))
+        return cand == root ? "" : try? WorkspaceRootContainment.relativePath(for: url, rootURL: rootURL)
     }
 }
 
 private final class WorkspaceFolderMenu: NSMenu, NSMenuDelegate {
-    private let folder: WorkspaceFileNode
-    private let currentRelativePath: String?
-    private let open: (WorkspaceFileNode.ID) -> Void
+    private let folder: WorkspaceFileNode, currentRelativePath: String?, open: (WorkspaceFileNode.ID) -> Void
 
     init(folder: WorkspaceFileNode, currentRelativePath: String?, open: @escaping (WorkspaceFileNode.ID) -> Void) {
-        self.folder = folder
-        self.currentRelativePath = currentRelativePath
-        self.open = open
-        super.init(title: folder.name)
-        autoenablesItems = false
-        delegate = self
+        self.folder = folder; self.currentRelativePath = currentRelativePath; self.open = open
+        super.init(title: folder.name); autoenablesItems = false; delegate = self
     }
 
-    @available(*, unavailable)
-    required init(coder _: NSCoder) {
+    @available(*, unavailable) required init(coder _: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu.items.isEmpty else { return }
         guard !folder.children.isEmpty else {
-            let empty = NSMenuItem(title: "No Items", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-            return
+            let empty = NSMenuItem(title: "No Items", action: nil, keyEquivalent: ""); empty.isEnabled = false
+            menu.addItem(empty); return
         }
         for child in folder.children {
             if child.isDirectory {
@@ -334,12 +207,9 @@ private final class WorkspaceFolderMenu: NSMenu, NSMenuDelegate {
                 item.submenu = WorkspaceFolderMenu(folder: child, currentRelativePath: currentRelativePath, open: open)
                 menu.addItem(item)
             } else {
-                let nodeID = child.id
-                let open = open
-                let item = ClosureMenuItem(title: child.name) { open(nodeID) }
+                let id = child.id, open = open, item = ClosureMenuItem(title: child.name) { open(id) }
                 item.isEnabled = child.isEditableMarkdown
-                item.state = child.relativePath == currentRelativePath ? .on : .off
-                menu.addItem(item)
+                item.state = child.relativePath == currentRelativePath ? .on : .off; menu.addItem(item)
             }
         }
     }
@@ -347,19 +217,15 @@ private final class WorkspaceFolderMenu: NSMenu, NSMenuDelegate {
 
 private final class ClosureMenuItem: NSMenuItem {
     private let handler: () -> Void
-
     init(title: String, handler: @escaping () -> Void) {
-        self.handler = handler
-        super.init(title: title, action: #selector(runHandler), keyEquivalent: "")
-        target = self
+        self.handler = handler; super.init(title: title, action: #selector(run), keyEquivalent: ""); target = self
     }
 
-    @available(*, unavailable)
-    required init(coder _: NSCoder) {
+    @available(*, unavailable) required init(coder _: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
 
-    @objc private func runHandler() {
+    @objc private func run() {
         handler()
     }
 }

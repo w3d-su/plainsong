@@ -1,7 +1,140 @@
+import Darwin
 import EditorKit
 import Foundation
 import MarkdownCore
 import WorkspaceKit
+
+let editorImagePathComps: @Sendable (String) -> [String] = {
+    $0.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+}
+
+private let statID: @Sendable (stat) -> WSFileID = {
+    WSFileID(device: UInt64(UInt32(bitPattern: $0.st_dev)), inode: UInt64($0.st_ino))
+}
+
+func withScopedImageLoc<T>(_ loc: FSLocation, _ body: () throws -> T) rethrows -> T {
+    try SecurityScopedAccess.withAccess(to: loc.securityScopedURL, body)
+}
+
+struct EditorImageDirectoryLineage: Equatable, Sendable {
+    let root: FSRootAuthority, comps: [String], ids: [WSFileID]
+    static func capture(root: FSRootAuthority, comps: [String]) throws -> Self {
+        try Self(root: root, comps: comps, ids: walk(root: root, comps: comps).ids)
+    }
+
+    func validate() throws {
+        try validateChain { _ in () }
+    }
+
+    func validateChain<R>(_ body: (Int32) throws -> R) throws -> R {
+        try Self.walk(root: root, comps: comps, expectedIDs: ids, body: body).result
+    }
+
+    func sameAs(_ other: Self) -> Bool {
+        root == other.root && comps.count == other.comps.count && ids == other.ids
+            && zip(comps, other.comps).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
+    }
+
+    static func walk<R>(
+        root: FSRootAuthority, comps: [String], expectedIDs: [WSFileID]? = nil, body: (Int32) throws -> R = { _ in () }
+    ) throws -> (ids: [WSFileID], result: R) {
+        try root.proveSelectedSpellingNamesCapturedIdentity(selectedRootURL: root.originalRootURL)
+        let dirID: (Int32) throws -> WSFileID = { fd in
+            var st = stat()
+            guard Darwin.fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { throw WSFSError.namespaceChanged }
+            return statID(st)
+        }
+        var fd = root.canonicalRootURL.path(percentEncoded: false).withCString {
+            Darwin.open($0, O_SEARCH | O_DIRECTORY | O_CLOEXEC)
+        }
+        guard fd >= 0 else { throw WSFSError.namespaceChanged }; defer { Darwin.close(fd) }
+        var ids: [WSFileID] = []; ids.reserveCapacity(comps.count + 1)
+        let record: (WSFileID) throws -> Void = { id in
+            if let exp = expectedIDs,
+               ids.count >= exp.count || exp[ids.count] != id { throw WSFSError.namespaceChanged }
+            ids.append(id)
+        }
+        let rootID = try dirID(fd)
+        guard rootID == root.directoryMutationExpectation.identity else { throw WSFSError.namespaceChanged }
+        try record(rootID)
+        for comp in comps {
+            let next = comp.withCString { Darwin.openat(fd, $0, O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+            guard next >= 0 else {
+                let code = errno; throw (code == ELOOP || code == ENOTDIR) ? WSFSError.symbolicLink
+                    : (code == ENOENT ? .missing : .namespaceChanged)
+            }
+            do { try record(dirID(next)) } catch { Darwin.close(next); throw error }; Darwin.close(fd); fd = next
+        }
+        if let exp = expectedIDs, ids.count != exp.count { throw WSFSError.namespaceChanged }
+        return try (ids, body(fd))
+    }
+
+    static func regID(parent: Int32, leaf: String) throws -> WSFileID {
+        var st = stat()
+        guard leaf.withCString({ Darwin.fstatat(parent, $0, &st, AT_SYMLINK_NOFOLLOW) }) == 0 else {
+            throw errno == ENOENT ? WSFSError.missing : .unreadable
+        }
+        let kind = st.st_mode & S_IFMT; if kind == S_IFLNK { throw WSFSError.symbolicLink }
+        guard kind == S_IFREG else { throw WSFSError.notRegularFile }; return statID(st)
+    }
+}
+
+// swiftlint:disable:next type_name
+typealias RetainedEditorImageAssetDocumentAuthority = PreparedEditorImageAssetDocumentAuthority
+
+// swiftlint:disable:next type_name
+struct PreparedEditorImageAssetDocumentAuthority: @unchecked Sendable {
+    let location: FSLocation, identity: WSFileID, lineage: EditorImageDirectoryLineage, leaf: String, token: UUID
+
+    init(location: FSLocation, expected: WSFileID? = nil) throws {
+        let comps = editorImagePathComps(location.relativePath); guard let leaf = comps.last
+        else { throw WSFSError.missing }
+        let parents = Array(comps.dropLast()), root = location.rootAuthority
+        let (ids, leafID) = try EditorImageDirectoryLineage.walk(root: root, comps: parents) {
+            try EditorImageDirectoryLineage.regID(parent: $0, leaf: leaf)
+        }
+        if let expected, leafID != expected { throw WSFSError.namespaceChanged }
+        let lin = EditorImageDirectoryLineage(root: root, comps: parents, ids: ids); try lin.validate()
+        self.location = location; identity = leafID; lineage = lin; self.leaf = leaf; token = UUID()
+    }
+
+    func matches(location cand: FSLocation, identity candID: WSFileID) -> Bool {
+        location == cand && identity == candID
+    }
+
+    func validate() throws {
+        let leafID = try lineage.validateChain { try EditorImageDirectoryLineage.regID(parent: $0, leaf: leaf) }
+        guard leafID == identity else { throw WSFSError.namespaceChanged }
+    }
+
+    func validateLoadedIdentityAndNamespace(_ loadedID: WSFileID) throws {
+        guard loadedID == identity else { throw WSFSError.namespaceChanged }; try validate()
+    }
+
+    func rebind(expected: WSFileID) throws -> Self {
+        let rebound = try Self(location: location, expected: expected)
+        guard lineage.sameAs(rebound.lineage) else { throw WSFSError.namespaceChanged }; return rebound
+    }
+}
+
+struct PreparedEditorImageAssetDocumentRead: @unchecked Sendable {
+    let result: MarkdownFileReadResult, preparedAuthority: PrepImgAuth
+}
+
+func prepareEditorImageAssetDocumentAuthority(at loc: FSLocation, expecting id: WSFileID? = nil) throws -> PrepImgAuth {
+    try withScopedImageLoc(loc) { try PrepImgAuth(location: loc, expected: id) }
+}
+
+func prepareEditorImageAssetDocumentRead(
+    fileStore: MarkdownFileStore, at loc: FSLocation, expecting id: WSFileID? = nil
+) throws -> PreparedEditorImageAssetDocumentRead {
+    try withScopedImageLoc(loc) {
+        let prep = try PrepImgAuth(location: loc, expected: id)
+        let res = try fileStore.load(at: loc, expecting: prep.identity)
+        try prep.validateLoadedIdentityAndNamespace(res.metadata.identity)
+        return PreparedEditorImageAssetDocumentRead(result: res, preparedAuthority: prep)
+    }
+}
 
 final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
     private let provider: any WorkspaceImageThumbnailLoading
@@ -12,237 +145,137 @@ final class WorkspaceEditorImageThumbnailAdapter: EditorImageThumbnailLoading {
     func loadThumbnail(
         rootURL: URL, documentDirectoryRelativePath: String, source: String, maxPixelSize: Int
     ) async -> EditorImageThumbnailOutcome {
-        let outcome = await provider.loadThumbnail(
+        switch await provider.loadThumbnail(
             rootURL: rootURL, documentDirectoryRelativePath: documentDirectoryRelativePath,
             source: source, maxPixelSize: maxPixelSize
-        )
-        switch outcome {
-        case let .ready(thumb):
-            return .ready(EditorImageThumbnail(
-                pngData: thumb.pngData, pixelWidth: thumb.pixelWidth, pixelHeight: thumb.pixelHeight,
-                resolvedWorkspaceRelativePath: thumb.resolvedWorkspaceRelativePath,
-                contentModificationDate: thumb.contentModificationDate
-            ))
-        case let .stayRaw(reason): return .stayRaw(reason)
-        case .failed(.missingFile): return .failed(.missingFile)
-        case .failed(.unreadableFile): return .failed(.unreadableFile)
-        case .failed(.decodeFailed): return .failed(.decodeFailed)
-        case .failed(.emptyImage): return .failed(.emptyImage)
+        ) {
+        case let .ready(th):
+            .ready(EditorImageThumbnail(pngData: th.pngData, pixelWidth: th.pixelWidth, pixelHeight: th.pixelHeight,
+                                        resolvedWorkspaceRelativePath: th.resolvedWorkspaceRelativePath,
+                                        contentModificationDate: th.contentModificationDate))
+        case let .stayRaw(reason): .stayRaw(reason)
+        case let .failed(err):
+            .failed(err == .missingFile ? .missingFile : err == .unreadableFile ? .unreadableFile
+                : err == .decodeFailed ? .decodeFailed : .emptyImage)
         }
     }
 }
 
-@MainActor
-final class WorkspaceImageAssetInsertionLease {
-    private let id = UUID()
-    private weak var registry: AppDocumentRegistry?
-    private var context: WorkspaceRootContext?
+@MainActor final class WorkspaceImageAssetInsertionLease {
+    private let id = UUID(); private weak var registry: AppDocumentRegistry?; private var context: WorkspaceRootContext?
 
     init(appState: AppState, rootURL: URL) {
-        let context = appState.workspaceRootContext
-        self.context = context
-        registry = appState.registry
-        context.workspaceImageAssetInsertionCount += 1
+        let ctx = appState.workspaceRootContext; context = ctx; registry = appState.registry
+        ctx.workspaceImageAssetInsertionCount += 1
         appState.registry.activeImageInsertions[id] = (RegisteredWindowState(window: appState.windowState), rootURL)
     }
 
     deinit {
-        guard let context else { return }
-        let registry = registry
-        let id = id
-        Task { @MainActor in
-            if context.workspaceImageAssetInsertionCount > 0 { context.workspaceImageAssetInsertionCount -= 1 }
-            registry?.activeImageInsertions[id] = nil
-        }
+        guard let ctx = context else { return }; let (reg, id) = (registry, id)
+        Task { @MainActor in Self.release(ctx, reg, id) }
     }
 
     func release() {
-        guard let context else { return }
-        self.context = nil
-        if context.workspaceImageAssetInsertionCount > 0 { context.workspaceImageAssetInsertionCount -= 1 }
-        registry?.activeImageInsertions[id] = nil
+        guard let ctx = context else { return }; context = nil; Self.release(ctx, registry, id)
+    }
+
+    private static func release(_ ctx: WorkspaceRootContext, _ reg: AppDocumentRegistry?, _ id: UUID) {
+        if ctx.workspaceImageAssetInsertionCount > 0 { ctx.workspaceImageAssetInsertionCount -= 1 }
+        reg?.activeImageInsertions[id] = nil
     }
 }
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     func editorImageThumbnailConfiguration(
-        for session: DocumentSession, presentation: MarkdownEditorDevelopmentPresentation
+        for ses: DocumentSession, presentation: MarkdownEditorDevelopmentPresentation
     ) -> EditorImageThumbnailConfiguration? {
         guard presentation == .inlineFoldRevealWithLinkFolding, shouldUseWYSIWYGPresentation,
-              let rootURL = workspaceRootURL, let documentURL = session.fileURL,
-              let rel = try? WorkspaceRootContainment.relativePath(for: documentURL, rootURL: rootURL)
-        else { return nil }
+              let root = workspaceRootURL, let docURL = ses.fileURL,
+              let rel = try? WorkspaceRootContainment.relativePath(for: docURL, rootURL: root) else { return nil }
         return EditorImageThumbnailConfiguration(
-            loader: registry.editorImageThumbnailAdapter, rootURL: rootURL,
+            loader: registry.editorImageThumbnailAdapter, rootURL: root,
             documentDirectoryRelativePath: (rel as NSString).deletingLastPathComponent,
             refreshProxy: workspaceRootContext.editorImageThumbnailRefreshProxy
         )
     }
 
-    func refreshEditorImageThumbnails(previousSnapshot: WorkspaceFileSnapshot?,
-                                      currentSnapshot: WorkspaceFileSnapshot)
-    {
-        guard let previousSnapshot else { return }
-        workspaceRootContext.editorImageThumbnailRefreshProxy.invalidateThumbnails(
-            forWorkspaceRelativePaths: WorkspaceImageThumbnailRefreshPaths.changedRasterPaths(
-                from: previousSnapshot, to: currentSnapshot
-            )
-        )
+    func refreshEditorImageThumbnails(
+        previousSnapshot: WorkspaceFileSnapshot?, currentSnapshot: WorkspaceFileSnapshot
+    ) {
+        guard let prevSnap = previousSnapshot else { return }
+        let prev = Dictionary(uniqueKeysWithValues: prevSnap.entries.map { ($0.relativePath, $0) })
+        let curr = Dictionary(uniqueKeysWithValues: currentSnapshot.entries.map { ($0.relativePath, $0) })
+        let paths = Set(prev.keys).union(curr.keys).filter { path in
+            prev[path] != curr[path] && (prev[path]?.kind == .image || curr[path]?.kind == .image)
+                && MarkdownImageAssetPolicy.isAllowedPathExtension((path as NSString).pathExtension)
+        }.sorted()
+        workspaceRootContext.editorImageThumbnailRefreshProxy.invalidateThumbnails(forWorkspaceRelativePaths: paths)
     }
 
     var editorImageAssetInserter: EditorImageAssetInserter? {
-        guard let authority = eligibleImageAssetAuthority(for: shownSession) else { return nil }
-        let location = authority.location
-        let identity = authority.identity
-        let documentAuthority = authority.authority
-        return { [weak self, weak session = shownSession] assets in
-            guard let session else { return EditorImageAssetInsertion(relativePaths: []) }
-            return await self?.insertEditorImageAssetsIfAllowed(
-                assets, session: session, location: location, identity: identity, documentAuthority: documentAuthority
-            ) ?? EditorImageAssetInsertion(relativePaths: [])
+        guard let auth = eligibleImageAuthority(for: shownSession) else { return nil }
+        return { [weak self, weak ses = shownSession] assets in
+            guard let ses else { return EditorImageAssetInsertion(relativePaths: []) }
+            return await self?.insertImagesIfAllowed(assets, ses: ses, auth: auth) ?? .init(relativePaths: [])
         }
     }
 
-    private func eligibleImageAssetAuthority(
-        for session: DocumentSession
-    ) -> RetainedEditorImageAssetDocumentAuthority? {
-        let id = ObjectIdentifier(session)
-        guard workspaceRootURL != nil,
-              !hasWorkspaceMutationRecoveryLoadFailure,
-              registry.workspaceMutationNamespaceDepth == 0,
-              registry.workspaceMutationRecoveries.isEmpty,
-              registry.table[session: id].indeterminateWrite == nil,
-              registry.table[session: id].indeterminateWriteContext == nil,
-              !registry.table[session: id].hasIndeterminateMutation,
-              let installedRoot = workspaceRootContext.workspaceSearchRootAuthority,
-              let proof = retainedEditorImageAssetDocumentProof(for: session),
-              proof.location.rootAuthority == installedRoot,
-              let retained = registry.table[session: id].imageAssetAuthority,
-              retained.matches(location: proof.location, identity: proof.identity)
-        else { return nil }
-        return retained
-    }
-
-    private func retainedEditorImageAssetDocumentProof(
-        for session: DocumentSession
-    ) -> (location: WorkspaceFileSystemLocation, identity: WorkspaceFileSystemIdentity)? {
-        let id = ObjectIdentifier(session)
-        if let binding = registry.table[session: id].anchoredFileBinding { return (binding.location, binding.identity) }
-        if case let .proven(proof)? = registry.table[session: id].unanchoredOwnershipProof,
-           let installedLocation = proof.installedWorkspaceLocation
-        { return (installedLocation, proof.identity) }
-        return nil
+    private func eligibleImageAuthority(for ses: DocumentSession) -> PrepImgAuth? {
+        let rec = registry[ses]; var proof: (FSLocation, WSFileID)?
+        if let bind = rec.anchoredFileBinding {
+            proof = (bind.location, bind.identity)
+        } else if case let .proven(un)? = rec.unanchoredOwnershipProof, let loc = un.installedWorkspaceLocation {
+            proof = (loc, un.identity)
+        }
+        guard workspaceRootURL != nil, !hasWorkspaceMutationRecoveryLoadFailure,
+              registry.workspaceMutationNamespaceDepth == 0, registry.workspaceMutationRecoveries.isEmpty,
+              rec.indeterminateWrite == nil, rec.indeterminateWriteContext == nil, !rec.hasIndeterminateMutation,
+              let root = workspaceRootContext.workspaceSearchRootAuthority, let proof, proof.0.rootAuthority == root,
+              let ret = rec.imageAssetAuthority, ret.matches(location: proof.0, identity: proof.1) else { return nil }
+        return ret
     }
 
     func installEditorImageAssetDocumentAuthority(
-        for session: DocumentSession, location: WorkspaceFileSystemLocation,
-        identity: WorkspaceFileSystemIdentity, preparedAuthority: PreparedEditorImageAssetDocumentAuthority?,
-        allowsBootstrapWithoutRetainedLineage: Bool
+        for ses: DocumentSession, location: FSLocation, identity: WSFileID,
+        preparedAuthority: PrepImgAuth?, allowsBootstrapWithoutRetainedLineage: Bool
     ) {
-        let id = ObjectIdentifier(session)
-        let retained = registry.table[session: id].imageAssetAuthority
-        if retained?.matches(location: location, identity: identity) == true { return }
-        guard let preparedAuthority, preparedAuthority.matches(location: location, identity: identity) else { return }
-        if let retained {
-            guard retained.authority.hasSameRetainedParentLineage(as: preparedAuthority.authority) else { return }
-        } else if !allowsBootstrapWithoutRetainedLineage {
-            return
-        }
-        registry.table[session: id].imageAssetAuthority = RetainedEditorImageAssetDocumentAuthority(preparedAuthority)
+        let ret = registry[ses].imageAssetAuthority
+        if ret?.matches(location: location, identity: identity) == true { return }
+        guard let prep = preparedAuthority, prep.matches(location: location, identity: identity) else { return }
+        if let ret {
+            guard ret.lineage.sameAs(prep.lineage) else { return }
+        } else if !allowsBootstrapWithoutRetainedLineage { return }
+        registry[ses].imageAssetAuthority = prep
     }
 
-    func discardEditorImageAssetDocumentAuthority(for session: DocumentSession) {
-        registry.table[session: ObjectIdentifier(session)].imageAssetAuthority = nil
+    func discardEditorImageAssetDocumentAuthority(for ses: DocumentSession) {
+        registry[ses].imageAssetAuthority = nil
     }
 
-    func rebindEditorImageAssetDocumentAuthorityAfterSave(
-        for session: DocumentSession, location: WorkspaceFileSystemLocation,
-        replacing previousIdentity: WorkspaceFileSystemIdentity, with identity: WorkspaceFileSystemIdentity
-    ) -> PreparedEditorImageAssetDocumentAuthority? {
-        guard identity != previousIdentity,
-              let retained = registry.table[session: ObjectIdentifier(session)].imageAssetAuthority,
-              retained.matches(location: location, identity: previousIdentity)
-        else { return nil }
-        return try? SecurityScopedAccess.withAccess(to: location.securityScopedURL) {
-            let authority = try retained.authority.rebindDocument(expectedIdentity: identity)
-            return PreparedEditorImageAssetDocumentAuthority(
-                location: location,
-                identity: identity,
-                authority: authority
-            )
-        }
-    }
-
-    // swiftlint:disable:next function_body_length
-    private func insertEditorImageAssetsIfAllowed(
-        _ assets: [EditorImageAsset], session: DocumentSession, location: WorkspaceFileSystemLocation,
-        identity: WorkspaceFileSystemIdentity, documentAuthority: EditorImageAssetDocumentAuthority
+    private func insertImagesIfAllowed(
+        _ assets: [EditorImageAsset], ses: DocumentSession, auth: PrepImgAuth
     ) async -> EditorImageAssetInsertion {
-        guard let retained = eligibleImageAssetAuthority(for: session),
-              retained.matches(location: location, identity: identity),
-              retained.authority === documentAuthority
-        else { return EditorImageAssetInsertion(relativePaths: []) }
-
-        let lease = WorkspaceImageAssetInsertionLease(
-            appState: self, rootURL: documentAuthority.location.rootAuthority.originalRootURL
-        )
-        let assetFolder = preferences.assetFolderRelativePath
-        let discardHandler = workspaceRootContext.editorImageAssetDiscardEventHandler
-        let onDocumentChanged: @MainActor @Sendable () -> Void = { [weak self] in
+        guard let ret = eligibleImageAuthority(for: ses), ret.matches(location: auth.location, identity: auth.identity),
+              ret.token == auth.token else { return EditorImageAssetInsertion(relativePaths: []) }
+        let folder = preferences.assetFolderRelativePath, rootURL = auth.location.rootAuthority.originalRootURL
+        let lease = WorkspaceImageAssetInsertionLease(appState: self, rootURL: rootURL)
+        let handler = workspaceRootContext.editorImageAssetDiscardEventHandler
+        let onChanged: @MainActor @Sendable () -> Void = { [weak self] in
             self?.present(EditorImagePasteError.documentChanged, title: "Paste Interrupted")
         }
         do {
             let placement = try await Task.detached(priority: .userInitiated) {
-                try SecurityScopedAccess.withAccess(to: documentAuthority.location.securityScopedURL) {
-                    try placeEditorImageAssets(
-                        assets: assets, assetFolderRelativePath: assetFolder,
-                        documentAuthority: documentAuthority, managesSecurityScope: false
-                    )
+                try withScopedImageLoc(auth.location) {
+                    try placeEditorImageAssets(assets: assets, assetFolderRelativePath: folder,
+                                               documentAuthority: auth, managesSecurityScope: false)
                 }
             }.value
             refreshWorkspaceAfterFileSystemChange()
-            let cleanupScope = placement.createdAssets.first?.published.location.securityScopedURL
-                ?? placement.documentAuthority.location.securityScopedURL
-            return EditorImageAssetInsertion(
-                relativePaths: placement.relativePaths,
-                validateBeforeCommit: { [weak self] in
-                    let isValid = await Task.detached(priority: .userInitiated) {
-                        do {
-                            try SecurityScopedAccess
-                                .withAccess(to: placement.documentAuthority.location.securityScopedURL) {
-                                    try validateEditorImageAssetPlacementForCommit(placement)
-                                }
-                            return true
-                        } catch { return false }
-                    }.value
-                    if !isValid {
-                        self?.present(
-                            WorkspaceAnchoredFileSystemError.namespaceChanged,
-                            title: "Image Location Changed"
-                        )
-                    }
-                    return isValid
-                },
-                onDocumentChanged: onDocumentChanged,
-                commit: { lease.release() },
-                discard: { [weak self] in
-                    defer { lease.release() }
-                    let outcome = await Task.detached(priority: .utility) {
-                        discardEditorImageAssets(
-                            placement.createdAssets, rootURL: cleanupScope, eventHandler: discardHandler
-                        )
-                    }.value
-                    if outcome.didChangeWorkspace { self?.refreshWorkspaceAfterFileSystemChange() }
-                    if let issue = outcome.userFacingIssue {
-                        self?.present(issue, title: "Image Cleanup Needs Attention")
-                    }
-                }
-            )
+            return makeInsertion(placement, lease: lease, handler: handler, onChanged: onChanged)
         } catch EditorImagePasteError.cannotConvertTIFF where assets.count == 1 {
             lease.release()
-            if case let .tiff(_, fallback?) = assets[0], !fallback.isEmpty {
-                return EditorImageAssetInsertion(fallbackText: fallback, onDocumentChanged: onDocumentChanged)
+            if case let .tiff(_, fb?) = assets[0], !fb.isEmpty {
+                return EditorImageAssetInsertion(fallbackText: fb, onDocumentChanged: onChanged)
             }
             present(EditorImagePasteError.cannotConvertTIFF, title: "Could Not Insert Image")
             return EditorImageAssetInsertion(relativePaths: [])
@@ -251,8 +284,48 @@ extension AppState {
             if (error as? EditorImageAssetPlacementRollbackError)?.didChangeWorkspace == true {
                 refreshWorkspaceAfterFileSystemChange()
             }
-            present(error, title: "Could Not Insert Image")
-            return EditorImageAssetInsertion(relativePaths: [])
+            present(error, title: "Could Not Insert Image"); return EditorImageAssetInsertion(relativePaths: [])
         }
+    }
+
+    private func makeInsertion(
+        _ placement: EditorImageAssetPlacement, lease: WorkspaceImageAssetInsertionLease,
+        handler: EditorImageAssetDiscardEventHandler?, onChanged: @escaping @MainActor @Sendable () -> Void
+    ) -> EditorImageAssetInsertion {
+        let scope = placement.createdAssets.first?.published.location.securityScopedURL
+            ?? placement.documentAuthority.location.securityScopedURL
+        return EditorImageAssetInsertion(
+            relativePaths: placement.relativePaths,
+            validateBeforeCommit: { [weak self] in
+                let ok = await Task.detached(priority: .userInitiated) {
+                    do {
+                        try withScopedImageLoc(placement.documentAuthority.location) {
+                            try placement.documentAuthority.validate()
+                            for item in placement.createdAssets {
+                                try item.lineage.validate()
+                                guard try WorkspaceAnchoredImageWriter.readProof(at: item.published.location)
+                                    == item.published.proof else { throw WSFSError.namespaceChanged }
+                            }
+                            for ref in placement.retainedReferences {
+                                try ref.authority.validate()
+                                guard try WorkspaceAnchoredImageWriter.readProof(at: ref.authority.location)
+                                    == ref.proof else { throw WSFSError.namespaceChanged }
+                            }
+                        }
+                        return true
+                    } catch { return false }
+                }.value
+                if !ok { self?.present(WSFSError.namespaceChanged, title: "Image Location Changed") }; return ok
+            },
+            onDocumentChanged: onChanged, commit: { lease.release() },
+            discard: { [weak self] in
+                defer { lease.release() }
+                let (changed, issue) = await Task.detached(priority: .utility) {
+                    discardEditorImageAssets(placement.createdAssets, rootURL: scope, eventHandler: handler)
+                }.value
+                if changed { self?.refreshWorkspaceAfterFileSystemChange() }
+                if let issue { self?.present(issue, title: "Image Cleanup Needs Attention") }
+            }
+        )
     }
 }

@@ -864,4 +864,358 @@ extension AppState {
     var editorImageThumbnailRefreshProxy: EditorImageThumbnailRefreshProxy {
         workspaceRootContext.editorImageThumbnailRefreshProxy
     }
+
+    func installWorkspaceMutationTextRecovery(
+        for records: [WorkspaceTrashSessionRecord],
+        reason: WorkspaceMutationTextRecoveryRecord.Reason
+    ) {
+        installWorkspaceMutationTextRecovery(for: records.map { ($0.session, $0.oldURL) }, reason: reason)
+    }
+
+    func installWorkspaceMutationTextRecovery(
+        for records: [WorkspaceSessionRelocationRecord],
+        reason: WorkspaceMutationTextRecoveryRecord.Reason
+    ) {
+        installWorkspaceMutationTextRecovery(for: records.map { ($0.session, $0.oldURL) }, reason: reason)
+    }
+
+    func workspaceMutationOperationRecoveryPayload(
+        for recovery: WorkspaceMutationRecoveryContext
+    ) -> WorkspaceMutationOperationRecoveryRecord.Payload {
+        recovery.recordPayload
+    }
+
+    func markWorkspaceMutationRecoveryBundledTextCommitted(id: UUID) {
+        registry.workspaceMutationOperationRecoveryIDsWithUnpromotedText.remove(id)
+    }
+}
+
+extension AppState.RestoredRecoveryAuthorities {
+    init(
+        creationDestinationParentLocation: WorkspaceFileSystemLocation? = nil,
+        creationCreatedItemLocation: WorkspaceFileSystemLocation? = nil,
+        sourceParentLocation: WorkspaceFileSystemLocation? = nil,
+        destinationParentLocation: WorkspaceFileSystemLocation? = nil,
+        relocatedItemLocation: WorkspaceFileSystemLocation? = nil,
+        trashExpectedItemLocation: WorkspaceFileSystemLocation? = nil,
+        trashSourceParentLocation: WorkspaceFileSystemLocation? = nil,
+        reportedTrashLocation: WorkspaceFileSystemLocation? = nil,
+        reportedTrashDisplayURL: URL? = nil
+    ) {
+        self.init()
+        self[.creationDestParent] = creationDestinationParentLocation
+        self[.creationItem] = creationCreatedItemLocation
+        self[.relocSrcParent] = sourceParentLocation
+        self[.relocDstParent] = destinationParentLocation
+        self[.relocItem] = relocatedItemLocation
+        self[.trashItem] = trashExpectedItemLocation
+        self[.trashSrcParent] = trashSourceParentLocation
+        self[.reportedTrash] = reportedTrashLocation
+        self.reportedTrashDisplayURL = reportedTrashDisplayURL
+    }
+}
+
+extension WorkspaceCreationRecoveryContext {
+    var destinationParentBookmarkData: Data? {
+        data.destinationParentBookmarkData
+    }
+
+    var destinationParentDisplayURL: URL? {
+        data.destinationParentDisplayURL
+    }
+
+    var destinationLeafName: String? {
+        data.destinationLeafName
+    }
+
+    var destinationParentAuthorityLocation: WorkspaceFileSystemLocation? {
+        locations[.creationDestParent]
+    }
+
+    var createdItemBookmarkData: Data? {
+        data.createdItemBookmarkData
+    }
+
+    var createdItemDisplayURL: URL? {
+        data.createdItemDisplayURL
+    }
+
+    var createdItemAuthorityLocation: WorkspaceFileSystemLocation? {
+        locations[.creationItem]
+    }
+
+    var destinationParentAuthorityIsUnresolved: Bool {
+        data.destinationParentBookmarkData != nil && locations[.creationDestParent] == nil
+    }
+
+    var createdItemAuthorityIsUnresolved: Bool {
+        data.createdItemBookmarkData != nil && locations[.creationItem] == nil
+    }
+
+    var isPlanned: Bool {
+        data.isPlanned ?? false
+    }
+
+    var expectedCreatedItem: WorkspaceItemMutationExpectation? {
+        data.expectedCreatedItem?.runtimeValue
+    }
+
+    var recoveryExpectation: WorkspaceItemMutationExpectation? {
+        data.recoveryExpectation?.runtimeValue
+    }
+
+    var actualPublishedExpectation: WorkspaceItemMutationExpectation? {
+        data.actualPublishedExpectation?.runtimeValue
+    }
+
+    var reason: WorkspaceItemMutationFailure {
+        get { data.reason }
+        set { data.reason = newValue }
+    }
+}
+
+extension WorkspaceRelocationRecoveryContext {
+    var expectation: WorkspaceItemMutationExpectation {
+        data.expectation.runtimeValue
+    }
+
+    var sourceParentAuthorityExpectation: WorkspaceItemMutationExpectation {
+        data.sourceLocatorParentExpectation.runtimeValue
+    }
+
+    var destinationParentAuthorityExpectation: WorkspaceItemMutationExpectation {
+        data.destinationLocatorParentExpectation.runtimeValue
+    }
+
+    var sourceParentBookmarkData: Data? {
+        data.sourceParentBookmarkData
+    }
+
+    var sourceParentDisplayURL: URL? {
+        data.sourceParentDisplayURL
+    }
+
+    var sourceLeafName: String? {
+        data.sourceLeafName
+    }
+
+    var sourceParentAuthorityLocation: WorkspaceFileSystemLocation? {
+        locations[.relocSrcParent]
+    }
+
+    var destinationParentBookmarkData: Data? {
+        data.destinationParentBookmarkData
+    }
+
+    var destinationParentDisplayURL: URL? {
+        data.destinationParentDisplayURL
+    }
+
+    var destinationLeafName: String? {
+        data.destinationLeafName
+    }
+
+    var destinationParentAuthorityLocation: WorkspaceFileSystemLocation? {
+        locations[.relocDstParent]
+    }
+
+    var relocatedItemBookmarkData: Data? {
+        data.relocatedItemBookmarkData
+    }
+
+    var relocatedItemDisplayURL: URL? {
+        data.relocatedItemDisplayURL
+    }
+
+    var relocatedItemAuthorityLocation: WorkspaceFileSystemLocation? {
+        locations[.relocItem]
+    }
+
+    var reason: WorkspaceItemMutationFailure {
+        get { data.reason }
+        set { data.reason = newValue }
+    }
+
+    var actualMovedExpectation: WorkspaceItemMutationExpectation? {
+        data.actualMovedExpectation?.runtimeValue
+    }
+
+    init(
+        id: UUID, source: WorkspaceFileSystemLocation, destination: WorkspaceFileSystemLocation,
+        expectation: WorkspaceItemMutationExpectation,
+        sourceParentExpectation: WorkspaceItemMutationExpectation,
+        destinationParentExpectation: WorkspaceItemMutationExpectation,
+        sourceParentBookmarkData: Data? = nil, sourceParentDisplayURL: URL? = nil, sourceLeafName: String? = nil,
+        sourceParentAuthorityExpectation: WorkspaceItemMutationExpectation? = nil,
+        sourceParentAuthorityLocation: WorkspaceFileSystemLocation? = nil,
+        destinationParentBookmarkData: Data? = nil, destinationParentDisplayURL: URL? = nil,
+        destinationLeafName: String? = nil,
+        destinationParentAuthorityExpectation: WorkspaceItemMutationExpectation? = nil,
+        destinationParentAuthorityLocation: WorkspaceFileSystemLocation? = nil,
+        relocatedItemBookmarkData: Data? = nil, relocatedItemDisplayURL: URL? = nil,
+        relocatedItemAuthorityLocation: WorkspaceFileSystemLocation? = nil,
+        sessionCommitState: WorkspaceMutationSessionCommitState = .unknown,
+        reason: WorkspaceItemMutationFailure, actualMovedExpectation: WorkspaceItemMutationExpectation?,
+        records: [AppState.WorkspaceSessionRelocationRecord], remainingSessionIDs: Set<ObjectIdentifier>
+    ) {
+        var locs: [AppState.RecoveryLocatorSlot: WorkspaceFileSystemLocation] = [:]
+        locs[.relocSrcParent] = sourceParentAuthorityLocation
+        locs[.relocDstParent] = destinationParentAuthorityLocation
+        locs[.relocItem] = relocatedItemAuthorityLocation
+        self.init(
+            id: id, source: source, destination: destination,
+            data: .init(
+                sourceRelativePath: source.relativePath, destinationRelativePath: destination.relativePath,
+                expectation: .init(expectation),
+                sourceParentExpectation: .init(sourceParentExpectation),
+                destinationParentExpectation: .init(destinationParentExpectation),
+                sourceParentBookmarkData: sourceParentBookmarkData,
+                sourceParentDisplayURL: sourceParentDisplayURL, sourceLeafName: sourceLeafName,
+                sourceParentAuthorityExpectation: .init(sourceParentAuthorityExpectation ?? sourceParentExpectation),
+                destinationParentBookmarkData: destinationParentBookmarkData,
+                destinationParentDisplayURL: destinationParentDisplayURL, destinationLeafName: destinationLeafName,
+                destinationParentAuthorityExpectation: .init(
+                    destinationParentAuthorityExpectation ?? destinationParentExpectation
+                ),
+                relocatedItemBookmarkData: relocatedItemBookmarkData,
+                relocatedItemDisplayURL: relocatedItemDisplayURL,
+                sessionCommitPhase: sessionCommitState.recordPhase, reason: reason,
+                actualMovedExpectation: actualMovedExpectation?.recordExpectation
+            ),
+            locations: locs, records: records, remainingSessionIDs: remainingSessionIDs
+        )
+    }
+}
+
+extension WorkspaceTrashRecoveryContext {
+    var expectation: WorkspaceItemMutationExpectation {
+        data.expectation.runtimeValue
+    }
+
+    var sourceParentAuthorityExpectation: WorkspaceItemMutationExpectation {
+        data.sourceLocatorParentExpectation.runtimeValue
+    }
+
+    var sourceParentBookmarkData: Data? {
+        data.sourceParentBookmarkData
+    }
+
+    var sourceParentDisplayURL: URL? {
+        data.sourceParentDisplayURL
+    }
+
+    var sourceLeafName: String? {
+        data.sourceLeafName
+    }
+
+    var sourceParentAuthorityLocation: WorkspaceFileSystemLocation? {
+        locations[.trashSrcParent]
+    }
+
+    var expectedItemBookmarkData: Data? {
+        data.expectedItemBookmarkData
+    }
+
+    var expectedItemDisplayURL: URL? {
+        data.expectedItemDisplayURL
+    }
+
+    var expectedItemAuthorityLocation: WorkspaceFileSystemLocation? {
+        locations[.trashItem]
+    }
+
+    var reportedTrashURL: URL? {
+        data.reportedTrashURL
+    }
+
+    var reportedTrashBookmarkData: Data? {
+        data.reportedTrashBookmarkData
+    }
+
+    var reportedTrashAuthorityLocation: WorkspaceFileSystemLocation? {
+        locations[.reportedTrash]
+    }
+
+    var expectedItemAuthorityIsUnresolved: Bool {
+        data.expectedItemBookmarkData != nil && locations[.trashItem] == nil
+    }
+
+    var reason: WorkspaceItemMutationFailure {
+        get { data.reason }
+        set { data.reason = newValue }
+    }
+
+    var cleanupState: WorkspaceTrashStagingCleanupState {
+        get {
+            switch data.cleanupState {
+            case .notCreated: .notCreated
+            case let .removalIndeterminate(path):
+                (try? source.rootAuthority.location(relativePath: path))
+                    .map { .removalIndeterminate($0) } ?? .notCreated
+            case .removed: .removed
+            }
+        }
+        set {
+            switch newValue {
+            case .notCreated: data.cleanupState = .notCreated
+            case let .removalIndeterminate(loc): data
+                .cleanupState = .removalIndeterminate(relativePath: loc.relativePath)
+            case .removed: data.cleanupState = .removed
+            }
+        }
+    }
+
+    var actualStagedExpectation: WorkspaceItemMutationExpectation? {
+        data.actualStagedExpectation?.runtimeValue
+    }
+
+    var actualStagedEntryRecoveryLocation: WorkspaceFileSystemLocation? {
+        actualStagedEntryLocation
+    }
+
+    init(
+        id: UUID, source: WorkspaceFileSystemLocation, expectation: WorkspaceItemMutationExpectation,
+        sourceParentExpectation: WorkspaceItemMutationExpectation,
+        sourceParentBookmarkData: Data? = nil, sourceParentDisplayURL: URL? = nil, sourceLeafName: String? = nil,
+        sourceParentAuthorityExpectation: WorkspaceItemMutationExpectation? = nil,
+        sourceParentAuthorityLocation: WorkspaceFileSystemLocation? = nil,
+        expectedItemBookmarkData: Data? = nil, expectedItemDisplayURL: URL? = nil,
+        expectedItemAuthorityLocation: WorkspaceFileSystemLocation? = nil,
+        sessionCommitState: WorkspaceMutationSessionCommitState = .unknown,
+        reason: WorkspaceItemMutationFailure, recoveryLocation: WorkspaceFileSystemLocation?,
+        reportedTrashURL: URL?, reportedTrashBookmarkData: Data?,
+        reportedTrashAuthorityLocation: WorkspaceFileSystemLocation?,
+        cleanupState: WorkspaceTrashStagingCleanupState,
+        actualStagedExpectation: WorkspaceItemMutationExpectation?,
+        actualStagedEntryRecoveryLocation: WorkspaceFileSystemLocation?,
+        records: [AppState.WorkspaceTrashSessionRecord], remainingSessionIDs: Set<ObjectIdentifier>
+    ) {
+        var locs: [AppState.RecoveryLocatorSlot: WorkspaceFileSystemLocation] = [:]
+        locs[.trashSrcParent] = sourceParentAuthorityLocation
+        locs[.trashItem] = expectedItemAuthorityLocation
+        locs[.reportedTrash] = reportedTrashAuthorityLocation
+        let cleanup: WorkspaceMutationOperationRecoveryRecord.TrashCleanupState = switch cleanupState {
+        case .notCreated: .notCreated
+        case let .removalIndeterminate(loc): .removalIndeterminate(relativePath: loc.relativePath)
+        case .removed: .removed
+        }
+        self.init(
+            id: id, source: source,
+            data: .init(
+                sourceRelativePath: source.relativePath, expectation: .init(expectation),
+                sourceParentExpectation: .init(sourceParentExpectation),
+                sourceParentBookmarkData: sourceParentBookmarkData,
+                sourceParentDisplayURL: sourceParentDisplayURL, sourceLeafName: sourceLeafName,
+                sourceParentAuthorityExpectation: .init(sourceParentAuthorityExpectation ?? sourceParentExpectation),
+                expectedItemBookmarkData: expectedItemBookmarkData,
+                expectedItemDisplayURL: expectedItemDisplayURL,
+                sessionCommitPhase: sessionCommitState.recordPhase, reason: reason,
+                recoveryRelativePath: recoveryLocation?.relativePath,
+                reportedTrashURL: reportedTrashURL, reportedTrashBookmarkData: reportedTrashBookmarkData,
+                cleanupState: cleanup, actualStagedExpectation: actualStagedExpectation?.recordExpectation,
+                actualStagedEntryRecoveryRelativePath: actualStagedEntryRecoveryLocation?.relativePath
+            ),
+            locations: locs, records: records, remainingSessionIDs: remainingSessionIDs
+        )
+    }
 }

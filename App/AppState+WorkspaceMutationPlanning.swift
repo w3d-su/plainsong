@@ -2,369 +2,213 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
-@MainActor
-extension AppState {
+@MainActor extension AppState {
     enum WorkspaceCreationKind { case file, folder }
 
     struct WorkspaceManagedSessionProof {
-        let location: WorkspaceFileSystemLocation
-        let identity: WorkspaceFileSystemIdentity
-        let sha256Digest: String
+        let location: FSLocation, identity: WSFileID, sha256Digest: String
     }
 
     struct WorkspaceSessionRelocationRecord {
-        let session: DocumentSession
-        let newLocation: WorkspaceFileSystemLocation
-        let oldURL: URL
-        let newURL: URL
-        let identity: WorkspaceFileSystemIdentity
-        let sha256Digest: String
-        let wasCached: Bool
-        let retirement: RetiredEditorDocumentSession?
-        let hadLRUEntry: Bool
-        let knownDiskHash: String?
-        let knownDiskModificationDate: Date?
-        let pendingExternalText: String?
-        let pendingExternalFileVersion: ObservedRetainedFileVersion?
-        let deferredExternalResolution: DeferredExternalChangeResolution?
-        let wasDetached: Bool
-        let hadExternalDiskInspection: Bool
+        let session: DocumentSession, newLocation: FSLocation, oldURL: URL, newURL: URL
+        let identity: WSFileID, sha256Digest: String
+        let wasCached: Bool, retirement: RetiredEditorDocumentSession?, hadLRUEntry: Bool
+        let urlRecord: ManagedURLRecord?, hadExternalDiskInspection: Bool
     }
 
     struct WorkspaceRelocationPlan {
-        let source: WorkspaceFileSystemLocation
-        let destination: WorkspaceFileSystemLocation
-        let expectation: WorkspaceItemMutationExpectation
-        let records: [WorkspaceSessionRelocationRecord]
-        let relocatedSessionPolicy: WorkspaceSessionLRUPolicy
+        let source: FSLocation, destination: FSLocation, expectation: ItemExp
+        let records: [WorkspaceSessionRelocationRecord], relocatedSessionPolicy: WorkspaceSessionLRUPolicy
     }
 
-    struct PreparedWorkspaceRelocationCommit {
-        let imageAuthorities: [ObjectIdentifier: PreparedEditorImageAssetDocumentAuthority]
-    }
+    struct PreparedWorkspaceRelocationCommit { let imageAuthorities: [ObjectIdentifier: PrepImgAuth] }
 
     struct WorkspaceTrashSessionRecord {
-        let session: DocumentSession
-        let oldLocation: WorkspaceFileSystemLocation
-        let oldURL: URL
-        let identity: WorkspaceFileSystemIdentity
-        let sha256Digest: String
-        let initialVersion: Int
-        let deferredExternalResolution: DeferredExternalChangeResolution?
-        let hadExternalDiskInspection: Bool
-    }
-
-    func workspaceRenameDestination(
-        source: WorkspaceFileSystemLocation, newName: String
-    ) throws -> WorkspaceFileSystemLocation {
-        guard !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              newName != ".", newName != "..", !newName.utf8.contains(0), !newName.utf8.contains(0x2F)
-        else { throw WorkspaceMutationError.invalidName }
-        var components = exactRelativePathComponents(source.relativePath)
-        guard !components.isEmpty else { throw WorkspaceMutationError.workspaceRootIsImmutable }
-        components[components.count - 1] = newName
-        return try source.rootAuthority.location(relativePath: components.joined(separator: "/"))
-    }
-
-    func workspaceMoveDestination(
-        source: WorkspaceFileSystemLocation, directoryRelativePath: String
-    ) throws -> WorkspaceFileSystemLocation {
-        guard let leaf = exactRelativePathComponents(source.relativePath).last else {
-            throw WorkspaceMutationError.workspaceRootIsImmutable
-        }
-        let path = (exactRelativePathComponents(directoryRelativePath) + [leaf]).joined(separator: "/")
-        return try source.rootAuthority.location(relativePath: path)
+        let session: DocumentSession, oldLocation: FSLocation, oldURL: URL
+        let identity: WSFileID, sha256Digest: String, initialVersion: Int
+        let deferredExternalResolution: DeferredExternalChangeResolution?, hadExternalDiskInspection: Bool
     }
 
     func prepareWorkspaceRelocationPlan(
-        source: WorkspaceFileSystemLocation, destination: WorkspaceFileSystemLocation,
-        expectation: WorkspaceItemMutationExpectation
+        source: FSLocation, destination: FSLocation, expectation: ItemExp
     ) throws -> WorkspaceRelocationPlan {
-        guard workspaceRootContext.workspaceSearchRootAuthority == source.rootAuthority,
-              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
-        else { throw WorkspaceMutationError.staleWorkspaceSnapshot(source.fileURL) }
+        try validateWorkspaceMutationSource(source)
         guard destination.rootAuthority == source.rootAuthority else {
-            throw WorkspaceMutationError.itemOutsideWorkspace(destination.fileURL)
+            throw MutErr.itemOutsideWorkspace(destination.fileURL)
         }
-        try validateWorkspaceMutationAvailability(source)
-        let records = try workspaceSessionRelocationRecords(
-            source: source, destination: destination, expectation: expectation
-        )
-        try validateWorkspaceRelocationDestinations(records, destination: destination)
-        var relocatedPolicy = registry.sessionPolicy
-        for record in records where record.hadLRUEntry {
-            do { try relocatedPolicy.relocate(from: record.oldURL, to: record.newURL) } catch {
-                throw WorkspaceMutationError.sessionDestinationConflict(record.newURL)
+        let isDir = expectation.kind == .directory, srcCount = editorImagePathComps(source.relativePath).count
+        let dstParts = editorImagePathComps(destination.relativePath), reg = registry
+        let records: [WorkspaceSessionRelocationRecord] = try affectedWorkspaceSessions(
+            source: source, expectation: expectation
+        ).map { item in
+            let (ses, proof, oldURL) = (item.session, item.proof, item.oldURL); let newRel = isDir
+                ? (dstParts + editorImagePathComps(proof.location.relativePath).dropFirst(srcCount))
+                .joined(separator: "/")
+                : destination.relativePath
+            let newLoc = try source.rootAuthority.location(relativePath: newRel)
+            let cacheKeys = reg.warmSessionURLs(for: ses)
+            let rets = reg.table.urls.compactMap { url, rec -> (URL, RetiredEditorDocumentSession)? in
+                rec.retiredSession.flatMap { $0.session === ses ? (url, $0) : nil }
+            }
+            guard cacheKeys.count <= 1, cacheKeys.allSatisfy({ $0.matchesPath(oldURL) }),
+                  rets.count <= 1, rets.allSatisfy({ $0.0.matchesPath(oldURL) })
+            else { throw AppStateError.duplicateSessionOwnership(oldURL) }
+            let urlRec = reg.exactURLRecord(matching: oldURL), pendingID = urlRec?.pendingExternalFileVersion?.identity
+            guard pendingID == nil || pendingID == proof.identity else { throw MutErr.staleWorkspaceSnapshot(oldURL) }
+            return .init(session: ses, newLocation: newLoc, oldURL: oldURL, newURL: newLoc.fileURL,
+                         identity: proof.identity, sha256Digest: proof.sha256Digest,
+                         wasCached: cacheKeys.count == 1, retirement: rets.first?.1,
+                         hadLRUEntry: reg.sessionPolicy.dirtyState(for: oldURL) != nil, urlRecord: urlRec,
+                         hadExternalDiskInspection: reg[ses].externalDiskInspectionTask != nil)
+        }
+        try validateRelocationDestinations(records, destination: destination); var policy = reg.sessionPolicy
+        for rec in records where rec.hadLRUEntry {
+            do { try policy.relocate(from: rec.oldURL, to: rec.newURL) } catch {
+                throw MutErr.sessionDestinationConflict(rec.newURL)
             }
         }
-        return WorkspaceRelocationPlan(
-            source: source, destination: destination, expectation: expectation,
-            records: records, relocatedSessionPolicy: relocatedPolicy
-        )
+        return .init(source: source, destination: destination, expectation: expectation, records: records,
+                     relocatedSessionPolicy: policy)
     }
 
     func prepareWorkspaceTrashRecords(
-        source: WorkspaceFileSystemLocation, expectation: WorkspaceItemMutationExpectation
+        source: FSLocation, expectation: ItemExp
     ) throws -> [WorkspaceTrashSessionRecord] {
-        guard workspaceRootContext.workspaceSearchRootAuthority == source.rootAuthority,
-              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
-        else { throw WorkspaceMutationError.staleWorkspaceSnapshot(source.fileURL) }
-        try validateWorkspaceMutationAvailability(source)
-        guard expectation.kind != .symbolicLink else { return [] }
-        let isDir = expectation.kind == .directory
-        return try workspaceMutationManagedSessions().compactMap { session -> WorkspaceTrashSessionRecord? in
-            guard let proof = try affectedWorkspaceManagedSessionProof(
-                for: session, source: source, expectation: expectation, sourceIsDirectory: isDir
-            ) else { return nil }
-            let oldURL = try validatedWorkspaceMutationOldURL(for: session, proof: proof)
-            return WorkspaceTrashSessionRecord(
-                session: session, oldLocation: proof.location, oldURL: oldURL,
-                identity: proof.identity, sha256Digest: proof.sha256Digest, initialVersion: session.version,
-                deferredExternalResolution: registry.exactURLRecord(
-                    matching: oldURL,
-                    matcher: exactFileURLSpellingMatches
-                )?.deferredExternalResolution,
-                hadExternalDiskInspection: registry.table[session: ObjectIdentifier(session)]
-                    .externalDiskInspectionTask != nil
+        try validateWorkspaceMutationSource(source)
+        return try affectedWorkspaceSessions(source: source, expectation: expectation).map { item in
+            .init(
+                session: item.session, oldLocation: item.proof.location, oldURL: item.oldURL,
+                identity: item.proof.identity, sha256Digest: item.proof.sha256Digest,
+                initialVersion: item.session.version,
+                deferredExternalResolution: registry.exactURLRecord(matching: item.oldURL)?.deferredExternalResolution,
+                hadExternalDiskInspection: registry[item.session].externalDiskInspectionTask != nil
             )
-        }.sorted { exactPathBytes($0.oldURL).lexicographicallyPrecedes(exactPathBytes($1.oldURL)) }
-    }
-
-    func workspaceSessionRelocationRecords(
-        source: WorkspaceFileSystemLocation, destination: WorkspaceFileSystemLocation,
-        expectation: WorkspaceItemMutationExpectation
-    ) throws -> [WorkspaceSessionRelocationRecord] {
-        guard expectation.kind != .symbolicLink else { return [] }
-        let isDir = expectation.kind == .directory
-        return try workspaceMutationManagedSessions().compactMap { session -> WorkspaceSessionRelocationRecord? in
-            guard let proof = try affectedWorkspaceManagedSessionProof(
-                for: session, source: source, expectation: expectation, sourceIsDirectory: isDir
-            ) else { return nil }
-            let oldURL = try validatedWorkspaceMutationOldURL(for: session, proof: proof)
-            let newRel = isDir
-                ? (exactRelativePathComponents(destination.relativePath)
-                    + exactRelativePathComponents(proof.location.relativePath)
-                    .dropFirst(exactRelativePathComponents(source.relativePath).count)).joined(separator: "/")
-                : destination.relativePath
-            let newLocation = try source.rootAuthority.location(relativePath: newRel)
-            let cacheKeys = registry.warmSessionURLs(for: session)
-            let retirements = registry.table.urls.compactMap { url, record -> (URL, RetiredEditorDocumentSession)? in
-                guard let retirement = record.retiredSession, retirement.session === session else { return nil }
-                return (url, retirement)
-            }
-            guard cacheKeys.count <= 1, cacheKeys.allSatisfy({ exactFileURLSpellingMatches($0, oldURL) }),
-                  retirements.count <= 1, retirements.allSatisfy({ exactFileURLSpellingMatches($0.0, oldURL) })
-            else { throw AppStateError.duplicateSessionOwnership(oldURL) }
-            let urlRecord = registry.exactURLRecord(matching: oldURL, matcher: exactFileURLSpellingMatches)
-            let pendingVersion = urlRecord?.pendingExternalFileVersion
-            guard pendingVersion?.identity == nil || pendingVersion?.identity == proof.identity else {
-                throw WorkspaceMutationError.staleWorkspaceSnapshot(oldURL)
-            }
-            return WorkspaceSessionRelocationRecord(
-                session: session, newLocation: newLocation, oldURL: oldURL, newURL: newLocation.fileURL,
-                identity: proof.identity, sha256Digest: proof.sha256Digest,
-                wasCached: cacheKeys.count == 1, retirement: retirements.first?.1,
-                hadLRUEntry: registry.sessionPolicy.dirtyState(for: oldURL) != nil,
-                knownDiskHash: urlRecord?.lastKnownDiskHash,
-                knownDiskModificationDate: urlRecord?.lastKnownDiskModificationDate,
-                pendingExternalText: urlRecord?.pendingExternalText,
-                pendingExternalFileVersion: pendingVersion,
-                deferredExternalResolution: urlRecord?.deferredExternalResolution,
-                wasDetached: urlRecord?.isDetached ?? false,
-                hadExternalDiskInspection: registry.table[session: ObjectIdentifier(session)]
-                    .externalDiskInspectionTask != nil
-            )
-        }.sorted { exactPathBytes($0.oldURL).lexicographicallyPrecedes(exactPathBytes($1.oldURL)) }
-    }
-
-    func exactRelativePathComponents(_ relativePath: String) -> [String] {
-        relativePath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-    }
-
-    func exactPathBytes(_ url: URL) -> [UInt8] {
-        Array(url.path(percentEncoded: false).utf8)
-    }
-
-    func workspaceMutationParentExpectation(
-        for relativePath: String, tree: WorkspaceFileTree, rootAuthority: WorkspaceFileSystemRootAuthority
-    ) -> WorkspaceItemMutationExpectation? {
-        let components = exactRelativePathComponents(relativePath)
-        guard !components.isEmpty else { return nil }
-        let parentPath = components.dropLast().joined(separator: "/")
-        guard !parentPath.isEmpty else { return rootAuthority.directoryMutationExpectation }
-        guard let parentNode = firstNode(in: tree.root, relativePath: parentPath), parentNode.isDirectory else {
-            return nil
         }
-        return parentNode.mutationExpectation
-    }
-
-    func workspaceCreationDirectory(
-        directoryID: WorkspaceFileNode.ID?, tree: WorkspaceFileTree, rootAuthority: WorkspaceFileSystemRootAuthority
-    ) throws -> (relativePath: String, expectation: WorkspaceItemMutationExpectation) {
-        guard let directoryID else { return ("", rootAuthority.directoryMutationExpectation) }
-        guard let node = tree.node(id: directoryID), node.isDirectory else {
-            throw WorkspaceMutationError.unavailableWorkspaceDirectory
-        }
-        if node.relativePath.isEmpty { return ("", rootAuthority.directoryMutationExpectation) }
-        guard let expectation = node.mutationExpectation else {
-            throw WorkspaceMutationError.unavailableWorkspaceDirectory
-        }
-        return (node.relativePath, expectation)
     }
 
     func workspaceMutationManagedSessions() -> [DocumentSession] {
-        registry.sessions(from: [
-            .windowDocuments, .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery,
-        ])
+        registry.sessions(from: RegistrySessionSource.allManaged)
     }
 
     func validateWorkspaceMutationDestinationOwnership(
-        _ destination: WorkspaceFileSystemLocation,
-        excludingSessionIdentities: Set<ObjectIdentifier> = [],
+        _ destination: FSLocation, excludingSessionIdentities: Set<ObjectIdentifier> = [],
         excludingSourceURLs: [URL] = []
     ) throws {
-        let caseSensitive = try WorkspaceNoFollowItemInspector.parentIsCaseSensitive(of: destination)
-        let destKey = workspaceSaveCopyAliasKey(destination.relativePath, parentIsCaseSensitive: caseSensitive)
-        for session in workspaceMutationManagedSessions()
-            where !excludingSessionIdentities.contains(ObjectIdentifier(session))
-        {
-            if let url = sessionStateURL(for: session),
-               let rel = try? destination.rootAuthority.relativePath(forFileURL: url),
-               workspaceMutationDestination(destKey, owns: rel, parentIsCaseSensitive: caseSensitive)
-            { throw WorkspaceMutationError.sessionDestinationConflict(destination.fileURL) }
-        }
-        for ownedURL in workspaceMutationOwnedStateURLs()
-            where !excludingSourceURLs.contains(where: { exactFileURLSpellingMatches($0, ownedURL) })
-        {
-            if let rel = try? destination.rootAuthority.relativePath(forFileURL: ownedURL),
-               workspaceMutationDestination(destKey, owns: rel, parentIsCaseSensitive: caseSensitive)
-            { throw WorkspaceMutationError.sessionDestinationConflict(destination.fileURL) }
+        let cs = try WorkspaceNoFollowItemInspector.parentIsCaseSensitive(of: destination)
+        let destKey = workspaceSaveCopyAliasKey(destination.relativePath, parentIsCaseSensitive: cs)
+        let sessionURLs = workspaceMutationManagedSessions()
+            .filter { !excludingSessionIdentities.contains(ObjectIdentifier($0)) }
+            .compactMap { sessionStateURL(for: $0) }
+        let ownedURLs = workspaceMutationOwnedStateURLs()
+            .filter { url in !excludingSourceURLs.contains { $0.matchesPath(url) } }
+        for url in sessionURLs + ownedURLs {
+            if let rel = try? destination.rootAuthority.relativePath(forFileURL: url),
+               workspaceMutationDestination(destKey, owns: rel, parentIsCaseSensitive: cs)
+            { throw MutErr.sessionDestinationConflict(destination.fileURL) }
         }
     }
 
     func workspaceMutationDestination(
         _ destinationKey: String, owns candidateRelativePath: String, parentIsCaseSensitive: Bool
     ) -> Bool {
-        let candidateKey = workspaceSaveCopyAliasKey(
-            candidateRelativePath,
-            parentIsCaseSensitive: parentIsCaseSensitive
-        )
-        return workspaceMutationRelativePathIsAffected(candidateKey, source: destinationKey, sourceIsDirectory: true)
-            || workspaceMutationRelativePathIsAffected(destinationKey, source: candidateKey, sourceIsDirectory: true)
+        let key = workspaceSaveCopyAliasKey(candidateRelativePath, parentIsCaseSensitive: parentIsCaseSensitive)
+        return workspaceMutationRelativePathIsAffected(key, source: destinationKey, sourceIsDirectory: true)
+            || workspaceMutationRelativePathIsAffected(destinationKey, source: key, sourceIsDirectory: true)
     }
 
     func workspaceMutationOwnedStateURLs() -> [URL] {
-        registry.sessionPolicy.warmURLsInLeastRecentOrder
-            + Array(registry.table.urls.keys)
-            + registry.table.sessions.values.compactMap { $0.indeterminateWriteContext?.location.fileURL }
-            + registry.table.sessions.values.compactMap { $0.textRecoveryContext?.originalURL }
-            + registry.pendingWorkspaceMutationTextRecoveryRecords.map(\.originalURL)
-            + registry.pendingWorkspaceMutationOperationRecoveryRecords.flatMap(\.workspaceOwnedCandidateDisplayURLs)
-            + registry.workspaceMutationOperationRecoveryRecords.values.flatMap(\.workspaceOwnedCandidateDisplayURLs)
-            + registry.workspaceMutationRecoveries.values.flatMap { $0.retainedCandidateLocations.map(\.fileURL) }
-            + [windowState.externalChangePrompt?.fileURL, windowState.missingFilePrompt?.fileURL].compactMap(\.self)
+        let reg = registry; return reg.sessionPolicy.warmURLsInLeastRecentOrder + Array(reg.table.urls.keys)
+            + reg.table.sessions.values.compactMap { $0.indeterminateWriteContext?.location.fileURL }
+            + reg.table.sessions.values.compactMap { $0.textRecoveryContext?.originalURL }
+            + reg.pendingWorkspaceMutationTextRecoveryRecords.map(\.originalURL)
+            + reg.pendingWorkspaceMutationOperationRecoveryRecords.flatMap(\.workspaceOwnedCandidateDisplayURLs)
+            + reg.workspaceMutationOperationRecoveryRecords.values.flatMap(\.workspaceOwnedCandidateDisplayURLs)
+            + reg.workspaceMutationRecoveries.values.flatMap { $0.retainedCandidateLocations.map(\.fileURL) }
+            + windowState.saveBlockingPromptURLs
     }
 
-    private func validateWorkspaceMutationAvailability(_ source: WorkspaceFileSystemLocation) throws {
+    private func validateWorkspaceMutationSource(_ source: FSLocation) throws {
+        guard workspaceRootContext.workspaceSearchRootAuthority == source.rootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
+        else { throw MutErr.staleWorkspaceSnapshot(source.fileURL) }
         try validateWorkspaceMutationRecoveryStoresLoaded(at: source.fileURL)
-        guard !source.relativePath.isEmpty else { throw WorkspaceMutationError.workspaceRootIsImmutable }
-        guard registry.workspaceMutationNamespaceDepth == 0
-        else { throw WorkspaceMutationError.operationAlreadyInProgress }
-        guard workspaceRootContext.workspaceImageAssetInsertionCount == 0
-        else { throw WorkspaceMutationError.imageInsertionInProgress }
+        guard !source.relativePath.isEmpty else { throw MutErr.workspaceRootIsImmutable }
+        guard registry.workspaceMutationNamespaceDepth == 0 else { throw MutErr.operationAlreadyInProgress }
+        guard workspaceRootContext.workspaceImageAssetInsertionCount == 0 else { throw MutErr.imageInsertionInProgress }
     }
 
-    private func affectedWorkspaceManagedSessionProof(
-        for session: DocumentSession, source: WorkspaceFileSystemLocation,
-        expectation: WorkspaceItemMutationExpectation, sourceIsDirectory: Bool
+    private struct AffectedSession { let session: DocumentSession, proof: WorkspaceManagedSessionProof, oldURL: URL }
+
+    private func affectedWorkspaceSessions(source: FSLocation, expectation: ItemExp) throws -> [AffectedSession] {
+        guard expectation.kind != .symbolicLink else { return [] }
+        let isDir = expectation.kind == .directory
+        return try workspaceMutationManagedSessions().compactMap { ses -> AffectedSession? in
+            guard let proof = try affectedProof(for: ses, source: source, exp: expectation, isDir: isDir) else {
+                return nil
+            }
+            let rec = registry[ses], fb = sessionStateURL(for: ses) ?? proof.location.fileURL
+            guard rec.indeterminateWrite == nil, rec.indeterminateWriteContext == nil, !rec.hasIndeterminateMutation
+            else { throw MutErr.indeterminateSession(fb) }
+            guard !hasPendingEditorSource(for: ses) else { throw AppStateError.pendingEditorSource(fb) }
+            guard let oldURL = sessionStateURL(for: ses)
+            else { throw MutErr.unprovenSessionAuthority(proof.location.fileURL) }
+            guard !(registry.exactURLRecord(matching: oldURL)?.isDetached ?? false) else {
+                throw AppStateError.missingFile(oldURL)
+            }
+            return .init(session: ses, proof: proof, oldURL: oldURL)
+        }.sorted {
+            $0.oldURL.path(percentEncoded: false).utf8
+                .lexicographicallyPrecedes($1.oldURL.path(percentEncoded: false).utf8)
+        }
+    }
+
+    private func affectedProof(
+        for ses: DocumentSession, source: FSLocation, exp: ItemExp, isDir: Bool
     ) throws -> WorkspaceManagedSessionProof? {
-        guard let proof = workspaceManagedSessionProof(for: session, rootAuthority: source.rootAuthority) else {
-            if let stateURL = sessionStateURL(for: session),
-               let rel = try? source.rootAuthority.relativePath(forFileURL: stateURL),
-               workspaceMutationRelativePathIsAffected(
-                   rel,
-                   source: source.relativePath,
-                   sourceIsDirectory: sourceIsDirectory
-               )
-            { throw WorkspaceMutationError.unprovenSessionAuthority(stateURL) }
+        let rec = registry[ses], proof: WorkspaceManagedSessionProof?
+        if let binding = rec.anchoredFileBinding, binding.location.rootAuthority == source.rootAuthority {
+            proof = .init(location: binding.location, identity: binding.identity, sha256Digest: binding.sha256Digest)
+        } else if case let .proven(own)? = rec.unanchoredOwnershipProof,
+                  let loc = own.installedWorkspaceLocation?.rootAuthority == source.rootAuthority
+                  ? own.installedWorkspaceLocation
+                  : (own.location.rootAuthority == source.rootAuthority ? own.location : nil)
+        { proof = .init(location: loc, identity: own.identity, sha256Digest: own.sha256Digest) } else { proof = nil }
+        guard let proof else {
+            if let url = sessionStateURL(for: ses), let rel = try? source.rootAuthority.relativePath(forFileURL: url),
+               workspaceMutationRelativePathIsAffected(rel, source: source.relativePath, sourceIsDirectory: isDir)
+            { throw MutErr.unprovenSessionAuthority(url) }
             return nil
         }
-        guard workspaceMutationRelativePathIsAffected(
-            proof.location.relativePath, source: source.relativePath, sourceIsDirectory: sourceIsDirectory
-        ) else { return nil }
-        if !sourceIsDirectory, proof.identity != expectation.identity {
-            throw WorkspaceMutationError.staleWorkspaceSnapshot(source.fileURL)
-        }
+        guard workspaceMutationRelativePathIsAffected(proof.location.relativePath, source: source.relativePath,
+                                                      sourceIsDirectory: isDir) else { return nil }
+        if !isDir, proof.identity != exp.identity { throw MutErr.staleWorkspaceSnapshot(source.fileURL) }
         return proof
     }
 
-    private func workspaceManagedSessionProof(
-        for session: DocumentSession, rootAuthority: WorkspaceFileSystemRootAuthority
-    ) -> WorkspaceManagedSessionProof? {
-        let id = ObjectIdentifier(session)
-        if let binding = registry.table[session: id].anchoredFileBinding,
-           binding.location.rootAuthority == rootAuthority
-        {
-            return .init(location: binding.location, identity: binding.identity, sha256Digest: binding.sha256Digest)
-        }
-        if case let .proven(proof)? = registry.table[session: id].unanchoredOwnershipProof,
-           let loc = proof.installedWorkspaceLocation?.rootAuthority == rootAuthority
-           ? proof.installedWorkspaceLocation : (proof.location.rootAuthority == rootAuthority ? proof.location : nil)
-        { return .init(location: loc, identity: proof.identity, sha256Digest: proof.sha256Digest) }
-        return nil
-    }
-
-    private func validatedWorkspaceMutationOldURL(
-        for session: DocumentSession, proof: WorkspaceManagedSessionProof
-    ) throws -> URL {
-        let id = ObjectIdentifier(session)
-        let fallback = sessionStateURL(for: session) ?? proof.location.fileURL
-        guard registry.table[session: id].indeterminateWrite == nil,
-              registry.table[session: id].indeterminateWriteContext == nil,
-              !registry.table[session: id].hasIndeterminateMutation
-        else { throw WorkspaceMutationError.indeterminateSession(fallback) }
-        guard !hasPendingEditorSource(for: session) else { throw AppStateError.pendingEditorSource(fallback) }
-        guard let oldURL = sessionStateURL(for: session) else {
-            throw WorkspaceMutationError.unprovenSessionAuthority(proof.location.fileURL)
-        }
-        guard !(registry.exactURLRecord(matching: oldURL, matcher: exactFileURLSpellingMatches)?.isDetached ?? false)
-        else {
-            throw AppStateError.missingFile(oldURL)
-        }
-        return oldURL
-    }
-
-    private func validateWorkspaceRelocationDestinations(
-        _ records: [WorkspaceSessionRelocationRecord], destination: WorkspaceFileSystemLocation
+    private func validateRelocationDestinations(
+        _ records: [WorkspaceSessionRelocationRecord],
+        destination: FSLocation
     ) throws {
-        let relocatingIDs = Set(records.map { ObjectIdentifier($0.session) })
-        try validateWorkspaceMutationDestinationOwnership(
-            destination, excludingSessionIdentities: relocatingIDs, excludingSourceURLs: records.map(\.oldURL)
-        )
-        let existingBuckets: [[URL]] = [
-            Array(registry.table.urls.keys),
-            [windowState.externalChangePrompt?.fileURL, windowState.missingFilePrompt?.fileURL].compactMap(\.self),
-        ]
-        var destinationKeys = Set<[UInt8]>()
-        for record in records {
-            let newURL = record.newURL
-            guard destinationKeys.insert(exactPathBytes(newURL)).inserted,
-                  registry.sessionPolicy.dirtyState(for: newURL) == nil,
-                  !records.contains(where: { exactFileURLSpellingMatches($0.oldURL, newURL) }),
-                  !existingBuckets.contains(where: { $0.contains { exactFileURLSpellingMatches($0, newURL) } }),
-                  !workspaceMutationManagedSessions().contains(where: { session in
-                      !relocatingIDs.contains(ObjectIdentifier(session))
-                          && sessionStateURL(for: session).map { exactFileURLSpellingMatches($0, newURL) } == true
-                  })
-            else { throw WorkspaceMutationError.sessionDestinationConflict(newURL) }
+        let relocIDs = Set(records.map { ObjectIdentifier($0.session) })
+        try validateWorkspaceMutationDestinationOwnership(destination, excludingSessionIdentities: relocIDs,
+                                                          excludingSourceURLs: records.map(\.oldURL))
+        let existing = Array(registry.table.urls.keys) + windowState.saveBlockingPromptURLs
+        var seen = Set<[UInt8]>()
+        for rec in records {
+            let dst = rec.newURL
+            guard seen.insert(Array(dst.path(percentEncoded: false).utf8)).inserted,
+                  registry.sessionPolicy.dirtyState(for: dst) == nil,
+                  !records.contains(where: { $0.oldURL.matchesPath(dst) }),
+                  !existing.contains(where: { $0.matchesPath(dst) }),
+                  !workspaceMutationManagedSessions().contains(where: {
+                      !relocIDs.contains(ObjectIdentifier($0)) && sessionStateURL(for: $0)?.matchesPath(dst) == true
+                  }) else { throw MutErr.sessionDestinationConflict(dst) }
         }
     }
 }
 
 func workspaceMutationRelativePathIsAffected(_ candidate: String, source: String, sourceIsDirectory: Bool) -> Bool {
-    let candidateParts = candidate.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-    let sourceParts = source.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-    guard sourceIsDirectory ? candidateParts.count >= sourceParts.count : candidateParts.count == sourceParts.count
-    else { return false }
-    return zip(candidateParts, sourceParts).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
+    let cParts = editorImagePathComps(candidate), sParts = editorImagePathComps(source)
+    guard sourceIsDirectory ? cParts.count >= sParts.count : cParts.count == sParts.count else { return false }
+    return zip(cParts, sParts).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
 }

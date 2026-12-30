@@ -1,12 +1,14 @@
+import AppKit
 import Carbon
+import Combine
 import EditorKit
+import Foundation
 import MarkdownCore
 import PreviewKit
 import SwiftUI
 
 enum PlainsongMenuKeyBinding {
-    static let ansiFKeyCode = UInt32(kVK_ANSI_F)
-    static let carbonModifiers = UInt32(cmdKey | shiftKey)
+    static let ansiFKeyCode = UInt32(kVK_ANSI_F), carbonModifiers = UInt32(cmdKey | shiftKey)
 }
 
 extension PreviewLineBreaks {
@@ -15,276 +17,185 @@ extension PreviewLineBreaks {
     }
 }
 
-struct ThemeMenus: View {
-    @ObservedObject var preferences: PlainsongPreferences
+struct MenuBarSnapshot: Equatable {
+    var hasOpenDocument = false, canReplace = false, canSave = false, canSaveAs = false
+    var canExportHTML = false, canUseWorkspaceSearch = false, hasActiveWorkspaceWindow = false
+    var layoutModeCommandTitle = "Show Preview", recentItemURLs: [URL] = []
 
-    var body: some View {
-        Picker("Appearance", selection: Binding(
-            get: { preferences.appAppearance }, set: { preferences.setAppAppearance($0) }
-        )) {
-            ForEach(AppAppearance.allCases) { Text($0.displayName).tag($0) }
-        }
-        .pickerStyle(.menu)
+    @MainActor init(appState: AppState) {
+        self.init(appState: appState, recentItemURLs: appState.registry.recentItemURLs)
+    }
 
-        let choices = preferences.editorThemePickerSections
-        Picker("Editor Theme", selection: Binding(
-            get: { preferences.editorThemeIdentifier }, set: { preferences.selectEditorTheme(identifier: $0) }
-        )) {
-            Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }
-            if !choices.imported.isEmpty {
-                Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } }
-            }
-        }
-        .pickerStyle(.menu)
+    @MainActor init(appState: AppState?, recentItemURLs: [URL]) {
+        self.recentItemURLs = appState?.registry.recentItemURLs ?? recentItemURLs; guard let appState else { return }
+        hasOpenDocument = appState.hasOpenDocument; canSave = appState.canSave; canSaveAs = appState.canSaveAs
+        canReplace = appState.hasOpenDocument && appState.editorFindHost.ui.isReplaceRowActive
+            && appState.editorFindHost.ui.replacementValidity == .valid
+        canExportHTML = appState.canExportCurrentDocumentAsHTML; canUseWorkspaceSearch = appState.canUseWorkspaceSearch
+        layoutModeCommandTitle = appState.layoutModeCommandTitle; hasActiveWorkspaceWindow = true
     }
 }
 
-struct LineBreakMenu: View {
-    @ObservedObject var preferences: PlainsongPreferences
+@MainActor final class MenuBarState: ObservableObject {
+    @Published private(set) var snapshot: MenuBarSnapshot
+    private var sub: AnyCancellable?, facadeID: ObjectIdentifier?, registryID: ObjectIdentifier?
+    private let overriddenFacade: AppState?
+
+    init(appState: AppState? = nil) {
+        overriddenFacade = appState; let target = appState ?? KeyWindowRouter.shared.menuTarget(defaultFacade: nil)
+        let reg = appState ?? target ?? KeyWindowRouter.shared.firstLiveFacade ?? WorkspaceSceneReopener.shared
+            .knownOwner
+        snapshot = MenuBarSnapshot(appState: target, recentItemURLs: reg?.registry.recentItemURLs ?? [])
+        bind(target: target, reg: reg)
+    }
+
+    private func bind(target: AppState?, reg: AppState?) {
+        facadeID = target.map(ObjectIdentifier.init); registryID = reg.map { ObjectIdentifier($0.registry) }
+        var sources = [
+            NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeMainNotification,
+            NSWindow.didResignMainNotification, NSWindow.willCloseNotification, AppState.exportHTMLWindowRegistered,
+        ].map { NotificationCenter.default.publisher(for: $0).map { @Sendable _ in () }.eraseToAnyPublisher() }
+        sources.append(KeyWindowRouter.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher())
+        if let target { sources.append(target.objectWillChange.map { _ in () }.eraseToAnyPublisher()) }
+        if let reg {
+            sources.append(reg.registry.objectWillChange.map { _ in () }.eraseToAnyPublisher())
+            sources.append(reg.registry.menuEnablementDidChange.eraseToAnyPublisher())
+        }
+        sub = Publishers.MergeMany(sources).receive(on: RunLoop.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    private func refresh() {
+        let target = overriddenFacade ?? KeyWindowRouter.shared.menuTarget(defaultFacade: nil)
+        let reg = target ?? KeyWindowRouter.shared.firstLiveFacade ?? WorkspaceSceneReopener.shared.knownOwner
+        if target.map(ObjectIdentifier.init) != facadeID || reg.map({ ObjectIdentifier($0.registry) }) != registryID {
+            bind(target: target, reg: reg)
+        }
+        let next = MenuBarSnapshot(appState: target, recentItemURLs: reg?.registry.recentItemURLs ?? [])
+        if next != snapshot { snapshot = next }
+    }
+}
+
+private struct PreferencesMenus: View {
+    @ObservedObject var pref: PlainsongPreferences
+    let isTheme: Bool
 
     var body: some View {
-        Menu("Line Breaks") {
-            Picker("Show Single Line Breaks", selection: Binding(
-                get: { preferences.previewLineBreaks }, set: { preferences.setPreviewLineBreaks($0) }
-            )) {
-                ForEach(PreviewLineBreaks.allCases, id: \.self) { Text($0.displayName).tag($0) }
+        if isTheme {
+            let choices = pref.editorThemePickerSections, appB = pref.bind(\.appAppearance, pref.setAppAppearance)
+            let thmB = pref.bind(\.editorThemeIdentifier) { pref.selectEditorTheme(identifier: $0) }
+            Picker("Appearance", selection: appB) { ForEach(AppAppearance.allCases) { Text($0.displayName).tag($0) } }
+                .pickerStyle(.menu)
+            Picker("Editor Theme", selection: thmB) {
+                Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }
+                if !choices.imported.isEmpty {
+                    Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } }
+                }
+            }.pickerStyle(.menu)
+        } else {
+            let lbB = pref.bind(\.previewLineBreaks, pref.setPreviewLineBreaks)
+            Menu("Line Breaks") {
+                Picker("Show Single Line Breaks", selection: lbB) {
+                    ForEach(PreviewLineBreaks.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }.pickerStyle(.inline)
             }
-            .pickerStyle(.inline)
         }
     }
 }
 
-/// App menu commands (File additions, Save, View, Format).
-///
-/// Enablement and labels observe `MenuBarState` — a deduplicated post-mutation snapshot —
-/// instead of the high-churn `AppState`, so items revalidate reliably (the launch-time menu
-/// build can no longer freeze its initial disabled states) without rebuilding the menu on
-/// every search or statistics publish. Actions still call straight into `AppState` /
-/// `EditorCommandDispatcher`; only what the menu *displays* routes through the snapshot.
 struct PlainsongCommands: Commands {
     @ObservedObject var menuBarState: MenuBarState
-    /// Not observed here: only `ThemeMenus` and `LineBreakMenu` re-render when preferences publish.
+    @ObservedObject var inspectorMenuState: InspectorMenuState
     let preferences: PlainsongPreferences
     @Environment(\.openWindow) private var openWindow
 
-    private var commandTarget: AppState? {
-        KeyWindowRouter.shared.menuTarget(defaultFacade: nil)
-    }
-
-    private func performFileCommand(_ action: @escaping (AppState) -> Void) {
-        WorkspaceSceneReopener.shared.performFileCommand(openScene: openWorkspaceScene, action: action)
-    }
-
-    private func openWorkspaceScene() {
-        openWindow(id: WorkspaceSceneReopener.sceneID)
-    }
-
-    private var snapshot: MenuBarSnapshot {
-        menuBarState.snapshot
+    private func fileCmd(_ action: @escaping (AppState) -> Void) {
+        WorkspaceSceneReopener.shared.performFileCommand(
+            openScene: { openWindow(id: WorkspaceSceneReopener.sceneID) }, action: action
+        )
     }
 
     var body: some Commands {
+        let target = KeyWindowRouter.shared.menuTarget(defaultFacade: nil), snap = menuBarState.snapshot
         CommandGroup(replacing: .newItem) {
-            Button("New File") {
-                performFileCommand { $0.newFile() }
-            }
-            .keyboardShortcut("n", modifiers: .command)
-
-            Divider()
-
-            Button("Open...") {
-                performFileCommand { $0.openFile() }
-            }
-            .keyboardShortcut("o", modifiers: .command)
-
+            Button("New File") { fileCmd { $0.newFile() } }.keyboardShortcut("n", modifiers: .command); Divider()
+            Button("Open...") { fileCmd { $0.openFile() } }.keyboardShortcut("o", modifiers: .command)
             Menu("Open Recent") {
-                if snapshot.recentItemURLs.isEmpty {
-                    Text("No Recent Items")
-                } else {
-                    ForEach(snapshot.recentItemURLs, id: \.self) { url in
-                        Button(url.lastPathComponent) {
-                            performFileCommand { $0.openExternalFile(url) }
-                        }
+                if snap.recentItemURLs.isEmpty { Text("No Recent Items") } else {
+                    ForEach(snap.recentItemURLs, id: \.self) { url in
+                        Button(url.lastPathComponent) { fileCmd { $0.openExternalFile(url) } }
                     }
                 }
             }
         }
-
         CommandGroup(replacing: .saveItem) {
-            Button("Save") {
-                commandTarget?.save()
-            }
-            .keyboardShortcut("s", modifiers: .command)
-            .disabled(!snapshot.canSave)
-
-            Button("Save As…") {
-                commandTarget?.saveAs()
-            }
-            .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(!snapshot.canSaveAs)
+            Button("Save") { target?.save() }.keyboardShortcut("s", modifiers: .command).disabled(!snap.canSave)
+            Button("Save As…") { target?.saveAs() }.keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!snap.canSaveAs)
         }
-
-        // Export PR F: the system File-menu slot for writing formats the app does not open
-        // (after Save, before Print). No shortcut; PR G adds Export as PDF… / Print… nearby.
         CommandGroup(after: .importExport) {
-            Button("Export as HTML…") {
-                commandTarget?.exportCurrentDocumentAsHTML()
-            }
-            .disabled(!snapshot.canExportHTML)
-            .accessibilityIdentifier(ExportHTMLAccessibility.command)
-            .accessibilityLabel("Export as HTML")
-
-            Button("Export as PDF…") {
-                commandTarget?.exportCurrentDocumentAsPDF()
-            }
-            .disabled(!snapshot.canExportHTML)
-            .accessibilityIdentifier(ExportPDFAccessibility.command)
-            .accessibilityLabel("Export as PDF")
+            Button("Export as HTML…") { target?.exportCurrentDocumentAsHTML() }.disabled(!snap.canExportHTML)
+                .accessibilityIdentifier(ExportHTMLAccessibility.command).accessibilityLabel("Export as HTML")
+            Button("Export as PDF…") { target?.exportCurrentDocumentAsPDF() }.disabled(!snap.canExportHTML)
+                .accessibilityIdentifier(ExportPDFAccessibility.command).accessibilityLabel("Export as PDF")
         }
-
-        // Replaces the system group, which also carried "Page Setup…" — accepted per D4;
-        // the standard print panel covers paper changes.
         CommandGroup(replacing: .printItem) {
-            Button("Print…") {
-                commandTarget?.printCurrentDocument()
-            }
-            .keyboardShortcut("p", modifiers: .command)
-            .disabled(!snapshot.canExportHTML)
-            .accessibilityIdentifier(ExportPDFAccessibility.printCommand)
-            .accessibilityLabel("Print")
+            Button("Print…") { target?.printCurrentDocument() }.keyboardShortcut("p", modifiers: .command)
+                .disabled(!snap.canExportHTML).accessibilityIdentifier(ExportPDFAccessibility.printCommand)
+                .accessibilityLabel("Print")
         }
-
-        // In-document find (PR C). Claimed in the system Edit menu — not a separate
-        // CommandMenu("Edit") — so key-equivalent dispatch is not swallowed by a
-        // duplicated title (same rule as View / ⇧⌘P). Delivery is **responder-chain**
-        // (`sendAction` → focused editor), matching Format and the F0 proof path.
-        // Find-field focus falls back via `EditorFindCommandDelivery`. No Carbon.
         CommandGroup(after: .pasteboard) {
-            Divider()
-            Button("Find…") {
-                EditorFindCommandDelivery.performShowFind()
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .disabled(!snapshot.hasOpenDocument)
-
-            // Replace PR H: no global shortcut — ⌥⌘F stays Format Table (project-reference.md §6.4).
-            Button("Find and Replace…") {
-                EditorFindCommandDelivery.performShowFindAndReplace()
-            }
-            .disabled(!snapshot.hasOpenDocument)
-
-            Button("Find Next") {
-                EditorFindCommandDelivery.performFindNext()
-            }
-            .keyboardShortcut("g", modifiers: .command)
-            .disabled(!snapshot.hasOpenDocument)
-
-            Button("Find Previous") {
-                EditorFindCommandDelivery.performFindPrevious()
-            }
-            .keyboardShortcut("g", modifiers: [.command, .shift])
-            .disabled(!snapshot.hasOpenDocument)
-
-            Button("Use Selection for Find") {
-                EditorFindCommandDelivery.performUseSelectionForFind()
-            }
-            .keyboardShortcut("e", modifiers: .command)
-            .disabled(!snapshot.hasOpenDocument)
-
-            Button("Replace") {
-                EditorFindCommandDelivery.performReplace()
-            }
-            .disabled(!snapshot.canReplace)
-
-            Button("Replace All") {
-                EditorFindCommandDelivery.performReplaceAll()
-            }
-            .disabled(!snapshot.canReplace)
+            Divider(); docBtn("Find…", "f") { EditorFindCommandDelivery.performShowFind() }
+            Button("Find and Replace…") { EditorFindCommandDelivery.performShowFindAndReplace() }
+                .disabled(!snap.hasOpenDocument)
+            docBtn("Find Next", "g") { EditorFindCommandDelivery.performFindNext() }
+            docBtn("Find Previous", "g", [.command, .shift]) { EditorFindCommandDelivery.performFindPrevious() }
+            docBtn("Use Selection for Find", "e") { EditorFindCommandDelivery.performUseSelectionForFind() }
+            Button("Replace") { EditorFindCommandDelivery.performReplace() }.disabled(!snap.canReplace)
+            Button("Replace All") { EditorFindCommandDelivery.performReplaceAll() }.disabled(!snap.canReplace)
         }
-
-        // Placed inside the system-provided View menu (sidebar/toolbar commands live there).
-        // A separate `CommandMenu("View")` duplicated that menu's title, and SwiftUI's
-        // key-equivalent dispatch swallowed ⇧⌘P/⇧⌘F without firing their actions while two
-        // top-level menus shared one title (menu clicks kept working; only shortcuts died).
         CommandGroup(after: .sidebar) {
-            Divider()
-
-            Button(snapshot.layoutModeCommandTitle) {
-                commandTarget?.cycleLayoutMode()
-            }
-            .keyboardShortcut("p", modifiers: [.command, .shift])
-            .disabled(!snapshot.hasOpenDocument)
-
-            Button("Toggle Workspace Search") {
-                PlainsongWorkspaceSearchKeyAction.performIfAvailable()
-            }
-            .keyboardShortcut("f", modifiers: [.command, .shift])
-            .disabled(!snapshot.canUseWorkspaceSearch)
-
-            Divider()
-
-            ThemeMenus(preferences: preferences)
+            Button(inspectorMenuState.isKeyWindowInspectorPresented == true ? "Hide Inspector" : "Show Inspector") {
+                inspectorMenuState.toggleKeyWindowInspector()
+            }.keyboardShortcut("i", modifiers: [.control, .command])
+                .disabled(inspectorMenuState.isKeyWindowInspectorPresented == nil)
+            Divider(); docBtn(snap.layoutModeCommandTitle, "p", [.command, .shift]) { target?.cycleLayoutMode() }
+            Button("Toggle Workspace Search") { PlainsongWorkspaceSearchKeyAction.performIfAvailable() }
+                .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(!snap.canUseWorkspaceSearch)
+            Divider(); PreferencesMenus(pref: preferences, isTheme: true)
         }
-
         CommandMenu("Format") {
-            formatButton("Bold", .format(.bold), key: "b", modifiers: .command)
-            formatButton("Italic", .format(.italic), key: "i", modifiers: .command)
-            formatButton(
-                "Strikethrough",
-                .format(.strikethrough),
-                key: "x",
-                modifiers: [.control, .command]
-            )
-            // Inline Code keeps the Format menu entry but no longer claims ⌘E —
-            // Use Selection for Find adopts the macOS ⌘E convention (Decision Log).
-            formatButtonWithoutShortcut("Inline Code", .format(.inlineCode))
-            formatButton("Link", .format(.link), key: "k", modifiers: .command)
-            formatButtonWithoutShortcut("Insert Inline Math", .format(.insertInlineMath))
-            formatButtonWithoutShortcut("Insert Display Math", .format(.insertDisplayMath))
-
-            Divider()
-
-            formatButton("Heading 1", .format(.heading(level: 1)), key: "1", modifiers: .command)
-            formatButton("Heading 2", .format(.heading(level: 2)), key: "2", modifiers: .command)
-            formatButton("Heading 3", .format(.heading(level: 3)), key: "3", modifiers: .command)
-            formatButton("Heading 4", .format(.heading(level: 4)), key: "4", modifiers: .command)
-            formatButton("Heading 5", .format(.heading(level: 5)), key: "5", modifiers: .command)
-            formatButton("Heading 6", .format(.heading(level: 6)), key: "6", modifiers: .command)
-            formatButton("Paragraph", .format(.paragraph), key: "0", modifiers: .command)
-
-            Divider()
-
-            formatButton("Quote", .format(.quote), key: "q", modifiers: [.command, .shift])
-            formatButton("Code Fence", .format(.codeFence), key: "k", modifiers: [.command, .shift])
-            formatButton("Toggle Checkbox", .toggleCheckbox, key: "l", modifiers: .command)
-            formatButton("Format Table", .formatTable, key: "f", modifiers: [.option, .command])
-
-            Divider()
-
-            LineBreakMenu(preferences: preferences)
+            fmt("Bold", .format(.bold), "b"); fmt("Italic", .format(.italic), "i"); fmt("Link", .format(.link), "k")
+            fmt("Strikethrough", .format(.strikethrough), "x", [.control, .command])
+            fmt("Inline Code", .format(.inlineCode)); fmt("Insert Inline Math", .format(.insertInlineMath))
+            fmt("Insert Display Math", .format(.insertDisplayMath)); Divider()
+            ForEach(1 ... 6, id: \.self) {
+                fmt("Heading \($0)", .format(.heading(level: $0)), KeyEquivalent(Character("\($0)")))
+            }
+            fmt("Paragraph", .format(.paragraph), "0"); Divider()
+            fmt("Quote", .format(.quote), "q", [.command, .shift])
+            fmt("Code Fence", .format(.codeFence), "k", [.command, .shift])
+            fmt("Toggle Checkbox", .toggleCheckbox, "l"); fmt("Format Table", .formatTable, "f", [.option, .command])
+            Divider(); PreferencesMenus(pref: preferences, isTheme: false)
         }
     }
 
-    private func formatButton(
-        _ title: String,
-        _ command: MarkdownEditCommand,
-        key: KeyEquivalent,
-        modifiers: SwiftUI.EventModifiers
+    private func docBtn(
+        _ title: String, _ key: KeyEquivalent, _ mods: SwiftUI.EventModifiers = .command, _ action: @escaping () -> Void
     ) -> some View {
-        Button(title) {
-            EditorCommandDispatcher.perform(command)
-        }
-        .keyboardShortcut(key, modifiers: modifiers)
-        .disabled(!snapshot.hasOpenDocument)
+        Button(title, action: action).keyboardShortcut(key, modifiers: mods)
+            .disabled(!menuBarState.snapshot.hasOpenDocument)
     }
 
-    private func formatButtonWithoutShortcut(
-        _ title: String,
-        _ command: MarkdownEditCommand
+    @ViewBuilder private func fmt(
+        _ title: String, _ cmd: MarkdownEditCommand, _ key: KeyEquivalent? = nil,
+        _ mods: SwiftUI.EventModifiers = .command
     ) -> some View {
-        Button(title) {
-            EditorCommandDispatcher.perform(command)
+        if let key {
+            docBtn(title, key, mods) { EditorCommandDispatcher.perform(cmd) }
+        } else {
+            Button(title) { EditorCommandDispatcher.perform(cmd) }.disabled(!menuBarState.snapshot.hasOpenDocument)
         }
-        .disabled(!snapshot.hasOpenDocument)
     }
 }

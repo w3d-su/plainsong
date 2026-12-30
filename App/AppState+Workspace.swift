@@ -3,149 +3,82 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
-@MainActor
-extension AppState {
+struct PreparedWorkspaceNodeSelection: Sendable {
+    let nodeID: WorkspaceFileNode.ID, generation: UInt64, location: FSLocation
+    let read: PreparedEditorImageAssetDocumentRead, sessionState: WorkspaceNodeSelectionSessionState
+}
+
+struct WorkspaceNodeSelectionSessionState: Sendable, Equatable {
+    let session: DocumentSession?, version: Int?, isDirty: Bool?
+    let boundIdentity: WSFileID?, boundSHA256Digest: String?
+    let lifecycleGeneration: UInt64?, diskEventGeneration: UInt64?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.session === rhs.session && lhs.version == rhs.version && lhs.isDirty == rhs.isDirty
+            && lhs.boundIdentity == rhs.boundIdentity && lhs.boundSHA256Digest == rhs.boundSHA256Digest
+            && lhs.lifecycleGeneration == rhs.lifecycleGeneration && lhs.diskEventGeneration == rhs.diskEventGeneration
+    }
+}
+
+private struct SidebarMutationTarget {
+    let tree: WorkspaceFileTree, node: WorkspaceFileNode, expectation: ItemExp
+    let rootAuthority: FSRootAuthority, sourceParentExpectation: ItemExp
+}
+
+@MainActor extension AppState {
     func toggleShowAllFiles() {
-        windowState.showAllFiles.toggle()
-        refreshWorkspaceAfterFileSystemChange()
+        windowState.showAllFiles.toggle(); refreshWorkspaceAfterFileSystemChange()
     }
 
-    func refreshWorkspaceAfterFileSystemChange(
-        fileID: StaticString = #fileID,
-        line: UInt = #line
-    ) {
-        guard registry.workspaceMutationNamespaceDepth == 0 else {
-            workspaceRootContext.workspaceMutationRefreshPending = true
-            workspaceRootContext.workspaceMutationExternalRefreshPending = true
-            if workspaceRootContext.workspaceMutationRefreshRootAuthority == nil {
-                workspaceRootContext.workspaceMutationRefreshRootAuthority = workspaceRootContext
-                    .workspaceSearchRootAuthority
-            }
-            if let rootAuthority = workspaceRootContext.workspaceMutationRefreshRootAuthority
-                ?? workspaceRootContext.workspaceSearchRootAuthority
-            {
-                supersedeManagedWorkspaceSessionsExternalWork(
-                    rootAuthority: rootAuthority
-                )
-            }
-            return
-        }
-        guard let workspaceRootURL else {
-            handleCurrentDocumentExternalChange(fileID: fileID, line: line)
-            return
-        }
-
-        // A watcher notification is itself the ordering boundary for physical
-        // document reads. Advance the per-session disk generation immediately so a
-        // slow directory snapshot cannot allow an older Reload / Keep Mine read to
-        // commit before the newer event is observed.
-        handleManagedWorkspaceSessionsExternalChange(fileID: fileID, line: line)
-
-        scheduleWorkspaceReload(
-            root: workspaceRootURL,
-            selectFirstIfNeeded: false,
-            errorTitle: "Could Not Refresh Workspace"
-        )
+    func refreshWorkspaceAfterFileSystemChange(fileID: StaticString = #fileID, line: UInt = #line) {
+        refreshWorkspaceAfterNamespaceMutation(using: nil, inspectManagedSessions: true, fileID: fileID, line: line)
     }
 
     func refreshWorkspaceAfterNamespaceMutation(
-        using retainedRootAuthority: WorkspaceFileSystemRootAuthority,
-        inspectManagedSessions: Bool,
-        fileID: StaticString = #fileID,
-        line: UInt = #line
+        using retainedAuthority: FSRootAuthority?, inspectManagedSessions: Bool,
+        fileID: StaticString = #fileID, line: UInt = #line
     ) {
+        let rctx = workspaceRootContext
         guard registry.workspaceMutationNamespaceDepth == 0 else {
-            workspaceRootContext.workspaceMutationRefreshPending = true
-            workspaceRootContext.workspaceMutationExternalRefreshPending =
-                workspaceRootContext.workspaceMutationExternalRefreshPending || inspectManagedSessions
+            rctx.workspaceMutationRefreshPending = true
+            rctx.workspaceMutationExternalRefreshPending = rctx.workspaceMutationExternalRefreshPending
+                || inspectManagedSessions
+            guard retainedAuthority == nil,
+                  let auth = rctx.workspaceMutationRefreshRootAuthority ?? rctx.workspaceSearchRootAuthority
+            else { return }
+            rctx.workspaceMutationRefreshRootAuthority = auth
+            managedWorkspaceSessions(rootAuthority: auth).filter { !registry[$0].hasIndeterminateMutation }.forEach {
+                let id = ObjectIdentifier($0)
+                registry.set(\.hasMutationWriteFence, true, for: id); _ = advanceExternalDiskEventGeneration(for: $0)
+                registry.cancelExternalDiskInspectionTask(for: id); supersedeExternalResolutionRead(for: $0)
+            }
             return
         }
         guard let workspaceRootURL else {
-            if inspectManagedSessions {
-                handleCurrentDocumentExternalChange(fileID: fileID, line: line)
-            }
-            return
+            if inspectManagedSessions { handleCurrentDocumentExternalChange(fileID: fileID, line: line) }; return
         }
-
         if inspectManagedSessions {
-            if workspaceRootContext.workspaceSearchRootAuthority == retainedRootAuthority {
-                handleManagedWorkspaceSessionsExternalChange(
-                    rootAuthority: retainedRootAuthority,
-                    fileID: fileID,
-                    line: line
-                )
-            } else {
-                handleCurrentDocumentExternalChange(fileID: fileID, line: line)
-            }
+            let curAuth = rctx.workspaceSearchRootAuthority
+            let matches = retainedAuthority.map { $0 == curAuth }
+                ?? (rctx.workspaceInstalledCaptureGeneration == rctx.workspaceGeneration)
+            if let matchingAuth = matches ? curAuth : nil {
+                for managedWorkspaceSession in managedWorkspaceSessions(rootAuthority: matchingAuth) {
+                    handleExternalChange(for: managedWorkspaceSession, fileID: fileID, line: line)
+                }
+            } else { handleCurrentDocumentExternalChange(fileID: fileID, line: line) }
         }
-        scheduleWorkspaceReload(
-            root: workspaceRootURL,
-            selectFirstIfNeeded: false,
-            errorTitle: "Could Not Refresh Workspace"
-        )
+        scheduleWorkspaceReload(root: workspaceRootURL, selectFirstIfNeeded: false,
+                                errorTitle: "Could Not Refresh Workspace")
     }
 
-    private func handleManagedWorkspaceSessionsExternalChange(
-        fileID: StaticString = #fileID,
-        line: UInt = #line
-    ) {
-        guard let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
-              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
-        else {
-            handleCurrentDocumentExternalChange(fileID: fileID, line: line)
-            return
+    private func managedWorkspaceSessions(rootAuthority: FSRootAuthority) -> [DocumentSession] {
+        workspaceMutationManagedSessions().filter {
+            retainedManagedSessionLocation(for: $0)?.rootAuthority == rootAuthority
+                || retainedWorkspaceFileLocation(for: $0)?.rootAuthority == rootAuthority
+        }.sorted {
+            (sessionStateURL(for: $0)?.absoluteString ?? "").utf8
+                .lexicographicallyPrecedes((sessionStateURL(for: $1)?.absoluteString ?? "").utf8)
         }
-
-        handleManagedWorkspaceSessionsExternalChange(
-            rootAuthority: rootAuthority,
-            fileID: fileID,
-            line: line
-        )
-    }
-
-    private func handleManagedWorkspaceSessionsExternalChange(
-        rootAuthority: WorkspaceFileSystemRootAuthority,
-        fileID: StaticString = #fileID,
-        line: UInt = #line
-    ) {
-        for session in managedWorkspaceSessions(rootAuthority: rootAuthority) {
-            handleExternalChange(for: session, fileID: fileID, line: line)
-        }
-    }
-
-    private func supersedeManagedWorkspaceSessionsExternalWork(
-        rootAuthority: WorkspaceFileSystemRootAuthority
-    ) {
-        for session in managedWorkspaceSessions(rootAuthority: rootAuthority) {
-            let sessionIdentity = ObjectIdentifier(session)
-            guard !registry.table[session: sessionIdentity].hasIndeterminateMutation else {
-                continue
-            }
-            registry.setMutationWriteFence(true, for: sessionIdentity)
-            _ = advanceExternalDiskEventGeneration(for: session)
-            registry.cancelExternalDiskInspectionTask(for: sessionIdentity)
-            supersedeExternalResolutionRead(for: session)
-        }
-    }
-
-    private func managedWorkspaceSessions(
-        rootAuthority: WorkspaceFileSystemRootAuthority
-    ) -> [DocumentSession] {
-        var sessions = workspaceMutationManagedSessions().filter { session in
-            if retainedManagedSessionLocation(for: session)?.rootAuthority == rootAuthority {
-                return true
-            }
-            if case let .proven(proof)? = registry.table[session: ObjectIdentifier(session)].unanchoredOwnershipProof {
-                return proof.installedWorkspaceLocation?.rootAuthority == rootAuthority
-            }
-            return false
-        }
-        sessions.sort {
-            (sessionStateURL(for: $0)?.absoluteString ?? "").utf8.lexicographicallyPrecedes(
-                (sessionStateURL(for: $1)?.absoluteString ?? "").utf8
-            )
-        }
-        return sessions
     }
 
     func setWorkspaceNodeExpanded(_ isExpanded: Bool, id nodeID: WorkspaceFileNode.ID) {
@@ -153,170 +86,105 @@ extension AppState {
     }
 
     func createWorkspaceFile(named name: String, inDirectoryID directoryID: WorkspaceFileNode.ID?) {
-        performWorkspaceCreation(
-            named: name,
-            kind: .file,
-            directoryID: directoryID
-        )
+        performWorkspaceCreation(named: name, kind: .file, directoryID: directoryID)
     }
 
     func createWorkspaceFolder(named name: String, inDirectoryID directoryID: WorkspaceFileNode.ID?) {
-        performWorkspaceCreation(
-            named: name,
-            kind: .folder,
-            directoryID: directoryID
-        )
+        performWorkspaceCreation(named: name, kind: .folder, directoryID: directoryID)
+    }
+
+    private func resolvedSidebarMutationTarget(id nodeID: WorkspaceFileNode.ID) -> SidebarMutationTarget? {
+        guard let tree = workspaceTree, let node = tree.node(id: nodeID), let exp = node.mutationExpectation,
+              let rootAuth = workspaceRootContext.workspaceSearchRootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
+        else { return nil }
+        let comps = editorImagePathComps(node.relativePath); guard !comps.isEmpty else { return nil }
+        let parentPath = comps.dropLast().joined(separator: "/")
+        let srcParent: ItemExp? = if parentPath.isEmpty {
+            rootAuth.directoryMutationExpectation
+        } else if let pNode = firstNode(in: tree.root, relativePath: parentPath), pNode.isDirectory {
+            pNode.mutationExpectation
+        } else { nil }
+        guard let srcParent else { return nil }
+        return .init(tree: tree, node: node, expectation: exp,
+                     rootAuthority: rootAuth, sourceParentExpectation: srcParent)
     }
 
     func renameWorkspaceItem(id nodeID: WorkspaceFileNode.ID, to newName: String) {
-        guard let tree = workspaceTree,
-              let node = tree.node(id: nodeID),
-              let expectation = node.mutationExpectation,
-              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
-              let sourceParentExpectation = workspaceMutationParentExpectation(
-                  for: node.relativePath,
-                  tree: tree,
-                  rootAuthority: rootAuthority
-              ),
-              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
-        else {
-            return
-        }
-        do {
-            try renameWorkspaceItem(
-                at: rootAuthority.location(relativePath: node.relativePath),
-                to: newName,
-                expecting: expectation,
-                sourceParentExpectation: sourceParentExpectation
-            )
-        } catch {
-            present(error, title: "Could Not Rename Item")
+        guard let target = resolvedSidebarMutationTarget(id: nodeID) else { return }
+        presentError(title: "Could Not Rename Item") {
+            try renameWorkspaceItem(at: target.rootAuthority.location(relativePath: target.node.relativePath),
+                                    to: newName, expecting: target.expectation,
+                                    sourceParentExpectation: target.sourceParentExpectation)
         }
     }
 
     func moveWorkspaceItem(id nodeID: WorkspaceFileNode.ID, toDirectoryID directoryID: WorkspaceFileNode.ID) {
-        guard let tree = workspaceTree,
-              let sourceNode = tree.node(id: nodeID),
-              let destinationNode = tree.node(id: directoryID),
-              destinationNode.isDirectory,
-              let expectation = sourceNode.mutationExpectation,
-              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
-              let sourceParentExpectation = workspaceMutationParentExpectation(
-                  for: sourceNode.relativePath,
-                  tree: tree,
-                  rootAuthority: rootAuthority
-              ),
-              let destinationParentExpectation = destinationNode.relativePath.isEmpty
-              ? rootAuthority.directoryMutationExpectation
-              : destinationNode.mutationExpectation,
-              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
-        else {
-            return
-        }
-        do {
-            try moveWorkspaceItem(
-                at: rootAuthority.location(relativePath: sourceNode.relativePath),
-                toDirectoryRelativePath: destinationNode.relativePath,
-                expecting: expectation,
-                sourceParentExpectation: sourceParentExpectation,
-                destinationParentExpectation: destinationParentExpectation
-            )
-        } catch {
-            present(error, title: "Could Not Move Item")
+        guard let target = resolvedSidebarMutationTarget(id: nodeID),
+              let dstNode = target.tree.node(id: directoryID), dstNode.isDirectory,
+              let dstParent = dstNode.relativePath.isEmpty
+              ? target.rootAuthority.directoryMutationExpectation : dstNode.mutationExpectation else { return }
+        presentError(title: "Could Not Move Item") {
+            try moveWorkspaceItem(at: target.rootAuthority.location(relativePath: target.node.relativePath),
+                                  toDirectoryRelativePath: dstNode.relativePath, expecting: target.expectation,
+                                  sourceParentExpectation: target.sourceParentExpectation,
+                                  destinationParentExpectation: dstParent)
         }
     }
 
     func trashWorkspaceItem(id nodeID: WorkspaceFileNode.ID) {
-        guard let tree = workspaceTree,
-              let node = tree.node(id: nodeID),
-              let expectation = node.mutationExpectation,
-              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
-              let sourceParentExpectation = workspaceMutationParentExpectation(
-                  for: node.relativePath,
-                  tree: tree,
-                  rootAuthority: rootAuthority
-              ),
-              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
-              let source = try? rootAuthority.location(relativePath: node.relativePath)
-        else {
-            return
-        }
+        guard let target = resolvedSidebarMutationTarget(id: nodeID),
+              let source = try? target.rootAuthority.location(relativePath: target.node.relativePath) else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                try await trashWorkspaceItem(
-                    at: source,
-                    expecting: expectation,
-                    sourceParentExpectation: sourceParentExpectation
-                )
-            } catch {
-                present(error, title: "Could Not Move to Trash")
-            }
+                try await trashWorkspaceItem(at: source, expecting: target.expectation,
+                                             sourceParentExpectation: target.sourceParentExpectation)
+            } catch { present(error, title: "Could Not Move to Trash") }
         }
     }
 
     func open(url: URL, rememberAsLastOpened: Bool, preserveWorkspace: Bool) throws {
-        try refuseWindowFileOpenIfNeeded()
-        try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
-        let isDirectory = try SecurityScopedAccess.withAccess(to: url) {
-            try Self.isDirectory(url)
+        try refuseWindowFileOpenIfNeeded(); try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
+        if try SecurityScopedAccess.withAccess(to: url, { try Self.isDirectory(url) }) {
+            try openWorkspace(url: url, rememberAsLastOpened: rememberAsLastOpened); return
         }
-
-        if isDirectory {
-            try openWorkspace(url: url, rememberAsLastOpened: rememberAsLastOpened)
-            return
+        guard FileKind(url: url) != nil else { throw AppStateError.unsupportedFile(url) }
+        if preserveWorkspace { try activateFileSession(url: url) } else {
+            let loc = try FSLocation(fileURL: url), key = loc.fileURL
+            let warmMatch = registry.warmSession(at: key).map {
+                retainedManagedSessionLocation(for: $0) == loc && isPreservedForAnotherWindow($0)
+            } == true
+            var replacement: (FSLocation, PreparedEditorImageAssetDocumentRead)?
+            if !warmMatch, retiredSessionMatch(for: key, matching: loc) == nil {
+                let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: loc)
+                if registry.warmSession(at: key) == nil, sessionStateURL(for: shownSession)?.matchesPath(key) != true {
+                    replacement = (loc, read)
+                }
+            }
+            try closeWorkspaceForReplacement(); try activateFileSession(url: url, preparedRead: replacement)
         }
-
-        guard FileKind(url: url) != nil else {
-            throw AppStateError.unsupportedFile(url)
-        }
-
-        if preserveWorkspace {
-            try activateFileSession(url: url)
-        } else {
-            // A file this window cannot load (outside the sandbox grant, not a regular file,
-            // or not UTF-8) must fail before the workspace it replaces is closed.
-            let replacementRead = try prepareReplacementFileRead(url: url)
-            try closeWorkspaceForReplacement()
-            try activateFileSession(url: url, preparedRead: replacementRead)
-        }
-
-        if rememberAsLastOpened {
-            rememberLastOpenedFile(url)
-            rememberRecentItem(url)
-        }
+        if rememberAsLastOpened { rememberLastOpenedFile(url); rememberRecentItem(url) }
     }
 
     func openWorkspaceFile(_ url: URL) {
-        do {
-            try refuseWindowFileOpenIfNeeded()
-            try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
+        presentError(title: "Could Not Open File") {
+            try refuseWindowFileOpenIfNeeded(); try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
             if workspaceRootURL != nil {
-                guard let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+                guard let rootAuth = workspaceRootContext.workspaceSearchRootAuthority,
                       workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext
                           .workspaceGeneration
-                else {
-                    throw WorkspaceAnchoredFileSystemError.namespaceChanged
-                }
-                let location = try rootAuthority.canonicalizedLocation(forFileURL: url)
-                try activateAnchoredFileSession(at: location)
+                else { throw WSFSError.namespaceChanged }
+                try activateAnchoredFileSession(at: rootAuth.canonicalizedLocation(forFileURL: url))
                 synchronizeWorkspaceTreeSelection(for: shownSession, revealingAncestors: true)
-            } else {
-                try activateFileSession(url: url)
-            }
-        } catch {
-            present(error, title: "Could Not Open File")
+            } else { try activateFileSession(url: url) }
         }
     }
 
     #if DEBUG
-        /// Opens an app-container-owned XCUITest fixture through production workspace setup
-        /// without leaking its temporary URL into user last-opened or recent-item stores.
         func openDebugUITestWorkspaceFixture(_ url: URL) {
-            do {
+            presentError(title: "Could Not Open UI Test Fixture") {
                 try open(url: url, rememberAsLastOpened: false, preserveWorkspace: false)
-            } catch {
-                present(error, title: "Could Not Open UI Test Fixture")
             }
         }
     #endif
@@ -324,35 +192,83 @@ extension AppState {
     func saveCurrentDocument() throws {
         try save(session: shownSession)
     }
-}
 
-extension AppState {
-    static func isDirectory(_ url: URL) throws -> Bool {
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey])
-        return values.isDirectory == true
+    @discardableResult func selectWorkspaceNode(
+        id nodeID: WorkspaceFileNode.ID, requestingEditorFocus: Bool = true
+    ) -> Bool {
+        guard let loc = workspaceNodeSelectionLocation(id: nodeID) else { return false }
+        do {
+            try validateWorkspaceMutationRecoveryStoresLoaded(at: loc.fileURL)
+            let state = workspaceNodeSelectionSessionState(at: loc)
+            let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: loc)
+            let prep = PreparedWorkspaceNodeSelection(nodeID: nodeID,
+                                                      generation: workspaceRootContext.workspaceGeneration,
+                                                      location: loc, read: read, sessionState: state)
+            return try commitWorkspaceNodeSelection(prep, requestingEditorFocus: requestingEditorFocus)
+        } catch { present(error, title: "Could Not Open File"); return false }
     }
-}
 
-extension AppState {
+    func prepareWorkspaceNodeSelection(
+        id nodeID: WorkspaceFileNode.ID, beforeRead: (@Sendable () -> Void)? = nil
+    ) async throws -> PreparedWorkspaceNodeSelection? {
+        guard let loc = workspaceNodeSelectionLocation(id: nodeID) else { return nil }
+        try validateWorkspaceMutationRecoveryStoresLoaded(at: loc.fileURL)
+        let gen = workspaceRootContext.workspaceGeneration
+        let state = workspaceNodeSelectionSessionState(at: loc), fileStore = registry.fileStore
+        return try await cancellableDetachedOp(priority: .userInitiated) {
+            beforeRead?(); try Task.checkCancellation()
+            let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: loc)
+            return .init(nodeID: nodeID, generation: gen, location: loc, read: read, sessionState: state)
+        }
+    }
+
+    @discardableResult func commitWorkspaceNodeSelection(
+        _ prepared: PreparedWorkspaceNodeSelection,
+        requestingEditorFocus: Bool
+    ) throws -> Bool {
+        guard prepared.generation == workspaceRootContext.workspaceGeneration,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == prepared.generation,
+              let loc = workspaceNodeSelectionLocation(id: prepared.nodeID), loc == prepared.location,
+              workspaceNodeSelectionSessionState(at: loc) == prepared.sessionState else { return false }
+        let res = prepared.read.result
+        let activation = try prepareAnchoredFileSessionActivation(
+            file: res.file, at: loc, metadata: res.metadata,
+            sha256Digest: res.sha256Digest, preparedImageAssetAuthority: prepared.read.preparedAuthority
+        )
+        WorkspaceSelectionFocus.$requestsEditorFocus.withValue(requestingEditorFocus) {
+            commitAnchoredFileSessionActivation(activation)
+        }
+        workspaceTree?.selectNode(id: prepared.nodeID); return true
+    }
+
+    private func workspaceNodeSelectionSessionState(at loc: FSLocation) -> WorkspaceNodeSelectionSessionState {
+        let ses = registry.warmSession(at: loc.fileURL) ?? registry[loc.fileURL].retiredSession?.session
+        let binding = ses.flatMap { anchoredSessionFileBinding(for: $0) }
+        return .init(
+            session: ses, version: ses?.version, isDirty: ses?.isDirty,
+            boundIdentity: binding?.identity, boundSHA256Digest: binding?.sha256Digest,
+            lifecycleGeneration: ses.map { currentSessionLifecycleGeneration(for: $0) },
+            diskEventGeneration: ses.map { currentExternalDiskEventGeneration(for: $0) }
+        )
+    }
+
+    private func workspaceNodeSelectionLocation(id nodeID: WorkspaceFileNode.ID) -> FSLocation? {
+        guard let node = workspaceTree?.node(id: nodeID), node.isEditableMarkdown,
+              let rootAuth = workspaceRootContext.workspaceSearchRootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
+        else { return nil }
+        return try? rootAuth.location(relativePath: node.relativePath)
+    }
+
+    static func isDirectory(_ url: URL) throws -> Bool {
+        try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+    }
+
     static func isDescendant(_ url: URL, of directory: URL) -> Bool {
-        let candidatePath = url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
-        let rootPath = normalizedDirectoryPath(
+        let cand = url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
+        let root = WorkspaceRootContainment.normalizedDirectoryPath(
             directory.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
         )
-        let rootPrefix = rootPath == "/" ? rootPath : "\(rootPath)/"
-        return candidatePath == rootPath || candidatePath.hasPrefix(rootPrefix)
-    }
-
-    static func normalizedDirectoryPath(_ path: String) -> String {
-        guard path != "/" else { return path }
-        var normalized = path
-        while normalized.hasSuffix("/") {
-            normalized.removeLast()
-        }
-        return normalized
-    }
-
-    static func workspaceRelativePath(for url: URL, root: URL) -> String? {
-        try? WorkspaceRootContainment.relativePath(for: url, rootURL: root)
+        return cand == root || cand.hasPrefix(root == "/" ? root : "\(root)/")
     }
 }
