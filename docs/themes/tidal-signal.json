@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "tidal-signal",
+  "name": "Tidal Signal",
+  "light": {
+    "editor": {
+      "text": "#142431",
+      "muted": "#536876",
+      "heading": "#123C66",
+      "link": "#005A8D",
+      "code": "#6D2A00",
+      "codeBackground": "#FFE8D5",
+      "frontmatter": "#4A3B00",
+      "frontmatterBackground": "#FFF2B3",
+      "listMarker": "#8A2046",
+      "tsxKeyword": "#7A1C5A",
+      "tsxString": "#006B63",
+      "tsxTag": "#005A8D",
+      "tsxAttribute": "#6D2A00",
+      "tsxPunctuation": "#536876",
+      "background": "#F4F8FB",
+      "selection": "#D4ECFA",
+      "caret": "#005A8D",
+      "gutter": "#E5EEF5"
+    }
+  },
+  "dark": {
+    "editor": {
+      "text": "#ECF7FF",
+      "muted": "#A6BBC8",
+      "heading": "#8BD4FF",
+      "link": "#73E0E5",
+      "code": "#FFC58A",
+      "codeBackground": "#2D241D",
+      "frontmatter": "#FFE28A",
+      "frontmatterBackground": "#3B3519",
+      "listMarker": "#FF9BBE",
+      "tsxKeyword": "#D7A8FF",
+      "tsxString": "#70E1B0",
+      "tsxTag": "#73E0E5",
+      "tsxAttribute": "#FFC58A",
+      "tsxPunctuation": "#A6BBC8",
+      "background": "#0E1B24",
+      "selection": "#24485C",
+      "caret": "#73E0E5",
+      "gutter": "#172B38"
+    }
+  }
+}
