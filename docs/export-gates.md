@@ -7,7 +7,8 @@
 > (writer-level E6 bullets except the sibling bullet, and the E9 dependency bullet; the
 > E6 bullets are reopened below by the D5 amendment).
 > The rest of E5–E9 remains open. PR D's review fixes add an optional `dataURIFrom`
-> reference to resource outcomes, so `PROTOCOL_VERSION` is 8.
+> reference to resource outcomes in protocol v8. The
+> [line-break payload](decisions/2026-12-06-preview-line-breaks.md) followed in v9.
 > D5 amended 2026-09-29: PR F Phase A's owner smoke proved that a leaf-only save-panel
 > grant cannot open the chosen folder (`parentAuthorityUnavailable` on `~/Desktop` and
 > `~/Documents`). Staging moves to a same-device item-replacement directory with
@@ -981,10 +982,10 @@ Checkboxes start unchecked. Evidence lines are filled only when the gate closes.
   Title/default-name parsing is off-main against captured source; every await is fenced,
   and only the final synchronous `writeExportArtifact` call may publish.
 
-### E2 — Protocol-v6 export contract
+### E2 — Export contract introduced in protocol v6
 
 - [x] Swift and TypeScript list the same 10 ordered message names, including correlated
-  `exportHTML` / `exportHTMLResult`, with `PROTOCOL_VERSION == 8`.
+  `exportHTML` / `exportHTMLResult`, with matching protocol versions.
 - [x] Discovery/finalization rounds, request/result IDs, and completed `renderID` are
   validated; stale, duplicate, out-of-order, malformed, and failure results cannot
   succeed.
@@ -997,11 +998,12 @@ Checkboxes start unchecked. Evidence lines are filled only when the gate closes.
   typed protocol.
 - Ordered-name/version evidence: `preview-src/test/protocol.test.ts` and
   `PreviewKitTests.testBridgeProtocolVersionAndMessageOrder` pin the ten ordered names
-  and version 8. PR D's review fixes bumped 7 → 8 because a repeated accepted image's
+  and the shared protocol version. PR D bumped 7 → 8 because a repeated image's
   outcome now names the first outcome through `dataURIFrom` instead of repeating its
   data URI (`ExportHTMLProtocolTests.testRepeatedEmbedOutcomeReferencesTheFirstDataURIRoundTrip`;
   JavaScript rejects forward, dangling, chained, or doubly specified references in
-  `export-html-hardening.test.ts`). `ExportHTMLProtocolTests` covers the mirrored title payload;
+  `export-html-hardening.test.ts`). The line-break option in v9 kept the same message names.
+  `ExportHTMLProtocolTests` covers the mirrored title payload;
   `ExportHTMLBridgeDecodingTests` checks direct dictionary decoding against Codable,
   malformed rejection, and a multi-MB receipt. Early ready, duplicate discovery,
   and superseded results stay fenced; duplicate discovered resource IDs fail before
