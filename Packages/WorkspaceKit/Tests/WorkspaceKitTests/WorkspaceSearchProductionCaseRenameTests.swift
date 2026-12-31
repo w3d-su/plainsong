@@ -114,9 +114,11 @@ final class WorkspaceSearchProductionCaseRenameTests: XCTestCase {
     }
 
     private func completedSummary(in events: [WorkspaceSearchEvent]) -> WorkspaceSearchSummary? {
-        events.compactMap { event in
+        let summaries: [WorkspaceSearchSummary] = events.compactMap {
+            (event: WorkspaceSearchEvent) -> WorkspaceSearchSummary? in
             guard case let .completed(_, summary) = event else { return nil }
             return summary
-        }.last
+        }
+        return summaries.last
     }
 }
