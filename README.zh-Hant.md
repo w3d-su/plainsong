@@ -28,7 +28,8 @@
 - 從 File 選單**匯出**為自含式 HTML 或 PDF，以及**列印**（⌘P）。
 - **主題與外觀：** 整個 App 可選 System、Light 或 Dark 外觀；編輯器有內建與可匯入（JSON）的
   配色主題；預覽有 Automatic、Light、Dark 配色。可從 **View ▸ Appearance** 與
-  **View ▸ Editor Theme** 切換，也可在設定中調整。
+  **View ▸ Editor Theme** 切換，也可在設定中調整。可參考
+  [編輯器主題範例](docs/custom-themes-design.md#36-sample-editor-themes)。
 - **App 內更新：** Release 版本透過 Sparkle 更新，並以 EdDSA 金鑰驗證（見[更新](#更新)）。
 - **預設保護隱私：** 在沙盒中執行、不收集遙測資料。除非在設定中開啟 **Allow remote images**，
   預覽不會從網路載入任何內容；只有在你同意或選擇 **Check for Updates…** 之後才會檢查更新。

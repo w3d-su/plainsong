@@ -29,7 +29,8 @@ Features is on `main`; a published build can lag behind it.
 - **Export** as self-contained HTML or PDF, and **Print** (⌘P), from the File menu.
 - **Themes and appearance:** System, Light, or Dark for the whole app; built-in and
   imported (JSON) editor color themes; Automatic, Light, and Dark preview palettes. Switch
-  from **View ▸ Appearance** and **View ▸ Editor Theme**, or in Settings.
+  from **View ▸ Appearance** and **View ▸ Editor Theme**, or in Settings. See the
+  [sample editor themes](docs/custom-themes-design.md#36-sample-editor-themes).
 - **In-app updates** through Sparkle in release builds, verified with an EdDSA key (see
   [Updates](#updates)).
 - **Private by default:** sandboxed, with no telemetry. The preview loads nothing from the
