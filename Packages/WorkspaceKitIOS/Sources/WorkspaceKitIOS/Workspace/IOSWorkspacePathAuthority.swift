@@ -6,101 +6,80 @@ import WorkspaceCore
 
 enum IOSWorkspacePathAuthority {
     static func lastComponent(_ path: String) -> String {
-        guard let slash = path.lastPathSeparatorIndex else { return path }
-        return String(path[path.utf8.index(after: slash)...])
-    }
-
-    static func parentSpelling(_ relativePath: String) -> String {
-        guard let slash = relativePath.lastPathSeparatorIndex else { return "" }
-        return String(relativePath[..<slash])
-    }
-
-    static func childSpelling(parent: String, name: String) -> String {
-        parent.isEmpty ? name : parent + "/" + name
+        path.lastPathSeparatorIndex.map { String(path[path.utf8.index(after: $0)...]) } ?? path
     }
 
     static func pathBytes(_ url: URL) -> [UInt8] {
         Array(url.path(percentEncoded: false).utf8)
     }
 
-    static func fileURL(path: String) -> URL {
-        var components = URLComponents()
-        components.scheme = "file"
-        components.path = path.hasLeadingPathSeparator ? path : "/" + path
-        return components.url ?? URL(fileURLWithPath: path)
-    }
-
-    static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
-        guard lhs.isFileURL, rhs.isFileURL else { return false }
-        let left = pathWithoutTrailingSlash(lhs)
-        let right = pathWithoutTrailingSlash(rhs)
-        if left.utf8.elementsEqual(right.utf8) { return true }
-        return stripDarwinPrivatePrefix(left).utf8.elementsEqual(stripDarwinPrivatePrefix(right).utf8)
-    }
-
-    static func joined(root: URL, relativePath: String) -> String {
-        var rootPath = root.path(percentEncoded: false)
-        if !rootPath.hasTrailingPathSeparator { rootPath.append("/") }
-        rootPath.append(relativePath)
-        return rootPath
-    }
-
-    static func pathWithoutTrailingSlash(_ url: URL) -> String {
-        let path = url.path(percentEncoded: false)
-        let utf8 = path.utf8
-        var end = utf8.endIndex
-        while utf8.distance(from: utf8.startIndex, to: end) > 1 {
-            let prev = utf8.index(before: end)
-            guard utf8[prev] == 0x2F else { break }
-            end = prev
-        }
-        return String(path[..<end])
-    }
-
-    static func relativeSpelling(root: URL, file: URL) -> String? {
-        let rootBytes = Array(pathWithoutTrailingSlash(root).utf8)
-        let fileBytes = pathBytes(file)
-        let tail: ArraySlice<UInt8>
-        if rootBytes == [0x2F] {
-            guard fileBytes.count > 1, fileBytes[0] == 0x2F else { return nil }
-            tail = fileBytes.dropFirst()
-        } else {
-            guard fileBytes.count > rootBytes.count + 1,
-                  fileBytes.prefix(rootBytes.count).elementsEqual(rootBytes),
-                  fileBytes[rootBytes.count] == 0x2F
-            else { return nil }
-            tail = fileBytes.dropFirst(rootBytes.count + 1)
-        }
-        guard let remainder = String(bytes: tail, encoding: .utf8),
-              WorkspaceRelativePath(spelling: remainder) != nil
-        else { return nil }
-        return remainder
-    }
-
     static func resolvedDirectory(_ url: URL) -> URL {
         url.standardizedFileURL.resolvingSymlinksInPath()
     }
 
+    static func childURL(root: URL, relative: String) -> URL {
+        fileURL(path: joined(root: root, relativePath: relative))
+    }
+
+    static func fileURL(path: String) -> URL {
+        var comps = URLComponents(); comps.scheme = "file"
+        comps.path = path.hasLeadingPathSeparator ? path : "/" + path
+        return comps.url ?? URL(fileURLWithPath: path)
+    }
+
+    static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard lhs.isFileURL, rhs.isFileURL else { return false }
+        let strip: (String) -> Substring = { pth in
+            (["/private/var", "/private/tmp", "/private/etc"].contains { pth == $0 || pth.hasPrefix($0 + "/") })
+                ? pth.dropFirst(8) : pth[...]
+        }
+        let left = pathWithoutTrailingSlash(lhs), right = pathWithoutTrailingSlash(rhs)
+        return left.utf8.elementsEqual(right.utf8) || strip(left).utf8.elementsEqual(strip(right).utf8)
+    }
+
+    static func joined(root: URL, relativePath: String) -> String {
+        let base = root.path(percentEncoded: false)
+        return base.hasTrailingPathSeparator ? base + relativePath : "\(base)/\(relativePath)"
+    }
+
+    static func pathWithoutTrailingSlash(_ url: URL) -> String {
+        let path = url.path(percentEncoded: false), utf8 = path.utf8; var end = utf8.endIndex
+        while utf8.distance(from: utf8.startIndex, to: end) > 1, utf8[utf8.index(before: end)] == 0x2F {
+            end = utf8.index(before: end)
+        }
+        return String(path[..<end])
+    }
+
+    static func childTail(rootBytes: [UInt8], fileBytes: [UInt8]) -> ArraySlice<UInt8>? {
+        if rootBytes == [0x2F] { return (fileBytes.count > 1 && fileBytes[0] == 0x2F) ? fileBytes.dropFirst() : nil }
+        guard fileBytes.count > rootBytes.count + 1, fileBytes.prefix(rootBytes.count).elementsEqual(rootBytes),
+              fileBytes[rootBytes.count] == 0x2F else { return nil }
+        return fileBytes.dropFirst(rootBytes.count + 1)
+    }
+
+    static func relativeSpelling(root: URL, file: URL) -> String? {
+        guard let tail = childTail(rootBytes: Array(pathWithoutTrailingSlash(root).utf8), fileBytes: pathBytes(file)),
+              let rem = String(bytes: tail, encoding: .utf8),
+              WorkspaceRelativePath(spelling: rem) != nil else { return nil }
+        return rem
+    }
+
     static func relativeSpelling(root: URL, resolvedRoot: URL, file: URL) -> String? {
-        let path = pathWithoutTrailingSlash(file)
-        let trimmed = fileURL(path: path)
-        if let relative = relativeSpelling(root: root, file: trimmed)
-            ?? relativeSpelling(root: resolvedRoot, file: trimmed)
+        let path = pathWithoutTrailingSlash(file), trimmed = fileURL(path: path)
+        if let rel = relativeSpelling(root: root, file: trimmed) ??
+            relativeSpelling(root: resolvedRoot, file: trimmed)
         {
-            return relative
+            return rel
         }
         guard let slash = path.lastPathSeparatorIndex, slash != path.startIndex else { return nil }
-        let leaf = String(path[path.utf8.index(after: slash)...])
-        guard !leaf.isEmpty else { return nil }
+        let leaf = String(path[path.utf8.index(after: slash)...]); guard !leaf.isEmpty else { return nil }
         let parent = resolvedDirectory(fileURL(path: String(path[..<slash])))
-        return relativeSpelling(root: resolvedRoot, file: fileURL(path: joined(root: parent, relativePath: leaf)))
+        return relativeSpelling(root: resolvedRoot, file: childURL(root: parent, relative: leaf))
     }
 
     static func directoryContains(root: URL, file: URL, relativePath: String) -> Bool {
-        guard root.isFileURL, file.isFileURL, WorkspaceRelativePath(spelling: relativePath) != nil else {
-            return false
-        }
-        return joined(root: root, relativePath: relativePath).utf8.elementsEqual(file.path(percentEncoded: false).utf8)
+        root.isFileURL && file.isFileURL && WorkspaceRelativePath(spelling: relativePath) != nil
+            && joined(root: root, relativePath: relativePath).utf8.elementsEqual(file.path(percentEncoded: false).utf8)
     }
 
     static func isHiddenSpelling(_ relativePath: String) -> Bool {
@@ -113,204 +92,104 @@ enum IOSWorkspacePathAuthority {
     }
 
     static func assetPaths(
-        documentRelativePath: String, preferredFilename: String,
-        operationID: UUID, assetFolder: String = "assets"
+        documentRelativePath: String, preferredFilename: String, operationID: UUID, assetFolder: String = "assets"
     ) -> (rootRelative: String, markdownRelative: String)? {
-        guard WorkspaceRelativePath(spelling: documentRelativePath) != nil,
-              let leaf = assetLeafName(preferredFilename)
-        else { return nil }
-        let folder = normalizedAssetDirectory(assetFolder)
-        let directory = childSpelling(parent: parentSpelling(documentRelativePath), name: folder)
-        let rootRelative = childSpelling(parent: directory, name: leaf)
-        guard rootRelative != documentRelativePath else { return nil }
-        _ = operationID
-        return (rootRelative, childSpelling(parent: folder, name: leaf))
+        uniquedAssetPaths(documentRelativePath: documentRelativePath, preferredFilename: preferredFilename,
+                          operationID: operationID, exists: { _ in false }, assetFolder: assetFolder)
     }
 
     static func uniquedAssetPaths(
-        documentRelativePath: String, preferredFilename: String,
-        operationID: UUID, exists: (String) -> Bool, assetFolder: String = "assets"
+        documentRelativePath docRel: String, preferredFilename: String, operationID: UUID,
+        exists: (String) -> Bool, assetFolder: String = "assets"
     ) -> (rootRelative: String, markdownRelative: String)? {
+        guard WorkspaceRelativePath(spelling: docRel) != nil,
+              let leaf = assetLeafName(preferredFilename) else { return nil }
         let folder = normalizedAssetDirectory(assetFolder)
-        guard var paths = assetPaths(
-            documentRelativePath: documentRelativePath, preferredFilename: preferredFilename,
-            operationID: operationID, assetFolder: folder
-        ) else { return nil }
-        if !exists(paths.rootRelative) { return paths }
-        let token = String(operationID.uuidString.prefix(8))
-        let name = uniqueName(assetLeafName(preferredFilename) ?? preferredFilename, token: token)
-        guard name.utf8.count <= 255 else { return nil }
-        let directory = childSpelling(parent: parentSpelling(documentRelativePath), name: folder)
-        paths.rootRelative = childSpelling(parent: directory, name: name)
-        paths.markdownRelative = childSpelling(parent: folder, name: name)
-        return (exists(paths.rootRelative) || paths.rootRelative == documentRelativePath) ? nil : paths
+        let parent = docRel.lastPathSeparatorIndex.map { String(docRel[..<$0]) } ?? ""
+        let dir = parent.isEmpty ? folder : "\(parent)/\(folder)", initial = "\(dir)/\(leaf)"
+        if initial != docRel, !exists(initial) { return (initial, "\(folder)/\(leaf)") }
+        guard exists(initial) else { return nil }
+        let nsName = leaf as NSString, ext = nsName.pathExtension, base = nsName.deletingPathExtension
+        let tok = String(operationID.uuidString.prefix(8))
+        let name = ext.isEmpty ? "\(base)-\(tok)" : "\(base)-\(tok).\(ext)", rootRel = "\(dir)/\(name)"
+        guard name.utf8.count <= 255, !exists(rootRel), rootRel != docRel else { return nil }
+        return (rootRel, "\(folder)/\(name)")
     }
 
     static func assetLeafName(_ preferredFilename: String) -> String? {
         guard isSafeLeafComponent(preferredFilename) else { return nil }
-        let ext = (preferredFilename as NSString).pathExtension.lowercased()
-        return (ext == "md" || ext == "markdown" || ext == "mdx") ? nil : preferredFilename
+        return ["md", "markdown", "mdx"].contains((preferredFilename as NSString).pathExtension.lowercased())
+            ? nil : preferredFilename
     }
 
-    static func isValidImageContentType(_ contentType: String) -> Bool {
-        guard !contentType.isEmpty, contentType.utf8.count <= 128,
-              !contentType.unicodeScalars.contains(where: {
-                  $0.value <= 0x20 || (0x7F ... 0x9F).contains($0.value) || $0.properties.isBidiControl
-              })
-        else { return false }
-        let lower = contentType.lowercased()
-        if lower.hasPrefix("image/"), lower.count > "image/".count { return true }
-        return UTType(contentType)?.conforms(to: .image) == true
-            || UTType(mimeType: contentType)?.conforms(to: .image) == true
+    static func isValidImageContentType(_ type: String) -> Bool {
+        guard !type.isEmpty, type.utf8.count <= 128, !hasBadScalar(type, space: true) else { return false }
+        if type.lowercased().hasPrefix("image/"), type.count > 6 { return true }
+        return UTType(type)?.conforms(to: .image) == true || UTType(mimeType: type)?.conforms(to: .image) == true
+    }
+
+    private static func hasBadScalar(_ value: String, space: Bool) -> Bool {
+        value.unicodeScalars.contains {
+            (space ? $0.value <= 0x20 : $0.value < 0x20) || (0x7F ... 0x9F).contains($0.value)
+                || $0.properties.isBidiControl
+        }
     }
 
     private static func isSafeLeafComponent(_ value: String) -> Bool {
-        !value.isEmpty && value != "." && value != ".." && value.utf8.first != 0x2E
-            && !value.containsPathSeparator && !value.utf8.contains(0x5C) && !value.utf8.contains(0)
-            && value.utf8.count <= 255
-            && !value.unicodeScalars.contains {
-                $0.value < 0x20 || (0x7F ... 0x9F).contains($0.value) || $0.properties.isBidiControl
-            }
-    }
-
-    private static func uniqueName(_ name: String, token: String) -> String {
-        let nsName = name as NSString
-        let ext = nsName.pathExtension
-        let base = nsName.deletingPathExtension
-        return ext.isEmpty ? "\(base)-\(token)" : "\(base)-\(token).\(ext)"
-    }
-
-    private static func stripDarwinPrivatePrefix(_ path: String) -> Substring {
-        for prefix in ["/private/var/", "/private/tmp/", "/private/etc/"] where path.hasPrefix(prefix) {
-            return path.dropFirst("/private".count)
-        }
-        return (path == "/private/var" || path == "/private/tmp" || path == "/private/etc")
-            ? path.dropFirst("/private".count) : path[...]
+        !value.isEmpty && value != "." && value != ".." && value.utf8.first != 0x2E && !value.containsPathSeparator
+            && !value.utf8.contains(0x5C) && !value.utf8.contains(0) && value.utf8.count <= 255
+            && !hasBadScalar(value, space: false)
     }
 }
 
 public enum IOSAssetDirectory {
     public static func normalized(_ name: String) -> String {
-        IOSWorkspacePathAuthority.normalizedAssetDirectory(name)
+        PathAuth.normalizedAssetDirectory(name)
     }
 }
 
 enum IOSWorkspaceRootAuthority {
-    static func proveExisting(_ url: URL, root: URL) throws -> URL {
-        try proveExisting(url, rootReal: realPath(root))
-    }
-
-    static func proveExisting(_ url: URL, rootReal: String) throws -> URL {
-        let fileReal = try realPath(url)
-        guard isInside(root: rootReal, path: fileReal) else { throw IOSWorkspaceFailure.outsideGrant }
-        return IOSWorkspacePathAuthority.fileURL(path: fileReal)
+    static func proveExisting(_ url: URL, root: URL? = nil, rootReal: String? = nil) throws -> URL {
+        let base = try rootReal ?? realPath(root!), fileReal = try realPath(url)
+        guard isInside(root: base, path: fileReal) else { throw WSErr.outsideGrant }
+        return PathAuth.fileURL(path: fileReal)
     }
 
     static func proveNewLeaf(_ url: URL, root: URL) throws -> URL {
         let name = url.lastPathComponent
-        guard !name.isEmpty, name != ".", name != "..",
-              !name.containsPathSeparator, !name.utf8.contains(0)
-        else { throw IOSWorkspaceFailure.invalidPath }
-        let rootReal = try realPath(root)
-        let parentReal = try realPath(url.deletingLastPathComponent())
-        let leafReal = parentReal.hasTrailingPathSeparator ? parentReal + name : parentReal + "/" + name
-        guard isInside(root: rootReal, path: parentReal), isInside(root: rootReal, path: leafReal) else {
-            throw IOSWorkspaceFailure.outsideGrant
-        }
-        return IOSWorkspacePathAuthority.fileURL(path: leafReal)
+        guard !name.isEmpty, name != ".", name != "..", !name.containsPathSeparator, !name.utf8.contains(0)
+        else { throw WSErr.invalidPath }
+        let rootReal = try realPath(root), parentReal = try realPath(url.deletingLastPathComponent())
+        let leafReal = parentReal.hasTrailingPathSeparator ? parentReal + name : "\(parentReal)/\(name)"
+        guard isInside(root: rootReal, path: parentReal), isInside(root: rootReal, path: leafReal)
+        else { throw WSErr.outsideGrant }
+        return PathAuth.fileURL(path: leafReal)
     }
 
     static func isInside(root: String, path: String) -> Bool {
-        let rootBytes = Array(root.utf8)
-        let pathBytes = Array(path.utf8)
-        if pathBytes == rootBytes { return true }
-        if rootBytes == [0x2F] { return pathBytes.first == 0x2F }
-        return pathBytes.count > rootBytes.count
-            && pathBytes.prefix(rootBytes.count).elementsEqual(rootBytes)
-            && pathBytes[rootBytes.count] == 0x2F
+        let rootBytes = Array(root.utf8), pathBytes = Array(path.utf8)
+        return pathBytes == rootBytes || PathAuth.childTail(rootBytes: rootBytes, fileBytes: pathBytes) != nil
     }
 
     static func realPath(_ url: URL) throws -> String {
-        guard let cPath = url.path(percentEncoded: false).cString(using: .utf8) else {
-            throw IOSWorkspaceFailure.invalidPath
-        }
+        guard let cPath = url.path(percentEncoded: false).cString(using: .utf8) else { throw WSErr.invalidPath }
         guard let resolved = realpath(cPath, nil) else {
-            switch errno {
-            case ENOENT, ENOTDIR: throw IOSWorkspaceFailure.notFound
-            case EACCES, EPERM: throw IOSWorkspaceFailure.permissionDenied
-            default: throw IOSWorkspaceFailure.outsideGrant
-            }
+            if errno == ENOENT || errno == ENOTDIR { throw WSErr.notFound }
+            throw (errno == EACCES || errno == EPERM) ? WSErr.permissionDenied : WSErr.outsideGrant
         }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        defer { free(resolved) }; return String(cString: resolved)
     }
 }
 
 enum IOSWorkspaceScanPruning {
     static func skipsDirectory(_ relativePath: String, includesHiddenEntries: Bool) -> Bool {
-        guard !includesHiddenEntries, let name = relativePath.splitOnPathSeparator().last else { return false }
-        return name.utf8.first == 0x2E
+        !includesHiddenEntries && relativePath.splitOnPathSeparator().last?.utf8.first == 0x2E
     }
 }
 
-/// Off-main single-pass snapshot tree builder with ASCII fast-path sorting.
 enum IOSWorkspaceTreeBuilder {
-    private struct PreparedItem {
-        let item: IOSWorkspaceFileItem
-        let kind: IOSWorkspaceEntry.Kind
-        let location: IOSFileLocation
-        let sortKey: SiblingSortKey
-    }
-
-    private struct SiblingSortKey {
-        let path: String
-        let ascii: String?
-
-        init(path: String, siblingName: String, parent: String) {
-            self.path = path
-            let prefixBytes = parent.isEmpty ? 0 : parent.utf8.count + 1
-            var name = siblingName
-            ascii = path.utf8.count == prefixBytes + name.utf8.count ? name.withUTF8(Self.asciiKey) : nil
-        }
-
-        func isBefore(_ other: Self) -> Bool {
-            guard let ascii, let otherASCII = other.ascii else {
-                return WorkspacePathOrder.isBefore(path, other.path)
-            }
-            return ascii == otherASCII ? path.utf8.lexicographicallyPrecedes(other.path.utf8) : ascii < otherASCII
-        }
-
-        private static func asciiKey(_ bytes: UnsafeBufferPointer<UInt8>) -> String? {
-            var key: [UInt8] = []
-            key.reserveCapacity(bytes.count)
-            var idx = 0
-            while idx < bytes.count {
-                let byte = bytes[idx]
-                guard byte < 128 else { return nil }
-                if (48 ... 57).contains(byte) {
-                    let start = idx
-                    repeat {
-                        idx += 1
-                    } while idx < bytes.count && (48 ... 57).contains(bytes[idx])
-                    guard idx - start <= 9 else {
-                        return nil
-                    }
-                    let sig = bytes[start ..< idx].drop(while: { $0 == 48 })
-                    key.append(48)
-                    key.append(UInt8(sig.count))
-                    key.append(contentsOf: sig)
-                } else {
-                    key.append((65 ... 90).contains(byte) ? byte + 32 : byte)
-                    idx += 1
-                }
-            }
-            return String(bytes: key, encoding: .utf8)
-        }
-    }
-
     static func previousIDs(from snapshot: IOSWorkspaceSnapshot?) -> [WorkspacePathByteKey: UUID] {
-        var ids: [WorkspacePathByteKey: UUID] = [:]
-        var pending = snapshot?.entries ?? []
+        var ids: [WorkspacePathByteKey: UUID] = [:], pending = snapshot?.entries ?? []
         while let entry = pending.popLast() {
             ids[WorkspacePathByteKey(entry.location.relativePath)] = entry.id
             pending.append(contentsOf: entry.children)
@@ -318,76 +197,36 @@ enum IOSWorkspaceTreeBuilder {
         return ids
     }
 
-    static func makeSnapshot(
-        context: IOSDetachedAdmission, items: [IOSWorkspaceFileItem], requestID: UUID
-    ) -> IOSWorkspaceSnapshot {
-        var byParent: [WorkspacePathByteKey: [PreparedItem]] = [:]
+    static func makeSnapshot(_ ctx: Adm, items: [FileItem], requestID: UUID) -> IOSWorkspaceSnapshot {
+        var byParent: [WorkspacePathByteKey: [(FileItem, IOSWorkspaceEntry.Kind)]] = [:]
         for item in items {
-            guard !item.isSymlink,
-                  context.includesHiddenEntries || !IOSWorkspacePathAuthority.isHiddenSpelling(item.relativePath),
-                  WorkspaceRelativePath(spelling: item.relativePath) != nil
-            else { continue }
-            let entryKind = kind(for: item)
-            guard entryKind != .other else { continue }
-            let parent = IOSWorkspacePathAuthority.parentSpelling(item.relativePath)
-            let name = IOSWorkspacePathAuthority.lastComponent(item.relativePath)
-            let loc = IOSFileLocation(
-                workspaceID: context.ticket.workspaceID, accessGeneration: context.ticket.generation,
-                relativePath: item.relativePath, fileURL: item.url,
-                resourceID: item.providerIdentity.map { IOSWorkspaceResourceIdentity(rawValue: $0) }
-            )
-            byParent[WorkspacePathByteKey(parent), default: []].append(
-                PreparedItem(
-                    item: item, kind: entryKind, location: loc,
-                    sortKey: SiblingSortKey(path: item.relativePath, siblingName: name, parent: parent)
-                )
-            )
+            let rel = item.relativePath
+            guard !item.isSymlink, ctx.hidden || !PathAuth.isHiddenSpelling(rel),
+                  WorkspaceRelativePath(spelling: rel) != nil else { continue }
+            let entryKind = kind(item); guard entryKind != .other else { continue }
+            let parent = rel.lastPathSeparatorIndex.map { String(rel[..<$0]) } ?? ""
+            byParent[WorkspacePathByteKey(parent), default: []].append((item, entryKind))
         }
-        let entries = nest(byParent, parent: "", previousIDs: context.previousIDs)
-        return IOSWorkspaceSnapshot(
-            workspaceID: context.ticket.workspaceID, accessGeneration: context.ticket.generation,
-            requestID: requestID, entries: entries
-        )
+        func nest(_ parent: String) -> [IOSWorkspaceEntry] {
+            (byParent[WorkspacePathByteKey(parent)] ?? [])
+                .sorted { WorkspacePathOrder.isBefore($0.0.relativePath, $1.0.relativePath) }
+                .map { makeEntry(ctx, $0.0, $0.0.relativePath, $0.1, $0.0.isDirectory ? nest($0.0.relativePath) : []) }
+        }
+        return .init(workspaceID: ctx.ticket.wid, accessGeneration: ctx.ticket.gen,
+                     requestID: requestID, entries: nest(""))
     }
 
-    static func singleFileEntry(context: IOSDetachedAdmission, item: IOSWorkspaceFileItem) -> IOSWorkspaceEntry? {
-        let relative = item.relativePath.isEmpty ? context.displayName : item.relativePath
-        guard WorkspaceRelativePath(spelling: relative) != nil else { return nil }
-        let loc = IOSFileLocation(
-            workspaceID: context.ticket.workspaceID, accessGeneration: context.ticket.generation,
-            relativePath: relative, fileURL: item.url,
-            resourceID: item.providerIdentity.map { IOSWorkspaceResourceIdentity(rawValue: $0) }
-        )
-        return IOSWorkspaceEntry(
-            id: context.previousIDs[WorkspacePathByteKey(relative)] ?? UUID(),
-            location: loc, kind: kind(for: item), availability: item.availability, children: []
-        )
+    static func makeEntry(
+        _ ctx: Adm, _ item: FileItem, _ rel: String, _ kind: IOSWorkspaceEntry.Kind, _ children: [IOSWorkspaceEntry]
+    ) -> IOSWorkspaceEntry {
+        let loc = FileLoc.make(ctx.ticket.wid, gen: ctx.ticket.gen, rel: rel, url: item.url, id: item.providerIdentity)
+        return .init(id: ctx.prevIDs[WorkspacePathByteKey(rel)] ?? UUID(),
+                     location: loc, kind: kind, availability: item.availability, children: children)
     }
 
-    private static func nest(
-        _ byParent: [WorkspacePathByteKey: [PreparedItem]],
-        parent: String, previousIDs: [WorkspacePathByteKey: UUID]
-    ) -> [IOSWorkspaceEntry] {
-        let sorted = (byParent[WorkspacePathByteKey(parent)] ?? []).sorted { $0.sortKey.isBefore($1.sortKey) }
-        return sorted.map { prepared in
-            let nested = prepared.item.isDirectory
-                ? nest(byParent, parent: prepared.item.relativePath, previousIDs: previousIDs) : []
-            return IOSWorkspaceEntry(
-                id: previousIDs[WorkspacePathByteKey(prepared.item.relativePath)] ?? UUID(),
-                location: prepared.location, kind: prepared.kind,
-                availability: prepared.item.availability, children: nested
-            )
-        }
-    }
-
-    private static func kind(for item: IOSWorkspaceFileItem) -> IOSWorkspaceEntry.Kind {
-        if item.isDirectory { return .directory }
-        return switch WorkspaceFileKind(url: item.url, isDirectory: false) {
-        case .directory: .directory
-        case .markdown: .document(.markdown)
-        case .mdx: .document(.mdx)
-        case .image: .image
-        case .other: .other
-        }
+    static func kind(_ item: FileItem) -> IOSWorkspaceEntry.Kind {
+        [.directory: .directory, .markdown: .document(.markdown), .mdx: .document(.mdx), .image: .image][
+            WorkspaceFileKind(url: item.url, isDirectory: item.isDirectory)
+        ] ?? .other
     }
 }

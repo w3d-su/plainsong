@@ -5,376 +5,257 @@ import WorkspaceCore
 
 extension IOSWorkspaceAccessService: IOSCoordinatedFileAccess {
     public nonisolated func read(
-        _ location: IOSFileLocation, lease: any IOSWorkspaceAccessLease,
-        operationID: UUID, maximumByteCount: Int
+        _ location: IOSFileLocation, lease: any IOSWorkspaceAccessLease, operationID: UUID, maximumByteCount: Int
     ) async throws -> IOSCoordinatedRead {
-        try await readCoordinated(
-            location, lease: lease, operationID: operationID, maximumByteCount: maximumByteCount
-        ).read
+        try await readCoordinated(location, lease, operationID, maximumByteCount).read
     }
 
     public nonisolated func createNewLeaf(
-        at location: IOSFileLocation, data: Data,
-        lease: any IOSWorkspaceAccessLease, operationID: UUID
+        at loc: IOSFileLocation, data: Data, lease: any IOSWorkspaceAccessLease, operationID: UUID
     ) async throws -> IOSCreatedLeaf {
-        try Task.checkCancellation()
-        let context = try await admitDetached(location: location, lease: lease, operationID: operationID)
+        try Task.checkCancellation(); let ctx = try await admit(loc, lease: lease, opID: operationID)
         do {
-            let created = try await ownedCreateFile(
-                context: context, location: location, data: data, operationID: operationID
+            let created = try await CoordIO.raceDrained(
+                timeoutNanoseconds: ctx.timeout,
+                onDrain: { await self.settleLateCreate($0, ctx, loc, data.count, operationID) },
+                body: { try await ctx.files.createFile(url: loc.fileURL, relativePath: loc.relativePath,
+                                                       data: data, root: ctx.rootURL) }
             )
-            let leaf = IOSPersistedLeaf(
-                url: created.url, relativePath: location.relativePath,
-                byteCount: data.count, providerIdentity: created.providerIdentity, root: context.rootURL
-            )
-            let accepted = try await MainActor.run { () throws -> (IOSWorkspaceIdentity, UInt64) in
-                persistedLeaves[operationID] = leaf
-                let rec = try accept(context.ticket)
-                persistedLeaves[operationID] = nil
-                finish(context.ticket)
-                return (rec.workspaceID, rec.generation)
+            let leaf = IOSPersistedLeaf(url: created.url, relativePath: loc.relativePath, byteCount: data.count,
+                                        providerIdentity: created.providerIdentity, root: ctx.rootURL)
+            let (wid, gen) = try await MainActor.run { () throws -> (WSID, UInt64) in
+                persistedLeaves[operationID] = leaf; let rec = try accept(ctx.ticket)
+                persistedLeaves[operationID] = nil; finish(ctx.ticket); return (rec.workspaceID, rec.generation)
             }
-            return Self.makeCreatedLeaf(
-                operationID: operationID, workspaceID: accepted.0, generation: accepted.1,
-                relativePath: location.relativePath, created: created
-            )
-        } catch let persisted as IOSFilePersistedButUnreadable {
-            var leaf = persisted.leaf
-            leaf.root = context.rootURL
-            await MainActor.run { persistedLeaves[operationID] = leaf }
-            try await throwUnpublishedOrClean(
-                leaf,
-                context: context,
-                operationID: operationID,
-                reason: persisted.reason
-            )
-        } catch let draining as IOSDrainingCoordinationFailure {
-            let leaf = IOSPersistedLeaf(
-                url: location.fileURL, relativePath: location.relativePath,
-                byteCount: data.count, providerIdentity: nil, root: context.rootURL
-            )
-            throw unpublishedLeaf(
-                leaf, context: context, operationID: operationID,
-                reason: draining.isCancellation ? .unavailable : .coordinationFailed
-            )
-        } catch {
-            if let leaf = await MainActor.run(body: { persistedLeaves.removeValue(forKey: operationID) }) {
-                try await throwUnpublishedOrClean(
-                    leaf, context: context, operationID: operationID,
-                    reason: workspaceFailure(error) ?? .coordinationFailed
-                )
-            }
-            await MainActor.run { finish(context.ticket) }
-            try rethrowWorkspace(error)
+            var fallback = Data([0x06]); withUnsafeBytes(of: operationID.uuid) { fallback.append(contentsOf: $0) }
+            let id = created.providerIdentity
+            return .init(operationID: operationID,
+                         location: .make(wid, gen: gen, rel: loc.relativePath, url: created.url, id: id),
+                         resourceID: .init(rawValue: id ?? fallback))
+        } catch { try await handleCreateError(error, ctx, loc, data.count, operationID) }
+    }
+
+    private nonisolated func handleCreateError(
+        _ err: Error, _ ctx: Adm, _ loc: FileLoc, _ bytes: Int, _ op: UUID
+    ) async throws -> Never {
+        if let persisted = err as? IOSFilePersistedButUnreadable {
+            var leaf = persisted.leaf; leaf.root = ctx.rootURL; await MainActor.run { persistedLeaves[op] = leaf }
+            try await throwUnpublishedOrClean(leaf, ctx, op, persisted.reason)
         }
+        if let dr = err as? IOSDrainingCoordinationFailure {
+            let leaf = IOSPersistedLeaf(url: loc.fileURL, relativePath: loc.relativePath, byteCount: bytes,
+                                        providerIdentity: nil, root: ctx.rootURL)
+            let why: WSErr = dr.isCancellation ? .unavailable : .coordinationFailed
+            throw IOSUnpublishedLeaf(op: op, wid: ctx.ticket.wid, gen: ctx.ticket.gen, leaf: leaf, why: why)
+        }
+        if let leaf = await MainActor.run(body: { persistedLeaves.removeValue(forKey: op) }) {
+            let reason = err is CancellationError ? WSErr.coordinationFailed : FailMap.map(err)
+            try await throwUnpublishedOrClean(leaf, ctx, op, reason)
+        }
+        await MainActor.run { finish(ctx.ticket) }; try FailMap.rethrow(err)
     }
 
     public nonisolated func directorySnapshot(
         for grant: IOSWorkspaceGrant, lease: any IOSWorkspaceAccessLease, requestID: UUID
     ) async throws -> IOSWorkspaceSnapshot {
-        try Task.checkCancellation()
-        let context = try await beginSnapshot(grant: grant, lease: lease, requestID: requestID)
-        do {
-            let snapshot = try await loadSnapshot(context: context, requestID: requestID)
+        try Task.checkCancellation(); let ctx = try await beginSnapshot(grant, lease, requestID)
+        let onOffline: @MainActor (Error) -> Void = { err in
+            guard !(err is CancellationError), FailMap.map(err) == .offline, !Task.isCancelled,
+                  let rec = try? self.accept(ctx.ticket), !rec.revoked, !rec.stopped else { return }
+            self.observations.emit(.unavailable(workspaceID: ctx.ticket.wid, reason: .offline))
+        }
+        return try await runWithTicket(ctx.ticket, onError: onOffline, body: {
+            let snap: IOSWorkspaceSnapshot
+            if ctx.scope == .singleFile {
+                let rel = WorkspaceRelativePath(spelling: ctx.name) == nil ? "file" : ctx.name
+                let item = try await perform(ctx.ticket, ctx.timeout) {
+                    try await ctx.files.metadata(url: ctx.rootURL, relativePath: rel, root: ctx.rootURL)
+                }
+                let finalRel = item.relativePath.isEmpty ? ctx.name : item.relativePath
+                guard WorkspaceRelativePath(spelling: finalRel) != nil else { throw WSErr.invalidPath }
+                let entry = IOSWorkspaceTreeBuilder.makeEntry(
+                    ctx,
+                    item,
+                    finalRel,
+                    IOSWorkspaceTreeBuilder.kind(item),
+                    []
+                )
+                snap = .init(workspaceID: ctx.ticket.wid, accessGeneration: ctx.ticket.gen,
+                             requestID: requestID, entries: [entry])
+            } else {
+                snap = try await IOSWorkspaceTreeBuilder.makeSnapshot(ctx, items: listTree(ctx), requestID: requestID)
+            }
             try Task.checkCancellation()
             try await MainActor.run {
-                let rec = try accept(context.ticket)
-                guard snapshot.workspaceID == rec.workspaceID, snapshot.accessGeneration == rec.generation,
-                      snapshot.requestID == context.ticket.requestID
-                else { throw IOSWorkspaceFailure.grantChanged }
-                try publishSnapshot(snapshot, record: rec)
-                finish(context.ticket)
-            }
-            return snapshot
-        } catch let draining as IOSDrainingCoordinationFailure {
-            try throwDraining(draining)
-        } catch {
-            let failure = workspaceFailure(error)
-            await MainActor.run {
-                finish(context.ticket)
-                if failure == .offline, !Task.isCancelled,
-                   let rec = try? accept(context.ticket), !rec.revoked, !rec.stopped
-                {
-                    publish(.unavailable(workspaceID: context.ticket.workspaceID, reason: .offline))
+                let rec = try accept(ctx.ticket)
+                guard snap.workspaceID == rec.workspaceID, snap.accessGeneration == rec.generation,
+                      snap.requestID == ctx.ticket.reqID else { throw WSErr.grantChanged }
+                if let prev = rec.expansion {
+                    let reconciled = WorkspaceSnapshotReconciler.reconcile(previous: prev, snapshot: snap)
+                    guard case let .applied(_, state) = reconciled
+                    else { throw WSErr.grantChanged }; rec.expansion = state
                 }
+                rec.latestSnapshot = snap; observations.emit(.snapshotChanged(snap)); finish(ctx.ticket)
             }
-            try rethrowWorkspace(error)
-        }
+            return snap
+        })
     }
 }
 
 extension IOSWorkspaceAccessService: PreviewAssetReading {
-    public nonisolated func read(_ request: PreviewAssetReadRequest) async throws -> PreviewAssetReadResult {
-        try Task.checkCancellation()
-        let (lease, location) = try await preparePreviewRead(request)
+    public nonisolated func read(_ req: PreviewAssetReadRequest) async throws -> PreviewAssetReadResult {
+        try Task.checkCancellation(); let (lease, loc) = try await preparePreviewRead(req)
         do {
-            let outcome = try await readCoordinated(
-                location, lease: lease, operationID: request.requestID, maximumByteCount: request.maximumByteCount
-            )
+            let out = try await readCoordinated(loc, lease, req.requestID, req.maximumByteCount)
             try await MainActor.run {
                 defer { lease.release() }
-                guard matchingRecord(request.access) != nil else { throw PreviewAssetReadFailure.accessChanged }
+                guard matchingRecord(req.access) != nil else { throw PreviewAssetReadFailure.accessChanged }
             }
-            return PreviewAssetReadResult(
-                requestID: request.requestID, coordinatedURL: outcome.coordinatedURL,
-                bytes: outcome.read.data, access: request.access
-            )
+            return .init(requestID: req.requestID, coordinatedURL: out.url, bytes: out.read.data, access: req.access)
         } catch {
             await MainActor.run { lease.release() }
-            if let failure = error as? PreviewAssetReadFailure { throw failure }
-            if error is CancellationError { throw error }
-            throw Self.previewFailure((error as? IOSWorkspaceFailure) ?? IOSWorkspaceFailureMapping.map(error))
+            if error is PreviewAssetReadFailure || error is CancellationError { throw error }
+            let mapped: PreviewAssetReadFailure = switch FailMap.map(error) {
+            case .grantChanged: .accessChanged
+            case .outsideGrant, .invalidPath: .outsideRoot
+            case .tooLarge: .tooLarge
+            case .unsupportedType: .unsupportedType
+            default: .providerFailed
+            }
+            throw mapped
         }
     }
 
-    private func preparePreviewRead(
-        _ request: PreviewAssetReadRequest
-    ) throws -> (any IOSWorkspaceAccessLease, IOSFileLocation) {
-        guard let rec = matchingRecord(request.access) else { throw PreviewAssetReadFailure.accessChanged }
-        let lease: any IOSWorkspaceAccessLease
+    private func preparePreviewRead(_ req: PreviewAssetReadRequest) throws -> (Lease, FileLoc) {
+        guard let rec = matchingRecord(req.access) else { throw PreviewAssetReadFailure.accessChanged }
+        let lease: Lease
         do { lease = try acquireLease(for: rec.grant) } catch { throw PreviewAssetReadFailure.accessChanged }
         do {
-            guard let relative = IOSWorkspacePathAuthority.relativeSpelling(
-                root: rec.rootURL,
-                file: request.resolvedURL
-            )
-                ?? IOSWorkspacePathAuthority.relativeSpelling(root: rec.resolvedRootURL, file: request.resolvedURL)
+            guard let rel = PathAuth.relativeSpelling(root: rec.rootURL, file: req.resolvedURL)
+                ?? PathAuth.relativeSpelling(root: rec.resolvedRootURL, file: req.resolvedURL)
             else { throw PreviewAssetReadFailure.outsideRoot }
-            let loc = IOSFileLocation(
-                workspaceID: rec.workspaceID, accessGeneration: rec.generation, relativePath: relative,
-                fileURL: IOSWorkspacePathAuthority.fileURL(
-                    path: IOSWorkspacePathAuthority.joined(root: rec.rootURL, relativePath: relative)
-                ),
-                resourceID: nil
-            )
-            try authorize(loc, record: rec)
-            return (lease, loc)
-        } catch {
-            lease.release()
-            throw error
-        }
-    }
-
-    private nonisolated static func previewFailure(_ failure: IOSWorkspaceFailure) -> PreviewAssetReadFailure {
-        switch failure {
-        case .grantChanged: .accessChanged
-        case .outsideGrant, .invalidPath: .outsideRoot
-        case .tooLarge: .tooLarge
-        case .unsupportedType: .unsupportedType
-        default: .providerFailed
-        }
+            let loc = FileLoc.make(rec.workspaceID, gen: rec.generation, rel: rel,
+                                   url: PathAuth.childURL(root: rec.rootURL, relative: rel))
+            try authorize(loc, record: rec); return (lease, loc)
+        } catch { lease.release(); throw error }
     }
 }
 
 extension IOSWorkspaceAccessService {
+    nonisolated func runWithTicket<V: Sendable>(
+        _ ticket: Ticket, onError: (@MainActor (Error) -> Void)? = nil, body: () async throws -> V
+    ) async throws -> V {
+        do { return try await body() } catch let dr as IOSDrainingCoordinationFailure {
+            throw dr.isCancellation ? CancellationError() : WSErr.coordinationFailed
+        } catch { await MainActor.run { finish(ticket); onError?(error) }; try FailMap.rethrow(error) }
+    }
+
     nonisolated func readCoordinated(
-        _ location: IOSFileLocation, lease: any IOSWorkspaceAccessLease,
-        operationID: UUID, maximumByteCount: Int
-    ) async throws -> (read: IOSCoordinatedRead, coordinatedURL: URL) {
-        try Task.checkCancellation()
-        let context = try await admitDetached(location: location, lease: lease, operationID: operationID)
-        do {
-            let payload = try await perform(context.ticket, timeout: context.timeoutNanoseconds) {
-                try await context.files.readFile(
-                    url: location.fileURL, relativePath: location.relativePath,
-                    maximumByteCount: maximumByteCount, root: context.rootURL
-                )
+        _ loc: FileLoc, _ lease: Lease, _ opID: UUID, _ maxBytes: Int
+    ) async throws -> (read: IOSCoordinatedRead, url: URL) {
+        try Task.checkCancellation(); let ctx = try await admit(loc, lease: lease, opID: opID)
+        return try await runWithTicket(ctx.ticket) {
+            let payload = try await perform(ctx.ticket, ctx.timeout) {
+                try await ctx.files.readFile(url: loc.fileURL, relativePath: loc.relativePath,
+                                             maximumByteCount: maxBytes, root: ctx.rootURL)
             }
-            if payload.data.count > maximumByteCount { throw IOSWorkspaceFailure.tooLarge }
-            try await MainActor.run {
-                _ = try accept(context.ticket)
-                finish(context.ticket)
-            }
-            return (IOSCoordinatedRead(operationID: operationID, location: location, data: payload.data),
-                    payload.coordinatedURL)
-        } catch let draining as IOSDrainingCoordinationFailure {
-            try throwDraining(draining)
-        } catch {
-            await MainActor.run { finish(context.ticket) }
-            try rethrowWorkspace(error)
+            if payload.data.count > maxBytes { throw WSErr.tooLarge }
+            try await MainActor.run { _ = try accept(ctx.ticket); finish(ctx.ticket) }
+            return (.init(operationID: opID, location: loc, data: payload.data), payload.coordinatedURL)
         }
     }
 
-    func admitDetached(
-        location: IOSFileLocation, lease: any IOSWorkspaceAccessLease, operationID: UUID
-    ) throws -> IOSDetachedAdmission {
-        try admission(
-            ticket: admit(location: location, lease: lease, operationID: operationID, requestID: nil),
-            grant: lease.grant
-        )
-    }
-
-    func beginSnapshot(
-        grant: IOSWorkspaceGrant, lease: any IOSWorkspaceAccessLease, requestID: UUID
-    ) throws -> IOSDetachedAdmission {
+    func beginSnapshot(_ grant: WSGrant, _ lease: Lease, _ reqID: UUID) throws -> Adm {
         guard lease.grant.workspaceID == grant.workspaceID, lease.grant.accessGeneration == grant.accessGeneration,
-              IOSWorkspacePathAuthority.sameFile(lease.grant.rootURL, grant.rootURL)
-        else { throw IOSWorkspaceFailure.grantChanged }
-        let ticket: IOSOperationTicket
+              PathAuth.sameFile(lease.grant.rootURL, grant.rootURL) else { throw WSErr.grantChanged }
         if grant.scope == .directory {
             let rec = try record(for: lease)
-            guard rec.workspaceID == grant.workspaceID else { throw IOSWorkspaceFailure.outsideGrant }
-            guard rec.generation == grant.accessGeneration else { throw IOSWorkspaceFailure.grantChanged }
-            guard rec.scope == .directory else { throw IOSWorkspaceFailure.requiresDirectoryGrant }
-            rec.latestRequestID = requestID
-            rec.operationCount += 1
-            ticket = IOSOperationTicket(
-                workspaceID: rec.workspaceID, generation: rec.generation,
-                rootToken: rec.rootToken, operationID: requestID, requestID: requestID
-            )
-        } else {
-            let relative = records[grant.workspaceID]?.displayName ?? "file"
-            let loc = IOSFileLocation(
-                workspaceID: grant.workspaceID, accessGeneration: grant.accessGeneration,
-                relativePath: WorkspaceRelativePath(spelling: relative) == nil ? "file" : relative,
-                fileURL: grant.rootURL, resourceID: nil
-            )
-            ticket = try admit(location: loc, lease: lease, operationID: requestID, requestID: requestID)
+            if rec.workspaceID != grant.workspaceID { throw WSErr.outsideGrant }
+            if rec.generation != grant.accessGeneration { throw WSErr.grantChanged }
+            guard rec.scope == .directory else { throw WSErr.requiresDirectoryGrant }
+            return admission(ticket: issueTicket(rec, opID: reqID, reqID: reqID), grant: grant)
         }
-        return admission(ticket: ticket, grant: grant)
+        let rel = records[grant.workspaceID]?.displayName ?? "file"
+        let safeRel = WorkspaceRelativePath(spelling: rel) == nil ? "file" : rel
+        let loc = FileLoc.make(grant.workspaceID, gen: grant.accessGeneration, rel: safeRel, url: grant.rootURL)
+        return try admit(loc, lease: lease, opID: reqID, reqID: reqID)
     }
 
-    func admission(ticket: IOSOperationTicket, grant: IOSWorkspaceGrant) -> IOSDetachedAdmission {
-        let rec = records[grant.workspaceID]
-        return IOSDetachedAdmission(
-            ticket: ticket, files: ports.files, timeoutNanoseconds: ports.coordinationTimeoutNanoseconds,
-            includesHiddenEntries: includesHiddenEntries, scope: grant.scope, rootURL: grant.rootURL,
-            resolvedRootPath: rec.flatMap { try? IOSWorkspaceRootAuthority.realPath($0.rootURL) },
-            displayName: rec?.displayName ?? "",
-            previousIDs: IOSWorkspaceTreeBuilder.previousIDs(from: rec?.latestSnapshot)
-        )
+    func admission(ticket: Ticket, grant: WSGrant) -> Adm {
+        let rec = records[grant.workspaceID], prev = IOSWorkspaceTreeBuilder.previousIDs(from: rec?.latestSnapshot)
+        return Adm(ticket: ticket, files: ports.files, timeout: ports.coordinationTimeoutNanoseconds,
+                   hidden: includesHiddenEntries, scope: grant.scope, rootURL: grant.rootURL,
+                   rootReal: rec.flatMap { try? RootAuth.realPath($0.rootURL) }, name: rec?.displayName ?? "",
+                   prevIDs: prev)
     }
 
-    nonisolated func perform<Value: Sendable>(
-        _ ticket: IOSOperationTicket, timeout: UInt64, _ body: @escaping @Sendable () async throws -> Value
-    ) async throws -> Value {
-        try await IOSCoordinatedIOExecutor.raceDrained(
-            timeoutNanoseconds: timeout, onDrain: { _ in await MainActor.run { self.finish(ticket) } }, body: body
-        )
+    nonisolated func perform<V: Sendable>(
+        _ ticket: Ticket, _ timeout: UInt64, _ body: @escaping @Sendable () async throws -> V
+    ) async throws -> V {
+        try await CoordIO.raceDrained(timeoutNanoseconds: timeout,
+                                      onDrain: { _ in await MainActor.run { self.finish(ticket) } }, body: body)
     }
 
-    func boundedMetadata(
-        url: URL, relativePath: String, root: URL,
-        onDrain: @escaping @Sendable (Result<IOSWorkspaceFileItem, Error>) async -> Void
-    ) async throws -> IOSWorkspaceFileItem {
+    func boundedMeta(
+        url: URL, rel: String, root: URL, onDrain: @escaping @Sendable (Result<FileItem, Error>) async -> Void
+    ) async throws -> FileItem {
         let (timeout, files) = (ports.coordinationTimeoutNanoseconds, ports.files)
-        return try await IOSCoordinatedIOExecutor.raceDrained(
-            timeoutNanoseconds: timeout, onDrain: onDrain,
-            body: { try await files.metadata(url: url, relativePath: relativePath, root: root) }
-        )
+        return try await CoordIO.raceDrained(timeoutNanoseconds: timeout, onDrain: onDrain, body: {
+            try await files.metadata(url: url, relativePath: rel, root: root)
+        })
     }
 
-    nonisolated func loadSnapshot(context: IOSDetachedAdmission, requestID: UUID) async throws -> IOSWorkspaceSnapshot {
-        if context.scope == .singleFile {
-            let relative = WorkspaceRelativePath(spelling: context.displayName) == nil ? "file" : context.displayName
-            let item = try await perform(context.ticket, timeout: context.timeoutNanoseconds) {
-                try await context.files.metadata(url: context.rootURL, relativePath: relative, root: context.rootURL)
-            }
-            guard let entry = IOSWorkspaceTreeBuilder.singleFileEntry(context: context, item: item) else {
-                throw IOSWorkspaceFailure.invalidPath
-            }
-            return IOSWorkspaceSnapshot(
-                workspaceID: context.ticket.workspaceID, accessGeneration: context.ticket.generation,
-                requestID: requestID, entries: [entry]
-            )
-        }
-        return try await IOSWorkspaceTreeBuilder.makeSnapshot(
-            context: context, items: listTree(context: context), requestID: requestID
-        )
-    }
-
-    nonisolated func listTree(context: IOSDetachedAdmission) async throws -> [IOSWorkspaceFileItem] {
-        var (output, frontier, seen) = ([IOSWorkspaceFileItem](), [""], Set<[UInt8]>([[]]))
+    nonisolated func listTree(_ ctx: Adm) async throws -> [FileItem] {
+        var (output, frontier, seen) = ([FileItem](), [""], Set<[UInt8]>([[]]))
         while !frontier.isEmpty {
-            try Task.checkCancellation()
-            let wave = frontier
-            frontier = []
-            let waveResults = try await wave.count == 1
-                ? [listOne(wave[0], context: context, ticket: context.ticket)]
-                : try await listWaveParallel(wave, context: context, maxWorkers: 6)
-            for children in waveResults {
+            try Task.checkCancellation(); let wave = frontier; frontier = []
+            let results = try await wave.count == 1
+                ? [listOne(wave[0], ctx, ctx.ticket)] : try await listWaveParallel(wave, ctx, maxWorkers: 6)
+            for children in results {
                 for child in children where seen.insert(Array(child.relativePath.utf8)).inserted {
-                    if child.isDirectory, IOSWorkspaceScanPruning.skipsDirectory(
-                        child.relativePath, includesHiddenEntries: context.includesHiddenEntries
-                    ) { continue }
-                    output.append(child)
-                    if child.isDirectory, !child.isSymlink { frontier.append(child.relativePath) }
+                    if child.isDirectory,
+                       IOSWorkspaceScanPruning.skipsDirectory(child.relativePath, includesHiddenEntries: ctx.hidden)
+                    { continue }
+                    output.append(child); if child.isDirectory, !child.isSymlink { frontier.append(child.relativePath) }
                 }
             }
         }
         return output
     }
 
-    private nonisolated func listOne(
-        _ parent: String, context: IOSDetachedAdmission, ticket: IOSOperationTicket
-    ) async throws -> [IOSWorkspaceFileItem] {
-        let dirURL: URL
-        if parent.isEmpty {
-            dirURL = context.rootURL
-        } else {
-            guard WorkspaceRelativePath(spelling: parent) != nil else { throw IOSWorkspaceFailure.invalidPath }
-            dirURL = IOSWorkspacePathAuthority.fileURL(
-                path: IOSWorkspacePathAuthority.joined(root: context.rootURL, relativePath: parent)
-            )
-        }
-        return try await perform(ticket, timeout: context.timeoutNanoseconds) {
-            try await context.files.list(
-                url: dirURL, relativePath: parent, root: context.rootURL, resolvedRootPath: context.resolvedRootPath
-            )
+    private nonisolated func listOne(_ parent: String, _ ctx: Adm, _ ticket: Ticket) async throws -> [FileItem] {
+        if !parent.isEmpty, WorkspaceRelativePath(spelling: parent) == nil { throw WSErr.invalidPath }
+        let dirURL = parent.isEmpty ? ctx.rootURL : PathAuth.childURL(root: ctx.rootURL, relative: parent)
+        return try await perform(ticket, ctx.timeout) {
+            try await ctx.files.list(url: dirURL, relativePath: parent,
+                                     root: ctx.rootURL, resolvedRootPath: ctx.rootReal)
         }
     }
 
     private nonisolated func listWaveParallel(
-        _ wave: [String], context: IOSDetachedAdmission, maxWorkers: Int
-    ) async throws -> [[IOSWorkspaceFileItem]] {
-        try await withThrowingTaskGroup(of: (Int, [IOSWorkspaceFileItem]).self) { group in
-            var results = Array(repeating: [IOSWorkspaceFileItem](), count: wave.count)
-            var nextIdx = 0
-            func scheduleNext() {
+        _ wave: [String], _ ctx: Adm, maxWorkers: Int
+    ) async throws -> [[FileItem]] {
+        try await withThrowingTaskGroup(of: (Int, [FileItem]).self) { group in
+            var results = Array(repeating: [FileItem](), count: wave.count), nextIdx = 0
+            func schedule() {
                 guard nextIdx < wave.count else { return }
-                let (idx, parent) = (nextIdx, wave[nextIdx])
-                nextIdx += 1
+                let (idx, parent) = (nextIdx, wave[nextIdx]); nextIdx += 1
                 group.addTask {
-                    guard let ticket = await MainActor.run(body: {
-                        self.retainOperation(workspaceID: context.ticket.workspaceID)
-                    }) else { throw IOSWorkspaceFailure.grantChanged }
-                    do {
-                        let children = try await self.listOne(parent, context: context, ticket: ticket)
-                        await MainActor.run { self.finish(ticket) }
-                        return (idx, children)
-                    } catch let draining as IOSDrainingCoordinationFailure {
-                        try throwDraining(draining)
-                    } catch {
-                        await MainActor.run { self.finish(ticket) }
-                        throw error
+                    guard let tok = await MainActor.run(body: { self.retainOperation(workspaceID: ctx.ticket.wid) })
+                    else { throw WSErr.grantChanged }
+                    return try await self.runWithTicket(tok) {
+                        let children = try await self.listOne(parent, ctx, tok)
+                        await MainActor.run { self.finish(tok) }; return (idx, children)
                     }
                 }
             }
             for _ in 0 ..< min(maxWorkers, wave.count) {
-                scheduleNext()
+                schedule()
             }
             while let (idx, children) = try await group.next() {
-                results[idx] = children
-                scheduleNext()
+                results[idx] = children; schedule()
             }
             return results
         }
-    }
-
-    private nonisolated static func makeCreatedLeaf(
-        operationID: UUID, workspaceID: IOSWorkspaceIdentity, generation: UInt64,
-        relativePath: String, created: IOSWorkspaceFileItem
-    ) -> IOSCreatedLeaf {
-        var fallbackID = Data([0x06])
-        withUnsafeBytes(of: operationID.uuid) { fallbackID.append(contentsOf: $0) }
-        let loc = IOSFileLocation(
-            workspaceID: workspaceID, accessGeneration: generation, relativePath: relativePath,
-            fileURL: created.url,
-            resourceID: created.providerIdentity.map { IOSWorkspaceResourceIdentity(rawValue: $0) }
-        )
-        return IOSCreatedLeaf(
-            operationID: operationID, location: loc,
-            resourceID: IOSWorkspaceResourceIdentity(rawValue: created.providerIdentity ?? fallbackID)
-        )
     }
 }

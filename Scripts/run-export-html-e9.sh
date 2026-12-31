@@ -7,16 +7,11 @@ if [ "${1:-}" != "--locked" ]; then
     deadline=$((SECONDS + 300))
     while true; do
         set +e
-        lockf -k -t 0 "$lock_path" /bin/bash -c '
-            "$@"; child_result=$?
-            if [ "$child_result" = 1 ]; then exit 2; fi
-            exit "$child_result"
-        ' e9-child "$PWD/Scripts/run-export-html-e9.sh" --locked "$@"
+        lockf -k -t 0 "$lock_path" "$PWD/Scripts/run-export-html-e9.sh" --locked "$@"
         result=$?
         set -e
         case "$result" in
-            0|65) exit "$result" ;;
-            1|75) ;;
+            75) ;;
             *) exit "$result" ;;
         esac
         if [ "$SECONDS" -ge "$deadline" ]; then
@@ -59,7 +54,16 @@ if [ "$admission" != 0 ]; then
     exit "$admission"
 fi
 product_sha="$(git rev-parse HEAD)"
-build_root="${PLAINSONG_E9_BUILD_ROOT:-/private/tmp/plainsong-e9-build-$product_sha}"
+build_key="$product_sha"
+if [ -n "$(git status --porcelain)" ]; then
+    dirty_hash="$({
+        git status --porcelain
+        git diff HEAD
+        git ls-files --others --exclude-standard -z | xargs -0 shasum -a 256 2>/dev/null || true
+    } | shasum -a 256 | cut -c1-12)"
+    build_key="$product_sha-dirty-$dirty_hash"
+fi
+build_root="${PLAINSONG_E9_BUILD_ROOT:-/private/tmp/plainsong-e9-build-$build_key}"
 derived_data="$build_root/$configuration"
 mkdir -p "$derived_data"
 # macOS Bash 3.2 treats an empty array as unset under set -u.

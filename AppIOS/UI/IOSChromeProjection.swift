@@ -8,35 +8,15 @@ import WorkspaceCore
 import WorkspaceKitIOS
 
 enum IOSEditorPane: Hashable { case source, preview }
+enum IOSShellRoute: Hashable { case document }
+enum IOSShellAuthoringPanel: Hashable { case frontmatter, findReplace }
+struct IOSShellError: Identifiable { let id = UUID(); let title: String, message: String }
 
 enum IOSContentLayout: Equatable {
-    case single(IOSEditorPane)
-    case sideBySide
-
+    case single(IOSEditorPane), sideBySide
     var showsPreview: Bool {
-        switch self {
-        case .sideBySide, .single(.preview): true
-        case .single(.source): false
-        }
+        self != .single(.source)
     }
-}
-
-enum IOSContentLayoutPolicy {
-    static let sideBySideMinimumContentWidth: CGFloat = 900
-
-    static func layout(
-        prefersRegularWidth: Bool, contentWidth: CGFloat, preferredPane: IOSEditorPane
-    ) -> IOSContentLayout {
-        prefersRegularWidth && contentWidth >= sideBySideMinimumContentWidth ? .sideBySide : .single(preferredPane)
-    }
-}
-
-enum IOSShellRoute: Hashable { case document }
-
-struct IOSShellError: Identifiable {
-    let id = UUID()
-    let title: String
-    let message: String
 }
 
 enum IOSShellPresentation: Hashable, Identifiable {
@@ -46,219 +26,163 @@ enum IOSShellPresentation: Hashable, Identifiable {
     }
 }
 
-enum IOSShellAuthoringPanel: Hashable { case frontmatter, findReplace }
-
-@MainActor
-final class IOSShellSheetContext {
-    let facade: any IOSAppSceneControlling
-    let editor: (any IOSSourceEditorControlling)?
-    let presentation: IOSShellPresentation
-    let destination: IOSFileLocation?
-    let grant: IOSWorkspaceGrant?
-    private var dismissHandlers: [() -> Void] = []
-
-    init(
-        facade: any IOSAppSceneControlling,
-        editor: (any IOSSourceEditorControlling)?,
-        presentation: IOSShellPresentation,
-        destination: IOSFileLocation? = nil,
-        grant: IOSWorkspaceGrant? = nil
-    ) {
-        self.facade = facade
-        self.editor = editor
-        self.presentation = presentation
-        self.destination = destination
-        self.grant = grant
-    }
-
-    func onDismiss(_ handler: @escaping () -> Void) {
-        dismissHandlers.append(handler)
-    }
-
-    func notifyDismissed() {
-        let handlers = dismissHandlers
-        dismissHandlers = []
-        for handler in handlers {
-            handler()
-        }
+extension URL {
+    var rawPath: String {
+        path(percentEncoded: false)
     }
 }
 
-@MainActor
-struct IOSShellFeatureSurfaces {
-    var authoring: (any IOSAuthoringActionProviding)?
-    var imageInsertion: (any IOSImageInsertionControlling)?
+extension IOSWorkspaceGrant {
+    func sameAs(_ other: Self?) -> Bool {
+        other.map { workspaceID == $0.workspaceID && accessGeneration == $0.accessGeneration } ?? false
+    }
+
+    func sameRoot(_ other: Self?) -> Bool {
+        other.map { sameAs($0) && scope == $0.scope && ExactSourceText.matches(rootURL.rawPath, $0.rootURL.rawPath) }
+            ?? false
+    }
+}
+
+@MainActor final class IOSShellSheetContext {
+    let facade: any IOSAppSceneControlling, editor: (any IOSSourceEditorControlling)?
+    let presentation: IOSShellPresentation, destination: IOSFileLocation?, grant: IOSWorkspaceGrant?
+    private var dismissHandlers: [() -> Void] = []
+
+    init(facade: any IOSAppSceneControlling, editor: (any IOSSourceEditorControlling)?,
+         presentation: IOSShellPresentation, destination: IOSFileLocation? = nil, grant: IOSWorkspaceGrant? = nil)
+    {
+        self.facade = facade; self.editor = editor; self.presentation = presentation
+        self.destination = destination; self.grant = grant
+    }
+
+    func onDismiss(_ hdl: @escaping () -> Void) {
+        dismissHandlers.append(hdl)
+    }
+
+    func notifyDismissed() {
+        let list = dismissHandlers; dismissHandlers = []; list.forEach { $0() }
+    }
+}
+
+@MainActor struct IOSShellFeatureSurfaces {
+    var authoring: (any IOSAuthoringActionProviding)?, imageInsertion: (any IOSImageInsertionControlling)?
     var makeEditorView: ((any IOSSourceEditorBinding) -> UIView?)?
     var makePreviewView: ((any IOSPreviewControlling) -> UIView?)?
+    var makeImagePicker: ((IOSShellSheetContext) -> AnyView?)?, currentGrant: (() -> IOSWorkspaceGrant?)?
     var makeAuthoringPanel: ((IOSShellAuthoringPanel, IOSShellSheetContext) -> AnyView?)?
-    var makeImagePicker: ((IOSShellSheetContext) -> AnyView?)?
-    var currentGrant: (() -> IOSWorkspaceGrant?)?
     var readWorkspaceDocument: (@MainActor (IOSFileLocation) async throws -> String)?
     var beginWorkspaceSearchSession: (@MainActor () throws -> IOSWorkspaceSearchSession)?
     var reviewCloudVersions: ((IOSDocumentIdentity) async throws -> IOSCloudVersionReview)?
     var applyCloudVersion: ((UUID, IOSCloudVersionReview) async throws -> Void)?
-    var cloudVersionReviewEnded: (() -> Void)?
-    var resolveConflictCopy: (() -> Void)?
-    var refreshWorkspace: (() -> Void)?
-    var openWorkspace: (() -> Void)?
-    var showRecentWorkspaces: (() -> Void)?
-    var reselectUnavailableWorkspace: (() -> Void)?
+    var cloudVersionReviewEnded: (() -> Void)?, resolveConflictCopy: (() -> Void)?, refreshWorkspace: (() -> Void)?
+    var openWorkspace: (() -> Void)?, showRecentWorkspaces: (() -> Void)?, reselectUnavailableWorkspace: (() -> Void)?
     var exportDocument: ((IOSDocumentExportKind) -> Void)?
 }
 
 enum IOSOperationFeedback {
     private static let fallback = "The operation couldn't finish. Try again or choose another file or folder."
-    private static let accessLost = "Access is no longer available. Choose the file or folder again."
-    private static let fileNotReady = "The file isn't available yet. Check its download and connection, then try again."
-    private static let providerRetry = "The file provider couldn't finish the operation. " +
+    private static let lost = "Access is no longer available. Choose the file or folder again."
+    private static let notReady = "The file isn't available yet. Check its download and connection, then try again."
+    private static let retry = "The file provider couldn't finish the operation. " +
         "Your current text is retained. Try again."
-
-    private static func documentMessage(_ failure: IOSDocumentFailure) -> String {
-        switch failure {
-        case .unavailable: "The document isn't available. Your current text is retained."
-        case .documentChanged: "The document or its access changed. Try the operation again."
-        case .sourceChanged: "The text changed during the operation. Your current text is retained."
-        case .conflict: "The file changed outside this editor. Save a copy of your text or review the disk version."
-        case .saveFailed: "The file couldn't be saved. Your current text is retained. " +
-            "Try again when its provider is available."
-        case .closeFailed: "The current document is still open. Its provider or an external file change prevented a " +
-            "safe close. Try again when the provider is available."
-        case .recoveryFailed: "A recovery draft couldn't be saved. Keep this document open and save your text to a " +
-            "writable location."
-        case .indeterminate: "The last operation couldn't be confirmed. " +
-            "Check the selected location before trying again."
-        case let .access(reason): message(for: reason)
-        }
-    }
-
-    private static let workspaceMessages: [IOSWorkspaceFailure: String] = [
-        .permissionDenied: accessLost,
-        .grantChanged: accessLost,
-        .outsideGrant: accessLost,
-        .offline: fileNotReady,
-        .downloading: fileNotReady,
+    private static let wsMap: [IOSWorkspaceFailure: String] = [
+        .permissionDenied: lost, .grantChanged: lost, .outsideGrant: lost, .offline: notReady, .downloading: notReady,
         .unsupportedType: "Choose a Markdown or MDX document.",
         .notFound: "The file could not be found. Choose it again in Files.",
         .readOnly: "This location is read only. Choose a writable location.",
         .alreadyExists: "A file with that name already exists. Choose another name.",
         .requiresDirectoryGrant: "Choose a folder to allow this operation.",
         .invalidPath: "Choose a valid file or folder in Files.",
-        .tooLarge: "This file is too large for this operation.",
-        .unavailable: providerRetry,
-        .coordinationFailed: providerRetry,
+        .tooLarge: "This file is too large for this operation.", .unavailable: retry, .coordinationFailed: retry,
         .indeterminate: "The file operation couldn't be confirmed. Check the selected location before trying again.",
     ]
 
     static func message(for error: Error) -> String {
-        if let failure = error as? IOSWorkspaceFailure { return workspaceMessages[failure] ?? fallback }
-        guard let failure = error as? IOSDocumentFailure else { return fallback }
-        return documentMessage(failure)
+        if let ws = error as? IOSWorkspaceFailure { return wsMap[ws] ?? fallback }
+        guard let doc = error as? IOSDocumentFailure else { return fallback }; return docMessage(doc)
+    }
+
+    private static func docMessage(_ doc: IOSDocumentFailure) -> String {
+        switch doc {
+        case let .access(why): wsMap[why] ?? fallback
+        case .unavailable: "The document isn't available. Your current text is retained."
+        case .documentChanged: "The document or its access changed. Try the operation again."
+        case .sourceChanged: "The text changed during the operation. Your current text is retained."
+        case .conflict: "The file changed outside this editor. Save a copy of your text or review the disk version."
+        case .saveFailed:
+            "The file couldn't be saved. Your current text is retained. Try again when its provider is available."
+        case .closeFailed: "The current document is still open. Its provider or an external file change prevented a " +
+            "safe close. Try again when the provider is available."
+        case .recoveryFailed:
+            "A recovery draft couldn't be saved. Keep this document open and save your text to a writable location."
+        case .indeterminate:
+            "The last operation couldn't be confirmed. Check the selected location before trying again."
+        }
     }
 }
 
 enum IOSShellWorkspaceProjection {
     static func matches(_ lhs: IOSWorkspaceSnapshot?, _ rhs: IOSWorkspaceSnapshot?) -> Bool {
         switch (lhs, rhs) {
-        case (nil, nil):
-            return true
+        case (nil, nil): true
         case let (lhs?, rhs?):
-            if lhs.workspaceID == rhs.workspaceID, lhs.accessGeneration == rhs.accessGeneration,
-               lhs.requestID == rhs.requestID { return true }
-            return lhs.workspaceID == rhs.workspaceID && lhs.accessGeneration == rhs.accessGeneration &&
-                matches(lhs.entries, rhs.entries)
-        default:
-            return false
+            lhs.workspaceID == rhs.workspaceID && lhs.accessGeneration == rhs.accessGeneration
+                && (lhs.requestID == rhs.requestID || matches(lhs.entries, rhs.entries))
+        default: false
         }
     }
 
     private static func matches(_ lhs: [IOSWorkspaceEntry], _ rhs: [IOSWorkspaceEntry]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-        return zip(lhs, rhs).allSatisfy { left, right in
-            left.id == right.id && left.kind == right.kind && left.availability == right.availability &&
-                left.location.workspaceID == right.location.workspaceID &&
-                left.location.accessGeneration == right.location.accessGeneration &&
-                left.location.relativePath.utf8.elementsEqual(right.location.relativePath.utf8) &&
-                left.location.fileURL.absoluteString.utf8.elementsEqual(right.location.fileURL.absoluteString.utf8) &&
-                left.location.resourceID == right.location.resourceID && matches(left.children, right.children)
+        lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { lIt, rIt in
+            let lLoc = lIt.location, rLoc = rIt.location
+            return lIt.id == rIt.id && lIt.kind == rIt.kind && lIt.availability == rIt.availability
+                && lLoc.workspaceID == rLoc.workspaceID && lLoc.accessGeneration == rLoc.accessGeneration
+                && lLoc.relativePath.utf8.elementsEqual(rLoc.relativePath.utf8)
+                && lLoc.fileURL.absoluteString.utf8.elementsEqual(rLoc.fileURL.absoluteString.utf8)
+                && lLoc.resourceID == rLoc.resourceID && matches(lIt.children, rIt.children)
         }
     }
 }
 
 struct IOSShellChromeSnapshot: Equatable {
     enum Status: Equatable { case noDocument, opening, ready, conflict, unavailable, closed }
-
-    var documentIdentity: IOSDocumentIdentity?
-    var documentTitle = "Untitled"
-    var documentKind: FileKind?
-    var isDirty = false
-    var isSaving = false
-    var status: Status = .noDocument
-    var hasCloudVersionConflict = false
-    var statusDetail: String?
-    var hasWorkspace = false
-    var editorCanWrite = false
-    var editorFocused = false
-    var editorHasMarkedText = false
-    var sceneUnavailableReason: String?
-    var statistics: TextStatistics?
+    var documentIdentity: IOSDocumentIdentity?, documentTitle = "Untitled", documentKind: FileKind?
+    var isDirty = false, isSaving = false, status: Status = .noDocument, hasCloudVersionConflict = false
+    var statusDetail: String?, hasWorkspace = false, editorCanWrite = false
+    var editorFocused = false, editorHasMarkedText = false, sceneUnavailableReason: String?, statistics: TextStatistics?
 
     init(scene: IOSAppSceneSnapshot, editor: IOSSourceEditorSnapshot?) {
-        sceneUnavailableReason = scene.unavailableReason
-        hasWorkspace = scene.workspace != nil
-        editorFocused = editor?.isFocused ?? false
-        editorHasMarkedText = editor?.hasMarkedText ?? false
-
-        guard let stored = scene.document else {
-            editorCanWrite = false
-            statistics = nil
-            applyState(scene.documentState, whenNoDocument: true)
-            return
-        }
-        statistics = stored.document.availableStatistics
-        if let editor, editor.revision.documentID == stored.revision.documentID {
-            statistics = editor.document.availableStatistics ?? (editor.revision == stored.revision ? statistics : nil)
-        }
-        documentIdentity = stored.revision.documentID
-        documentKind = stored.document.fileKind
-        isDirty = stored.document.isDirty
-        editorCanWrite = stored.state.canWrite && (editor?.canWrite ?? true)
-        documentTitle = stored.location.relativePath.split(separator: "/").last.map(String.init)
-            ?? stored.document.fileURL?.lastPathComponent ?? "Untitled"
-        applyState(stored.state, whenNoDocument: false)
-    }
-
-    private mutating func applyState(_ state: IOSDocumentState?, whenNoDocument: Bool) {
+        sceneUnavailableReason = scene.unavailableReason; hasWorkspace = scene.workspace != nil
+        editorFocused = editor?.isFocused ?? false; editorHasMarkedText = editor?.hasMarkedText ?? false
+        let state: IOSDocumentState?, noDoc: Bool
+        if let stored = scene.document {
+            let edOK = editor?.revision.documentID == stored.revision.documentID ? editor : nil
+            statistics = edOK.map { $0.document.availableStatistics ?? ($0.revision == stored.revision
+                    ? stored.document.availableStatistics : nil) } ?? stored.document.availableStatistics
+            documentIdentity = stored.revision.documentID; documentKind = stored.document.fileKind
+            isDirty = stored.document.isDirty; editorCanWrite = stored.state.canWrite && (editor?.canWrite ?? true)
+            documentTitle = stored.location.relativePath.split(separator: "/").last.map(String.init)
+                ?? stored.document.fileURL?.lastPathComponent ?? "Untitled"; state = stored.state; noDoc = false
+        } else { state = scene.documentState; noDoc = true }
         switch state {
-        case .opening:
-            status = .opening
-        case .ready:
-            status = whenNoDocument ? .noDocument : .ready
-        case .saving:
-            status = whenNoDocument ? .noDocument : .ready
-            isSaving = !whenNoDocument
-        case let .conflict(_, recovery):
-            status = .conflict
-            statusDetail = recovery == nil
-                ? "The file changed outside this editor."
+        case .opening: status = .opening
+        case .ready: status = noDoc ? .noDocument : .ready
+        case .saving: status = noDoc ? .noDocument : .ready; isSaving = !noDoc
+        case let .conflict(_, rec):
+            status = .conflict; statusDetail = rec == nil ? "The file changed outside this editor."
                 : "The file changed outside this editor. A recovery copy of your edits was saved."
-        case let .unavailable(_, reason):
-            status = .unavailable
-            hasCloudVersionConflict = reason == .conflict
+        case let .unavailable(_, why):
+            status = .unavailable; hasCloudVersionConflict = why == .conflict
             statusDetail = hasCloudVersionConflict
                 ? "iCloud has conflicting versions. Review the versions and choose which one to keep."
-                : IOSOperationFeedback.message(for: reason)
-        case .closed:
-            status = .closed
-        case nil:
-            status = .noDocument
+                : IOSOperationFeedback.message(for: why)
+        case .closed: status = .closed
+        case nil: status = .noDocument
         }
     }
 
     var hasDocument: Bool {
-        switch status {
-        case .noDocument, .closed: false
-        case .opening, .ready, .conflict, .unavailable: true
-        }
+        status != .noDocument && status != .closed
     }
 
     var canSave: Bool {
@@ -266,38 +190,209 @@ struct IOSShellChromeSnapshot: Equatable {
     }
 }
 
-@MainActor
-final class IOSSceneHostedViews {
-    private struct Slot {
-        var sourceID: ObjectIdentifier?
-        var view: UIView?
+@MainActor func iosIconBtn(_ title: String, _ icon: String, _ id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Label(title, systemImage: icon) }.iosID(id)
+}
 
-        mutating func resolve(id: ObjectIdentifier?, make: () -> UIView?) -> UIView? {
-            guard let id else {
-                sourceID = nil
-                view = nil
-                return nil
+@MainActor @ViewBuilder func iosBtn(_ title: String, prominent: Bool = false, fill: Bool = false,
+                                    _ action: @escaping () -> Void) -> some View
+{
+    let base = Button(title, action: action).frame(maxWidth: fill ? .infinity : nil, minHeight: 44)
+    if prominent { base.buttonStyle(.borderedProminent) } else { base.buttonStyle(.bordered) }
+}
+
+@MainActor func iosCasePicker(_ sel: Binding<TextSearchCaseSensitivity>, _ label: String) -> some View {
+    Picker("Case", selection: sel) {
+        Text("Smart").tag(TextSearchCaseSensitivity.smart); Text("Sensitive").tag(TextSearchCaseSensitivity.sensitive)
+        Text("Insensitive").tag(TextSearchCaseSensitivity.insensitive)
+    }.pickerStyle(.segmented).accessibilityLabel(label)
+}
+
+extension View {
+    func iosID(_ suffix: String) -> some View {
+        accessibilityIdentifier("plainsong.ios.\(suffix)")
+    }
+
+    func iosMuted(_ font: Font = .caption) -> some View {
+        self.font(font).foregroundStyle(.secondary)
+    }
+
+    func iosWrap() -> some View {
+        fixedSize(horizontal: false, vertical: true)
+    }
+
+    func iosPlainField() -> some View {
+        textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled()
+    }
+
+    func iosToolbarDone(_ title: String = "Done", disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(title, action: action).frame(minHeight: 44).disabled(disabled)
             }
-            if sourceID == id, let view { return view }
-            let created = make()
-            view = created
-            sourceID = created == nil ? nil : id
-            return created
         }
     }
 
-    private var editorSlot = Slot()
-    private var previewSlot = Slot()
-
-    func editorView(
-        for binding: (any IOSSourceEditorBinding)?, make: ((any IOSSourceEditorBinding) -> UIView?)?
-    ) -> UIView? {
-        editorSlot.resolve(id: binding.map(ObjectIdentifier.init)) { binding.flatMap { make?($0) } }
+    func iosOKAlert(title: String, message: String?, isPresented: Binding<Bool>,
+                    onDismiss: @escaping () -> Void) -> some View
+    {
+        alert(title, isPresented: isPresented, presenting: message) { _ in
+            Button("OK", role: .cancel, action: onDismiss)
+        } message: { Text($0) }
     }
 
-    func previewView(
-        for controller: (any IOSPreviewControlling)?, make: ((any IOSPreviewControlling) -> UIView?)?
-    ) -> UIView? {
-        previewSlot.resolve(id: controller.map(ObjectIdentifier.init)) { controller.flatMap { make?($0) } }
+    @ViewBuilder func iosShortcut(for act: IOSAuthoringAction) -> some View {
+        if let key = act.keyEquivalent {
+            keyboardShortcut(key, modifiers: EventModifiers(act.keyboardModifiers))
+        } else { self }
+    }
+}
+
+extension EventModifiers {
+    init(_ mods: IOSKeyboardModifiers) {
+        self = [mods.contains(.command) ? .command : [], mods.contains(.shift) ? .shift : [],
+                mods.contains(.option) ? .option : [], mods.contains(.control) ? .control : []]
+    }
+}
+
+extension IOSAuthoringAction {
+    var keyEquivalent: KeyEquivalent? {
+        guard let inp = keyboardInput, let ch = inp.first, inp.count == 1 else { return nil }; return KeyEquivalent(ch)
+    }
+}
+
+struct IOSAuthoringShortcutHosts: View {
+    enum Group { case formatting, find }
+    @ObservedObject var scene: IOSShellSceneState
+    @ObservedObject var router: IOSShellActionRouter
+    let group: Group
+
+    var body: some View {
+        let items = router.actions.filter {
+            $0.keyEquivalent != nil && (group == .find
+                ? ($0.placement == .find && $0.id != .find) : ($0.placement != .toolbar && $0.placement != .find))
+        }
+        ZStack {
+            ForEach(items, id: \.id) { act in
+                Button(act.title) { _ = router.perform(act.id) }.disabled(!router.isEnabled(act.id))
+                    .accessibilityLabel(act.accessibilityLabel).iosShortcut(for: act)
+                    .accessibilityHidden(true).frame(width: 1, height: 1)
+            }
+        }.buttonStyle(.plain).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct IOSAuthoringToolbarItems: ToolbarContent {
+    let scene: IOSShellSceneState, router: IOSShellActionRouter
+
+    var body: some ToolbarContent {
+        let fa = router.actions.first { $0.id == .find }, fKey = fa?.keyEquivalent ?? "f"
+        let fMods: EventModifiers = fa?.keyEquivalent == nil ? .command : .init(fa!.keyboardModifiers)
+        let has = scene.chrome.hasDocument, expBusy = scene.exportStatus != nil
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            iosIconBtn("Save", "square.and.arrow.down", "toolbar.save") { scene.saveCurrentDocument() }
+                .disabled(!scene.chrome.canSave).keyboardShortcut("s", modifiers: .command)
+            if let exp = scene.surfaces.exportDocument {
+                Menu {
+                    Button("Export as HTML") { exp(.html) }; Button("Export as PDF") { exp(.pdf) }
+                    Button("Print") { exp(.print) }
+                } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                    .disabled(!has || expBusy).iosID("toolbar.export")
+            }
+            iosIconBtn("Find", "magnifyingglass", "toolbar.find") { _ = router.perform(.find) }
+                .disabled(!has).keyboardShortcut(fKey, modifiers: fMods)
+            iosIconBtn("Search in Workspace", "text.magnifyingglass", "toolbar.workspaceSearch") {
+                scene.presentWorkspaceSearch()
+            }.disabled(!scene.canSearchWorkspace).keyboardShortcut("f", modifiers: [.command, .shift])
+                .accessibilityHint("Search Markdown files in the open folder")
+            iosIconBtn("Frontmatter", "doc.badge.gearshape", "toolbar.frontmatter") {
+                if has { scene.present(.frontmatter) }
+            }
+            .disabled(!has)
+            if scene.surfaces.imageInsertion != nil {
+                iosIconBtn("Insert Image", "photo", "toolbar.insertImage") { if has { scene.present(.imagePicker) } }
+                    .disabled(!has || !scene.chrome.editorCanWrite)
+            }
+        }
+    }
+}
+
+struct IOSAuthoringKeyboardBar: View {
+    @ObservedObject var scene: IOSShellSceneState
+    @ObservedObject var router: IOSShellActionRouter
+    @State private var keyboardIsUp = false
+
+    var body: some View {
+        let primary = router.actions.filter { $0.placement == .toolbar }
+        let overflow = router.actions.filter { $0.placement == .formatMenu }
+        let canEdit = scene.chrome.editorFocused && scene.chrome.editorCanWrite
+        let groups = router.actions.reduce(into: [(String, [IOSAuthoringAction])]()) { acc, act in
+            guard case let .toolbarGroup(name) = act.placement else { return }
+            if let idx = acc.firstIndex(where: { $0.0 == name }) { acc[idx].1.append(act) } else {
+                acc.append((name, [act]))
+            }
+        }
+        let item = { (act: IOSAuthoringAction) in
+            Button(act.title) { _ = router.perform(act.id) }
+                .disabled(!router.isEnabled(act.id)).accessibilityLabel(act.accessibilityLabel)
+        }
+        let isLocal: (Notification) -> Bool = { note in
+            if let loc = note.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool, !loc { return false }
+            return scene.editorHostView?.window?.windowScene.map { $0.activationState == .foregroundActive } ?? true
+        }
+        let nc = NotificationCenter.default
+        return HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    iosIconBtn("Undo", "arrow.uturn.backward", "toolbar.undo") { _ = router.undo() }
+                        .disabled(!canEdit).keyboardShortcut("z", modifiers: .command)
+                    iosIconBtn("Redo", "arrow.uturn.forward", "toolbar.redo") { _ = router.redo() }
+                        .disabled(!canEdit).keyboardShortcut("z", modifiers: [.command, .shift])
+                    ForEach(primary, id: \.id) { act in
+                        let sym = act.id == .bold ? "bold"
+                            : (act.id == .italic ? "italic" : (act.id == .link ? "link" : "textformat"))
+                        Button { _ = router.perform(act.id) } label: { Label(act.title, systemImage: sym) }
+                            .disabled(!router.isEnabled(act.id)).accessibilityLabel(act.accessibilityLabel)
+                            .iosShortcut(for: act)
+                    }
+                    ForEach(groups, id: \.0) { name, acts in
+                        let sym = name == "Heading" ? "textformat.size"
+                            : (name == "Code" ? "chevron.left.forwardslash.chevron.right" : "textformat")
+                        Menu { ForEach(acts, id: \.id) { item($0) } } label: { Label(name, systemImage: sym) }
+                            .accessibilityLabel(name)
+                    }
+                    if !overflow.isEmpty {
+                        Menu { ForEach(overflow, id: \.id) { item($0) } }
+                            label: { Label("Format", systemImage: "textformat") }.iosID("toolbar.formatMenu")
+                    }
+                }.menuStyle(.button).padding(.horizontal, 8)
+            }
+            if keyboardIsUp {
+                Divider().frame(height: 24)
+                iosIconBtn("Hide Keyboard", "keyboard.chevron.compact.down", "toolbar.hideKeyboard") {
+                    if let vw = scene.editorHostView { vw.endEditing(true) } else {
+                        let sel = #selector(UIResponder.resignFirstResponder)
+                        UIApplication.shared.sendAction(sel, to: nil, from: nil, for: nil)
+                    }
+                }
+            }
+        }.labelStyle(.iconOnly).buttonStyle(IOSKeyboardBarButtonStyle())
+            .frame(height: 44).background(.bar).overlay(alignment: .top) { Divider() }
+            .background { IOSAuthoringShortcutHosts(scene: scene, router: router, group: .formatting) }
+            .onReceive(nc.publisher(for: UIResponder.keyboardWillShowNotification)) {
+                if isLocal($0) { keyboardIsUp = true }
+            }
+            .onReceive(nc.publisher(for: UIResponder.keyboardWillHideNotification)) {
+                if isLocal($0) { keyboardIsUp = false }
+            }
+    }
+}
+
+private struct IOSKeyboardBarButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.body.weight(.medium)).frame(minWidth: 44, minHeight: 44)
+            .foregroundStyle(isEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            .opacity(configuration.isPressed ? 0.5 : 1).contentShape(Rectangle())
     }
 }
