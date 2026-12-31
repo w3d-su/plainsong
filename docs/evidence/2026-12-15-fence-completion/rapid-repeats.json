@@ -1,0 +1,42 @@
+{
+  "b0463e55e6919428aa040f5669a0b736ffde580e": {
+    "fixtureSHA256": "6710cde7ff8fd1f44705a4ef2d7262144aec1fce10c78484f7194d48aa78c8e8",
+    "repeatLogSHA256": "7217055544082f517c6ccaa1634d17b09e4aabf792e283b838892ea0241b87f9",
+    "iterationsPassed": {
+      "CompletionFenceTriggerTests testChoosingAnAlternativeKeepsTheNewOpenerAboveAnExistingBlock": 25,
+      "CompletionFenceTriggerTests testFenceLanguageListWaitsForTheFirstInfoCharacter": 25,
+      "CompletionFenceTriggerTests testKeepingTypedLanguageDiscardsAlternativesWithoutLosingNewOpener": 25,
+      "CompletionFenceTriggerTests testLinePrefixBeforeSelectionStopsAtLineStartAndStaysBounded": 25,
+      "CompletionFenceTriggerTests testNewlyTypedFenceBeforeBareBlockIsForgottenAfterMovingTheCaret": 25,
+      "CompletionFenceTriggerTests testNonInfoCharactersSkipReadingTheLinePrefix": 25,
+      "TypedFenceCompletionTests testFirstInfoCharacterSkipsOnlyOneDocumentBOM": 25,
+      "TypedFenceCompletionTests testRapidTypingAfterTheDocumentBOMOnlyOpensTheLatestRequest": 25,
+      "TypedFenceCompletionTests testReturnKeepsSwAfterCancellingAndReopeningAtTheSameCaret": 25,
+      "TypedFenceCompletionTests testTypingSwiftDismissesPrefixSuggestionsAndFirstReturnClosesTheFence": 25
+    },
+    "focusedLogSHA256": "a64b7b498600ec65b9840b6b8a289646b908d305d66b9460b926dad591e36bc6",
+    "focusedTests": 44,
+    "focusedFailures": [
+      "EditorKitTests.CompletionSupportTests testCoordinatorOpensLanguageListOnFirstInfoCharacterNotThirdBacktick"
+    ]
+  },
+  "e58d043a931738a8a6d13c37fdc1806a6367b2ef": {
+    "fixtureSHA256": "6710cde7ff8fd1f44705a4ef2d7262144aec1fce10c78484f7194d48aa78c8e8",
+    "repeatLogSHA256": "ac9cb31c8f29df78726f6bc8d7643ef35f5d7f08edf3c4cea498a851f4f0ad00",
+    "iterationsPassed": {
+      "CompletionFenceTriggerTests testChoosingAnAlternativeKeepsTheNewOpenerAboveAnExistingBlock": 25,
+      "CompletionFenceTriggerTests testFenceLanguageListWaitsForTheFirstInfoCharacter": 25,
+      "CompletionFenceTriggerTests testKeepingTypedLanguageDiscardsAlternativesWithoutLosingNewOpener": 25,
+      "CompletionFenceTriggerTests testLinePrefixBeforeSelectionStopsAtLineStartAndStaysBounded": 25,
+      "CompletionFenceTriggerTests testNewlyTypedFenceBeforeBareBlockIsForgottenAfterMovingTheCaret": 25,
+      "CompletionFenceTriggerTests testNonInfoCharactersSkipReadingTheLinePrefix": 25,
+      "TypedFenceCompletionTests testFirstInfoCharacterSkipsOnlyOneDocumentBOM": 25,
+      "TypedFenceCompletionTests testRapidTypingAfterTheDocumentBOMOnlyOpensTheLatestRequest": 25,
+      "TypedFenceCompletionTests testReturnKeepsSwAfterCancellingAndReopeningAtTheSameCaret": 25,
+      "TypedFenceCompletionTests testTypingSwiftDismissesPrefixSuggestionsAndFirstReturnClosesTheFence": 25
+    },
+    "focusedLogSHA256": "7417cd588cac4d726149ad938e65fd1ca1f95b6f0fff5d272fabd9c31721322b",
+    "focusedTests": 44,
+    "focusedFailures": []
+  }
+}

@@ -23,42 +23,40 @@ extension AppState {
     func applyDocumentText(_ newText: String, to session: DocumentSession) {
         let previousVersion = session.version
         session.replaceText(newText, refreshStatistics: false)
-        scheduleDocumentTextSideEffects(
-            for: session,
-            shouldRefreshWorkspaceSearch: session.version != previousVersion
-        )
+        scheduleDocumentTextSideEffects(for: session, previousVersion: previousVersion, fromEditor: false)
     }
 
     func applyAuthorizedEditorText(_ newText: String, to session: DocumentSession) {
         let previousVersion = session.version
         session.replaceTextFromAuthorizedEditor(newText, refreshStatistics: false)
-        scheduleDocumentTextSideEffects(
-            for: session,
-            shouldRefreshWorkspaceSearch: session.version != previousVersion
-        )
+        scheduleDocumentTextSideEffects(for: session, previousVersion: previousVersion, fromEditor: true)
     }
 
     private func scheduleDocumentTextSideEffects(
         for session: DocumentSession,
-        shouldRefreshWorkspaceSearch: Bool
+        previousVersion: Int,
+        fromEditor: Bool
     ) {
+        let textChanged = session.version != previousVersion
         if let url = sessionStateURL(for: session) {
             sessionPolicy.updateDirtyState(for: url, isDirty: session.isDirty)
         }
         scheduleWorkspaceMutationTextRecovery(for: session)
-        session.scheduleStatisticsRefreshAfterEdit()
+        // Inspector and reconciled edits need a session update even when counts stay equal.
+        // A later editor edit can replace the count task before that update reaches other views.
+        session.scheduleStatisticsRefreshAfterEdit(publishTextChange: textChanged && !fromEditor)
         if session === shownSession {
             scheduleCompletionWorkspaceRefresh(debounceNanoseconds: 250_000_000)
             scheduleAutosave()
         } else {
             scheduleAutosave(for: session)
         }
-        if shouldRefreshWorkspaceSearch {
+        if textChanged {
             cancelPendingEditorNavigationIfNeeded(targeting: session)
             restartActiveWorkspaceSearchAfterRelevantEdit(in: session)
         }
         if session === shownSession {
-            notifyEditorFindDocumentDidChange()
+            notifyEditorFindDocumentDidChange(fromEditor: fromEditor)
         }
     }
 

@@ -48,6 +48,7 @@ extension AppState {
             _ = advanceSessionLifecycle(for: session)
             _ = advanceExternalDiskEventGeneration(for: session)
         }
+        publishNamespaceMutationToEditors()
     }
 
     func endWorkspaceNamespaceMutation(_ records: [WorkspaceSessionRelocationRecord]) {
@@ -59,6 +60,15 @@ extension AppState {
         precondition(workspaceMutationNamespaceDepth == 1)
         workspaceMutationWriteFences.removeAll()
         workspaceMutationNamespaceDepth = 0
+        publishNamespaceMutationToEditors()
+    }
+
+    /// Image insertion checks the registry-wide depth, even in a different root. Refresh each
+    /// shown session once, after the write fences are in place or have all been released.
+    private func publishNamespaceMutationToEditors() {
+        for session in registry.sessions(from: [.windowDocuments]) {
+            session.objectWillChange.send()
+        }
     }
 
     func drainWorkspaceMutationRefreshIfNeeded() {

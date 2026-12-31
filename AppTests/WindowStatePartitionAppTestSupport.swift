@@ -11,7 +11,7 @@ enum WindowStatePartitionInventory {
         "currentDocument", "documentChangeCancellable", "layoutMode", "wysiwygFallbackMessage",
         "editorFocusRequestID", "editorNavigationCommand", "editorNavigationChannel", "editorFindHost",
         "workspaceRootURL", "workspaceTree", "showAllFiles",
-        "workspaceSearchState", "workspaceSearchUI", "workspaceSearchFocusKeyEpoch",
+        "workspaceSearchStore", "workspaceSearchUI", "workspaceSearchFocusKeyEpoch",
         "workspaceSearchFocusKeyWindowCheck", "workspaceSidebarHiddenWindows", "workspaceSearchTask",
         "workspaceSearchEditRefresh", "workspaceSearchTaskToken", "workspaceSearchQueryGeneration",
         "workspaceSearchRefreshIntent", "workspaceSearchPostActivationHook",
@@ -129,7 +129,7 @@ struct WindowStatePartitionFixture {
         )
     }
 
-    /// The 16 `didSet { noteEditorReplaceAuthorityInputDidChange() }` inputs, each once
+    /// The 16 `didSet` inputs of the Replace authority generation, each once
     /// through the façade and once on its container.
     func authorityInputMutations() throws -> [WindowStatePartitionAuthorityMutation] {
         let facade = try facadeAuthorityWrites()

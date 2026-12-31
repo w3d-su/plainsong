@@ -18,6 +18,16 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     }
 
     var isUpdating = false
+    var lastNativeEdit: (binding: EditorDocumentBindingID, revision: Int)?
+    var isChangingNativeText = false
+    /// shouldChangeText already asked for the writer on behalf of the next native edit.
+    var isNextNativeEditPreflighted = false
+    var sourceHistoryObserver: CoordinatorNotificationObserver?
+    var multiRangeUndo: UndoManager?
+    var pendingDeletionOffsets = IndexSet()
+    /// A pasteboard read may succeed even when App rolls back the resulting edit.
+    var sourceRejectionGeneration: UInt64 = 0
+    var guardedReplacementBase: EditorDocumentSourceSnapshot?
     var isUserEditing = false
     var lastAppliedHighlightRevision: Int?
     /// Reconciliation-only restart; ordinary accepted edits keep their existing route.
@@ -76,7 +86,10 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var imageAssetInsertionGeneration: UInt64 = 0
     let imageThumbnailPresentationController = WYSIWYGImagePresentationController()
     var recentCompletionIDs: [String] = []
-    var completionRequestID = 0
+    var proposedCompletion: ProposedCompletionEdit?
+    weak var completionAfterEdit: STTextView?
+    var completionTriggerTask: Task<Void, Never>?
+    var completionRequest: EditorCompletionRequest?
     var completionTask: Task<[Completion], Never>?
     weak var visibleRangeTextView: STTextView?
     var visibleRangeObserver: CoordinatorNotificationObserver?
@@ -97,7 +110,7 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     var isLineBreakConversionSheetOpen = false
 
     var hasPendingWriterLease: Bool {
-        isSourceSynchronizationPending || asynchronousTextMutationLeaseCount > 0
+        isSourceSynchronizationPending || asynchronousTextMutationLeaseCount > 0 || multiRangeUndo != nil
     }
 
     init(text: Binding<String>, selection: Binding<NSRange?>) {

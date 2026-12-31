@@ -546,7 +546,32 @@ after `BEGIN`; a production fix requires deliberately replacing it with a zero-w
 - [x] After edit/rebind (non-navigating recompute), the first next/previous **activates**
   the current ordinal instead of stepping past it.
   Evidence: `EditorFindControllerLifecycleTests.testFirstFindNextAfterRebindActivatesCurrentMatchNotNext`
-- Evidence: **closed in PR B**
+- [x] Behind a closed bar, typing publishes only what the editor still has to cancel. Every
+  `AppState` publish updates the whole window, about 20 ms in a Release build
+  ([measurements](perf/2026-12-24-find-query-typing.md)). For text the editor itself publishes:
+  - A `.cancel` goes on the shared channel only while the channel holds a `.navigate`. The
+    navigation ID and Find's fence still advance on every edit, so a navigation issued before
+    the edit cannot reach the channel afterwards.
+  - The counter and the highlight are kept current without a publish. ⌘F does not run an empty
+    query, so it shows them as they are. It runs any other query again.
+
+  With the bar open, every edit still publishes the cancel. The first edit after a count also
+  clears the counter and the highlight. Find fills them again after a wait of 150 ms, which starts
+  only when the window update of the key is done. Do not skip only the cancel. That was tried:
+  without the update the wait started earlier, so with a key every 175 ms the counter came back
+  just before the next key. That key had to wait for it and clear it again, and keys took 5 ms
+  longer on average. The counter and the highlight must stop updating the window first.
+
+  Text from elsewhere (Reload, the Inspector) always publishes the cancel: the editor takes that
+  text on the next window update and drops a key typed before it.
+  Evidence: `EditorFindTypingUpdateTests` and, on the production `WorkspaceWindow`,
+  `EditorFindHostedGateTests.testHostedTypingBehindAClosedFindBarPublishesNothing`,
+  `...testHostedKeyCancelsAFindNavigationTheEditorHasNotAppliedYet`,
+  `...testHostedKeyDropsAFindNavigationStillComputing`,
+  `...testHostedFindNextStillReachesTheEditorAfterTypingBehindAClosedBar`,
+  `...testHostedReopenedFindBarHighlightsTheTextTypedBehindIt`,
+  `...testHostedTextFromElsewhereReachesTheEditorWhileFindKeepsAQuery`
+- Evidence: **closed in PR B**; the rule for typing was added on 2026-12-24
 
 ### F4b — Document lifecycle (defined behavior, not only stale rejection)
 

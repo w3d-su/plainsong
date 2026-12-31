@@ -100,8 +100,7 @@ private struct WorkspaceWindowContent: View {
             }
             .background(
                 WindowMetadataAccessor(
-                    representedURL: appState.shownSession.fileURL,
-                    isDocumentEdited: appState.shownSession.isDirty,
+                    session: appState.shownSession,
                     onWindow: { [inspectorVisibility, hostWindow, appState, isSidebarHidden, ownerClaimToken] window in
                         inspectorVisibility.attach(to: window)
                         hostWindow.window = window

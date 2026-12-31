@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownCore
 import SwiftUI
 
 /// Registers the workspace window for export and mirrors document state onto it.
@@ -6,8 +7,8 @@ import SwiftUI
 /// The title comes from `navigationTitle`/`navigationSubtitle`; this only owns the window
 /// identifier, the proxy icon (`representedURL`), and the edited dot.
 struct WindowMetadataAccessor: NSViewRepresentable {
-    let representedURL: URL?
-    let isDocumentEdited: Bool
+    /// Observed here, so the edited dot follows the session without a window-wide update.
+    @ObservedObject var session: DocumentSession
     /// Hands the hosting window to window-scoped chrome (the inspector's menu routing).
     var onWindow: (NSWindow) -> Void = { _ in }
 
@@ -28,8 +29,8 @@ struct WindowMetadataAccessor: NSViewRepresentable {
             window.identifier = AppState.exportHTMLWorkspaceWindowIdentifier
             NotificationCenter.default.post(name: AppState.exportHTMLWindowRegistered, object: window)
         }
-        window.representedURL = representedURL
-        window.isDocumentEdited = isDocumentEdited
+        window.representedURL = session.fileURL
+        window.isDocumentEdited = session.isDirty
         onWindow(window)
     }
 

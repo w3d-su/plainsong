@@ -125,8 +125,10 @@ hdiutil still works and stays until compatibility needs force a change.
   of the release tag: `PLAINSONG_RELEASE_TAG` locally, or `GITHUB_REF_NAME` on a tag run.
   Otherwise it is `0.1.0`. A tag that is not `vX.Y.Z` or `vX.Y.Z-<prerelease>` stops the
   run before anything is built. `make test-packages` runs the script's self-test.
-  Verified locally on 2026-11-12 with a simulated tag; no real tag has run through
-  `release.yml` with this change yet.
+  A simulated tag passed locally on 2026-11-12. On 2026-11-14 the
+  [tag workflow](https://github.com/w3d-su/plainsong/actions/runs/43627649807)
+  built [v0.9.0-beta.1](https://github.com/w3d-su/plainsong/releases/tag/v0.9.0-beta.1)
+  from `1d8449f8`. The published DMG is `Plainsong-0.9.0-226-unsigned.dmg`.
 - [x] Gate: `make release` is reproducible on a dev machine from a clean checkout with only
   documented env (unsigned path verified 2026-07-05, build 56). The signed-path run
   re-verifies this gate when P1/P2 resume.

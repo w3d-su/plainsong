@@ -25,12 +25,6 @@ extension MarkdownTextViewCoordinator {
         textView.imageFileDropHandler = nil
     }
 
-    func cancelCompletionRequest() {
-        completionRequestID += 1
-        completionTask?.cancel()
-        completionTask = nil
-    }
-
     func performCommand(_ command: MarkdownEditCommand, in textView: STTextView) {
         guard let proposal = EditingBehaviorsSupport.proposedCommand(
             command,
@@ -70,65 +64,8 @@ extension MarkdownTextViewCoordinator {
         }
     }
 
-    func textView(
-        _ textView: STTextView,
-        completionItemsAtLocation _: any NSTextLocation
-    ) async -> [any STCompletionItem]? {
-        guard !textView.hasMarkedText() else { return nil }
-        let text = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        let cursor = textView.selectedRange().location
-        var workspace = completionWorkspace
-        workspace.recentlyUsedCompletionIDs = recentCompletionIDs
-        completionRequestID += 1
-        let requestID = completionRequestID
-        completionTask?.cancel()
-
-        let task = Task.detached(priority: .userInitiated) {
-            CompletionEngine().complete(text: text, cursor: cursor, workspace: workspace)
-        }
-        completionTask = task
-        let completions = await task.value
-
-        if completionRequestID == requestID {
-            completionTask = nil
-        }
-
-        guard !task.isCancelled,
-              completionRequestID == requestID,
-              !completions.isEmpty
-        else {
-            return nil
-        }
-        return completions.map { MarkdownCompletionItem(completion: $0) }
-    }
-
-    func textView(_ textView: STTextView, insertCompletionItem item: any STCompletionItem) {
-        guard let item = item as? MarkdownCompletionItem else { return }
-        guard performPreflightedTextMutation(in: textView, {
-            EditorCompletionSupport.insert(
-                item.completion,
-                into: textView,
-                editingGuard: editingBehaviorGuard
-            )
-        }) else {
-            return
-        }
-        recentCompletionIDs = EditorCompletionSupport.recentCompletionIDs(
-            selecting: item.id,
-            existing: recentCompletionIDs
-        )
-    }
-
-    func requestCompletion(afterApplyingChangeIn textView: STTextView) {
-        Task { @MainActor [weak textView] in
-            await Task.yield()
-            guard let textView, !textView.hasMarkedText() else { return }
-            textView.complete(nil)
-        }
-    }
-
     private func handlePaste(in textView: MarkdownSTTextView, pasteboard: NSPasteboard) -> Bool {
-        guard MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText()) else {
+        guard textView.canPerformDirectEdit else {
             return false
         }
 
@@ -179,7 +116,7 @@ extension MarkdownTextViewCoordinator {
 
     private func handleImageFileDrop(in textView: MarkdownSTTextView, urls: [URL]) -> Bool {
         guard imageAssetInserter != nil,
-              MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText()),
+              textView.canPerformDirectEdit,
               !urls.isEmpty
         else {
             return false
@@ -266,7 +203,7 @@ extension MarkdownTextViewCoordinator {
               imageAssetInsertionGeneration == context.generation,
               imageAssetContextIDMatches(context.imageAssetContextID),
               !context.requiresPublicationProof || installedDocument.hasSourceContract,
-              MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText())
+              textView.canPerformDirectEdit
         else {
             return false
         }

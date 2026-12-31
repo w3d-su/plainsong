@@ -191,7 +191,7 @@ final class WindowFacadeRoutingAppTests: XCTestCase {
         let disabledMenu = MenuBarState()
         XCTAssertFalse(disabledMenu.snapshot.hasActiveWorkspaceWindow)
         XCTAssertFalse(disabledMenu.snapshot.hasOpenDocument)
-        XCTAssertFalse(disabledMenu.snapshot.canSave)
+        XCTAssertFalse(disabledMenu.saveMenu.snapshot.canSave)
 
         KeyWindowRouter.shared.testingKeyWindow = workspace
         XCTAssertTrue(KeyWindowRouter.shared.menuTarget(defaultFacade: nil) === second)
