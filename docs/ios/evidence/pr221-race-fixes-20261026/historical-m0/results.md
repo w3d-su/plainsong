@@ -16,7 +16,7 @@ Actual ZIP, fixture, hash and signing-material checks passed independently.
 Use this IPA's path in `ipa-receipt.json`; older receipts do not select an install artifact.
 
 [runs.json](runs.json) binds source, full named results, manifests and logs to
-[ipa-receipt.json](ipa-receipt.json). The [review packet](../review-round2-20261026/README.md)
+[ipa-receipt.json](ipa-receipt.json). The [review packet](../../review-round2-20261026/README.md)
 retains complete logs and source hashes. The publication after the tested commit
 changes evidence only; compiled prototype inputs remain byte-identical.
 
@@ -26,6 +26,6 @@ measured performance remain OPEN. Local simulator or unsigned IPA evidence does
 not close them.
 
 Prior timelines and owner reports are preserved unchanged in
-[historical results](historical-before-round2-results.md),
-[historical runs](historical-before-round2-runs.json) and
-[historical IPA receipt](historical-before-round2-ipa-receipt.json).
+[historical results](../../m0/historical-before-round2-results.md),
+[historical runs](../../m0/historical-before-round2-runs.json) and
+[historical IPA receipt](../../m0/historical-before-round2-ipa-receipt.json).

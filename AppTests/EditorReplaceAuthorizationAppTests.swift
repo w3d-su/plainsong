@@ -30,11 +30,15 @@ final class EditorReplaceAuthorizationAppTests: XCTestCase {
         let session = appState.shownSession
         XCTAssertEqual(appState.editorReplaceAuthorizationDecision(for: session), .allowed)
 
+        let authority = appState.registry.replaceAuthority
         for fence in try section56Fences(fixture) {
+            // Also while a plan for this session is current.
+            authority.willCapturePlan(in: appState.editorFindHost, for: session)
             let beforeSet = appState.editorReplaceAuthorityGeneration
             fence.set()
             XCTAssertEqual(appState.editorReplaceAuthorizationDecision(for: session), .refused(fence.reason))
             XCTAssertGreaterThan(appState.editorReplaceAuthorityGeneration, beforeSet, "\(fence.reason) set")
+            authority.willCapturePlan(in: appState.editorFindHost, for: session)
             let beforeClear = appState.editorReplaceAuthorityGeneration
             fence.clear()
             XCTAssertEqual(appState.editorReplaceAuthorizationDecision(for: session), .allowed, "\(fence.reason)")
@@ -101,6 +105,10 @@ final class EditorReplaceAuthorizationAppTests: XCTestCase {
         appState.editorFindHost.replaceAuthority.observeKeyWindowChangesIfNeeded()
         appState.editorFindHost.commandContextOverride = true
         for (name, event) in authorityTransitions(appState) {
+            // Without a current plan every event advances, whatever it concerns.
+            appState.editorFindHost.replaceAuthority.willCapturePlan(
+                in: appState.editorFindHost, for: appState.shownSession
+            )
             let before = appState.editorReplaceAuthorityGeneration
             event()
             XCTAssertGreaterThan(appState.editorReplaceAuthorityGeneration, before, name)

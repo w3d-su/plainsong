@@ -72,6 +72,22 @@ class ArchiveSelectionTests(unittest.TestCase):
         self.archive("archive-attempt-2", result=65)
         self.assertEqual(self.select(), str(good.resolve()))
 
+    def testNewerIneligibleReceiptDoesNotHideOlderValidArchive(self):
+        good = self.archive("archive-attempt-1")
+        invalid_receipts = (
+            ("schema", "unreviewed-archive"),
+            ("contract_version", "unreviewed-contract"),
+            ("configuration", "Debug"),
+        )
+        for index, (field, value) in enumerate(invalid_receipts, start=2):
+            with self.subTest(field=field):
+                archive = self.archive(f"archive-attempt-{index}")
+                receipt_path = Path(str(archive) + "-meta") / "archive.json"
+                receipt = json.loads(receipt_path.read_text())
+                receipt[field] = value
+                receipt_path.write_text(json.dumps(receipt))
+        self.assertEqual(self.select(), str(good.resolve()))
+
     def testOnlyFailedAttemptsSelectNothingSoTheRunnerRebuilds(self):
         self.archive("archive-attempt-1", result=65)
         self.assertEqual(self.select(), "")

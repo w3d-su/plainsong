@@ -49,6 +49,13 @@ describe("workspace asset paths", () => {
     );
   });
 
+  // `SmartPaste.imageInsertion` writes these for file names with a percent sign, a line break
+  // or a backslash. The native resolver decodes once, so they must arrive as written.
+  it.each(["assets/a%0Ab.png", "assets/a%250Ab.png", "assets/a%0D%0Ab.png", "assets/a%2520b.png",
+    "assets/100%25.png", "assets/a%5Cb.png"])("keeps the inserted image path %s", (path) => {
+    expect(assetURLPath(workspaceRelativeAssetPath(path, null))).toBe(path);
+  });
+
   it("escapes raw asset URL delimiters without double-encoding valid escapes", () => {
     expect(assetURLPath("content/images/a 100% done?#.png")).toBe(
       "content/images/a%20100%25%20done%3F%23.png",
