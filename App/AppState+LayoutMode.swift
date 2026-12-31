@@ -26,38 +26,10 @@ extension AppState {
         case .sourcePreview:
             "Show Source Only"
         case .sourceOnly:
-            isExperimentalWYSIWYGAvailable ? "Show WYSIWYG (Experimental)" : "Show Preview"
+            isExperimentalWYSIWYGAvailable ? "Show WYSIWYG" : "Show Preview"
         case .wysiwyg:
             "Show Source + Preview"
         }
-    }
-
-    var layoutModeToolbarTitle: String {
-        switch layoutMode {
-        case .sourcePreview:
-            "Source Only"
-        case .sourceOnly:
-            isExperimentalWYSIWYGAvailable ? "WYSIWYG" : "Preview"
-        case .wysiwyg:
-            "Source + Preview"
-        }
-    }
-
-    var layoutModeToolbarSystemImage: String {
-        switch layoutMode {
-        case .sourcePreview:
-            "doc.text"
-        case .sourceOnly:
-            isExperimentalWYSIWYGAvailable ? "textformat" : "sidebar.right"
-        case .wysiwyg:
-            "sidebar.right"
-        }
-    }
-
-    var layoutModeToolbarHelp: String {
-        isExperimentalWYSIWYGAvailable
-            ? "Cycle layout: source + preview, source only, WYSIWYG (Experimental)"
-            : "Toggle layout between source + preview and source only"
     }
 
     func cycleLayoutMode() {
@@ -90,10 +62,13 @@ extension AppState {
     }
 
     func handleWYSIWYGMechanismFailure(_ reason: String) {
-        guard isWYSIWYGMechanismHealthy || layoutMode == .wysiwyg else { return }
+        guard isWYSIWYGMechanismHealthy else { return }
 
         storeWYSIWYGMechanismHealthy(false)
-        recoverFromUnavailableWYSIWYG(reason: reason)
+        // Health is shared, but each window owns its layout and fallback banner.
+        for peer in KeyWindowRouter.shared.peers(of: self) where peer.layoutMode == .wysiwyg {
+            peer.recoverFromUnavailableWYSIWYG(reason: reason)
+        }
     }
 
     /// Republishes only the shown session's file URL and kind, which the title, the jump bar and
@@ -115,12 +90,12 @@ extension AppState {
         scheduleAutosave()
     }
 
-    private func reconcileLayoutModeAvailability() {
+    func reconcileLayoutModeAvailability() {
         guard layoutMode == .wysiwyg, !isExperimentalWYSIWYGAvailable else { return }
 
         let reason = preferences.experimentalWYSIWYGEnabled
             ? "WYSIWYG editor mechanism is unhealthy"
-            : "Experimental WYSIWYG is disabled"
+            : "WYSIWYG is turned off in Settings"
         recoverFromUnavailableWYSIWYG(reason: reason)
     }
 
@@ -131,7 +106,7 @@ extension AppState {
 
         let reason = preferences.experimentalWYSIWYGEnabled
             ? "WYSIWYG editor mechanism is unhealthy"
-            : "Experimental WYSIWYG is disabled"
+            : "WYSIWYG is turned off in Settings"
         recordWYSIWYGFallback(reason: reason)
         return .sourceOnly
     }

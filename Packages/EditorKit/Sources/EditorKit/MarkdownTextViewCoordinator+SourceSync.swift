@@ -17,6 +17,8 @@ extension MarkdownTextViewCoordinator {
         if view.hasMarkedText() { view.unmarkText() }
         isUpdating = false
         view.clearPotentialMarkedTextReplacementRangeIfUnmarked()
+        // Unmarking under isUpdating skips the normal post-composition cleanup.
+        view.flushDeferredImageMarkerRemoval()
         let restoredByUnmarking = nativeTextMatches(view, base)
         if !restoredByUnmarking {
             applyReconciledSource(base, replacing: "", preservingHistory: true, in: view)
@@ -48,6 +50,7 @@ extension MarkdownTextViewCoordinator {
         Task { @MainActor [weak textView] in
             await Task.yield()
             textView?.clearPotentialMarkedTextReplacementRangeIfUnmarked()
+            textView?.flushDeferredImageMarkerRemoval()
         }
     }
 

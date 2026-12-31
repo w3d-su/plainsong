@@ -15,6 +15,8 @@ final class WindowFacadeHolder: ObservableObject {
 
     init(owner: AppState) {
         if let token = KeyWindowRouter.shared.claimOwner(owner) {
+            // The owner misses Settings changes and mechanism failures while closed.
+            owner.reconcileLayoutModeAvailability()
             facade = owner
             ownerClaimToken = token
         } else {
