@@ -207,13 +207,30 @@ extension AppState {
                 return
             }
 
-            for await event in provider.events(for: request) {
-                guard !Task.isCancelled else { break }
-                self?.applyWorkspaceSearchEvent(
-                    event,
-                    expectedContext: context,
-                    taskToken: taskToken
+            if let refresh = self?.workspaceSearchRefreshBuffer {
+                let outcome = await collectWorkspaceSearchRefreshEvents(
+                    provider.events(for: request),
+                    previousState: refresh.previousState,
+                    state: refresh.state
                 )
+                if !Task.isCancelled,
+                   case let .terminal(state) = outcome
+                {
+                    self?.commitWorkspaceSearchRefreshState(
+                        state,
+                        context: context,
+                        taskToken: taskToken
+                    )
+                }
+            } else {
+                for await event in provider.events(for: request) {
+                    guard !Task.isCancelled else { break }
+                    self?.applyWorkspaceSearchEvent(
+                        event,
+                        expectedContext: context,
+                        taskToken: taskToken
+                    )
+                }
             }
 
             self?.finishWorkspaceSearchTask(

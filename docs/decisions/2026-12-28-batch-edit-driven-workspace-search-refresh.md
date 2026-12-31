@@ -7,10 +7,11 @@
 ## Decision
 
 An edit-driven refresh keeps the last completed search visible while the replacement search is
-running. Its `WorkspaceSearchRefreshBuffer` receives file, skipped-file and progress events on the
-main actor without publishing `WorkspaceSearchStore`. A completed event replaces the visible state
-once. A failure publishes one terminal failure state while retaining the previous results. A
-cancelled task discards the buffer and leaves the visible state unchanged.
+running. Its `WorkspaceSearchRefreshBuffer` receives file, skipped-file and progress events from a
+utility worker without publishing `WorkspaceSearchStore` or sorting results on the main actor. A
+completed event replaces the visible state once. A failure publishes one terminal failure state
+while retaining the previous results. A cancelled task discards the buffer and leaves the visible
+state unchanged.
 
 The refresh is still scheduled independently in every searching window after that window's 500 ms
 typing pause. Each window keeps its own query, limits and result state. The buffer changes only
@@ -40,6 +41,11 @@ The search pipeline, its dirty overlays, generation checks and task cancellation
   publication cost in the Release path.
 - Re-match only the edited overlay. Deferred because it would change the search pipeline's overlay,
   fingerprint and navigation contracts.
+
+The event accumulator is deliberately limited to edit-driven replacements. Ordinary searches keep
+their existing incremental publication behavior. Cancellation still cancels the consumer and
+drops the uncommitted buffer, while the terminal commit rechecks the task token and search context
+before touching the published state.
 
 ## Verification status
 

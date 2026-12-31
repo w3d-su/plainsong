@@ -340,10 +340,10 @@ revision.
 - An active workspace search refreshes for document edits only after a 500 ms typing
   pause, and only while the Search navigator shows (an edit made while Files shows
   refreshes when Search shows again); typing never resets the search state. An edit-driven
-  replacement keeps the last completed results visible while it reads, publishes file,
-  skipped-file and progress events at its terminal completion or failure, and drops a
-  cancelled replacement. An edit or a Reload in one window refreshes every window on the
-  same folder that has a query.
+  replacement keeps the last completed results visible while it reads, accumulates file,
+  skipped-file and progress events off the main actor, publishes one terminal completion or
+  failure, and drops a cancelled replacement. An edit or a Reload in one window refreshes
+  every window on the same folder that has a query.
 - An open iOS folder search reuses cached reads on root refreshes with the same tree,
   debouncing provider notices. A per-file content notice drops only that path; changed
   trees and explicit searches read again. In-flight reads cannot restore an invalidated

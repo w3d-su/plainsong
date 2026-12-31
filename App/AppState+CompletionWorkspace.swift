@@ -9,8 +9,8 @@ protocol WorkspaceSearchStreamProviding {
 
 extension WorkspaceSearchService: WorkspaceSearchStreamProviding {}
 
-struct WorkspaceSearchState: Equatable {
-    enum Phase: Equatable {
+struct WorkspaceSearchState: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
         case idle
         case debouncing
         case searching

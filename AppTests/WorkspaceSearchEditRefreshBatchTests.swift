@@ -6,6 +6,57 @@ import XCTest
 
 @MainActor
 final class WorkspaceSearchEditRefreshBatchTests: XCTestCase {
+    func testRefreshAccumulatorPublishesTerminalStateAndRestoresResultsOnFailure() {
+        let previousContext = WorkspaceSearchContext(
+            rootIdentity: "root",
+            workspaceGeneration: 1,
+            queryGeneration: 1
+        )
+        let replacementContext = WorkspaceSearchContext(
+            rootIdentity: "root",
+            workspaceGeneration: 1,
+            queryGeneration: 2
+        )
+        let oldResult = activeSearchRefreshResult(
+            path: "old.md",
+            text: "old needle",
+            needle: "needle"
+        )
+        let newResult = activeSearchRefreshResult(
+            path: "new.md",
+            text: "new needle",
+            needle: "needle"
+        )
+        let previous = WorkspaceSearchState(
+            activeQuery: TextSearchQuery(pattern: "needle"),
+            queryGeneration: previousContext.queryGeneration,
+            activeContext: previousContext,
+            phase: .completed,
+            fileResults: [oldResult]
+        )
+        let pending = WorkspaceSearchState(
+            activeQuery: previous.activeQuery,
+            queryGeneration: replacementContext.queryGeneration,
+            activeContext: replacementContext,
+            phase: .searching
+        )
+        var accumulator = WorkspaceSearchRefreshAccumulator(
+            previousState: previous,
+            state: pending
+        )
+
+        XCTAssertFalse(accumulator.apply(.fileResult(replacementContext, newResult)))
+        XCTAssertEqual(accumulator.state.fileResults, [newResult])
+        XCTAssertTrue(
+            accumulator.apply(.failed(replacementContext, .unexpectedProducerFailure))
+        )
+        XCTAssertEqual(accumulator.state.fileResults, [oldResult])
+        XCTAssertEqual(
+            accumulator.state.phase,
+            .serviceFailure(.unexpectedProducerFailure)
+        )
+    }
+
     func testEditRefreshKeepsOldResultsUntilCompletedReplacement() async throws {
         let provider = ActiveSearchRefreshProvider()
         let fixture = try makeActiveSearchRefreshFixture(
