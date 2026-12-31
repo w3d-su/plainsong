@@ -44,6 +44,9 @@ extension MarkdownSTTextView {
                 typingAttributes: typingAttributes,
                 source: storage.string
             )
+            if let item = items.first {
+                EditorTextDragPicture.show(selections.flatMap(\.textRanges), in: self, on: item)
+            }
         }
         return super.beginDraggingSession(with: items, event: event, source: source)
     }

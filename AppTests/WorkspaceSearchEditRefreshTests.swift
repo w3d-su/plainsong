@@ -25,7 +25,7 @@ final class WorkspaceSearchEditRefreshTests: XCTestCase {
         appState.applyAuthorizedEditorText("needle one", to: appState.shownSession)
         appState.applyAuthorizedEditorText("needle two", to: appState.shownSession)
 
-        // Typing neither replaces the search state (a whole-window publish) nor restarts it.
+        // Typing neither replaces the search state nor restarts it.
         XCTAssertEqual(appState.workspaceSearchState.queryGeneration, generation)
         XCTAssertEqual(appState.workspaceSearchState.activeQuery?.pattern, "needle")
         try await Task.sleep(nanoseconds: 60_000_000)

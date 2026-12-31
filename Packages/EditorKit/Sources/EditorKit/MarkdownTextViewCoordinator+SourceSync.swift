@@ -3,6 +3,45 @@ import MarkdownCore
 import STTextView
 
 extension MarkdownTextViewCoordinator {
+    /// STTextView's non-open setMarkedText can still receive an in-flight IME
+    /// callback after input is disabled. Unmarking removes the provisional text,
+    /// but an explicit replacement may also have removed part of the source.
+    func cancelReadOnlyComposition(in view: MarkdownSTTextView, discarding context: NSTextInputContext? = nil) {
+        guard !isUpdating, !view.isEditable, view.hasMarkedText() else { return }
+        let base = currentInstalledSourceSnapshot?.source ?? text
+        let caret = view.markedRange().location
+        isUpdating = true
+        // The input method may synchronously unmark. Keep its callbacks inside
+        // the restoration and preserve the original source and caret above.
+        context?.discardMarkedText()
+        if view.hasMarkedText() { view.unmarkText() }
+        isUpdating = false
+        view.clearPotentialMarkedTextReplacementRangeIfUnmarked()
+        let restoredByUnmarking = nativeTextMatches(view, base)
+        if !restoredByUnmarking {
+            applyReconciledSource(base, replacing: "", preservingHistory: true, in: view)
+        }
+        isNativeSourceSynchronized = true
+        isUserEditing = false
+        isUpdating = true
+        view.textSelection = NSRange(location: min(caret, base.utf16.count), length: 0)
+        isUpdating = false
+        publishAppliedSelection(view.selectedRange())
+        // Only a composition that began while editable invalidated the thumbnail
+        // plan and could have left a request waiting for marked text to clear.
+        if isSourceSynchronizationPending {
+            if restoredByUnmarking {
+                imageThumbnailPresentationController.documentTextDidChange(in: view)
+                if lastAppliedHighlightFoldPlan?.imageRegions.isEmpty == false {
+                    requestReconciledSourcePresentation()
+                }
+            }
+            schedulePendingNavigationAfterInput(in: view)
+        }
+        settleSourceSynchronizationPending()
+        scheduleDeferredDocumentTransitionRetry()
+    }
+
     func scheduleMarkedTextReplacementRangeCleanup(
         for textView: MarkdownSTTextView
     ) {
@@ -22,9 +61,13 @@ extension MarkdownTextViewCoordinator {
     func applyReconciledSource(
         _ source: String,
         replacing _: String,
+        preservingHistory: Bool = false,
         in textView: STTextView
     ) {
         let selection = textView.selectedRange()
+        if !preservingHistory {
+            discardSourceHistory(in: textView)
+        }
         let clampedSelection = assignWholeSource(source, to: textView)
         if clampedSelection != selection {
             // Writer preflight can refuse the native edit, leaving no later selection
@@ -33,6 +76,55 @@ extension MarkdownTextViewCoordinator {
         }
 
         requestReconciledSourcePresentation()
+    }
+
+    /// A reused editor's undo ranges belong to the old source, even after a new
+    /// native edit puts a valid action on top of them.
+    func discardSourceHistory(in textView: STTextView) {
+        sourceHistoryObserver = nil
+        lastNativeEdit = nil
+        textView.breakUndoCoalescing()
+        guard let history = textView.undoManager else { return }
+        // removeAllActions() also resets the caller's registration suspension.
+        // An edit made with registration off cannot add a late native action.
+        guard history.isUndoRegistrationEnabled else {
+            history.removeAllActions(withTarget: textView)
+            return
+        }
+        let completion: Notification.Name
+        if history.isUndoing || history.isRedoing {
+            // Stop remaining keystrokes in the current coalesced action before
+            // they can run against the replacement text. Leave its group open.
+            history.removeAllActions(withTarget: textView)
+            completion = history.isUndoing ? .NSUndoManagerDidUndoChange : .NSUndoManagerDidRedoChange
+        } else {
+            if history.groupingLevel == 0 {
+                history.removeAllActions()
+                guard isChangingNativeText else { return }
+            }
+            completion = .NSUndoManagerDidCloseUndoGroup
+        }
+
+        // STTextView registers the triggering edit *after* its delegate returns.
+        // Clear that group too, once the outermost group (or Undo/Redo) finishes.
+        // Removing actions while a group is open would unbalance its caller.
+        sourceHistoryObserver = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+            forName: completion, object: history, queue: nil
+        ) { [weak self, weak textView, weak history] _ in
+            MainActor.assumeIsolated {
+                guard let self, let textView, let history else { return }
+                guard history.groupingLevel == 0 else {
+                    textView.breakUndoCoalescing()
+                    return
+                }
+                self.sourceHistoryObserver = nil
+                if history.isUndoRegistrationEnabled {
+                    history.removeAllActions()
+                } else {
+                    history.removeAllActions(withTarget: textView)
+                }
+            }
+        })
     }
 
     /// The single whole-source assignment. `textView.text =` erases every storage
@@ -104,6 +196,7 @@ extension MarkdownTextViewCoordinator {
         }
 
         if !nativeTextMatches(textView, snapshot.source) {
+            discardSourceHistory(in: textView)
             assignWholeSource(snapshot.source, to: textView)
         }
         installedDocument.acceptSourceSnapshot(snapshot)
@@ -144,6 +237,8 @@ extension MarkdownTextViewCoordinator {
 
     @discardableResult
     func syncTextFromTextViewIfNeeded(_ textView: STTextView) -> Bool {
+        guard multiRangeUndo == nil else { return false }
+        if !textView.isEditable, textView.hasMarkedText() { return false }
         if shouldDeferTextSync(from: textView) {
             isNativeSourceSynchronized = false
             beginSourceSynchronizationPending()
@@ -156,6 +251,21 @@ extension MarkdownTextViewCoordinator {
             return false
         }
 
+        switch publishNativeSource(in: textView) {
+        case .accepted, .replaced: return true
+        case .unchanged: return false
+        case let .rejected(restored, _): return restored
+        }
+    }
+
+    enum NativePublication {
+        case accepted
+        case replaced
+        case unchanged
+        case rejected(restored: Bool, preservesHistory: Bool)
+    }
+
+    func publishNativeSource(in textView: STTextView) -> NativePublication {
         // SwiftUI compares published strings frequently. Prefer native UTF-8 and
         // preserve the bridged storage string if a surrogate is unpaired.
         let storage = MarkdownTextView.textStorage(of: textView)
@@ -167,7 +277,7 @@ extension MarkdownTextViewCoordinator {
             installedDocument.refreshSourceSnapshot()
             isNativeSourceSynchronized = true
             settleSourceSynchronizationPending()
-            return false
+            return .unchanged
         }
         guard let publicationResult = installedDocument.publishSource(
             newText,
@@ -176,7 +286,7 @@ extension MarkdownTextViewCoordinator {
             text = newText
             isNativeSourceSynchronized = true
             settleSourceSynchronizationPending()
-            return true
+            return .accepted
         }
 
         return applySourcePublication(publicationResult, nativeText: newText, in: textView)
@@ -186,19 +296,26 @@ extension MarkdownTextViewCoordinator {
         _ publicationResult: EditorDocumentSourcePublicationResult,
         nativeText: String,
         in textView: STTextView
-    ) -> Bool {
+    ) -> NativePublication {
         switch publicationResult {
         case let .accepted(snapshot, sourceWasReconciled):
-            if sourceWasReconciled,
-               !nativeSourceStringMatches(nativeText, snapshot.source)
-            {
+            if let binding = installedDocument.installedBindingID, !sourceWasReconciled {
+                lastNativeEdit = (binding, snapshot.revision)
+            } else {
+                lastNativeEdit = nil
+            }
+            let replaced = sourceWasReconciled && !nativeSourceStringMatches(nativeText, snapshot.source)
+            if replaced {
                 applyReconciledSource(snapshot.source, replacing: nativeText, in: textView)
             }
             installedDocument.acceptSourceSnapshot(snapshot)
             isNativeSourceSynchronized = true
             settleSourceSynchronizationPending()
-            return true
+            return replaced ? .replaced : .accepted
         case let .rejected(snapshot):
+            sourceRejectionGeneration &+= 1
+            lastNativeEdit = nil
+            let preservesHistory = preserveHistoryForRollback(to: snapshot, in: textView)
             // Equal text skips whole-source assignment but still ends the rejected edit.
             cancelCompletionRequest(in: textView)
             let didRestoreSource = !nativeTextMatches(
@@ -206,7 +323,12 @@ extension MarkdownTextViewCoordinator {
                 snapshot.source
             )
             if didRestoreSource {
-                applyReconciledSource(snapshot.source, replacing: nativeText, in: textView)
+                applyReconciledSource(
+                    snapshot.source, replacing: nativeText,
+                    preservingHistory: preservesHistory, in: textView
+                )
+            } else if isChangingNativeText, !preservesHistory {
+                discardSourceHistory(in: textView)
             }
             installedDocument.synchronizeSourceSnapshot(snapshot)
             isNativeSourceSynchronized = true
@@ -215,8 +337,20 @@ extension MarkdownTextViewCoordinator {
                 installationID: documentBindingInstallationID
             )
             scheduleDeferredDocumentTransitionRetry()
-            return didRestoreSource
+            return .rejected(restored: didRestoreSource, preservesHistory: preservesHistory)
         }
+    }
+
+    private func preserveHistoryForRollback(
+        to snapshot: EditorDocumentSourceSnapshot,
+        in textView: STTextView
+    ) -> Bool {
+        guard snapshot == currentInstalledSourceSnapshot else { return false }
+        // Replace and Replace All have their own registration guard. Undo and
+        // Redo already popped an action and must discard the rest of that group.
+        if guardedReplacementBase == snapshot || !isChangingNativeText { return true }
+        guard let view = textView as? MarkdownSTTextView else { return false }
+        return view.inputUndo.suppressRejectedInput(in: view)
     }
 
     private func shouldDeferTextSync(from textView: STTextView) -> Bool {

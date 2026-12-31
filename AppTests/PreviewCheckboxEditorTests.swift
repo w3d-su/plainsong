@@ -271,6 +271,38 @@ final class PreviewCheckboxEditorTests: XCTestCase {
         XCTAssertEqual(editor.coordinator.currentInstalledSourceSnapshot?.revision, session.version)
         XCTAssertFalse(editor.coordinator.hasPendingWriterLease)
     }
+
+    /// The click changes App's source while the composition keeps its old base. Typing after
+    /// the composition is cancelled used to merge at the last caret, which installed the new
+    /// source, and then write the other carets at their old offsets.
+    func testTypingAtSeveralCaretsAfterACompositionCancelledPastAClickIsRefusedWhole() throws {
+        let session = DocumentSession(text: source, fileKind: .markdown)
+        let appState = AppState(shownSession: session, shouldRestoreLastOpenedFile: false)
+        let editor = try mountEditor(for: session, in: appState)
+        let view = editor.textView
+        view.textLayoutManager.textSelections = try [0, 10, 19].map { offset in
+            let range = NSRange(location: offset, length: 0)
+            return try NSTextSelection(
+                range: XCTUnwrap(NSTextRange(range, in: view.textContentManager)),
+                affinity: .downstream, granularity: .character
+            )
+        }
+        view.setMarkedText("ㄊ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .notFound)
+        appState.setTaskCheckbox(line: 2, checked: true, version: 0, in: session, editor: editor.proxy)
+        let checked = "- [ ] one\n- [x] two"
+        XCTAssertEqual(session.text, checked)
+        view.unmarkText()
+        XCTAssertEqual(Self.text(in: view), source)
+
+        view.insertText("X", replacementRange: .notFound)
+        XCTAssertEqual(session.text, checked)
+        XCTAssertEqual(Self.text(in: view), checked)
+        XCTAssertFalse(editor.coordinator.hasPendingWriterLease)
+
+        view.insertText("!", replacementRange: NSRange(location: 19, length: 0))
+        XCTAssertEqual(session.text, checked + "!")
+        XCTAssertEqual(Self.text(in: view), checked + "!")
+    }
 }
 
 private extension PreviewCheckboxEditorTests {

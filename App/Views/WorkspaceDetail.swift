@@ -80,7 +80,7 @@ struct EditorWorkspace: View {
 
             Divider()
 
-            WorkspaceStatusBar(statistics: appState.shownSession.availableStatistics)
+            WorkspaceStatusBar(session: appState.shownSession)
                 .columnRow()
         }
         // Top-aligned: in a window shorter than the chrome, the status bar leaves first.
@@ -193,7 +193,10 @@ private struct PreviewPane: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                MarkdownPreviewWebView(controller: controller)
+                MarkdownPreviewWebView(controller: controller) { [weak appState, weak session] window in
+                    guard let session, let writer = appState?.previewUndoWriter(for: session) else { return nil }
+                    return EditorSelectionProbe.previewUndoTarget(in: window, writer: writer)
+                }
                 if controller.remoteImageNetworkUnavailable {
                     ContentUnavailableView {
                         Label("Preview Unavailable", systemImage: "network.slash")

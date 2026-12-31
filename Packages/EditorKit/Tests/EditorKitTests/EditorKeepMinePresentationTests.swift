@@ -16,6 +16,41 @@ final class EditorKeepMinePresentationTests: XCTestCase {
         EditorFindControllerTestSupport.tearDownWindows()
     }
 
+    func testKeepMinePreservesNativeHistoryButReloadEndsIt() throws {
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: "first")
+        let view = fixture.textView
+        let history = try XCTUnwrap(view.undoManager)
+        let synchronize = try XCTUnwrap(fixture.model.sourceSynchronizer)
+        view.insertText("F", replacementRange: NSRange(location: 0, length: 1))
+        XCTAssertTrue(synchronize(fixture.model.snapshot))
+        XCTAssertTrue(history.canUndo)
+        fixture.model.source = "other"
+        fixture.model.revision += 1
+        XCTAssertTrue(synchronize(fixture.model.snapshot))
+        view.insertText("O", replacementRange: NSRange(location: 0, length: 1))
+        history.undo()
+        XCTAssertEqual(fixture.model.source, "other")
+        XCTAssertFalse(history.canUndo)
+        XCTAssertTrue(history.canRedo)
+    }
+
+    func testSwitchingBindingsWithIdenticalTextCannotRedoPreviousEdit() throws {
+        let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(source: "first")
+        let view = fixture.textView
+        let history = try XCTUnwrap(view.undoManager)
+        view.insertText("F", replacementRange: NSRange(location: 0, length: 1))
+        history.undo()
+        XCTAssertTrue(history.canRedo)
+        let other = EditorReplaceBatchSpikeSupport.Model(source: "first")
+        let transition = fixture.coordinator.prepareDocumentTransition(
+            text: .constant(other.source), selection: .constant(nil),
+            documentIdentity: fixture.coordinator.currentDocumentIdentity,
+            documentSourceContract: other.makeContract(), navigationCommand: nil, in: view
+        )
+        XCTAssertNotNil(fixture.coordinator.finishDocumentTransition(transition, in: view))
+        XCTAssertFalse(history.canRedo)
+    }
+
     func testUnchangedSnapshotKeepsWYSIWYGPresentationFindDecorationAndMarkersWithoutInput() async throws {
         let tail = (source as NSString).range(of: "Tail")
         let fixture = try EditorReplaceBatchSpikeSupport.makeFixture(
