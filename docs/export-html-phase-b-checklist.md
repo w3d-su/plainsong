@@ -42,16 +42,21 @@ automated label tests do not close that acceptance. No PDF/Print owner case is p
 
 ## Correctness entry points
 
-Run from `/Users/davis._.su/Documents/plainsong-export-html-command`:
+Run these checks one at a time from the repository root. The hosted script
+acquires the [project lock](local-testing.md#while-the-watcher-is-running)
+itself. On a shared Mac with `dev-space` installed, check capacity with
+`"$HOME/.local/bin/dev-space" status` and prefix each build or test command
+with `"$HOME/.local/bin/dev-space" run --` before acquiring the project lock.
 
 ```sh
-mkdir -p "$(dirname "${PLAINSONG_XCODEBUILD_LOCK:-${TMPDIR:-/tmp}/plainsong-xcodebuild-test.lock}")"
+export PLAINSONG_XCODEBUILD_LOCK="${PLAINSONG_XCODEBUILD_LOCK:-/private/tmp/plainsong-xcodebuild-test.lock}"
+mkdir -p "$(dirname "$PLAINSONG_XCODEBUILD_LOCK")"
 Scripts/run-export-html-hosted-tests.sh
-swift test --package-path Packages/PreviewKit
-swift test --package-path Packages/WorkspaceKit
-Scripts/check-export-sandbox-root.sh
-make lint  # SwiftFormat 0.62.1, the CI pin, first on PATH
-lockf -k "${PLAINSONG_XCODEBUILD_LOCK:-${TMPDIR:-/tmp}/plainsong-xcodebuild-test.lock}" make build
+lockf -k "$PLAINSONG_XCODEBUILD_LOCK" swift test --package-path Packages/PreviewKit
+lockf -k "$PLAINSONG_XCODEBUILD_LOCK" swift test --package-path Packages/WorkspaceKit
+lockf -k "$PLAINSONG_XCODEBUILD_LOCK" Scripts/check-export-sandbox-root.sh
+make lint  # SwiftFormat 0.64.7 via the Makefile pin
+lockf -k "$PLAINSONG_XCODEBUILD_LOCK" make build
 ```
 
 The hosted-test script starts a test-only loopback recorder outside the sandboxed app,
@@ -65,7 +70,7 @@ the script runs it with both the zero-request assertion and a positive live-prev
 Build with a known output directory under the shared lock (create its parent directory first):
 
 ```sh
-lockf -k "${PLAINSONG_XCODEBUILD_LOCK:-${TMPDIR:-/tmp}/plainsong-xcodebuild-test.lock}" xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug -derivedDataPath /private/tmp/plainsong-export-f-owner build
+lockf -k "${PLAINSONG_XCODEBUILD_LOCK:-/private/tmp/plainsong-xcodebuild-test.lock}" xcodebuild -project Plainsong.xcodeproj -scheme Plainsong -configuration Debug -derivedDataPath /private/tmp/plainsong-export-f-owner build
 PLAINSONG_EXPORT_FEEDBACK_SMOKE=displaced-original /private/tmp/plainsong-export-f-owner/Build/Products/Debug/Plainsong.app/Contents/MacOS/Plainsong
 PLAINSONG_EXPORT_FEEDBACK_SMOKE=unknown /private/tmp/plainsong-export-f-owner/Build/Products/Debug/Plainsong.app/Contents/MacOS/Plainsong
 ```
