@@ -67,18 +67,18 @@ public enum WorkspaceRootContainment {
 
     /// Resolves a document-relative Markdown image source against a base directory that is
     /// itself under the workspace root. Allows intermediate `..` only while the final
-    /// symlink-resolved URL remains contained.
+    /// symlink-resolved URL remains contained. `sourcePath` is used as given: a file name can
+    /// begin with a space or a line feed, so callers trim Markdown source before decoding it.
     public static func containedURL(
         rootURL: URL,
         baseDirectoryRelativePath: String,
         sourcePath: String
     ) throws -> (fileURL: URL, workspaceRelativePath: String) {
-        let trimmedSource = sourcePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedSource.isEmpty else {
+        guard !sourcePath.isEmpty else {
             throw WorkspaceRootContainmentError.emptyRelativePath
         }
-        guard !trimmedSource.hasLeadingPathSeparator else {
-            throw WorkspaceRootContainmentError.absolutePath(trimmedSource)
+        guard !sourcePath.hasLeadingPathSeparator else {
+            throw WorkspaceRootContainmentError.absolutePath(sourcePath)
         }
 
         let root = resolvedRootURL(rootURL)
@@ -88,13 +88,13 @@ public enum WorkspaceRootContainment {
         )
 
         var components = baseDirectory.standardizedFileURL.pathComponents
-        for component in trimmedSource.splitOnPathSeparator(omittingEmptySubsequences: true) {
+        for component in sourcePath.splitOnPathSeparator(omittingEmptySubsequences: true) {
             switch component {
             case ".":
                 continue
             case "..":
                 guard components.count > root.pathComponents.count else {
-                    throw WorkspaceRootContainmentError.traversal(trimmedSource)
+                    throw WorkspaceRootContainmentError.traversal(sourcePath)
                 }
                 components.removeLast()
             default:
@@ -106,7 +106,7 @@ public enum WorkspaceRootContainment {
             .standardizedFileURL
         let resolvedCandidate = candidate.resolvingSymlinksInPath()
         guard isContained(resolvedCandidate, in: root) else {
-            throw WorkspaceRootContainmentError.symlinkEscape(trimmedSource)
+            throw WorkspaceRootContainmentError.symlinkEscape(sourcePath)
         }
 
         let workspaceRelativePath = try relativePath(for: resolvedCandidate, rootURL: root)
