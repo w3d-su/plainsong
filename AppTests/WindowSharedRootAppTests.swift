@@ -199,6 +199,33 @@ final class WindowSharedRootAppTests: SharedRootAppTestCase {
         second.indeterminateWorkspaceMutationSessions.remove(ObjectIdentifier(alone))
     }
 
+    /// Leaving a shared root clears no old ownership entries, so the switch away from a
+    /// standalone document must remove its own. Otherwise the next standalone file allocated
+    /// at the same address keeps the old proof, and Save writes it into the old file.
+    func testStandaloneFileReplacedInsideASharedRootReleasesItsProof() async throws {
+        let root = try makeRoot("root")
+        let aloneURL = try writeOutsideRoot("alone.md", "alone")
+        let nextURL = try writeOutsideRoot("next.md", "next")
+        try await open(primary, root: root)
+        try second.open(url: aloneURL, rememberAsLastOpened: false, preserveWorkspace: false)
+        let identity = ObjectIdentifier(second.shownSession)
+        XCTAssertNotNil(second.unanchoredManagedSessionOwnershipProofs[identity])
+
+        try second.openWorkspace(url: root, rememberAsLastOpened: false)
+        try await waitUntil("the participant attaches") { self.second.workspaceTree != nil }
+        XCTAssertTrue(primary.workspaceRootContext === second.workspaceRootContext)
+        second.openWorkspaceFile(root.appendingPathComponent("b.md"))
+
+        XCTAssertEqual(second.shownSession.fileURL?.lastPathComponent, "b.md")
+        XCTAssertNil(second.unanchoredManagedSessionOwnershipProofs[identity])
+
+        try second.open(url: nextURL, rememberAsLastOpened: false, preserveWorkspace: false)
+        second.replaceDocumentText("next edited")
+        try second.saveCurrentDocument()
+        XCTAssertEqual(try String(contentsOf: aloneURL, encoding: .utf8), "alone")
+        XCTAssertEqual(try String(contentsOf: nextURL, encoding: .utf8), "next edited")
+    }
+
     private func writeOutsideRoot(_ name: String, _ text: String) throws -> URL {
         let url = directory.appendingPathComponent(name)
         try Data(text.utf8).write(to: url)

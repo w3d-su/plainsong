@@ -13,6 +13,7 @@ in the foreground. It installs no hooks or background services.
 | Repeat just the completion tests while editing Swift code | `make test-watch TEST_FILE=Packages/MarkdownCore/Tests/MarkdownCoreTests/CompletionEngineTests.swift` |
 | Test one app-hosted file | `make test-changed TEST_FILE=AppTests/AppAppearanceTests.swift` |
 | Test one preview file | `make test-changed TEST_FILE=preview-src/test/asset-path.test.ts` |
+| Check whitespace across the branch and working tree | `make diff-check` |
 | Check the Mac acceptance harness | `make test-changed TEST_FILE=IOSAcceptanceTests/Package.swift` |
 
 All three commands accept either option. `TEST_FILE` selects an existing
@@ -46,8 +47,10 @@ test file takes precedence over a class or file filter. A focused run fails
 if a requested XCTest class, bundle or Vitest file has no passing case.
 Some diagnostics require explicit opt-in. Check the skip reason before enabling
 one. For hosted runs, unset CI shard options such as `XCODE_TEST_PHASE` and
-`XCODE_SKIP_TESTS`. The full Mac fallback also requires `XCODE_TEST_TARGETS`
-to be unset. Fix the first failing step and rerun the selection.
+`XCODE_SKIP_TESTS`. An inherited `XCODE_TEST_TARGETS` is also rejected unless
+the selection is supplied explicitly on the `make` command line. The full Mac
+fallback and hosted bundle build always require `XCODE_TEST_TARGETS` to be
+unset. Fix the first failing step and rerun the selection.
 
 ## While the watcher is running
 

@@ -87,9 +87,10 @@ struct ObservedRetainedFileVersion: Equatable {
 @MainActor
 extension AppState {
     /// A session that leaves every App ownership structure without passing a URL-keyed
-    /// retirement cleanup (an abandoned untitled document, or a restored text-recovery copy
-    /// after Stop Tracking) would otherwise leave its unavailable proof for the next session
-    /// allocated at the same ObjectIdentifier. A live editor binding, recovery record,
+    /// retirement cleanup (a file replaced while no editor shows it, an abandoned untitled
+    /// document, or a restored text-recovery copy after Stop Tracking) would otherwise leave
+    /// its ownership records for the next session allocated at the same ObjectIdentifier.
+    /// Save takes its target from those records. A live editor binding, recovery record,
     /// external read, or quarantine must keep the original fail-closed state until it
     /// releases the session.
     func releaseUnreferencedSessionOwnership(for session: DocumentSession) {
@@ -97,7 +98,6 @@ extension AppState {
         releaseRetainedWorkspaceAuthorityIfUnreferenced(for: session)
         let sessionIdentity = ObjectIdentifier(session)
         guard !registry.isShownByAnyWindow(session),
-              case .unavailable? = unanchoredManagedSessionOwnershipProofs[sessionIdentity],
               !registry.isWarmSession(session),
               !isRetiredEditorSession(session),
               !editorDocumentBindingSessions.values.contains(where: { $0 === session }),
@@ -114,6 +114,7 @@ extension AppState {
               !indeterminateWorkspaceMutationSessions.contains(sessionIdentity),
               !workspaceMutationWriteFences.contains(sessionIdentity)
         else { return }
+        anchoredSessionFileBindings[sessionIdentity] = nil
         unanchoredManagedSessionOwnershipProofs[sessionIdentity] = nil
         discardEditorImageAssetDocumentAuthority(for: session)
     }
