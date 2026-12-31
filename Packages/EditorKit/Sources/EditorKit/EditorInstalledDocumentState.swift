@@ -104,7 +104,11 @@ struct EditorInstalledDocumentState {
     ) -> (EditorDocumentInstallation, EditorDocumentBindingTransition) {
         let previousBinding = documentBinding
         let bindingChanged = previousBinding?.id != candidate.documentBinding?.id
-        let restoredSelection = candidate.documentBinding?.id.flatMap { carriedSelections[$0] }
+        let restoredSelection: NSRange? = if let binding = candidate.documentBinding {
+            carriedSelections[binding.id]
+        } else {
+            nil
+        }
         if bindingChanged, let previousID = previousBinding?.id {
             if let latestSelection {
                 carriedSelections[previousID] = latestSelection
