@@ -10,8 +10,8 @@ enum WindowStatePartitionInventory {
     static let window: Set<String> = [
         "currentDocument", "documentChangeCancellable", "layoutMode", "wysiwygFallbackMessage",
         "editorFocusRequestID", "editorNavigationCommand", "editorNavigationChannel", "editorFindHost",
-        "workspaceRootURL", "workspaceTree", "showAllFiles",
-        "workspaceSearchStore", "workspaceSearchUI", "workspaceSearchFocusKeyEpoch",
+        "workspaceRootURL", "workspaceTreeStore", "showAllFiles", "workspaceSearchStore",
+        "workspaceSearchUI", "workspaceSearchFocusKeyEpoch",
         "workspaceSearchFocusKeyWindowCheck", "workspaceSidebarHiddenWindows", "workspaceSearchTask",
         "workspaceSearchEditRefresh", "workspaceSearchTaskToken", "workspaceSearchQueryGeneration",
         "workspaceSearchRefreshIntent", "workspaceSearchPostActivationHook",
