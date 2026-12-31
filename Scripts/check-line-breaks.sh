@@ -13,8 +13,12 @@ for module in MarkdownCore Yams CYaml SourceTextBuffers; do
     if [[ -f "$products/$module.o" ]]; then
         objects+=("$products/$module.o")
     else
-        while IFS= read -r -d '' object; do objects+=("$object"); done \
-            < <(find "$products/$module.build" -name '*.o' -type f -print0)
+        objects_file="$scratch/$module.objects"
+        if ! find "$products/$module.build" -name '*.o' -type f -print0 > "$objects_file"; then
+            echo "error: failed to enumerate object files for $module" >&2
+            exit 1
+        fi
+        while IFS= read -r -d '' object; do objects+=("$object"); done < "$objects_file"
     fi
 done
 swiftc -I "$products" -I "$products/Modules" \

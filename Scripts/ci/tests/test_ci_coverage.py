@@ -17,7 +17,70 @@ def target_body(name):
     return match.group(1) if match else ""
 
 
+def condition_blocks_pull_request(condition):
+    if not condition:
+        return False
+    condition = condition.strip()
+    if condition.startswith("${{") and condition.endswith("}}"):
+        condition = condition[3:-2].strip()
+    condition = " ".join(condition.lower().split())
+    return condition in {"false", "always() && false"} or bool(
+        re.fullmatch(r"github\.event_name\s*(?:==\s*['\"]push['\"]|!=\s*['\"]pull_request['\"])", condition)
+    )
+
+
+def run_scripts(workflow):
+    """Return shell bodies attached to YAML `run` keys.
+
+    This intentionally stays dependency-free because the CI tooling tests run
+    before any package installation. It is narrow enough for the workflow
+    syntax used here and avoids treating comments or arbitrary YAML text as an
+    executable step.
+    """
+    lines = workflow.splitlines()
+    scripts = []
+    job_condition = ""
+    step_condition = ""
+    for index, line in enumerate(lines):
+        job = re.match(r"^  [A-Za-z0-9_-]+:\s*$", line)
+        if job:
+            job_condition = ""
+            step_condition = ""
+        job_if = re.match(r"^    if:\s*(.*)$", line)
+        if job_if:
+            job_condition = job_if.group(1)
+        if re.match(r"^      -\s", line):
+            step_condition = ""
+        step_if = re.match(r"^        if:\s*(.*)$", line)
+        if step_if:
+            step_condition = step_if.group(1)
+        match = re.match(r"^(?P<indent>\s*)run:\s*(?P<body>.*)$", line)
+        if not match:
+            continue
+        if condition_blocks_pull_request(job_condition) or condition_blocks_pull_request(step_condition):
+            continue
+        indent = len(match.group("indent"))
+        body = match.group("body")
+        if body.startswith(("|", ">")):
+            body_lines = []
+            for following in lines[index + 1:]:
+                if following.strip() and len(following) - len(following.lstrip()) <= indent:
+                    break
+                body_lines.append(following)
+            body = "\n".join(body_lines)
+        scripts.append(re.sub(r"(?m)^\s*#.*$", "", body))
+    return scripts
+
+
 class CICoverageTests(unittest.TestCase):
+    def test_codeql_is_part_of_the_required_gate_and_runs_on_dispatch(self):
+        aggregate = re.search(r"(?ms)^  build-and-test:\n.*?^    needs: \[([^]]+)\]", CI)
+        self.assertIsNotNone(aggregate, "build-and-test must declare its complete needs list")
+        self.assertIn("codeql", {name.strip() for name in aggregate[1].split(",")})
+        codeql = re.search(r"(?ms)^  codeql:\n.*?^    if: \$\{\{ ([^\n]+) \}\}", CI)
+        self.assertIsNotNone(codeql, "codeql must have an explicit condition")
+        self.assertNotIn("github.event_name != 'workflow_dispatch'", codeql[1])
+
     def test_docs_classifier_keeps_shipped_files_and_test_inputs(self):
         step = re.search(
             r"^      - name: Classify changed paths\n(?:        [^\n]*\n|\n)*?"
@@ -74,21 +137,79 @@ class CICoverageTests(unittest.TestCase):
             self.assertEqual(classify("push", "HEAD~2"), "docs_only=false")
 
     def test_pull_request_ci_runs_tooling_and_bundle_checks(self):
+        scripts = run_scripts(CI)
         for command in ("make test-ci-tooling", "make test-ios-tooling", "make check-preview-bundle",
                         "Scripts/make-appcast.sh --self-test", "python3 Scripts/ci/test-package-workspace-build.py",
                         "python3 Scripts/ci/change_contracts.py HEAD^1 HEAD"):
-            self.assertIn(command, CI)
+            self.assertTrue(any(command in script for script in scripts), command)
+
+    def test_ci_coverage_ignores_comments_outside_run_blocks(self):
+        workflow = """
+        # run: make test-ci-tooling
+        jobs:
+          lint:
+            steps:
+              - name: Real command
+                run: |
+                  make test-ios-tooling
+        """
+        scripts = run_scripts(dedent(workflow))
+        self.assertNotIn("make test-ci-tooling", "\n".join(scripts))
+        self.assertIn("make test-ios-tooling", "\n".join(scripts))
+
+    def test_ci_coverage_ignores_jobs_that_do_not_run_on_pull_requests(self):
+        workflow = """
+        jobs:
+          disabled:
+            if: ${{ false }}
+            steps:
+              - name: Disabled command
+                run: make test-ci-tooling
+          push:
+            if: ${{ github.event_name == 'push' }}
+            steps:
+              - name: Push-only command
+                run: make test-ios-tooling
+          live:
+            steps:
+              - if: ${{ github.event_name == 'pull_request' }}
+                run: make check-preview-bundle
+        """
+        scripts = "\n".join(run_scripts(dedent(workflow)))
+        self.assertNotIn("make test-ci-tooling", scripts)
+        self.assertNotIn("make test-ios-tooling", scripts)
+        self.assertIn("make check-preview-bundle", scripts)
+
+    def test_unknown_test_package_lane_fails_closed(self):
+        result = subprocess.run(
+            ["make", "--no-print-directory", "test-packages-lane-does-not-exist"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown test package lane", result.stderr)
 
     def test_hosted_runs_start_the_export_request_recorder(self):
         script = (ROOT / "Scripts/run-hosted-tests.sh").read_text()
         self.assertIn("export_html_network_proxy.py", script)
         self.assertIn("export TEST_RUNNER_PLAINSONG_EXPORT_TEST_PROXY_PORT", script)
 
-    def test_preview_bundle_check_rebuilds_and_fails_on_a_difference(self):
-        self.assertRegex(MAKEFILE, r"(?m)^check-preview-bundle: preview-bundle$")
+    def test_preview_bundle_check_uses_a_temporary_output_and_fails_on_difference(self):
+        self.assertRegex(MAKEFILE, r"(?m)^check-preview-bundle:\s*$")
         body = target_body("check-preview-bundle")
-        self.assertIn("git status --porcelain -- App/Resources/preview", body)
-        self.assertIn("exit 1", body)
+        build_script = (ROOT / "preview-src/build.mjs").read_text()
+        self.assertIn("mktemp -d", body)
+        self.assertIn("PREVIEW_BUNDLE_OUTPUT_DIR=", body)
+        self.assertIn("diff -ru App/Resources/preview", body)
+        self.assertIn("trap 'rm -rf", body)
+        self.assertIn("status=$$?", body)
+        self.assertIn('exit "$$status"', body)
+        self.assertNotIn("git status", body)
+        self.assertIn("process.env.PREVIEW_BUNDLE_OUTPUT_DIR", build_script)
+        self.assertIn('|| "../App/Resources/preview"', build_script)
+        self.assertIn("cd preview-src && npm run build", target_body("preview-bundle"))
+        self.assertNotIn("PREVIEW_BUNDLE_OUTPUT_DIR", target_body("preview-bundle"))
 
     def test_every_phony_target_has_a_rule(self):
         phony = {name for line in re.findall(r"(?m)^\.PHONY:(.*)$", MAKEFILE) for name in line.split()}

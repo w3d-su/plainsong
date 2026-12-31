@@ -477,19 +477,11 @@ private extension WYSIWYGImagePresentationController {
             {
                 return key
             }
-            guard let expectedPath = expectedWorkspaceRelativePath(for: key.source) else {
-                return nil
-            }
-            return paths.contains(expectedPath) ? key : nil
+            return paths.isDisjoint(with: expectedWorkspaceRelativePaths(for: key.source)) ? nil : key
         })
         if let activePlan {
             affectedKeys.formUnion(activePlan.regions.compactMap { region in
-                guard let expectedPath = expectedWorkspaceRelativePath(for: region.source),
-                      paths.contains(expectedPath)
-                else {
-                    return nil
-                }
-                return region.loadKey
+                paths.isDisjoint(with: expectedWorkspaceRelativePaths(for: region.source)) ? nil : region.loadKey
             })
         }
         guard !affectedKeys.isEmpty else {
@@ -506,15 +498,19 @@ private extension WYSIWYGImagePresentationController {
         }
     }
 
-    func expectedWorkspaceRelativePath(for source: String) -> String? {
-        guard let configuration,
-              !source.hasPrefix("/")
-        else {
-            return nil
+    /// Every file the loader may read for `source`. Runs on a workspace change, not while typing.
+    func expectedWorkspaceRelativePaths(for source: String) -> [String] {
+        guard let configuration else {
+            return []
         }
-        let combined = (configuration.documentDirectoryRelativePath as NSString)
-            .appendingPathComponent(source)
-        return EditorImageThumbnailRefreshProxy.normalizedWorkspaceRelativePath(combined)
+        let directory = configuration.documentDirectoryRelativePath as NSString
+        return MarkdownImageSourcePath.candidates(for: source)
+            .filter { !$0.hasPrefix("/") }
+            .compactMap { path in
+                EditorImageThumbnailRefreshProxy.normalizedWorkspaceRelativePath(
+                    directory.appendingPathComponent(path)
+                )
+            }
     }
 
     func availableWidth(in textView: MarkdownSTTextView) -> CGFloat {
