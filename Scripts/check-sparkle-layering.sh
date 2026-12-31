@@ -5,6 +5,12 @@ cd "$(dirname "$0")/.."
 if git grep -n -w Sparkle -- Packages; then
     echo "error: Packages must not reference Sparkle" >&2
     exit 1
+else
+    grep_status=$?
+    if [[ "$grep_status" != 1 ]]; then
+        echo "error: git grep failed while checking Packages (exit $grep_status)" >&2
+        exit "$grep_status"
+    fi
 fi
 
 python3 -c '

@@ -73,6 +73,28 @@ for item in ET.parse(sys.argv[1]).getroot().iter("item"):
 PY
 }
 
+# Returns success when no disk image belonging to root is attached, 1 when one
+# is still attached, and 2 when the attachment list could not be inspected.
+# Capture hdiutil's complete output before looking for a match. A grep -q at the
+# end of a pipe can close its input early and make hdiutil appear to fail under
+# pipefail even when the match was found.
+check_no_attached_images() {
+    local root="$1" root_name info line
+    root_name="$(basename "$root")"
+    if info="$(hdiutil info)"; then
+        :
+    else
+        echo "error: could not inspect attached disk images" >&2
+        return 2
+    fi
+    while IFS= read -r line; do
+        if [[ "$line" == *"image-path"* && "$line" == *"$root_name"* ]]; then
+            return 1
+        fi
+    done <<< "$info"
+    return 0
+}
+
 # Detaches a disk image by its device, which works whether or not its volume is
 # mounted. Falls back to the mount point when the device is unknown.
 detach_dmg() {
@@ -391,8 +413,15 @@ print(entities[0]["dev-entry"])
     fi
 
     # No case, passing or refused, may leave a disk image attached.
-    if hdiutil info | grep -F "image-path" | grep -qF "$(basename "$root")"; then
-        echo "self-test: a disk image is still attached" >&2
+    if check_no_attached_images "$root"; then
+        :
+    else
+        attachment_status=$?
+        if [[ "$attachment_status" == 1 ]]; then
+            echo "self-test: a disk image is still attached" >&2
+        else
+            echo "self-test: could not verify that disk images were detached" >&2
+        fi
         failed=1
     fi
 
@@ -403,9 +432,11 @@ print(entities[0]["dev-entry"])
     echo "make-appcast self-test passed"
 }
 
-if [[ "${1:-}" == "--self-test" ]]; then
-    shift
-    self_test "$@"
-else
-    make_appcast "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    if [[ "${1:-}" == "--self-test" ]]; then
+        shift
+        self_test "$@"
+    else
+        make_appcast "$@"
+    fi
 fi
