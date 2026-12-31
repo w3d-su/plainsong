@@ -198,9 +198,10 @@ struct SessionBackgroundTask { let token: UUID, task: Task<Void, Never> }
         cancelBackgroundAutosave(for: session); guard session.isDirty, canAutosave(session: session) else { return }
         let id = ObjectIdentifier(session), token = UUID()
         let delay = UInt64(preferences.autosaveIntervalSeconds * 1_000_000_000)
-        let task = Task { @MainActor [weak self, registry, weak session] in
+        let task = Task { @MainActor [weak self, weak registry, weak session] in
             do { try await Task.sleep(nanoseconds: delay) } catch { return }
-            guard let session, !Task.isCancelled, registry[id].autosaveTask?.token == token else { return }
+            guard let registry, let session, !Task.isCancelled,
+                  registry[id].autosaveTask?.token == token else { return }
             let prep = await PreparedAutosave.prepare(for: session)
             guard !Task.isCancelled, registry[id].autosaveTask?.token == token else { return }
             registry[id].autosaveTask = nil; let fac = self ?? KeyWindowRouter.shared.home(for: registry)

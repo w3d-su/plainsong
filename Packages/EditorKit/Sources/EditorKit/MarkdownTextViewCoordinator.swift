@@ -35,7 +35,8 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
 
     // Direct off-main highlight pipeline (avoids SwiftUI @State rebuilds on keystrokes/scrolls).
     var highlightConfiguration: EditorHighlightConfiguration?
-    private var lastHighlightDocumentIdentity: EditorDocumentIdentity?, highlightRevision = 0
+    private var lastHighlightDocumentIdentity: EditorDocumentIdentity?
+    private(set) var highlightRevision = 0
     private let highlightScheduler = EditorHighlightScheduler()
     let highlightViewport = EditorHighlightViewport()
     private var userEditingResetGeneration: UInt64 = 0, userEditingResetTask: Task<Void, Never>?
@@ -84,10 +85,12 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     }
 
     func teardown(textView: MarkdownSTTextView) {
-        highlightScheduler.cancel()
+        highlightScheduler.cancel(); textElementCacheTrimmer.reset()
         userEditingResetTask?.cancel(); userEditingResetTask = nil
         markedTextCleanupTask?.cancel(); markedTextCleanupTask = nil
         findHighlightEditObserver = nil; findHighlightStorage = nil
+        lastAppliedHighlightFoldPlan = nil; appliedFindMatchHighlight = nil
+        appliedFindMatchHighlightSpan = nil; appliedFindMatchHighlightMaterialisation = nil
         textView.windowAttachmentHandler = nil
         if pendingFocusTextView === textView { cancelPendingFocusRequest() }
         detachPasteAndDragHandlers(from: textView)
@@ -98,7 +101,11 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
         cancelDeferredTransition(); deferredInstallationHandler = nil; invalidateReconciledPresentation = nil
         reconciledSourcePresentationGeneration &+= 1; hasDeferredReconciliationPresentation = false
         minimumReconciledHighlightRevision = nil; revokeInstalledDocumentBinding()
-        detachImageThumbnailPresentation(from: textView); textView.textDelegate = nil; liveTextView = nil
+        detachImageThumbnailPresentation(from: textView)
+        textView.setLineNumberGutterStyle(nil); textView.clearLineIndexCache()
+        textView.replacePresentationSnapshot = nil; textView.removeEditorSelectionColorObserver()
+        _ = textView.setWYSIWYGZeroWidthFoldingEnabled(false); textView.undoManager?.removeAllActions()
+        textView.textDelegate = nil; liveTextView = nil
     }
 
     func configureDirectHighlighting(
@@ -138,30 +145,44 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
     private func applyDirectHighlight(
         for revision: Int, configuration: EditorHighlightConfiguration, in textView: MarkdownSTTextView
     ) async {
-        guard MarkdownEditorView.shouldApplyScheduledHighlight(
-            revision: revision, currentRevision: highlightRevision, taskIsCancelled: Task.isCancelled
-        ), let storage = MarkdownTextView.textStorage(of: textView) else { return }
-        let source = ExactSourceText.nativeCopy(of: storage.mutableString) ?? storage.string
-        let sel = textView.selectedRange()
-        let reqRange = highlightViewport.requestedRange ?? MarkdownEditorView.highlightRequestRange(
-            visibleRange: highlightViewport.visibleRange, selection: sel
-        )
+        struct Prepared { let source: String, selection, range: NSRange }
+        let prepared: Prepared? = autoreleasepool {
+            guard MarkdownEditorView.shouldApplyScheduledHighlight(
+                revision: revision, currentRevision: highlightRevision, taskIsCancelled: Task.isCancelled
+            ), let storage = MarkdownTextView.textStorage(of: textView) else { return nil }
+            let source: String = if canProveCurrentInstalledSource(), !textView.hasMarkedText(),
+                                    let snap = currentInstalledSourceSnapshot
+            {
+                snap.source
+            } else {
+                ExactSourceText.nativeCopy(of: storage.mutableString) ?? storage.string
+            }
+            let sel = textView.selectedRange()
+            let reqRange = highlightViewport.requestedRange ?? MarkdownEditorView.highlightRequestRange(
+                visibleRange: highlightViewport.visibleRange, selection: sel
+            )
+            return Prepared(source: source, selection: sel, range: reqRange)
+        }
+        guard let prepared else { return }
         let res = await MarkdownEditorView.highlightService.highlight(
-            source, fileKind: configuration.fileKind, visibleRange: reqRange, theme: configuration.editorTheme,
-            customTheme: configuration.customTheme, fontName: configuration.fontName, fontSize: configuration.fontSize,
-            developmentPresentation: configuration.developmentPresentation, selection: sel
+            prepared.source, fileKind: configuration.fileKind, visibleRange: prepared.range,
+            theme: configuration.editorTheme, customTheme: configuration.customTheme,
+            fontName: configuration.fontName, fontSize: configuration.fontSize,
+            developmentPresentation: configuration.developmentPresentation, selection: prepared.selection
         )
-        guard MarkdownEditorView.shouldApplyScheduledHighlight(
-            revision: revision, currentRevision: highlightRevision, taskIsCancelled: Task.isCancelled
-        ), canApplyHighlightRevision(revision), !isUserEditing, !textView.hasMarkedText() else { return }
-        highlightViewport.didComplete(range: res.range); isUpdating = true
-        let didApply = MarkdownTextView.applyHighlightedText(
-            HighlightedText(revision: revision, result: res), to: textView,
-            previousFoldPlan: lastAppliedHighlightFoldPlan
-        )
-        if didApply { lastAppliedHighlightRevision = revision; lastAppliedHighlightFoldPlan = res.foldPlan }
-        isUpdating = false
-        if didApply { applyImageThumbnailPresentation(foldPlan: res.foldPlan, in: textView, forceReapply: false) }
+        autoreleasepool {
+            guard MarkdownEditorView.shouldApplyScheduledHighlight(
+                revision: revision, currentRevision: highlightRevision, taskIsCancelled: Task.isCancelled
+            ), canApplyHighlightRevision(revision), !isUserEditing, !textView.hasMarkedText() else { return }
+            highlightViewport.didComplete(range: res.range); isUpdating = true
+            let didApply = MarkdownTextView.applyHighlightedText(
+                HighlightedText(revision: revision, result: res), to: textView,
+                previousFoldPlan: lastAppliedHighlightFoldPlan
+            )
+            if didApply { lastAppliedHighlightRevision = revision; lastAppliedHighlightFoldPlan = res.foldPlan }
+            isUpdating = false
+            if didApply { applyImageThumbnailPresentation(foldPlan: res.foldPlan, in: textView, forceReapply: false) }
+        }
     }
 
     func refreshFindMatchHighlightAfterViewportChange(in textView: STTextView) {

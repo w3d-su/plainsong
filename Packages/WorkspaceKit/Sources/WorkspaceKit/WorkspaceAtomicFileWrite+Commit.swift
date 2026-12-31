@@ -69,8 +69,8 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     static func validatePreparedContent(_ prep: PreparedWrite, _ hooks: Hooks) throws {
-        try validateFileContent(prep.fd, prep.meta, forceRead: hooks.hasTestInstrumentation) {
-            try fileContentsMatch(descriptor: $0, bytes: prep.expectedBytes)
+        try validateFileContent(prep.fd, prep.meta, forceRead: hooks.hasTestInstrumentation) { fd in
+            try prep.expectedBytes.withUnsafeBytes { try fileContentsMatch(descriptor: fd, expected: $0) }
         }
     }
 

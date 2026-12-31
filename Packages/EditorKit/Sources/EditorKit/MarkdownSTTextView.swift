@@ -12,7 +12,16 @@ final class MarkdownSTTextView: STTextView {
     var wysiwygZeroWidthContentStorageDelegate: WYSIWYGZeroWidthTextContentStorageDelegate?
     var replacePresentationSnapshot: EditorReplacePresentationSnapshot?
     private var previousTextContentStorageDelegate: NSTextContentStorageDelegate?
-    private(set) lazy var lineIndexCache = EditorLineIndexCache(textView: self)
+    private var storedLineIndexCache: EditorLineIndexCache?
+    var lineIndexCache: EditorLineIndexCache {
+        if let storedLineIndexCache { return storedLineIndexCache }
+        let created = EditorLineIndexCache(textView: self); storedLineIndexCache = created; return created
+    }
+
+    func clearLineIndexCache() {
+        storedLineIndexCache?.reset(); storedLineIndexCache = nil
+    }
+
     var lineNumberGutter: EditorLineNumberGutterView?
     var editorSelectionColor: NSColor? {
         didSet { if editorSelectionColor != oldValue { refreshEditorSelectionColor() } }

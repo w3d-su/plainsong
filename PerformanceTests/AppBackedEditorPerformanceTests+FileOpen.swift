@@ -31,7 +31,7 @@ extension AppBackedEditorPerformanceTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         try "small".write(to: directory.appendingPathComponent("0-start.md"), atomically: true, encoding: .utf8)
         let file = directory.appendingPathComponent("1-\(label).md")
-        try source.write(to: file, atomically: true, encoding: .utf8)
+        try Self.writeUTF8(source, to: file)
         let app = try EditorFindPerformanceSupport.makeAppHarness(fixtureText: "", opensFind: false)
         defer { app.cleanUp() }
         let root = WorkspaceWindow(inspectorIntentOverride: .constant(false)).environmentObject(app.appState)
@@ -93,14 +93,81 @@ extension AppBackedEditorPerformanceTests {
         XCTAssertTrue(installedWithPendingCounts, "A large file must reach the window before counting completes")
         XCTAssertEqual(appState.shownSession.fileURL?.lastPathComponent, file.lastPathComponent)
         XCTAssertEqual(MarkdownTextView.textStorage(of: editor)?.length, length + 1)
-        let expected = "Z" + source
-        XCTAssertEqual(appState.shownSession.text, expected)
+        XCTAssertTrue(Self.matchesPrefixedZ(appState.shownSession.text, suffix: source))
         // SwiftUI can release the editor after the temporary directory is removed.
         // Persist the native edit while the file still exists, outside the timed interval.
         try appState.saveCurrentDocument()
-        XCTAssertEqual(try Data(contentsOf: file), Data(expected.utf8))
+        XCTAssertTrue(try Self.fileMatchesPrefixedZ(file, suffix: source))
         print(String(format: "OPEN PERF %@ %@ display %.2f ms first edit %.2f ms", file.lastPathComponent,
                      sidebar ? "sidebar" : "open", Double(display - start) / 1e6, Double(edit - start) / 1e6))
+    }
+
+    private static func writeUTF8(_ text: String, to url: URL) throws {
+        var copy = text
+        copy.makeContiguousUTF8()
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(fd) }
+        try copy.withUTF8 { utf8 in
+            guard let base = utf8.baseAddress else { return }
+            var offset = 0
+            while offset < utf8.count {
+                let written = Darwin.write(fd, base + offset, utf8.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                offset += written
+            }
+        }
+    }
+
+    private static func matchesPrefixedZ(_ actual: String, suffix: String) -> Bool {
+        var actualCopy = actual
+        var suffixCopy = suffix
+        actualCopy.makeContiguousUTF8()
+        suffixCopy.makeContiguousUTF8()
+        return actualCopy.withUTF8 { lhs in
+            suffixCopy.withUTF8 { rhs in
+                guard lhs.count == rhs.count + 1, lhs.first == UInt8(ascii: "Z") else { return false }
+                return rhs.count == 0 || memcmp(lhs.baseAddress! + 1, rhs.baseAddress!, rhs.count) == 0
+            }
+        }
+    }
+
+    private static func fileMatchesPrefixedZ(_ url: URL, suffix: String) throws -> Bool {
+        var suffixCopy = suffix
+        suffixCopy.makeContiguousUTF8()
+        let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT) }
+        defer { Darwin.close(fd) }
+        return try suffixCopy.withUTF8 { expected in
+            var buf = [UInt8](repeating: 0, count: 65536)
+            var total = 0
+            while true {
+                let got = Darwin.read(fd, &buf, buf.count)
+                if got < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                if got == 0 { return total == expected.count + 1 }
+                var bufOffset = 0
+                if total == 0 {
+                    guard buf[0] == UInt8(ascii: "Z") else { return false }
+                    total = 1
+                    bufOffset = 1
+                }
+                let cmpLen = got - bufOffset
+                let suffixOffset = total - 1
+                guard suffixOffset + cmpLen <= expected.count else { return false }
+                let matches = buf.withUnsafeBytes { raw in
+                    cmpLen == 0 || memcmp(raw.baseAddress! + bufOffset, expected.baseAddress! + suffixOffset, cmpLen) ==
+                        0
+                }
+                if !matches { return false }
+                total += cmpLen
+            }
+        }
     }
 
     func testSwitchAfterFirstEditPublishesCountsOnlyToTheirOwningDocument() async throws {

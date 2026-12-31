@@ -1,4 +1,5 @@
 import AppKit
+import EditorKit
 import Foundation
 import MarkdownCore
 @testable import Plainsong
@@ -214,5 +215,55 @@ final class ReviewAppCoreSessionTests: XCTestCase {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "edited")
+    }
+
+    func testAppStateFindReplaceAndBackgroundAutosaveDeallocateCleanly() async throws {
+        KeyWindowRouter.shared.resetForTesting()
+        addTeardownBlock { @MainActor in
+            KeyWindowRouter.shared.resetForTesting()
+            WindowOpenAdmission.resetForTesting()
+        }
+        let suiteName = "ReviewAppCoreDealloc-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(60.0, forKey: "Plainsong.settings.autosaveIntervalSeconds")
+        let root = try makeRoot()
+        let firstURL = root.appendingPathComponent("first.md")
+        let secondURL = root.appendingPathComponent("second.md")
+        try Data("alpha section beta section\n".utf8).write(to: firstURL)
+        try Data("second doc\n".utf8).write(to: secondURL)
+
+        weak var weakApp: AppState?
+        weak var weakRegistry: AppDocumentRegistry?
+        weak var weakFindHost: EditorFindHost?
+        weak var weakFindController: EditorFindController?
+        weak var weakFirstSession: DocumentSession?
+
+        do {
+            let app = AppState(shouldRestoreLastOpenedFile: false, userDefaults: defaults)
+            weakApp = app
+            weakRegistry = app.registry
+            weakFindHost = app.editorFindHost
+            weakFindController = app.editorFindHost.controller
+            app.editorFindHost.commandContextOverride = true
+
+            try app.activateFileSession(url: firstURL)
+            let first = app.shownSession
+            weakFirstSession = first
+            app.showOrRefocusEditorFindAndReplace()
+            app.handleEditorFindQueryTextChange("section")
+            app.applyAuthorizedEditorText("alpha section beta section edited\n", to: first)
+            try app.activateFileSession(url: secondURL)
+            XCTAssertNotNil(app.registry.sessionAutosaveTasks[ObjectIdentifier(first)])
+
+            app.closeWorkspace()
+        }
+        await Task.yield()
+
+        XCTAssertNil(weakApp, "AppState leaked")
+        XCTAssertNil(weakRegistry, "AppDocumentRegistry leaked")
+        XCTAssertNil(weakFindHost, "EditorFindHost retain cycle leaked")
+        XCTAssertNil(weakFindController, "EditorFindController retain cycle leaked")
+        XCTAssertNil(weakFirstSession, "DocumentSession retained after AppState deallocation")
     }
 }

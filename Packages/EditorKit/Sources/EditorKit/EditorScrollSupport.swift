@@ -52,6 +52,10 @@ final class EditorLineIndexCache {
         if current.replaceCharacters(in: range, with: replacementString) { index = current }
     }
 
+    func reset() {
+        index = nil; storageObserver = nil; fallbackObserver = nil; textDidChangeHandler = nil; textView = nil
+    }
+
     func currentIndex() -> EditorScrollLineIndex {
         let text: NSString = textView.map {
             MarkdownTextView.textStorage(of: $0)?.mutableString ?? ($0.text ?? "") as NSString

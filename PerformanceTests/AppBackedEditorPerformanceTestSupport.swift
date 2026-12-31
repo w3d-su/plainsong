@@ -287,6 +287,8 @@ extension AppBackedEditorPerformanceTests {
         line: UInt = #line
     ) async -> Double {
         let generationBefore = fixture.coordinator.preparedDocumentTransitionGeneration
+        let highlightRevisionBefore = fixture.coordinator.highlightRevision
+        let sourceRevisionBefore = fixture.coordinator.currentInstalledSourceSnapshot?.revision
         let start = DispatchTime.now().uptimeNanoseconds
         operation()
         await settleScheduledSwiftUIUpdate(in: fixture)
@@ -297,13 +299,45 @@ extension AppBackedEditorPerformanceTests {
             XCTFail("Hosted public editor did not expose a prepared update generation", file: file, line: line)
             return elapsed
         }
-        XCTAssertGreaterThan(
+        XCTAssertGreaterThanOrEqual(
             generationAfter,
             generationBefore,
-            "Scheduled SwiftUI representable update did not run",
+            "Hosted public editor transition generation regressed",
             file: file,
             line: line
         )
+        XCTAssertTrue(
+            fixture.coordinator.isPreparedDocumentInstalled,
+            "Hosted public editor lost its installed document state",
+            file: file,
+            line: line
+        )
+        let highlightRevisionAfter = fixture.coordinator.highlightRevision
+        XCTAssertTrue(
+            highlightRevisionAfter > highlightRevisionBefore || generationAfter > generationBefore,
+            "Hosted editor post-edit update did not run",
+            file: file,
+            line: line
+        )
+        if !fixture.textView.hasMarkedText() {
+            XCTAssertTrue(
+                fixture.coordinator.isNativeSourceSynchronized,
+                "Hosted public editor did not synchronize committed input",
+                file: file,
+                line: line
+            )
+            if let sourceRevisionBefore,
+               let sourceRevisionAfter = fixture.coordinator.currentInstalledSourceSnapshot?.revision
+            {
+                XCTAssertGreaterThan(
+                    sourceRevisionAfter,
+                    sourceRevisionBefore,
+                    "Hosted public editor did not publish committed input to the session",
+                    file: file,
+                    line: line
+                )
+            }
+        }
         return elapsed
     }
 

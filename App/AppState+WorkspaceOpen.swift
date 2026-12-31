@@ -84,7 +84,7 @@ private struct EditorDocumentRetirementPlan {
         )
         registry.setWarmSession(session, at: key); registry.setDetached(false, for: key)
         if windowState.missingFilePrompt?.fileURL.matchesPath(key) == true { windowState.missingFilePrompt = nil }
-        recordKnownDiskText(file.text, for: key); setCurrentDocument(session)
+        recordKnownDiskText(file.text, for: key, sha256Digest: read.result.sha256Digest); setCurrentDocument(session)
         handleSessionAccess(url: key, isDirty: session.isDirty)
     }
 

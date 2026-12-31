@@ -205,6 +205,9 @@ enum DarwinFS {
         if !hooks.hasTestInstrumentation, (1 ... 1024 * 1024).contains(target) {
             return try readFast(fd, target: target, maxBytes: maxBytes)
         }
+        if !hooks.hasTestInstrumentation, (1024 * 1024 + 1 ... 64 * 1024 * 1024).contains(target) {
+            return try readLargeMapped(fd, target: target, maxBytes: maxBytes)
+        }
         var data = Data()
         if (1 ... 16 * 1024 * 1024).contains(target) { data.reserveCapacity(target) }
         var buf = [UInt8](repeating: 0, count: 64 * 1024)
@@ -241,6 +244,38 @@ enum DarwinFS {
         return data
     }
 
+    private static func readLargeMapped(_ fd: Int32, target: Int, maxBytes: Int?) throws -> Data {
+        let cap = maxBytes.map { min(target + 1, $0) } ?? (target + 1)
+        let raw = Darwin.mmap(nil, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+        guard raw != MAP_FAILED, let base = raw else { return try readFast(fd, target: target, maxBytes: maxBytes) }
+        var total = 0
+        do {
+            while total < cap {
+                try WorkspaceAnchoredFileSystem.checkCancellation()
+                let got = Darwin.read(fd, base.advanced(by: total), cap - total)
+                if got == 0 {
+                    return Data(bytesNoCopy: base, count: total, deallocator: .custom { ptr, _ in
+                        _ = Darwin.munmap(ptr, cap)
+                    })
+                }
+                if got < 0 { if errno == EINTR { continue }; throw AnchoredError.unreadable }
+                total += got
+            }
+            var data = Data(bytes: base, count: total)
+            _ = Darwin.munmap(base, cap)
+            if maxBytes == nil {
+                var overflow = [UInt8](repeating: 0, count: 64 * 1024)
+                while case let got = try readOnce(fd, into: &overflow, count: overflow.count), got > 0 {
+                    data.append(contentsOf: overflow.prefix(got))
+                }
+            }
+            return data
+        } catch {
+            _ = Darwin.munmap(base, cap)
+            throw error
+        }
+    }
+
     private static func readOnce(_ fd: Int32, into buf: inout [UInt8], count: Int) throws -> Int {
         while true {
             try WorkspaceAnchoredFileSystem.checkCancellation()
@@ -266,20 +301,24 @@ enum DarwinFS {
     }
 
     static func writeAllBytes(_ data: Data, descriptor fd: Int32, checkCancellation: Bool = true) throws {
-        try data.withUnsafeBytes { bytes in
-            guard let base = bytes.baseAddress else { return }
-            var offset = 0
-            while offset < bytes.count {
-                if checkCancellation { try WorkspaceAnchoredFileSystem.checkCancellation() }
-                let got = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
-                if got < 0 {
-                    let code = errno
-                    if code == EINTR { continue }
-                    throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: code, otherwise: .unreadable)
-                }
-                guard got > 0 else { throw AnchoredError.unreadable }
-                offset += got
+        try data.withUnsafeBytes { try writeAllBytes($0, descriptor: fd, checkCancellation: checkCancellation) }
+    }
+
+    static func writeAllBytes(
+        _ bytes: UnsafeRawBufferPointer, descriptor fd: Int32, checkCancellation: Bool = true
+    ) throws {
+        guard let base = bytes.baseAddress else { return }
+        var offset = 0
+        while offset < bytes.count {
+            if checkCancellation { try WorkspaceAnchoredFileSystem.checkCancellation() }
+            let got = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
+            if got < 0 {
+                let code = errno
+                if code == EINTR { continue }
+                throw WorkspaceAnchoredFileSystem.writeFailure(errorNumber: code, otherwise: .unreadable)
             }
+            guard got > 0 else { throw AnchoredError.unreadable }
+            offset += got
         }
     }
 
