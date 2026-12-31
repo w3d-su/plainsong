@@ -16,12 +16,13 @@ extension MarkdownTextViewCoordinator {
     }
 
     func invalidateDeferredSelectionPublication() {
-        selectionPublicationGeneration &+= 1
+        installedDocument.latestSelection = nil
     }
 
     /// A navigation applied from `updateNSView` must publish its SwiftUI selection binding
-    /// on the next main turn. The native selection is already exact; the generation fence
-    /// prevents that deferred receipt from overwriting newer user selection.
+    /// on the next main turn. The native selection is already exact, and further updates of the
+    /// same document keep it. A newer user selection is published at once and replaces it, and
+    /// another document drops it.
     func publishAppliedSelection(_ range: NSRange) {
         publishSelection(range)
     }
@@ -31,24 +32,26 @@ extension MarkdownTextViewCoordinator {
     }
 
     private func publishSelection(_ range: NSRange) {
-        selectionPublicationGeneration &+= 1
-        let publicationGeneration = selectionPublicationGeneration
-        let documentIdentity = currentDocumentIdentity
-        let installedCandidateGeneration = installedDocument.installedCandidateGeneration
         guard isInsideRepresentableUpdate else {
             selection = range
             return
         }
 
+        let publicationIdentity = currentDocumentIdentity
+        let publicationBindingID = installedDocument.installedBindingID
+        let publicationSource = installedDocument.text
+        let publicationEpoch = selectionPublicationEpoch
+        installedDocument.latestSelection = range
         DispatchQueue.main.async { [weak self] in
             guard let self,
-                  selectionPublicationGeneration == publicationGeneration,
-                  currentDocumentIdentity == documentIdentity,
-                  installedDocument.installedCandidateGeneration == installedCandidateGeneration
-            else {
-                return
-            }
-            selection = range
+                  selectionPublicationEpoch == publicationEpoch,
+                  currentDocumentIdentity == publicationIdentity,
+                  installedDocument.installedBindingID == publicationBindingID,
+                  publicationBindingID != nil || installedDocument.text == publicationSource,
+                  let latest = installedDocument.latestSelection,
+                  latest != selection
+            else { return }
+            selection = latest
         }
     }
 }

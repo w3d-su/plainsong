@@ -4,6 +4,13 @@ import SwiftUI
 struct EditorInstalledDocumentState {
     private var textBinding: Binding<String>
     private var selectionBinding: Binding<NSRange?>
+    /// The latest selection that the editor has published for the installed document, or will publish on
+    /// the next main turn. SwiftUI can give an update an older one from `selectionBinding`, even a few
+    /// milliseconds after a write. Only the editor writes this binding, so its latest selection counts.
+    var latestSelection: NSRange?
+    /// Selections published by a document that left the editor before its binding write ran.
+    /// Keeping these by binding ID lets a same-turn switch restore a jump when that document returns.
+    private var carriedSelections: [EditorDocumentBindingID: NSRange] = [:]
     private var documentBinding: EditorDocumentBindingRegistration?
     private var sourceSnapshot: EditorDocumentSourceSnapshot?
     private(set) var identity: EditorDocumentIdentity?
@@ -24,7 +31,10 @@ struct EditorInstalledDocumentState {
 
     var selection: NSRange? {
         get { selectionBinding.wrappedValue }
-        set { selectionBinding.wrappedValue = newValue }
+        set {
+            latestSelection = newValue
+            selectionBinding.wrappedValue = newValue
+        }
     }
 
     var isPreparedCandidateInstalled: Bool {
@@ -68,12 +78,30 @@ struct EditorInstalledDocumentState {
 
         let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
         let preparedSource = preparedSourceSnapshot?.source ?? text.wrappedValue
+        let publishedSelection: NSRange? = if let bindingID = documentBinding?.id {
+            if isSameSelectionOwner(documentBinding, identity: documentIdentity) {
+                latestSelection
+            } else if let carriedSelection = carriedSelections[bindingID] {
+                carriedSelection
+            } else {
+                selection.wrappedValue
+            }
+        } else {
+            // A document without a binding ID has no stable owner token. Its public binding is the
+            // only reliable selection source, so a replacement must not inherit the previous view's
+            // deferred selection.
+            if documentIdentity != nil, documentIdentity == identity {
+                latestSelection ?? selection.wrappedValue
+            } else {
+                selection.wrappedValue
+            }
+        }
 
         return EditorDocumentTransitionCandidate(
             generation: nextCandidateGeneration,
             sourceText: preparedSource,
             sourceSnapshot: preparedSourceSnapshot,
-            requestedSelection: selection.wrappedValue,
+            requestedSelection: publishedSelection ?? selection.wrappedValue,
             navigationCommand: navigationCommand,
             text: text,
             selection: selection,
@@ -86,6 +114,25 @@ struct EditorInstalledDocumentState {
         _ candidate: EditorDocumentTransitionCandidate
     ) -> (EditorDocumentInstallation, EditorDocumentBindingTransition) {
         let previousBinding = documentBinding
+        let bindingChanged = previousBinding?.id != candidate.documentBinding?.id
+        let restoredSelection: NSRange? = if let binding = candidate.documentBinding {
+            carriedSelections[binding.id]
+        } else {
+            nil
+        }
+        if bindingChanged, let previousID = previousBinding?.id {
+            if let latestSelection {
+                carriedSelections[previousID] = latestSelection
+            } else {
+                carriedSelections.removeValue(forKey: previousID)
+            }
+        }
+        if bindingChanged {
+            latestSelection = restoredSelection
+            if let bindingID = candidate.documentBinding?.id {
+                carriedSelections.removeValue(forKey: bindingID)
+            }
+        }
         textBinding = candidate.text
         selectionBinding = candidate.selection
         identity = candidate.documentIdentity
@@ -93,7 +140,6 @@ struct EditorInstalledDocumentState {
         sourceSnapshot = candidate.sourceSnapshot
         isInstalled = true
         installedCandidateGeneration = candidate.generation
-        let bindingChanged = previousBinding?.id != candidate.documentBinding?.id
         return (
             EditorDocumentInstallation(generation: candidate.generation),
             EditorDocumentBindingTransition(
@@ -101,6 +147,14 @@ struct EditorInstalledDocumentState {
                 installed: bindingChanged ? candidate.documentBinding : nil
             )
         )
+    }
+
+    /// A nil binding ID is one shared selection owner, as the public editor contract specifies.
+    private func isSameSelectionOwner(
+        _ binding: EditorDocumentBindingRegistration?,
+        identity: EditorDocumentIdentity?
+    ) -> Bool {
+        binding?.id == documentBinding?.id && identity == self.identity
     }
 
     mutating func revokeDocumentBinding() -> EditorDocumentBindingRegistration? {

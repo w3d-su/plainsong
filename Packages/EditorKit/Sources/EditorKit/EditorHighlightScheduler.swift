@@ -18,6 +18,8 @@ final class EditorHighlightScheduler: ObservableObject {
     private let scheduler: HighlightScheduler
     private var pendingLocalEdit: (binding: EditorDocumentBindingID, source: String)?
     var configuration: EditorHighlightConfiguration?
+    /// The document the view shows now. A binding made before a switch knows only its own.
+    var shownBindingID: EditorDocumentBindingID?
 
     init(debounce: @escaping Debounce = { await MarkdownEditorView.waitForHighlightDebounce() }) {
         scheduler = HighlightScheduler(debounce: debounce)
