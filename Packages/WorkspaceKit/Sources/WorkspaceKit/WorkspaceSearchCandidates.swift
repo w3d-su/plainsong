@@ -135,6 +135,22 @@ enum WorkspaceSearchCandidatePlanner {
             // owns the typed `disappeared` decision. A dangling alias is still rejected by
             // that no-follow read rather than being followed through another namespace.
             canonicalLocation = try request.rootAuthority.location(relativePath: relativePath)
+        } catch WorkspaceAnchoredFileSystemError.namespaceChanged {
+            guard request.rootAuthority.hasCaseInsensitiveCanonicalRename() else {
+                return .invalid(.skipped(
+                    sortKey: relativePath,
+                    skippedFile: WorkspaceSearchSkippedFile(
+                        relativePath: relativePath,
+                        reason: .symlinkEscape
+                    )
+                ))
+            }
+            // Canonicalization is an alias-resolution optimization. A case-only rename of the
+            // retained root changes its descriptor-derived spelling while preserving its inode,
+            // so canonicalization cannot prove its lexical binding even though a whole-path read
+            // can still safely use the retained root descriptor. Keep the snapshot spelling and
+            // let that read perform the no-follow, identity, and root-binding proofs.
+            canonicalLocation = try request.rootAuthority.location(relativePath: relativePath)
         } catch WorkspaceAnchoredFileSystemError.cancelled {
             throw CancellationError()
         } catch is CancellationError {

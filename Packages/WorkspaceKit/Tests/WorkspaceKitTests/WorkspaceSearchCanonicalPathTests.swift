@@ -63,6 +63,7 @@ final class WorkspaceSearchCanonicalPathTests: XCTestCase {
         let tree = try makeWholePathTree()
         try tree.write("original", to: "nested/post.md")
         let authority = try tree.authority()
+        XCTAssertFalse(authority.hasCaseInsensitiveCanonicalRename())
         XCTAssertTrue(authority.isCanonicalRegularFile(relativePath: "nested/post.md"))
         XCTAssertNoThrow(try authority.validateCanonicalSpelling())
 
@@ -78,6 +79,21 @@ final class WorkspaceSearchCanonicalPathTests: XCTestCase {
         try FileManager.default.removeItem(atPath: tree.root)
         try WholePathTree.check(rename(moved, tree.root), "root")
         XCTAssertTrue(authority.isCanonicalRegularFile(relativePath: "nested/post.md"), "restored")
+    }
+
+    func testCaseOnlyRootRenameKeepsTheStoredFileCanonical() throws {
+        let tree = try makeWholePathTree()
+        try XCTSkipUnless(tree.ignoresCase(of: "workspace"), "Requires a case-insensitive filesystem")
+        try tree.write("original", to: "nested/post.md")
+        let authority = try tree.authority()
+        try WholePathTree.check(rename(tree.root, tree.parent + "/WORKSPACE"), "root")
+
+        XCTAssertTrue(authority.hasCaseInsensitiveCanonicalRename())
+        XCTAssertTrue(authority.isCanonicalRegularFile(relativePath: "nested/post.md"))
+        XCTAssertEqual(
+            try authority.location(relativePath: "nested/post.md").relativePath,
+            "nested/post.md"
+        )
     }
 
     /// A folder above the root that became a symlink to its old self leads to the same root, but

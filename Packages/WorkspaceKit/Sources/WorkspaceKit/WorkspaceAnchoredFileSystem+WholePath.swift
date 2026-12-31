@@ -142,6 +142,31 @@ extension WorkspaceFileSystemRootAuthority {
             return attributes.path.elementsEqual((prefix + relativePath).utf8)
         }
     }
+
+    /// Whether the captured root spelling changed to an equivalent spelling on a
+    /// case-insensitive volume while retaining the same physical root identity. Other moves
+    /// and replacements remain namespace changes.
+    func hasCaseInsensitiveCanonicalRename() -> Bool {
+        let isCaseInsensitive = withRetainedRootDescriptor { descriptor in
+            (try? WorkspaceAnchoredFileSystem.directoryIsCaseSensitive(descriptor)) == false
+        }
+        guard isCaseInsensitive,
+              let currentPath = try? withRetainedRootDescriptor({ descriptor in
+                  try WorkspaceFileSystemRootAuthority.descriptorURL(
+                      descriptor,
+                      isDirectory: true
+                  ).path(percentEncoded: false)
+              }),
+              let capturedPath = try? WorkspaceLiteralFileURL.absolutePath(of: canonicalRootURL),
+              !currentPath.utf8.elementsEqual(capturedPath.utf8)
+        else { return false }
+        do {
+            try validateCanonicalSpelling()
+            return true
+        } catch {
+            return false
+        }
+    }
 }
 
 /// The reply to `ATTR_CMN_OBJTYPE | ATTR_CMN_FULLPATH`: a total length, then each value in bit
