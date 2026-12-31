@@ -83,6 +83,32 @@ final class EditorPreviewScrollCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.scrollOwner, .preview)
     }
 
+    /// Gate PT7 (`docs/preview-text-editing-design.md`): an edit typed in the preview takes
+    /// the scroll owner, even from an editor scrolling at that moment, so the viewport
+    /// change its write causes in the editor is not sent back to the preview.
+    func testATextEditFromThePreviewKeepsTheEditorsViewportChangeFromThePreview() {
+        let coordinator = EditorPreviewScrollCoordinator()
+        let clock = TestClock(now: 7_000_000_000)
+        var deliveredLines: [Int] = []
+        coordinator.installClockForTesting { clock.now }
+        coordinator.installPreviewScrollDeliveryOverrideForTesting { line, _, _, _ in
+            deliveredLines.append(line)
+        }
+        coordinator.setEditorScrollForwardingEnabled(true)
+        coordinator.editorProxy.onScrollIntent?(.viewportChanged(line: 10))
+        XCTAssertEqual(coordinator.scrollOwner, .editor)
+
+        coordinator.previewWillEditText()
+        XCTAssertEqual(coordinator.scrollOwner, .preview)
+        coordinator.editorProxy.onScrollIntent?(.viewportChanged(line: 20))
+        XCTAssertEqual(deliveredLines, [10], "The write's viewport change stays in the editor")
+
+        clock.now += EditorPreviewScrollCoordinator.ownerDecayNanoseconds
+        XCTAssertEqual(coordinator.scrollOwner, .none)
+        coordinator.editorProxy.onScrollIntent?(.viewportChanged(line: 30))
+        XCTAssertEqual(deliveredLines, [10, 30], "Scroll sync behaves as before once the claim decays (D4)")
+    }
+
     func testFailedPreviewDeliveryProducesObservableReceipt() {
         let coordinator = EditorPreviewScrollCoordinator()
         let document = EditorDocumentIdentity(rawValue: "file:///post.md")

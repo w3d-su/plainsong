@@ -1,9 +1,9 @@
 import Foundation
 import MarkdownCore
 
-/// Injected commit decision for one single Replace. App supplies its
-/// session-bound authorization here; the executor asks once, after validation and
-/// before writer preflight, in the same synchronous turn as the native insert.
+/// App's session-bound commit decision. Single Replace asks once after validation
+/// and before writer preflight. Preview source edits recheck after activation
+/// because the host may have changed the session's permissions.
 public struct EditorReplaceAuthorization: Sendable {
     public var allowsCommit: @Sendable () -> Bool
 

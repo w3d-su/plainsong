@@ -113,6 +113,12 @@ struct EditorWorkspace: View {
                 editor: scrollCoordinator.editorCommandProxy
             )
         }
+        controller.onTextEdited = { [weak controller] edit, session in
+            // The write can move the editor's viewport; that must not scroll the preview
+            // someone is typing in.
+            scrollCoordinator.previewWillEditText()
+            return appState.applyPreviewTextEdit(edit, in: session, window: controller?.hostWindow)
+        }
         controller.onLinkClicked = { href in
             appState.openPreviewLink(href)
         }
@@ -212,6 +218,7 @@ private struct PreviewPane: View {
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setLineBreaks(appState.preferences.previewLineBreaks)
+            controller.setTextEditingEnabled(appState.preferences.previewTextEditingEnabled)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             controller.render(session.currentTextChange, for: session)
         }
@@ -238,6 +245,7 @@ private struct PreviewPane: View {
             controller.setTheme(appState.preferences.livePreviewTheme)
             controller.setAllowsRemoteImages(appState.preferences.allowsRemoteImages)
             controller.setLineBreaks(appState.preferences.previewLineBreaks)
+            controller.setTextEditingEnabled(appState.preferences.previewTextEditingEnabled)
             controller.setPresentedDocumentIdentifier(appState.activeEditorDocumentIdentity?.rawValue)
             await controller.observe(session)
         }
