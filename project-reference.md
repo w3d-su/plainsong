@@ -90,7 +90,7 @@ blogeditor/
 ├── App/                      # Thin app target (SwiftUI)
 │   ├── PlainsongApp.swift   # @main, WindowGroup, Settings scene
 │   ├── AppState.swift        # one façade per workspace window: WindowState + WorkspaceRootContext, sharing AppDocumentRegistry; KeyWindowRouter picks the key façade
-│   ├── Views/                # SwiftUI views: WorkspaceWindow (split view), WorkspaceSidebar, WorkspaceDetail, DocumentJumpBar, WorkspaceInspector, WorkspaceToolbar, WorkspaceStatusBar
+│   ├── Views/                # SwiftUI views: WorkspaceWindow (split view & toolbar), WorkspaceDetail, WorkspaceFilesSidebar, WorkspaceSearchSidebar, WorkspaceChromeViews (WorkspaceSidebar, WorkspaceStatusBar), DocumentJumpBar, WorkspaceInspector, EditorFindBar, SettingsView
 │   └── Resources/            # Assets, preview dist bundle (generated), themes
 ├── AppIOS/                   # iOS/iPadOS app target (`docs/ios/README.md`)
 ├── Packages/
@@ -185,7 +185,8 @@ Current iOS runtime/provider/device gates are recorded in `docs/ios/integration-
 - `AppDocumentRegistry` (App) — per-file and app-global state that the cross-window
   invariants (`docs/window-state-gates.md` §3.4) must see: writers, bindings, external-change
   state, quarantine, session cache and LRU, recovery stores, notices, recents, preferences,
-  services, and the one Replace authority generation. Its `sessions(from:)` enumerator over
+  services, and the one Replace authority generation, with per-session and per-URL records
+  consolidated in `ManagedSessionTable`. Its `sessions(from:)` enumerator over
   every connected window (`AppState.connect(_:)`), the warm cache, and the documented extras
   is the only session inventory, and only the registry touches the warm cache (§3.4 I2).
   `AppState` forwards the containers' remaining properties under the old names.
@@ -530,7 +531,7 @@ replacement local to EditorKit.
 | Code fence | ⌘⇧K | wrap selection in fences |
 | Toggle preview pane | ⌘⇧P | show/hide right pane |
 | Toggle sidebar | ⌃⌘S | native View › Show/Hide Sidebar (`SidebarCommands`; macOS 27+ split view only) |
-| Toggle inspector | ⌃⌘I | View › Show/Hide Inspector (`InspectorToggleCommands`, key window) |
+| Toggle inspector | ⌃⌘I | View › Show/Hide Inspector (`PlainsongCommands` via `InspectorMenuState`, key window) |
 | Appearance | (View menu submenu, no shortcut) | System / Light / Dark for the whole app (§11); enabled with no document open |
 | Editor Theme | (View menu submenu, no shortcut) | built-in and imported editor themes, as in Settings › Editor (§11) |
 | Format table | ⌥⌘F | |
@@ -581,7 +582,7 @@ names, and `completionWorkspace` republishes only when its value changes literal
   controller or handed to AppKit views capture the objects they use, never the view
   struct, so closing the workspace root releases the controller and its web view.
   The controller (and so its WebContent process) is created the first time the preview
-  pane is shown (`LazyPreviewController`); a source-only window has none. Hiding the pane
+  pane is shown (`LazyPreviewBox`); a source-only window has none. Hiding the pane
   keeps it. After a WebContent termination a live controller reloads the page and
   re-submits its newest render under a new render ID, giving up after three terminations
   without a completed render (each later render retries once); export controllers fail.
@@ -660,7 +661,7 @@ Two unified pipelines selected by `fileKind`:
 - `mdx`: same + `remark-mdx`; a custom remark plugin transforms `mdxJsxFlowElement` /
   `mdxJsxTextElement` / `mdxjsEsm` nodes into placeholder HTML (§9) instead of compiling.
 - Line breaks (§11): with `lineBreaks: "preserve"` both pipelines run `remarkLineBreaks`
-  (`src/line-breaks.ts`) before `remark-rehype` (and before the MDX placeholders). It turns
+  (`src/pipeline.ts`) before `remark-rehype` (and before the MDX placeholders). It turns
   each line ending left in an mdast `text` node, which is only ever a soft line break, into a
   `break` node, so it renders `<br>`. Code, inline code, math, raw HTML, frontmatter and MDX
   expressions are not text nodes and keep their line endings. MDX `<pre>` and `<code>`
@@ -671,10 +672,13 @@ Two unified pipelines selected by `fileKind`:
   setting is reused.
 
 Both run through `SegmentedRenderer`. It cuts the text at verified block boundaries and
-re-renders only changed segments, returning the exact whole-render string. A cut inside an
-open construct retries past where it closes. Definitions, footnotes and documents that do
+re-renders only changed segments, returning the exact whole-render string. For ordinary
+Markdown segments without complex HTML, autolinks, or MDX syntax, `tryFastMarkdownSegment`
+(`src/fast-markdown.ts`) renders in a single pass before falling back to the unified/remark
+pipeline. A cut inside an open construct retries past where it closes. Definitions, footnotes and documents that do
 not parse render whole, with no segment pass while that holds; ESM after an import merges
-segments (`docs/decisions/2026-10-24-preview-segmented-render.md`).
+segments (`docs/decisions/2026-10-24-preview-segmented-render.md`). Export and Mermaid CSS
+are sanitized by the CSS Syntax Level 3 tokenizer in `src/css-sanitize.ts`.
 
 For segmented Markdown with ordinary blocks, the bridge parses and patches the changed
 range and shifts the retained suffix's source lines after insertions or deletions.
@@ -715,7 +719,7 @@ highlighted-code DOM, scroll position, and image loads.
 Frontmatter is **not** rendered as a table in the preview body; it is stripped (shown in
 the Frontmatter panel, §10). Optional toggle to show it as a styled block. A leading `---`
 with no closing fence is not frontmatter in the preview: `remark-frontmatter` runs only
-when the block closes (`src/frontmatter.ts`), because its concrete construct otherwise
+when the block closes (`src/pipeline.ts`), because its concrete construct otherwise
 stops lists and block quotes from opening anywhere in the document. The `---` renders as
 a thematic break; the inspector still reports the missing closing delimiter (§10).
 
@@ -728,7 +732,7 @@ the Foundation body, never through `JSONSerialization`) and
 the export's embedded image data URIs are
 never JSON-encoded, interpolated into a script, or parsed as source; the other messages are
 JSON-encoded into an `evaluateJavaScript` script. Both carry the same message shape. Keep the protocol in
-`BridgeMessage.swift` + `ExportBridgeMessages.swift` (Codable) and `bridge.ts` —
+`BridgeMessage.swift` (Codable, including export payloads) and `bridge.ts` —
 **these must be kept in sync; both sides list message names in the same order with a
 `PROTOCOL_VERSION` constant checked at `ready`.**
 
@@ -757,10 +761,13 @@ the state changes.
 
 `make preview-bundle`: `npm ci && node build.mjs` → `App/Resources/preview/`. esbuild emits two
 classic IIFE scripts: `bundle.js` (everything parsed at start-up, kept under 1 MB by
-`test/bundle-budget.test.ts`) and `mermaid.js`, which `src/mermaid-loader.ts` injects on the
-first diagram so documents without diagrams never parse Mermaid. Do not switch to ES module
-splitting: the page is a file: URL, where module scripts hit CORS. Only the woff2 KaTeX fonts
-ship, and the build strips the woff/ttf fallbacks from KaTeX's CSS. Syntax highlighting uses the preview
+`test/bundle-budget.test.ts`) and `mermaid.js`, which `src/mermaid.ts` (`loadMermaidScript`
+/ `LazyMermaid`) injects on the first diagram so documents without diagrams never parse
+Mermaid. Do not switch to ES module splitting: the page is a file: URL, where module scripts
+hit CORS. Only the woff2 KaTeX fonts ship, the build strips the woff/ttf fallbacks from
+KaTeX's CSS, and standalone HTML export omits KaTeX CSS and its woff2 fonts when the
+rendered preview has no `.katex` nodes (`exportBundledCSS()` in `src/index.ts`). Syntax
+highlighting uses the preview
 stylesheet’s Apple system palette and Xcode-inspired light/dark token colors, with dark
 function/link/comment colors raised to meet 4.5:1 on code background `#2a2a2c`.
 The highlight.js `github.css` theme is no longer bundled. All assets are bundled
@@ -794,9 +801,11 @@ block-level element.
   the browser has not already placed it at the target. Width notifications without
   anchor reflow leave scroll position and ownership untouched. The pixel offset
   survives repeated resizes without accumulating scroll-coordinate rounding.
-- The editor's source-line index is edited in place from `willChangeTextIn`
-  (O(log n) per keystroke; a full rebuild walked the 1 MiB storage on every selection
-  change), with a length check and a change-notification fallback that rebuild in bulk.
+- The editor's chunked `SourceLineIndex` (`EditorScrollLineIndex`) is edited in place from
+  `NSTextStorage.didProcessEditingNotification` using `storage.mutableString` directly
+  (falling back to `willChangeTextIn` when no storage observer is attached; a full rebuild
+  walked the 1 MiB storage on every selection change), with a length check and bulk rebuild
+  fallback.
 - **Loop prevention:** a `scrollOwner` token (`editor` | `preview` | `none`) with 100 ms
   decay (a deadline timestamp, not a timer per event); messages from the non-owner are
   dropped.
@@ -920,8 +929,8 @@ attempt without a Decision Log entry.
   it. Plainsong and Graphite resolve code and frontmatter backgrounds at draw time,
   so switching appearance recolors existing highlights without a new highlight pass.
   Settings › General and View › Appearance edit it; View › Editor Theme lists the
-  same choices as the Editor picker. `ThemeMenus` and `LineBreakMenu` are the only menu
-  views that observe `PlainsongPreferences`.
+  same choices as the Editor picker. `PreferencesMenus` (in `PlainsongCommands.swift`) is
+  the only menu view that observes `PlainsongPreferences`.
 - **Preview themes:** bundled CSS variables for automatic/light/dark preview themes, paired
   with the editor settings bridge. Automatic (stored as `system`) follows the app
   appearance; export freezes it from `NSApp.effectiveAppearance`. User CSS overrides are
@@ -931,7 +940,8 @@ attempt without a Decision Log entry.
   `WKWebView` paints its own base background (white, or `#1e1e1e` under a dark
   `color-scheme`) behind every page and has no public switch for it, so PreviewKit turns
   it off for those themes alone through WebKit's `drawsBackground` key,
-  after checking WebKit still answers it (`PreviewPlatform.setDrawsBaseBackground`).
+  after checking WebKit still answers `_setDrawsBackground:` (`PreviewController.setTheme`
+  with `PreviewPlatform.transparentPageThemes`).
   Without the key the page stays opaque and readable. Export and Print keep reading the
   Preview setting.
 - **Line breaks** (`docs/decisions/2026-12-06-preview-line-breaks.md`): Settings › Preview ›
