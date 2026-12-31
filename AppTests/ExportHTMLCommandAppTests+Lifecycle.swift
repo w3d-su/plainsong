@@ -50,7 +50,7 @@ extension ExportHTMLCommandAppTests {
                 try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsHTML()).value
                 XCTAssertEqual(recorder.results.map(\.result), [.stopped(.documentChanged)])
                 XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
-                XCTAssertTrue(recorder.controllers.allSatisfy(\.isInvalidated))
+                XCTAssertTrue(recorder.controllers.isEmpty)
                 XCTAssertNil(fixture.appState.exportHTMLOperations.activeTask)
             }
         }
@@ -88,7 +88,7 @@ extension ExportHTMLCommandAppTests {
             XCTAssertEqual(recorder.results.map(\.result), [.stopped(.cancelled)])
             XCTAssertNil(fixture.appState.exportHTMLStatus)
             XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
-            XCTAssertTrue(recorder.controllers.allSatisfy(\.isInvalidated))
+            XCTAssertTrue(recorder.controllers.isEmpty)
             XCTAssertNil(fixture.appState.exportHTMLOperations.offscreenController)
         }
     }
@@ -96,11 +96,13 @@ extension ExportHTMLCommandAppTests {
     func testWeakControllerAndWebViewAreReleasedAfterSuccessFailureAndCancel() async throws {
         for outcome in [0, 1, 2] {
             let fixture = try makeFixture()
+            fixture.appState.exportHTMLOperations.inspectHTMLControllerInProcess = true
             weak var controller: PreviewController?
             weak var webView: WKWebView?
             fixture.appState.exportHTMLOperations.destinationChooser = { _ in
                 controller = fixture.appState.exportHTMLOperations.offscreenController
                 webView = controller?.webView
+                XCTAssertNotNil(webView)
                 return outcome == 2 ? nil : fixture.exportsDirectory.appendingPathComponent("release.html")
             }
             if outcome ==

@@ -1,0 +1,13 @@
+window	action	pairs	mainN	candidateN	mainMedian	candidateMedian	mainP95	candidateP95	mainLate	candidateLate	pairedLaunchMedian	slowerLaunches	fasterLaunches	deltaSum	waitSum	handlerCPUSum	otherCPUSum	offCPUSum	observedIncreases
+fixed30	all	32	960	960	6.432	6.392	17.984	18.171	90	99	0.031	17	15	-202.508	-396.342	-3.458	246.437	-49.145	p95,late-count,late-share,paired-median
+fixed30	return	32	480	480	6.496	6.399	18.707	19.021	69	78	-0.011	16	16	-14.803	-103.697	1.407	147.430	-59.942	p95,late-count,late-share
+fixed30	backspace	32	480	480	6.395	6.361	15.840	15.507	21	21	-0.022	15	17	-187.705	-292.644	-4.866	99.007	10.798	-
+bothFinished	all	32	367	367	11.366	12.877	18.707	19.328	73	94	1.691	27	5	322.841	10.108	7.587	293.859	11.287	median,p95,late-count,late-share,paired-median
+bothFinished	return	32	174	174	13.554	14.661	19.591	20.226	60	73	1.807	26	6	206.669	8.631	7.049	194.742	-3.754	median,p95,late-count,late-share,paired-median
+bothFinished	backspace	32	193	193	10.490	10.991	17.189	17.336	13	21	1.318	20	12	116.172	1.477	0.537	99.117	15.041	median,p95,late-count,late-share,paired-median
+shared600	all	32	201	201	8.952	10.815	17.622	18.819	21	38	2.216	26	6	326.359	29.220	21.824	235.960	39.355	median,p95,late-count,late-share,paired-median
+shared600	return	32	102	102	9.598	12.992	17.961	19.328	18	30	3.744	26	6	209.100	14.471	8.645	160.032	25.952	median,p95,late-count,late-share,paired-median
+shared600	backspace	32	99	99	6.671	9.832	15.789	16.387	3	8	2.320	24	8	117.259	14.749	13.179	75.928	13.403	median,p95,late-count,late-share,paired-median
+own600	all	32	246	240	6.838	11.897	17.419	19.021	21	47	4.001	31	1	-	-	-	-	-	median,p95,late-count,late-share,paired-median
+own600	return	32	123	114	8.190	13.373	17.929	19.615	18	36	5.147	31	1	-	-	-	-	-	median,p95,late-count,late-share,paired-median
+own600	backspace	32	123	126	6.532	10.345	15.487	16.680	3	11	3.761	31	1	-	-	-	-	-	median,p95,late-count,late-share,paired-median

@@ -1,0 +1,17 @@
+pdfSize	slot	task	arm	launches	minMs	medianMs	maxMs	intervalsAtLeast16	keysDueInside	keysDueInsideAtLeast16
+short	1	pdf-keys	main	32	35.662	39.950	46.380	32	21	21
+short	1	pdf-keys	fix	32	2.033	2.343	7.554	0	1	0
+short	2	pdf	main	32	17.099	17.721	18.904	32	0	0
+short	2	pdf	fix	32	1.612	1.870	2.918	0	0	0
+short	3	html-keys	main	32	80.642	82.059	85.536	32	32	23
+short	3	html-keys	fix	32	2.834	3.471	7.197	0	0	0
+short	4	html	main	32	80.061	81.470	111.185	32	0	0
+short	4	html	fix	32	2.586	3.193	5.358	0	0	0
+full	1	pdf-keys	main	12	89.899	94.967	99.218	12	13	12
+full	1	pdf-keys	fix	12	4.869	5.694	6.446	0	1	1
+full	2	pdf	main	12	72.203	73.661	75.797	12	0	0
+full	2	pdf	fix	12	4.235	4.583	5.925	0	0	0
+full	3	html-keys	main	12	80.131	81.817	86.079	12	13	10
+full	3	html-keys	fix	12	2.739	3.415	4.332	0	1	0
+full	4	html	main	12	79.573	81.663	83.785	12	0	0
+full	4	html	fix	12	3.202	3.462	4.782	0	0	0

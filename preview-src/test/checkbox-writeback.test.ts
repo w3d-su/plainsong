@@ -25,7 +25,7 @@ beforeEach(async () => {
 function render(renderID: number, text: string, fileKind: "md" | "mdx" = "md") {
   const payload: RenderPayload = {
     renderID, version: 0, text, fileKind, baseDir: null, assetRootID: "test-root",
-    theme: "light", allowRemoteImages: false, lineBreaks: "standard",
+    theme: "light", allowRemoteImages: false, lineBreaks: "standard", isExport: false,
   };
   window.PlainsongBridge.receive({ name: "render", payload });
 }

@@ -84,26 +84,36 @@ extension AppState {
         )
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            let result: ExportHTMLOperationResult
-            do {
-                let controller = try await PreviewController.makeHTMLExportController(
-                    websiteDataStore: exportHTMLOperations.websiteDataStoreProvider?()
-                )
-                defer { controller.invalidate() }
-                if let stop = exportHTMLStopReason(for: snapshot) {
-                    result = .stopped(stop)
-                } else {
-                    configureExportHTMLOffscreenController(controller, for: snapshot)
-                    result = await runExportHTMLOperation(snapshot, controller: controller)
-                }
-            } catch {
-                result = .stopped(exportHTMLStopReason(for: snapshot)
-                    ?? .renderFailed(reason: "network-policy: \(error.localizedDescription)"))
-            }
+            let result = await performExport(snapshot)
             finishExportHTMLOperation(snapshot, result: result)
         }
         exportHTMLOperations.activeTask = task
         return task
+    }
+
+    private func performExport(_ snapshot: ExportHTMLOperationSnapshot) async -> ExportHTMLOperationResult {
+        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
+        let inProcess = switch snapshot.product {
+        case .print: true
+        case .pdf: exportHTMLOperations.inspectPDFControllerInProcess
+        case .html: exportHTMLOperations.inspectHTMLControllerInProcess
+        }
+        if !inProcess {
+            return await runExportHTMLOperation(snapshot, controller: nil)
+        }
+        do {
+            let controller = try await PreviewController.makeHTMLExportController(
+                websiteDataStore: exportHTMLOperations.websiteDataStoreProvider?()
+            )
+            defer { controller.invalidate() }
+            if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
+            configureExportHTMLOffscreenController(controller, for: snapshot)
+            if snapshot.product == .print { return await runExportPrint(snapshot, controller: controller) }
+            return await runExportHTMLOperation(snapshot, controller: controller)
+        } catch {
+            return .stopped(exportHTMLStopReason(for: snapshot)
+                ?? .renderFailed(reason: "network-policy: \(error.localizedDescription)"))
+        }
     }
 
     func captureExportHTMLSnapshot(
@@ -176,6 +186,7 @@ extension AppState {
     func noteExportHTMLContextChange(_ reason: ExportHTMLStopReason) {
         guard exportHTMLOperations.activeOperationID != nil else { return }
         exportHTMLOperations.contextStopReason = exportHTMLOperations.contextStopReason ?? reason
+        exportHTMLOperations.pdfWorker?.stop(reason)
     }
 
     func supersedeActiveExportHTMLOperation() {
@@ -183,6 +194,7 @@ extension AppState {
         exportHTMLOperations.windowCloseObserver = nil
         exportHTMLOperations.activeTask?.cancel()
         exportHTMLOperations.activeTask = nil
+        exportHTMLOperations.pdfWorker = nil
         exportHTMLStatus = nil
         exportHTMLOperations.offscreenController?.invalidate()
         // Ends an older operation's sheet as a cancel; its fence then reports supersession.
@@ -192,11 +204,8 @@ extension AppState {
 
     private func runExportHTMLOperation(
         _ snapshot: ExportHTMLOperationSnapshot,
-        controller: PreviewController
+        controller: PreviewController?
     ) async -> ExportHTMLOperationResult {
-        if snapshot.product == .print {
-            return await runExportPrint(snapshot, controller: controller)
-        }
         let destinationURL = await chooseExportHTMLDestination(for: snapshot)
         if let stop = exportHTMLStopReason(for: snapshot) {
             return .stopped(stop)
@@ -216,53 +225,12 @@ extension AppState {
             return .stopped(.destinationRefused(failure))
         }
 
-        if let pause = exportHTMLOperations.didInspectDestination {
-            await pause()
-        }
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .stopped(stop)
-        }
+        await exportHTMLOperations.didInspectDestination?()
+        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
 
-        let export: PreviewHTMLExportResult
-        switch await renderStaticExportHTML(snapshot, controller: controller) {
-        case let .success(rendered):
-            export = rendered
-        case let .failure(stop):
-            return .stopped(stop)
-        }
-
-        if snapshot.product == .pdf {
-            return await writeExportPDF(
-                snapshot, controller: controller, destinationURL: destinationURL,
-                disposition: disposition, export: export
-            )
-        }
-        if let pause = exportHTMLOperations.didPrepareArtifact {
-            await pause()
-        }
-
-        // Final fence: no suspension separates it from this synchronous one-shot write.
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .stopped(stop)
-        }
-        guard case let .ready(html, _, _) = export else {
-            return .stopped(.renderFailed(reason: "missing-export-result"))
-        }
-        let request = ExportArtifactWriteRequest(
-            destinationURL: destinationURL,
-            kind: .html,
-            disposition: disposition,
-            bytes: Data(html.utf8)
+        return await writeRenderedExport(
+            snapshot, controller: controller, destinationURL: destinationURL, kind: kind, disposition: disposition
         )
-        let outcome: ExportArtifactWriteOutcome = if let injected = exportHTMLOperations.injectedWriteOutcome {
-            injected
-        } else {
-            writeExportArtifact(request, exportSource: snapshot.session)
-        }
-        if case let .committed(commit) = outcome {
-            return .exported(commit, omittedImageCount: export.omittedImageCount)
-        }
-        return .written(outcome)
     }
 
     /// Renders the snapshot on the dedicated controller, waits for that exact `renderComplete`,
@@ -277,7 +245,7 @@ extension AppState {
         }
         let renderID: Int
         switch render {
-        case let .completed(completedRenderID):
+        case let .completed(completedRenderID, _):
             renderID = completedRenderID
         case let .failed(reason, _):
             return .failure(.renderFailed(reason: reason))
@@ -349,6 +317,7 @@ extension AppState {
         if isCurrent {
             exportHTMLOperations.activeOperationID = nil
             exportHTMLOperations.activeTask = nil
+            exportHTMLOperations.pdfWorker = nil
             exportHTMLOperations.offscreenController = nil
             exportHTMLOperations.windowCloseObserver = nil
             presentExportHTMLResult(result, operationID: snapshot.operationID, product: snapshot.product)
@@ -362,6 +331,15 @@ extension AppState {
         exportHTMLStatus = ExportHTMLNoticeMapper.notice(
             for: result, operationID: operationID, product: product
         ).map { .notice($0) }
+    }
+
+    /// Quit can still be vetoed in applicationShouldTerminate. Only stop the windows
+    /// once the app actually terminates, without waiting on an AppKit sheet or I/O.
+    func stopExportsForTermination() {
+        for window in registry.connectedWindows {
+            window.exportHTMLOperations.pdfWorker?.stopForTermination()
+            window.exportHTMLOperations.activeTask?.cancel()
+        }
     }
 
     func cancelExportHTML() {

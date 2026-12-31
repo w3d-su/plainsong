@@ -1,0 +1,92 @@
+{
+  "host": "arm64",
+  "system": "macOS 27",
+  "renderer": "x86_64 via Rosetta",
+  "uuid": "C2AE0620-2B5A-3211-AF13-25BB799C54CB",
+  "guards": {
+    "sha256": "fdd3a72027383442b49ead98ca9681df3bc2b8e0065f3b5b15bfc6320de473e4",
+    "executableBytes": 2050288,
+    "entitlements": {
+      "com.apple.security.app-sandbox": true,
+      "com.apple.security.inherit": true
+    },
+    "runs": [
+      {
+        "container": true,
+        "bytes": 381239,
+        "version": 11,
+        "elapsedSeconds": 7.459,
+        "timing": null,
+        "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6"
+      },
+      {
+        "container": true,
+        "bytes": 10556,
+        "version": 11,
+        "elapsedSeconds": 4.949,
+        "timing": null,
+        "pdfSHA256": "0f7586d571e0922d1d240f4ec4069b6627b7b6c46e62a92b8aee0db1a9ced691"
+      },
+      {
+        "output": "html",
+        "requestedVersion": 12,
+        "refusal": "stale-or-missing-render",
+        "bytes": 0,
+        "elapsedSeconds": 15.1
+      },
+      {
+        "output": "pdf",
+        "requestedVersion": 13,
+        "refusal": "timeout",
+        "bytes": 0,
+        "elapsedSeconds": 15.837
+      }
+    ]
+  },
+  "profile": [
+    {
+      "container": true,
+      "bytes": 847850,
+      "version": 11,
+      "pdfSHA256": "50ca7368db85088c2ffe0992f246f1f2617bbd8fc73227cb1544241dc4bd75d1",
+      "sourceBytes": 132076,
+      "omissions": 160,
+      "userMs": 667.237,
+      "systemMs": 129.281,
+      "maxRSSBytes": 57618432
+    },
+    {
+      "container": true,
+      "bytes": 6588806,
+      "version": 11,
+      "pdfSHA256": "a1be923da09e80bed0ea22c93381ebe840c086967cc38ad542a8e01b11d63885",
+      "sourceBytes": 1048962,
+      "omissions": 1274,
+      "userMs": 3550.0370000000003,
+      "systemMs": 2841.0969999999998,
+      "maxRSSBytes": 159539200
+    },
+    {
+      "container": true,
+      "bytes": 6588806,
+      "version": 11,
+      "pdfSHA256": "db824ce92fee2f559c0373f158a08059c138b7943f8902aded7b592c6cdf4467",
+      "sourceBytes": 1048962,
+      "omissions": 1274,
+      "userMs": 3581.589,
+      "systemMs": 2508.953,
+      "maxRSSBytes": 160354304
+    },
+    {
+      "container": true,
+      "bytes": 847850,
+      "version": 11,
+      "pdfSHA256": "105211c36bea7d59afa6533f2b1d4a569332ebea7d2d7d85322f4289b6a80cda",
+      "sourceBytes": 132076,
+      "omissions": 160,
+      "userMs": 631.82,
+      "systemMs": 84.897,
+      "maxRSSBytes": 57675776
+    }
+  ]
+}

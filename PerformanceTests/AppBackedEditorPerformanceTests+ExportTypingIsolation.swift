@@ -6,17 +6,10 @@ import MarkdownCore
 import SwiftUI
 import XCTest
 
-/// E9: export work never enters the editor keystroke path, and the existing < 16 ms typing
-/// budget holds while an export is active (`docs/export-gates.md`). Method and gates:
-/// `docs/perf/2026-11-18-export-e9-typing-isolation.md`.
-///
-/// For HTML and then PDF, on the same 1 MiB document: warm exports and idle windows of the
-/// same length record every main run loop slice with no typing, which is the export's
-/// main-thread work; then interleaved rounds pair a typing burst with no export against a
-/// burst while the export runs. Both bursts use the same jittered schedule after the same
-/// idle time and are compared within burst-position strata. A keystroke counts as during
-/// the export when it was due before the export finished, so one held up by the export's
-/// last synchronous step (fence, write, teardown) counts.
+/// E9 pairs the same-document cancellation check with sustained typing while
+/// a second document exports. Both workloads run for each product. A key due
+/// before the export finished counts even if the final write delayed its start.
+/// See docs/decisions/2026-12-20-export-render-and-typing.md.
 @MainActor
 extension AppBackedEditorPerformanceTests {
     static let exportTypingCadenceMilliseconds = 80.0
@@ -25,6 +18,15 @@ extension AppBackedEditorPerformanceTests {
     static let exportTypingMaximumKeystrokes = 1500
     /// Where the export burst starts, as a fraction of a warm export, by round.
     static let exportTypingOffsetFractions = [0.05, 0.3, 0.55, 0.8]
+
+    struct ExportTypingFixtures {
+        let editing: AppFixture
+        let exporting: AppFixture
+
+        var scenario: ExportTypingScenario {
+            editing.session === exporting.session ? .sameDocument : .secondDocument
+        }
+    }
 
     final class ExportTypingResultBox {
         var result: ExportHTMLOperationResult?
@@ -56,31 +58,53 @@ extension AppBackedEditorPerformanceTests {
         }
         let isSmoke = environment["PLAINSONG_EXPORT_E9_SMOKE"] == "1"
         let roundCount = isSmoke ? 2 : max(8, Int(environment["PLAINSONG_E9_TYPING_ROUNDS"] ?? "") ?? 16)
-        let app = try await makeAppFixture(
-            source: Self.fixtureText("Fixtures/large-1mb.md"),
-            directoryPrefix: "ExportTypingIsolationE9",
-            fileName: "large.md"
-        )
-        defer { tearDownAppFixture(app) }
-        app.appState.exportHTMLOperations.panelWindowProvider = { [window = app.editor.window] in window }
-        XCTAssertTrue(app.editor.window.makeFirstResponder(app.editor.textView))
-        app.editor.textView.textSelection = NSRange(location: 0, length: 0)
-        try await pauseBetweenExportTypingArms(in: app)
-
-        // Gates are asserted after both products, and an error in one product is reported
-        // without discarding the other's results.
         var failures: [String] = []
-        for product in [ExportCommandProduct.html, .pdf] {
-            do {
-                failures += try await runExportTypingProduct(product, roundCount: roundCount, isSmoke: isSmoke, in: app)
-            } catch {
-                print("E9 TYPING \(product.pathExtension) aborted: \(error)")
-                failures.append("\(product.pathExtension) aborted: \(error)")
-            }
+        for scenario in ExportTypingScenario.allCases {
+            failures += try await runExportTypingScenario(scenario, roundCount: roundCount, isSmoke: isSmoke)
         }
         for failure in failures {
             XCTFail(failure)
         }
+    }
+
+    private func runExportTypingScenario(
+        _ scenario: ExportTypingScenario,
+        roundCount: Int,
+        isSmoke: Bool
+    ) async throws -> [String] {
+        let source = try Self.fixtureText("Fixtures/large-1mb.md")
+        let app = try await makeAppFixture(
+            source: source, directoryPrefix: "ExportTypingIsolationE9", fileName: "large.md"
+        )
+        defer { tearDownAppFixture(app) }
+        let exporting = switch scenario {
+        case .sameDocument: app
+        case .secondDocument: try await makeAppFixture(
+                source: source, directoryPrefix: "ExportTypingPeerE9", fileName: "export.md"
+            )
+        }
+        defer { if scenario == .secondDocument { tearDownAppFixture(exporting) } }
+        let fixtures = ExportTypingFixtures(editing: app, exporting: exporting)
+        XCTAssertEqual(fixtures.scenario, scenario)
+        exporting.appState.exportHTMLOperations.panelWindowProvider = { [window = exporting.editor.window] in window }
+        app.editor.window.makeKeyAndOrderFront(nil)
+        XCTAssertTrue(app.editor.window.makeFirstResponder(app.editor.textView))
+        app.editor.textView.textSelection = NSRange(location: 0, length: 0)
+        try await pauseBetweenExportTypingArms(in: app)
+
+        var failures: [String] = []
+        for product in [ExportCommandProduct.html, .pdf] {
+            do {
+                failures += try await runExportTypingProduct(
+                    product, roundCount: roundCount, isSmoke: isSmoke, in: fixtures
+                )
+            } catch {
+                let failure = "\(scenario.rawValue) \(product.pathExtension) aborted: \(error)"
+                print("E9 TYPING \(failure)")
+                failures.append(failure)
+            }
+        }
+        return failures
     }
 
     /// Busy windows, then the interleaved rounds, for one product; returns its gate failures.
@@ -88,14 +112,20 @@ extension AppBackedEditorPerformanceTests {
         _ product: ExportCommandProduct,
         roundCount: Int,
         isSmoke: Bool,
-        in app: AppFixture
+        in fixtures: ExportTypingFixtures
     ) async throws -> [String] {
         // The first export in the process pays one-time WebKit costs; it sets nothing.
-        _ = try await recordExportBusyWindow(product, in: app)
-        var windows = try await [recordExportBusyWindow(product, in: app)]
-        try await windows.append(recordIdleBusyWindow(milliseconds: windows[0].durationMilliseconds, in: app))
-        try await windows.append(recordIdleBusyWindow(milliseconds: windows[0].durationMilliseconds, in: app))
-        try await windows.append(recordExportBusyWindow(product, in: app))
+        _ = try await recordExportBusyWindow(product, in: fixtures.exporting)
+        var windows = try await [recordExportBusyWindow(product, in: fixtures.exporting)]
+        try await windows.append(recordIdleBusyWindow(
+            milliseconds: windows[0].durationMilliseconds,
+            in: fixtures.editing
+        ))
+        try await windows.append(recordIdleBusyWindow(
+            milliseconds: windows[0].durationMilliseconds,
+            in: fixtures.editing
+        ))
+        try await windows.append(recordExportBusyWindow(product, in: fixtures.exporting))
         let exportDurations = windows.filter { $0.kind == "export" }.map(\.durationMilliseconds)
         let warm = exportDurations.reduce(0, +) / Double(exportDurations.count)
 
@@ -110,16 +140,18 @@ extension AppBackedEditorPerformanceTests {
                 product: product,
                 offsetMilliseconds: warm * fractions[index % fractions.count],
                 exportFirst: exportFirst,
-                in: app
+                in: fixtures
             )
             rounds.append(round)
             print(String(
-                format: "E9 TYPING progress %@ round %d: offset %.0f ms, %d during, load %.2f, %@",
-                product.pathExtension, index, round.offsetMilliseconds, round.duringExport.count,
-                round.loadAfter, round.exportResult
+                format: "E9 TYPING progress %@ %@ round %d: offset %.0f ms, %d during, load %.2f, %@",
+                fixtures.scenario.rawValue, product.pathExtension, index, round.offsetMilliseconds,
+                round.duringExport.count,
+                round.loadAfter, round.outcome.rawValue
             ))
         }
         let summary = ExportTypingSummary(
+            scenario: fixtures.scenario,
             product: product.pathExtension,
             configuration: Self.exportTypingConfiguration,
             warmExportMilliseconds: warm,
@@ -164,8 +196,11 @@ extension AppBackedEditorPerformanceTests {
         product: ExportCommandProduct,
         offsetMilliseconds: Double,
         exportFirst: Bool,
-        in app: AppFixture
+        in fixtures: ExportTypingFixtures
     ) async throws -> ExportTypingRound {
+        let app = fixtures.editing
+        let before = app.session.text
+        let frozen = fixtures.exporting.session.currentTextChange
         // Both bursts share one jittered schedule: keystrokes 40-120 ms apart, so they land
         // at different phases of the export's own work from round to round.
         var generator = SplitMix64(seed: ExportTypingStatistics.bootstrapSeed &+ UInt64(index))
@@ -182,22 +217,28 @@ extension AppBackedEditorPerformanceTests {
                 index: index,
                 offset: offsetMilliseconds,
                 schedule: schedule,
-                in: app
+                in: fixtures
             )
             try await pauseBetweenExportTypingArms(in: app)
-            withoutExport = try await typeWithoutExport(offset: offsetMilliseconds, schedule: schedule, in: app)
+            withoutExport = try await typeWithoutExport(offset: offsetMilliseconds, schedule: schedule, in: fixtures)
         } else {
-            withoutExport = try await typeWithoutExport(offset: offsetMilliseconds, schedule: schedule, in: app)
+            withoutExport = try await typeWithoutExport(offset: offsetMilliseconds, schedule: schedule, in: fixtures)
             try await pauseBetweenExportTypingArms(in: app)
             exportArm = try await typeDuringExport(
                 product,
                 index: index,
                 offset: offsetMilliseconds,
                 schedule: schedule,
-                in: app
+                in: fixtures
             )
         }
         try await pauseBetweenExportTypingArms(in: app)
+        let typed = String(repeating: "a", count: withoutExport.count + exportArm.samples.count)
+        XCTAssertTrue(app.session.text.utf8.elementsEqual((typed + before).utf8))
+        if fixtures.scenario == .secondDocument {
+            XCTAssertEqual(fixtures.exporting.session.version, frozen.version)
+            XCTAssertTrue(fixtures.exporting.session.text.utf8.elementsEqual(frozen.text.utf8))
+        }
         return ExportTypingRound(
             index: index,
             exportFirst: exportFirst,
@@ -205,9 +246,7 @@ extension AppBackedEditorPerformanceTests {
             withoutExport: withoutExport,
             exportArm: exportArm.samples,
             exportFinishedMilliseconds: exportArm.finishedMilliseconds,
-            exportResult: exportArm.result,
-            fenceChecked: exportArm.fenceChecked,
-            fenceHeld: exportArm.fenceHeld,
+            outcome: exportArm.outcome,
             loadBefore: loadBefore,
             loadAfter: Self.oneMinuteLoad()
         )

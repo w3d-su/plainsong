@@ -1,0 +1,168 @@
+{
+  "archiveRevision": "ca95c8b4f8eb35a1b951edc8231a1ddff96b4629",
+  "parentCheckoutAtBuild": "6f05863bad6a0c722f93ea37310249e649e68ecd",
+  "parentCheckoutAtLaunch": "256bb34d65439fb7c9ed5998ab4b944623b23e93",
+  "binarySHA256": {
+    "Plainsong": "74585920e9b158d7686fab9663a58046c09e5c784a06abdcb8a68edae166103e",
+    "PlainsongPDFRenderer": "7d31fad3c395aae66a0046b0629402f0d6f17018c3c818860cb9ee48fe8aa04f",
+    "PerformanceTests": "36fac7fb64ccf93cd879806ad4a587689163f5f4cb82014ad49e290aedd26851"
+  },
+  "recordsSHA256": "4909844a5d025e2936ac1270cc263f4d928894de160bf17266cfa9d3855ae938",
+  "configuration": "Release",
+  "entryLoad": 10.20068359375,
+  "endLoad": 9.64013671875,
+  "maxLoad": 14.0,
+  "exitCode": 0,
+  "logSHA256": "7931153643a7b8bfa5284f698d8b89455141e65e56b381fc934ba77b3305edfe",
+  "testOverlaySHA256": "1b854b5434003ecbd380fec612d2166b6763ea295722114d42edb6ed9e0406ee",
+  "html": {
+    "warmExportMilliseconds": 2443.4852915,
+    "roundCount": 16,
+    "fencedRounds": 16,
+    "roundsWithDuringSamples": 16,
+    "coveragePasses": true,
+    "isolationPasses": true,
+    "budgetPasses": true,
+    "firstKeystrokeDuringExport": {
+      "count": 16,
+      "max": 7.321916,
+      "median": 4.878104,
+      "overBudgetShare": 0,
+      "p95": 7.321916
+    },
+    "loadRange": [
+      8.58251953125,
+      14.34619140625
+    ],
+    "comparisons": [
+      {
+        "covered": true,
+        "duringExport": {
+          "count": 142,
+          "max": 11.010542,
+          "median": 4.8718330000000005,
+          "overBudgetShare": 0,
+          "p95": 5.867458
+        },
+        "isolationPasses": true,
+        "medianDifference": {
+          "estimate": -5.314,
+          "lower": -6.547125499999999,
+          "upper": -4.262875
+        },
+        "roundsWithDuringSamples": 16,
+        "shareWithinMargin": true,
+        "stratum": "burstStart",
+        "withoutExport": {
+          "count": 160,
+          "max": 17.217666,
+          "median": 10.185833,
+          "overBudgetShare": 0.01875,
+          "p95": 14.505541
+        }
+      },
+      {
+        "covered": true,
+        "duringExport": {
+          "count": 129,
+          "max": 6.586,
+          "median": 4.890833,
+          "overBudgetShare": 0,
+          "p95": 5.6845
+        },
+        "isolationPasses": true,
+        "medianDifference": {
+          "estimate": -4.251791999999999,
+          "lower": -4.9609995,
+          "upper": -3.6214380000000013
+        },
+        "roundsWithDuringSamples": 12,
+        "shareWithinMargin": true,
+        "stratum": "sustained",
+        "withoutExport": {
+          "count": 320,
+          "max": 44.481125,
+          "median": 9.142624999999999,
+          "overBudgetShare": 0.00625,
+          "p95": 13.758083
+        }
+      }
+    ],
+    "roundsWithSustainedSamples": 12
+  },
+  "pdf": {
+    "warmExportMilliseconds": 8346.893896,
+    "roundCount": 16,
+    "fencedRounds": 16,
+    "roundsWithDuringSamples": 16,
+    "coveragePasses": true,
+    "isolationPasses": true,
+    "budgetPasses": true,
+    "firstKeystrokeDuringExport": {
+      "count": 16,
+      "max": 7.195333,
+      "median": 5.787833,
+      "overBudgetShare": 0,
+      "p95": 7.195333
+    },
+    "loadRange": [
+      8.34375,
+      21.19775390625
+    ],
+    "comparisons": [
+      {
+        "covered": true,
+        "duringExport": {
+          "count": 160,
+          "max": 7.195333,
+          "median": 5.052771,
+          "overBudgetShare": 0,
+          "p95": 6.248042
+        },
+        "isolationPasses": true,
+        "medianDifference": {
+          "estimate": -5.772500000000001,
+          "lower": -6.4453119999999995,
+          "upper": -4.613771
+        },
+        "roundsWithDuringSamples": 16,
+        "shareWithinMargin": true,
+        "stratum": "burstStart",
+        "withoutExport": {
+          "count": 160,
+          "max": 37.230333,
+          "median": 10.825271,
+          "overBudgetShare": 0.01875,
+          "p95": 14.687417
+        }
+      },
+      {
+        "covered": true,
+        "duringExport": {
+          "count": 729,
+          "max": 12.274292,
+          "median": 4.948042,
+          "overBudgetShare": 0,
+          "p95": 5.911958
+        },
+        "isolationPasses": true,
+        "medianDifference": {
+          "estimate": -6.196687,
+          "lower": -6.6652914999999995,
+          "upper": -5.1970835
+        },
+        "roundsWithDuringSamples": 16,
+        "shareWithinMargin": true,
+        "stratum": "sustained",
+        "withoutExport": {
+          "count": 320,
+          "max": 20.024666,
+          "median": 11.144729,
+          "overBudgetShare": 0.021875,
+          "p95": 14.961333
+        }
+      }
+    ],
+    "roundsWithSustainedSamples": 16
+  }
+}

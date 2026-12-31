@@ -1,0 +1,107 @@
+{
+  "e9Ceiling": 6,
+  "originalE9WithUpdatedProbe": [
+    {
+      "name": "formal-1",
+      "buildOnlyEntryLoads": [
+        5.41162109375
+      ],
+      "deferredBeforeFirstSample": 28,
+      "deferredLoadRange": [
+        6.0166015625,
+        94.29736328125
+      ],
+      "measured": [
+        {
+          "load": 5.708984375,
+          "exit": 0,
+          "stdoutSHA256": "98af5ef71dbb2c493cd07851c7947059190b6b58545364fecde67edd03e9977c"
+        }
+      ]
+    }
+  ],
+  "candidateE9": [
+    {
+      "name": "formal-1",
+      "buildOnlyEntryLoads": [
+        3.83642578125
+      ],
+      "deferredBeforeFirstSample": 30,
+      "deferredLoadRange": [
+        6.94921875,
+        39.97607421875
+      ],
+      "measured": []
+    },
+    {
+      "name": "formal-2",
+      "buildOnlyEntryLoads": [],
+      "deferredBeforeFirstSample": 30,
+      "deferredLoadRange": [
+        12.48779296875,
+        30.60009765625
+      ],
+      "measured": []
+    },
+    {
+      "name": "formal-3",
+      "buildOnlyEntryLoads": [],
+      "deferredBeforeFirstSample": 30,
+      "deferredLoadRange": [
+        9.1484375,
+        21.28173828125
+      ],
+      "measured": []
+    },
+    {
+      "name": "formal-4",
+      "buildOnlyEntryLoads": [],
+      "deferredBeforeFirstSample": 30,
+      "deferredLoadRange": [
+        12.3154296875,
+        18.66943359375
+      ],
+      "measured": []
+    },
+    {
+      "name": "formal-5",
+      "buildOnlyEntryLoads": [],
+      "deferredBeforeFirstSample": 0,
+      "deferredLoadRange": [],
+      "measured": [
+        {
+          "load": 5.23583984375,
+          "exit": 0,
+          "stdoutSHA256": "64bfe945d686ad99144c46f5a8e347e6fedc39ffd51bb58e4f1856c60b32775d"
+        }
+      ]
+    }
+  ],
+  "coldCeiling": 14,
+  "coldStartsDelayed": [
+    {
+      "name": "integrated-full",
+      "initialLaunches": 0,
+      "checks": 25,
+      "loadRange": [
+        23.01171875,
+        43.689453125
+      ],
+      "firstAdmissionLogSHA256": "34ef9190f371b5774fe7319838dcfe596027eb61ece7ddc094e654398b0dbc2f",
+      "restoredLaunches": 8,
+      "lateLaunchAdmissions": 0
+    },
+    {
+      "name": "integrated-short-2",
+      "initialLaunches": 0,
+      "checks": 25,
+      "loadRange": [
+        16.30224609375,
+        23.8193359375
+      ],
+      "firstAdmissionLogSHA256": "739d9574fcee9bdd7ad83b2e617f4edd0b94479ffd688f9cf72fdaec0113b241",
+      "restoredLaunches": 8,
+      "lateLaunchAdmissions": 0
+    }
+  ]
+}

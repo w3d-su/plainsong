@@ -19,6 +19,7 @@ export function patchPreviewRoot(
   nextRoot: HTMLElement,
   coordinator: MermaidRenderCoordinator,
   slots?: PreviewMathSlots,
+  isExport = false,
 ): Promise<void> {
   const math = new MathDOMPatch(nextRoot, slots);
   const descriptors = prepareMermaidBlocks(nextRoot, coordinator);
@@ -45,6 +46,7 @@ export function patchPreviewRoot(
     pendingWrappers,
     descriptors,
     coordinator,
+    isExport,
   );
 }
 
@@ -91,6 +93,7 @@ export async function renderPendingMermaidBlocks(
   pendingWrappers: ReadonlySet<HTMLElement>,
   descriptors: PreparedMermaidBlocks,
   coordinator: MermaidRenderCoordinator,
+  isExport = false,
 ): Promise<void> {
   const pendingBlocks: Array<{
     descriptor: MermaidBlockDescriptor;
@@ -116,11 +119,22 @@ export async function renderPendingMermaidBlocks(
     (left, right) => left.descriptor.ordinal - right.descriptor.ordinal,
   );
 
+  // Each Mermaid call measures a temporary diagram in the live page. Installing
+  // an SVG between calls forces the next measurement to lay out every earlier
+  // diagram again. Keep the export placeholders pending until the last read.
+  // Live preview still shows each result as soon as it is available.
+  const ready: (() => void)[] = [];
   for (const { descriptor, wrapper } of pendingBlocks) {
     const outcome = await coordinator.render(descriptor);
-    if (!liveRoot.contains(wrapper)) continue;
-    applyMermaidBlockOutcome(wrapper, descriptor, outcome);
+    const publish = () => {
+      if (coordinator.isCurrent(descriptor) && liveRoot.contains(wrapper)) {
+        applyMermaidBlockOutcome(wrapper, descriptor, outcome);
+      }
+    };
+    if (isExport) ready.push(publish);
+    else publish();
   }
+  for (const insert of ready) insert();
 }
 
 export async function rerenderVisibleMermaidBlocks(

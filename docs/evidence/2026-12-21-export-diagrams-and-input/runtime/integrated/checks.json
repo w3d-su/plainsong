@@ -1,0 +1,135 @@
+{
+  "activation": {
+    "observations": [
+      {
+        "product": "pdf",
+        "registered": 101,
+        "unavailable": 0,
+        "unexpected": 0
+      },
+      {
+        "product": "html",
+        "registered": 93,
+        "unavailable": 4,
+        "unexpected": 0
+      }
+    ],
+    "parent": "da422ce028e69d798ba6a614c7acc3ef1757dc4558ba0dac5c467bcc48b90a2b",
+    "renderer": "d31006bfd1c7c1aa9604712703463557d62129a519cb79569c1e2c80ce8476a3"
+  },
+  "clean": {
+    "entitlements": {
+      "com.apple.security.app-sandbox": true,
+      "com.apple.security.inherit": true
+    },
+    "executableBytes": 4483568,
+    "runs": [
+      {
+        "container": false,
+        "refusal": "network-policy: The operation couldn\u2019t be completed. (NSURLErrorDomain error -1008.)"
+      },
+      {
+        "bytes": 10556,
+        "container": true,
+        "pdfSHA256": "ad28482ace42e627c47f94af1a6b16055166b2bd9d71acaa3d70fce4ac1a4abd",
+        "version": 11
+      },
+      {
+        "bytes": 10556,
+        "container": true,
+        "pdfSHA256": "ad28482ace42e627c47f94af1a6b16055166b2bd9d71acaa3d70fce4ac1a4abd",
+        "version": 11
+      },
+      {
+        "container": false,
+        "refusal": "network-policy: The operation couldn\u2019t be completed. (NSURLErrorDomain error -1008.)"
+      }
+    ],
+    "sha256": "d31006bfd1c7c1aa9604712703463557d62129a519cb79569c1e2c80ce8476a3"
+  },
+  "offline": {
+    "entitlements": {
+      "com.apple.security.app-sandbox": true,
+      "com.apple.security.inherit": true
+    },
+    "executableBytes": 4483568,
+    "runs": [
+      {
+        "html": {
+          "bytes": 381239,
+          "container": true,
+          "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6",
+          "version": 11
+        },
+        "pdf": {
+          "bytes": 10556,
+          "container": true,
+          "pdfSHA256": "13a157dbe852433a5c9bdce9adf1210de87dd307dd2ffa3fa2d46554f3b16c5a",
+          "version": 11
+        },
+        "rendererConnections": 0,
+        "unfilteredAfter": 4,
+        "unfilteredBefore": 4
+      }
+    ],
+    "sha256": "d31006bfd1c7c1aa9604712703463557d62129a519cb79569c1e2c80ce8476a3"
+  },
+  "parent-exit": {
+    "entitlements": {
+      "com.apple.security.app-sandbox": true,
+      "com.apple.security.inherit": true
+    },
+    "executableBytes": 4483568,
+    "runs": [
+      {
+        "parentExitToReapMs": 10.364
+      }
+    ],
+    "sha256": "d31006bfd1c7c1aa9604712703463557d62129a519cb79569c1e2c80ce8476a3"
+  },
+  "products": {
+    "Plainsong": "26c49853b2d30cd563f4b463b36f294b06cce3896bbbcbe547f0e56f120f4a78",
+    "PlainsongPDFRenderer": "d31006bfd1c7c1aa9604712703463557d62129a519cb79569c1e2c80ce8476a3",
+    "bundle.js": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca"
+  },
+  "slow-render": {
+    "entitlements": {
+      "com.apple.security.app-sandbox": true,
+      "com.apple.security.inherit": true
+    },
+    "executableBytes": 4483568,
+    "runs": [
+      {
+        "bytes": 381239,
+        "container": true,
+        "elapsedSeconds": 3.56,
+        "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6",
+        "timing": null,
+        "version": 11
+      },
+      {
+        "bytes": 10556,
+        "container": true,
+        "elapsedSeconds": 3.091,
+        "pdfSHA256": "f7a7713af739a1edce8f619c1f5cf016b057f37299ee2f63097666205fed0114",
+        "timing": null,
+        "version": 11
+      },
+      {
+        "bytes": 0,
+        "elapsedSeconds": 3.025,
+        "output": "html",
+        "refusal": "stale-or-missing-render",
+        "requestedVersion": 12
+      },
+      {
+        "bytes": 0,
+        "elapsedSeconds": 15.902,
+        "output": "pdf",
+        "refusal": "timeout",
+        "requestedVersion": 13
+      }
+    ],
+    "sha256": "d31006bfd1c7c1aa9604712703463557d62129a519cb79569c1e2c80ce8476a3"
+  }
+}

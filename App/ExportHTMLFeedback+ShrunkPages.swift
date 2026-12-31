@@ -7,7 +7,7 @@ extension ExportHTMLNoticeMapper {
     static func shrunkPagesDetail(_ shrunkPages: [ExportPDFShrunkPage]) -> String {
         guard !shrunkPages.isEmpty else { return "" }
         let minimumScale = shrunkPages.map(\.scale).min() ?? 1
-        let percent = Int((minimumScale * 100).rounded(.down))
+        guard let percent = Int(exactly: (minimumScale * 100).rounded(.down)) else { return "" }
         let percentText = percent == 0 ? "less than 1%" : "\(percent)%"
         let advice = " A line or table is very wide; adding line breaks or splitting " +
             "the table would make it readable."

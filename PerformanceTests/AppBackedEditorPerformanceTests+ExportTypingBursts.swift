@@ -12,9 +12,7 @@ extension AppBackedEditorPerformanceTests {
     struct ExportTypingArm {
         let samples: [ExportTypingSample]
         let finishedMilliseconds: Double?
-        let result: String
-        let fenceChecked: Bool
-        let fenceHeld: Bool
+        let outcome: ExportTypingOutcome
     }
 
     /// Waits `offset` with the editor idle, as the export arm does while its export starts,
@@ -23,7 +21,7 @@ extension AppBackedEditorPerformanceTests {
     func typeWithoutExport(
         offset: Double,
         schedule: [Double],
-        in app: AppFixture
+        in fixtures: ExportTypingFixtures
     ) async throws -> [ExportTypingSample] {
         let start = ContinuousClock.now
         var samples: [ExportTypingSample] = []
@@ -31,7 +29,7 @@ extension AppBackedEditorPerformanceTests {
             let scheduled = start + .milliseconds(offset + schedule[position])
             try await Task.sleep(until: scheduled, tolerance: .zero, clock: .continuous)
             await samples.append(timeExportTypingKeystroke(
-                in: app, position: position, scheduled: scheduled, armStart: start, exportOperationID: nil
+                in: fixtures, position: position, scheduled: scheduled, armStart: start, exportOperationID: nil
             ))
         }
         return samples
@@ -44,11 +42,14 @@ extension AppBackedEditorPerformanceTests {
         index: Int,
         offset: Double,
         schedule: [Double],
-        in app: AppFixture
+        in fixtures: ExportTypingFixtures
     ) async throws -> ExportTypingArm {
+        let app = fixtures.exporting
         let destination = app.rootURL.appendingPathComponent("round-\(index).\(product.pathExtension)")
+        defer { try? FileManager.default.removeItem(at: destination) }
         let start = ContinuousClock.now
         let operation = try await startExportTypingOperation(product, to: destination, in: app)
+        defer { operation.task.cancel() }
         var samples: [ExportTypingSample] = []
         var dueAfterFinish = 0
         while dueAfterFinish < Self.exportTypingTailKeystrokes {
@@ -60,7 +61,7 @@ extension AppBackedEditorPerformanceTests {
             try await Task.sleep(until: scheduled, tolerance: .zero, clock: .continuous)
             let active = app.appState.exportHTMLOperations.activeOperationID == operation.operationID
             await samples.append(timeExportTypingKeystroke(
-                in: app,
+                in: fixtures,
                 position: position,
                 scheduled: scheduled,
                 armStart: start,
@@ -77,43 +78,39 @@ extension AppBackedEditorPerformanceTests {
                 samples[index].duringExport = samples[index].scheduledMilliseconds < finished
             }
         }
-        // Only a first keystroke that ran while the export was active proves the fence.
-        let fenceChecked = samples.first?.exportActiveAtStart == true
-        let wroteFile = FileManager.default.fileExists(atPath: destination.path)
-        let fenceHeld = operation.box.result == .stopped(.documentChanged) && !wroteFile
-        if fenceChecked {
-            XCTAssertTrue(
-                fenceHeld,
-                "A keystroke fences the \(product) export: \(String(describing: operation.box.result))"
-            )
+        let outcome: ExportTypingOutcome
+        switch operation.box.result {
+        case .stopped(.documentChanged) where !FileManager.default.fileExists(atPath: destination.path):
+            outcome = .cancelledWithoutWriting
+        case let .exported(commit, omissions, _) where commit.selectedURL == destination && omissions == 1274:
+            let output: ExportRendererOutput = product == .html ? .html : .pdf
+            let bytes = try Data(contentsOf: destination)
+            outcome = output.accepts(bytes) ? .exported : .invalid
+        default:
+            outcome = .invalid
         }
-        try? FileManager.default.removeItem(at: destination)
-        return ExportTypingArm(
-            samples: samples,
-            finishedMilliseconds: finished,
-            result: operation.box.result.map { String(describing: $0) } ?? "none",
-            fenceChecked: fenceChecked,
-            fenceHeld: fenceHeld
-        )
+        return ExportTypingArm(samples: samples, finishedMilliseconds: finished, outcome: outcome)
     }
 
     /// One keystroke: the existing hosted measure, its main-thread CPU, its start delay, and
     /// whether the synchronous insertion left the export's operation and task as they were.
     func timeExportTypingKeystroke(
-        in app: AppFixture,
+        in fixtures: ExportTypingFixtures,
         position: Int,
         scheduled: ContinuousClock.Instant,
         armStart: ContinuousClock.Instant,
         exportOperationID: UInt64?
     ) async -> ExportTypingSample {
+        let app = fixtures.editing
+        let owner = fixtures.exporting.appState
         let began = ContinuousClock.now
         let cpuBefore = ExportTypingBusyMonitor.threadCPUMilliseconds()
         var untouched = true
         let handler = await measureHostedUpdate(in: app.editor) {
             app.editor.textView.insertText("a", replacementRange: .notFound)
             // Read in both arms so the timed work is the same; only the export arm can differ.
-            let operationID = app.appState.exportHTMLOperations.activeOperationID
-            let cancelled = app.appState.exportHTMLOperations.activeTask?.isCancelled == true
+            let operationID = owner.exportHTMLOperations.activeOperationID
+            let cancelled = owner.exportHTMLOperations.activeTask?.isCancelled == true
             untouched = operationID == exportOperationID && !cancelled
         }
         let cpu = ExportTypingBusyMonitor.threadCPUMilliseconds() - cpuBefore
@@ -166,18 +163,21 @@ extension AppBackedEditorPerformanceTests {
         windows: [ExportBusyWindow],
         isSmoke: Bool
     ) throws -> [String] {
-        summary.lines.forEach { print($0) }
+        // Two smoke rounds cannot satisfy the four-round timing floor.
+        if !isSmoke { summary.lines.forEach { print($0) } }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let report = try encoder.encode(ExportTypingReport(summary: summary, rounds: rounds, windows: windows))
         print("E9 TYPING JSON " + String(decoding: report, as: UTF8.self))
-        let product = summary.product
+        let product = "\(summary.scenario.rawValue) \(summary.product)"
         var failures: [String] = []
         if summary.untouchedViolations > 0 { failures.append("A keystroke changed the \(product) export's state") }
-        if summary.fenceFailures > 0 { failures.append("A fenced \(product) export did not stop or wrote a file") }
+        if summary.outcomeFailures > 0 { failures.append("Unexpected cancellation or publication for \(product)") }
+        if summary.activeRounds == 0 { failures.append("No first key began during the \(product) export") }
         if summary.roundsWithDuringSamples == 0 { failures.append("No keystroke fell during the \(product) export") }
         if isSmoke {
-            print("E9 TYPING SMOKE \(product): correctness only, no timing evidence")
+            let result = failures.isEmpty ? "PASS" : "FAIL"
+            print("E9 TYPING SMOKE \(product) \(result): correctness only, no timing evidence")
             return failures
         }
         #if DEBUG

@@ -45,6 +45,33 @@ settings:
     CURRENT_PROJECT_VERSION: 1
 
 targets:
+  PlainsongPDFRenderer:
+    type: tool
+    platform: macOS
+    sources:
+      - App/PDFRenderer/PlainsongPDFRenderer.swift
+      - App/ExportPDFTransport.swift
+    dependencies:
+      - package: MarkdownCore
+      - package: PreviewKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.plainsong.editor.PDFRenderer
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        INFOPLIST_KEY_LSBackgroundOnly: YES
+        CODE_SIGN_ENTITLEMENTS: App/PDFRenderer/PlainsongPDFRenderer.entitlements
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
+        SKIP_INSTALL: YES
+        PLAINSONG_STRIP_SHIPPED_BINARY: NO
+      configs:
+        Release:
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+          DEPLOYMENT_POSTPROCESSING: $(PLAINSONG_STRIP_SHIPPED_BINARY)
+          STRIP_INSTALLED_PRODUCT: $(PLAINSONG_STRIP_SHIPPED_BINARY)
+          STRIP_STYLE: all
   Plainsong:
     type: application
     platform: macOS
@@ -54,6 +81,7 @@ targets:
           - "Info.plist"
           - "*.entitlements"
           - "Resources/preview"
+          - "PDFRenderer"
       - path: App/Resources/preview
         type: folder
         buildPhase: resources
@@ -62,12 +90,42 @@ targets:
       - path: LICENSE
         buildPhase: resources
     dependencies:
+      - target: PlainsongPDFRenderer
+        embed: true
+        link: false
+        codeSign: true
+        copy:
+          destination: executables
       - package: MarkdownCore
       - package: EditorKit
       - package: PreviewKit
       - package: WorkspaceKit
       - package: Sparkle
         product: Sparkle
+    postBuildScripts:
+      - name: Remove XCTest-only exceptions from the local PDF test helper
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - "$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/PlainsongPDFRenderer"
+          - "$(SRCROOT)/App/PDFRenderer/PlainsongPDFRenderer.entitlements"
+        script: |
+          set -eu
+          [ "${PLAINSONG_STRIP_SHIPPED_BINARY:-}" = "NO" ] || exit 0
+          [ "${ENABLE_HARDENED_RUNTIME:-}" != "YES" ] || exit 0
+          helper="$SCRIPT_INPUT_FILE_0"
+          identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+          case "$identity" in
+            -) /usr/bin/codesign -dvv "$helper" 2>&1 | /usr/bin/grep -qx 'Signature=adhoc' || exit 0 ;;
+            "") exit 0 ;;
+            *) case "${EXPANDED_CODE_SIGN_IDENTITY_NAME:-}" in
+                 "Apple Development: "*|"Mac Developer: "*) ;;
+                 *) exit 0 ;;
+               esac ;;
+          esac
+          /usr/bin/codesign -d --entitlements - --xml "$helper" 2>/dev/null |
+            /usr/bin/grep -q '<string>com.apple.testmanagerd</string>' || exit 0
+          /usr/bin/codesign --force --sign "$identity" --preserve-metadata=identifier --entitlements "$SCRIPT_INPUT_FILE_1" "$helper"
+          /usr/bin/codesign --verify --strict "$helper"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.plainsong.editor
@@ -78,7 +136,7 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: NO
         # Scripts/release.sh passes PLAINSONG_STRIP_SHIPPED_BINARY=YES, so only the
-        # shipped app is stripped: Release test runs (the perf harness) still link
+        # shipped app and renderer are stripped: Release test runs (the perf harness) still link
         # their bundles against an unstripped app, and SwiftPM's object-file
         # targets are never stripped (a command-line STRIP_* override strips them
         # too and fails the build).

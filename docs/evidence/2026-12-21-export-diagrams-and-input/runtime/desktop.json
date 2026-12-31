@@ -1,0 +1,263 @@
+{
+  "testBundle": {
+    "bundleID": "app.plainsong.editor.diagram396.final-source",
+    "mainArm64TextSHA256": "bdb4c95fa81aa390e05e6e4f5392f90389bb98eb1d8ea60c45a8d5f8d6ae482c",
+    "rendererSHA256": "b93fe61f4db5af45e92348c2693d17042ffd733600f235619f98b0d8f093192c",
+    "previewBundleSHA256": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+    "rightsSHA256": "82914b8a6149fd9b8784b38badf9f03e4b4e6c51937188f6e73a67fa7eafe460"
+  },
+  "results": {
+    "Mermaid-160.html": {
+      "count": 160,
+      "bytes": 3361502,
+      "sha256": "a6dddf55763aba5669c3907c6b26a03721d5ca6d3c4e59524a36b911df2e57b9"
+    },
+    "Mermaid-160.pdf": {
+      "count": 160,
+      "bytes": 47928,
+      "sha256": "178f29dc81de5cd4529294774d237b93724f44d5f254f622ab88a2f3422785e3",
+      "pages": [
+        {
+          "width": 800,
+          "height": 14386,
+          "boxes": 342,
+          "connectors": 228,
+          "minRowGap": 42,
+          "topClearance": 146,
+          "bottomClearance": 30,
+          "rgbSHA256": "91b1820b759ec8c3796c0ce45bc86fce86736f8754cefb61584b20658bfd66dc"
+        },
+        {
+          "width": 800,
+          "height": 5508,
+          "boxes": 138,
+          "connectors": 92,
+          "minRowGap": 42,
+          "topClearance": 12,
+          "bottomClearance": 15,
+          "rgbSHA256": "60b9ec650d98d1594e8ed52b234bb8fd27c4060c6f81cb6ef2312e425bae6212"
+        }
+      ]
+    },
+    "Mermaid-320.html": {
+      "count": 320,
+      "bytes": 6360062,
+      "sha256": "f7387562ca5315caf36f3b5b715f6c8098f6bcad9902a696dffd668de9df0a07"
+    },
+    "Mermaid-320.pdf": {
+      "count": 320,
+      "bytes": 79490,
+      "sha256": "fbddf38d9984ddaafa8d6ea5cf1cefdb12ab5cc118f81e700a0f6bb155bd3760",
+      "pages": [
+        {
+          "width": 800,
+          "height": 14386,
+          "boxes": 342,
+          "connectors": 228,
+          "minRowGap": 42,
+          "topClearance": 146,
+          "bottomClearance": 30,
+          "rgbSHA256": "91b1820b759ec8c3796c0ce45bc86fce86736f8754cefb61584b20658bfd66dc"
+        },
+        {
+          "width": 800,
+          "height": 14400,
+          "boxes": 360,
+          "connectors": 240,
+          "minRowGap": 42,
+          "topClearance": 12,
+          "bottomClearance": 21,
+          "rgbSHA256": "b5e12448ad9712c08c27196abf1dbffc7bb42b7786d6199b463d25e2454fe7e3"
+        },
+        {
+          "width": 800,
+          "height": 10321,
+          "boxes": 258,
+          "connectors": 172,
+          "minRowGap": 42,
+          "topClearance": 21,
+          "bottomClearance": 15,
+          "rgbSHA256": "7aaa0a3ce46258103ecd275f25df97b74827378d74c47ff2990529c753303730"
+        }
+      ]
+    },
+    "inside": {
+      "summary": {
+        "files": {
+          "Powerbox.html": {
+            "bytes": 382185,
+            "sha256": "35062559e00e3981247dbc2f523d57c30f37a88803ea9dd73141731779c08568"
+          },
+          "Powerbox.pdf": {
+            "bytes": 12454,
+            "sha256": "edb3281639afe4de1c6349f1279695726ea29fdcf39107d1991fa623abf34f54"
+          }
+        },
+        "matchedPNGs": [
+          "ffa687cbfcfe5d2d43b38a94a7b69011e8309030ce1169b8986c138c9f1c73cb",
+          "66a19817bcd9ab87604ca9fe7b92eb4f8dc92e5cfe0fa46191e61dde79ea36b2"
+        ],
+        "inertOriginalSources": [
+          "media/direct.png",
+          "legal.png"
+        ],
+        "htmlBlockedPlaceholders": 1,
+        "pdfText": [
+          "Powerbox 396",
+          "Direct",
+          "Linked",
+          "Outside",
+          "Blue blocked"
+        ],
+        "pdfPixelsAt2xRedGreenBlue": [
+          28672,
+          28672,
+          0
+        ]
+      },
+      "sha256": {
+        "html": "35062559e00e3981247dbc2f523d57c30f37a88803ea9dd73141731779c08568",
+        "pdf": "edb3281639afe4de1c6349f1279695726ea29fdcf39107d1991fa623abf34f54"
+      }
+    },
+    "outside": {
+      "summary": {
+        "files": {
+          "Powerbox.html": {
+            "bytes": 382185,
+            "sha256": "35062559e00e3981247dbc2f523d57c30f37a88803ea9dd73141731779c08568"
+          },
+          "Powerbox.pdf": {
+            "bytes": 12454,
+            "sha256": "081718379a90951432c8f90d66a24cf15dc84f9d954eabe9d3c5cbd74d095106"
+          }
+        },
+        "matchedPNGs": [
+          "ffa687cbfcfe5d2d43b38a94a7b69011e8309030ce1169b8986c138c9f1c73cb",
+          "66a19817bcd9ab87604ca9fe7b92eb4f8dc92e5cfe0fa46191e61dde79ea36b2"
+        ],
+        "inertOriginalSources": [
+          "media/direct.png",
+          "legal.png"
+        ],
+        "htmlBlockedPlaceholders": 1,
+        "pdfText": [
+          "Powerbox 396",
+          "Direct",
+          "Linked",
+          "Outside",
+          "Blue blocked"
+        ],
+        "pdfPixelsAt2xRedGreenBlue": [
+          28672,
+          28672,
+          0
+        ]
+      },
+      "sha256": {
+        "html": "35062559e00e3981247dbc2f523d57c30f37a88803ea9dd73141731779c08568",
+        "pdf": "081718379a90951432c8f90d66a24cf15dc84f9d954eabe9d3c5cbd74d095106"
+      }
+    }
+  },
+  "events": [
+    {
+      "action": "html",
+      "area": "inside",
+      "name": "Mermaid-160",
+      "ok": true,
+      "secondsIncludingAX": 3.146,
+      "size": 3361502
+    },
+    {
+      "action": "pdf",
+      "area": "inside",
+      "name": "Mermaid-160",
+      "ok": true,
+      "secondsIncludingAX": 3.169,
+      "size": 47928
+    },
+    {
+      "action": "print",
+      "area": "inside",
+      "cancelled": true,
+      "name": "Mermaid-160",
+      "pages": [
+        "AXRadioButton All 19 Pages "
+      ],
+      "panelSeconds": 3.528
+    },
+    {
+      "action": "print",
+      "area": "inside",
+      "cancelled": true,
+      "name": "Mermaid-160",
+      "pages": [
+        "AXRadioButton All 19 Pages "
+      ],
+      "panelSeconds": 3.198
+    },
+    {
+      "action": "open",
+      "area": "inside",
+      "name": "Mermaid-320",
+      "opened": true
+    },
+    {
+      "action": "html",
+      "area": "inside",
+      "name": "Mermaid-320",
+      "ok": true,
+      "secondsIncludingAX": 4.906,
+      "size": 6360062
+    },
+    {
+      "action": "pdf",
+      "area": "inside",
+      "name": "Mermaid-320",
+      "ok": true,
+      "secondsIncludingAX": 5.808,
+      "size": 79490
+    },
+    {
+      "action": "folder",
+      "area": "inside",
+      "granted": true,
+      "name": "Powerbox"
+    },
+    {
+      "action": "html",
+      "area": "inside",
+      "name": "Powerbox",
+      "ok": true,
+      "secondsIncludingAX": 0.972,
+      "size": 382185
+    },
+    {
+      "action": "pdf",
+      "area": "inside",
+      "name": "Powerbox",
+      "ok": true,
+      "secondsIncludingAX": 0.983,
+      "size": 12454
+    },
+    {
+      "action": "html",
+      "area": "outside",
+      "name": "Powerbox",
+      "ok": true,
+      "secondsIncludingAX": 1.02,
+      "size": 382185
+    },
+    {
+      "action": "pdf",
+      "area": "outside",
+      "name": "Powerbox",
+      "ok": true,
+      "secondsIncludingAX": 1.117,
+      "size": 12454
+    }
+  ],
+  "method": "File menu, accessibility-driven Open and Save panels in a sandboxed ad hoc Release test copy. Durations include the controller and filesystem polling. No print job submitted.",
+  "additionalPanel": "The first 19-page print panel raised a system prompt about local network access. Cancelled the panel, declined printer discovery for this isolated copy, then repeated twice with timing."
+}

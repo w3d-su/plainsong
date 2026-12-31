@@ -1,0 +1,266 @@
+{
+  "testBundle": {
+    "bundleID": "app.plainsong.editor.diagram396.release3",
+    "mainArm64TextSHA256": "59bcb8937c9377794bf1941c4052b23d59f7d61ce2f8f45eb29bbbd3e9dc7023",
+    "rendererSHA256": "3e7dc8bca4f21a55eb0c198435993b15ce19360c350d6bdb9ffcebff46270f2b",
+    "previewBundleSHA256": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+    "rightsSHA256": "82914b8a6149fd9b8784b38badf9f03e4b4e6c51937188f6e73a67fa7eafe460"
+  },
+  "results": {
+    "Mermaid-160.html": {
+      "count": 160,
+      "bytes": 3438531,
+      "sha256": "aa47ac40bc31cf1c6686185aae7566783d6586dec032d4413ccbb5fb03c52c5a"
+    },
+    "Mermaid-160.pdf": {
+      "count": 160,
+      "bytes": 48473,
+      "sha256": "ad0bb89726763b68e894203e4fc03e19fe54c321d962b73f92daa3a6be1e91d0",
+      "pages": [
+        {
+          "width": 800,
+          "height": 14386,
+          "boxes": 342,
+          "connectors": 228,
+          "minRowGap": 42,
+          "topClearance": 146,
+          "bottomClearance": 30,
+          "rgbSHA256": "f2a220b27d095d809c387e88e561c275c661c816b689d786bab3ed874efee095"
+        },
+        {
+          "width": 800,
+          "height": 5508,
+          "boxes": 138,
+          "connectors": 92,
+          "minRowGap": 42,
+          "topClearance": 12,
+          "bottomClearance": 15,
+          "rgbSHA256": "f840e14a8f477c01564001e320ccc3f128b737e34ee70956719f8429ad833477"
+        }
+      ]
+    },
+    "Mermaid-320.html": {
+      "count": 320,
+      "bytes": 6515331,
+      "sha256": "c6526220db3b09c8c201da30d378319dc092c91ed5ab04d074dc07e52e3a5347"
+    },
+    "Mermaid-320.pdf": {
+      "count": 320,
+      "bytes": 80606,
+      "sha256": "00ed4d8866925e60ac746097156b3b535bfb780a1663d760e88484c8404815dc",
+      "pages": [
+        {
+          "width": 800,
+          "height": 14386,
+          "boxes": 342,
+          "connectors": 228,
+          "minRowGap": 42,
+          "topClearance": 146,
+          "bottomClearance": 30,
+          "rgbSHA256": "f2a220b27d095d809c387e88e561c275c661c816b689d786bab3ed874efee095"
+        },
+        {
+          "width": 800,
+          "height": 14400,
+          "boxes": 360,
+          "connectors": 240,
+          "minRowGap": 42,
+          "topClearance": 12,
+          "bottomClearance": 21,
+          "rgbSHA256": "d37c9e0015f75d4ea7fbda538355f02ba42bfa26cfa98276fe9741f1d4b1beec"
+        },
+        {
+          "width": 800,
+          "height": 10321,
+          "boxes": 258,
+          "connectors": 172,
+          "minRowGap": 42,
+          "topClearance": 21,
+          "bottomClearance": 15,
+          "rgbSHA256": "098c79ef3d06ffc65bf3a762338501ce18ea569580c368a872977d8ba520fb38"
+        }
+      ]
+    },
+    "inside": {
+      "summary": {
+        "files": {
+          "Powerbox.html": {
+            "bytes": 382184,
+            "sha256": "8dfbf6929b17149d62cb12ebd17affa006b3d2f5755a18c94df77bbc916e61b2"
+          },
+          "Powerbox.pdf": {
+            "bytes": 12459,
+            "sha256": "f357b6fdc8b4c66bf4938219e3fe78e4908374a05ce179f3779471fb6f0559fe"
+          }
+        },
+        "matchedPNGs": [
+          "ffa687cbfcfe5d2d43b38a94a7b69011e8309030ce1169b8986c138c9f1c73cb",
+          "66a19817bcd9ab87604ca9fe7b92eb4f8dc92e5cfe0fa46191e61dde79ea36b2"
+        ],
+        "inertOriginalSources": [
+          "media/direct.png",
+          "legal.png"
+        ],
+        "htmlBlockedPlaceholders": 1,
+        "pdfText": [
+          "Powerbox 396",
+          "Direct",
+          "Linked",
+          "Outside",
+          "Blue blocked"
+        ],
+        "pdfPixelsAt2xRedGreenBlue": [
+          28672,
+          28672,
+          0
+        ]
+      },
+      "sha256": {
+        "html": "8dfbf6929b17149d62cb12ebd17affa006b3d2f5755a18c94df77bbc916e61b2",
+        "pdf": "f357b6fdc8b4c66bf4938219e3fe78e4908374a05ce179f3779471fb6f0559fe"
+      }
+    },
+    "outside": {
+      "summary": {
+        "files": {
+          "Powerbox.html": {
+            "bytes": 382184,
+            "sha256": "8dfbf6929b17149d62cb12ebd17affa006b3d2f5755a18c94df77bbc916e61b2"
+          },
+          "Powerbox.pdf": {
+            "bytes": 12459,
+            "sha256": "18dcdfca29cd4fa2e41d15a7eaa03c1dc65410050b159f3b4a900b791eb76ced"
+          }
+        },
+        "matchedPNGs": [
+          "ffa687cbfcfe5d2d43b38a94a7b69011e8309030ce1169b8986c138c9f1c73cb",
+          "66a19817bcd9ab87604ca9fe7b92eb4f8dc92e5cfe0fa46191e61dde79ea36b2"
+        ],
+        "inertOriginalSources": [
+          "media/direct.png",
+          "legal.png"
+        ],
+        "htmlBlockedPlaceholders": 1,
+        "pdfText": [
+          "Powerbox 396",
+          "Direct",
+          "Linked",
+          "Outside",
+          "Blue blocked"
+        ],
+        "pdfPixelsAt2xRedGreenBlue": [
+          28672,
+          28672,
+          0
+        ]
+      },
+      "sha256": {
+        "html": "8dfbf6929b17149d62cb12ebd17affa006b3d2f5755a18c94df77bbc916e61b2",
+        "pdf": "18dcdfca29cd4fa2e41d15a7eaa03c1dc65410050b159f3b4a900b791eb76ced"
+      }
+    }
+  },
+  "events": [
+    {
+      "action": "folder",
+      "area": "inside",
+      "granted": true,
+      "name": "Powerbox"
+    },
+    {
+      "action": "html",
+      "area": "inside",
+      "name": "Mermaid-160",
+      "ok": true,
+      "secondsIncludingAX": 3.111,
+      "size": 3438531
+    },
+    {
+      "action": "pdf",
+      "area": "inside",
+      "name": "Mermaid-160",
+      "ok": true,
+      "secondsIncludingAX": 3.094,
+      "size": 48473
+    },
+    {
+      "action": "print",
+      "area": "inside",
+      "cancelled": true,
+      "name": "Mermaid-160",
+      "pages": [
+        "AXRadioButton All 19 Pages "
+      ],
+      "panelSeconds": 3.732
+    },
+    {
+      "action": "print",
+      "area": "inside",
+      "cancelled": true,
+      "name": "Mermaid-160",
+      "pages": [
+        "AXRadioButton All 19 Pages "
+      ],
+      "panelSeconds": 3.29
+    },
+    {
+      "action": "print",
+      "area": "inside",
+      "cancelled": true,
+      "name": "Mermaid-160",
+      "pages": [
+        "AXRadioButton All 19 Pages "
+      ],
+      "panelSeconds": 3.15
+    },
+    {
+      "action": "html",
+      "area": "inside",
+      "name": "Mermaid-320",
+      "ok": true,
+      "secondsIncludingAX": 4.928,
+      "size": 6515331
+    },
+    {
+      "action": "pdf",
+      "area": "inside",
+      "name": "Mermaid-320",
+      "ok": true,
+      "secondsIncludingAX": 5.29,
+      "size": 80606
+    },
+    {
+      "action": "html",
+      "area": "inside",
+      "name": "Powerbox",
+      "ok": true,
+      "secondsIncludingAX": 1.084,
+      "size": 382184
+    },
+    {
+      "action": "pdf",
+      "area": "inside",
+      "name": "Powerbox",
+      "ok": true,
+      "secondsIncludingAX": 0.957,
+      "size": 12459
+    },
+    {
+      "action": "html",
+      "area": "outside",
+      "name": "Powerbox",
+      "ok": true,
+      "secondsIncludingAX": 0.975,
+      "size": 382184
+    },
+    {
+      "action": "pdf",
+      "area": "outside",
+      "name": "Powerbox",
+      "ok": true,
+      "secondsIncludingAX": 1.017,
+      "size": 12459
+    }
+  ],
+  "method": "File menu, accessibility-driven Open and Save panels in a sandboxed ad hoc Release test copy. Durations include the controller and filesystem polling. No print job submitted."
+}

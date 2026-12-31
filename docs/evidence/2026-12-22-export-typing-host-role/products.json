@@ -1,0 +1,61 @@
+{
+ "main": "a102dcd34461b05ddef6167bd5fdc060beec74bb",
+ "candidateHead": "64243444bd1bece3b43a0a897d681d8b87e20aba",
+ "integratedTree": "416a12c9800909e516855a53c189b5341da69a94",
+ "harness": "d3eb8a8234ad88b13fc5791d178bc388b1604185",
+ "fixture": "d174f48ea6175db568abe44e5b71e82ee92f1cf9c0ed081d8f8308cc1961d247",
+ "macOS": "27.0 26A428",
+ "products": {
+  "main": {
+   "app": "ebe2b804e18db22d74038a52f3fcff08495f0562b0bda03836f71df381b0e1b7",
+   "test": "7db4f3d052d9ca1c09b05a33a1740edad5995ac00b24e5d80efc6b6705025cc0"
+  },
+  "pdf": {
+   "app": "bbd92844f2c30270d50980bccc49f2378f4753c6c1825d06b056be74de17c628",
+   "helper": "bb7d17e3813aa066c41d473a9cb21666a6db927d8528a7ba39684cfdbc8b5f76",
+   "helperText": "8eabcb2536b647d9600ebb542536a1a7fb6b793b42c40625984dcfecbba02fa3",
+   "test": "f5d73b8cac73c5e37c391c820f3d806eba2deef0c24ce5bbc995b606bdd23beb"
+  }
+ },
+ "tests": {
+  "PerformanceTests/AppBackedEditorPerformanceTestSupport.swift": "3864d24f3cc6b37fc7ef8dad6b5d29710939e6c102bc5f364fad85a76c586dd1",
+  "PerformanceTests/AppBackedEditorPerformanceTests+Export.swift": "5e95ae0144f8fe1ce440cc9dcb6f68bea9a63c0f7e89201f5df13e65e65e067f",
+  "PerformanceTests/AppBackedEditorPerformanceTests+ExportInput.swift": "27863c080aea3986b0ff825420758947f6fc423167887a7b158d8797afeb2929",
+  "PerformanceTests/AppBackedEditorPerformanceTests+ExportTypingBursts.swift": "a63146a7404613fe0093dec6250bcd14ace7291daecbde8b356bd2488ab06238",
+  "PerformanceTests/AppBackedEditorPerformanceTests+ExportTypingIsolation.swift": "db7e7f1ab42e2496fbb736971ebbcb0ca721bfd1ad95cb5d8ee303e6a2ebb3ce",
+  "PerformanceTests/AppBackedEditorPerformanceTests+FileOpen.swift": "aa447a831783c246a9749b8b494f9bb4471d29344b4b6c9dd62828ca5fe22f2a",
+  "PerformanceTests/AppBackedEditorPerformanceTests+IdleKeystroke.swift": "50edc247384c0340315a7d27cd1d2e0c3ac6bd44d4a04ac62e4eb23a4a7bc76c",
+  "PerformanceTests/AppBackedEditorPerformanceTests.swift": "499749a5adb9b83dc5d415bf4388f3f6ad0643584715912274245b55aeef7fcd",
+  "PerformanceTests/AppStateRedrawPerformanceTests.swift": "6ec72478d9d19f974d50f9789de4721a10a89732e0fc055fe438362c733d2f5e",
+  "PerformanceTests/EditorFindPerformanceSupport.swift": "fe2626af9207a7cffe4a55e38f40622353783fe07124f4a4730b765e559012b1",
+  "PerformanceTests/EditorFindPerformanceTests.swift": "d65418668d60c11029f0b6ee070df3e9cf4ddca0efc02a67c4c6487ff55145ae",
+  "PerformanceTests/EditorFindProductionHostPerformanceProbe.swift": "992bfb720401d7adff135c66822376fce0e0fedf2f087262c2fe2d1aa35f87c2",
+  "PerformanceTests/EditorFindProductionHostSupport.swift": "65fa56dd8e292e1c3e6970f1f85365a9bfa58ced4b602dfd2a7b665bcb30b171",
+  "PerformanceTests/ExportHTMLPerformanceTests.swift": "193e66eeb5f3ac181511012e5c07d83700f9f4b6e5dded160cd6dee4b76ad5fb",
+  "PerformanceTests/ExportTypingBusyMonitor.swift": "38ebf08d99c1faa54692729c4ae84d64aae7e520db280857c0948ccdcd7327bb",
+  "PerformanceTests/ExportTypingIsolationStatistics.swift": "d164fd3dcad4755c21db8b9162a0e78962dc282c3993ac45e3cd2aebadbefc63",
+  "PerformanceTests/ExportTypingIsolationSummary.swift": "d44fb760f28be6b11573e550ec67e1cf738c3dc7c64e07150e6203aef5e1d1e9",
+  "PerformanceTests/IdleKeystrokeArms.swift": "f65c8b54ba9218534a0cd68093a559648503c0377c345de17b7e9ec4213c1759",
+  "PerformanceTests/IdleKeystrokeCounters.swift": "1bfead462f43f1acb90b639d3d9c34c54c4cbc3dd61f61f49572cc29eff6f6b5",
+  "PerformanceTests/IdleKeystrokeHeapAttribution.swift": "083707ae45de590cf4ff33b7bdf047c3b8b43bc444fb50bca6afefb295d16577",
+  "PerformanceTests/IdleKeystrokeHeapWarmer.swift": "ccf3a55be92d96a6500d92467ffa3d0571a5d136aea826dd8af3b17550dc5cc7",
+  "PerformanceTests/IdleKeystrokeOptions.swift": "f065ba65b478bda80305fb9fa2f08f0297ce0536fa5aa0f5c4027e04ebe503a7",
+  "PerformanceTests/PerformanceBudgetTests+DocumentEnd.swift": "02782bd7a17092102c00ced335fdc9bf75aa0a8723ec2bbac26adc945b4a9033",
+  "PerformanceTests/PerformanceBudgetTests.swift": "a16a6df5695a3f97023be2a7894c9fc02af4810739aae565db8208f4232112df",
+  "PerformanceTests/PerformanceResourcePreflight.swift": "b91973cfa3642f103f016e3ee66b2ce4931e336ec3acb8707cfcbb2e0b4e7c21",
+  "PerformanceTests/ReviewTyping.swift": "392f62a0ea05595ab078451145df71ae22fa7a995425fd8c754ea63c5621f14c",
+  "PerformanceTests/WorkspaceSearchCancellationPerformanceTests.swift": "1c5f78f7e35c1bb0126fa6fe58ba5cc613ee64e371cce4eca3d90da78dee33b5",
+  "PerformanceTests/WorkspaceSearchCeilingPerformanceTests.swift": "f3464594bdcc72e5f964354da3132b7b4ead9e207e6a562b06869ebc4d634286",
+  "PerformanceTests/WorkspaceSearchPerformanceAssertions.swift": "b6cdca2adc8133cb9965a331da2a8e53c586d7d031746ba0224ec361b9991c37",
+  "PerformanceTests/WorkspaceSearchPerformanceBlockingReader.swift": "a516eb83a19f50f67a154fc17736afd445e0d748398e9fa0ca99e4d49970f9e5",
+  "PerformanceTests/WorkspaceSearchPerformanceFixtures.swift": "e3d50d6534207f9878ac68945710f8a77d452d9a622e23d60b2fe24fe891508d",
+  "PerformanceTests/WorkspaceSearchPerformanceIgnoreFixtures.swift": "e2aa57dfba7c169d2b51366a2fd422c67d839247aa3eeaf956d9c02370c8cb54",
+  "PerformanceTests/WorkspaceSearchPerformanceSupport.swift": "d5c443082ae5b453ee91d0c382853faa995abcf434eb3e051ee639e2ebb46b45",
+  "PerformanceTests/WorkspaceSearchPerformanceTests.swift": "9610c54c51c99875cba7dbc0bcba507899bada6948fbbe81f8dfb27ac3af8f07",
+  "PerformanceTests/WorkspaceSearchPerformanceWarmUp.swift": "d9ae4d8eb6155e882bf867c0be4c217b30dce5d15bdaf27af5ef28913146e73e",
+  "PerformanceTests/WorkspaceSearchReadBoundsPerformanceTests.swift": "20f7c6dd8b3f2c04918ac1d246dc098f40b62a0c59ab8d260f837eebe26e5626",
+  "PerformanceTests/WorkspaceSearchSmartCasePerformanceTests.swift": "7da1e8d93980497f87483d62214d4ee18c5620801a6bc09388481b75e0aac087",
+  "PerformanceTests/XCTestIsolationGateTests.swift": "436a849ab3ef002c2b647408770733c56c832dff3d6d3d396cca35629318230d"
+ },
+ "xcode": "Xcode 27.0\nBuild version 27A5194q"
+}

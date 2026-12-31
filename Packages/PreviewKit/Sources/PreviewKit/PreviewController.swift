@@ -234,13 +234,15 @@ public final class PreviewController: NSObject, ObservableObject {
         let assetContext = cachedAssetContext(fileURL: change.fileURL)
         let assetRootID = assetSchemeHandler.updateAllowedRoot(assetContext.allowedRoot)
         exportAssetAccess = nil
-        return prepareRender(
+        guard let request = prepareRender(
             change,
             session: session,
             identity: nil,
             assetContext: assetContext,
             assetRootID: assetRootID
-        )
+        ) else { return -1 }
+        enqueueRender(request)
+        return request.renderID
     }
 
     func prepareIOSRender(
@@ -261,13 +263,14 @@ public final class PreviewController: NSObject, ObservableObject {
             fileURL: snapshot.fileURL
         )
         exportAssetAccess = assetAccess
-        _ = prepareRender(
+        guard let request = prepareRender(
             change,
             session: nil,
             identity: identity,
             assetContext: Self.grantedAssetContext(fileURL: snapshot.fileURL, access: assetAccess),
             assetRootID: installation.token
-        )
+        ) else { return }
+        enqueueRender(request)
     }
 
     func prepareRender(
@@ -275,9 +278,10 @@ public final class PreviewController: NSObject, ObservableObject {
         session: DocumentSession?,
         identity: IOSDocumentIdentity?,
         assetContext: PreviewAssetContext,
-        assetRootID: String
-    ) -> Int {
-        guard !isInvalidated else { return -1 }
+        assetRootID: String,
+        isExport: Bool = false
+    ) -> PreviewRenderRequest? {
+        guard !isInvalidated else { return nil }
         recoverRemoteImageNetworkPolicyIfNeeded()
         exportSourceText = change.text
         exportAssetRootURL = assetContext.allowedRoot
@@ -297,13 +301,13 @@ public final class PreviewController: NSObject, ObservableObject {
             documentIdentifier: presentedDocumentIdentifier
                 ?? change.fileURL?.standardizedFileURL.absoluteString
         )
-        enqueueRender(PreviewRenderRequest(
+        return PreviewRenderRequest(
             change: change,
             renderID: renderID,
             baseDir: assetContext.baseDir,
-            assetRootID: assetRootID
-        ))
-        return renderID
+            assetRootID: assetRootID,
+            isExport: isExport
+        )
     }
 
     /// An unchanged value sends nothing: JavaScript already applied it (every render and
@@ -400,7 +404,7 @@ extension PreviewController {
                         version: payload.version
                     ))
                 }
-                completePendingExportRender(payload.renderID)
+                completePendingExportRender(payload)
                 flushPendingScrollDeliveryIfReady()
                 noteRenderCompletedForRecovery()
             }
@@ -658,7 +662,8 @@ extension PreviewController {
             change: request.change,
             renderID: renderID,
             baseDir: request.baseDir,
-            assetRootID: request.assetRootID
+            assetRootID: request.assetRootID,
+            isExport: request.isExport
         ))
     }
 

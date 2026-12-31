@@ -72,6 +72,51 @@ final class ExportPDFContentAppTests: XCTestCase {
         XCTAssertEqual(pages.map { Self.tealPixelCount(in: $0) }.reduce(0, +), 0)
     }
 
+    func testWorkerAndInProcessPDFPaintTheSameMultilingualPage() async throws {
+        let phrases = ["臺灣繁體中文", "日本語の文章", "한글문서", "café"]
+        let source = "# Typography\n\n" + phrases.joined(separator: "\n\n") + "\n"
+        let fixture = try ExportHTMLCommandAppTests().makeFixture(text: source)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let isolated = fixture.exportsDirectory.appendingPathComponent("worker.pdf")
+        let reference = fixture.exportsDirectory.appendingPathComponent("reference.pdf")
+        let recorder = fixture.record(returning: [isolated, reference])
+        let state = fixture.appState
+        try await XCTUnwrap(state.exportCurrentDocumentAsPDF()).value
+        XCTAssertTrue(recorder.controllers.isEmpty)
+        state.exportHTMLOperations.inspectPDFControllerInProcess = true
+        try await XCTUnwrap(state.exportCurrentDocumentAsPDF()).value
+        XCTAssertEqual(recorder.controllers.count, 1)
+        XCTAssertEqual(recorder.results.count, 2)
+        for result in recorder.results {
+            guard case .exported(_, 0, []) = result.result else {
+                return XCTFail("Unexpected PDF result: \(result.result)")
+            }
+        }
+
+        let worker = try XCTUnwrap(PDFDocument(url: isolated))
+        let local = try XCTUnwrap(PDFDocument(url: reference))
+        XCTAssertEqual(worker.pageCount, 1)
+        XCTAssertEqual(worker.pageCount, local.pageCount)
+        let text = try XCTUnwrap(worker.string)
+        let referenceText = try XCTUnwrap(local.string)
+        XCTAssertTrue(text.utf8.elementsEqual(referenceText.utf8))
+        // Both capture paths can extract the same two glyphs as Kangxi radicals
+        // on macOS 27. Allow those mappings only in the source presence check.
+        let compact = text.filter { !$0.isWhitespace }
+            .replacingOccurrences(of: "\u{2F42}", with: "文")
+            .replacingOccurrences(of: "\u{2F47}", with: "日")
+        for phrase in phrases {
+            XCTAssertTrue(compact.contains(phrase), "Missing \(phrase)")
+        }
+        let first = try XCTUnwrap(worker.page(at: 0))
+        let second = try XCTUnwrap(local.page(at: 0))
+        let box = first.bounds(for: .mediaBox)
+        XCTAssertEqual(box, second.bounds(for: .mediaBox))
+        let pixels = Self.render(first, rect: box, scale: 1)
+        XCTAssertTrue(pixels.contains { $0 < 128 })
+        XCTAssertTrue(pixels.elementsEqual(Self.render(second, rect: box, scale: 1)))
+    }
+
     // MARK: - Capture
 
     private enum Product { case pdf, print }
@@ -97,6 +142,7 @@ final class ExportPDFContentAppTests: XCTestCase {
         writesSwatch: Bool = true
     ) async throws -> Capture {
         let fixture = try support.makeFixture(name: "content.md", text: Self.source)
+        fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         if writesSwatch {
             try Self.swatchPNG().write(to: fixture.root.appendingPathComponent("assets/swatch.png"))
@@ -121,7 +167,15 @@ final class ExportPDFContentAppTests: XCTestCase {
                 XCTFail("PDF export under \(theme) did not commit: \(results)")
                 throw CaptureFailed()
             }
-            let document = try XCTUnwrap(PDFDocument(data: Data(contentsOf: destination)))
+            let reference = try XCTUnwrap(PDFDocument(data: Data(contentsOf: destination)))
+            let isolated = fixture.exportsDirectory.appendingPathComponent("worker.pdf")
+            fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = false
+            fixture.appState.exportHTMLOperations.didPrepareArtifact = nil
+            fixture.appState.exportHTMLOperations.destinationChooser = { _ in isolated }
+            try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+            let document = try XCTUnwrap(PDFDocument(data: Data(contentsOf: isolated)))
+            XCTAssertEqual(document.pageCount, reference.pageCount)
+            XCTAssertEqual(document.string, reference.string)
             return Capture(snapshot: snapshot, document: document)
         case .print:
             fixture.appState.exportHTMLOperations.destinationChooser = { _ in

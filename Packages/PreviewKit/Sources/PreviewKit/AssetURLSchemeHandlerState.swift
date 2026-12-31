@@ -5,6 +5,7 @@ enum AssetReadBegin: Sendable {
     case missingURL
     case staleToken
     case missingAuthority
+    case exportOnly
     case invalidated
 }
 
@@ -14,6 +15,7 @@ final class AssetURLSchemeHandlerState: @unchecked Sendable {
     private var plainsongRootToken = UUID().uuidString
     private var access: PreviewAssetAccessContext?
     private var providerGrantInstalled = false
+    private var exportOnly = false
     private var reportedMissingDirectoryGrant = false
     private var macGeneration: UInt64 = 0
     private var invalidated = false
@@ -28,7 +30,7 @@ final class AssetURLSchemeHandlerState: @unchecked Sendable {
         defer { lock.unlock() }
         let previousSpelling = allowedRoot?.absoluteString ?? ""
         let nextSpelling = root?.absoluteString ?? ""
-        if !previousSpelling.utf8.elementsEqual(nextSpelling.utf8) || providerGrantInstalled {
+        if !previousSpelling.utf8.elementsEqual(nextSpelling.utf8) || providerGrantInstalled || exportOnly {
             plainsongRootToken = UUID().uuidString
             if let root {
                 macGeneration += 1
@@ -42,22 +44,26 @@ final class AssetURLSchemeHandlerState: @unchecked Sendable {
                 access = nil
             }
             providerGrantInstalled = false
+            exportOnly = false
         }
         allowedRoot = root
         return plainsongRootToken
     }
 
-    func updateAuthority(_ context: PreviewAssetAccessContext?) -> AssetAuthorityInstallation {
+    func updateAuthority(
+        _ context: PreviewAssetAccessContext?, forExport: Bool = false
+    ) -> AssetAuthorityInstallation {
         lock.lock()
         defer { lock.unlock() }
-        if !AssetAuthority.matches(access, context) {
+        if exportOnly != forExport || !AssetAuthority.matches(access, context) {
             plainsongRootToken = UUID().uuidString
         }
+        exportOnly = forExport
         access = context
         allowedRoot = context?.allowedRoot
         providerGrantInstalled = context != nil
         let reportsMissingDirectoryGrant: Bool
-        if context == nil {
+        if context == nil, !forExport {
             reportsMissingDirectoryGrant = !reportedMissingDirectoryGrant
             reportedMissingDirectoryGrant = true
         } else {
@@ -90,6 +96,9 @@ final class AssetURLSchemeHandlerState: @unchecked Sendable {
             return .invalidated
         }
         guard let url else { return .missingURL }
+        // The offscreen DOM is replaced with the sanitized export. Its provisional
+        // image loads must never consume a second read or the parent's byte budget.
+        guard !exportOnly else { return .exportOnly }
         guard let allowedRoot, let access else { return .missingAuthority }
         guard let requested = Self.plainsongToken(in: url), requested == plainsongRootToken else {
             return .staleToken

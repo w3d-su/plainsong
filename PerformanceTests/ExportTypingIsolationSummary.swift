@@ -1,15 +1,16 @@
 import Foundation
 
 /// The per-product result the E9 typing probe prints and, in Release, gates on. The gates
-/// are defined in `docs/perf/2026-11-18-export-e9-typing-isolation.md`.
+/// follow docs/decisions/2026-12-20-export-render-and-typing.md.
 struct ExportTypingSummary: Codable {
+    let scenario: ExportTypingScenario
     let product: String
     let configuration: String
     let roundCount: Int
     let warmExportMilliseconds: Double
     let roundsWithDuringSamples: Int
-    let fencedRounds: Int
-    let fenceFailures: Int
+    let activeRounds: Int
+    let outcomeFailures: Int
     let untouchedViolations: Int
     let comparisons: [ExportTypingComparison]
     /// Keystroke 0 of each export burst that fell during the export: one keystroke after a
@@ -28,25 +29,27 @@ struct ExportTypingSummary: Codable {
     let coveragePasses: Bool
     /// G1: no regression beyond the margin in any stratum.
     let isolationPasses: Bool
-    /// G2: the existing budget holds while export is active.
+    /// G2 also checks the three fixed positions following cancellation.
     let budgetPasses: Bool
 
     init(
+        scenario: ExportTypingScenario,
         product: String,
         configuration: String,
         warmExportMilliseconds: Double,
         rounds: [ExportTypingRound],
         windows: [ExportBusyWindow]
     ) {
+        self.scenario = scenario
         self.product = product
         self.configuration = configuration
         self.warmExportMilliseconds = warmExportMilliseconds
         roundCount = rounds.count
         roundsWithDuringSamples = rounds.filter { !$0.duringExport.isEmpty }.count
-        fencedRounds = rounds.filter(\.fenceChecked).count
-        fenceFailures = rounds.filter { $0.fenceChecked && !$0.fenceHeld }.count
+        activeRounds = rounds.filter(\.activeAtFirstKey).count
+        outcomeFailures = rounds.filter { !$0.hasExpectedOutcome(for: scenario) }.count
         untouchedViolations = rounds.flatMap(\.exportArm).filter { !$0.exportUntouched }.count
-        comparisons = ExportTypingStratum.allCases.map { ExportTypingComparison(stratum: $0, rounds: rounds) }
+        comparisons = scenario.strata.map { ExportTypingComparison(stratum: $0, rounds: rounds) }
         let baseline = rounds.flatMap(\.withoutExport)
         let during = rounds.flatMap(\.duringExport)
         firstKeystrokeDuringExport = ExportTypingDistribution(
@@ -67,21 +70,24 @@ struct ExportTypingSummary: Codable {
             (Double(rounds.count) * ExportTypingStatistics.minimumRoundsWithDuringSamples).rounded(.up)
         )
         coveragePasses = untouchedViolations == 0
-            && fenceFailures == 0
-            && fencedRounds > 0
+            && outcomeFailures == 0
+            && activeRounds > 0
             && roundsWithDuringSamples >= requiredRounds
         isolationPasses = comparisons.allSatisfy(\.isolationPasses)
         budgetPasses = firstKeystrokeDuringExport.count > 0
             && firstKeystrokeDuringExport.p95 < ExportTypingStatistics.frameBudget
-            && comparisons.allSatisfy { $0.covered && $0.shareWithinMargin }
+            && comparisons.allSatisfy {
+                $0.covered && $0.shareWithinMargin
+                    && ($0.stratum != .afterCancellationKey || $0.duringExport.p95 < ExportTypingStatistics.frameBudget)
+            }
     }
 
     var lines: [String] {
-        let prefix = "E9 TYPING \(product) \(configuration)"
+        let prefix = "E9 TYPING \(scenario.rawValue) \(product) \(configuration)"
         var lines = [
             "\(prefix): warm export \(String(format: "%.0f", warmExportMilliseconds)) ms; rounds \(roundCount), "
-                + "with keystrokes during export \(roundsWithDuringSamples), fenced \(fencedRounds), "
-                + "fence failures \(fenceFailures), untouched violations \(untouchedViolations); "
+                + "with keystrokes during export \(roundsWithDuringSamples), active at first key \(activeRounds), "
+                + "outcome failures \(outcomeFailures), untouched violations \(untouchedViolations); "
                 + String(format: "load %.2f-%.2f", loadRange[0], loadRange[1]),
         ]
         for comparison in comparisons {
@@ -92,7 +98,7 @@ struct ExportTypingSummary: Codable {
                 )
             lines
                 .append(
-                    "\(prefix) \(comparison.stratum.rawValue) handler during export: \(comparison.duringExport.line)"
+                    "\(prefix) \(comparison.stratum.rawValue) handler in export arm: \(comparison.duringExport.line)"
                 )
             lines.append(
                 "\(prefix) \(comparison.stratum.rawValue) median difference "

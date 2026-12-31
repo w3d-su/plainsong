@@ -1,0 +1,363 @@
+{
+  "hostRole": "asis",
+  "candidate": "64243444bd1bece3b43a0a897d681d8b87e20aba",
+  "main": "a102dcd34461b05ddef6167bd5fdc060beec74bb",
+  "integratedTree": "416a12c9800909e516855a53c189b5341da69a94",
+  "workloadFilesSHA256": {
+    "PerformanceTests/AppBackedEditorPerformanceTests+ExportTypingBursts.swift": "cc1f70074c45bbd85861a0719775ec04fb347dccafafb4384930e1c3f5d7e053",
+    "PerformanceTests/AppBackedEditorPerformanceTests+ExportTypingIsolation.swift": "a75c15de7ae12824579ef568c7c02324312281b39b47739c061ec1203d35f1d1",
+    "PerformanceTests/ExportTypingIsolationStatistics.swift": "0fd12a3d27606893557655640b26d368f779eca665392c8df7abfd39c592951a",
+    "PerformanceTests/ExportTypingIsolationSummary.swift": "88096a7cbb51061860eb78a40e6c1cf45984e3ed8a07bb4854eef2c9734add8f",
+    "PerformanceTests/ExportTypingIsolationSummaryTests.swift": "0e15b0c5a4f0624c960255c703471319268a9f7c161fad72eca8ab044930cbf0",
+    "Scripts/run-export-html-e9.sh": "7012d63da5219574c87fbde53bd09fc419e538cd8bd66967e0b20a00a143edfa",
+    "Scripts/verify-export-typing.py": "c27720d66c76cbab4adc1ffbfc507004c5d4a35fca9a191e524ed9545e1d4b00"
+  },
+  "binarySHA256": {
+    "Plainsong": "ab81529251896cdcded72bd950e8cf905e0787c67aead3a4f868a848a46714df",
+    "PlainsongPDFRenderer": "3e2292dc23888a51179f0003460b795c949daf1d888bd51f9c895011d6f46fe2",
+    "PerformanceTests": "1ce13113e9f85cf3afc97d1fbf4ddc7bc1b548bb54825c19fc9aae42be4083f7"
+  },
+  "entryLocalTime": "2026-12-22T20:57:24+08:00",
+  "recordsSHA256": "0082e87e708f0aa469424969bc48517e0ea0cc00fb6e7754a31c435518316863",
+  "stdoutSHA256": "635fde45567db57b4540d0fdcc3fa0b3787dfc867bc61c06ac50ba22f0eb160a",
+  "stderrSHA256": "1e03fca35856c53efbe6ebe2107c22596c8aabe553f857cc54bce6d48890db43",
+  "buildInput": "e917d33ff2162b2a6f6c31640a3f2d725aa47f116a53a0707b36e3100adf618f",
+  "entryLoad": [
+    5.57275390625,
+    8.453125,
+    9.54052734375
+  ],
+  "endLoad": [
+    7.7490234375,
+    8.54541015625,
+    9.2060546875
+  ],
+  "maxLoad": 6.0,
+  "exitCode": 0,
+  "audit": {
+    "sameDocument.html": {
+      "activeRounds": 16,
+      "coveredRounds": 16,
+      "gates": [
+        true,
+        true,
+        true
+      ],
+      "first": {
+        "count": 16,
+        "median": 4.156375000000001,
+        "p95": 7.755542,
+        "max": 7.755542,
+        "overBudgetShare": 0.0
+      },
+      "dueToUpdate": {
+        "count": 16,
+        "median": 5.493507274022786,
+        "p95": 9.825990171588453,
+        "max": 9.825990171588453,
+        "overBudgetShare": 0.0
+      },
+      "load": [
+        6.71630859375,
+        9.49951171875
+      ],
+      "strata": [
+        {
+          "name": "firstKeystroke",
+          "control": {
+            "count": 16,
+            "median": 11.770958499999999,
+            "p95": 18.827208,
+            "max": 18.827208,
+            "overBudgetShare": 0.125
+          },
+          "export": {
+            "count": 16,
+            "median": 4.156375000000001,
+            "p95": 7.755542,
+            "max": 7.755542,
+            "overBudgetShare": 0.0
+          },
+          "difference": {
+            "estimate": -7.614583499999998,
+            "lower": -9.868082999999999,
+            "upper": -5.020458499999999
+          },
+          "coverage": true,
+          "sharePass": true
+        },
+        {
+          "name": "afterCancellationKey",
+          "control": {
+            "count": 48,
+            "median": 9.570395999999999,
+            "p95": 15.5855,
+            "max": 17.318958,
+            "overBudgetShare": 0.041666666666666664
+          },
+          "export": {
+            "count": 48,
+            "median": 4.2335215,
+            "p95": 5.384375,
+            "max": 6.363667,
+            "overBudgetShare": 0.0
+          },
+          "difference": {
+            "estimate": -5.336874499999999,
+            "lower": -6.636269499999999,
+            "upper": -3.9767080000000004
+          },
+          "coverage": true,
+          "sharePass": true
+        }
+      ],
+      "outcomes": {
+        "cancelledWithoutWriting": 16
+      },
+      "warmMs": 2318.1914165
+    },
+    "sameDocument.pdf": {
+      "activeRounds": 16,
+      "coveredRounds": 16,
+      "gates": [
+        true,
+        true,
+        true
+      ],
+      "first": {
+        "count": 16,
+        "median": 4.997396,
+        "p95": 6.011083,
+        "max": 6.011083,
+        "overBudgetShare": 0.0
+      },
+      "dueToUpdate": {
+        "count": 16,
+        "median": 5.5664386874076826,
+        "p95": 8.110699852021583,
+        "max": 8.110699852021583,
+        "overBudgetShare": 0.0
+      },
+      "load": [
+        5.93896484375,
+        18.8642578125
+      ],
+      "strata": [
+        {
+          "name": "firstKeystroke",
+          "control": {
+            "count": 16,
+            "median": 12.8544585,
+            "p95": 17.380125,
+            "max": 17.380125,
+            "overBudgetShare": 0.1875
+          },
+          "export": {
+            "count": 16,
+            "median": 4.997396,
+            "p95": 6.011083,
+            "max": 6.011083,
+            "overBudgetShare": 0.0
+          },
+          "difference": {
+            "estimate": -7.8570625,
+            "lower": -9.2715625,
+            "upper": -6.1135625000000005
+          },
+          "coverage": true,
+          "sharePass": true
+        },
+        {
+          "name": "afterCancellationKey",
+          "control": {
+            "count": 48,
+            "median": 8.490958,
+            "p95": 15.91325,
+            "max": 19.759542,
+            "overBudgetShare": 0.041666666666666664
+          },
+          "export": {
+            "count": 48,
+            "median": 4.4413125,
+            "p95": 5.77225,
+            "max": 8.047333,
+            "overBudgetShare": 0.0
+          },
+          "difference": {
+            "estimate": -4.049645499999999,
+            "lower": -5.5805,
+            "upper": -3.2380215000000003
+          },
+          "coverage": true,
+          "sharePass": true
+        }
+      ],
+      "outcomes": {
+        "cancelledWithoutWriting": 16
+      },
+      "warmMs": 7953.291354
+    },
+    "secondDocument.html": {
+      "activeRounds": 16,
+      "coveredRounds": 16,
+      "gates": [
+        true,
+        true,
+        true
+      ],
+      "first": {
+        "count": 16,
+        "median": 4.986708500000001,
+        "p95": 6.932375,
+        "max": 6.932375,
+        "overBudgetShare": 0.0
+      },
+      "dueToUpdate": {
+        "count": 278,
+        "median": 5.188745883765831,
+        "p95": 6.935035929094825,
+        "max": 9.060586697834768,
+        "overBudgetShare": 0.0
+      },
+      "load": [
+        4.3359375,
+        10.38232421875
+      ],
+      "strata": [
+        {
+          "name": "burstStart",
+          "control": {
+            "count": 160,
+            "median": 9.3146875,
+            "p95": 15.771834,
+            "max": 18.614292,
+            "overBudgetShare": 0.04375
+          },
+          "export": {
+            "count": 139,
+            "median": 4.498458,
+            "p95": 6.072125,
+            "max": 7.171416,
+            "overBudgetShare": 0.0
+          },
+          "difference": {
+            "estimate": -4.8162294999999995,
+            "lower": -5.9855215,
+            "upper": -4.142959
+          },
+          "coverage": true,
+          "sharePass": true
+        },
+        {
+          "name": "sustained",
+          "control": {
+            "count": 320,
+            "median": 9.2116875,
+            "p95": 16.427458,
+            "max": 21.26575,
+            "overBudgetShare": 0.05625
+          },
+          "export": {
+            "count": 139,
+            "median": 4.204833,
+            "p95": 5.402375,
+            "max": 8.522709,
+            "overBudgetShare": 0.0
+          },
+          "difference": {
+            "estimate": -5.0068545,
+            "lower": -5.489958999999999,
+            "upper": -4.4120835000000005
+          },
+          "coverage": true,
+          "sharePass": true
+        }
+      ],
+      "outcomes": {
+        "exported": 16
+      },
+      "warmMs": 2334.2469375
+    },
+    "secondDocument.pdf": {
+      "activeRounds": 16,
+      "coveredRounds": 16,
+      "gates": [
+        true,
+        true,
+        true
+      ],
+      "first": {
+        "count": 16,
+        "median": 5.096833,
+        "p95": 10.110625,
+        "max": 10.110625,
+        "overBudgetShare": 0.0
+      },
+      "dueToUpdate": {
+        "count": 912,
+        "median": 5.170677891528721,
+        "p95": 6.773812672330466,
+        "max": 11.776603572117402,
+        "overBudgetShare": 0.0
+      },
+      "load": [
+        5.80029296875,
+        13.03271484375
+      ],
+      "strata": [
+        {
+          "name": "burstStart",
+          "control": {
+            "count": 160,
+            "median": 9.7852915,
+            "p95": 18.231125,
+            "max": 22.262208,
+            "overBudgetShare": 0.13125
+          },
+          "export": {
+            "count": 160,
+            "median": 4.670146,
+            "p95": 5.499625,
+            "max": 10.110625,
+            "overBudgetShare": 0.0
+          },
+          "difference": {
+            "estimate": -5.1151455,
+            "lower": -6.516208999999999,
+            "upper": -3.4736660000000006
+          },
+          "coverage": true,
+          "sharePass": true
+        },
+        {
+          "name": "sustained",
+          "control": {
+            "count": 320,
+            "median": 10.05375,
+            "p95": 17.194875,
+            "max": 21.851916,
+            "overBudgetShare": 0.08125
+          },
+          "export": {
+            "count": 752,
+            "median": 4.448021,
+            "p95": 5.267167,
+            "max": 11.692166,
+            "overBudgetShare": 0.0
+          },
+          "difference": {
+            "estimate": -5.605729000000001,
+            "lower": -6.210167000000001,
+            "upper": -4.814791
+          },
+          "coverage": true,
+          "sharePass": true
+        }
+      ],
+      "outcomes": {
+        "exported": 16
+      },
+      "warmMs": 7578.2272495
+    }
+  }
+}

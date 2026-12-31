@@ -1,0 +1,309 @@
+{
+  "configuration": "Debug, macOS 27.0 arm64, separate disposable hosted tests, real offscreen controllers",
+  "reviewed": "489175a492a57ec47fc6bf2f332014f70378c96f",
+  "main": "5afbfd3fa1935ebd63a22a617bf5db7a65d969a7",
+  "sourceSHA256": "193c39aadbfda1435f9fbfa4f5a2adec2ca95e449faec15113956410cb698e4b",
+  "method": "One session and file per arm. Three calls to printCurrentDocument. Wait three seconds after each outcome. Record monotonic timings around awaits. No artificial delays inside an operation.",
+  "printing": "The printOperationRunner seam returns false. The probe never launches the native panel or submits a job.",
+  "D1": "renderForExport",
+  "D2": "exportHTML(matchingRenderID:)",
+  "capture": "captureExportPDF(pageAspect:)",
+  "interpretation": "A passed diagnostic allows a valid cancellation or an explicit timeout. Inspect each request. This does not replace the real File menu observations or the print-sheet acceptance cases.",
+  "runs": [
+    {
+      "arm": "candidate",
+      "sourceFingerprintBeforeAddingProbe": "fa4dbfb6719366be84d905998569282cddced788d8b7e831d579f5d90781a0e2",
+      "probePatchSHA256": "5ab848b06b909c18d97670e74916663ada13dee91aa5e188bc7ad2b25abbfd7c",
+      "originalLogSHA256": "43b774024e81cdc3e273e89cc520e1232b10c1a89ca725caafda9a51ba4eaf5b",
+      "requests": [
+        {
+          "request": 1,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 0.0
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 0.300504
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 6.319611
+            },
+            {
+              "step": "D2-start",
+              "secondsFromInitialRequest": 6.319782
+            },
+            {
+              "step": "D2-end",
+              "secondsFromInitialRequest": 6.642172
+            },
+            {
+              "step": "capture-start",
+              "secondsFromInitialRequest": 6.642813
+            },
+            {
+              "step": "capture-end",
+              "secondsFromInitialRequest": 6.931872
+            },
+            {
+              "step": "panel",
+              "secondsFromInitialRequest": 6.935852,
+              "capturedPages": 19
+            },
+            {
+              "step": "cancelled",
+              "secondsFromInitialRequest": 6.938413
+            }
+          ],
+          "durationSeconds": {
+            "D1": 6.019107,
+            "D2": 0.32239,
+            "capture": 0.289059
+          },
+          "outcome": "printOperationRunner received 19 pages and returned false"
+        },
+        {
+          "request": 2,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 9.938772
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 9.985758
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 25.003722
+            },
+            {
+              "step": "timeout",
+              "secondsFromInitialRequest": 25.008245
+            }
+          ],
+          "durationSeconds": {
+            "D1": 15.017964
+          },
+          "outcome": "D1 timeout"
+        },
+        {
+          "request": 3,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 28.014229
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 28.061166
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 43.074904
+            },
+            {
+              "step": "timeout",
+              "secondsFromInitialRequest": 43.077605
+            }
+          ],
+          "durationSeconds": {
+            "D1": 15.013738
+          },
+          "outcome": "D1 timeout"
+        }
+      ]
+    },
+    {
+      "arm": "baseline",
+      "sourceFingerprintBeforeAddingProbe": "90249c4efd0977e33119214c287c7ab3e92961dc6efaa259891c948a539147ac",
+      "probePatchSHA256": "f9b1c7aa229e722369b4afded8bc7b0fd49be9d929a161d7e1f96d7666fae40b",
+      "originalLogSHA256": "5565c7e6a3d1e47f68283ef39135521832198e8c03a1943749ea35a76288f12e",
+      "requests": [
+        {
+          "request": 1,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 0.0
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 0.149999
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 6.149673
+            },
+            {
+              "step": "D2-start",
+              "secondsFromInitialRequest": 6.149841
+            },
+            {
+              "step": "D2-end",
+              "secondsFromInitialRequest": 6.484645
+            },
+            {
+              "step": "capture-start",
+              "secondsFromInitialRequest": 6.484878
+            },
+            {
+              "step": "capture-end",
+              "secondsFromInitialRequest": 6.764356
+            },
+            {
+              "step": "panel",
+              "secondsFromInitialRequest": 6.764797,
+              "capturedPages": 19
+            },
+            {
+              "step": "cancelled",
+              "secondsFromInitialRequest": 6.766477
+            }
+          ],
+          "durationSeconds": {
+            "D1": 5.999674,
+            "D2": 0.334804,
+            "capture": 0.279478
+          },
+          "outcome": "printOperationRunner received 19 pages and returned false"
+        },
+        {
+          "request": 2,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 9.770577
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 9.823536
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 24.836612
+            },
+            {
+              "step": "timeout",
+              "secondsFromInitialRequest": 24.840703
+            }
+          ],
+          "durationSeconds": {
+            "D1": 15.013076
+          },
+          "outcome": "D1 timeout"
+        },
+        {
+          "request": 3,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 27.843099
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 27.890565
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 42.902871
+            },
+            {
+              "step": "timeout",
+              "secondsFromInitialRequest": 42.904868
+            }
+          ],
+          "durationSeconds": {
+            "D1": 15.012306
+          },
+          "outcome": "D1 timeout"
+        }
+      ]
+    },
+    {
+      "arm": "main",
+      "sourceFingerprintBeforeAddingProbe": "67144d11550217ea5cb9486c8af44e23bd7d44200f27477bbfd16b6def80377f",
+      "probePatchSHA256": "d054d8c1a1c29b0d5a7e3527ef032d2b1bb3aa7581c8744c56586750ca8804f4",
+      "originalLogSHA256": "8a23f71f4ebe04cbe97ae2a875caf9cde31320539a5d20d3acbcb4acfec1c372",
+      "requests": [
+        {
+          "request": 1,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 0.0
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 0.156806
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 15.215917
+            },
+            {
+              "step": "timeout",
+              "secondsFromInitialRequest": 15.219049
+            }
+          ],
+          "durationSeconds": {
+            "D1": 15.059111
+          },
+          "outcome": "D1 timeout"
+        },
+        {
+          "request": 2,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 18.223668
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 18.261149
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 33.27846
+            },
+            {
+              "step": "timeout",
+              "secondsFromInitialRequest": 33.280528
+            }
+          ],
+          "durationSeconds": {
+            "D1": 15.017311
+          },
+          "outcome": "D1 timeout"
+        },
+        {
+          "request": 3,
+          "events": [
+            {
+              "step": "request",
+              "secondsFromInitialRequest": 36.285123
+            },
+            {
+              "step": "D1-start",
+              "secondsFromInitialRequest": 36.32078
+            },
+            {
+              "step": "D1-end",
+              "secondsFromInitialRequest": 51.329652
+            },
+            {
+              "step": "timeout",
+              "secondsFromInitialRequest": 51.332132
+            }
+          ],
+          "durationSeconds": {
+            "D1": 15.008872
+          },
+          "outcome": "D1 timeout"
+        }
+      ]
+    }
+  ]
+}

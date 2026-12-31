@@ -43,6 +43,7 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        appState?.stopExportsForTermination()
         // `applicationShouldTerminate` already flushed. This app-global flush is a backstop
         // for a terminate path that skipped it.
         appState?.flushAutosaveIfNeeded()

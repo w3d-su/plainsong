@@ -2,7 +2,7 @@ import Foundation
 import MarkdownCore
 
 public enum PreviewBridge {
-    public static let protocolVersion = 9
+    public static let protocolVersion = 10
 }
 
 public enum BridgeMessageName: String, CaseIterable, Codable, Sendable {
@@ -54,8 +54,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
     /// stale-drop key so renders are ordered across document switches. `version`
     /// (below) resets to 0 per `DocumentSession`, so it must NOT drive dropping.
     public let renderID: Int
-    /// Document version of the rendered text, used only for checkbox writeback
-    /// round-tripping (`checkboxToggled` must match `DocumentSession.version`).
+    /// Document version confirmed by checkbox writeback and dedicated export completion.
     public let version: Int
     public let fileKind: PreviewFileKind
     public let text: String
@@ -65,6 +64,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
     public let allowRemoteImages: Bool
     /// v9.
     public let lineBreaks: PreviewLineBreaks
+    /// v10. A dedicated export can publish all diagrams together before renderComplete.
+    public let isExport: Bool
 
     public init(
         renderID: Int,
@@ -75,7 +76,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         theme: String,
         allowRemoteImages: Bool,
         assetRootID: String = "",
-        lineBreaks: PreviewLineBreaks = .standard
+        lineBreaks: PreviewLineBreaks = .standard,
+        isExport: Bool = false
     ) {
         self.renderID = renderID
         self.version = version
@@ -86,6 +88,7 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         self.theme = theme
         self.allowRemoteImages = allowRemoteImages
         self.lineBreaks = lineBreaks
+        self.isExport = isExport
     }
 
     public init(
@@ -95,7 +98,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
         allowRemoteImages: Bool,
         baseDir: String? = nil,
         assetRootID: String = "",
-        lineBreaks: PreviewLineBreaks = .standard
+        lineBreaks: PreviewLineBreaks = .standard,
+        isExport: Bool = false
     ) {
         self.init(
             renderID: renderID,
@@ -106,7 +110,8 @@ public struct RenderPayload: Codable, Equatable, Sendable {
             theme: theme,
             allowRemoteImages: allowRemoteImages,
             assetRootID: assetRootID,
-            lineBreaks: lineBreaks
+            lineBreaks: lineBreaks,
+            isExport: isExport
         )
     }
 }

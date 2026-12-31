@@ -65,7 +65,7 @@ struct DirectPreviewAssetReader: PreviewAssetReading {
         return data
     }
 
-    private static func failure(for error: AssetURLPolicyError) -> PreviewAssetReadFailure {
+    static func failure(for error: AssetURLPolicyError) -> PreviewAssetReadFailure {
         switch error {
         case .unsupportedType, .kindChangedDuringRead:
             return .unsupportedType

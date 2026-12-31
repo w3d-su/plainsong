@@ -70,6 +70,16 @@ enum PreviewRemoteImageRuleStore {
         startIfNeeded()
     }
 
+    /// Export never needs the HTTPS exception. Leave store maintenance to live preview,
+    /// especially in a one-use renderer sharing the app's on-disk rule store.
+    static func exportBlockRule() async -> WKContentRuleList? {
+        if let block = cached?.blockAll { return block }
+        if started { return await rules().blockAll }
+        return await withCheckedContinuation { continuation in
+            load(identifier: blockIdentifier, source: blockSource) { continuation.resume(returning: $0) }
+        }
+    }
+
     static func rules() async -> PreviewRemoteImageRules {
         await withCheckedContinuation { continuation in
             whenReady { continuation.resume(returning: $0) }

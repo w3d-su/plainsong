@@ -1,0 +1,32 @@
+December 21 standalone app, 8 launches per row. Keys from index 2. Medians
+  no export        in front, main       n 240  instructions 24.68 M  CPU  7.589 ms  mostly on efficiency cores 132  due to display  8.954 ms
+  no export        in front, candidate  n 240  instructions 24.80 M  CPU  7.376 ms  mostly on efficiency cores 133  due to display  8.740 ms
+  no export        behind, main         n 240  instructions 24.01 M  CPU 10.878 ms  mostly on efficiency cores 226  due to display 12.545 ms
+  no export        behind, candidate    n 240  instructions 24.08 M  CPU 11.010 ms  mostly on efficiency cores 222  due to display 12.521 ms
+  160-600 ms after in front, main       n  45  instructions 24.62 M  CPU  4.977 ms  mostly on efficiency cores  16  due to display  6.198 ms
+  160-600 ms after in front, candidate  n  45  instructions 24.75 M  CPU  5.135 ms  mostly on efficiency cores  14  due to display  6.211 ms
+  160-600 ms after behind, main         n  46  instructions 24.04 M  CPU  7.160 ms  mostly on efficiency cores  22  due to display  8.366 ms
+  160-600 ms after behind, candidate    n  43  instructions 24.00 M  CPU 11.440 ms  mostly on efficiency cores  37  due to display 12.980 ms
+Keys mostly on efficiency cores, by time since the export ended
+  in front, main       0-160 ms  0 of 16  160-320 ms  0 of 16  320-480 ms  6 of 16  480-end ms 42 of 63
+  in front, candidate  0-160 ms  0 of 16  160-320 ms  0 of 16  320-480 ms  5 of 16  480-end ms 29 of 47
+  behind, main         0-160 ms  0 of 16  160-320 ms  2 of 16  320-480 ms  8 of 16  480-end ms 56 of 63
+  behind, candidate    0-160 ms  0 of 16  160-320 ms 12 of 16  320-480 ms 15 of 16  480-end ms 38 of 43
+
+December 21 comparisons with main, host left alone, 32 launches per arm each
+Return keys due within 40 ms of the end of an export
+  comparison  pdf  main      n 11  blocked >=4 ms  1  longest  5.80  >=16 ms  3  only because of that wait  0  only because it started late  3
+  comparison  pdf  candidate n 24  blocked >=4 ms  8  longest 20.56  >=16 ms  5  only because of that wait  5  only because it started late  0
+  comparison  html main      n 23  blocked >=4 ms  1  longest  4.16  >=16 ms 14  only because of that wait  0  only because it started late 14
+  comparison  html candidate n 13  blocked >=4 ms  2  longest 10.20  >=16 ms  0  only because of that wait  0  only because it started late  0
+  comparison2 pdf  main      n 19  blocked >=4 ms  0  longest  1.89  >=16 ms 15  only because of that wait  0  only because it started late 15
+  comparison2 pdf  candidate n 14  blocked >=4 ms  6  longest 16.14  >=16 ms  6  only because of that wait  6  only because it started late  2
+  comparison2 html main      n 18  blocked >=4 ms  1  longest  5.24  >=16 ms  3  only because of that wait  0  only because it started late  3
+  comparison2 html candidate n 23  blocked >=4 ms  3  longest  6.07  >=16 ms  0  only because of that wait  0  only because it started late  0
+  both        pdf  main      n 30  blocked >=4 ms  1  longest  5.80  >=16 ms 18  only because of that wait  0  only because it started late 18
+  both        pdf  candidate n 38  blocked >=4 ms 14  longest 20.56  >=16 ms 11  only because of that wait 11  only because it started late  2
+  both        html main      n 41  blocked >=4 ms  2  longest  5.24  >=16 ms 17  only because of that wait  0  only because it started late 17
+  both        html candidate n 36  blocked >=4 ms  5  longest 10.20  >=16 ms  0  only because of that wait  0  only because it started late  0
+Keys typed with no export, from index 2, whose handler was blocked for 10 ms or more
+  comparison2 short-2 launch 4 main return blocked 14.62  total 25.2
+  comparison2 short-2 launch 7 main return blocked 13.46  total 23.9

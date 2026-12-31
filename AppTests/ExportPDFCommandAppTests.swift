@@ -13,6 +13,7 @@ final class ExportPDFCommandAppTests: XCTestCase {
     func testExportPDFWritesAValidFileAndPrintWritesNothing() async throws {
         let support = ExportHTMLCommandAppTests()
         let fixture = try support.makeFixture(text: "# PDF command heading\n\nA paragraph.\n")
+        fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let destination = fixture.exportsDirectory.appendingPathComponent("post.pdf")
         let recorder = fixture.record(returning: [destination])
@@ -158,6 +159,7 @@ final class ExportPDFCommandAppTests: XCTestCase {
     func testThemesAndLayoutsProduceTheSamePDFText() async throws {
         let support = ExportHTMLCommandAppTests()
         let fixture = try support.makeFixture(text: "# Layout theme sentinel\n\nSame words.\n")
+        fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         var texts: [String] = []
         for theme in [PlainsongPreferences.PreviewTheme.light, .dark, .system] {
@@ -179,6 +181,14 @@ final class ExportPDFCommandAppTests: XCTestCase {
                 if theme != .system {
                     XCTAssertEqual(recordedTheme, theme.rawValue)
                 }
+                let isolated = fixture.exportsDirectory
+                    .appendingPathComponent("\(destination.lastPathComponent)-worker.pdf")
+                fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = false
+                fixture.appState.exportHTMLOperations.didPrepareArtifact = nil
+                fixture.appState.exportHTMLOperations.destinationChooser = { _ in isolated }
+                try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
+                try texts.append(Self.text(of: Data(contentsOf: isolated)))
+                fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
             }
         }
         XCTAssertEqual(Set(texts).count, 1)
@@ -192,6 +202,7 @@ final class ExportPDFCommandAppTests: XCTestCase {
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             let before = ExportHTMLCommandAppTests.DocumentState(fixture.session)
             let destination = fixture.exportsDirectory.appendingPathComponent("capture.pdf")
+            fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
             var results: [(UInt64, ExportHTMLOperationResult)] = []
             fixture.appState.exportHTMLOperations.didFinishOperation = { operationID, result in
                 results.append((operationID, result))

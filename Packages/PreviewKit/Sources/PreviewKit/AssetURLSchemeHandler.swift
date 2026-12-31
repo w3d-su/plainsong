@@ -130,8 +130,10 @@ final class AssetURLSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Send
         state.updateAllowedRoot(root)
     }
 
-    func updateAuthority(_ context: PreviewAssetAccessContext?) -> AssetAuthorityInstallation {
-        state.updateAuthority(context)
+    func updateAuthority(
+        _ context: PreviewAssetAccessContext?, forExport: Bool = false
+    ) -> AssetAuthorityInstallation {
+        state.updateAuthority(context, forExport: forExport)
     }
 
     func currentPlainsongRootToken() -> String {
@@ -172,6 +174,8 @@ final class AssetURLSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Send
             return
         case .missingURL:
             task.fail(URLError(.badURL))
+        case .exportOnly:
+            task.fail(URLError(.cancelled))
         case .staleToken:
             task.fail(CocoaError(.fileReadNoPermission))
         case .missingAuthority:

@@ -25,7 +25,7 @@ function enqueue(
 ): void {
   const payload: RenderPayload = {
     renderID, version: renderID, text, fileKind, assetRootID: "root", baseDir: null,
-    theme: "light", allowRemoteImages: false, lineBreaks: "standard", ...images,
+    theme: "light", allowRemoteImages: false, lineBreaks: "standard", isExport: false, ...images,
   };
   window.PlainsongBridge.receive({ name: "render", payload });
 }

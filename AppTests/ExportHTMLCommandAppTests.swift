@@ -38,8 +38,8 @@ final class ExportHTMLCommandAppTests: XCTestCase {
         XCTAssertEqual(fixture.appState.recentItemURLs, recentsBefore)
         XCTAssertEqual(fixture.appState.exportHTMLNotice?.title, "Exported as HTML")
         XCTAssertNil(fixture.appState.exportHTMLOperations.activeOperationID)
-        XCTAssertEqual(recorder.controllers.count, 1)
-        XCTAssertTrue(try XCTUnwrap(recorder.controllers.first).isInvalidated)
+        XCTAssertTrue(recorder.controllers.isEmpty)
+        XCTAssertNil(fixture.appState.exportHTMLOperations.pdfWorker)
     }
 
     func testConfirmedOverwriteReplacesTheExistingHTMLFile() async throws {
@@ -71,7 +71,7 @@ final class ExportHTMLCommandAppTests: XCTestCase {
         XCTAssertEqual(recorder.results.map(\.result), [.stopped(.documentChanged)])
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)))
         XCTAssertEqual(try operationSiblings(in: fixture.exportsDirectory), [])
-        XCTAssertTrue(try XCTUnwrap(recorder.controllers.first).isInvalidated)
+        XCTAssertTrue(recorder.controllers.isEmpty)
         XCTAssertEqual(fixture.session.text, "# Edited after invocation\n")
     }
 
@@ -99,8 +99,7 @@ final class ExportHTMLCommandAppTests: XCTestCase {
         XCTAssertEqual(commit.selectedURL, newerDestination)
         XCTAssertFalse(FileManager.default.fileExists(atPath: olderDestination.path(percentEncoded: false)))
         XCTAssertEqual(try operationSiblings(in: fixture.exportsDirectory), [])
-        XCTAssertEqual(recorder.controllers.count, 2)
-        XCTAssertTrue(recorder.controllers.allSatisfy(\.isInvalidated))
+        XCTAssertTrue(recorder.controllers.isEmpty)
     }
 
     func testWorkspaceSwitchWhileThePanelIsOpenPreventsTheWrite() async throws {

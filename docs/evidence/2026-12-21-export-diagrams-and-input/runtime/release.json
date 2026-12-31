@@ -1,0 +1,41 @@
+{
+  "bundleID": "app.plainsong.editor",
+  "developerIDCheck": "ad hoc signature rejected as expected",
+  "developerIDVerified": false,
+  "diskImage": {
+    "CFBundleIdentifier": "app.plainsong.editor",
+    "CFBundleShortVersionString": "0.1.0",
+    "CFBundleVersion": "338",
+    "LSMinimumSystemVersion": "14.0",
+    "codesignStrict": true,
+    "filesAndSymlinks": 106,
+    "hostSHA256": "861f1a391b2b3d5b8990fc708735f339ec4f72862b9d854ba17b40653e3ef06f",
+    "rendererSHA256": "b93fe61f4db5af45e92348c2693d17042ffd733600f235619f98b0d8f093192c",
+    "sameBytesAndSymlinks": true,
+    "verifiedImage": true
+  },
+  "dmgBytes": 13655516,
+  "dmgFile": "Plainsong-0.1.0-338-unsigned.dmg",
+  "dmgSHA256": "c60cfd6649d58d6ca90b504f71ddaea34ea783ec59efa1f6011796fd5738db95",
+  "hostArm64Text": "bdb4c95fa81aa390e05e6e4f5392f90389bb98eb1d8ea60c45a8d5f8d6ae482c",
+  "hostSHA256": "861f1a391b2b3d5b8990fc708735f339ec4f72862b9d854ba17b40653e3ef06f",
+  "hostUTF8SpanImport": "weak on arm64 and x86_64",
+  "minimumMacOS": "14.0",
+  "notarized": false,
+  "rendererBytes": 4037216,
+  "rendererSHA256": "b93fe61f4db5af45e92348c2693d17042ffd733600f235619f98b0d8f093192c",
+  "signature": "ad hoc",
+  "slices": {
+    "Plainsong": {
+      "arm64": "1C1668E7-E60A-3F0A-A29F-8C2EE6867DF9",
+      "x86_64": "1E385432-FEBA-36A8-9CAC-194738F5AFF7"
+    },
+    "PlainsongPDFRenderer": {
+      "arm64": "8555F4BC-6DC0-3A2D-B0A7-7D1544420466",
+      "x86_64": "50B84462-5439-3094-9E3F-523FFE92CDC3"
+    }
+  },
+  "snapshotTree": "abcdb0ca43b9c225afae7abef499412748eb7e7a",
+  "source": "23689a89b2dd53b53e23c039f8e15472947984cf13895c7910c7f5875aaedc0d",
+  "symbolUUIDsVerified": true
+}

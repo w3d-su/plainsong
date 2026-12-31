@@ -1,0 +1,347 @@
+{
+  "prHead": "489175a492a57ec47fc6bf2f332014f70378c96f",
+  "sourceSHA256": "fa4dbfb6719366be84d905998569282cddced788d8b7e831d579f5d90781a0e2",
+  "mac": {
+    "command": "make -k test SHARED_PACKAGE_BUILD=1 TEST_PACKAGES_JOBS=1",
+    "optIn": "TEST_RUNNER_PLAINSONG_PDF_ACCEPTANCE_1MB=1",
+    "exitCode": 0,
+    "stdoutAndStderrSHA256": "92a75f9e110f427ba1bff640954abf1c49f62c5d905f5292ffeca77893410693",
+    "runtimeWarnings": {
+      "ThreadPerformance": 94,
+      "SceneStorage": 294,
+      "Environment": 31
+    },
+    "exportIsolationEnvironmentWarnings": 2,
+    "suites": {
+      "PreviewKitTests": {
+        "passed": 266,
+        "failed": 0,
+        "skipped": 3
+      },
+      "EditorKitTests": {
+        "passed": 628,
+        "failed": 0,
+        "skipped": 7
+      },
+      "MarkdownCoreTests": {
+        "passed": 538,
+        "failed": 0,
+        "skipped": 0
+      },
+      "WorkspaceKitTests": {
+        "passed": 461,
+        "failed": 0,
+        "skipped": 1
+      },
+      "SyntaxKitTests": {
+        "passed": 66,
+        "failed": 0,
+        "skipped": 0
+      },
+      "WorkspaceCoreTests": {
+        "passed": 36,
+        "failed": 0,
+        "skipped": 0
+      },
+      "PlainsongUITests": {
+        "passed": 31,
+        "failed": 0,
+        "skipped": 0
+      },
+      "PlainsongTests": {
+        "passed": 1292,
+        "failed": 0,
+        "skipped": 13
+      },
+      "PerformanceTests": {
+        "passed": 43,
+        "failed": 0,
+        "skipped": 8
+      }
+    },
+    "previewTests": 301,
+    "caseTreeSHA256": "170c5da9713bf8d453f681e76c43b5f30540c528091e10e11370193383a88013",
+    "exportOutcomesSHA256": "0c6f53aebe39c24d4ed8499556775296a4396efa4387037165b2f7d14af83e50",
+    "exportAndPrintCases": {
+      "passed": 158,
+      "skipped": 3
+    },
+    "exportAndPrintSuites": 23,
+    "sandbox": [
+      "default-root",
+      "file-only grant",
+      "single-file save"
+    ],
+    "rendererExitDiagnostics": [
+      "renderer-exited(status=17)",
+      "renderer-exited(status=23)",
+      "renderer-exited(signal=9)"
+    ],
+    "acceptance": [
+      {
+        "source": "700-item list",
+        "pages": 2,
+        "planned": 2,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 0.1
+      },
+      {
+        "source": "800-line code",
+        "pages": 2,
+        "planned": 2,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 0.12
+      },
+      {
+        "source": "2000-row table",
+        "pages": 6,
+        "planned": 6,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 0.31
+      },
+      {
+        "source": "large-1mb.md",
+        "pages": 51,
+        "planned": 51,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 5.33
+      },
+      {
+        "source": "perf-500kb.md",
+        "pages": 11,
+        "planned": 11,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 1.1
+      },
+      {
+        "source": "math-dense-100kb.md",
+        "pages": 8,
+        "planned": 8,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 1.99
+      },
+      {
+        "source": "perf-100kb.md",
+        "pages": 2,
+        "planned": 2,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 0.22
+      },
+      {
+        "source": "kitchen-sink.md",
+        "pages": 1,
+        "planned": 1,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 0.08
+      },
+      {
+        "source": "kitchen-sink.mdx",
+        "pages": 1,
+        "planned": 1,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 0.05
+      },
+      {
+        "source": "math.md",
+        "pages": 1,
+        "planned": 1,
+        "widthPt": 800.0,
+        "minScale": 1.0,
+        "captureSeconds": 0.05
+      }
+    ],
+    "hostedFailures": [],
+    "exportSkips": [
+      "ExportPrintSheetAppTests testCancelDuringRealPrintSheetIsSilent",
+      "ExportPrintSheetAppTests testRealPrintJobProducesLightThemePDFWithEverySentinelOnce",
+      "ExportPrintSheetAppTests testSupersedeDuringRealPrintSheetFinishesAndReleasesObjects"
+    ]
+  },
+  "iosSimulator": {
+    "PlainsongIOS": {
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0,
+      "logSHA256": "7800b6abf27edab76828cf4b003c39ac51debc9138b3875f0f9c6967574bba1e"
+    },
+    "IOSPreview": {
+      "passed": 38,
+      "failed": 0,
+      "skipped": 0,
+      "logSHA256": "db2a2e338c531c6186692ccaaee6c1ef1683d0a2d4848af6edb08eefa348ee79"
+    }
+  },
+  "simulatorOS": "iOS 27",
+  "focused": {
+    "passed": 37,
+    "failed": 0,
+    "skipped": 0
+  },
+  "supplemental": {
+    "printOptIn": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 3,
+      "reason": "No CUPS destination configured",
+      "logSHA256": "6ec505893bc568612d5233364d63ff6ab35bb0d9ef0f3379699d4d0472557ad4"
+    },
+    "mountedAPFS": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "logSHA256": "1cdc9724130a4917fff6fdf40e9f7b094e629468fb2b1b4f25c22a10949752a9"
+    },
+    "typingSmoke": {
+      "correctnessOnly": true,
+      "configuration": "Release",
+      "exitCode": 0,
+      "stdoutSHA256": "419b837320d73be4c63cf26b54be7845cff73b4b20c434ea663e89d6d6756c5b",
+      "stderrSHA256": "102460eb1c7ef2746f44044a3c24db4e3ec31b0421c78473228dc3137f442cf0",
+      "products": {
+        "sameDocument.html": {
+          "pairs": 2,
+          "active": 2,
+          "outcomes": {
+            "cancelledWithoutWriting": 2
+          },
+          "activeKeystrokesPerStratum": {
+            "firstKeystroke": 2
+          }
+        },
+        "sameDocument.pdf": {
+          "pairs": 2,
+          "active": 2,
+          "outcomes": {
+            "cancelledWithoutWriting": 2
+          },
+          "activeKeystrokesPerStratum": {
+            "firstKeystroke": 2
+          }
+        },
+        "secondDocument.html": {
+          "pairs": 2,
+          "active": 2,
+          "outcomes": {
+            "exported": 2
+          },
+          "activeKeystrokesPerStratum": {
+            "burstStart": 20,
+            "sustained": 30
+          }
+        },
+        "secondDocument.pdf": {
+          "pairs": 2,
+          "active": 2,
+          "outcomes": {
+            "exported": 2
+          },
+          "activeKeystrokesPerStratum": {
+            "burstStart": 20,
+            "sustained": 142
+          }
+        }
+      }
+    },
+    "iOSRunnerLockContention": [
+      {
+        "skipEvents": 5,
+        "logSHA256": "1be87691a3e0340545d438b1955e9662c8a3eb1877548a4a5f2c4c3b307a2a17"
+      },
+      {
+        "skipEvents": 5,
+        "logSHA256": "e4e8b43d5335a588b5ece04110f51f257bd15ad97a2adccfca7ad80531bb49dc"
+      },
+      {
+        "skipEvents": 5,
+        "logSHA256": "fb401acf9975952e06db12810ecd51e25c7f4359178753554602304d9ad7fcf2"
+      }
+    ]
+  },
+  "releaseSummaryTests": {
+    "passed": 3,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tools": {
+    "ci": {
+      "passed": 80,
+      "skipped": 1,
+      "logSHA256": "41e69fd8160570abea9ba03d7e85fa0db98d562ab5a3e86b98bdb6f7b35a694c"
+    },
+    "iOS": {
+      "passed": 64,
+      "skipped": 0,
+      "logSHA256": "9db62df7cb7450e9eb0cf57dbeceb222d8bbf2169226d646fa76eaa91569fd7b"
+    },
+    "rendererSignatureTests": {
+      "passed": 3,
+      "skipped": 0,
+      "logSHA256": "1f72e279a9a17460bb91275afc64d2006e1a1d2d69d3184068e98734f0396b05"
+    },
+    "pinnedReplaySelfTests": {
+      "passed": 6,
+      "skipped": 0,
+      "logSHA256": "2d86b4d29429925d2fc9676e76985ca0f8bb2bf05a272dbf6e940caf29c63e20"
+    }
+  },
+  "appAndTestInputsSHA256": "ad499ec892aebdbad255eb1d03c60dce18b4f6b883f7d17fb7c598f2882dcb1c",
+  "mainIntegration": {
+    "main": "5afbfd3fa1935ebd63a22a617bf5db7a65d969a7",
+    "testedTree": "453bfa1ced38b6c8b4474783258513342c45118f",
+    "caseTreeSHA256": "6a175e32587fb60f2feae0bf87b3c94b46cfe165dfd17a410d17aa383bfc1523",
+    "exportOutcomesSHA256": "0c6f53aebe39c24d4ed8499556775296a4396efa4387037165b2f7d14af83e50",
+    "sourceSHA256": "dfe9421582f98c817aa5ced4b56cf455319470aaf25e49d011bd8f0d18cdfd48",
+    "previewKit": {
+      "passed": 279,
+      "failed": 0,
+      "skipped": 3
+    },
+    "exportAndPrint": {
+      "passed": 158,
+      "failed": 0,
+      "skipped": 3
+    },
+    "exportAndPrintSuites": 23,
+    "appSuites": [
+      "ExportDestinationOwnershipAppTests",
+      "ExportHTMLCommandAppTests",
+      "ExportHTMLFeedbackAppTests",
+      "ExportHTMLKitchenSinkAppTests",
+      "ExportHTMLOfflineTests",
+      "ExportPDFAcceptanceAppTests",
+      "ExportPDFCommandAppTests",
+      "ExportPDFContentAppTests",
+      "ExportPDFG3ShapeAppTests",
+      "ExportPDFLayoutAppTests",
+      "ExportPDFMatrixAppTests",
+      "ExportPDFMechanismSpikeTests",
+      "ExportPDFOfflineTests",
+      "ExportPDFPaginationDesignStopTests",
+      "ExportPDFPaintedTailAppTests",
+      "ExportPDFShrunkPagesAppTests",
+      "ExportPDFTransportTests",
+      "ExportPDFWideRunsAppTests",
+      "ExportPDFWideRunsEdgeAppTests",
+      "ExportPDFWorkerAppTests",
+      "ExportPrintPaginationAppTests",
+      "ExportPrintSheetAppTests",
+      "ExportPrintWideRunsAppTests"
+    ],
+    "previewLogSHA256": "b436f5c5485a56b81e15af2bf5443c5ebbf0f1d8cd8bca80b4140a608553f51f",
+    "hostedLogSHA256": "d988495bc2cea59fe631dd8293af449f909938b275d12cdb8d25897d16abcf40",
+    "largePDF": {
+      "pages": 51,
+      "planned": 51,
+      "captureSeconds": 5.31
+    }
+  }
+}

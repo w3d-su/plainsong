@@ -1,0 +1,273 @@
+{
+  "base": "c8eda469a28c9f457c3e6eb58aaa18e139c6b727",
+  "product": {
+    "app": "554bb6302fe73a6301b43bdc412492989c67624d6cd075ffda04212f881717b6",
+    "test": "12cf26d751bdb6c506a65c85ad71dbfdc869da018841985908885e9e47414454",
+    "spec": "PerformanceTests_macosx27.0-arm64.xctestrun",
+    "spec_sha": "c2f301bfa37332fbf5dff038868ddb009619b34c6a2751607e813cc96dc8ab42"
+  },
+  "diagnostics": [
+    {
+      "run": 1,
+      "logSHA256": "f1b72ab9185a42303e1369c18d49043196f4adc8f9b4630073b04c4352e5fa8f",
+      "load": 12.05078125,
+      "phases": [
+        [
+          "start",
+          0.0
+        ],
+        [
+          "controllerBegin",
+          1.146292
+        ],
+        [
+          "policy",
+          1.443208
+        ],
+        [
+          "storeReady",
+          14.44975
+        ],
+        [
+          "rulesReady",
+          20.632917
+        ],
+        [
+          "configBegin",
+          20.868125
+        ],
+        [
+          "webviewBegin",
+          24.393958
+        ],
+        [
+          "webviewEnd",
+          124.21625
+        ],
+        [
+          "background",
+          124.663417
+        ],
+        [
+          "loadBegin",
+          125.20525
+        ],
+        [
+          "controllerReady",
+          207.079667
+        ],
+        [
+          "choose",
+          207.917917
+        ],
+        [
+          "filenameBegin",
+          207.935333
+        ],
+        [
+          "resume",
+          211.498583
+        ],
+        [
+          "filenameEnd",
+          310.060583
+        ],
+        [
+          "inspectionBegin",
+          310.188083
+        ],
+        [
+          "inspectionEnd",
+          310.497583
+        ],
+        [
+          "render",
+          310.523833
+        ],
+        [
+          "updated",
+          314.59425
+        ],
+        [
+          "resume",
+          316.950958
+        ],
+        [
+          "updated",
+          320.25575
+        ]
+      ],
+      "firstPair": [
+        {
+          "label": "pdf",
+          "index": 0,
+          "action": "return",
+          "deadline": 40.0,
+          "armed": 0.968417,
+          "start": 211.448042,
+          "wait": 171.448042,
+          "backlog": 0,
+          "handler": 1.929708,
+          "handlerCPU": 1.4473750000001928,
+          "update": 103.094583,
+          "display": 103.405625,
+          "cpu": 14.839958999999908,
+          "end": 314.853667,
+          "total": 274.853667,
+          "active": true,
+          "phase": "preSend"
+        },
+        {
+          "label": "pdf",
+          "index": 1,
+          "action": "backspace",
+          "deadline": 120.0,
+          "armed": 314.899792,
+          "start": 316.900792,
+          "wait": 196.900792,
+          "backlog": 194.899792,
+          "handler": 1.170125,
+          "handlerCPU": 1.1515000000003965,
+          "update": 3.304625,
+          "display": 3.606917,
+          "cpu": 3.5876250000001164,
+          "end": 320.507709,
+          "total": 200.507709,
+          "active": true,
+          "phase": "preSend"
+        }
+      ]
+    },
+    {
+      "run": 2,
+      "logSHA256": "4d0dd5fb3fb250d335fd43450231984aba167d3ae1c2cb6e10dc7eed79b2ce0f",
+      "load": 18.583984375,
+      "phases": [
+        [
+          "start",
+          0.0
+        ],
+        [
+          "controllerBegin",
+          0.685083
+        ],
+        [
+          "policy",
+          0.781708
+        ],
+        [
+          "storeReady",
+          5.337667
+        ],
+        [
+          "rulesReady",
+          9.023833
+        ],
+        [
+          "configBegin",
+          9.151417
+        ],
+        [
+          "webviewBegin",
+          9.723708
+        ],
+        [
+          "webviewEnd",
+          52.296917
+        ],
+        [
+          "background",
+          52.383833
+        ],
+        [
+          "loadBegin",
+          52.434917
+        ],
+        [
+          "controllerReady",
+          94.805083
+        ],
+        [
+          "choose",
+          95.673458
+        ],
+        [
+          "filenameBegin",
+          95.696917
+        ],
+        [
+          "resume",
+          100.84375
+        ],
+        [
+          "filenameEnd",
+          165.11725
+        ],
+        [
+          "inspectionBegin",
+          165.232292
+        ],
+        [
+          "inspectionEnd",
+          165.466292
+        ],
+        [
+          "render",
+          165.495542
+        ],
+        [
+          "updated",
+          171.1425
+        ],
+        [
+          "resume",
+          172.665875
+        ],
+        [
+          "updated",
+          176.516292
+        ]
+      ],
+      "firstPair": [
+        {
+          "label": "pdf",
+          "index": 0,
+          "action": "return",
+          "deadline": 40.0,
+          "armed": 0.566375,
+          "start": 100.798084,
+          "wait": 60.798084,
+          "backlog": 0,
+          "handler": 1.309083,
+          "handlerCPU": 1.2327909999999065,
+          "update": 70.29875,
+          "display": 70.529,
+          "cpu": 10.677958000000217,
+          "end": 171.327084,
+          "total": 131.327084,
+          "active": true,
+          "phase": "preSend"
+        },
+        {
+          "label": "pdf",
+          "index": 1,
+          "action": "backspace",
+          "deadline": 120.0,
+          "armed": 171.372084,
+          "start": 172.62075,
+          "wait": 52.62075,
+          "backlog": 51.372084,
+          "handler": 1.514292,
+          "handlerCPU": 1.482332999999926,
+          "update": 3.850167,
+          "display": 4.13725,
+          "cpu": 4.104291999999987,
+          "end": 176.758,
+          "total": 56.758,
+          "active": true,
+          "phase": "preSend"
+        }
+      ]
+    }
+  ]
+}

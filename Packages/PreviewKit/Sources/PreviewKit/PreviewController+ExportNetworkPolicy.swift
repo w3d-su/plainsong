@@ -18,7 +18,7 @@ extension PreviewController {
         previewIndexURL: URL?,
         websiteDataStore: WKWebsiteDataStore? = nil
     ) async throws -> PreviewController {
-        guard let rule = await PreviewRemoteImageRuleStore.rules().blockAll else {
+        guard let rule = await PreviewRemoteImageRuleStore.exportBlockRule() else {
             throw URLError(.resourceUnavailable)
         }
         try Task.checkCancellation()

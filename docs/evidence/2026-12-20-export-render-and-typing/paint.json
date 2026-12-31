@@ -1,0 +1,240 @@
+{
+  "order": "ABBA, short then full per arm",
+  "arm64": {
+    "original": "18554f00d7c1b7bdc3ca9d13843cdd77196377ecbd3321eefe3ec8e5ac411a49",
+    "no-reply": "4e6ea7a059e49e8c87b62ca659e71bb15cfac388935fae64088189eb8f5d3988"
+  },
+  "runs": [
+    {
+      "extraReply": true,
+      "sourceBytes": 132076,
+      "reply": [
+        "ready"
+      ],
+      "elapsedSeconds": 2.241,
+      "bytes": 847850,
+      "startLoad": 11.61083984375,
+      "endLoad": 11.61083984375,
+      "userMs": 358.847,
+      "systemMs": 159.578,
+      "peakRSS": 94109696,
+      "version": 11,
+      "omissions": 160,
+      "renderMs": 205.718,
+      "pages": 7,
+      "orderedSectionHeadings": 160,
+      "pdfSHA256": "d5f73c7bc60662023fce37ff9b498806a2e7eecedf25c0dca6986c5e72f0b2e9",
+      "textSHA256": "e98106de762123592d899aa907e09336626301fb2faae60e621fa419918299bf"
+    },
+    {
+      "extraReply": true,
+      "sourceBytes": 1048962,
+      "reply": [
+        "ready"
+      ],
+      "elapsedSeconds": 7.444,
+      "bytes": 6588806,
+      "startLoad": 11.61083984375,
+      "endLoad": 11.1611328125,
+      "userMs": 1966.223,
+      "systemMs": 283.955,
+      "peakRSS": 167510016,
+      "version": 11,
+      "omissions": 1274,
+      "renderMs": 965.458,
+      "pages": 51,
+      "orderedSectionHeadings": 1274,
+      "pdfSHA256": "2e8b7e22c19db57a81a71e0b66eb5a0435cc79435069a1c24bc7d90c664b5f44",
+      "textSHA256": "12b6a5568767171cf0cb747c2800362d63c9e65eb0f53562f6f5227f8626a99d"
+    },
+    {
+      "extraReply": false,
+      "sourceBytes": 132076,
+      "reply": [
+        "ready"
+      ],
+      "elapsedSeconds": 1.984,
+      "bytes": 847850,
+      "startLoad": 11.1611328125,
+      "endLoad": 10.34716796875,
+      "userMs": 361.872,
+      "systemMs": 60.442,
+      "peakRSS": 93388800,
+      "version": 11,
+      "omissions": 160,
+      "renderMs": 189.037,
+      "pages": 7,
+      "orderedSectionHeadings": 160,
+      "pdfSHA256": "143a673e9d0165e493e912e7500a69e73c45f23935d0deb43b7cebe611df501f",
+      "textSHA256": "e98106de762123592d899aa907e09336626301fb2faae60e621fa419918299bf"
+    },
+    {
+      "extraReply": false,
+      "sourceBytes": 1048962,
+      "reply": [
+        "ready"
+      ],
+      "elapsedSeconds": 22.253,
+      "bytes": 6588806,
+      "startLoad": 10.34716796875,
+      "endLoad": 8.8447265625,
+      "userMs": 2135.424,
+      "systemMs": 497.041,
+      "peakRSS": 167329792,
+      "version": 11,
+      "omissions": 1274,
+      "renderMs": 953.298,
+      "pages": 51,
+      "orderedSectionHeadings": 1274,
+      "pdfSHA256": "852ac32b322d5a79c9dd1fe732b0d3ca28d4c891f2ad4804dcfefa9490d73b5a",
+      "textSHA256": "12b6a5568767171cf0cb747c2800362d63c9e65eb0f53562f6f5227f8626a99d"
+    },
+    {
+      "extraReply": false,
+      "sourceBytes": 132076,
+      "reply": [
+        "ready"
+      ],
+      "elapsedSeconds": 1.485,
+      "bytes": 847850,
+      "startLoad": 8.8447265625,
+      "endLoad": 8.45654296875,
+      "userMs": 354.305,
+      "systemMs": 59.7,
+      "peakRSS": 93339648,
+      "version": 11,
+      "omissions": 160,
+      "renderMs": 185.021,
+      "pages": 7,
+      "orderedSectionHeadings": 160,
+      "pdfSHA256": "b448362a7c52638e3bd30e9b4d5c6c5850e5a10dcb9840c267a0095ada58be8c",
+      "textSHA256": "e98106de762123592d899aa907e09336626301fb2faae60e621fa419918299bf"
+    },
+    {
+      "extraReply": false,
+      "sourceBytes": 1048962,
+      "reply": [
+        "ready"
+      ],
+      "elapsedSeconds": 22.775,
+      "bytes": 6572518,
+      "startLoad": 8.45654296875,
+      "endLoad": 7.70849609375,
+      "userMs": 2128.705,
+      "systemMs": 507.384,
+      "peakRSS": 168165376,
+      "version": 11,
+      "omissions": 1274,
+      "renderMs": 925.462,
+      "pages": 51,
+      "orderedSectionHeadings": 1274,
+      "pdfSHA256": "6fca283f6348de7b4271a6914c79c70bb053a09460e68722a297bb1a6e8c9ebe",
+      "textSHA256": "12b6a5568767171cf0cb747c2800362d63c9e65eb0f53562f6f5227f8626a99d"
+    },
+    {
+      "extraReply": true,
+      "sourceBytes": 132076,
+      "reply": [
+        "ready"
+      ],
+      "elapsedSeconds": 1.546,
+      "bytes": 847850,
+      "startLoad": 7.70849609375,
+      "endLoad": 7.70849609375,
+      "userMs": 350.258,
+      "systemMs": 57.317,
+      "peakRSS": 93634560,
+      "version": 11,
+      "omissions": 160,
+      "renderMs": 299.553,
+      "pages": 7,
+      "orderedSectionHeadings": 160,
+      "pdfSHA256": "0f787024b5fded468a16624052b969ad17c6ac2dc681b6898997fec3f06a80f8",
+      "textSHA256": "e98106de762123592d899aa907e09336626301fb2faae60e621fa419918299bf"
+    },
+    {
+      "extraReply": true,
+      "sourceBytes": 1048962,
+      "reply": [
+        "ready"
+      ],
+      "elapsedSeconds": 7.244,
+      "bytes": 6588806,
+      "startLoad": 7.70849609375,
+      "endLoad": 7.8681640625,
+      "userMs": 1963.345,
+      "systemMs": 255.701,
+      "peakRSS": 167460864,
+      "version": 11,
+      "omissions": 1274,
+      "renderMs": 1099.981,
+      "pages": 51,
+      "orderedSectionHeadings": 1274,
+      "pdfSHA256": "f85ac2711387e9ae8e66a5d7f4a81c4e4f933a70f994b941e6e43bedd563b39c",
+      "textSHA256": "12b6a5568767171cf0cb747c2800362d63c9e65eb0f53562f6f5227f8626a99d"
+    }
+  ],
+  "variantSHA256": {
+    "on": "94b8a2cca33fce84668073c18c52111355a4f47fb175202284ef979b0d160686",
+    "off": "5ac31f46eeaf4ed0137f6802c9be53d9d6eb0b4f069cf52bb13e8b61c74ef71f"
+  },
+  "sourceFingerprint": "fa4dbfb6719366be84d905998569282cddced788d8b7e831d579f5d90781a0e2",
+  "previewSHA256": "c3b9f00bd3496b9a4b078d37674b11f8beb887a275af69100928b27698264de6",
+  "fixtureSHA256": "d174f48ea6175db568abe44e5b71e82ee92f1cf9c0ed081d8f8308cc1961d247",
+  "pixelComparison": {
+    "dpi": 72,
+    "tool": "pypdfium2",
+    "short": {
+      "pagesPerDocument": 7,
+      "pixelsPerDocument": 72836800,
+      "runs": [
+        {
+          "name": "0-original.pdf",
+          "rgbSHA256": "61fb59ffd23e87a624f90986d0e1e076898da7af082544b621d457aa78001f85",
+          "differingPages": []
+        },
+        {
+          "name": "2-no-reply.pdf",
+          "rgbSHA256": "61fb59ffd23e87a624f90986d0e1e076898da7af082544b621d457aa78001f85",
+          "differingPages": []
+        },
+        {
+          "name": "4-no-reply.pdf",
+          "rgbSHA256": "61fb59ffd23e87a624f90986d0e1e076898da7af082544b621d457aa78001f85",
+          "differingPages": []
+        },
+        {
+          "name": "6-original.pdf",
+          "rgbSHA256": "61fb59ffd23e87a624f90986d0e1e076898da7af082544b621d457aa78001f85",
+          "differingPages": []
+        }
+      ]
+    },
+    "full": {
+      "pagesPerDocument": 51,
+      "pixelsPerDocument": 578963200,
+      "runs": [
+        {
+          "name": "1-original.pdf",
+          "rgbSHA256": "62931569a1a69839b6e971eaef69bc8481496da7b83b57951b511e9ed327342b",
+          "differingPages": []
+        },
+        {
+          "name": "3-no-reply.pdf",
+          "rgbSHA256": "62931569a1a69839b6e971eaef69bc8481496da7b83b57951b511e9ed327342b",
+          "differingPages": []
+        },
+        {
+          "name": "5-no-reply.pdf",
+          "rgbSHA256": "62931569a1a69839b6e971eaef69bc8481496da7b83b57951b511e9ed327342b",
+          "differingPages": []
+        },
+        {
+          "name": "7-original.pdf",
+          "rgbSHA256": "62931569a1a69839b6e971eaef69bc8481496da7b83b57951b511e9ed327342b",
+          "differingPages": []
+        }
+      ]
+    }
+  }
+}

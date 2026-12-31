@@ -239,7 +239,7 @@ final class IOSDocumentExportController: ObservableObject {
         if stopped() { return }
         let renderID: Int
         switch rendered {
-        case let .completed(completed):
+        case let .completed(completed, _):
             renderID = completed
         case let .failed(reason, _):
             onFailure?(Self.explain(reason))

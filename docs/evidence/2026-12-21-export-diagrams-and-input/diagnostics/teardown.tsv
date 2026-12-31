@@ -1,0 +1,9 @@
+mode	operation	exports	drainMedian	notificationMedian	teardownMedian	teardownP95	teardownAtLeast16	afterExitMedian	blockedReturns	overlappingReturns
+skip	typing	16	0.029	4.550	19.824	32.282	11	19.824	22	19
+skip	no-input	16	0.029	4.318	17.849	23.874	14	17.849	0	0
+terminate	typing	16	0.030	18.758	19.916	24.282	12	19.916	36	30
+terminate	no-input	16	0.030	17.024	17.676	22.144	11	17.676	0	0
+drainTerminate	typing	16	4.375	18.841	16.943	30.675	9	16.943	33	25
+drainTerminate	no-input	16	4.306	17.922	14.079	25.378	7	14.079	0	0
+drain	typing	16	4.340	4.708	17.408	27.333	13	17.408	30	26
+drain	no-input	16	4.347	3.966	20.646	30.869	15	20.646	0	0

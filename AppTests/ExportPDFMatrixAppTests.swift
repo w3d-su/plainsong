@@ -55,6 +55,7 @@ final class ExportPDFMatrixAppTests: XCTestCase {
         let fixture = try support.makeFixture(
             name: "matrix.\(fileKind == .mdx ? "mdx" : "md")", text: source
         )
+        fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = true
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         fixture.appState.preferences.setPreviewTheme(theme)
         let destination = fixture.exportsDirectory
@@ -75,9 +76,15 @@ final class ExportPDFMatrixAppTests: XCTestCase {
             return XCTFail("PDF export of \(name) under \(theme) failed: \(results)")
         }
         XCTAssertEqual(renderedTheme, expectedTheme, "PDF \(name) \(theme)")
+        let isolated = fixture.exportsDirectory.appendingPathComponent("worker.pdf")
+        fixture.appState.exportHTMLOperations.inspectPDFControllerInProcess = false
+        fixture.appState.exportHTMLOperations.didPrepareArtifact = nil
+        fixture.appState.exportHTMLOperations.destinationChooser = { _ in isolated }
+        try await XCTUnwrap(fixture.appState.exportCurrentDocumentAsPDF()).value
         let data = try Data(contentsOf: destination)
         XCTAssertTrue(data.starts(with: Data("%PDF".utf8)), name)
-        let text = Self.text(of: data)
+        let text = try Self.text(of: Data(contentsOf: isolated))
+        XCTAssertEqual(text, Self.text(of: data), "PDF \(name) \(theme)")
         for marker in sentinels[name] ?? [] {
             XCTAssertTrue(text.contains(marker), "\(name) \(theme): missing \(marker)")
         }

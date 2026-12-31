@@ -244,7 +244,8 @@ final class PreviewRenderDispatchTests: XCTestCase {
                     theme: "dark",
                     allowRemoteImages: true,
                     assetRootID: "root-a",
-                    lineBreaks: lineBreaks
+                    lineBreaks: lineBreaks,
+                    isExport: baseDir != nil
                 ))
             }
         }
@@ -258,6 +259,9 @@ final class PreviewRenderDispatchTests: XCTestCase {
         let fields = try XCTUnwrap(body["payload"] as? [String: Any])
         let flag = try XCTUnwrap(fields["allowRemoteImages"] as? NSNumber)
         XCTAssertEqual(CFGetTypeID(flag), CFBooleanGetTypeID())
+        let isExport = try XCTUnwrap(fields["isExport"] as? NSNumber)
+        XCTAssertEqual(CFGetTypeID(isExport), CFBooleanGetTypeID())
+        XCTAssertEqual(isExport.boolValue, payload.isExport)
         XCTAssertEqual(fields["lineBreaks"] as? String, payload.lineBreaks.rawValue)
     }
 

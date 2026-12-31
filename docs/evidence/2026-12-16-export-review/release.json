@@ -1,0 +1,152 @@
+{
+  "commit": "ca95c8b4f8eb35a1b951edc8231a1ddff96b4629",
+  "config": "Release",
+  "unsigned": true,
+  "products": {
+    "Plainsong": {
+      "bytes": 22481728,
+      "sha256": "f2b8becc58bb0f0fd5e0eca642096c5e64f651b1f32dcf62f7d0fbbf2debc833",
+      "strip": true,
+      "archivedDSYM": "Plainsong.app.dSYM",
+      "slices": {
+        "arm64": {
+          "identifier": "app.plainsong.editor",
+          "signature": "adhoc",
+          "uuid": "5584E7AD-3355-3F6B-B320-F50DC2C9CC0E",
+          "archivedUUID": "5584E7AD-3355-3F6B-B320-F50DC2C9CC0E",
+          "bytes": 11062080
+        },
+        "x86_64": {
+          "identifier": "app.plainsong.editor",
+          "signature": "adhoc",
+          "uuid": "F32B295A-BC38-3B37-9AB0-66D239A1278F",
+          "archivedUUID": "F32B295A-BC38-3B37-9AB0-66D239A1278F",
+          "bytes": 11390000
+        }
+      }
+    },
+    "PlainsongPDFRenderer": {
+      "bytes": 4020832,
+      "sha256": "36a671d47ec0b508892c7fd2887b10b682c1a2a1b464dee0c1b8fe6f7ae9fa3b",
+      "strip": true,
+      "archivedDSYM": "PlainsongPDFRenderer.dSYM",
+      "slices": {
+        "arm64": {
+          "identifier": "app.plainsong.editor.PDFRenderer",
+          "signature": "adhoc",
+          "uuid": "C9E5AC77-DD9D-3EC8-8D83-12A27AC98563",
+          "archivedUUID": "C9E5AC77-DD9D-3EC8-8D83-12A27AC98563",
+          "bytes": 1956448
+        },
+        "x86_64": {
+          "identifier": "app.plainsong.editor.PDFRenderer",
+          "signature": "adhoc",
+          "uuid": "957AE83B-BA7D-3EEC-B799-008AFBCC79CE",
+          "archivedUUID": "957AE83B-BA7D-3EEC-B799-008AFBCC79CE",
+          "bytes": 2046160
+        }
+      }
+    }
+  },
+  "helper": [
+    {
+      "container": false,
+      "refusal": "network-policy: The operation couldn\u2019t be completed. (NSURLErrorDomain error -1008.)"
+    },
+    {
+      "container": true,
+      "bytes": 10556,
+      "version": 11,
+      "pdfSHA256": "7fb13c5dc078ffd74fa217067f2e594c6468d0b4be28a090aa6095cff353cd65"
+    },
+    {
+      "container": true,
+      "bytes": 10556,
+      "version": 11,
+      "pdfSHA256": "6f84b5a0e3569fc58c9f80f7b1b17fa197c8159ef01da16e1c6938aa17553de7"
+    },
+    {
+      "container": false,
+      "refusal": "network-policy: The operation couldn\u2019t be completed. (NSURLErrorDomain error -1008.)"
+    }
+  ],
+  "parent": [
+    {
+      "parentExitToReapMs": 1000.902
+    }
+  ],
+  "offline": [
+    {
+      "unfilteredBefore": 4,
+      "rendererConnections": 0,
+      "unfilteredAfter": 4,
+      "pdf": {
+        "container": true,
+        "bytes": 10556,
+        "version": 11,
+        "pdfSHA256": "5206ff690ce2f2c70ab8e5c624e8116c925ad68b560f908e4b1a3291df55339c"
+      },
+      "html": {
+        "container": true,
+        "bytes": 381239,
+        "version": 11,
+        "htmlSHA256": "80b2a4ff1a1c59fbae29d9679bbcaa2bda7c22688660d91cc26e2baddb20c2f6"
+      }
+    }
+  ],
+  "resources": [
+    {
+      "container": true,
+      "bytes": 847850,
+      "version": 11,
+      "pdfSHA256": "5d9ed751cde471b186ef7abf2f1ae68f2234c4bcde93ebf22a0273073f14cea1",
+      "sourceBytes": 132076,
+      "omissions": 160,
+      "userMs": 432.181,
+      "systemMs": 87.366,
+      "maxRSSBytes": 82722816
+    },
+    {
+      "container": true,
+      "bytes": 6588806,
+      "version": 11,
+      "pdfSHA256": "6ac559ba6c17d65bc269d16589512208725dff74bf475dc260133a84cd04656e",
+      "sourceBytes": 1048962,
+      "omissions": 1274,
+      "userMs": 2391.219,
+      "systemMs": 485.511,
+      "maxRSSBytes": 135495680
+    },
+    {
+      "container": true,
+      "bytes": 6588806,
+      "version": 11,
+      "pdfSHA256": "2d0463e560b2ff4783d4dc67a75932357b9cd06acf8a0d0c7f363fcec02c3c37",
+      "sourceBytes": 1048962,
+      "omissions": 1274,
+      "userMs": 2239.405,
+      "systemMs": 456.283,
+      "maxRSSBytes": 137838592
+    },
+    {
+      "container": true,
+      "bytes": 847850,
+      "version": 11,
+      "pdfSHA256": "7cd0d63ee31201097a24820cafd4860e117e2f889e390b587dabbdd56a459628",
+      "sourceBytes": 132076,
+      "omissions": 160,
+      "userMs": 431.086,
+      "systemMs": 83.502,
+      "maxRSSBytes": 89341952
+    }
+  ],
+  "rendererEntitlements": {
+    "com.apple.security.app-sandbox": true,
+    "com.apple.security.inherit": true
+  },
+  "diskImage": {
+    "name": "Plainsong-0.1.0-333-unsigned.dmg",
+    "bytes": 13640490,
+    "sha256": "6f1c2cda979cfe8c4333798e95e2e8860d69a48b7f87d7d7f6fe0ad03e88916b"
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "source": {
+    "prTree": "1380eda628ae3b5cf5d9e76472cdbb6a26b607d0",
+    "integratedTree": "abaebf871e9d1fd18dd8b7eff3be1ef6e4ec5e8d",
+    "productionSHA256": "47a4545b17c829c3a1c793dcd3162f28034ecf674ebe6968a309e3ae55f45a64",
+    "mainIntegrationSHA256": "e5aa782539afe8e072a36538abbaa7ca2b978c1e4e4ed567dba984f0de26299c"
+  },
+  "main": "2d7fdfb00d3c4b4a3db8f5e26372a09854e63bc7",
+  "head": "489175a492a57ec47fc6bf2f332014f70378c96f",
+  "contractsPassed": true,
+  "lint": {
+    "violations": 472,
+    "serious": 0
+  },
+  "unrelatedFormatPatchSHA256": "f2490d07cbffc75996570aa57a5f3e70f6f17810475010ee226fa930f212e957",
+  "unrelatedFormatPaths": [
+    "App/Views/WorkspaceFilesSidebar.swift",
+    "AppIOS/Composition/IOSDocumentSceneController+Lifecycle.swift",
+    "AppIOS/Composition/IOSProductionSurfaces.swift",
+    "Packages/WorkspaceKitIOS/Sources/WorkspaceKitIOS/Access/IOSWorkspaceAccessTypes.swift"
+  ],
+  "tooling": {
+    "ci": {
+      "passed": 82,
+      "skipped": 1
+    },
+    "ios": {
+      "passed": 59,
+      "skipped": 5
+    },
+    "signature": {
+      "passed": 4,
+      "skipped": 0
+    }
+  },
+  "previewBundleSHA256": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+  "typecheck": true,
+  "frontEndPassed": 305,
+  "integratedBundleSHA256": "aff3a24e579b28e3e7d709f72ba091a3c09b855afe817125571b0e0b77e5f13e",
+  "logSHA256": {
+    "bundle": "7d44a2c33b13d8e8238c6251e82aa56417abfbe046dba3bd4bf32e5afae644c2",
+    "ci": "795aa1f33b5296a6244b2ee4e58eca38b4876beecb754f3050ff924bfbbab1fe",
+    "frontend": "528e8d502c156d8b2f4af2cf3ed3ff3413c981094fc69e478c9f1bea0e9c0f45",
+    "ios": "a20efe486953587f30413e2b59431f5d998edc8b286b961996ddfd8d993b7c50",
+    "preview-install": "4156bf7a2135e1306ff0f87dee5b758e3bad774765c9376d92088ae0a586ca0a",
+    "signature": "ba7f1f9758a315cdb7e113dddb02989712f7606cbc4952314adc47d0f974c509",
+    "ts": "2ca8cdc73793f8f6d6e343656081e041d16a05cc713b2b4d802885dee622b778"
+  },
+  "qualityLogSHA256": {
+    "format": "e1730c020b454d25f17249846562449f87324628c162003c6a9b28f635282786",
+    "lint": "06994fac56ff45a8f058a2ad93801388d3958e57c28ca849f20af28f586d4598"
+  }
+}

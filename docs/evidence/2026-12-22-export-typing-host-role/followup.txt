@@ -1,0 +1,138 @@
+Host role, polled every 25 ms from the moment the host appeared until it exited
+  focal 64 launches in role 1, reached after at most 63 ms and never left; set 1-2 times per launch
+  asis  16 launches in role 4, reached after at most 0 ms and never left; set 0-0 times per launch
+
+The 24 recorded warm-up keys of each launch, with the main thread's counters per core type
+  focal main      n  768  mostly on efficiency cores  32  instructions 46.2 M  CPU 7.40 ms
+  focal candidate n  768  mostly on efficiency cores  36  instructions 46.2 M  CPU 7.41 ms
+  focal both      n 1536  mostly on efficiency cores  68  instructions 46.2 M  CPU 7.40 ms
+  asis  main      n  192  mostly on efficiency cores  96  instructions 46.7 M  CPU 12.06 ms
+  asis  candidate n  192  mostly on efficiency cores  98  instructions 46.6 M  CPU 12.12 ms
+  asis  both      n  384  mostly on efficiency cores 194  instructions 46.7 M  CPU 12.08 ms
+
+End of each export, medians in ms from its start, main -> candidate
+  focal pdf with typing 1592 -> 1714  without 1193 -> 1604  html with typing 1989 -> 2388  without 1971 -> 2345
+  asis  pdf with typing 1592 -> 1736  without 1206 -> 1662  html with typing 1987 -> 2500  without 1951 -> 2481
+
+The first 600 ms after each own finish of the short PDF
+  focal n 228/235  median 6.305 -> 6.688 (+0.383, 95% -0.289 to +1.318)  mean 7.074 -> 7.386 (+0.312, 95% +0.019 to +0.626)  >=16 1 -> 3  slower pairs 20/32
+  asis  n 59/59  median 7.099 -> 11.012 (+3.913, 95% +1.245 to +6.185)  mean 8.054 -> 11.283 (+3.228, 95% +1.728 to +4.655)  >=16 0 -> 9  slower pairs 6/8
+
+Typing after the HTML export. The probe types 32 keys and goes on only while the export runs
+  focal main      due after the own finish 201, 160 ms or more after it 138, 320 ms or more 79, the last one 686 ms after it
+  focal candidate due after the own finish  74, 160 ms or more after it  20, 320 ms or more  0, the last one 293 ms after it
+  asis  main      due after the own finish  57, 160 ms or more after it  41, 320 ms or more 25, the last one 561 ms after it
+  asis  candidate due after the own finish  16, 160 ms or more after it   3, 320 ms or more  0, the last one 287 ms after it
+  focal, the rule of check 2: n 57/57  median 4.948 -> 5.561 (+0.613, 95% +0.153 to +0.988)  mean 5.256 -> 5.763 (+0.507, 95% +0.033 to +0.975)  >=16 0 -> 0  slower pairs 12/20
+
+Where the keys of check 2 fall. Median time since the own export ended, main and candidate
+  focal n 308/308  534 and 429 ms
+  asis  n 73/73  512 and 397 ms
+
+Median change from main to the candidate in each role, and how much the roles differ
+  160-600 ms after each own finish  asis +3.711  focal +0.094  difference +3.617 (95% +1.976 to +4.884)
+  after both finished               asis +1.703  focal -0.487  difference +2.189 (95% -0.431 to +3.201)
+
+Where the time of a key goes, 160-600 ms after each own finish. Medians in ms, main -> candidate
+  focal n 164/172  due to display 7.991 -> 8.085  waiting to start 1.044 -> 1.039  CPU 6.290 -> 6.567  off the CPU 0.099 -> 0.138
+        change of the means  due to display +0.19  waiting to start +0.05  CPU +0.11  off the CPU +0.04
+  asis  n 43/43  due to display 9.163 -> 12.874  waiting to start 1.077 -> 1.210  CPU 6.749 -> 10.593  off the CPU 0.327 -> 0.879
+        change of the means  due to display +4.21  waiting to start +0.56  CPU +2.92  off the CPU +0.73
+
+Keys after the short PDF against the same positions typed with no export in the same launch
+  focal main      160-600 ms n 164   9.085 ->  7.991 (-1.094, 95% -1.610 to -0.675)  p95 11.73 -> 11.97  >=16 0 -> 1
+  focal main      all later  n 358   9.110 ->  8.095 (-1.015, 95% -1.356 to -0.753)  p95 11.92 -> 11.45  >=16 0 -> 2
+  focal candidate 160-600 ms n 172   9.035 ->  8.085 (-0.949, 95% -1.459 to -0.681)  p95 12.75 -> 11.99  >=16 0 -> 2
+  focal candidate all later  n 320   9.104 ->  7.920 (-1.184, 95% -1.543 to -0.836)  p95 12.51 -> 11.77  >=16 0 -> 3
+  asis  main      160-600 ms n  43  13.761 ->  9.163 (-4.597, 95% -6.149 to -3.278)  p95 19.75 -> 14.76  >=16 15 -> 0
+  asis  main      all later  n  86  13.528 ->  9.737 (-3.790, 95% -4.473 to -2.916)  p95 19.36 -> 19.00  >=16 24 -> 11
+  asis  candidate 160-600 ms n  43  13.886 -> 12.874 (-1.011, 95% -2.717 to +0.633)  p95 20.34 -> 22.49  >=16 14 -> 9
+  asis  candidate all later  n  76  13.259 -> 12.031 (-1.228, 95% -2.602 to +0.327)  p95 19.92 -> 20.11  >=16 19 -> 15
+
+Return keys due within 40 ms of the end of an export. Each build ran 32 exports per format in focal and 8 in asis
+  pdf  focal main      n 10  blocked >=4 ms  0  longest  2.77  >=16 ms  3  only because of that wait  0  only because it started late  3
+  pdf  focal candidate n 11  blocked >=4 ms  3  longest 18.59  >=16 ms  1  only because of that wait  1  only because it started late  0
+  pdf  asis  main      n  2  blocked >=4 ms  1  longest  4.93  >=16 ms  0  only because of that wait  0  only because it started late  0
+  pdf  asis  candidate n  2  blocked >=4 ms  0  longest  0.07  >=16 ms  0  only because of that wait  0  only because it started late  0
+  pdf  both  main      n 12  blocked >=4 ms  1  longest  4.93  >=16 ms  3  only because of that wait  0  only because it started late  3
+  pdf  both  candidate n 13  blocked >=4 ms  3  longest 18.59  >=16 ms  1  only because of that wait  1  only because it started late  0
+  html focal main      n 23  blocked >=4 ms  0  longest  3.61  >=16 ms 16  only because of that wait  0  only because it started late 16
+  html focal candidate n 16  blocked >=4 ms  8  longest 22.49  >=16 ms  5  only because of that wait  5  only because it started late  0
+  html asis  main      n  5  blocked >=4 ms  0  longest  0.13  >=16 ms  3  only because of that wait  0  only because it started late  3
+  html asis  candidate n  3  blocked >=4 ms  2  longest 37.53  >=16 ms  2  only because of that wait  2  only because it started late  0
+  html both  main      n 28  blocked >=4 ms  0  longest  3.61  >=16 ms 19  only because of that wait  0  only because it started late 19
+  html both  candidate n 19  blocked >=4 ms 10  longest 37.53  >=16 ms  7  only because of that wait  7  only because it started late  0
+
+Every scheduled key from index 2 whose handler was blocked for 10 ms or more, and the longest wait of each build, both roles
+  focal candidate launch  4 html return blocked 22.62  total  32.4  due  -413 from the finish
+  focal candidate launch  5 idle return blocked 10.81  total  15.7  with no export
+  focal candidate launch 13 html return blocked 22.06  total  30.3  due   -30 from the finish
+  focal candidate launch 25 html return blocked 14.40  total  23.1  due   -23 from the finish
+  focal candidate launch 49 html return blocked 13.14  total  18.8  due    -1 from the finish
+  focal candidate launch 57 html return blocked 14.49  total  23.8  due   -24 from the finish
+  focal candidate launch 64 html return blocked 22.49  total  33.1  due   -31 from the finish
+  focal candidate launch 65 pdf  return blocked 18.59  total  23.9  due    +1 from the finish
+  focal candidate launch 76 pdf  return blocked 12.40  total  21.0  due  -415 from the finish
+  asis  candidate launch 19 html return blocked 15.62  total  20.6  due    -0 from the finish
+  asis  candidate launch 22 html return blocked 37.53  total  44.0  due    +0 from the finish
+  longest: candidate backspace 3.11, candidate return 37.53, main backspace 4.72, main return 8.93
+The same wait of every key typed with no export, by its place in the launch
+  main      return    warm-up, first 5 recorded n 200  blocked >=10 ms 31  longest 126.22
+  main      return    warm-up, later            n 280  blocked >=10 ms  0  longest   6.68
+  main      return    scheduled                 n 640  blocked >=10 ms  0  longest   7.44
+  main      backspace warm-up, first 5 recorded n 200  blocked >=10 ms  0  longest   5.71
+  main      backspace warm-up, later            n 280  blocked >=10 ms  0  longest   1.01
+  main      backspace scheduled                 n 640  blocked >=10 ms  0  longest   4.72
+  candidate return    warm-up, first 5 recorded n 200  blocked >=10 ms 40  longest 182.95
+  candidate return    warm-up, later            n 280  blocked >=10 ms  1  longest  11.58
+  candidate return    scheduled                 n 640  blocked >=10 ms  1  longest  10.81
+  candidate backspace warm-up, first 5 recorded n 200  blocked >=10 ms  0  longest   0.95
+  candidate backspace warm-up, later            n 280  blocked >=10 ms  0  longest   5.73
+  candidate backspace scheduled                 n 640  blocked >=10 ms  0  longest   3.11
+
+The first Return of each short PDF export on the candidate, ms, with the part blocked in the handler
+  exploratory launch  2 asis   5.33 ( 0.17)
+  exploratory launch  3 focal 17.94 (12.24)
+  exploratory launch  5 asis   8.51 ( 1.93)
+  exploratory launch  8 focal 12.49 ( 8.72)
+  exploratory launch 10 focal  7.20 ( 3.87)
+  exploratory launch 11 asis  18.18 (11.48)
+  exploratory launch 13 focal  5.42 ( 0.21)
+  this run: n 40  longest 10.06  longest part blocked 5.69
+
+Every candidate key from index 2 that reached 16 ms in the focal role, ms
+  launch  4 pdf  return    due   +574 from the finish  total  18.1 = waited to start 13.1 + CPU  4.6 + off the CPU  0.4 (in the handler  0.4)  load 13.6
+  launch  4 html return    due  -1693 from the finish  total  16.1 = waited to start  0.3 + CPU  7.1 + off the CPU  8.7 (in the handler  8.6)  load 13.6
+  launch  4 html return    due   -413 from the finish  total  32.4 = waited to start  1.1 + CPU  8.6 + off the CPU 22.7 (in the handler 22.6)  load 13.6
+  launch 10 pdf  return    due  -1158 from the finish  total  19.7 = waited to start 10.7 + CPU  8.7 + off the CPU  0.3 (in the handler  0.1)  load 12.2
+  launch 13 html return    due    -30 from the finish  total  30.3 = waited to start  0.6 + CPU  7.1 + off the CPU 22.5 (in the handler 22.1)  load 11.6
+  launch 25 html return    due    -23 from the finish  total  23.1 = waited to start  1.1 + CPU  7.1 + off the CPU 14.9 (in the handler 14.4)  load 11.5
+  launch 49 html return    due     -1 from the finish  total  18.8 = waited to start  1.2 + CPU  4.5 + off the CPU 13.1 (in the handler 13.1)  load 6.4
+  launch 57 html return    due    -24 from the finish  total  23.8 = waited to start  0.9 + CPU  7.3 + off the CPU 15.6 (in the handler 14.5)  load 7.8
+  launch 64 pdf  backspace due   +357 from the finish  total  17.3 = waited to start  6.4 + CPU 10.7 + off the CPU  0.1 (in the handler  0.1)  load 10.2
+  launch 64 html return    due    -31 from the finish  total  33.1 = waited to start  2.1 + CPU  7.6 + off the CPU 23.5 (in the handler 22.5)  load 10.2
+  launch 65 pdf  return    due     +1 from the finish  total  23.9 = waited to start  2.0 + CPU  3.3 + off the CPU 18.6 (in the handler 18.6)  load 8.4
+  launch 74 html return    due  -1799 from the finish  total  18.9 = waited to start 13.2 + CPU  5.6 + off the CPU  0.1 (in the handler  0.1)  load 7.4
+  launch 76 pdf  return    due   -415 from the finish  total  21.0 = waited to start  0.7 + CPU  7.6 + off the CPU 12.7 (in the handler 12.4)  load 9.8
+
+Would checks 1 and 2 have failed with a constant delay added to every candidate key after its export?
+  check 1 allows 43 of 960 candidate keys at or above 16 ms, with 34 on main and 5 seen
+  check 1,   0 ms added: upper bound +0.110 ms, share at or above 16 ms -3.02 points  passes
+  check 1,   1 ms added: upper bound +0.295 ms, share at or above 16 ms -3.02 points  passes
+  check 1, 1.5 ms added: upper bound +0.393 ms, share at or above 16 ms -3.02 points  passes
+  check 1,   2 ms added: upper bound +0.454 ms, share at or above 16 ms -3.02 points  passes
+  check 1,   4 ms added: upper bound +0.491 ms, share at or above 16 ms -2.19 points  passes
+  check 2 allows 5 of 308 candidate keys at or above 16 ms, with 2 on main and 3 seen
+  check 2,   0 ms added: upper bound -0.012 ms, share at or above 16 ms +0.32 points  passes
+  check 2,   1 ms added: upper bound +0.988 ms, share at or above 16 ms +0.32 points  passes
+  check 2, 1.5 ms added: upper bound +1.488 ms, share at or above 16 ms +0.32 points  FAILS
+  check 2,   2 ms added: upper bound +1.988 ms, share at or above 16 ms +0.32 points  FAILS
+  check 2,   4 ms added: upper bound +3.988 ms, share at or above 16 ms +2.60 points  FAILS
+The same for check 2 with the delay only on keys due 160-480 ms after the candidate's export
+  check 2,   1 ms added: upper bound +0.381 ms, share at or above 16 ms +0.32 points  passes
+  check 2,   2 ms added: upper bound +0.527 ms, share at or above 16 ms +0.32 points  passes
+  check 2,   3 ms added: upper bound +0.762 ms, share at or above 16 ms +0.32 points  passes
+  check 2,   4 ms added: upper bound +1.276 ms, share at or above 16 ms +0.97 points  FAILS
+Median by time since the own export ended, main -> candidate
+  focal 0-160 ms 5.188 -> 5.335  160-320 ms 5.255 -> 5.433  320-480 ms 9.338 -> 8.924  480-end ms 8.879 -> 9.321
+  asis  0-160 ms 5.400 -> 6.021  160-320 ms 5.131 -> 11.739  320-480 ms 9.554 -> 14.599  480-end ms 13.679 -> 12.769

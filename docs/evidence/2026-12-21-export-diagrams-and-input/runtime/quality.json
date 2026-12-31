@@ -1,0 +1,52 @@
+{
+  "comparison": {
+    "prTree": "0dd993052ad3a571f97f8617d13d7f3e7887b79d",
+    "integratedTree": "24dc039b1dd6f47df90eb972755f115684b3c88f",
+    "productionSHA256": "b9b6b710b4bfeb63e34fef5d4e1950667917891ca97bcc4f31b23dd1cf1b0bd9",
+    "mainIntegrationSHA256": "2a21df104f4a3c67f293b31c26250ec70d9a01de03e027a266e6c9978491d2d8"
+  },
+  "formatted": {
+    "prTree": "abcdb0ca43b9c225afae7abef499412748eb7e7a",
+    "integratedTree": "39ea9e70fccf3e191309a761ccbcf52a13f2f6bf",
+    "productionSHA256": "23689a89b2dd53b53e23c039f8e15472947984cf13895c7910c7f5875aaedc0d",
+    "mainIntegrationSHA256": "54d1d9e9e8517b7b2c472a689e2acb184cc6bdc2c27a9e5c5c48e1084b54d5e7"
+  },
+  "productionDifference": "SwiftFormat changed four lines of one comment from // to /// in App/AppState+ExportPDF.swift",
+  "commentPatchSHA256": "13d07f6136bb376da30bb0ee839b422c73e71d94cbc8a87e80acec2b1b6dae7d",
+  "lint": {
+    "violations": 472,
+    "serious": 0
+  },
+  "unrelatedFormatPaths": [
+    "App/Views/WorkspaceFilesSidebar.swift",
+    "AppIOS/Composition/IOSDocumentSceneController+Lifecycle.swift",
+    "AppIOS/Composition/IOSProductionSurfaces.swift",
+    "Packages/WorkspaceKitIOS/Sources/WorkspaceKitIOS/Access/IOSWorkspaceAccessTypes.swift"
+  ],
+  "tooling": {
+    "ci": {
+      "passed": 81,
+      "skipped": 1
+    },
+    "ios": {
+      "passed": 59,
+      "skipped": 5
+    },
+    "signature": {
+      "passed": 4,
+      "skipped": 0
+    }
+  },
+  "previewBundleSHA256": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+  "typecheck": true,
+  "frontEndPassed": 305,
+  "logSHA256": {
+    "bundle": "67b8c46c8684f0782e75a5b924689545dfe5376ff939bc4a94f0a9209ae2f3c9",
+    "ci": "74ad3cd13aea4cbae8697d79be2b1e77ca0239b6af4cb236c6bb7153133b8ca0",
+    "frontend": "30cb53940d00184fcb354a56e21138c178c0720b022f16c9d63a3ab2d00b8bb4",
+    "ios": "af08438d7158da9de5314239cba271c1b1d16f36ca7086358dba93916dcb0069",
+    "preview-install": "b654665685215c21332ab5908cbe11214e0c49f86304139ce0bf8779d3867fed",
+    "signature": "7c096c75e9b47e275588a817d58ec599a7a74877d65521fffde43e178dc40083",
+    "ts": "8fa1cf5506304e8abac55868e7f1a136c9b1dde57a3981a382da4c21ea129a6f"
+  }
+}

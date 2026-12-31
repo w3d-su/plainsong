@@ -1,0 +1,38 @@
+{
+  "activityAndQoS": {
+    "Plainsong": "e4dc6ed94c0e44cffea047e2d9551b24def45b0183b8c8a4ddee2c2ce2808854",
+    "PlainsongPDFRenderer": "f1f6682faa05076df36de3ab0e4c746bb88ac0b5db6d6a520eadb7eab205a740",
+    "bundle.js": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+    "PerformanceTests": "e0cefee6d66b100c09f3d411bcf4f75f64036446952420a06653f27fdfb9f771"
+  },
+  "launch": {
+    "Plainsong": "a365e85b6a78b0058a42dd87e355dbbd7935c17d5035908019884500d1407ca5",
+    "PlainsongPDFRenderer": "ac1f79ba9b962921532ff7a55e494835cbda2f77a6a479c0b97080a1525940b0",
+    "bundle.js": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+    "PerformanceTests": "90b9bb036d05603f182f96e3327cacdd6ca65b14c540ff0fc45a5774902e7280"
+  },
+  "cold": {
+    "Plainsong": "78abd635188972312ea23630309df293d3c036e33a70215c500ae3f7aa8a4367",
+    "PlainsongPDFRenderer": "7d73360fefc079e823555008ce82f4572ca22340f37534ad98cc1fd8dbc085c0",
+    "bundle.js": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+    "PerformanceTests": "90b9bb036d05603f182f96e3327cacdd6ca65b14c540ff0fc45a5774902e7280"
+  },
+  "sweep": {
+    "Plainsong": "61837f1d9af679d921334ac14aa41a8dbe1aca47fdf49d0b088eefe6f4e7b2f5",
+    "PlainsongPDFRenderer": "7d73360fefc079e823555008ce82f4572ca22340f37534ad98cc1fd8dbc085c0",
+    "bundle.js": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+    "PerformanceTests": "2800b6cd6fd891a719152bb68179a59e6668a1c1f724c37c2d8d51d76ef30aaa"
+  },
+  "lifetime": {
+    "Plainsong": "feb2af2203cd4f93220f73f4b9255c0a8370b289516c94e8295e9df62808c026",
+    "PlainsongPDFRenderer": "588a3d90cfa9023bfe8486f281526447fafeba6ac48b9e1aedbf3496915825dc",
+    "bundle.js": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+    "PerformanceTests": "2fe6fab4ac118fef6d1279cf8237102f9e48b4483397b82d99c7ca28f24b5c87"
+  },
+  "shutdown": {
+    "Plainsong": "7fa7f830d1c3a373d6fd735f0041070601bfad10d2923784331ccbb3e84e140c",
+    "PlainsongPDFRenderer": "e5931ad09b14085816fb90255788c4cc7820cc8bd9c02da85ddd9fe62615703f",
+    "bundle.js": "2cad88dbdcae81c81eaed79c82c65ba5c8c22cba24910fe986370fcbaf03a9ca",
+    "PerformanceTests": "bfa7e980183c5b02e628a209f17915b097cf6a014e009da7c9c159f498732a4c"
+  }
+}

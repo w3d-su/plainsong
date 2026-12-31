@@ -113,7 +113,7 @@ final class PreviewInitialReadinessTests: XCTestCase {
         XCTAssertTrue(scrollResults.isEmpty)
         controller.receive(.renderComplete(RenderCompletePayload(renderID: exportID, version: 2, blockCount: 1)))
         let result = await export.value
-        XCTAssertEqual(result, .completed(renderID: exportID))
+        XCTAssertEqual(result, .completed(renderID: exportID, version: 2))
         XCTAssertEqual(controller.scrollDeliveryState.completedRenderID, exportID)
         XCTAssertEqual(scrollResults, [true])
         XCTAssertNil(controller.pendingExportRender)

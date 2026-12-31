@@ -51,7 +51,7 @@ final class PreviewRenderDispatchHostedTests: XCTestCase {
         XCTAssertEqual(first.types, [
             "allowRemoteImages": "boolean", "assetRootID": "string", "baseDir": "string",
             "fileKind": "string", "lineBreaks": "string", "renderID": "number", "text": "string",
-            "theme": "string", "version": "number",
+            "theme": "string", "version": "number", "isExport": "boolean",
         ])
 
         let second = try await recorded(controller, at: 1)
