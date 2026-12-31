@@ -7,6 +7,7 @@ XCODE_ARTIFACT_DIR ?=
 XCODE_TEST_TARGETS ?=
 XCODE_SKIP_TESTS ?=
 SWIFTFORMAT_CACHE ?=
+DIFF_BASE ?= origin/main
 
 PACKAGES := MarkdownCore EditorKit PreviewKit WorkspaceKit
 PORTABLE_PACKAGES := SyntaxKit WorkspaceCore
@@ -60,7 +61,7 @@ else
 SWIFTFORMAT := .tools/swiftformat-$(SWIFTFORMAT_VERSION)
 endif
 
-.PHONY: bootstrap generate build test test-packages test-packages-tooling test-packages-sandbox test-hosted test-hosted-build test-hosted-shard test-preview test-f2-tooling format lint lint-style check-preview-layering preview-bundle release clean swiftformat-pin swiftlint-version-check
+.PHONY: bootstrap generate build test test-packages test-packages-tooling test-packages-sandbox test-hosted test-hosted-local-env test-hosted-build test-hosted-shard test-preview test-f2-tooling format lint lint-style check-preview-layering preview-bundle diff-check release clean swiftformat-pin swiftlint-version-check
 
 # Downloads the pinned release binary unless PATH already has an exact match.
 # Verifies the zip against the pinned SHA-256 and the extracted binary's
@@ -148,6 +149,9 @@ test-changed:
 test-watch:
 	@python3 -B Scripts/local_tests.py --watch
 
+diff-check:
+	DIFF_BASE="$(DIFF_BASE)" python3 -B Scripts/check-diff-whitespace.py
+
 # CI builds the six packages' tests in one workspace. Local SwiftPM builds run
 # one package at a time before any test runs (each
 # `swift build` already uses all cores, and running three `swift build`s at once hit
@@ -228,7 +232,7 @@ test-packages-sandbox:
 	Scripts/check-single-file-save-sandbox.sh $(SANDBOX_PROBE_ARGS)
 
 # XCODE_TEST_TARGETS="PlainsongTests" (space-separated bundle names) runs a subset.
-test-hosted: generate
+test-hosted: test-hosted-local-env generate
 # TEST_RUNNER_ vars are forwarded by xcodebuild into the xctest process env,
 # which does not inherit the shell env; without this, PerformanceTests'
 # isContinuousIntegration check never sees CI and hosted-runner WebKit timing
@@ -238,9 +242,17 @@ test-hosted: generate
 	    XCODE_TEST_TARGETS="$(XCODE_TEST_TARGETS)" \
 	    Scripts/run-hosted-tests.sh
 
+test-hosted-local-env:
+	@test -z "$(XCODE_TEST_PHASE)" || { echo "error: unset XCODE_TEST_PHASE for local test-hosted" >&2; exit 2; }
+	@test -z "$(XCODE_SKIP_TESTS)" || { echo "error: unset XCODE_SKIP_TESTS for local test-hosted" >&2; exit 2; }
+	@if [ -n "$(XCODE_TEST_TARGETS)" ] && ! printf '%s\n' "$(MAKEOVERRIDES)" | grep -Eq '(^| )XCODE_TEST_TARGETS='; then \
+		echo "error: unset inherited XCODE_TEST_TARGETS for local test-hosted" >&2; exit 2; \
+	fi
+
 # CI's two halves of test-hosted: one job builds every bundle, and each shard runs
 # XCODE_TEST_TARGETS minus XCODE_SKIP_TESTS from those products, without the project.
 test-hosted-build: generate
+	@test -z "$(XCODE_TEST_TARGETS)" || { echo "error: unset XCODE_TEST_TARGETS for hosted build" >&2; exit 2; }
 	XCODE_TEST_PHASE=build XCODE_DERIVED_DATA="$(XCODE_DERIVED_DATA)" XCODE_ARTIFACT_DIR="$(XCODE_ARTIFACT_DIR)" \
 	    Scripts/run-hosted-tests.sh
 

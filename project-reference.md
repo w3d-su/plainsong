@@ -524,8 +524,11 @@ replacement local to EditorKit.
   the same binding without replacing the source preserves fence tracking.
   On iOS, if UIKit reports no selection, use the storage edit range for fence
   tracking without recording a keystroke range.
-- **Smart paste:** pasting a URL over selected text creates `[selection](url)`. Pasting an
-  image from clipboard saves it to `assets/` (configurable, relative to the file) and
+- **Smart paste:** pasting a URL over selected text creates `[selection](url)`. A
+  URL containing parentheses, angle brackets or backslashes quotes the destination in
+  angle brackets and escapes each literal angle bracket and backslash. Ordinary queries
+  and fragments keep their source spelling. A URL with ASCII control characters falls
+  through to ordinary paste. Pasting an image from clipboard saves it to `assets/` (configurable, relative to the file) and
   inserts `![](path)`. For a TIFF-only clipboard, the PNG contains the first TIFF
   image at its native pixel dimensions. Later images can belong to different pages
   even when they have the same point size. Drag-in image files insert relative-path links (copy into
@@ -1414,6 +1417,7 @@ make build            # xcodebuild -scheme Plainsong build
 make test-plan        # preview checks for staged, unstaged and untracked changes
 make test-changed     # run the selected checks once
 make test-watch       # run on save until Ctrl-C, with optional TEST_FILE or TEST_BASE
+make diff-check       # check committed, staged, unstaged and untracked whitespace
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-parallel           # the full suite with two concurrent package test lanes
 make test-packages-parallel  # the package stage alone, including tooling and both signed probes
@@ -1433,6 +1437,11 @@ make format           # swiftformat . && swiftlint --fix
   `IOSAcceptanceTests/` select the Mac `ios-acceptance-components` runner.
   These checks provide early feedback. Keep the complete `make test` run in §17.
   Full Mac runs, XCUITest and simulator runs require a manual invocation.
+  Local hosted runs reject inherited CI shard variables, including
+  `XCODE_TEST_TARGETS`, unless a focused target is supplied explicitly on the
+  command line. `make diff-check` checks committed changes against `DIFF_BASE`,
+  the index, the working tree and untracked files while excluding the generated
+  preview bundle's literal tab data.
 - CI installs **SwiftFormat 0.64.7** and **SwiftLint 0.65.1** as SHA-256-verified Linux
   release binaries in the Ubuntu `lint` job (`.github/workflows/ci.yml`, mirrored by
   `SWIFTFORMAT_VERSION` and `SWIFTLINT_VERSION` in the Makefile), not via Homebrew, so lint
