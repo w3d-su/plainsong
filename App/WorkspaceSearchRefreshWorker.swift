@@ -9,7 +9,8 @@ enum WorkspaceSearchRefreshCollectionResult: Sendable {
 func collectWorkspaceSearchRefreshEvents(
     _ stream: AsyncStream<WorkspaceSearchEvent>,
     previousState: WorkspaceSearchState,
-    state: WorkspaceSearchState
+    state: WorkspaceSearchState,
+    expectedContext: WorkspaceSearchContext
 ) async -> WorkspaceSearchRefreshCollectionResult {
     let worker = Task.detached(priority: .utility) {
         var accumulator = WorkspaceSearchRefreshAccumulator(
@@ -18,6 +19,7 @@ func collectWorkspaceSearchRefreshEvents(
         )
         for await event in stream {
             guard !Task.isCancelled else { return .endedWithoutTerminal }
+            guard event.workspaceSearchContext == expectedContext else { continue }
             if accumulator.apply(event) {
                 return .terminal(accumulator.state)
             }
@@ -28,5 +30,19 @@ func collectWorkspaceSearchRefreshEvents(
         await worker.value
     } onCancel: {
         worker.cancel()
+    }
+}
+
+private extension WorkspaceSearchEvent {
+    var workspaceSearchContext: WorkspaceSearchContext {
+        switch self {
+        case let .fileResult(context, _),
+             let .skippedFile(context, _),
+             let .progress(context, _),
+             let .completed(context, _),
+             let .failed(context, _),
+             let .validationFailure(context, _):
+            context
+        }
     }
 }

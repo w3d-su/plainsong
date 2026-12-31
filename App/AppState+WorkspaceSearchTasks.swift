@@ -211,7 +211,8 @@ extension AppState {
                 let outcome = await collectWorkspaceSearchRefreshEvents(
                     provider.events(for: request),
                     previousState: refresh.previousState,
-                    state: refresh.state
+                    state: refresh.state,
+                    expectedContext: context
                 )
                 if !Task.isCancelled,
                    case let .terminal(state) = outcome

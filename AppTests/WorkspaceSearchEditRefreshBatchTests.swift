@@ -57,6 +57,52 @@ final class WorkspaceSearchEditRefreshBatchTests: XCTestCase {
         )
     }
 
+    func testRefreshWorkerIgnoresEventsFromAnotherSearchContext() async {
+        let expectedContext = WorkspaceSearchContext(
+            rootIdentity: "root",
+            workspaceGeneration: 1,
+            queryGeneration: 2
+        )
+        let staleContext = WorkspaceSearchContext(
+            rootIdentity: "root",
+            workspaceGeneration: 1,
+            queryGeneration: 1
+        )
+        let state = WorkspaceSearchState(
+            activeQuery: TextSearchQuery(pattern: "needle"),
+            queryGeneration: expectedContext.queryGeneration,
+            activeContext: expectedContext,
+            phase: .searching
+        )
+        let staleResult = activeSearchRefreshResult(
+            path: "stale.md",
+            text: "stale needle",
+            needle: "needle"
+        )
+        let currentResult = activeSearchRefreshResult(
+            path: "current.md",
+            text: "current needle",
+            needle: "needle"
+        )
+        let stream = AsyncStream<WorkspaceSearchEvent> { continuation in
+            continuation.yield(.fileResult(staleContext, staleResult))
+            continuation.yield(.fileResult(expectedContext, currentResult))
+            continuation.yield(.completed(expectedContext, activeSearchRefreshSummary()))
+            continuation.finish()
+        }
+
+        let outcome = await collectWorkspaceSearchRefreshEvents(
+            stream,
+            previousState: state,
+            state: state,
+            expectedContext: expectedContext
+        )
+        guard case let .terminal(result) = outcome else {
+            return XCTFail("expected a terminal worker result")
+        }
+        XCTAssertEqual(result.fileResults, [currentResult])
+    }
+
     func testEditRefreshKeepsOldResultsUntilCompletedReplacement() async throws {
         let provider = ActiveSearchRefreshProvider()
         let fixture = try makeActiveSearchRefreshFixture(
