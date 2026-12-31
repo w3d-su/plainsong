@@ -12,7 +12,8 @@ func collectWorkspaceSearchRefreshEvents(
     state: WorkspaceSearchState,
     expectedContext: WorkspaceSearchContext
 ) async -> WorkspaceSearchRefreshCollectionResult {
-    let worker = Task.detached(priority: .utility) {
+    // CI's Swift 6.1 does not infer this multi-statement closure's result type.
+    let worker = Task.detached(priority: .utility) { () -> WorkspaceSearchRefreshCollectionResult in
         var accumulator = WorkspaceSearchRefreshAccumulator(
             previousState: previousState,
             state: state
