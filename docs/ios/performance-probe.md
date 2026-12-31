@@ -75,6 +75,7 @@
 - 取樣不完整指 `preview` 的筆數少於 `configuration.previewSampleCount`（預設 20）。
   逾時的那次預覽沒有樣本，連續三次逾時就停止取樣。少掉的多半是最慢的幾次，只看剩下的
   樣本會偏向通過，所以逾時一次就不判定。
+- 每筆預覽樣本還要對上該次暫時插入後的文件 revision。single-flight 中延後或被更新內容取代的舊 `renderComplete` 會留在原始診斷資料之外，不會冒充本次取樣。
 - `frameIntervalMilliseconds` 約 16.7 表示這次以 60 Hz 取樣。iPhone 即使是 120 Hz 面板
   也是如此，因為 App 沒有在 Info.plist 要求更高更新率。
 - `large-1mb.md` 驗的是內容正確與能否順暢編輯，不套用 100 KB 的預覽預算。

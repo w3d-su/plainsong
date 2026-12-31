@@ -121,8 +121,9 @@ extension IOSProductionRuntime {
         return IOSPerformanceProbeTarget(
             textView: editor.textView,
             documentName: snapshot.document.fileURL?.lastPathComponent ?? "Untitled",
-            fileKind: String(describing: snapshot.document.fileKind),
+            fileKind: snapshot.document.fileKind.rawValue,
             canWrite: snapshot.canWrite,
+            documentVersion: { [weak editor] in editor?.captureSnapshot()?.revision.version },
             setHighlightObserver: { observer in
                 editor.onHighlightApplied = observer.map { painted in { _ in painted() } }
             },

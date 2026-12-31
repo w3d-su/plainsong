@@ -115,20 +115,55 @@ final class IOSPerformanceProbeTests: XCTestCase {
     }
 
     func testPreviewBudgetNeedsEveryConfiguredSample() {
-        for (count, timeouts) in [(20, 0), (19, 1), (1, 3), (0, 3)] {
+        for (count, timeouts) in [(20, 0), (20, 1), (19, 1), (1, 3), (0, 3)] {
             var report = makeReport(samples: 60)
             report.environment.previewWasVisible = true
             report.preview = (0 ..< count).map { previewSample(index: $0, milliseconds: 80) }
             report.previewTimeouts = timeouts
             report.summarize()
 
-            let preview = count == 20 ? ["preview render"] : []
+            let preview = count == 20 && timeouts == 0 ? ["preview render"] : []
             XCTAssertEqual(report.budgets.map(\.metric), ["keystroke commit", "visible highlight"] + preview)
             XCTAssertTrue(report.budgets.allSatisfy(\.withinBudget))
             XCTAssertTrue(report.isAdmissible)
             XCTAssertEqual(report.previewRender?.count ?? 0, count)
             XCTAssertEqual(report.previewTimeouts, timeouts)
         }
+    }
+
+    func testPreviewIgnoresAReplacedCompletionFromAnOlderDocumentVersion() async throws {
+        let host = try ProbeHost(text: String(repeating: "123456789\n", count: 10000))
+        var render: (@MainActor (PreviewRenderTiming) -> Void)?
+        var target = host.target()
+        target.setRenderObserver = { render = $0 }
+        target.previewIsVisible = { true }
+        let probe = IOSPerformanceProbe()
+        probe.target = { target }
+        probe.configuration = .fast(samples: 0)
+        probe.configuration.warmUpCount = 0
+        probe.configuration.previewSampleCount = 1
+        host.onChange = {
+            guard let render else { return }
+            let now = CACurrentMediaTime()
+            render(PreviewRenderTiming(
+                renderID: 1,
+                version: host.documentVersion - 1,
+                sentUptime: now,
+                completedUptime: now + 0.01
+            ))
+            render(PreviewRenderTiming(
+                renderID: 2,
+                version: host.documentVersion,
+                sentUptime: now,
+                completedUptime: now + 0.02
+            ))
+        }
+
+        let report = try await probe.run()
+
+        XCTAssertEqual(report.preview.map(\.version), [host.documentVersion])
+        XCTAssertEqual(try XCTUnwrap(report.preview.first?.renderMilliseconds), 20, accuracy: 0.0001)
+        XCTAssertTrue(report.documentRestored)
     }
 
     func testPreviewThatStopsRenderingGetsNoBudgetFromItsOneFastSample() async throws {
@@ -411,6 +446,7 @@ private final class ProbeHost: NSObject, UITextViewDelegate {
     let window: UIWindow
     let original: String
     var onChange: (() -> Void)?
+    private(set) var documentVersion = 0
 
     var insertions: Int {
         textView.insertions
@@ -438,11 +474,13 @@ private final class ProbeHost: NSObject, UITextViewDelegate {
             textView: textView,
             documentName: "probe.md",
             fileKind: "markdown",
-            canWrite: canWrite
+            canWrite: canWrite,
+            documentVersion: { [weak self] in self?.documentVersion }
         )
     }
 
     func textViewDidChange(_: UITextView) {
+        documentVersion += 1
         onChange?()
     }
 }

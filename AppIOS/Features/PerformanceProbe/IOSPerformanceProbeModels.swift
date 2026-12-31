@@ -165,7 +165,7 @@ struct IOSPerformanceReport: Codable, Equatable {
         // Keep the complete distribution for diagnostics, including mixed-visibility runs.
         // A render that times out leaves no sample, so a short set has lost its slowest renders.
         let comparePreview = environment.previewWasVisible && document.isPreviewBudgetWorkload
-            && preview.count == configuration.previewSampleCount
+            && preview.count == configuration.previewSampleCount && previewTimeouts == 0
         budgets = [
             budget("keystroke commit", 16, commit),
             budget("visible highlight", 50, highlight),
