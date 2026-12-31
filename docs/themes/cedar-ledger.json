@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "cedar-ledger",
+  "name": "Cedar Ledger",
+  "light": {
+    "editor": {
+      "text": "#241C17",
+      "muted": "#6B5B4D",
+      "heading": "#7A2E1D",
+      "link": "#005C6E",
+      "code": "#6A1B4D",
+      "codeBackground": "#F3E6ED",
+      "frontmatter": "#5B4A00",
+      "frontmatterBackground": "#FFF0B8",
+      "listMarker": "#A34A1E",
+      "tsxKeyword": "#7A2E1D",
+      "tsxString": "#096B5C",
+      "tsxTag": "#005C6E",
+      "tsxAttribute": "#6A1B4D",
+      "tsxPunctuation": "#6B5B4D",
+      "background": "#FBF7F0",
+      "selection": "#D8E7F0",
+      "caret": "#7A2E1D",
+      "gutter": "#F1E9DE"
+    }
+  },
+  "dark": {
+    "editor": {
+      "text": "#F4EFE7",
+      "muted": "#B8ADA0",
+      "heading": "#FFB38A",
+      "link": "#78D7E6",
+      "code": "#FF9BC2",
+      "codeBackground": "#35212E",
+      "frontmatter": "#FFE08A",
+      "frontmatterBackground": "#3A3218",
+      "listMarker": "#FFB86B",
+      "tsxKeyword": "#FFB38A",
+      "tsxString": "#7BE0B2",
+      "tsxTag": "#78D7E6",
+      "tsxAttribute": "#FF9BC2",
+      "tsxPunctuation": "#B8ADA0",
+      "background": "#171A1C",
+      "selection": "#4C3C2D",
+      "caret": "#FFB38A",
+      "gutter": "#24292C"
+    }
+  }
+}
