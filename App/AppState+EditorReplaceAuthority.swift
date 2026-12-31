@@ -231,13 +231,13 @@ enum EditorReplaceCommandResult: Equatable {
     }
 
     func installEditorReplacePresentationIfNeeded() {
-        let host = editorFindHost; guard !host.didInstallReplacePresentation else { return }
-        host.didInstallReplacePresentation = true
-        host.replaceBatch.onPresentationChange = { [weak self] in
-            guard let self, !host.isReplacePresentationPublishPending else { return }
-            host.isReplacePresentationPublishPending = true
+        guard !editorFindHost.didInstallReplacePresentation else { return }
+        editorFindHost.didInstallReplacePresentation = true
+        editorFindHost.replaceBatch.onPresentationChange = { [weak self] in
+            guard let self, !editorFindHost.isReplacePresentationPublishPending else { return }
+            editorFindHost.isReplacePresentationPublishPending = true
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self else { return }; let host = editorFindHost
                 host.isReplacePresentationPublishPending = false; objectWillChange.send()
                 guard case .preparing = editorReplaceActivity
                 else { host.didAnnounceReplacePreparation = false; return }
@@ -314,7 +314,8 @@ enum EditorReplaceCommandResult: Equatable {
         host.traceReplaceBarAction("startReplaceAll invocation=\(invocation) serial=\(serial)")
         host.replaceAllTask?.cancel()
         host.replaceAllTask = Task { @MainActor [weak self] in
-            guard let self, host.replaceStatusSerial == serial, host.ui.isReplaceRowActive else { return }
+            guard let self, editorFindHost.replaceStatusSerial == serial, editorFindHost.ui.isReplaceRowActive
+            else { return }
             let result = await performEditorReplaceAll(replacement: replacement, invocation: invocation)
             publishEditorReplaceStatus(EditorReplaceStatusText.status(for: result), serial: serial)
         }

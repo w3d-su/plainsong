@@ -125,12 +125,18 @@ public final class MarkdownSyntaxParser {
         return parser
     }
 
+    private static let incrementalBlockCacheLimit = 65536
+
     /// Reuses an identical cached tree in O(1), or applies an incremental `InputEdit`
-    /// when a larger document/fragment changes locally.
+    /// when a larger document/fragment changes locally (bounded so large docs never pin RAM).
     func parseBlockTree(_ text: String) -> MutableTree? {
+        let nsText = text as NSString, newLength = nsText.length
+        if newLength > Self.incrementalBlockCacheLimit {
+            cachedBlockSource = nil; cachedBlockUnits.removeAll(keepingCapacity: false); cachedBlockTree = nil
+            return markdownParser.parse(text)
+        }
         if let cachedSource = cachedBlockSource, let cachedTree = cachedBlockTree,
            ExactSourceText.matches(cachedSource, text) { return cachedTree }
-        let nsText = text as NSString, newLength = nsText.length
         if newLength >= 2048, let oldTree = cachedBlockTree, !cachedBlockUnits.isEmpty,
            abs(newLength - cachedBlockUnits.count) <= max(4096, newLength / 2)
         {

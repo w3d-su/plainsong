@@ -150,8 +150,10 @@ import WorkspaceKit
         return rec.revision == session.version && rec.stateURL.matchesPath(url) && !hasPendingEditorSource(for: session)
     }
 
-    func recordKnownDiskText(_ text: String, for url: URL, modificationDate: Date? = nil) {
-        registry[url].lastKnownDiskHash = Self.contentHash(text)
+    func recordKnownDiskText(
+        _ text: String, for url: URL, modificationDate: Date? = nil, sha256Digest: String? = nil
+    ) {
+        registry[url].lastKnownDiskHash = sha256Digest ?? Self.contentHash(text)
         registry[url].lastKnownDiskModificationDate = modificationDate ?? Self.contentModificationDate(for: url)
     }
 

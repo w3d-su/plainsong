@@ -225,7 +225,7 @@ struct IndeterminateSessionWriteContext: Equatable { let location: FSLocation, p
                 registry.setDetached(false, for: key)
                 if windowState.missingFilePrompt?.fileURL
                     .matchesPath(key) == true { windowState.missingFilePrompt = nil }
-                registry[key].lastKnownDiskHash = Self.contentHash(activation.file.text)
+                registry[key].lastKnownDiskHash = activation.binding.sha256Digest
                 registry[key].lastKnownDiskModificationDate = nil
             }
         }

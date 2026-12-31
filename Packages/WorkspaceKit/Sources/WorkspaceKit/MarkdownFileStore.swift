@@ -242,8 +242,12 @@ public struct MarkdownFileStore: Sendable {
                 let res = try WorkspaceAnchoredFileSystem.read(loc, maximumByteCount: nil)
                 if let expectedID,
                    res.metadata.identity != expectedID { throw MarkdownFileStoreError.changedIdentity(url) }
-                guard let text = String(data: res.data, encoding: .utf8)
-                else { throw MarkdownFileStoreError.unreadable(url) }
+                let decoded: String? = if #available(macOS 15.0, iOS 18.0, *) {
+                    String(validating: res.data, as: UTF8.self)
+                } else {
+                    String(data: res.data, encoding: .utf8)
+                }
+                guard let text = decoded else { throw MarkdownFileStoreError.unreadable(url) }
                 return .init(
                     file: .init(url: url, text: text, fileKind: kind),
                     metadata: res.metadata,

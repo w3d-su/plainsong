@@ -11,7 +11,7 @@ public enum ExactSourceText {
             let left = buf.baseAddress!, right = left + 4096
             var off = 0
             while off < len {
-                let cnt = min(len - off, 4096), rng = NSRange(off, cnt)
+                let cnt = min(len - off, 4096), rng = NSRange(location: off, length: cnt)
                 storage.getCharacters(left, range: rng); cand.getCharacters(right, range: rng)
                 if memcmp(left, right, cnt * MemoryLayout<UInt16>.size) != 0 { return false }
                 off += cnt
@@ -40,7 +40,7 @@ public enum ExactSourceText {
         let chunk = min(len, 8192)
         return withUnsafeTemporaryAllocation(of: UInt16.self, capacity: chunk) { units in
             if len <= 4096 {
-                text.getCharacters(units.baseAddress!, range: NSRange(0, len))
+                text.getCharacters(units.baseAddress!, range: NSRange(location: 0, length: len))
                 var valid = true
                 let out = String(unsafeUninitializedCapacity: len * 3) { dst in
                     let written = plainsong_utf16_to_utf8(units.baseAddress!, len, dst.baseAddress!)
@@ -52,7 +52,7 @@ public enum ExactSourceText {
             var result = String(unsafeUninitializedCapacity: len) { dst in
                 while copied < len {
                     let cnt = min(len - copied, chunk)
-                    text.getCharacters(units.baseAddress!, range: NSRange(copied, cnt))
+                    text.getCharacters(units.baseAddress!, range: NSRange(location: copied, length: cnt))
                     let ascii = plainsong_copy_ascii(units.baseAddress!, dst.baseAddress! + copied, cnt)
                     copied += ascii
                     if ascii < cnt { break }
@@ -65,7 +65,7 @@ public enum ExactSourceText {
                 var off = copied
                 while off < len {
                     var cnt = min(len - off, units.count)
-                    text.getCharacters(units.baseAddress!, range: NSRange(off, cnt))
+                    text.getCharacters(units.baseAddress!, range: NSRange(location: off, length: cnt))
                     if off + cnt < len, UTF16.isLeadSurrogate(units[cnt - 1]) { cnt -= 1 }
                     let written = plainsong_utf16_to_utf8(units.baseAddress!, cnt, encoded.baseAddress!)
                     guard written >= 0 else { return false }

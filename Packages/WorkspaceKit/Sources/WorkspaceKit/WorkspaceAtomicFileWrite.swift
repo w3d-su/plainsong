@@ -2,17 +2,37 @@ import Darwin
 import Foundation
 
 extension WorkspaceAnchoredFileSystem {
+    enum WritePayload {
+        case text(String), bytes(Data)
+
+        var count: Int {
+            switch self {
+            case let .text(text): text.utf8.count
+            case let .bytes(data): data.count
+            }
+        }
+
+        func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
+            switch self {
+            case var .text(text): try text.withUTF8 { try body(UnsafeRawBufferPointer($0)) }
+            case let .bytes(data): try data.withUnsafeBytes(body)
+            }
+        }
+    }
+
     enum WriteSource {
         case text(String), bytes(Data), prepared(WorkspacePreparedMarkdownSave)
 
-        func snapshot() -> (Data, String) {
+        func snapshot() -> (WritePayload, String) {
             switch self {
-            case let .text(text): let bytes = Data(text.utf8); return (bytes, SHA256Hex.digest(of: bytes))
-            case let .bytes(data): let bytes = data.withUnsafeBytes { Data($0) }; return (
-                    bytes,
-                    SHA256Hex.digest(of: bytes)
-                )
-            case let .prepared(save): return (save.bytes, save.digest)
+            case var .text(text):
+                text.makeContiguousUTF8()
+                let digest = text.withUTF8 { SHA256Hex.digest(of: UnsafeRawBufferPointer($0)) }
+                return (.text(text), digest)
+            case let .bytes(data):
+                let bytes = data.withUnsafeBytes { Data($0) }
+                return (.bytes(bytes), SHA256Hex.digest(of: bytes))
+            case let .prepared(save): return (.bytes(save.bytes), save.digest)
             }
         }
 
@@ -50,7 +70,7 @@ extension WorkspaceAnchoredFileSystem {
         let name: String
         let location: WorkspaceFileSystemLocation
         let meta: WorkspaceCoherentFileMetadata
-        let expectedBytes: Data
+        let expectedBytes: WritePayload
         let expectedDigest: String
         var byteCount: Int64 {
             Int64(expectedBytes.count)
@@ -277,7 +297,7 @@ extension WorkspaceAnchoredFileSystem {
     // swiftlint:disable:next function_parameter_count
     private static func populateTemp(
         _ raw: Int32, _ name: String, _ loc: WorkspaceFileSystemLocation,
-        _ target: WriteTarget, _ expected: (bytes: Data, digest: String), _ hooks: Hooks
+        _ target: WriteTarget, _ expected: (bytes: WritePayload, digest: String), _ hooks: Hooks
     ) throws -> PreparedWrite {
         let count = Int64(expected.bytes.count)
         var createdID: WorkspaceFileSystemIdentity?
@@ -286,7 +306,7 @@ extension WorkspaceAnchoredFileSystem {
             createdID = createdMeta.identity
             hooks.emit(.temporaryFileCreated)
             guard Darwin.ftruncate(raw, 0) == 0 else { throw writeFailure(errorNumber: errno, otherwise: .unreadable) }
-            try DarwinFS.writeAllBytes(expected.bytes, descriptor: raw)
+            try expected.bytes.withUnsafeBytes { try DarwinFS.writeAllBytes($0, descriptor: raw) }
             if case let .existing(origFD, _, perms, _) = target {
                 guard Darwin.fchmod(raw, perms) == 0 else { throw writeFailure(
                     errorNumber: errno,
@@ -301,7 +321,9 @@ extension WorkspaceAnchoredFileSystem {
             let meta = try regularFileMetadata(descriptor: raw)
             guard meta.identity == createdMeta.identity else { throw WorkspaceAnchoredFileSystemError.changedIdentity }
             guard meta.byteCount == count else { throw WorkspaceAnchoredFileSystemError.changedContent }
-            if hooks.hasTestInstrumentation, try !fileContentsMatch(descriptor: raw, bytes: expected.bytes) {
+            if hooks.hasTestInstrumentation,
+               try !expected.bytes.withUnsafeBytes({ try fileContentsMatch(descriptor: raw, expected: $0) })
+            {
                 throw WorkspaceAnchoredFileSystemError.changedContent
             }
             try checkCancellation()

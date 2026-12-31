@@ -30,11 +30,13 @@ import MarkdownCore
     }
 
     func ensureEditorFindSessionObserverInstalled() {
-        let host = editorFindHost, ctrl = host.controller; guard !host.didInstallSessionObserver else { return }
-        host.didInstallSessionObserver = true; installEditorReplacePresentationIfNeeded()
-        ctrl.navigationIDProvider = { [weak self] in self?.advanceEditorNavigationGeneration() ?? 0 }
-        ctrl.onSessionDidChange = { [weak self] in
-            guard let self else { return }; publishEditorFindSessionPresentation()
+        guard !editorFindHost.didInstallSessionObserver else { return }
+        editorFindHost.didInstallSessionObserver = true; installEditorReplacePresentationIfNeeded()
+        editorFindHost.controller
+            .navigationIDProvider = { [weak self] in self?.advanceEditorNavigationGeneration() ?? 0 }
+        editorFindHost.controller.onSessionDidChange = { [weak self] in
+            guard let self else { return }; let host = editorFindHost, ctrl = host.controller
+            publishEditorFindSessionPresentation()
             if ctrl.session == nil, ctrl.pendingNavigationCommand == nil {
                 cancelPublishedFindNavigationOnSharedChannel()
             } else if let cmd = ctrl.pendingNavigationCommand,
