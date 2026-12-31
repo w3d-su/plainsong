@@ -1196,6 +1196,7 @@ make test-parallel    # the full suite with two concurrent package test lanes
 make test-packages-parallel  # package stage with two lanes, tooling and signed probes
 make test-changed     # select the smallest checks for staged, unstaged and untracked edits
 make test-watch       # rerun selected checks after saves until Ctrl-C
+make diff-check       # check committed changes, the index, the working tree and untracked files
 make test-fast        # run the selected checks, or TEST_METHOD=Bundle/Class/method
 make test-method TEST_METHOD=Bundle/Class/method  # run one hosted XCTest method
 make verify           # lint + iOS tooling + full Mac tests + preview checks + diff check
@@ -1217,6 +1218,10 @@ make format           # swiftformat . && swiftlint --fix
   and only warns on drift. Bumping a pin means updating the version + SHA-256 in `ci.yml`,
   the Makefile constants, and reformatting the tree in the same PR if rule behavior
   changed. `make check-preview-layering` runs on macOS because it needs xcodegen.
+- Local hosted runs reject inherited CI shard variables, including `XCODE_TEST_TARGETS`,
+  unless a focused target is supplied explicitly on the command line. `make diff-check`
+  checks committed changes against `DIFF_BASE`, the index, the working tree and untracked
+  files while excluding literal tab data in the generated preview bundle.
 - CI builds the hosted test bundles once (`make test-hosted-build`) and four shards run
   those products (`make test-hosted-shard`). A shard that names a class also skips it in
   its bundle's catch-all shard, so a new or renamed class still runs. `make test` is unchanged.

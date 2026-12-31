@@ -123,6 +123,33 @@ class WatchRetryTests(unittest.TestCase):
         with patch.object(runner.subprocess, "Popen", return_value=FakeProcess()):
             runner.check_xctests(step, runner.ROOT)
 
+    def test_method_level_xctest_success_satisfies_method_selection(self):
+        class FakeProcess:
+            stdout = ["Test Case '-[PlainsongTests.EditorFindHostedGateTests testFinds]' passed (0.001 seconds).\n"]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def wait(self):
+                return 0
+
+        step = Step(
+            ("make", "test-hosted"),
+            xctests=("PlainsongTests/EditorFindHostedGateTests/testFinds",),
+            native=True,
+        )
+        with patch.object(runner.subprocess, "Popen", return_value=FakeProcess()):
+            runner.check_xctests(step, runner.ROOT)
+
+    def test_inherited_hosted_targets_are_rejected_without_an_explicit_selection(self):
+        step = Step(("make", "test-hosted"), xctests=("PlainsongTests",), native=True)
+        with patch.dict(os.environ, {"XCODE_TEST_TARGETS": "PlainsongTests/Old"}, clear=True):
+            with self.assertRaisesRegex(ValueError, "XCODE_TEST_TARGETS"):
+                runner.execute(step)
+
     def test_inherited_hosted_environment_is_rejected_before_any_step_runs(self):
         calls = []
         steps = [

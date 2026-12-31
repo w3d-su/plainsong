@@ -140,7 +140,7 @@ def plan(paths, *, watching=False):
         elif path.startswith("Scripts/ios/"):
             tooling.add("test-ios-tooling")
         elif path.startswith(("Scripts/ci/", ".github/workflows/")) or path in {
-            "Scripts/local_test_plan.py", "Scripts/local_tests.py", "Makefile"
+            "Scripts/check-diff-whitespace.py", "Scripts/local_test_plan.py", "Scripts/local_tests.py", "Makefile"
         }:
             tooling.add("test-ci-tooling")
             full |= path == "Makefile"

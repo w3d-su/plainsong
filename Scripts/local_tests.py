@@ -19,7 +19,7 @@ from local_test_plan import ROOT, committed_changes, plan, working_changes
 
 
 LOCK = Path("/private/tmp/plainsong-xcodebuild-test.lock")
-PASSED = re.compile(r"Test Case '-\[(\w+)\.(\w+) [^\]]+\]' passed\b")
+PASSED = re.compile(r"Test Case '-\[(\w+)\.(\w+) ([^\]]+)\]' passed\b")
 SUITE_PASSED = re.compile(r"Test Suite '([^']+)' passed\b")
 
 
@@ -75,15 +75,22 @@ def check_xctests(step, cwd):
     with subprocess.Popen(step.command, cwd=cwd, stdout=subprocess.PIPE, text=True, errors="replace") as process:
         for line in process.stdout:
             sys.stdout.write(line)
-            for module, name in PASSED.findall(line):
-                passed.update((module, f"{module}/{name}"))
+            for module, name, method in PASSED.findall(line):
+                passed.add(f"{module}/{name}/{method}")
             for suite in SUITE_PASSED.findall(line):
                 bundle = suite.removesuffix(".xctest")
                 if bundle in step.xctests:
                     passed.add(bundle)
         if process.wait():
             raise subprocess.CalledProcessError(process.returncode, step.command)
-    missing = set(step.xctests) - passed
+    missing = {
+        target for target in step.xctests
+        if not any(
+            result == target
+            or result.startswith(target + "/")
+            for result in passed
+        )
+    }
     if missing:
         raise ValueError("No passing XCTest observed for " + ", ".join(sorted(missing)))
 
@@ -108,10 +115,12 @@ def validate_step(step):
     if step.command[:2] in (("make", "test"), ("make", "test-hosted")):
         # A shard's test phase would reuse stale products. An inherited skip
         # list could also narrow the advertised selection without notice.
-        incompatible = ["XCODE_TEST_PHASE", "XCODE_SKIP_TESTS"]
-        if not step.xctests:
-            incompatible.append("XCODE_TEST_TARGETS")
+        incompatible = ["XCODE_TEST_PHASE", "XCODE_SKIP_TESTS", "XCODE_TEST_TARGETS"]
         for option in incompatible:
+            if option == "XCODE_TEST_TARGETS" and any(
+                argument.startswith("XCODE_TEST_TARGETS=") for argument in step.command
+            ):
+                continue
             if os.environ.get(option):
                 raise ValueError(f"Unset {option} before running the local selection.")
     if step.simulator and not os.environ.get("IOS_DESTINATION"):

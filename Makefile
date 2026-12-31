@@ -7,6 +7,7 @@ XCODE_ARTIFACT_DIR ?=
 XCODE_TEST_TARGETS ?=
 XCODE_SKIP_TESTS ?=
 SWIFTFORMAT_CACHE ?=
+DIFF_BASE ?= origin/main
 
 PACKAGES := MarkdownCore EditorKit PreviewKit WorkspaceKit
 PORTABLE_PACKAGES := SyntaxKit WorkspaceCore
@@ -156,7 +157,7 @@ test-preview-typecheck:
 	cd preview-src && npm run typecheck
 
 diff-check:
-	git diff --check
+	DIFF_BASE="$(DIFF_BASE)" python3 -B Scripts/check-diff-whitespace.py
 
 # Local edit loop. The selector maps changed files to their owning package,
 # hosted bundle or preview tests. Use TEST_FILE for one area and TEST_BASE to
@@ -285,11 +286,15 @@ test-hosted: test-hosted-local-env generate
 test-hosted-local-env:
 	@test -z "$(XCODE_TEST_PHASE)" || { echo "error: unset XCODE_TEST_PHASE for local test-hosted" >&2; exit 2; }
 	@test -z "$(XCODE_SKIP_TESTS)" || { echo "error: unset XCODE_SKIP_TESTS for local test-hosted" >&2; exit 2; }
+	@if [ -n "$(XCODE_TEST_TARGETS)" ] && ! printf '%s\n' "$(MAKEOVERRIDES)" | grep -Eq '(^| )XCODE_TEST_TARGETS='; then \
+		echo "error: unset inherited XCODE_TEST_TARGETS for local test-hosted" >&2; exit 2; \
+	fi
 
 # CI's two halves of test-hosted: one job builds every bundle, and each shard runs
 # XCODE_TEST_TARGETS minus XCODE_SKIP_TESTS from those products, without the project.
 test-hosted-build: export PLAINSONG_INCREMENTAL_PROJECT = 1
 test-hosted-build: generate
+	@test -z "$(XCODE_TEST_TARGETS)" || { echo "error: unset XCODE_TEST_TARGETS for hosted build" >&2; exit 2; }
 	XCODE_TEST_PHASE=build XCODE_DERIVED_DATA="$(XCODE_DERIVED_DATA)" XCODE_ARTIFACT_DIR="$(XCODE_ARTIFACT_DIR)" \
 	    Scripts/run-hosted-tests.sh
 

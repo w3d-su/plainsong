@@ -26,6 +26,9 @@ class LocalTestFlowTests(unittest.TestCase):
         self.assertRegex(makefile, r"(?m)^test-hosted: test-hosted-local-env generate$")
         self.assertIn("unset XCODE_TEST_PHASE for local test-hosted", makefile)
         self.assertIn("unset XCODE_SKIP_TESTS for local test-hosted", makefile)
+        self.assertIn("unset inherited XCODE_TEST_TARGETS for local test-hosted", makefile)
+        self.assertIn("unset XCODE_TEST_TARGETS for hosted build", makefile)
+        self.assertIn("Scripts/check-diff-whitespace.py", makefile)
 
     def test_verify_runs_cheap_checks_before_the_full_suite(self):
         makefile = (ROOT / "Makefile").read_text()
@@ -92,6 +95,10 @@ class LocalTestFlowTests(unittest.TestCase):
         steps = local_test_plan.plan(["project.yml"])
         self.assertEqual([step.command for step in steps], [("make", "test")])
         self.assertTrue(steps[0].manual)
+
+    def test_diff_checker_changes_select_ci_tooling(self):
+        steps = local_test_plan.plan(["Scripts/check-diff-whitespace.py"])
+        self.assertEqual([step.command for step in steps], [("make", "test-ci-tooling")])
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ in the foreground. It installs no hooks or background services.
 | Repeat just the completion tests while editing Swift code | `make test-watch TEST_FILE=Packages/MarkdownCore/Tests/MarkdownCoreTests/CompletionEngineTests.swift` |
 | Test one app-hosted file | `make test-changed TEST_FILE=AppTests/AppAppearanceTests.swift` |
 | Test one preview file | `make test-changed TEST_FILE=preview-src/test/asset-path.test.ts` |
+| Check whitespace across the branch and working tree | `make diff-check` |
 | Check the Mac acceptance harness | `make test-changed TEST_FILE=IOSAcceptanceTests/Package.swift` |
 
 The `test-plan`, `test-changed` and `test-watch` selector commands accept either option.
@@ -32,8 +33,11 @@ When a changed hosted test file has one unambiguous XCTest owner, the selector
 automatically forwards its `test...` methods individually. Shared helper files,
 multiple-owner files and files without test methods remain conservative.
 The local hosted target rejects inherited `XCODE_TEST_PHASE` and
-`XCODE_SKIP_TESTS` values before generation. CI uses the separate
-`test-hosted-build` and `test-hosted-shard` targets for those controls.
+`XCODE_SKIP_TESTS` values before generation. An inherited `XCODE_TEST_TARGETS`
+value is also rejected unless a focused target is supplied explicitly on the
+`make` command line. The full Mac fallback and hosted bundle build require
+`XCODE_TEST_TARGETS` to be unset. CI uses the separate `test-hosted-build` and
+`test-hosted-shard` targets for shard controls.
 The parallel targets change only the number of package test lanes. Package
 builds, signed sandbox probes and the hosted and preview stages keep their
 normal ordering. Use plain `make test` when timing-sensitive checks need a
@@ -101,9 +105,11 @@ Selection gives feedback on the files being edited. It does not follow every
 downstream dependency, exercise every sandbox probe, or establish release
 performance. Run `make verify` before review. It combines the non-mutating lint,
 iOS tooling tests, full Mac test suite, preview TypeScript check,
-committed preview bundle check and
-`git diff --check`. Keep the acceptance manifest, iOS checks and Release
-measurements up to date when relevant.
+committed preview bundle check and `make diff-check`. The diff check covers
+committed changes from `DIFF_BASE`, the index, the working tree and untracked
+files, while excluding literal tab data in the generated preview bundle. Keep
+the acceptance manifest, iOS checks and Release measurements up to date when
+relevant.
 
 On a quiet Mac, `make test-packages TEST_PACKAGES_JOBS=3` rebuilds the six
 packages and runs their tests in three lanes. Use `make test TEST_PACKAGES_JOBS=3`
