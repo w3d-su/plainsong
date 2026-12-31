@@ -1,206 +1,149 @@
+import Combine
+import Foundation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import WorkspaceKitIOS
 
-/// Shared presentation lifecycle gate for sheets whose SwiftUI appearance/dismissal
-/// callbacks must be matched to a single issuance token.
-@MainActor
-struct IOSModalPresentationGate {
-    private(set) var presentationID: UUID?
-    private(set) var hasAppeared = false
-
-    var isActive: Bool {
-        presentationID != nil
+@MainActor extension Binding {
+    static func ios(_ get: @escaping @MainActor () -> Value, _ set: @escaping @MainActor (Value) -> Void) -> Self {
+        Binding(get: get, set: set)
     }
+
+    static func onNil<T>(_ get: @escaping @MainActor () -> T?, _ clear: @escaping @MainActor () -> Void) -> Binding<T?>
+        where Value == T?
+    {
+        Binding<T?>(get: get, set: { if $0 == nil { clear() } })
+    }
+
+    static func isSome(_ get: @escaping @MainActor () -> (some Any)?,
+                       _ clear: @escaping @MainActor () -> Void) -> Binding<Bool> where Value == Bool
+    {
+        Binding<Bool>(get: { get() != nil }, set: { if !$0 { clear() } })
+    }
+}
+
+@MainActor struct IOSModalPresentationGate {
+    private(set) var presentationID: UUID?, hasAppeared = false
 
     mutating func begin(isPresented: Bool) -> UUID? {
-        if presentationID != nil, !isPresented, !hasAppeared {
-            presentationID = nil
-        }
+        if presentationID != nil, !isPresented, !hasAppeared { presentationID = nil }
         guard presentationID == nil else { return nil }
-        let id = UUID()
-        presentationID = id
-        hasAppeared = false
-        return id
+        let id = UUID(); presentationID = id; hasAppeared = false; return id
     }
 
-    @discardableResult
-    mutating func didAppear(_ id: UUID, isPresented: Bool) -> Bool {
-        guard isPresented, presentationID == id else { return false }
-        hasAppeared = true
-        return true
+    @discardableResult mutating func didAppear(_ id: UUID, isPresented: Bool) -> Bool {
+        guard isPresented, presentationID == id else { return false }; hasAppeared = true; return true
     }
 
     mutating func finishDismiss(_ id: UUID?, requireAppeared: Bool) -> UUID? {
         guard let id, presentationID == id, !requireAppeared || hasAppeared else { return nil }
-        presentationID = nil
-        hasAppeared = false
-        return id
+        presentationID = nil; hasAppeared = false; return id
     }
 
     mutating func retireIfUnpresented() -> Bool {
-        guard !hasAppeared, presentationID != nil else { return false }
-        presentationID = nil
-        return true
+        guard !hasAppeared, presentationID != nil else { return false }; presentationID = nil; return true
     }
 }
 
-@main
-struct PlainsongIOSApp: App {
+@main struct PlainsongIOSApp: App {
     var body: some Scene {
         WindowGroup { IOSProductionRootView() }
     }
 }
 
 struct IOSProductionRootView: View {
-    @StateObject private var launch = IOSProductionLaunch()
-    @StateObject private var preferences = IOSAppPreferences()
+    @StateObject private var launch = Launch()
+    @StateObject private var prefs = IOSAppPreferences()
 
     var body: some View {
-        if let runtime = launch.runtime {
-            IOSProductionSceneView(runtime: runtime, preferences: preferences)
-                .environment(\.plainsongPreferences, preferences)
+        if let rt = launch.runtime {
+            IOSProductionSceneView(rt: rt, prefs: prefs, auth: rt.authoring, rec: rt.recentPresentation,
+                                   exp: rt.exporter, prb: rt.performanceProbe)
+                .environment(\.plainsongPreferences, prefs)
         } else {
-            ContentUnavailableView {
-                Label("Couldn't Start Plainsong", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(launch.failure ?? "The editor is unavailable.")
-            }
+            ContentUnavailableView("Couldn't Start Plainsong", systemImage: "exclamationmark.triangle",
+                                   description: Text(
+                                       "The editing services could not be created. Close and reopen the app."
+                                   ))
         }
     }
-}
 
-@MainActor
-private final class IOSProductionLaunch: ObservableObject {
-    let runtime: IOSProductionRuntime?
-    let failure: String?
-
-    init() {
-        do {
-            runtime = try IOSProductionComposition.makeProduction()
-            failure = nil
-        } catch {
-            runtime = nil
-            failure = "The editing services could not be created. Close and reopen the app."
-        }
+    @MainActor private final class Launch: ObservableObject {
+        let runtime = try? IOSProductionComposition.makeProduction()
     }
 }
 
 private struct IOSProductionSceneView: View {
-    @ObservedObject var runtime: IOSProductionRuntime
-    @ObservedObject var preferences: IOSAppPreferences
-    @ObservedObject var authoring: IOSAuthoringController
-    @ObservedObject var recents: IOSRecentPresentationController
-    @ObservedObject var exporter: IOSDocumentExportController
-    @ObservedObject var performanceProbe: IOSPerformanceProbe
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var presentedRecentID: UUID?
-
-    init(runtime: IOSProductionRuntime, preferences: IOSAppPreferences) {
-        self.runtime = runtime
-        self.preferences = preferences
-        _authoring = ObservedObject(wrappedValue: runtime.authoring)
-        _recents = ObservedObject(wrappedValue: runtime.recentPresentation)
-        _exporter = ObservedObject(wrappedValue: runtime.exporter)
-        _performanceProbe = ObservedObject(wrappedValue: runtime.performanceProbe)
-    }
+    @ObservedObject var rt: IOSProductionRuntime
+    @ObservedObject var prefs: IOSAppPreferences
+    @ObservedObject var auth: IOSAuthoringController
+    @ObservedObject var rec: IOSRecentPresentationController
+    @ObservedObject var exp: IOSDocumentExportController
+    @ObservedObject var prb: IOSPerformanceProbe
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    @State private var recentID: UUID?
 
     var body: some View {
-        IOSShellRootView(scene: runtime.scene, recovery: runtime.recovery)
-            .environment(\.plainsongPerformanceProbe, performanceProbe)
-            .overlay(alignment: .top) {
-                if performanceProbe.isPanelPresented { IOSPerformanceProbePanel(probe: performanceProbe) }
-            }
+        let endPick: @MainActor () -> Void = { if let id = rt.pickerRequest?.id { rt.pickerPresentationEnded(id) } }
+        IOSShellRootView(scene: rt.scene, recovery: rt.recovery).environment(\.plainsongPerformanceProbe, prb)
+            .overlay(alignment: .top) { if prb.isPanelPresented { IOSPerformanceProbePanel(probe: prb) } }
             .background {
-                if let conflictCopy = runtime.conflictCopy { IOSConflictCopyPresenter(coordinator: conflictCopy) }
+                if let cp = rt.conflictCopy { IOSConflictCopyPresenter(coordinator: cp) }
+                SceneDisconnectAnchor { rt.observeDisconnect($0) }.frame(width: 0, height: 0)
             }
-            .background {
-                IOSWindowSceneDisconnectAnchor { runtime.observeSceneDisconnection($0) }.frame(width: 0, height: 0)
+            .confirmationDialog("Open", isPresented: $rt.showOpenChoices, titleVisibility: .visible) {
+                Button("Open Markdown File") { rt.requestPicker(scope: .singleFile) }
+                Button("Open Folder") { rt.requestPicker(scope: .directory) }; Button("Cancel", role: .cancel) {}
             }
-            .confirmationDialog("Open", isPresented: $runtime.showOpenChoices, titleVisibility: .visible) {
-                Button("Open Markdown File") { runtime.requestPicker(scope: .singleFile) }
-                Button("Open Folder") { runtime.requestPicker(scope: .directory) }
-                Button("Cancel", role: .cancel) {}
+            .sheet(item: Binding.onNil({ rt.pickerRequest }, endPick)) { req in
+                IOSProductionDocumentPicker(contentTypes: req.contentTypes) { rt.completePicker(req, urls: $0) }
             }
-            .sheet(item: Binding(
-                get: { runtime.pickerRequest },
-                set: { if $0 == nil, let req = runtime.pickerRequest { runtime.pickerPresentationEnded(req.id) } }
-            )) { request in
-                IOSProductionDocumentPicker(request: request) { runtime.completePicker(request, urls: $0) }
-            }
-            .sheet(
-                isPresented: $recents.isPresented,
-                onDismiss: {
-                    recents.didDismiss(presentedRecentID)
-                    presentedRecentID = nil
-                },
-                content: recentSheet
-            )
-            .sheet(item: $authoring.linkDraft) { draft in
-                NavigationStack {
-                    IOSAuthoringLinkSheet(controller: authoring, editor: runtime.editor, draft: draft)
-                        .padding().navigationTitle("Insert Link")
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { authoring.linkDraft = nil } }
-                        }
-                }
-                .presentationDetents([.medium])
-            }
-            .onAppear {
-                runtime.setSceneActive(scenePhase == .active)
-                runtime.startObserving()
-                runtime.apply(preferences, colorScheme: colorScheme)
-            }
-            .onDisappear { runtime.stopObserving() }
-            .onChange(of: scenePhase) { _, phase in runtime.setSceneActive(phase == .active) }
-            .onChange(of: colorScheme) { _, scheme in runtime.apply(preferences, colorScheme: scheme) }
-            .onChange(of: preferences.generation) { _, _ in runtime.apply(preferences, colorScheme: colorScheme) }
-            .onChange(of: exporter.status) { _, status in runtime.scene.exportStatus = status }
-            .fileExporter(
-                isPresented: $exporter.isPresented, document: exporter.file,
-                contentType: exporter.contentType, defaultFilename: exporter.filename
-            ) { exporter.finishPresentation($0) }
-            .onOpenURL { url in Task { await runtime.openURL(url) } }
-    }
-
-    @ViewBuilder
-    private func recentSheet() -> some View {
-        if let presenter = recents.presenter, let id = recents.presentationID {
-            NavigationStack {
-                IOSRecentAccessList(presenter: presenter)
-                    .onAppear { if recents.didAppear(id) { presentedRecentID = id } }
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") { recents.isPresented = false }
-                        }
+            .sheet(isPresented: $rec.isPresented, onDismiss: { rec.didDismiss(recentID); recentID = nil }, content: {
+                if let pr = rec.presenter, let id = rec.presentationID {
+                    NavigationStack {
+                        IOSRecentAccessList(presenter: pr)
+                            .onAppear { if rec.didAppear(id) { recentID = id } }
+                            .iosToolbarDone { rec.isPresented = false }
                     }
+                }
+            })
+            .sheet(item: $auth.linkDraft) { dr in
+                NavigationStack {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if dr.collectsLabel {
+                            TextField("Label", text: .ios({ auth.linkDraft?.label ?? "" }, auth.setLinkLabel))
+                                .textFieldStyle(.roundedBorder).accessibilityLabel("Link label")
+                        }
+                        TextField("URL", text: .ios({ auth.linkDraft?.url ?? "" }, auth.setLinkURL))
+                            .iosPlainField().keyboardType(.URL).textContentType(.URL).accessibilityLabel("Link URL")
+                        iosBtn("Add Link", prominent: true, fill: true) { auth.confirmLink(using: rt.editor) }
+                            .accessibilityLabel("Add Link")
+                        if !auth.statusMessage.isEmpty {
+                            Text(auth.statusMessage).iosMuted(.callout).iosWrap().accessibilityLabel(auth.statusMessage)
+                        }
+                    }.padding().navigationTitle("Insert Link").iosToolbarDone("Cancel") { auth.linkDraft = nil }
+                }.presentationDetents([.medium])
             }
-        }
+            .onAppear { rt.setSceneActive(phase == .active); rt.startObserving(); rt.apply(prefs, colorScheme: scheme) }
+            .onDisappear { rt.stopObserving() }.onChange(of: phase) { _, ph in rt.setSceneActive(ph == .active) }
+            .onChange(of: scheme) { _, sc in rt.apply(prefs, colorScheme: sc) }
+            .onChange(of: prefs.generation) { _, _ in rt.apply(prefs, colorScheme: scheme) }
+            .onChange(of: exp.status) { _, st in rt.scene.exportStatus = st }
+            .onOpenURL { url in Task { await rt.openURL(url) } }
+            .fileExporter(isPresented: $exp.isPresented, document: exp.file, contentType: exp.contentType,
+                          defaultFilename: exp.filename, onCompletion: { exp.finishPresentation($0) })
     }
 }
 
 struct IOSProductionDocumentPicker: UIViewControllerRepresentable {
-    let contentTypes: [UTType]
-    let asCopy: Bool
-    let onURLs: ([URL]) -> Void
-
-    init(request: IOSProductionPickerRequest, onURLs: @escaping ([URL]) -> Void) {
-        self.init(contentTypes: request.contentTypes, onURLs: onURLs)
-    }
-
-    init(contentTypes: [UTType], asCopy: Bool = false, onURLs: @escaping ([URL]) -> Void) {
-        self.contentTypes = contentTypes
-        self.asCopy = asCopy
-        self.onURLs = onURLs
-    }
+    let contentTypes: [UTType]; var asCopy = false; let onURLs: ([URL]) -> Void
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: asCopy)
-        picker.allowsMultipleSelection = false
-        picker.delegate = context.coordinator
-        picker.presentationController?.delegate = context.coordinator
-        return picker
+        let pk = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: asCopy)
+        pk.allowsMultipleSelection = false; pk.delegate = context.coordinator
+        pk.presentationController?.delegate = context.coordinator; return pk
     }
 
     func updateUIViewController(_: UIDocumentPickerViewController, context _: Context) {}
@@ -208,104 +151,222 @@ struct IOSProductionDocumentPicker: UIViewControllerRepresentable {
         Coordinator(onURLs: onURLs)
     }
 
-    @MainActor
-    final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
-        private let onURLs: ([URL]) -> Void
-        private var delivered = false
-
+    @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+        private let onURLs: ([URL]) -> Void; private var done = false
         init(onURLs: @escaping ([URL]) -> Void) {
             self.onURLs = onURLs
         }
 
         func documentPicker(_: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            deliver(urls)
+            if !done { done = true; onURLs(urls) }
         }
 
         func documentPickerWasCancelled(_: UIDocumentPickerViewController) {
-            deliver([])
+            if !done { done = true; onURLs([]) }
         }
 
         func presentationControllerDidDismiss(_: UIPresentationController) {
-            deliver([])
-        }
-
-        private func deliver(_ urls: [URL]) {
-            guard !delivered else { return }
-            delivered = true
-            onURLs(urls)
+            if !done { done = true; onURLs([]) }
         }
     }
 }
 
-struct IOSWindowSceneDisconnectAnchor: UIViewRepresentable {
+private struct SceneDisconnectAnchor: UIViewRepresentable {
     let bind: (UIWindowScene) -> Void
-
     func makeUIView(context _: Context) -> SceneView {
-        SceneView(bind: bind)
+        let vw = SceneView(); vw.bind = bind; vw.isUserInteractionEnabled = false; return vw
     }
 
     func updateUIView(_ view: SceneView, context _: Context) {
-        view.bind = bind
-        view.bindCurrentScene()
+        view.bind = bind; if let sc = view.window?.windowScene { bind(sc) }
     }
 
     final class SceneView: UIView {
-        var bind: (UIWindowScene) -> Void
-
-        init(bind: @escaping (UIWindowScene) -> Void) {
-            self.bind = bind
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
-        }
-
-        @available(*, unavailable) required init?(coder _: NSCoder) {
-            nil
-        }
-
+        var bind: ((UIWindowScene) -> Void)?
         override func didMoveToWindow() {
-            super.didMoveToWindow()
-            bindCurrentScene()
-        }
-
-        func bindCurrentScene() {
-            if let scene = window?.windowScene { bind(scene) }
+            super.didMoveToWindow(); if let sc = window?.windowScene { bind?(sc) }
         }
     }
 }
 
-@MainActor
-final class IOSWindowSceneDisconnectObserver {
-    private weak var scene: UIWindowScene?
-    private nonisolated(unsafe) var token: (any NSObjectProtocol)?
-    private var disconnectTask: Task<Void, Never>?
-    private let onDisconnect: @MainActor () async -> Void
+@MainActor protocol IOSRecentWorkspaceAccess: AnyObject {
+    var workspaceProvider: any IOSWorkspaceAccessProviding { get }
+    func recentItems() -> [IOSRecentWorkspaceItem]
+    func restoreRecent(recordID: UUID) async throws -> IOSWorkspaceGrant
+    func removeRecent(recordID: UUID)
+}
 
-    init(onDisconnect: @escaping @MainActor () async -> Void) {
-        self.onDisconnect = onDisconnect
+extension IOSWorkspaceAccessService: IOSRecentWorkspaceAccess {
+    var workspaceProvider: any IOSWorkspaceAccessProviding {
+        self
+    }
+}
+
+struct IOSRecentAccessRow: Identifiable, Equatable {
+    let id: UUID, displayName: String, scope: IOSWorkspaceScope, status: IOSRecentWorkspaceStatus
+}
+
+@MainActor final class IOSRecentAccessPresenter: ObservableObject {
+    @Published private(set) var rows: [IOSRecentAccessRow] = []
+    @Published private(set) var openingRecordID: UUID?
+    @Published private(set) var isBusy = false
+    @Published private(set) var errorMessage: String?
+
+    private let access: any IOSRecentWorkspaceAccess, openRecent: @MainActor (UUID) async throws -> Void
+    private let chooseAgain: @MainActor (IOSWorkspaceScope) -> Void, didOpen: @MainActor (IOSWorkspaceScope) -> Void
+    private var operation: Task<Void, Never>?, operationID: UUID?, epoch: UInt64 = 0
+
+    init(access: any IOSRecentWorkspaceAccess, openRecent: @escaping @MainActor (UUID) async throws -> Void,
+         chooseAgain: @escaping @MainActor (IOSWorkspaceScope) -> Void,
+         didOpen: @escaping @MainActor (IOSWorkspaceScope) -> Void)
+    {
+        self.access = access; self.openRecent = openRecent; self.chooseAgain = chooseAgain
+        self.didOpen = didOpen; reload()
     }
 
-    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+    func reload() {
+        rows = access.recentItems().map {
+            .init(id: $0.recordID, displayName: $0.displayName, scope: $0.scope, status: $0.status)
+        }
+        if let id = openingRecordID, !rows.contains(where: { $0.id == id }) { cancelPendingOpen() }
+    }
 
-    func bind(to scene: UIWindowScene) {
-        guard self.scene !== scene else { return }
-        stop()
-        self.scene = scene
-        token = NotificationCenter.default.addObserver(
-            forName: UIScene.didDisconnectNotification, object: scene, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.disconnectTask == nil else { return }
-                let callback = self.onDisconnect
-                self.disconnectTask = Task { await callback() }
+    func open(recordID: UUID) {
+        guard !isBusy, let row = rows.first(where: { $0.id == recordID }), row.status == .available else { return }
+        let (tok, capEp) = (UUID(), epoch); operationID = tok; openingRecordID = recordID
+        isBusy = true; errorMessage = nil
+        operation = Task { @MainActor [weak self] in
+            guard let self else { return }; var ok = false
+            do {
+                try Task.checkCancellation(); try await openRecent(recordID)
+                ok = !Task.isCancelled && epoch == capEp && operationID == tok
+            } catch is CancellationError {} catch {
+                if !Task.isCancelled, epoch == capEp, operationID == tok {
+                    errorMessage = IOSOperationFeedback.message(for: error)
+                }
             }
+            guard operationID == tok else { return }
+            operation = nil; operationID = nil; openingRecordID = nil; isBusy = false; reload()
+            if ok, epoch == capEp, rows.contains(where: { $0.id == recordID }) { didOpen(row.scope) }
         }
     }
 
-    func stop() {
-        disconnectTask?.cancel()
-        disconnectTask = nil
-        if let token { NotificationCenter.default.removeObserver(token) }
-        token = nil
-        scene = nil
+    func chooseAgain(recordID: UUID) {
+        guard !isBusy, let row = rows.first(where: { $0.id == recordID }) else { return }
+        epoch &+= 1; errorMessage = nil; chooseAgain(row.scope)
+    }
+
+    func removeRecord(recordID: UUID) {
+        guard rows.contains(where: { $0.id == recordID }) else { return }
+        if openingRecordID == recordID { cancelPendingOpen() }; access.removeRecent(recordID: recordID); reload()
+    }
+
+    func cancelPendingOpen() {
+        epoch &+= 1; operation?.cancel(); openingRecordID = nil
+    }
+}
+
+@MainActor final class IOSRecentPresentationController: ObservableObject {
+    @Published var isPresented = false
+    @Published private(set) var presenter: IOSRecentAccessPresenter?
+    var gate = IOSModalPresentationGate()
+    var presentationID: UUID? {
+        gate.presentationID
+    }
+
+    var isActive: Bool {
+        gate.presentationID != nil
+    }
+
+    private var pending: (() -> Void)?, reselectionScope: () -> IOSWorkspaceScope = { .singleFile }
+    weak var runtime: IOSProductionRuntime?
+
+    func install(access: any IOSRecentWorkspaceAccess, openRecent: @escaping @MainActor (UUID) async throws -> Void,
+                 reselectionScope: @escaping () -> IOSWorkspaceScope)
+    {
+        guard presenter == nil, let rt = runtime else { return }; self.reselectionScope = reselectionScope
+        let ch: @MainActor (IOSWorkspaceScope) -> Void = { [weak self] sc in
+            if self?.isActive == true, self?.isPresented == true { _ = self?.redirectPicker(sc) }
+        }
+        let op: @MainActor (IOSWorkspaceScope) -> Void = { [weak self, weak rt] sc in
+            guard let self, isActive, isPresented else { return }
+            pending = { if sc == .singleFile { rt?.scene.navigateToDocument() } else { rt?.scene.navigationPath = [] } }
+            isPresented = false
+        }
+        presenter = .init(access: access, openRecent: openRecent, chooseAgain: ch, didOpen: op)
+        rt.scene.surfaces.showRecentWorkspaces = { [weak self] in self?.present() }
+        rt.scene.surfaces.reselectUnavailableWorkspace = { [weak self] in
+            if let self { runtime?.requestPicker(scope: self.reselectionScope()) }
+        }
+    }
+
+    func present() {
+        if !isPresented, gate.retireIfUnpresented() {
+            pending = nil; runtime?.restoreCommandFocusAfterReadOnlyPresentation()
+        }
+        guard !isActive, let rt = runtime, rt.canStartModal, !rt.showOpenChoices,
+              rt.recovery?.isPresented != true, rt.conflictCopy?.draft == nil, rt.conflictCopy?.isSaving != true,
+              let pres = presenter, !pres.isBusy, gate.begin(isPresented: isPresented) != nil else { return }
+        rt.prepareForReadOnlyPresentation(); pres.reload(); pending = nil; isPresented = true
+    }
+
+    @discardableResult func didAppear(_ id: UUID) -> Bool {
+        gate.didAppear(id, isPresented: isPresented)
+    }
+
+    func redirectPicker(_ scope: IOSWorkspaceScope) -> Bool {
+        presenter?.cancelPendingOpen(); guard isActive else { return false }
+        guard gate.hasAppeared else {
+            pending = nil; isPresented = false; _ = gate.retireIfUnpresented()
+            runtime?.restoreCommandFocusAfterReadOnlyPresentation(); return false
+        }
+        pending = { [weak runtime] in runtime?.requestPicker(scope: scope) }; isPresented = false; return true
+    }
+
+    func didDismiss(_ id: UUID?) {
+        guard gate.finishDismiss(id, requireAppeared: false) != nil else { return }
+        presenter?.cancelPendingOpen(); let comp = pending; pending = nil; comp?()
+        runtime?.restoreCommandFocusAfterReadOnlyPresentation()
+    }
+
+    func cancel() {
+        presenter?.cancelPendingOpen(); pending = nil; isPresented = false
+        if !gate.hasAppeared { _ = gate.retireIfUnpresented(); runtime?.restoreCommandFocusAfterReadOnlyPresentation() }
+    }
+}
+
+struct IOSRecentAccessList: View {
+    @ObservedObject var presenter: IOSRecentAccessPresenter
+
+    var body: some View {
+        List {
+            if let err = presenter.errorMessage { Text(err).foregroundStyle(.secondary) }
+            if presenter.rows.isEmpty { Text("No Recent Files or Folders").foregroundStyle(.secondary) }
+            ForEach(presenter.rows) { row in
+                let st = "\(row.scope == .directory ? "Folder" : "File") · " +
+                    (row.status == .available ? "Available" : "Choose Again Required")
+                let btns = Group {
+                    Button { presenter.chooseAgain(recordID: row.id) } label: {
+                        Text("Choose Again").frame(minHeight: 44).contentShape(Rectangle())
+                    }.disabled(presenter.isBusy).accessibilityLabel("Choose \(row.displayName) again")
+                    Button(role: .destructive) { presenter.removeRecord(recordID: row.id) } label: {
+                        Text("Remove Record").frame(minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityHint("Remove this recent item from the list. The file or folder is kept.")
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Button { presenter.open(recordID: row.id) } label: {
+                        Label(row.displayName, systemImage: row.scope == .directory ? "folder" : "doc.text")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }.disabled(presenter.isBusy || row.status != .available).iosID("recent.open.\(row.id.uuidString)")
+                    Text(st).iosMuted()
+                    ViewThatFits(in: .horizontal) { HStack(spacing: 12) { btns }; VStack(
+                        alignment: .leading,
+                        spacing: 4
+                    ) { btns } }
+                    if presenter.openingRecordID == row.id { ProgressView("Opening…") }
+                }.padding(.vertical, 4).buttonStyle(.borderless).accessibilityElement(children: .contain)
+            }
+        }.navigationTitle("Recent Files and Folders").onAppear { presenter.reload() }
+            .onDisappear { presenter.cancelPendingOpen() }
     }
 }
