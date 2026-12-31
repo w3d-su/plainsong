@@ -240,8 +240,9 @@ extension MarkdownTextViewCoordinator {
         let sourceReplaced = documentTransition.preparedNativeSourceGeneration == candidate.generation
             && !installedDocument.canProveCurrentSource(for: candidate)
         documentTransition.preparedNativeSourceGeneration = nil
-        if currentDocumentIdentity != candidate.documentIdentity
+        let documentChanged = currentDocumentIdentity != candidate.documentIdentity
             || installedDocument.installedBindingID != candidate.documentBinding?.id
+        if documentChanged
         {
             // Equal source and caret can skip both replacement and selection callbacks.
             (textView as? MarkdownSTTextView)?.typedFenceOpener = TypedFenceOpener()
@@ -249,6 +250,9 @@ extension MarkdownTextViewCoordinator {
             invalidateDeferredReconciledSourcePresentation()
         }
         let (installation, bindingTransition) = installedDocument.install(candidate)
+        if documentChanged {
+            selectionPublicationEpoch &+= 1
+        }
         if bindingTransition.revoked != nil || sourceReplaced {
             discardSourceHistory(in: textView)
         }

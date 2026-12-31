@@ -40,9 +40,11 @@ extension MarkdownTextViewCoordinator {
         let publicationIdentity = currentDocumentIdentity
         let publicationBindingID = installedDocument.installedBindingID
         let publicationSource = installedDocument.text
+        let publicationEpoch = selectionPublicationEpoch
         installedDocument.latestSelection = range
         DispatchQueue.main.async { [weak self] in
             guard let self,
+                  selectionPublicationEpoch == publicationEpoch,
                   currentDocumentIdentity == publicationIdentity,
                   installedDocument.installedBindingID == publicationBindingID,
                   publicationBindingID != nil || installedDocument.text == publicationSource,

@@ -79,7 +79,7 @@ struct EditorInstalledDocumentState {
         let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
         let preparedSource = preparedSourceSnapshot?.source ?? text.wrappedValue
         let publishedSelection: NSRange? = if let bindingID = documentBinding?.id {
-            if isSameSelectionOwner(documentBinding) {
+            if isSameSelectionOwner(documentBinding, identity: documentIdentity) {
                 latestSelection
             } else {
                 carriedSelections[bindingID]
@@ -88,7 +88,12 @@ struct EditorInstalledDocumentState {
             // A document without a binding ID has no stable owner token. Its public binding is the
             // only reliable selection source, so a replacement must not inherit the previous view's
             // deferred selection.
-            selection.wrappedValue
+            let navigationTargetsThisDocument: Bool = if case let .navigate(request)? = navigationCommand {
+                request.documentIdentity == documentIdentity
+            } else {
+                false
+            }
+            navigationTargetsThisDocument ? latestSelection ?? selection.wrappedValue : selection.wrappedValue
         }
 
         return EditorDocumentTransitionCandidate(
@@ -144,8 +149,11 @@ struct EditorInstalledDocumentState {
     }
 
     /// A nil binding ID is one shared selection owner, as the public editor contract specifies.
-    private func isSameSelectionOwner(_ binding: EditorDocumentBindingRegistration?) -> Bool {
-        binding?.id == documentBinding?.id
+    private func isSameSelectionOwner(
+        _ binding: EditorDocumentBindingRegistration?,
+        identity: EditorDocumentIdentity?
+    ) -> Bool {
+        binding?.id == documentBinding?.id && identity == self.identity
     }
 
     mutating func revokeDocumentBinding() -> EditorDocumentBindingRegistration? {
