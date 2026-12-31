@@ -69,10 +69,16 @@ extension MarkdownTextView {
             generation: (textView as? MarkdownSTTextView)?
                 .wysiwygZeroWidthContentStorageDelegate?.imagePresentationGeneration
         )
-        let preservedFindHighlights = EditorFindMatchHighlight.collect(
+        // Undo puts text back with the attributes it was deleted with, and those can hold the
+        // marker of a closed or older search. Restoring that one would keep it for good.
+        var preservedFindHighlights = EditorFindMatchHighlight.collect(
             in: textStorage,
             range: targetRange
         )
+        if let coordinator = textView.textDelegate as? MarkdownTextViewCoordinator {
+            let generation = coordinator.appliedFindMatchHighlight?.generation
+            preservedFindHighlights.removeAll { $0.marker.generation != generation }
+        }
 
         // setAttributes would drop the source line height, shrinking rows above the
         // viewport and leaving the saved scroll origin past EOF. Folded presentations
