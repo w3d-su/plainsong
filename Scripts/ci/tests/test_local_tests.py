@@ -133,6 +133,12 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([s.command for s in planner.plan(["Makefile"])], [("make", "test-ci-tooling"),
                                                                            ("make", "test")])
 
+    def test_makefile_guards_local_hosted_environment_and_exposes_diff_check(self):
+        makefile = (ROOT / "Makefile").read_text()
+        self.assertIn("test-hosted-local-env", makefile)
+        self.assertIn("unset inherited XCODE_TEST_TARGETS for local test-hosted", makefile)
+        self.assertIn("Scripts/check-diff-whitespace.py", makefile)
+
 
 class GitChangesTests(unittest.TestCase):
     def setUp(self):
@@ -233,12 +239,68 @@ class ExecutionTests(unittest.TestCase):
             with self.subTest(output=output), self.assertRaisesRegex(ValueError, "No passing XCTest"):
                 check(output)
 
+    def test_bundle_level_xctest_success_satisfies_bundle_selection(self):
+        class FakeProcess:
+            stdout = ["Test Suite 'PlainsongTests.xctest' passed at 0.001 seconds.\n"]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def wait(self):
+                return 0
+
+        step = planner.Step(("make", "test-hosted"), xctests=("PlainsongTests",), native=True)
+        with patch.object(runner.subprocess, "Popen", return_value=FakeProcess()):
+            runner.check_xctests(step, runner.ROOT)
+
+    def test_method_level_xctest_success_satisfies_method_selection(self):
+        class FakeProcess:
+            stdout = ["Test Case '-[PlainsongTests.EditorFindHostedGateTests testFinds]' passed (0.001 seconds).\n"]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def wait(self):
+                return 0
+
+        step = planner.Step(
+            ("make", "test-hosted"),
+            xctests=("PlainsongTests/EditorFindHostedGateTests/testFinds",),
+            native=True,
+        )
+        with patch.object(runner.subprocess, "Popen", return_value=FakeProcess()):
+            runner.check_xctests(step, runner.ROOT)
+
     def test_inherited_shard_settings_cannot_skip_rebuilding_or_shrink_full_checks(self):
         for target, option in ((HOSTED_TEST, "XCODE_TEST_PHASE"), (HOSTED_TEST, "XCODE_SKIP_TESTS"),
                                ("project.yml", "XCODE_TEST_TARGETS")):
             with self.subTest(option=option), patch.dict(os.environ, {option: "test"}, clear=True), \
                     self.assertRaisesRegex(ValueError, option):
                 runner.execute(planner.plan([target])[0])
+
+    def test_inherited_hosted_targets_are_rejected_without_an_explicit_selection(self):
+        step = planner.Step(("make", "test-hosted"), xctests=("PlainsongTests",), native=True)
+        with patch.dict(os.environ, {"XCODE_TEST_TARGETS": "PlainsongTests/Old"}, clear=True):
+            with self.assertRaisesRegex(ValueError, "XCODE_TEST_TARGETS"):
+                runner.execute(step)
+
+    def test_inherited_hosted_environment_is_rejected_before_any_step_runs(self):
+        calls = []
+        steps = [
+            planner.Step(("make", "test-ci-tooling")),
+            planner.Step(("make", "test-hosted"), xctests=("PlainsongTests",), native=True),
+        ]
+        with patch.dict(os.environ, {"XCODE_TEST_PHASE": "build"}), patch.object(
+            runner, "execute", side_effect=lambda step: calls.append(step)
+        ):
+            self.assertFalse(runner.run_steps(steps))
+        self.assertEqual(calls, [])
 
     def test_vitest_requires_a_pass_in_each_selected_file(self):
         with tempfile.TemporaryDirectory() as directory:
