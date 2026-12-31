@@ -1248,6 +1248,16 @@ Version row; `docs/ios/performance-probe.md`). It reports the app's side of a ke
 (insert, run loop commit, next display refresh), the visible highlight, and the preview
 render without its debounce, with raw samples as JSON. Its commit time alone does not
 close the keystroke-to-screen budget, and it does not exercise marked text.
+The probe compares preview render p95 against 100 ms only for a Markdown document that is
+originally 100,000 UTF-8 bytes or a byte-identical copy of `Fixtures/perf-100kb.md`
+(91,486 bytes). MDX gets no preview verdict, because a syntax error also reports a
+finished render while the last good page stays in place.
+If any preview sampling check finds the pane hidden, not laid out or fully clipped, the
+workload differs, or any configured preview sample is missing, the full preview distribution
+remains diagnostic. A render that times out leaves no sample, so the remaining ones would
+lean towards passing. Each preview sample also has to match the document revision created by
+that temporary edit, so a deferred or replaced older `renderComplete` cannot stand in for the
+current sample. Typing and highlight comparisons are independent.
 
 Record a new measurement as `docs/perf/YYYY-MM-DD-<slug>.md`, one file per entry.
 `docs/perf-log.md` is the archive and takes no new sections; its header has the file

@@ -11,9 +11,10 @@ struct IOSPerformanceProbeTarget {
     let documentName: String
     let fileKind: String
     let canWrite: Bool
+    var documentVersion: @MainActor () -> Int? = { nil }
     var setHighlightObserver: ((() -> Void)?) -> Void = { _ in }
     var setRenderObserver: ((@MainActor (PreviewRenderTiming) -> Void)?) -> Void = { _ in }
-    var previewIsVisible: () -> Bool = { false }
+    var previewIsVisible: @MainActor () -> Bool = { false }
 }
 
 enum IOSPerformanceProbeFailure: Error, Equatable, CustomStringConvertible {
@@ -103,14 +104,17 @@ final class IOSPerformanceProbe: ObservableObject {
 
         let clock = IOSPerformanceFrameClock(screen: textView.window?.windowScene?.screen)
         clock.start()
-        let session = Session(textView: textView, clock: clock, configuration: configuration)
+        let session = Session(
+            textView: textView,
+            clock: clock,
+            configuration: configuration,
+            documentVersion: target.documentVersion
+        )
         target.setHighlightObserver { [weak session] in session?.highlightUptime = CACurrentMediaTime() }
-        target.setRenderObserver { [weak session] timing in session?.renderTimings.append(timing) }
         let thermalAtStart = ProcessInfo.processInfo.thermalState
         let startedAt = Date()
         defer {
             target.setHighlightObserver(nil)
-            target.setRenderObserver(nil)
             clock.stop()
         }
 
@@ -121,7 +125,7 @@ final class IOSPerformanceProbe: ObservableObject {
             try await session.typeSamples { [weak self] in self?.phase = .running($0) }
             // The last keystroke's own debounced render must not be counted as a sample.
             try await Task.sleep(nanoseconds: 600_000_000)
-            try await session.previewSamples { [weak self] in self?.phase = .running($0) }
+            try await session.previewSamples(target: target) { [weak self] in self?.phase = .running($0) }
         } catch {
             failure = error
         }
@@ -135,7 +139,7 @@ final class IOSPerformanceProbe: ObservableObject {
                 clock: clock,
                 thermalAtStart: thermalAtStart,
                 wasFirstResponder: wasFirstResponder,
-                previewVisible: target.previewIsVisible(),
+                previewVisible: session.previewWasVisible,
                 startedAt: startedAt
             ),
             document: IOSPerformanceDocument(
@@ -229,21 +233,29 @@ private final class Session {
     let textView: UITextView
     let clock: IOSPerformanceFrameClock
     let configuration: IOSPerformanceProbeConfiguration
+    let documentVersion: @MainActor () -> Int?
     var typing: [IOSPerformanceTypingSample] = []
     var preview: [IOSPerformancePreviewSample] = []
     var previewTimeouts = 0
     var highlightUptime: CFTimeInterval?
-    var renderTimings: [PreviewRenderTiming] = []
+    private(set) var previewWasVisible = false
+    private var renderTimings: [PreviewRenderTiming] = []
     private var inserted = 0
 
-    init(textView: UITextView, clock: IOSPerformanceFrameClock, configuration: IOSPerformanceProbeConfiguration) {
+    init(
+        textView: UITextView,
+        clock: IOSPerformanceFrameClock,
+        configuration: IOSPerformanceProbeConfiguration,
+        documentVersion: @escaping @MainActor () -> Int?
+    ) {
         self.textView = textView
         self.clock = clock
         self.configuration = configuration
+        self.documentVersion = documentVersion
     }
 
     /// Returns the time just before the insertion and just after it returned.
-    private func typeOne() throws -> (start: CFTimeInterval, returned: CFTimeInterval) {
+    private func typeOne() throws -> (start: CFTimeInterval, returned: CFTimeInterval, version: Int?) {
         guard textView.markedTextRange == nil else { throw IOSPerformanceProbeFailure.composing }
         let length = textView.textStorage.length
         highlightUptime = nil
@@ -254,7 +266,7 @@ private final class Session {
             throw IOSPerformanceProbeFailure.keystrokeRefused
         }
         inserted += 1
-        return (start, returned)
+        return (start, returned, documentVersion())
     }
 
     func typeSamples(progress: (String) -> Void) async throws {
@@ -266,7 +278,7 @@ private final class Session {
             if index % 10 == 0 {
                 progress("Typing \(index) of \(total)")
             }
-            let (start, returned) = try typeOne()
+            let (start, returned, _) = try typeOne()
             let committed = await clock.afterCommit()
             let refreshed = await clock.refresh(atOrAfter: committed)
             while highlightUptime == nil, CACurrentMediaTime() - start < highlightWait {
@@ -291,18 +303,33 @@ private final class Session {
 
     /// Each sample types one character and waits for the render PreviewKit sends for it.
     /// Three timeouts in a row end the phase: the preview is not rendering.
-    func previewSamples(progress: (String) -> Void) async throws {
+    func previewSamples(target: IOSPerformanceProbeTarget, progress: (String) -> Void) async throws {
+        // A pane can disappear during a render and return before the report is written.
+        // One hidden observation makes the whole preview distribution diagnostic.
+        let isVisible = target.previewIsVisible
+        previewWasVisible = isVisible()
+        target.setRenderObserver { [weak self] timing in
+            guard let self else { return }
+            previewWasVisible = previewWasVisible && isVisible()
+            renderTimings.append(timing)
+        }
+        defer { target.setRenderObserver(nil) }
+
         let wait = Double(configuration.previewWaitMilliseconds) / 1000
         var consecutiveTimeouts = 0
         for index in 0 ..< configuration.previewSampleCount where consecutiveTimeouts < 3 {
             try Task.checkCancellation()
             progress("Preview \(index) of \(configuration.previewSampleCount)")
+            previewWasVisible = previewWasVisible && isVisible()
             renderTimings.removeAll()
-            let (start, _) = try typeOne()
+            let (start, _, expectedVersion) = try typeOne()
             var timing: PreviewRenderTiming?
             while timing == nil, CACurrentMediaTime() - start < wait {
                 try await Task.sleep(nanoseconds: 10_000_000)
-                timing = renderTimings.first { $0.sentUptime >= start }
+                previewWasVisible = previewWasVisible && isVisible()
+                timing = renderTimings.first {
+                    $0.sentUptime >= start && (expectedVersion == nil || $0.version == expectedVersion)
+                }
             }
             guard let timing else {
                 previewTimeouts += 1
