@@ -37,9 +37,18 @@ extension MarkdownTextViewCoordinator {
             return
         }
 
+        let publicationIdentity = currentDocumentIdentity
+        let publicationBindingID = installedDocument.installedBindingID
+        let publicationSource = installedDocument.text
         installedDocument.latestSelection = range
         DispatchQueue.main.async { [weak self] in
-            guard let self, let latest = installedDocument.latestSelection, latest != selection else { return }
+            guard let self,
+                  currentDocumentIdentity == publicationIdentity,
+                  installedDocument.installedBindingID == publicationBindingID,
+                  (publicationBindingID != nil || installedDocument.text == publicationSource),
+                  let latest = installedDocument.latestSelection,
+                  latest != selection
+            else { return }
             selection = latest
         }
     }

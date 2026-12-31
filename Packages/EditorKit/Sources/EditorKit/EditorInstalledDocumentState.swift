@@ -78,12 +78,17 @@ struct EditorInstalledDocumentState {
 
         let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
         let preparedSource = preparedSourceSnapshot?.source ?? text.wrappedValue
-        let publishedSelection: NSRange? = if isSameSelectionOwner(documentBinding) {
-            latestSelection
-        } else if let bindingID = documentBinding?.id {
-            carriedSelections[bindingID]
+        let publishedSelection: NSRange? = if let bindingID = documentBinding?.id {
+            if isSameSelectionOwner(documentBinding) {
+                latestSelection
+            } else {
+                carriedSelections[bindingID]
+            }
         } else {
-            nil
+            // A document without a binding ID has no stable owner token. Its public binding is the
+            // only reliable selection source, so a replacement must not inherit the previous view's
+            // deferred selection.
+            selection.wrappedValue
         }
 
         return EditorDocumentTransitionCandidate(
