@@ -142,18 +142,21 @@ final class IOSPerformanceProbeTests: XCTestCase {
         probe.configuration = .fast(samples: 0)
         probe.configuration.warmUpCount = 0
         probe.configuration.previewSampleCount = 1
+        var renderedVersion: Int?
         host.onChange = {
             guard let render else { return }
+            let currentVersion = host.documentVersion
+            renderedVersion = currentVersion
             let now = CACurrentMediaTime()
             render(PreviewRenderTiming(
                 renderID: 1,
-                version: host.documentVersion - 1,
+                version: currentVersion - 1,
                 sentUptime: now,
                 completedUptime: now + 0.01
             ))
             render(PreviewRenderTiming(
                 renderID: 2,
-                version: host.documentVersion,
+                version: currentVersion,
                 sentUptime: now,
                 completedUptime: now + 0.02
             ))
@@ -161,7 +164,7 @@ final class IOSPerformanceProbeTests: XCTestCase {
 
         let report = try await probe.run()
 
-        XCTAssertEqual(report.preview.map(\.version), [host.documentVersion])
+        XCTAssertEqual(report.preview.map(\.version), [try XCTUnwrap(renderedVersion)])
         XCTAssertEqual(try XCTUnwrap(report.preview.first?.renderMilliseconds), 20, accuracy: 0.0001)
         XCTAssertTrue(report.documentRestored)
     }
@@ -242,13 +245,17 @@ final class IOSPerformanceProbeTests: XCTestCase {
         probe.configuration = .fast(samples: 0)
         probe.configuration.warmUpCount = 0
         probe.configuration.previewSampleCount = 2
-        var version = 0
         host.onChange = {
             guard let render else { return }
-            version += 1
-            visible = version != 1
+            let currentVersion = host.documentVersion
+            visible = currentVersion != 1
             let now = CACurrentMediaTime()
-            render(PreviewRenderTiming(renderID: version, version: version, sentUptime: now, completedUptime: now))
+            render(PreviewRenderTiming(
+                renderID: currentVersion,
+                version: currentVersion,
+                sentUptime: now,
+                completedUptime: now
+            ))
             visible = true
         }
 
