@@ -71,7 +71,32 @@ enum EditorTextDragTestSupport {
     }
 
     static func beginDrag(in textView: MarkdownSTTextView) throws -> NSDraggingSession {
-        let event = try XCTUnwrap(NSEvent.mouseEvent(
+        let event = try dragEvent(in: textView)
+        return try StandInDraggingSession.replacingAppKit {
+            _ = textView.beginDraggingSession(with: [], event: event, source: textView)
+        }.session
+    }
+
+    /// Fires STTextView's own press-and-drag action, which draws and places the dragged text,
+    /// and returns the item AppKit would show under the pointer.
+    static func itemOfPressDrag(in textView: MarkdownSTTextView) throws -> NSDraggingItem {
+        let press = try XCTUnwrap(textView.gestureRecognizers.first { $0 is NSPressGestureRecognizer })
+        let target = try XCTUnwrap(press.target)
+        let action = try XCTUnwrap(press.action)
+        // STTextView hands AppKit the application's current event.
+        let application = NSApplication.shared
+        try application.postEvent(dragEvent(in: textView), atStart: true)
+        XCTAssertNotNil(application.nextEvent(
+            matching: .leftMouseDragged, until: .distantPast, inMode: .default, dequeue: true
+        ))
+        let drag = try StandInDraggingSession.replacingAppKit { _ = target.perform(action, with: press) }
+        textView.draggingSession(drag.session, endedAt: .zero, operation: [])
+        XCTAssertEqual(drag.items.count, 1)
+        return try XCTUnwrap(drag.items.first)
+    }
+
+    private static func dragEvent(in textView: MarkdownSTTextView) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDragged,
             location: .zero,
             modifierFlags: [],
@@ -82,9 +107,6 @@ enum EditorTextDragTestSupport {
             clickCount: 1,
             pressure: 1
         ))
-        return try StandInDraggingSession.replacingAppKit {
-            textView.beginDraggingSession(with: [], event: event, source: textView)
-        }
     }
 
     static func finish(
@@ -117,22 +139,30 @@ enum EditorTextDragTestSupport {
 }
 
 /// Replaces `NSView`'s drag start while a test begins one. Like AppKit, it tells the source
-/// that the session begins.
+/// that the session begins. It keeps the items AppKit would have shown.
 @MainActor
 private enum StandInDraggingSession {
-    static func replacingAppKit(_ body: () -> NSDraggingSession) throws -> NSDraggingSession {
+    struct Drag {
+        let session: NSDraggingSession
+        let items: [NSDraggingItem]
+    }
+
+    static func replacingAppKit(_ body: () -> Void) throws -> Drag {
         let method = try XCTUnwrap(class_getInstanceMethod(
             NSView.self, #selector(NSView.beginDraggingSession(with:event:source:))
         ))
+        var drag: Drag?
         let replacement: @convention(block) (NSView, NSArray, NSEvent, any NSDraggingSource)
-            -> NSDraggingSession = { _, _, _, source in
+            -> NSDraggingSession = { _, items, _, source in
                 let session = NSDraggingSession()
+                drag = Drag(session: session, items: items.compactMap { $0 as? NSDraggingItem })
                 source.draggingSession?(session, willBeginAt: .zero)
                 return session
             }
         let original = method_setImplementation(method, imp_implementationWithBlock(replacement))
         defer { imp_removeBlock(method_setImplementation(method, original)) }
-        return body()
+        body()
+        return try XCTUnwrap(drag, "no drag began")
     }
 }
 

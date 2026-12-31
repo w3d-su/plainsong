@@ -62,6 +62,52 @@ final class DocumentOpeningStatisticsTests: XCTestCase {
         XCTAssertNil(session.statisticsTask)
     }
 
+    func testChangedCountsPublishOnceAndDropTheSupersededCallback() async throws {
+        let session = DocumentSession(text: "one", isDirty: true)
+        var publications = 0
+        let observation = session.objectWillChange.sink { publications += 1 }
+        defer { observation.cancel() }
+
+        session.replaceText("two", refreshStatistics: false)
+        session.scheduleStatisticsRefreshAfterEdit(publishTextChange: true) { _ in
+            XCTFail("A cancelled count must never run its callback")
+        }
+        let cancelled = try XCTUnwrap(session.statisticsTask)
+        session.replaceTextFromAuthorizedEditor("two more words", refreshStatistics: false)
+        var readyCount = 0
+        session.scheduleStatisticsRefreshAfterEdit { counted in
+            readyCount += 1
+            XCTAssertEqual(counted.availableStatistics, TextStatistics(text: "two more words"))
+        }
+        let latest = try XCTUnwrap(session.statisticsTask)
+        XCTAssertTrue(cancelled.isCancelled)
+        XCTAssertEqual(publications, 0)
+        await latest.value
+        await cancelled.value
+        XCTAssertEqual(readyCount, 1)
+        XCTAssertEqual(publications, 1, "The changed counts already announce the latest source")
+        session.refreshStatistics()
+        XCTAssertEqual(publications, 1, "No notification remains pending")
+    }
+
+    func testFullReloadSupersedesPendingTextPublicationWithEqualCounts() async throws {
+        let session = DocumentSession(text: "one", isDirty: true)
+        var publications = 0
+        let observation = session.objectWillChange.sink { publications += 1 }
+        defer { observation.cancel() }
+
+        session.replaceText("two", refreshStatistics: false)
+        session.scheduleStatisticsRefreshAfterEdit(publishTextChange: true)
+        let pending = try XCTUnwrap(session.statisticsTask)
+        session.reset(text: "six", url: nil, fileKind: .markdown, isDirty: true)
+        XCTAssertTrue(pending.isCancelled)
+        await pending.value
+        XCTAssertEqual(session.text, "six")
+        XCTAssertEqual(publications, 1)
+        session.refreshStatistics()
+        XCTAssertEqual(publications, 1)
+    }
+
     func testResetWithSameCountsStillNotifiesDocumentObservers() {
         let session = DocumentSession(text: "abc")
         var notifications = 0

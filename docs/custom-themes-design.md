@@ -110,6 +110,21 @@ Values are validated colors, written by Plainsong's own code into custom propert
 There is no selector, `url()`, `@import`, `content` or layout control in user hands, so
 token themes add no tracking, spoofing or layout risk.
 
+### 3.6 Sample editor themes
+
+The repository includes two complete editor-only examples that use every schema v1 editor
+slot in both light and dark palettes.
+
+- [`Cedar Ledger`](themes/cedar-ledger.json) uses warm paper, cedar, plum and mint accents.
+- [`Tidal Signal`](themes/tidal-signal.json) uses cool ink, sea-glass cyan and violet accents.
+
+To import one, open **Settings ▸ Editor**, choose **Import Theme…**, and select the JSON file.
+The imported theme is copied into Plainsong's application support directory. The examples use
+only the `editor` color maps, so the preview keeps its built-in palettes and no user CSS is
+introduced. `text`, `caret`, and `background` are opaque in every palette. The related code
+and frontmatter text/background pairs, along with the syntax colors against the editor
+background, are chosen for readable contrast in both appearances.
+
 ## 4. User CSS (deferred, v2)
 
 Arbitrary CSS from the internet is a real attack surface even under the current CSP:

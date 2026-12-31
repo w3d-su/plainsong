@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 @testable import EditorKit
 import Foundation
 import MarkdownCore
@@ -180,9 +181,14 @@ extension EditorFindHostedGateTests {
         let replacement = app.editorFindHost.replaceBatch.replacementGeneration
         let serial = app.editorFindHost.replaceStatusSerial
         let ui = app.editorFindHost.ui
+        // Every hooked registry map sends this when written, also when the generation stays.
+        var registryInputWrites = 0
+        let writes = app.registry.menuEnablementDidChange.sink { registryInputWrites += 1 }
         for character in "typing" {
             editor.insertText(String(character), replacementRange: editor.selectedRange())
         }
+        writes.cancel()
+        XCTAssertEqual(registryInputWrites, 0, "editor keystrokes write no authority input")
         XCTAssertEqual(app.shownSession.text, "hit one hit twotyping")
         XCTAssertEqual(app.editorReplaceAuthorityGeneration, authority, "editor keystrokes never touch authority")
         XCTAssertEqual(app.editorFindHost.replaceBatch.replacementGeneration, replacement)

@@ -123,7 +123,6 @@ final class EditorReconciledPresentationTestDriver {
         in fixture: EditorReplaceBatchSpikeSupport.Fixture,
         presentation: MarkdownEditorDevelopmentPresentation,
         includesImage: Bool = true,
-        assertsNoUndoStep: Bool = true,
         findDecoration: EditorFindMatchHighlightRequest? = nil,
         file: StaticString = #filePath,
         line: UInt = #line
@@ -172,10 +171,8 @@ final class EditorReconciledPresentationTestDriver {
         XCTAssertEqual(actual.string, source, file: file, line: line)
         XCTAssertEqual(fixture.textView.accessibilityValue() as? String, source, file: file, line: line)
         XCTAssertEqual(fixture.textView.selectedRange(), selection, file: file, line: line)
-        if assertsNoUndoStep {
-            XCTAssertFalse(fixture.textView.undoManager?.canUndo == true, file: file, line: line)
-            XCTAssertFalse(fixture.textView.undoManager?.canRedo == true, file: file, line: line)
-        }
+        XCTAssertFalse(fixture.textView.undoManager?.canUndo == true, file: file, line: line)
+        XCTAssertFalse(fixture.textView.undoManager?.canRedo == true, file: file, line: line)
     }
 
     private func restart() -> Int {
