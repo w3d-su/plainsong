@@ -26,16 +26,19 @@ final class EditorFindMatchHighlightTests: XCTestCase {
         let fixture = try makeFixture(source: source)
         let storage = try XCTUnwrap(MarkdownTextView.textStorage(of: fixture.textView))
 
+        let request = EditorFindMatchHighlightRequest(
+            generation: 7,
+            matches: [first, second],
+            currentIndex: 1
+        )
         EditorFindMatchHighlight.apply(
-            EditorFindMatchHighlightRequest(
-                generation: 7,
-                matches: [first, second],
-                currentIndex: 1
-            ),
+            request,
             visibleRange: nil,
             previouslyDecorated: nil,
             to: storage
         )
+        // The recompute preserves only the request currently applied by the coordinator.
+        fixture.coordinator.appliedFindMatchHighlight = request
         storage.addAttribute(Self.controlAttribute, value: true, range: controlRange)
 
         XCTAssertNotNil(marker(in: storage, at: first.location))

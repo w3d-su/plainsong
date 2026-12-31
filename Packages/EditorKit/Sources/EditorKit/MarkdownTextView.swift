@@ -272,7 +272,14 @@ extension MarkdownTextView {
               )
         else { return false }
         let images = preservedImageMarkers(in: storage, range: target, textView: textView)
-        let finds = EditorFindMatchHighlight.collect(in: storage, range: target)
+        // Undo restores attributes from the deleted range. Keep only markers owned by the
+        // Find request currently applied to this editor so a closed or older search cannot
+        // become a permanent decoration after the next presentation pass.
+        var finds = EditorFindMatchHighlight.collect(in: storage, range: target)
+        if let coordinator = textView.textDelegate as? MarkdownTextViewCoordinator {
+            let generation = coordinator.appliedFindMatchHighlight?.generation
+            finds.removeAll { $0.marker.generation != generation }
+        }
         let sourceStyle = styledText.foldPlan == nil ? textView.defaultParagraphStyle : nil
         var didMutate = false
         textView.preservingPresentationState(in: storage) {
