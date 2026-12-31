@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MarkdownCore
 
@@ -111,12 +112,19 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
         let pixelBound = maxPixelSize > 0 ? maxPixelSize : defaultMaxPixelSize
         let access = SecurityScopedAccess.startAccessing(rootURL)
         defer { access.stop() }
-        return await loadUnderSecurityScope(
-            rootURL: rootURL,
-            documentDirectoryRelativePath: documentDirectoryRelativePath,
-            source: trimmed,
-            maxPixelSize: pixelBound
-        )
+        // Only a missing file moves on to the next path. Any other outcome, a path outside the
+        // workspace included, is the answer.
+        var outcome = WorkspaceImageThumbnailOutcome.failed(.missingFile)
+        for path in MarkdownImageSourcePath.candidates(for: trimmed) where outcome == .failed(.missingFile) {
+            outcome = await loadUnderSecurityScope(
+                rootURL: rootURL,
+                documentDirectoryRelativePath: documentDirectoryRelativePath,
+                source: trimmed,
+                path: path,
+                maxPixelSize: pixelBound
+            )
+        }
+        return outcome
     }
 
     public func cacheStats() -> WorkspaceImageThumbnailCacheStats {
@@ -125,10 +133,13 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
 
     // MARK: - Internals
 
+    /// `path` is the file to look for. `source` is the Markdown it came from: the scheme is read
+    /// there, so a colon that was encoded in the source stays part of the file name.
     private func loadUnderSecurityScope(
         rootURL: URL,
         documentDirectoryRelativePath: String,
         source: String,
+        path: String,
         maxPixelSize: Int
     ) async -> WorkspaceImageThumbnailOutcome {
         let resolved: (fileURL: URL, workspaceRelativePath: String)
@@ -136,7 +147,7 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
             resolved = try WorkspaceRootContainment.containedURL(
                 rootURL: rootURL,
                 baseDirectoryRelativePath: documentDirectoryRelativePath,
-                sourcePath: source
+                sourcePath: path
             )
         } catch WorkspaceRootContainmentError.absolutePath {
             return .stayRaw(.outsideWorkspace)
@@ -165,11 +176,15 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
                 .contentModificationDateKey,
             ])
         } catch {
-            return .failed(.missingFile)
+            // `ENOTDIR` counts as missing: nothing can exist below a regular file.
+            let isMissing = access(resolved.fileURL.path(percentEncoded: false), F_OK) != 0
+                && (errno == ENOENT || errno == ENOTDIR)
+            return .failed(isMissing ? .missingFile : .unreadableFile)
         }
 
+        // A folder at this path is not a missing file, so `load` must not try the next path.
         guard resourceValues.isRegularFile == true else {
-            return .failed(.missingFile)
+            return .failed(.unreadableFile)
         }
         guard let fileSize = resourceValues.fileSize.map(Int64.init) else {
             let workspaceSource = MarkdownImageWorkspaceSource(

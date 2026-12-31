@@ -76,9 +76,48 @@ final class SmartPasteTests: XCTestCase {
     }
 
     func testImageDestinationEscapesEachDelimiterIndependently() {
-        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a<b>c\\"), "![](<a\\<b\\>c\\\\>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a<b>c\\"), "![](<a\\<b\\>c%5C>)")
         XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\r\nb.png"), "![](a%0D%0Ab.png)")
-        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\\b).png"), "![](<a\\\\b).png>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\\b).png"), "![](<a%5Cb).png>)")
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "50% off.png"), "![](<50%25 off.png>)")
+    }
+
+    func testImageInsertionEncodesPercentAndBackslashInFileNames() {
+        for (path, destination) in [
+            ("a%0Ab.png", "a%250Ab.png"), ("a\nb.png", "a%0Ab.png"),
+            ("a%20b.png", "a%2520b.png"), ("100%.png", "100%25.png"),
+            ("assets/a\\b.png", "assets/a%5Cb.png"),
+        ] {
+            XCTAssertEqual(SmartPaste.imageInsertion(relativePath: path), "![](\(destination))", path)
+        }
+    }
+
+    /// Markdown decodes `&amp;` in a destination. A URL escapes the ampersand and an image path
+    /// percent-encodes it, because the thumbnail loader does not read a backslash escape.
+    func testCharacterReferencesStayLiteral() {
+        for (url, destination) in [
+            (#"https://example.com/?a=1&amp;b=2"#, #"https://example.com/?a=1\&amp;b=2"#),
+            (#"https://example.com/a&#10;b"#, #"https://example.com/a\&#10;b"#),
+            (#"https://example.com/(x)?q=&copy;"#, #"<https://example.com/(x)?q=\&copy;>"#),
+            (#"https://example.com/a\&amp;b"#, #"<https://example.com/a\\\&amp;b>"#),
+            (#"https://example.com/?a=1&copy=2&b=3"#, #"https://example.com/?a=1&copy=2&b=3"#),
+        ] {
+            let replacement = SmartPaste.linkReplacement(selection: "Read", url: url)
+            XCTAssertEqual(replacement, "[Read](\(destination))", url)
+            XCTAssertEqual(replacement.flatMap(MarkdownLinkSelection.label(in:)), "Read", url)
+        }
+        for (path, destination) in [
+            ("a&amp;b.png", "a%26amp;b.png"), ("a&#10;b.png", "a%26#10;b.png"),
+            ("a&amp;b (1).png", "<a%26amp;b (1).png>"), ("R&D.png", "R&D.png"),
+        ] {
+            XCTAssertEqual(SmartPaste.imageInsertion(relativePath: path), "![](\(destination))", path)
+        }
+    }
+
+    func testPastedURLKeepsItsOwnPercentEscapes() {
+        for url in ["https://example.com/a%20b%0Ac%5Cd?q=100%25", "file:///Users/me/a%20b.md"] {
+            XCTAssertEqual(SmartPaste.linkReplacement(selection: "Read", url: url), "[Read](\(url))")
+        }
     }
 
     func testImageInsertionTextUsesPlainRelativePath() {
