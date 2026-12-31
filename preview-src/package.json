@@ -2,6 +2,9 @@
   "name": "blogeditor-preview",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
   "scripts": {
     "build": "node build.mjs",
     "test": "vitest run --passWithNoTests",
@@ -12,6 +15,9 @@
     "jsdom": "^29.1.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "katex": "0.19.2"
   },
   "dependencies": {
     "highlight.js": "^11.11.1",
