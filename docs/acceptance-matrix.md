@@ -1,11 +1,11 @@
 # Acceptance Matrix
 
-Status snapshot: 2026-06-27 for M0-M5; release posture refreshed 2026-10-21; Workspace Search
-evidence audited 2026-08-08, updated 2026-09-18, and accepted 2026-10-24.
+The M0–M5 rows record the June 2026 milestones. Workspace Search was audited on
+2026-08-08, updated on 2026-09-18 and accepted on 2026-10-24. The release table
+was refreshed on 2026-12-26 against the [1.0 scope](release-1.0-scope.md).
 
-This matrix is the short operational view of `agent.md` milestones. It does not replace
-`agent.md`; it records whether the evidence currently on the repository is enough to treat
-a milestone or gate as accepted.
+The milestone definitions are in [project-reference.md §14](../project-reference.md).
+Each linked gate document records the evidence required for acceptance.
 
 ## Milestone state
 
@@ -34,10 +34,12 @@ a milestone or gate as accepted.
 | Release target | Recommendation | Reason |
 |---|---|---|
 | Local dogfood | Yes | Core editor/workspace/preview features are in place. |
-| Private alpha with trusted users | Yes | Covered by the public alpha below. |
-| Public alpha (unsigned) | Yes | `LICENSE` (MIT at the time; GPL-3.0-or-later since 2026-11-06) and unsigned packaging are done and R14/P5 closed on 2026-07-05. `v0.1.0-alpha.1`, `alpha.3` and `alpha.4` are published GitHub prereleases (`alpha.2` stayed a draft) with an ad-hoc-signed DMG and a `.sha256`; the README documents the Gatekeeper bypass. Developer ID signing, hardened runtime and notarization stay deferred (release plan P1/P2) until Apple Developer Program membership. |
+| Public beta (unsigned) | Published | [v0.9.0-beta.1](https://github.com/w3d-su/plainsong/releases/tag/v0.9.0-beta.1) shipped on 2026-11-14 from `1d8449f8` (build 226) with in-app updates enabled. The [feed check](auto-update-plan.md) returned HTTP 200 with matching bytes on 2026-12-24. |
+| Public alpha (unsigned) | Superseded | The [release history](release-engineering-plan.md) records alpha.1, alpha.3, alpha.4 and alpha.5. Alpha.2 stayed a draft. Developer ID signing and notarization remain deferred under P1/P2. |
+| macOS 1.0 | Open | The [remaining gates](release-1.0-scope.md) include D2 window routing, export, R17, Release performance, installation on a second Mac, WYSIWYG promotion and a real Sparkle update with a dirty document (U-G5). |
 | Phase 2 WYSIWYG Experimental dogfood | Yes, off by default | Native input/selection gates are complete and manual UI sign-off passed; users must opt in through `WYSIWYG mode (Experimental)`. |
 | Phase 2 WYSIWYG stable/default | No | Stable/default promotion remains blocked by `docs/wysiwyg-release-checklist.md`; do not remove the Experimental label or turn it on by default without the explicit promotion gate and Decision Log entry. |
+| iOS 1.0 | Open | The [device pass](ios/device-pass.md) still requires Files/iCloud, input method, recovery, accessibility and performance evidence. |
 
 ## M5 exit checklist
 
