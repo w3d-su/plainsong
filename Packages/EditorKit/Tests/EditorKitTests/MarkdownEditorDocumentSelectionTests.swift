@@ -28,6 +28,29 @@ final class MarkdownEditorDocumentSelectionTests: XCTestCase {
         XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 1, length: 0))
     }
 
+    func testJumpThenSameTurnSwitchProtectsFirstInputAndRestoresJumpSelection() async throws {
+        let model = Model()
+        let editor = try await Editor(model)
+        defer { editor.window.close() }
+
+        let jump = model.jump(1, into: 0, to: word)
+        model.command = jump
+        editor.updateSynchronously()
+        XCTAssertEqual(editor.textView.selectedRange(), word)
+
+        model.shown = 1
+        model.command = nil
+        editor.updateSynchronously()
+        XCTAssertEqual(editor.textView.selectedRange(), start)
+
+        editor.textView.insertText("X", replacementRange: .notFound)
+        XCTAssertEqual(model.documents[1].text, "Xabc SUN def")
+        XCTAssertEqual(model.documents[0].text, "abc hit def")
+
+        try await editor.show(0)
+        XCTAssertEqual(editor.textView.selectedRange(), word)
+    }
+
     /// The editor holds the first document until its composition ends, so its text and caret are written after
     /// the switch. The commit leaves the caret where the composition had it.
     func testACompositionCommittedAfterTheSwitchLeavesTheShownDocumentAlone() async throws {
@@ -77,9 +100,7 @@ final class MarkdownEditorDocumentSelectionTests: XCTestCase {
         }
 
         try await editor.show(0)
-        if !refused {
-            XCTAssertEqual(textView.selectedRange(), NSRange(location: 5, length: 0))
-        }
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 5, length: 0))
     }
 
     /// A document shown for the first time starts at 0. That must not replace the target of a jump into it.
@@ -236,6 +257,11 @@ final class MarkdownEditorDocumentSelectionTests: XCTestCase {
             try await waitUntil("the editor is updated") {
                 (coordinator.preparedDocumentTransitionGeneration ?? 0) > prepared
             }
+        }
+
+        func updateSynchronously() {
+            model.updates += 1
+            window.contentView?.layoutSubtreeIfNeeded()
         }
 
         private static func editor(in view: NSView) -> MarkdownSTTextView? {

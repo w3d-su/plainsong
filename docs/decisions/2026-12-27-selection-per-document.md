@@ -10,6 +10,8 @@ the same place there. The next key or a paste replaced them, and autosave wrote 
   such as a search result.
 - Going back to a document restores its selection. If its text became shorter meanwhile, the range
   is cut at the end of the text, as Reload already does.
+- A jump selection is carried by its binding ID when a same-turn switch happens before the deferred
+  selection binding write, so returning to the document restores the jump.
 - Each window has its own selections.
 - A selection written after a switch, for example when an input method composition ends late, still
   goes to the document it was made in.

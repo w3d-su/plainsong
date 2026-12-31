@@ -8,6 +8,9 @@ struct EditorInstalledDocumentState {
     /// the next main turn. SwiftUI can give an update an older one from `selectionBinding`, even a few
     /// milliseconds after a write. Only the editor writes this binding, so its latest selection counts.
     var latestSelection: NSRange?
+    /// Selections published by a document that left the editor before its binding write ran.
+    /// Keeping these by binding ID lets a same-turn switch restore a jump when that document returns.
+    private var carriedSelections: [EditorDocumentBindingID: NSRange] = [:]
     private var documentBinding: EditorDocumentBindingRegistration?
     private var sourceSnapshot: EditorDocumentSourceSnapshot?
     private(set) var identity: EditorDocumentIdentity?
@@ -75,7 +78,13 @@ struct EditorInstalledDocumentState {
 
         let preparedSourceSnapshot = documentBinding?.sourceContract?.snapshot()
         let preparedSource = preparedSourceSnapshot?.source ?? text.wrappedValue
-        let publishedSelection = isInstalledDocument(documentBinding) ? latestSelection : nil
+        let publishedSelection: NSRange? = if isSameSelectionOwner(documentBinding) {
+            latestSelection
+        } else if let bindingID = documentBinding?.id {
+            carriedSelections[bindingID]
+        } else {
+            nil
+        }
 
         return EditorDocumentTransitionCandidate(
             generation: nextCandidateGeneration,
@@ -94,8 +103,20 @@ struct EditorInstalledDocumentState {
         _ candidate: EditorDocumentTransitionCandidate
     ) -> (EditorDocumentInstallation, EditorDocumentBindingTransition) {
         let previousBinding = documentBinding
-        if !isInstalledDocument(candidate.documentBinding) {
-            latestSelection = nil
+        let bindingChanged = previousBinding?.id != candidate.documentBinding?.id
+        let restoredSelection = candidate.documentBinding?.id.flatMap { carriedSelections[$0] }
+        if bindingChanged, let previousID = previousBinding?.id {
+            if let latestSelection {
+                carriedSelections[previousID] = latestSelection
+            } else {
+                carriedSelections.removeValue(forKey: previousID)
+            }
+        }
+        if bindingChanged {
+            latestSelection = restoredSelection
+            if let bindingID = candidate.documentBinding?.id {
+                carriedSelections.removeValue(forKey: bindingID)
+            }
         }
         textBinding = candidate.text
         selectionBinding = candidate.selection
@@ -104,7 +125,6 @@ struct EditorInstalledDocumentState {
         sourceSnapshot = candidate.sourceSnapshot
         isInstalled = true
         installedCandidateGeneration = candidate.generation
-        let bindingChanged = previousBinding?.id != candidate.documentBinding?.id
         return (
             EditorDocumentInstallation(generation: candidate.generation),
             EditorDocumentBindingTransition(
@@ -114,9 +134,9 @@ struct EditorInstalledDocumentState {
         )
     }
 
-    /// The app gives each open document its own binding ID, also an untitled one without an identity.
-    private func isInstalledDocument(_ binding: EditorDocumentBindingRegistration?) -> Bool {
-        binding != nil && binding?.id == documentBinding?.id
+    /// A nil binding ID is one shared selection owner, as the public editor contract specifies.
+    private func isSameSelectionOwner(_ binding: EditorDocumentBindingRegistration?) -> Bool {
+        binding?.id == documentBinding?.id
     }
 
     mutating func revokeDocumentBinding() -> EditorDocumentBindingRegistration? {

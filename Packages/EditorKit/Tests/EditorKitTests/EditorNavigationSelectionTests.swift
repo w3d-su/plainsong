@@ -251,6 +251,20 @@ final class EditorNavigationSelectionTests: XCTestCase {
         XCTAssertEqual(editor.selection, NSRange(location: 1, length: 0))
     }
 
+    func testJumpWithoutABindingIDSurvivesReinstallation() async throws {
+        let document = OpenDocument("a", text: source, selection: NSRange(location: 3, length: 0), isBound: false)
+        let editor = try Editor(showing: document)
+        let jump = try document.jump(1, to: "second match")
+
+        editor.update(document, jump.command)
+        XCTAssertEqual(editor.selection, jump.target)
+        editor.update(document, nil, reading: NSRange(location: 3, length: 0))
+        XCTAssertEqual(editor.selection, jump.target)
+
+        await drainMainQueue()
+        XCTAssertEqual(document.selection, jump.target)
+    }
+
     func testShorterTextInTheSameTurnClampsTheJump() async throws {
         let document = OpenDocument("a", text: source, selection: NSRange(location: 3, length: 0))
         let editor = try Editor(showing: document)
