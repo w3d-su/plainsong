@@ -161,6 +161,20 @@ final class EditingBehaviorsSupportTests: XCTestCase {
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 27, length: 0))
     }
 
+    func testURLPasteKeepsAnUnmatchedParenthesisInsideTheLinkAndPlacesCaretAfterIt() {
+        let (textView, coordinator) = makeInterceptingTextView(
+            text: "讀🧪 more",
+            selection: NSRange(location: 0, length: 3)
+        )
+        defer { coordinator.detachPasteAndDragHandlers(from: textView) }
+        let pasteboard = Self.uniquePasteboard()
+        pasteboard.setString("https://example.com/x)y?q=1", forType: .string)
+        XCTAssertEqual(textView.pasteHandler?(textView, pasteboard), true)
+        let link = "[讀🧪](<https://example.com/x)y?q=1>)"
+        XCTAssertEqual(Self.text(in: textView), link + " more")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: link.utf16.count, length: 0))
+    }
+
     func testMultilineURLPasteFallsThroughToNativePaste() {
         let (textView, coordinator) = makeInterceptingTextView(
             text: "Read more",
