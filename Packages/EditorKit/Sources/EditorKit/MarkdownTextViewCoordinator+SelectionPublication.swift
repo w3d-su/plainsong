@@ -45,7 +45,7 @@ extension MarkdownTextViewCoordinator {
             guard let self,
                   currentDocumentIdentity == publicationIdentity,
                   installedDocument.installedBindingID == publicationBindingID,
-                  (publicationBindingID != nil || installedDocument.text == publicationSource),
+                  publicationBindingID != nil || installedDocument.text == publicationSource,
                   let latest = installedDocument.latestSelection,
                   latest != selection
             else { return }
