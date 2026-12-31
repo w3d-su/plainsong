@@ -113,6 +113,38 @@ class ProcessSubstitutionProducerTests(unittest.TestCase):
         self.assertIn('find "$products/$module.build" -name \'*.o\' -type f -print0 > "$objects_file"', script)
         self.assertIn('failed to enumerate object files for $module', script)
 
+    def test_line_break_check_propagates_find_failure_at_runtime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Scripts/line-breaks").mkdir(parents=True)
+            (root / "Packages/MarkdownCore").mkdir(parents=True)
+            shutil.copy(ROOT / "Scripts/check-line-breaks.sh", root / "Scripts/check-line-breaks.sh")
+            (root / "Scripts/line-breaks/convert.swift").write_text("// fixture\n")
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            products = root / "products"
+            products.mkdir()
+
+            def fake_tool(name, body):
+                tool = fake_bin / name
+                tool.write_text("#!/bin/sh\n" + body)
+                tool.chmod(0o755)
+
+            fake_tool("swift", f"if [ \"$1\" = build ] && [ \"$4\" = --show-bin-path ]; then printf '%s\\n' {str(products)!r}; fi\n")
+            fake_tool("swiftc", "exit 0\n")
+            fake_tool("node", "exit 0\n")
+            fake_tool("find", "echo should-not-be-consumed >&2\nexit 77\n")
+
+            result = subprocess.run(
+                [str(root / "Scripts/check-line-breaks.sh")],
+                cwd=root,
+                env={**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"},
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("failed to enumerate object files", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
