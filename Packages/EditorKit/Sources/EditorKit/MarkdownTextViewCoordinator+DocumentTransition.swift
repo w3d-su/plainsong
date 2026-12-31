@@ -242,8 +242,7 @@ extension MarkdownTextViewCoordinator {
         documentTransition.preparedNativeSourceGeneration = nil
         let documentChanged = currentDocumentIdentity != candidate.documentIdentity
             || installedDocument.installedBindingID != candidate.documentBinding?.id
-        if documentChanged
-        {
+        if documentChanged {
             // Equal source and caret can skip both replacement and selection callbacks.
             (textView as? MarkdownSTTextView)?.typedFenceOpener = TypedFenceOpener()
             cancelCompletionRequest(in: textView)
