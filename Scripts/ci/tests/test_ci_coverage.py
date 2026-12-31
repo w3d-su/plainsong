@@ -17,6 +17,60 @@ def target_body(name):
     return match.group(1) if match else ""
 
 
+def condition_blocks_pull_request(condition):
+    if not condition:
+        return False
+    condition = condition.strip()
+    if condition.startswith("${{") and condition.endswith("}}"):
+        condition = condition[3:-2].strip()
+    normalized = " ".join(condition.lower().split())
+    if normalized in {"false", "always() && false"}:
+        return True
+    if re.search(r"github\.event_name\s*!=\s*['\"]pull_request['\"]", normalized):
+        return True
+    if re.search(r"github\.event_name\s*==\s*['\"](?:push|workflow_dispatch)['\"]", normalized):
+        return True
+    return False
+
+
+def run_scripts(workflow):
+    """Return executable shell bodies from workflow run keys."""
+    lines = workflow.splitlines()
+    scripts = []
+    job_condition = ""
+    step_condition = ""
+    for index, line in enumerate(lines):
+        if re.match(r"^  [A-Za-z0-9_-]+:\s*$", line):
+            job_condition = ""
+            step_condition = ""
+        job_if = re.match(r"^    if:\s*(.*)$", line)
+        if job_if:
+            job_condition = job_if.group(1)
+        if re.match(r"^\s+-\s", line):
+            step_condition = ""
+        step_if = re.match(r"^\s+-\s+if:\s*(.*)$", line)
+        if not step_if:
+            step_if = re.match(r"^\s{8}if:\s*(.*)$", line)
+        if step_if:
+            step_condition = step_if.group(1)
+        match = re.match(r"^(?P<indent>\s*)(?:-\s+)?run:\s*(?P<body>.*)$", line)
+        if not match:
+            continue
+        if condition_blocks_pull_request(job_condition) or condition_blocks_pull_request(step_condition):
+            continue
+        indent = len(match.group("indent"))
+        body = match.group("body")
+        if body.startswith(("|", ">")):
+            body_lines = []
+            for following in lines[index + 1:]:
+                if following.strip() and len(following) - len(following.lstrip()) <= indent:
+                    break
+                body_lines.append(following)
+            body = "\n".join(body_lines)
+        scripts.append(re.sub(r"(?m)^\s*#.*$", "", body))
+    return scripts
+
+
 class CICoverageTests(unittest.TestCase):
     def test_required_aggregate_includes_every_ci_job(self):
         jobs = re.search(r"(?ms)^jobs:\n(.*?)(?=^  build-and-test:)", CI)
@@ -42,6 +96,34 @@ class CICoverageTests(unittest.TestCase):
         codeql = re.search(r"(?ms)^  codeql:\n.*?^    if: \$\{\{ ([^\n]+) \}\}", CI)
         self.assertIsNotNone(codeql, "codeql must have an explicit condition")
         self.assertNotIn("github.event_name != 'workflow_dispatch'", codeql[1])
+
+    def test_run_scripts_ignores_inline_push_only_steps(self):
+        workflow = dedent("""
+        jobs:
+          live:
+            steps:
+              - if: ${{ github.event_name == 'push' && steps.cache.outputs.hit != 'true' }}
+                run: make push-only-check
+              - run: make pull-request-check
+        """)
+        scripts = "\n".join(run_scripts(workflow))
+        self.assertNotIn("make push-only-check", scripts)
+        self.assertIn("make pull-request-check", scripts)
+
+    def test_run_scripts_ignores_disabled_job_with_compound_condition(self):
+        workflow = dedent("""
+        jobs:
+          disabled:
+            if: ${{ github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' }}
+            steps:
+              - run: make non-pr-check
+          live:
+            steps:
+              - run: make pr-check
+        """)
+        scripts = "\n".join(run_scripts(workflow))
+        self.assertNotIn("make non-pr-check", scripts)
+        self.assertIn("make pr-check", scripts)
 
     def test_docs_classifier_keeps_shipped_files_and_test_inputs(self):
         step = re.search(
@@ -99,10 +181,11 @@ class CICoverageTests(unittest.TestCase):
             self.assertEqual(classify("push", "HEAD~2"), "docs_only=false")
 
     def test_pull_request_ci_runs_tooling_and_bundle_checks(self):
+        scripts = run_scripts(CI)
         for command in ("make test-ci-tooling", "make test-ios-tooling", "make check-preview-bundle",
                         "Scripts/make-appcast.sh --self-test", "python3 Scripts/ci/test-package-workspace-build.py",
                         "python3 Scripts/ci/change_contracts.py HEAD^1 HEAD"):
-            self.assertIn(command, CI)
+            self.assertTrue(any(command in script for script in scripts), command)
 
     def test_unknown_test_package_lane_fails_closed(self):
         result = subprocess.run(
