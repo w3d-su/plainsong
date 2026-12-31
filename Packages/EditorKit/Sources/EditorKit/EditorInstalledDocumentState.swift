@@ -88,9 +88,7 @@ struct EditorInstalledDocumentState {
             // A document without a binding ID has no stable owner token. Its public binding is the
             // only reliable selection source, so a replacement must not inherit the previous view's
             // deferred selection.
-            if case let .navigate(request)? = navigationCommand,
-               request.documentIdentity == documentIdentity
-            {
+            if documentIdentity != nil, documentIdentity == self.identity {
                 latestSelection ?? selection.wrappedValue
             } else {
                 selection.wrappedValue

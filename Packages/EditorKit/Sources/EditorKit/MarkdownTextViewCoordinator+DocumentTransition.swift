@@ -247,11 +247,9 @@ extension MarkdownTextViewCoordinator {
             (textView as? MarkdownSTTextView)?.typedFenceOpener = TypedFenceOpener()
             cancelCompletionRequest(in: textView)
             invalidateDeferredReconciledSourcePresentation()
-        }
-        let (installation, bindingTransition) = installedDocument.install(candidate)
-        if documentChanged {
             selectionPublicationEpoch &+= 1
         }
+        let (installation, bindingTransition) = installedDocument.install(candidate)
         if bindingTransition.revoked != nil || sourceReplaced {
             discardSourceHistory(in: textView)
         }
