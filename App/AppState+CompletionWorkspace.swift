@@ -9,8 +9,8 @@ protocol WorkspaceSearchStreamProviding {
 
 extension WorkspaceSearchService: WorkspaceSearchStreamProviding {}
 
-struct WorkspaceSearchState: Equatable {
-    enum Phase: Equatable {
+struct WorkspaceSearchState: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
         case idle
         case debouncing
         case searching
@@ -251,10 +251,11 @@ extension AppState {
         expectedContext: WorkspaceSearchContext,
         taskToken: UUID
     ) {
+        let state = workspaceSearchExecutionState()
         guard workspaceSearchTaskToken == taskToken,
               workspaceSearchContextsMatch(event.context, expectedContext),
-              isActiveWorkspaceSearchContext(event.context),
-              workspaceSearchState.phase == .searching
+              isActiveWorkspaceSearchExecutionContext(event.context),
+              state.phase == .searching
         else {
             return
         }
@@ -265,57 +266,69 @@ extension AppState {
         case let .skippedFile(_, skippedFile):
             applyWorkspaceSearchSkippedFile(skippedFile)
         case let .progress(_, progress):
-            workspaceSearchState.progress = progress
-        case let .completed(_, summary):
-            workspaceSearchState.summary = summary
-            workspaceSearchState.skippedFiles = summary.skippedFiles.sorted {
-                Self.workspaceSearchPathLessThan($0.relativePath, $1.relativePath)
+            withWorkspaceSearchExecutionState { state in
+                state.progress = progress
             }
-            workspaceSearchState.phase = .completed
+        case let .completed(_, summary):
+            withWorkspaceSearchExecutionState { state in
+                state.summary = summary
+                state.skippedFiles = summary.skippedFiles.sorted {
+                    Self.workspaceSearchPathLessThan($0.relativePath, $1.relativePath)
+                }
+                state.phase = .completed
+            }
+            commitWorkspaceSearchRefreshBufferIfNeeded()
         case let .failed(_, failure):
-            workspaceSearchState.phase = .serviceFailure(failure)
+            failWorkspaceSearchExecution(with: .serviceFailure(failure))
+            commitWorkspaceSearchRefreshBufferIfNeeded()
         case let .validationFailure(_, validationError):
-            workspaceSearchState.phase = .validationFailure(validationError)
+            failWorkspaceSearchExecution(with: .validationFailure(validationError))
+            commitWorkspaceSearchRefreshBufferIfNeeded()
         }
     }
 
     /// `fileResults` stays sorted by path, so a result is placed by binary search instead of
     /// a linear lookup plus a full re-sort per event (quadratic over a large result set).
     func applyWorkspaceSearchFileResult(_ result: WorkspaceSearchFileResult) {
-        let results = workspaceSearchState.fileResults
-        var lower = 0
-        var upper = results.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if Self.workspaceSearchPathLessThan(results[middle].relativePath, result.relativePath) {
-                lower = middle + 1
-            } else {
-                upper = middle
+        withWorkspaceSearchExecutionState { state in
+            let results = state.fileResults
+            var lower = 0
+            var upper = results.count
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2
+                if Self.workspaceSearchPathLessThan(results[middle].relativePath, result.relativePath) {
+                    lower = middle + 1
+                } else {
+                    upper = middle
+                }
             }
-        }
-        var index = lower
-        while index < results.count,
-              !Self.workspaceSearchPathLessThan(result.relativePath, results[index].relativePath)
-        {
-            if ExactSourceText.matches(results[index].relativePath, result.relativePath) {
-                workspaceSearchState.fileResults[index] = result
-                return
+
+            var index = lower
+            while index < results.count,
+                  !Self.workspaceSearchPathLessThan(result.relativePath, results[index].relativePath)
+            {
+                if ExactSourceText.matches(results[index].relativePath, result.relativePath) {
+                    state.fileResults[index] = result
+                    return
+                }
+                index += 1
             }
-            index += 1
+            state.fileResults.insert(result, at: lower)
         }
-        workspaceSearchState.fileResults.insert(result, at: lower)
     }
 
     func applyWorkspaceSearchSkippedFile(_ skippedFile: WorkspaceSearchSkippedFile) {
-        if let existingIndex = workspaceSearchState.skippedFiles.firstIndex(where: {
-            ExactSourceText.matches($0.relativePath, skippedFile.relativePath)
-        }) {
-            workspaceSearchState.skippedFiles[existingIndex] = skippedFile
-        } else {
-            workspaceSearchState.skippedFiles.append(skippedFile)
-        }
-        workspaceSearchState.skippedFiles.sort {
-            Self.workspaceSearchPathLessThan($0.relativePath, $1.relativePath)
+        withWorkspaceSearchExecutionState { state in
+            if let existingIndex = state.skippedFiles.firstIndex(where: {
+                ExactSourceText.matches($0.relativePath, skippedFile.relativePath)
+            }) {
+                state.skippedFiles[existingIndex] = skippedFile
+            } else {
+                state.skippedFiles.append(skippedFile)
+            }
+            state.skippedFiles.sort {
+                Self.workspaceSearchPathLessThan($0.relativePath, $1.relativePath)
+            }
         }
     }
 

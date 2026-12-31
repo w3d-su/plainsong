@@ -87,6 +87,7 @@ final class WindowState: ObservableObject {
     var workspaceSearchPostActivationHook: (@MainActor () throws -> Void)?
     var workspaceSearchTask: Task<Void, Never>?
     var workspaceSearchEditRefresh = WorkspaceSearchEditRefresh()
+    var workspaceSearchRefreshBuffer: WorkspaceSearchRefreshBuffer?
     var workspaceSearchTaskToken: UUID?
     var workspaceSearchQueryGeneration: UInt64 = 0
     var workspaceSearchRefreshIntent: WorkspaceSearchRefreshIntent?

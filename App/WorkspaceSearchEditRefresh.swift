@@ -3,10 +3,10 @@ import Foundation
 /// Edit-driven refresh of an active workspace search
 /// (`docs/decisions/2026-10-22-edit-driven-search-refresh-waits-for-a-pause.md`).
 ///
-/// Every edit to a workspace document restarted the active search at once. Each restart
-/// replaced `workspaceSearchState` with empty results (a whole-window publish and a flash of
-/// "Waiting…" per keystroke) and, after the search debounce, re-read every candidate file.
-/// It also ran while the Files navigator was showing, where nobody sees the results.
+/// Historically, every edit restarted the active search at once. Each restart replaced
+/// `workspaceSearchState` with empty results (a whole-window publish and a flash of "Waiting…"
+/// per keystroke) and, after the search debounce, re-read every candidate file. It also ran while
+/// the Files navigator was showing, where nobody sees the results.
 struct WorkspaceSearchEditRefresh {
     /// Typing pause after which an edit restarts the active search.
     var delayNanoseconds: UInt64 = 500_000_000
@@ -40,7 +40,7 @@ extension AppState {
             }
             guard let self, !Task.isCancelled else { return }
             workspaceSearchEditRefresh.task = nil
-            restartActiveWorkspaceSearchWithFreshOverlays()
+            restartActiveWorkspaceSearchWithFreshOverlays(preservingExistingResults: true)
         }
     }
 
@@ -50,6 +50,6 @@ extension AppState {
               workspaceSearchEditRefresh.isPendingUntilSearchShows
         else { return }
         workspaceSearchEditRefresh.isPendingUntilSearchShows = false
-        restartActiveWorkspaceSearchWithFreshOverlays()
+        restartActiveWorkspaceSearchWithFreshOverlays(preservingExistingResults: true)
     }
 }

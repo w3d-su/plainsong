@@ -195,7 +195,7 @@ extension AppState {
     func nextWorkspaceMutationTextRecoverySession() -> DocumentSession? {
         workspaceMutationTextRecoverySessions.values
             .filter { session in
-                guard session !== shownSession,
+                guard !registry.isShownByAnyWindow(session),
                       workspaceMutationTextRecoveryContexts[ObjectIdentifier(session)] != nil
                 else { return false }
                 return isActionableWorkspaceMutationTextRecoverySession(session)

@@ -1,0 +1,228 @@
+# p1-base
+LOAD { 101.19 124.72 111.31 } LOCKED "IOConsoleLocked" = No
+PROBE call none us=0.371
+PROBE call own us=10.891
+PROBE call other us=0.371
+PROBE call otherHeavy us=0.377
+PROBE call both us=9.579
+PROBE burst none n=80 refreshes=0 insert med=1.124 p95=2.892 max=4.661 settled med=8.400 p95=22.027 max=48.904 cpu med=7.861 p95=17.192 max=46.993
+PROBE pause505 none n=8 refreshes=0 insert med=0.862 p95=1.146 max=1.146 settled med=6.586 p95=82.870 max=82.870 cpu med=6.153 p95=62.958 max=62.958
+PROBE pause530 none n=8 refreshes=0 insert med=0.893 p95=0.955 max=0.955 settled med=6.782 p95=9.617 max=9.617 cpu med=6.355 p95=9.161 max=9.161
+PROBE pause570 none n=8 refreshes=0 insert med=0.978 p95=1.140 max=1.140 settled med=6.728 p95=7.684 max=7.684 cpu med=6.334 p95=7.024 max=7.024
+PROBE pause650 none n=8 refreshes=0 insert med=1.291 p95=1.401 max=1.401 settled med=8.840 p95=9.617 max=9.617 cpu med=8.311 p95=9.065 max=9.065
+PROBE stall none longest=10.088 blocked=31.624
+PROBE burst own n=80 refreshes=0 insert med=1.194 p95=3.266 max=9.146 settled med=8.552 p95=18.857 max=23.688 cpu med=7.917 p95=12.411 max=21.514
+PROBE pause505 own n=8 refreshes=0 insert med=0.861 p95=0.928 max=0.928 settled med=6.342 p95=30.015 max=30.015 cpu med=5.896 p95=29.403 max=29.403
+PROBE pause530 own n=8 refreshes=0 insert med=0.855 p95=0.964 max=0.964 settled med=6.640 p95=14.620 max=14.620 cpu med=6.261 p95=14.064 max=14.064
+PROBE pause570 own n=8 refreshes=0 insert med=0.874 p95=0.990 max=0.990 settled med=6.840 p95=8.910 max=8.910 cpu med=6.641 p95=8.415 max=8.415
+PROBE pause650 own n=8 refreshes=0 insert med=1.043 p95=1.105 max=1.105 settled med=6.939 p95=10.885 max=10.885 cpu med=6.741 p95=7.667 max=7.667
+PROBE stall own longest=24.355 blocked=451.049
+PROBE burst other n=80 refreshes=0 insert med=1.293 p95=4.335 max=4.610 settled med=8.328 p95=20.023 max=185.671 cpu med=7.781 p95=15.597 max=84.385
+PROBE pause505 other n=8 refreshes=0 insert med=0.886 p95=1.514 max=1.514 settled med=6.859 p95=15.192 max=15.192 cpu med=6.497 p95=10.696 max=10.696
+PROBE pause530 other n=8 refreshes=0 insert med=0.872 p95=0.917 max=0.917 settled med=6.422 p95=7.181 max=7.181 cpu med=6.206 p95=6.598 max=6.598
+PROBE pause570 other n=8 refreshes=0 insert med=0.877 p95=1.157 max=1.157 settled med=7.080 p95=12.625 max=12.625 cpu med=6.465 p95=7.722 max=7.722
+PROBE pause650 other n=8 refreshes=0 insert med=1.124 p95=6.279 max=6.279 settled med=7.678 p95=22.857 max=22.857 cpu med=7.172 p95=16.277 max=16.277
+PROBE stall other longest=10.705 blocked=45.615
+PROBE burst otherHeavy n=80 refreshes=0 insert med=1.152 p95=2.522 max=3.460 settled med=8.303 p95=15.680 max=23.811 cpu med=7.428 p95=11.459 max=17.373
+PROBE pause505 otherHeavy n=8 refreshes=0 insert med=0.814 p95=0.996 max=0.996 settled med=6.721 p95=8.097 max=8.097 cpu med=6.351 p95=6.592 max=6.592
+PROBE pause530 otherHeavy n=8 refreshes=0 insert med=0.775 p95=1.085 max=1.085 settled med=6.216 p95=7.151 max=7.151 cpu med=5.807 p95=6.620 max=6.620
+PROBE pause570 otherHeavy n=8 refreshes=0 insert med=1.121 p95=1.188 max=1.188 settled med=7.650 p95=8.344 max=8.344 cpu med=6.962 p95=8.042 max=8.042
+PROBE pause650 otherHeavy n=8 refreshes=0 insert med=1.162 p95=1.632 max=1.632 settled med=8.855 p95=9.768 max=9.768 cpu med=8.351 p95=9.154 max=9.154
+PROBE stall otherHeavy longest=10.487 blocked=19.561
+PROBE burst both n=80 refreshes=0 insert med=1.192 p95=2.947 max=3.313 settled med=8.546 p95=16.380 max=23.810 cpu med=8.029 p95=13.209 max=18.743
+PROBE pause505 both n=8 refreshes=0 insert med=0.864 p95=0.996 max=0.996 settled med=6.661 p95=31.378 max=31.378 cpu med=6.195 p95=30.728 max=30.728
+PROBE pause530 both n=8 refreshes=0 insert med=0.901 p95=0.957 max=0.957 settled med=6.575 p95=7.213 max=7.213 cpu med=6.172 p95=6.833 max=6.833
+PROBE pause570 both n=8 refreshes=0 insert med=0.806 p95=1.095 max=1.095 settled med=6.588 p95=8.764 max=8.764 cpu med=6.147 p95=8.585 max=8.585
+PROBE pause650 both n=8 refreshes=0 insert med=1.009 p95=1.079 max=1.079 settled med=6.781 p95=7.420 max=7.420 cpu med=6.273 p95=6.963 max=6.963
+PROBE stall both longest=27.592 blocked=447.478
+EXIT 0
+# p1-fix
+LOAD { 100.42 107.25 106.77 } LOCKED "IOConsoleLocked" = No
+PROBE call none us=2.534
+PROBE call own us=16.257
+PROBE call other us=16.259
+PROBE call otherHeavy us=15.893
+PROBE call both us=20.968
+PROBE burst none n=80 refreshes=0 insert med=1.068 p95=3.201 max=3.728 settled med=8.076 p95=19.185 max=21.406 cpu med=7.712 p95=14.528 max=17.202
+PROBE pause505 none n=8 refreshes=0 insert med=0.916 p95=1.021 max=1.021 settled med=6.867 p95=7.926 max=7.926 cpu med=6.474 p95=7.438 max=7.438
+PROBE pause530 none n=8 refreshes=0 insert med=0.847 p95=0.871 max=0.871 settled med=6.701 p95=7.356 max=7.356 cpu med=6.257 p95=6.904 max=6.904
+PROBE pause570 none n=8 refreshes=0 insert med=0.951 p95=1.095 max=1.095 settled med=6.624 p95=7.896 max=7.896 cpu med=6.111 p95=7.516 max=7.516
+PROBE pause650 none n=8 refreshes=0 insert med=1.321 p95=1.715 max=1.715 settled med=8.492 p95=10.413 max=10.413 cpu med=7.874 p95=9.718 max=9.718
+PROBE stall none longest=9.229 blocked=19.385
+PROBE burst own n=80 refreshes=0 insert med=1.137 p95=3.600 max=7.530 settled med=8.337 p95=18.824 max=60.588 cpu med=7.473 p95=15.479 max=57.183
+PROBE pause505 own n=8 refreshes=0 insert med=0.854 p95=0.943 max=0.943 settled med=13.710 p95=30.001 max=30.001 cpu med=13.252 p95=29.472 max=29.472
+PROBE pause530 own n=8 refreshes=0 insert med=0.845 p95=0.915 max=0.915 settled med=6.120 p95=7.018 max=7.018 cpu med=5.858 p95=6.562 max=6.562
+PROBE pause570 own n=8 refreshes=0 insert med=0.895 p95=0.992 max=0.992 settled med=6.577 p95=34.736 max=34.736 cpu med=6.403 p95=32.901 max=32.901
+PROBE pause650 own n=8 refreshes=0 insert med=1.004 p95=1.231 max=1.231 settled med=6.861 p95=7.305 max=7.305 cpu med=6.434 p95=6.875 max=6.875
+PROBE stall own longest=28.430 blocked=462.285
+PROBE burst other n=80 refreshes=36 insert med=1.101 p95=3.796 max=7.914 settled med=7.099 p95=14.735 max=22.123 cpu med=6.857 p95=13.576 max=16.261
+PROBE pause505 other n=8 refreshes=36 insert med=0.865 p95=1.228 max=1.228 settled med=11.215 p95=34.342 max=34.342 cpu med=11.162 p95=33.704 max=33.704
+PROBE pause530 other n=8 refreshes=36 insert med=0.916 p95=1.127 max=1.127 settled med=6.877 p95=14.567 max=14.567 cpu med=6.491 p95=14.082 max=14.082
+PROBE pause570 other n=8 refreshes=36 insert med=0.909 p95=1.153 max=1.153 settled med=7.143 p95=11.271 max=11.271 cpu med=6.689 p95=10.786 max=10.786
+PROBE pause650 other n=8 refreshes=36 insert med=0.953 p95=1.153 max=1.153 settled med=7.035 p95=7.932 max=7.932 cpu med=6.690 p95=7.817 max=7.817
+PROBE stall other longest=28.061 blocked=443.194
+PROBE burst otherHeavy n=80 refreshes=36 insert med=1.155 p95=4.187 max=6.073 settled med=8.092 p95=22.364 max=27.436 cpu med=7.158 p95=16.488 max=20.314
+PROBE pause505 otherHeavy n=8 refreshes=36 insert med=0.918 p95=1.137 max=1.137 settled med=7.503 p95=17.423 max=17.423 cpu med=7.057 p95=16.966 max=16.966
+PROBE pause530 otherHeavy n=8 refreshes=36 insert med=0.827 p95=1.086 max=1.086 settled med=6.485 p95=7.410 max=7.410 cpu med=6.107 p95=6.935 max=6.935
+PROBE pause570 otherHeavy n=8 refreshes=36 insert med=0.851 p95=0.979 max=0.979 settled med=6.870 p95=8.109 max=8.109 cpu med=6.464 p95=7.811 max=7.811
+PROBE pause650 otherHeavy n=8 refreshes=36 insert med=1.068 p95=1.159 max=1.159 settled med=7.090 p95=7.364 max=7.364 cpu med=6.634 p95=6.883 max=6.883
+PROBE stall otherHeavy longest=12.403 blocked=316.031
+PROBE burst both n=80 refreshes=36 insert med=1.211 p95=3.496 max=5.530 settled med=9.802 p95=21.707 max=24.234 cpu med=8.732 p95=16.672 max=18.512
+PROBE pause505 both n=8 refreshes=36 insert med=0.872 p95=0.963 max=0.963 settled med=45.996 p95=47.900 max=47.900 cpu med=45.315 p95=47.261 max=47.261
+PROBE pause530 both n=8 refreshes=36 insert med=0.916 p95=0.972 max=0.972 settled med=17.781 p95=19.229 max=19.229 cpu med=17.277 p95=18.704 max=18.704
+PROBE pause570 both n=8 refreshes=36 insert med=0.901 p95=1.001 max=1.001 settled med=6.652 p95=7.416 max=7.416 cpu med=6.211 p95=7.134 max=7.134
+PROBE pause650 both n=8 refreshes=36 insert med=0.914 p95=1.011 max=1.011 settled med=7.228 p95=8.175 max=8.175 cpu med=6.796 p95=7.387 max=7.387
+PROBE stall both longest=38.574 blocked=470.833
+EXIT 0
+# p2-base
+LOAD { 12.04 30.05 63.61 } LOCKED "IOConsoleLocked" = No
+PROBE call none us=0.361
+PROBE call own us=9.681
+PROBE call other us=0.394
+PROBE call otherHeavy us=0.379
+PROBE call both us=9.415
+PROBE burst none n=80 refreshes=0 insert med=1.184 p95=2.465 max=5.693 settled med=9.055 p95=16.162 max=20.678 cpu med=8.433 p95=13.043 max=17.071
+PROBE pause505 none n=8 refreshes=0 insert med=0.973 p95=1.087 max=1.087 settled med=6.986 p95=7.408 max=7.408 cpu med=6.590 p95=6.989 max=6.989
+PROBE pause530 none n=8 refreshes=0 insert med=0.784 p95=0.983 max=0.983 settled med=6.036 p95=10.389 max=10.389 cpu med=5.677 p95=9.969 max=9.969
+PROBE pause570 none n=8 refreshes=0 insert med=1.029 p95=1.069 max=1.069 settled med=7.051 p95=7.861 max=7.861 cpu med=6.612 p95=7.349 max=7.349
+PROBE pause650 none n=8 refreshes=0 insert med=1.260 p95=1.369 max=1.369 settled med=9.980 p95=10.073 max=10.073 cpu med=9.366 p95=9.538 max=9.538
+PROBE stall none longest=10.455 blocked=20.195
+PROBE burst own n=80 refreshes=0 insert med=1.174 p95=2.960 max=3.483 settled med=8.418 p95=20.769 max=25.308 cpu med=8.105 p95=16.847 max=23.915
+PROBE pause505 own n=8 refreshes=0 insert med=0.803 p95=0.973 max=0.973 settled med=12.763 p95=29.694 max=29.694 cpu med=12.334 p95=29.546 max=29.546
+PROBE pause530 own n=8 refreshes=0 insert med=0.813 p95=0.934 max=0.934 settled med=6.222 p95=7.269 max=7.269 cpu med=5.928 p95=6.620 max=6.620
+PROBE pause570 own n=8 refreshes=0 insert med=0.907 p95=0.964 max=0.964 settled med=6.596 p95=8.047 max=8.047 cpu med=6.136 p95=7.914 max=7.914
+PROBE pause650 own n=8 refreshes=0 insert med=1.043 p95=1.155 max=1.155 settled med=6.861 p95=13.503 max=13.503 cpu med=6.621 p95=7.129 max=7.129
+PROBE stall own longest=27.178 blocked=449.688
+PROBE burst other n=80 refreshes=0 insert med=1.239 p95=2.822 max=3.551 settled med=8.682 p95=13.056 max=26.203 cpu med=8.299 p95=12.298 max=17.275
+PROBE pause505 other n=8 refreshes=0 insert med=0.874 p95=1.031 max=1.031 settled med=6.369 p95=7.298 max=7.298 cpu med=6.027 p95=6.797 max=6.797
+PROBE pause530 other n=8 refreshes=0 insert med=0.844 p95=1.027 max=1.027 settled med=6.028 p95=9.670 max=9.670 cpu med=5.809 p95=9.236 max=9.236
+PROBE pause570 other n=8 refreshes=0 insert med=1.002 p95=1.203 max=1.203 settled med=6.930 p95=8.842 max=8.842 cpu med=6.516 p95=8.403 max=8.403
+PROBE pause650 other n=8 refreshes=0 insert med=1.234 p95=1.482 max=1.482 settled med=8.448 p95=9.854 max=9.854 cpu med=7.875 p95=9.181 max=9.181
+PROBE stall other longest=9.571 blocked=23.162
+PROBE burst otherHeavy n=80 refreshes=0 insert med=1.098 p95=2.938 max=5.934 settled med=8.432 p95=16.668 max=24.562 cpu med=7.908 p95=14.571 max=17.422
+PROBE pause505 otherHeavy n=8 refreshes=0 insert med=0.907 p95=1.062 max=1.062 settled med=6.363 p95=7.098 max=7.098 cpu med=5.874 p95=6.578 max=6.578
+PROBE pause530 otherHeavy n=8 refreshes=0 insert med=0.875 p95=0.983 max=0.983 settled med=6.662 p95=8.881 max=8.881 cpu med=6.257 p95=8.493 max=8.493
+PROBE pause570 otherHeavy n=8 refreshes=0 insert med=0.995 p95=1.127 max=1.127 settled med=7.178 p95=8.597 max=8.597 cpu med=6.765 p95=8.193 max=8.193
+PROBE pause650 otherHeavy n=8 refreshes=0 insert med=1.022 p95=1.434 max=1.434 settled med=7.439 p95=21.384 max=21.384 cpu med=6.940 p95=20.670 max=20.670
+PROBE stall otherHeavy longest=9.828 blocked=28.735
+PROBE burst both n=80 refreshes=0 insert med=1.227 p95=3.161 max=7.670 settled med=8.634 p95=15.092 max=29.552 cpu med=8.123 p95=12.345 max=18.708
+PROBE pause505 both n=8 refreshes=0 insert med=0.886 p95=1.009 max=1.009 settled med=7.972 p95=32.866 max=32.866 cpu med=7.465 p95=32.454 max=32.454
+PROBE pause530 both n=8 refreshes=0 insert med=0.799 p95=1.010 max=1.010 settled med=6.388 p95=30.243 max=30.243 cpu med=5.938 p95=29.580 max=29.580
+PROBE pause570 both n=8 refreshes=0 insert med=0.886 p95=0.931 max=0.931 settled med=6.611 p95=7.044 max=7.044 cpu med=6.231 p95=6.968 max=6.968
+PROBE pause650 both n=8 refreshes=0 insert med=1.021 p95=1.139 max=1.139 settled med=6.768 p95=7.602 max=7.602 cpu med=6.325 p95=7.155 max=7.155
+PROBE stall both longest=28.886 blocked=468.996
+EXIT 0
+# p2-fix
+LOAD { 24.12 54.62 82.51 } LOCKED "IOConsoleLocked" = No
+PROBE call none us=2.531
+PROBE call own us=16.118
+PROBE call other us=16.529
+PROBE call otherHeavy us=16.066
+PROBE call both us=21.065
+PROBE burst none n=80 refreshes=0 insert med=1.100 p95=4.410 max=7.606 settled med=7.532 p95=16.167 max=22.977 cpu med=7.048 p95=12.662 max=17.405
+PROBE pause505 none n=8 refreshes=0 insert med=0.944 p95=2.808 max=2.808 settled med=6.946 p95=12.936 max=12.936 cpu med=6.497 p95=9.422 max=9.422
+PROBE pause530 none n=8 refreshes=0 insert med=0.848 p95=1.045 max=1.045 settled med=6.923 p95=8.492 max=8.492 cpu med=6.351 p95=6.852 max=6.852
+PROBE pause570 none n=8 refreshes=0 insert med=0.901 p95=0.952 max=0.952 settled med=6.872 p95=7.270 max=7.270 cpu med=6.431 p95=6.763 max=6.763
+PROBE pause650 none n=8 refreshes=0 insert med=1.009 p95=2.222 max=2.222 settled med=7.298 p95=16.247 max=16.247 cpu med=6.817 p95=13.054 max=13.054
+PROBE stall none longest=9.524 blocked=20.312
+PROBE burst own n=80 refreshes=0 insert med=1.117 p95=5.536 max=6.587 settled med=8.850 p95=14.884 max=22.834 cpu med=7.860 p95=12.451 max=16.689
+PROBE pause505 own n=8 refreshes=0 insert med=0.832 p95=0.996 max=0.996 settled med=7.425 p95=36.405 max=36.405 cpu med=6.692 p95=34.001 max=34.001
+PROBE pause530 own n=8 refreshes=0 insert med=0.884 p95=1.044 max=1.044 settled med=6.695 p95=13.051 max=13.051 cpu med=6.343 p95=12.507 max=12.507
+PROBE pause570 own n=8 refreshes=0 insert med=0.839 p95=0.938 max=0.938 settled med=6.735 p95=8.313 max=8.313 cpu med=6.706 p95=7.956 max=7.956
+PROBE pause650 own n=8 refreshes=0 insert med=1.023 p95=1.118 max=1.118 settled med=6.710 p95=7.409 max=7.409 cpu med=6.475 p95=6.837 max=6.837
+PROBE stall own longest=25.559 blocked=447.294
+PROBE burst other n=80 refreshes=36 insert med=1.156 p95=3.975 max=5.073 settled med=8.653 p95=17.408 max=22.783 cpu med=7.897 p95=12.628 max=17.793
+PROBE pause505 other n=8 refreshes=36 insert med=0.854 p95=1.012 max=1.012 settled med=6.686 p95=24.170 max=24.170 cpu med=6.274 p95=24.121 max=24.121
+PROBE pause530 other n=8 refreshes=36 insert med=0.825 p95=0.912 max=0.912 settled med=6.423 p95=6.734 max=6.734 cpu med=6.001 p95=6.211 max=6.211
+PROBE pause570 other n=8 refreshes=36 insert med=0.821 p95=0.905 max=0.905 settled med=6.498 p95=7.437 max=7.437 cpu med=6.023 p95=7.101 max=7.101
+PROBE pause650 other n=8 refreshes=36 insert med=1.019 p95=1.861 max=1.861 settled med=6.458 p95=8.762 max=8.762 cpu med=6.128 p95=7.188 max=7.188
+PROBE stall other longest=28.741 blocked=446.771
+PROBE burst otherHeavy n=80 refreshes=36 insert med=1.109 p95=3.393 max=5.609 settled med=7.637 p95=17.560 max=20.605 cpu med=7.124 p95=13.766 max=16.595
+PROBE pause505 otherHeavy n=8 refreshes=36 insert med=0.878 p95=1.075 max=1.075 settled med=6.947 p95=17.881 max=17.881 cpu med=6.453 p95=17.293 max=17.293
+PROBE pause530 otherHeavy n=8 refreshes=36 insert med=0.856 p95=1.080 max=1.080 settled med=6.281 p95=6.734 max=6.734 cpu med=5.907 p95=6.330 max=6.330
+PROBE pause570 otherHeavy n=8 refreshes=36 insert med=0.857 p95=0.940 max=0.940 settled med=6.766 p95=7.108 max=7.108 cpu med=6.279 p95=6.807 max=6.807
+PROBE pause650 otherHeavy n=8 refreshes=36 insert med=1.030 p95=1.265 max=1.265 settled med=6.982 p95=8.359 max=8.359 cpu med=6.545 p95=7.788 max=7.788
+PROBE stall otherHeavy longest=15.855 blocked=291.967
+PROBE burst both n=80 refreshes=36 insert med=1.123 p95=3.643 max=5.894 settled med=8.595 p95=16.932 max=25.064 cpu med=8.066 p95=13.733 max=17.865
+PROBE pause505 both n=8 refreshes=36 insert med=0.842 p95=0.913 max=0.913 settled med=6.588 p95=44.757 max=44.757 cpu med=6.218 p95=43.967 max=43.967
+PROBE pause530 both n=8 refreshes=36 insert med=0.788 p95=0.951 max=0.951 settled med=17.870 p95=46.425 max=46.425 cpu med=17.386 p95=45.928 max=45.928
+PROBE pause570 both n=8 refreshes=36 insert med=0.821 p95=1.008 max=1.008 settled med=6.556 p95=7.774 max=7.774 cpu med=6.123 p95=7.596 max=7.596
+PROBE pause650 both n=8 refreshes=36 insert med=0.828 p95=0.976 max=0.976 settled med=6.318 p95=7.256 max=7.256 cpu med=5.887 p95=6.760 max=6.760
+PROBE stall both longest=40.290 blocked=470.326
+EXIT 0
+# p3-base
+LOAD { 9.44 19.34 49.94 } LOCKED "IOConsoleLocked" = No
+PROBE call none us=0.376
+PROBE call own us=10.288
+PROBE call other us=0.378
+PROBE call otherHeavy us=0.377
+PROBE call both us=9.839
+PROBE burst none n=80 refreshes=0 insert med=1.175 p95=3.374 max=4.517 settled med=7.999 p95=18.968 max=22.390 cpu med=7.276 p95=15.512 max=17.511
+PROBE pause505 none n=8 refreshes=0 insert med=0.935 p95=1.038 max=1.038 settled med=7.579 p95=7.953 max=7.953 cpu med=7.010 p95=7.251 max=7.251
+PROBE pause530 none n=8 refreshes=0 insert med=0.985 p95=1.339 max=1.339 settled med=8.128 p95=8.788 max=8.788 cpu med=7.198 p95=7.515 max=7.515
+PROBE pause570 none n=8 refreshes=0 insert med=0.971 p95=0.988 max=0.988 settled med=7.745 p95=10.554 max=10.554 cpu med=7.085 p95=8.951 max=8.951
+PROBE pause650 none n=8 refreshes=0 insert med=1.086 p95=1.710 max=1.710 settled med=7.876 p95=9.510 max=9.510 cpu med=7.231 p95=7.676 max=7.676
+PROBE stall none longest=11.619 blocked=20.236
+PROBE burst own n=80 refreshes=0 insert med=1.127 p95=3.663 max=4.602 settled med=8.348 p95=18.656 max=32.180 cpu med=7.367 p95=13.039 max=19.048
+PROBE pause505 own n=8 refreshes=0 insert med=0.930 p95=1.025 max=1.025 settled med=9.322 p95=42.612 max=42.612 cpu med=7.471 p95=40.274 max=40.274
+PROBE pause530 own n=8 refreshes=0 insert med=0.907 p95=1.097 max=1.097 settled med=9.235 p95=15.242 max=15.242 cpu med=7.731 p95=14.239 max=14.239
+PROBE pause570 own n=8 refreshes=0 insert med=0.960 p95=1.220 max=1.220 settled med=8.608 p95=29.344 max=29.344 cpu med=6.746 p95=9.234 max=9.234
+PROBE pause650 own n=8 refreshes=0 insert med=0.995 p95=1.061 max=1.061 settled med=7.212 p95=8.054 max=8.054 cpu med=6.633 p95=7.476 max=7.476
+PROBE stall own longest=28.416 blocked=428.508
+PROBE burst other n=80 refreshes=0 insert med=1.092 p95=2.594 max=2.876 settled med=8.140 p95=14.495 max=25.590 cpu med=7.189 p95=12.944 max=18.269
+PROBE pause505 other n=8 refreshes=0 insert med=0.950 p95=1.272 max=1.272 settled med=7.698 p95=10.923 max=10.923 cpu med=7.115 p95=8.074 max=8.074
+PROBE pause530 other n=8 refreshes=0 insert med=0.966 p95=1.709 max=1.709 settled med=7.809 p95=9.651 max=9.651 cpu med=7.077 p95=7.171 max=7.171
+PROBE pause570 other n=8 refreshes=0 insert med=0.999 p95=1.196 max=1.196 settled med=7.682 p95=8.888 max=8.888 cpu med=7.080 p95=8.596 max=8.596
+PROBE pause650 other n=8 refreshes=0 insert med=1.135 p95=1.319 max=1.319 settled med=7.850 p95=10.910 max=10.910 cpu med=7.102 p95=7.814 max=7.814
+PROBE stall other longest=11.422 blocked=23.712
+PROBE burst otherHeavy n=80 refreshes=0 insert med=1.167 p95=3.417 max=4.130 settled med=7.956 p95=21.464 max=26.107 cpu med=7.247 p95=13.961 max=18.580
+PROBE pause505 otherHeavy n=8 refreshes=0 insert med=0.915 p95=2.123 max=2.123 settled med=7.668 p95=8.882 max=8.882 cpu med=7.086 p95=7.577 max=7.577
+PROBE pause530 otherHeavy n=8 refreshes=0 insert med=0.920 p95=1.186 max=1.186 settled med=7.843 p95=8.665 max=8.665 cpu med=6.722 p95=7.883 max=7.883
+PROBE pause570 otherHeavy n=8 refreshes=0 insert med=0.985 p95=1.080 max=1.080 settled med=8.403 p95=9.219 max=9.219 cpu med=7.288 p95=8.531 max=8.531
+PROBE pause650 otherHeavy n=8 refreshes=0 insert med=1.083 p95=1.950 max=1.950 settled med=8.105 p95=9.778 max=9.778 cpu med=7.356 p95=7.453 max=7.453
+PROBE stall otherHeavy longest=16.737 blocked=33.764
+PROBE burst both n=80 refreshes=0 insert med=1.146 p95=3.101 max=6.048 settled med=8.260 p95=17.671 max=25.732 cpu med=7.439 p95=13.152 max=18.373
+PROBE pause505 both n=8 refreshes=0 insert med=0.973 p95=1.734 max=1.734 settled med=13.772 p95=34.397 max=34.397 cpu med=12.118 p95=32.207 max=32.207
+PROBE pause530 both n=8 refreshes=0 insert med=0.952 p95=1.095 max=1.095 settled med=9.303 p95=16.380 max=16.380 cpu med=7.509 p95=15.799 max=15.799
+PROBE pause570 both n=8 refreshes=0 insert med=1.015 p95=1.193 max=1.193 settled med=8.449 p95=8.965 max=8.965 cpu med=7.789 p95=8.744 max=8.744
+PROBE pause650 both n=8 refreshes=0 insert med=1.032 p95=1.285 max=1.285 settled med=8.162 p95=10.342 max=10.342 cpu med=7.337 p95=7.660 max=7.660
+PROBE stall both longest=30.239 blocked=393.848
+EXIT 0
+# p3-fix
+LOAD { 34.98 27.03 44.53 } LOCKED "IOConsoleLocked" = No
+PROBE call none us=2.623
+PROBE call own us=17.054
+PROBE call other us=17.582
+PROBE call otherHeavy us=17.387
+PROBE call both us=22.267
+PROBE burst none n=80 refreshes=0 insert med=1.156 p95=5.158 max=6.390 settled med=8.216 p95=15.479 max=23.908 cpu med=7.345 p95=12.221 max=18.071
+PROBE pause505 none n=8 refreshes=0 insert med=0.986 p95=1.082 max=1.082 settled med=8.579 p95=9.355 max=9.355 cpu med=7.358 p95=7.964 max=7.964
+PROBE pause530 none n=8 refreshes=0 insert med=1.006 p95=1.167 max=1.167 settled med=7.865 p95=8.088 max=8.088 cpu med=7.099 p95=7.537 max=7.537
+PROBE pause570 none n=8 refreshes=0 insert med=1.022 p95=1.199 max=1.199 settled med=7.916 p95=9.362 max=9.362 cpu med=7.240 p95=8.070 max=8.070
+PROBE pause650 none n=8 refreshes=0 insert med=1.080 p95=2.141 max=2.141 settled med=8.139 p95=10.073 max=10.073 cpu med=7.250 p95=7.600 max=7.600
+PROBE stall none longest=10.906 blocked=20.997
+PROBE burst own n=80 refreshes=0 insert med=1.292 p95=2.859 max=5.046 settled med=8.567 p95=22.423 max=31.063 cpu med=7.669 p95=15.556 max=18.816
+PROBE pause505 own n=8 refreshes=0 insert med=0.954 p95=1.055 max=1.055 settled med=8.805 p95=35.575 max=35.575 cpu med=7.227 p95=33.296 max=33.296
+PROBE pause530 own n=8 refreshes=0 insert med=0.986 p95=4.314 max=4.314 settled med=9.990 p95=28.574 max=28.574 cpu med=7.468 p95=20.296 max=20.296
+PROBE pause570 own n=8 refreshes=0 insert med=0.963 p95=1.367 max=1.367 settled med=8.165 p95=11.355 max=11.355 cpu med=7.146 p95=9.028 max=9.028
+PROBE pause650 own n=8 refreshes=0 insert med=1.087 p95=1.424 max=1.424 settled med=7.399 p95=8.023 max=8.023 cpu med=6.915 p95=7.097 max=7.097
+PROBE stall own longest=28.966 blocked=366.581
+PROBE burst other n=80 refreshes=36 insert med=1.265 p95=2.949 max=7.203 settled med=8.417 p95=17.522 max=26.413 cpu med=7.515 p95=14.044 max=19.330
+PROBE pause505 other n=8 refreshes=36 insert med=0.948 p95=1.235 max=1.235 settled med=7.773 p95=36.519 max=36.519 cpu med=7.207 p95=34.801 max=34.801
+PROBE pause530 other n=8 refreshes=36 insert med=0.995 p95=1.203 max=1.203 settled med=8.266 p95=10.656 max=10.656 cpu med=7.029 p95=10.035 max=10.035
+PROBE pause570 other n=8 refreshes=36 insert med=0.969 p95=1.015 max=1.015 settled med=8.012 p95=10.102 max=10.102 cpu med=6.974 p95=8.251 max=8.251
+PROBE pause650 other n=8 refreshes=36 insert med=0.994 p95=1.123 max=1.123 settled med=8.048 p95=9.916 max=9.916 cpu med=7.299 p95=7.571 max=7.571
+PROBE stall other longest=28.194 blocked=426.352
+PROBE burst otherHeavy n=80 refreshes=36 insert med=1.138 p95=3.182 max=3.847 settled med=8.040 p95=18.122 max=23.193 cpu med=7.186 p95=16.174 max=18.170
+PROBE pause505 otherHeavy n=8 refreshes=36 insert med=1.003 p95=1.039 max=1.039 settled med=9.139 p95=21.318 max=21.318 cpu med=8.705 p95=20.475 max=20.475
+PROBE pause530 otherHeavy n=8 refreshes=36 insert med=1.009 p95=1.054 max=1.054 settled med=7.666 p95=8.885 max=8.885 cpu med=7.025 p95=7.550 max=7.550
+PROBE pause570 otherHeavy n=8 refreshes=36 insert med=0.946 p95=1.023 max=1.023 settled med=7.456 p95=9.508 max=9.508 cpu med=6.765 p95=9.104 max=9.104
+PROBE pause650 otherHeavy n=8 refreshes=36 insert med=1.099 p95=3.796 max=3.796 settled med=7.744 p95=10.440 max=10.440 cpu med=7.196 p95=7.366 max=7.366
+PROBE stall otherHeavy longest=16.543 blocked=324.524
+PROBE burst both n=80 refreshes=36 insert med=1.194 p95=4.098 max=5.271 settled med=8.382 p95=17.008 max=20.072 cpu med=7.496 p95=12.808 max=17.300
+PROBE pause505 both n=8 refreshes=36 insert med=0.987 p95=1.834 max=1.834 settled med=23.127 p95=54.137 max=54.137 cpu med=20.070 p95=48.460 max=48.460
+PROBE pause530 both n=8 refreshes=36 insert med=0.999 p95=1.084 max=1.084 settled med=10.364 p95=23.331 max=23.331 cpu med=7.894 p95=20.879 max=20.879
+PROBE pause570 both n=8 refreshes=36 insert med=0.940 p95=2.556 max=2.556 settled med=7.822 p95=13.432 max=13.432 cpu med=7.352 p95=8.734 max=8.734
+PROBE pause650 both n=8 refreshes=36 insert med=0.978 p95=1.063 max=1.063 settled med=7.601 p95=8.021 max=8.021 cpu med=7.020 p95=7.327 max=7.327
+PROBE stall both longest=50.484 blocked=347.221
+EXIT 0

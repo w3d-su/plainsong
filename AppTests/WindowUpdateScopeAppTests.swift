@@ -87,7 +87,7 @@ final class WindowUpdateScopeAppTests: XCTestCase {
         appState.applyAuthorizedEditorText("beta needle", to: appState.shownSession)
         try await waitForActiveSearchRefresh("search restarts") { provider.requests.count == 2 }
 
-        XCTAssertGreaterThan(store.count, 0)
+        XCTAssertEqual(store.count, 0, "edit-driven refresh stages until a terminal event")
         XCTAssertEqual(window.count, 0)
     }
 
