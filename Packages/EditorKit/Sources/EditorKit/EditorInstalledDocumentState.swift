@@ -83,11 +83,6 @@ struct EditorInstalledDocumentState {
                 latestSelection
             } else if let carriedSelection = carriedSelections[bindingID] {
                 carriedSelection
-            } else if let latestSelection, selection.wrappedValue == latestSelection {
-                // SwiftUI can still expose the previous document's selection during a same-turn
-                // switch. A new binding with that exact value has no carried selection yet, so it
-                // starts at the editor's default caret instead of replacing its first word.
-                NSRange(location: 0, length: 0)
             } else {
                 selection.wrappedValue
             }

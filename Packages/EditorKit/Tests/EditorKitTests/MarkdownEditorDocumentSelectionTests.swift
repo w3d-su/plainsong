@@ -40,7 +40,9 @@ final class MarkdownEditorDocumentSelectionTests: XCTestCase {
 
         model.shown = 1
         model.command = nil
-        editor.updateSynchronously()
+        // Keep the model changes in one turn, then wait for the hosting view to install the
+        // destination document before asserting the native selection.
+        try await editor.update()
         XCTAssertEqual(editor.textView.selectedRange(), start)
 
         editor.textView.insertText("X", replacementRange: .notFound)
