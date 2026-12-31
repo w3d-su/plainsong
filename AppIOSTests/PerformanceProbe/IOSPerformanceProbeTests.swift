@@ -164,7 +164,8 @@ final class IOSPerformanceProbeTests: XCTestCase {
 
         let report = try await probe.run()
 
-        XCTAssertEqual(report.preview.map(\.version), [try XCTUnwrap(renderedVersion)])
+        let expectedVersion = try XCTUnwrap(renderedVersion)
+        XCTAssertEqual(report.preview.map(\.version), [expectedVersion])
         XCTAssertEqual(try XCTUnwrap(report.preview.first?.renderMilliseconds), 20, accuracy: 0.0001)
         XCTAssertTrue(report.documentRestored)
     }
