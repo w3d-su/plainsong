@@ -295,24 +295,3 @@ final class WorkspaceSearchEditRefreshBatchTests: XCTestCase {
         return result
     }
 }
-
-private func activeSearchRefreshSummary() -> WorkspaceSearchSummary {
-    WorkspaceSearchSummary(
-        candidateFileCount: 1,
-        searchedFileCount: 1,
-        skippedFileCount: 0,
-        ignoredFileCount: 0,
-        totalEmittedMatchCount: 1,
-        truncatedFilePaths: [],
-        isGloballyTruncated: false,
-        skippedFiles: [],
-        omittedSkippedFileCount: 0,
-        readInstrumentation: .init(
-            diskReadCount: 1,
-            diskReadByteCount: 11,
-            maximumConcurrentReads: 1,
-            maximumBufferedReadCount: 0,
-            maximumOutstandingReadCount: 1
-        )
-    )
-}
