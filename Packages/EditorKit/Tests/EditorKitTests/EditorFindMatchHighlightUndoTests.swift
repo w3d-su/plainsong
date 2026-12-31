@@ -40,9 +40,15 @@ final class EditorFindMatchHighlightUndoTests: XCTestCase {
 
         fixture.textView.undoManager?.undo()
         XCTAssertEqual(model.source, source)
-        XCTAssertNotNil(
-            attribute(EditorFindMatchHighlightMarker.attribute, in: storage, at: match.location),
+        let restoredMarker = try XCTUnwrap(
+            attribute(EditorFindMatchHighlightMarker.attribute, in: storage, at: match.location)
+                as? EditorFindMatchHighlightMarker,
             "Control: Undo must bring the marker back, otherwise this test cannot fail"
+        )
+        XCTAssertEqual(restoredMarker.generation, 1)
+        XCTAssertNotNil(
+            attribute(.backgroundColor, in: storage, at: match.location),
+            "Undo must restore the old Find colour together with the old marker"
         )
         EditorReplaceBatchSpikeSupport.applyPresentation(
             source, selection: NSRange(location: 0, length: 0), revision: 2, to: fixture.textView
